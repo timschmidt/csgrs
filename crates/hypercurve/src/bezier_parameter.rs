@@ -47,6 +47,9 @@ use hypersolve::exact_factor::write_linear_quotient;
 use hypersolve::represented_root::scalar_in_open_interval;
 use hypersolve::work_budget::{self, WorkKind};
 
+mod sturm_isolation;
+use sturm_isolation::isolate_roots_in_interval;
+
 mod bracket_sign;
 use bracket_sign::BracketSign;
 
@@ -77,6 +80,30 @@ pub(crate) fn deflate_at_root(coefficients: &[Real], root: &Real) -> Classificat
     })
 }
 
+/// Divide out every certified factor at one scalar until the
+/// remaining polynomial is constant or has a nonzero value there.
+/// The difference in row lengths gives the multiplicity. Leave
+/// non-roots unchanged so the caller can distinguish an optional
+/// endpoint from a required root. An undecided residual sign or
+/// refused quotient must never publish a partial multiplicity.
+fn deflate_repeated(
+    mut coefficients: Vec<Real>,
+    root: &Real,
+    policy: &CurveContext,
+) -> Classification<Vec<Real>> {
+    while coefficients.len() > 1 {
+        let sign = decided!(classified_real_sign(
+            &Real::eval_poly(&coefficients, root),
+            policy
+        ));
+        if sign != RealSign::Zero {
+            break;
+        }
+        coefficients = decided!(deflate_at_root(&coefficients, root));
+    }
+    crate::policy::decided_after_work(coefficients)
+}
+
 /// Power-basis polynomial used to define an algebraic Bezier parameter.
 ///
 /// Coefficients are stored from low to high degree, so `coefficients()[0]` is
@@ -96,11 +123,13 @@ pub struct BezierParameterPolynomial {
 /// primitive-float observation boundary.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BezierRootIsolationTrace2 {
-    /// Sturm chains built during this isolation query.
+    /// Sturm chains built for residual searches, including a new pass after deflation.
     sturm_sequence_builds: usize,
-    /// Certified root-count queries over subintervals.
+    /// Interval counts recorded by the chosen search. Sturm includes
+    /// children proved empty at a split and retained reconstruction steps.
     interval_root_counts: usize,
-    /// Interval splits made by the isolator.
+    /// Recorded splits. A Sturm midpoint root restarts deflation
+    /// without counting a split into children.
     bisections: usize,
     /// Refinements spent checking whether a root has a rational representative.
     rational_reconstruction_refinements: usize,
@@ -691,6 +720,10 @@ impl BezierParameterPolynomial {
     }
 
     /// Isolates every distinct root in `[0, 1]` as an exact parameter carrier.
+    /// Repeated roots appear once. Both endpoints belong to the domain.
+    /// A blocked boundary comparison or a refused Sturm work row stops
+    /// the entire query. No prefix is returned. See
+    /// [the traced variant](Self::isolate_unit_interval_roots_with_trace).
     pub fn isolate_unit_interval_roots(&self) -> crate::ExactCurveResult<Vec<BezierParameter2>> {
         self.isolate_unit_interval_roots_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -716,10 +749,11 @@ impl BezierParameterPolynomial {
 
     /// Isolates every distinct root in one finite represented interval.
     ///
-    /// Retains the original polynomial and evaluates its exact boundaries.
-    /// Nonrational coefficients first use the shared division-free Bernstein
-    /// proof; unresolved cases keep Sturm replay. Rational inputs avoid an
-    /// affine composition that could inflate large endpoint coefficients.
+    /// Keep the original parameter chart. Bounds must be strictly
+    /// increasing. Remove represented roots before retaining brackets
+    /// for the residual polynomial. Their boundaries exclude the
+    /// removed roots. Nonrational coefficients can use the shared
+    /// division-free Bernstein proof before Sturm replay.
     pub(crate) fn isolate_interval_roots(
         &self,
         lower: &Real,
@@ -768,8 +802,17 @@ impl BezierParameterPolynomial {
     /// Isolates every distinct root in `[0, 1]` and reports isolation work.
     /// A policy-qualified midpoint is a represented parameter under the
     /// enclosing observation. Its scalar alone cannot certify incidence.
-    /// Refusal of the input copy or a deflation buffer blocks isolation
-    /// with `StorageUnavailable`, even after earlier roots were found.
+    /// Refusing the input copy, a deflation buffer, a Sturm partition
+    /// or stack row, a retained polynomial copy or result list growth
+    /// blocks isolation with `StorageUnavailable`, even after earlier
+    /// roots were found. Retry with the original polynomial. Checked
+    /// row reservations exclude scalar internals and shared owners.
+    ///
+    /// A retained bracket can refer to the residual polynomial after
+    /// removing represented factors. Use the original polynomial for
+    /// [sign changes](Self::changes_sign_at_root). The trace records
+    /// splits into children. Work usage also counts Sturm attempts
+    /// that ended at an exact midpoint.
     pub fn isolate_unit_interval_roots_with_trace(
         &self,
     ) -> crate::ExactCurveResult<BezierRootIsolationResult2> {
@@ -917,10 +960,14 @@ impl BezierParameterPolynomial {
 
     /// Returns whether this polynomial changes sign at a certified root.
     ///
-    /// A sign change is equivalent to odd root multiplicity. Represented roots
-    /// are divided out exactly until the first nonzero residual is reached;
-    /// isolated algebraic roots use the certified nonroot signs at the two
-    /// isolator boundaries. No approximate root value is introduced.
+    /// A sign change is equivalent to odd multiplicity. For a represented
+    /// root, count its linear factors. For an algebraic selection, the
+    /// bracket must isolate one root of this polynomial with nonzero
+    /// endpoint values. If the defining polynomial differs, also verify
+    /// that the selected root itself satisfies this equation. A different
+    /// root in the same bracket is invalid. An unresolved incidence or
+    /// endpoint sign blocks the decision under the active policy.
+    ///
     /// For a represented root, refusal of the coefficient copy or any
     /// quotient buffer blocks the decision with `StorageUnavailable`.
     pub fn changes_sign_at_root(
@@ -945,54 +992,20 @@ impl BezierParameterPolynomial {
         parameter: &BezierParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        match parameter {
+        crate::policy::classify_result_with_work(|| match parameter {
             BezierParameter2::Exact(root) => {
-                let mut coefficients = decided!(crate::storage::copy(&self.coefficients), Ok);
-                let mut multiplicity = 0_usize;
-                while coefficients.len() > 1 {
-                    match real_sign(&Real::eval_poly(&coefficients, root), policy) {
-                        Some(RealSign::Zero) => {
-                            multiplicity += 1;
-                            coefficients = decided!(deflate_at_root(&coefficients, root), Ok);
-                        }
-                        Some(RealSign::Positive | RealSign::Negative) => break,
-                        None => {
-                            return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-                        }
-                    }
-                }
+                let coefficients = decided!(crate::storage::copy(&self.coefficients), Ok);
+                let residual = decided!(deflate_repeated(coefficients, root, policy), Ok);
+                let multiplicity = self.coefficients.len() - residual.len();
                 if multiplicity == 0 {
                     return Err(CurveError::InvalidBezierParameter);
                 }
                 Ok(Classification::Decided(!multiplicity.is_multiple_of(2)))
             }
-            BezierParameter2::Algebraic(parameter) => {
-                let count = decided!(
-                    self.root_count_in_interval_with_policy(parameter.interval(), policy)?,
-                    Ok
-                );
-                if count != 1 {
-                    return Err(CurveError::InvalidBezierAlgebraicParameter);
-                }
-                let start = match real_sign(&self.evaluate(parameter.interval().start()), policy) {
-                    Some(RealSign::Positive) => true,
-                    Some(RealSign::Negative) => false,
-                    Some(RealSign::Zero) => {
-                        return Err(CurveError::InvalidBezierAlgebraicParameter);
-                    }
-                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-                };
-                let end = match real_sign(&self.evaluate(parameter.interval().end()), policy) {
-                    Some(RealSign::Positive) => true,
-                    Some(RealSign::Negative) => false,
-                    Some(RealSign::Zero) => {
-                        return Err(CurveError::InvalidBezierAlgebraicParameter);
-                    }
-                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-                };
-                Ok(Classification::Decided(start != end))
-            }
-        }
+            BezierParameter2::Algebraic(selected) => Ok(self
+                .algebraic_crossing(selected, policy)?
+                .map(|sign| sign.is_some())),
+        })
     }
 
     /// Classifies root multiplicity while sharing square-free work across roots.
@@ -1176,14 +1189,15 @@ impl BezierParameterPolynomial {
     /// Returns the sign immediately after an odd-multiplicity root.
     ///
     /// `None` denotes an even-multiplicity non-crossing root. Represented roots
-    /// are divided out exactly; algebraic roots use the certified signs at the
-    /// isolating interval boundaries.
+    /// are divided out exactly. Algebraic roots require incidence with
+    /// this polynomial as well as a valid singleton interval. For an
+    /// odd root the sign at the right endpoint gives its direction.
     pub(crate) fn sign_after_crossing_root(
         &self,
         parameter: &BezierParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<RealSign>>> {
-        match parameter {
+        crate::policy::classify_result_with_work(|| match parameter {
             BezierParameter2::Exact(root) => {
                 let mut coefficients = decided!(crate::storage::copy(&self.coefficients), Ok);
                 let mut multiplicity = 0_usize;
@@ -1209,31 +1223,76 @@ impl BezierParameterPolynomial {
                     (!multiplicity.is_multiple_of(2)).then_some(residual_sign),
                 ))
             }
-            BezierParameter2::Algebraic(parameter) => {
-                let count = decided!(
-                    self.root_count_in_interval_with_policy(parameter.interval(), policy)?,
-                    Ok
-                );
-                if count != 1 {
-                    return Err(CurveError::InvalidBezierAlgebraicParameter);
-                }
-                let start = match real_sign(&self.evaluate(parameter.interval().start()), policy) {
-                    Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-                    Some(RealSign::Zero) => {
-                        return Err(CurveError::InvalidBezierAlgebraicParameter);
-                    }
-                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-                };
-                let end = match real_sign(&self.evaluate(parameter.interval().end()), policy) {
-                    Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-                    Some(RealSign::Zero) => {
-                        return Err(CurveError::InvalidBezierAlgebraicParameter);
-                    }
-                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-                };
-                Ok(Classification::Decided((start != end).then_some(end)))
+            BezierParameter2::Algebraic(selected) => self.algebraic_crossing(selected, policy),
+        })
+    }
+
+    /// Certify the selected root before using endpoint signs for
+    /// parity and direction. Counting roots alone cannot identify
+    /// the one named by a different equation. A structural match
+    /// reuses the selection directly. For rational coefficients,
+    /// exact divisibility proves incidence after deflation. A
+    /// nonzero remainder can still vanish at the selected root,
+    /// so check its incidence on the original equation directly.
+    fn algebraic_crossing(
+        &self,
+        selected: &BezierAlgebraicParameter2,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<RealSign>>> {
+        let interval = selected.interval();
+        let count = decided!(
+            self.root_count_in_interval_with_policy(interval, policy)?,
+            Ok
+        );
+        if count != 1 {
+            return Err(CurveError::InvalidBezierAlgebraicParameter);
+        }
+        let carrier = selected.polynomial();
+        let known_root = if self.degree() > carrier.degree()
+            && self
+                .coefficients()
+                .iter()
+                .chain(carrier.coefficients())
+                .all(|value| value.exact_rational_ref().is_some())
+        {
+            let coefficients = decided!(crate::storage::copy(self.coefficients()), Ok);
+            decided!(
+                polynomial_remainder(
+                    coefficients,
+                    carrier.coefficients(),
+                    &policy.strict_counterpart()
+                )?,
+                Ok
+            )
+            .is_none()
+        } else {
+            self == carrier
+        };
+        if !known_root {
+            let parameter = BezierParameter2::Algebraic(selected.clone());
+            let sign = decided!(
+                signed_coefficients_at_parameter(self.coefficients(), &parameter, policy)?,
+                Ok
+            );
+            if sign != RealSign::Zero {
+                return Err(CurveError::InvalidBezierAlgebraicParameter);
             }
         }
+        let start = decided!(
+            classified_real_sign(&self.evaluate(interval.start()), policy),
+            Ok
+        );
+        if start == RealSign::Zero {
+            return Err(CurveError::InvalidBezierAlgebraicParameter);
+        }
+        let end = decided!(
+            classified_real_sign(&self.evaluate(interval.end()), policy),
+            Ok
+        );
+        if end == RealSign::Zero {
+            return Err(CurveError::InvalidBezierAlgebraicParameter);
+        }
+        Ok(Classification::Decided((start != end).then_some(end)))
     }
 }
 
@@ -1333,7 +1392,8 @@ fn map_compact_incident_ray_root(
 }
 
 impl BezierRootIsolationTrace2 {
-    /// Number of Sturm sequences constructed during the complete query.
+    /// Number of residual Sturm searches, including restarts.
+    /// Selected roots can share a chain without increasing this count.
     pub const fn sturm_sequence_builds(&self) -> usize {
         self.sturm_sequence_builds
     }
@@ -1343,12 +1403,15 @@ impl BezierRootIsolationTrace2 {
         self.interval_root_counts
     }
 
-    /// Number of interval bisections performed by root isolation.
+    /// Splits recorded by the isolator. A Sturm midpoint root costs a
+    /// refinement attempt but produces no children and adds no split.
     pub const fn bisections(&self) -> usize {
         self.bisections
     }
 
-    /// Number of refinements used while testing rational reconstruction.
+    /// Sturm refinements that narrowed a retained interval during
+    /// rational reconstruction. An exact midpoint ends the search
+    /// without adding a retained interval.
     pub const fn rational_reconstruction_refinements(&self) -> usize {
         self.rational_reconstruction_refinements
     }
@@ -5426,117 +5489,6 @@ fn isolate_unit_roots(
     )
 }
 
-/// Deflate represented endpoints and interior roots, then order distinct
-/// parameters on the closed interval. Only the unit chart can reuse the
-/// unit Bernstein basis. A decline permits fallback while work is available.
-fn isolate_roots_in_interval(
-    mut coefficients: Vec<Real>,
-    lower: &Real,
-    upper: &Real,
-    allow_unit_bernstein: bool,
-    mut trace: BezierRootIsolationTrace2,
-    policy: &CurveContext,
-) -> CurveResult<Classification<BezierRootIsolationResult2>> {
-    let mut represented = Vec::new();
-    for endpoint in [lower.clone(), upper.clone()] {
-        let mut found = false;
-        loop {
-            if coefficients.len() <= 1 {
-                break;
-            }
-            match real_sign(&Real::eval_poly(&coefficients, &endpoint), policy) {
-                Some(RealSign::Zero) => {
-                    coefficients = decided!(deflate_at_root(&coefficients, &endpoint), Ok);
-                    found = true;
-                }
-                Some(_) => break,
-                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-            }
-        }
-        if found {
-            represented.push(BezierParameter2::Exact(endpoint));
-        }
-    }
-
-    loop {
-        let polynomial = match BezierParameterPolynomial::try_new_power_basis_with_policy(
-            coefficients,
-            policy,
-        ) {
-            Ok(Classification::Decided(polynomial)) => polynomial,
-            Err(CurveError::InvalidBezierPolynomial) => break,
-            Ok(Classification::Uncertain(reason)) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-            Err(error) => return Err(error),
-        };
-        let represented_boundaries = represented
-            .iter()
-            .filter_map(BezierParameter2::scalar)
-            .cloned()
-            .collect::<Vec<_>>();
-        let has_interior_represented_root = represented_boundaries.iter().any(|root| {
-            compare_reals(root, lower, policy) == Some(Ordering::Greater)
-                && compare_reals(root, upper, policy) == Some(Ordering::Less)
-        });
-        if allow_unit_bernstein
-            && !has_interior_represented_root
-            && let Some(mut algebraic) =
-                exact_nonrational_bernstein_unit_roots(&polynomial, policy, &mut trace)?
-        {
-            represented.append(&mut algebraic);
-            break;
-        }
-        decided!(crate::policy::decided_after_work(()), Ok);
-        let bernstein_search = if !allow_unit_bernstein && !has_interior_represented_root {
-            exact_nonrational_bernstein_interval_roots(
-                &polynomial,
-                lower,
-                upper,
-                policy,
-                &mut trace,
-            )?
-        } else {
-            None
-        };
-        let search = match bernstein_search {
-            Some(search) => Classification::Decided(search),
-            None => search_interval_roots(
-                &polynomial,
-                &represented_boundaries,
-                lower,
-                upper,
-                policy,
-                &mut trace,
-            )?,
-        };
-        match search {
-            Classification::Decided(RootSearch::Isolated(mut algebraic)) => {
-                represented.append(&mut algebraic);
-                break;
-            }
-            Classification::Decided(RootSearch::RepresentedRoot(root)) => {
-                represented.push(BezierParameter2::Exact(root.clone()));
-                coefficients = polynomial.coefficients;
-                loop {
-                    if coefficients.len() <= 1
-                        || real_sign(&Real::eval_poly(&coefficients, &root), policy)
-                            != Some(RealSign::Zero)
-                    {
-                        break;
-                    }
-                    coefficients = decided!(deflate_at_root(&coefficients, &root), Ok);
-                }
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        }
-    }
-
-    ordered_root_isolation_result(represented, trace, policy)
-}
-
 /// Materializes roots already representable by the canonical scalar tower.
 ///
 /// Rational-coefficient polynomials retain the established Sturm carrier. For
@@ -5595,180 +5547,6 @@ fn ordered_root_isolation_result(
             trace,
         },
     ))
-}
-
-/// Partition a residual polynomial at previously removed roots. Reuse
-/// Sturm variations and the same sequence in certified singleton brackets.
-/// A represented root interrupts the pass for deflation. Invalid counts,
-/// refused refinement or uncertain predicates stop the search.
-fn search_interval_roots(
-    polynomial: &BezierParameterPolynomial,
-    represented_roots: &[Real],
-    domain_start: &Real,
-    domain_end: &Real,
-    policy: &CurveContext,
-    trace: &mut BezierRootIsolationTrace2,
-) -> CurveResult<Classification<RootSearch>> {
-    let sequence = match sturm_sequence(polynomial.coefficients(), policy)? {
-        Classification::Decided(sequence) => Arc::new(sequence),
-        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-    };
-    let rational_root_denominator_bound = decided!(rational_root_denominator_bound(polynomial), Ok);
-    trace.sturm_sequence_builds += 1;
-    let mut boundaries = vec![domain_start.clone()];
-    for root in represented_roots {
-        if compare_reals(root, domain_start, policy) == Some(Ordering::Greater)
-            && compare_reals(root, domain_end, policy) == Some(Ordering::Less)
-        {
-            let insert_at = boundaries
-                .iter()
-                .position(|boundary| {
-                    compare_reals(boundary, root, policy) == Some(Ordering::Greater)
-                })
-                .unwrap_or(boundaries.len());
-            if insert_at == 0
-                || compare_reals(&boundaries[insert_at - 1], root, policy) != Some(Ordering::Equal)
-            {
-                boundaries.insert(insert_at, root.clone());
-            }
-        }
-    }
-    boundaries.push(domain_end.clone());
-    let mut boundary_variations = Vec::with_capacity(boundaries.len());
-    for boundary in &boundaries {
-        match sturm_point_evidence(&sequence, boundary, policy)? {
-            Classification::Decided(SturmPointEvidence::Root) => {
-                return Err(CurveError::InvalidBezierAlgebraicParameter);
-            }
-            Classification::Decided(SturmPointEvidence::NonRoot(variations)) => {
-                boundary_variations.push(variations);
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        }
-    }
-    let mut pending = boundaries
-        .windows(2)
-        .zip(boundary_variations.windows(2))
-        .rev()
-        .map(|(pair, variations)| {
-            (
-                pair[0].clone(),
-                pair[1].clone(),
-                variations[0],
-                variations[1],
-                0_usize,
-                true,
-                true,
-            )
-        })
-        .collect::<Vec<_>>();
-    let mut isolated = Vec::new();
-    while let Some((
-        start,
-        end,
-        start_variations,
-        end_variations,
-        depth,
-        touches_start,
-        touches_end,
-    )) = pending.pop()
-    {
-        trace.maximum_depth = trace.maximum_depth.max(depth);
-        let count = start_variations
-            .checked_sub(end_variations)
-            .ok_or(CurveError::InvalidBezierAlgebraicParameter)?;
-        trace.interval_root_counts += 1;
-        if count == 0 {
-            continue;
-        }
-        if count == 1 && !touches_start && !touches_end {
-            let interval = decided!(
-                BezierParameterInterval::try_new_with_policy(start, end, policy)?,
-                Ok
-            );
-            // `count == 1` above was proved with the cached Sturm sequence.
-            // Reusing that certificate avoids rebuilding the identical
-            // sequence solely to construct the carrier.
-            let parameter = BezierAlgebraicParameter2::from_certified_singleton_with_sturm_sequence(
-                polynomial.clone(),
-                interval,
-                Arc::clone(&sequence),
-            );
-            match parameter.represented_exact_point_during_isolation(
-                policy,
-                rational_root_denominator_bound.as_ref(),
-                &sequence,
-                Some(trace),
-            )? {
-                Classification::Decided(Some(root)) => {
-                    return Ok(Classification::Decided(RootSearch::RepresentedRoot(root)));
-                }
-                Classification::Decided(None) => {
-                    isolated.push(BezierParameter2::Algebraic(parameter));
-                }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            }
-            continue;
-        }
-        if hypersolve::work_budget::consume(hypersolve::work_budget::WorkKind::RootRefinement, 1)
-            .is_err()
-        {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
-        }
-        let midpoint = Real::average_pair(&start, &end);
-        let midpoint_variations = match sturm_point_evidence(&sequence, &midpoint, policy)? {
-            Classification::Decided(SturmPointEvidence::Root) => {
-                return Ok(Classification::Decided(RootSearch::RepresentedRoot(
-                    midpoint,
-                )));
-            }
-            Classification::Decided(SturmPointEvidence::NonRoot(variations)) => variations,
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
-        if midpoint_variations < end_variations || midpoint_variations > start_variations {
-            return Err(CurveError::InvalidBezierAlgebraicParameter);
-        }
-        // The midpoint is a certified non-root and its two variation counts
-        // partition the parent's roots. Carry original boundary ownership,
-        // discard certified-empty children, and keep refining every live
-        // interval without an arbitrary dyadic-depth cutoff.
-        trace.bisections += 1;
-        if midpoint_variations != end_variations {
-            pending.push((
-                midpoint.clone(),
-                end,
-                midpoint_variations,
-                end_variations,
-                depth + 1,
-                false,
-                touches_end,
-            ));
-        } else {
-            trace.interval_root_counts += 1;
-        }
-        if start_variations != midpoint_variations {
-            pending.push((
-                start,
-                midpoint,
-                start_variations,
-                midpoint_variations,
-                depth + 1,
-                touches_start,
-                false,
-            ));
-        } else {
-            trace.interval_root_counts += 1;
-        }
-    }
-    Ok(Classification::Decided(RootSearch::Isolated(isolated)))
 }
 
 /// Insert into the reserved ascending list unless an equal selection is

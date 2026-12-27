@@ -14,6 +14,41 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sturm partitions and crossing incidence (27 December 2026)
+
+**Keep the checked partition and the proof of incidence.**
+On `2b5d40f5c`, eight allocation refusals aborted the process.
+The [audit](rustdoc-audit.md#sturm-partitions-and-crossing-incidence-27-december-2026)
+also found a false crossing at √(1/2) for 4t − 3. The revised
+query checks the selected root before using the endpoint signs.
+Rational divisibility usually proves incidence after deflation.
+If division leaves a remainder, evaluate the original equation
+at the selected root. The two equations may share just that root.
+
+Eight pairs of release runs alternated order on CPU 15. Each run
+took 101 samples per query. Times give median paired changes in
+per-run medians, including result construction and disposal. The
+probe counts calling-thread requests and the full new size on
+resize. The five-root case is t(t − 1)(2t − 1)²(8t² − 8t + 1).
+The combined query isolates the roots and checks parity at each.
+
+| Query | Requests before → after | Bytes before → after | Time |
+| --- | ---: | ---: | ---: |
+| Strict isolation of t(t − 1) | 27 → 24 | 1,516 → 1,100 | −9.70% |
+| Strict isolation of five roots | 332 → 326 | 18,112 → 17,280 | +1.52% |
+| Approximate policy, isolation of five roots | 327 → 321 | 17,232 → 16,400 | +0.16% |
+| Strict combined query on 2t² − 1 | 99 → 97 | 4,676 → 4,436 | +1.76% |
+| Strict combined query on five roots | 999 → 1,000 | 44,088 → 44,448 | +8.07% |
+| Approximate policy, combined query on five roots | 993 → 997 | 43,032 → 43,560 | +8.48% |
+
+The parent omitted the incidence proof. Direct evaluation for
+every differing equation cost +60.73% and +60.22% on the two
+five-root combined queries. Exact division avoids that cost for
+the residual quadratic. Revisit sharing its proof across roots
+when measuring batch multiplicities. The linked development probe
+grew from 5,120,832 to 5,273,152 bytes. The figures establish
+neither peak storage nor a shipped size or throughput bound.
+
 ### Rational root reconstruction (27 December 2026)
 
 **Keep checked rows and charge every attempted split.** On

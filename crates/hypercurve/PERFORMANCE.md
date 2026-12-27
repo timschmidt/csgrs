@@ -5108,6 +5108,17 @@ AddressSanitizer region-Boolean replay completed all 2,509 executions at 5,894
 coverage points and 19,157 feature edges with no finding; LeakSanitizer alone
 remained disabled under ptrace.
 
+### Sturm partitions and crossing checks
+
+The isolator borrows sorted boundaries and stores both endpoint
+variation counts in each pending cell. On the five-root example
+in the [cost review](../../docs/research/feature-tradeoffs.md#sturm-partitions-and-crossing-incidence-27-december-2026),
+strict isolation requested 832 fewer bytes. Checking all five
+crossings as well took 8.07% longer than the earlier call that
+accepted any unique root in the bracket. A rational remainder
+of zero proves that the original equation contains the deflated
+factor. Other selections may require evaluation at the root.
+
 ### Deferred singleton midpoint scans
 
 Root isolation now consumes a certified singleton interval before evaluating

@@ -64718,6 +64718,86 @@ Local evidence branch `rustdoc-rational-sieve-20261227` at
 `docs/evidence/2026-12-27-rational-sieve`
 (121 files, 675,809 bytes, digest `b1a7939c6a312b4738988147e201b4abcd38511fa9f75c5d7ad53f5b11d6ade9`).
 
+## Sturm partitions and crossing incidence (27 December 2026)
+
+Reviewed the closed-interval search and the use of its roots in
+crossing predicates on `2b5d40f5c` and the staged revision. This
+covers P6, P8, P10–11, P14, P19–20 and P35–37 for these paths.
+
+- Read `crates/hypercurve/src/bezier_parameter/sturm_isolation.rs`
+  and `crates/hypercurve/src/bezier_parameter/sturm_isolation/tests.rs`
+  throughout. In `crates/hypercurve/src/bezier_parameter.rs` reviewed
+  repeated deflation, public interval and trace contracts, parity,
+  outgoing sign, polynomial remainder and the selected sign call.
+  Checked use of the retained equation in
+  `crates/hypercurve/src/bezier_parameter/represented_roots.rs`,
+  `crates/hypercurve/src/bezier_topology.rs`,
+  `crates/hypercurve/src/bezier_offset/parallel.rs` and
+  `crates/hypercurve/src/rational_bezier_general.rs`.
+  Other sections of those files remain separate reviews.
+- The earlier strict search used five interval counts and two
+  splits after failing to order a removed scalar against a bound.
+  Now unresolved order stops the partition. The approximate
+  equality consumes a receipt and leaves a strict retry undecided.
+  Deflation requires a decided residual and a smaller degree
+  before restarting. Initialization sorts borrowed boundaries. Each pending
+  cell owns its bounds and carries both endpoint variations. Check storage before retaining another child, a root
+  certificate or the combined result.
+- On t(t − 1)(2t − 1)²(8t² − 8t + 1), the five roots have parity
+  odd, odd, even, odd, odd. The irrational selections retain the
+  same chain for 4(8t² − 8t + 1) on [1/8, 1/4] and [3/4, 7/8].
+  Two builds and eleven counts include four splits to depth two.
+  The midpoint hit costs one more refinement. Tests check
+  every smaller allowance, cancellation, denied rows, retry and
+  the predicate counts under both policies.
+- The release allocator probe rejected each matching request once
+  across five layouts. Eight of twenty parent attempts aborted.
+  All eighteen remaining requests returned `StorageUnavailable`
+  on refusal and reproduced the complete certificate on retry.
+  The final out-of-range skip per layout deliberately trips the
+  probe's unused-refusal assertion. These are selected layout
+  tests. Scalar internals and shared allocations remain separate.
+- Both policies reported a positive crossing for 4t − 3 at the
+  selected positive root of 2t² − 1. Each has one root in [1/2, 1].
+  Both crossing queries now reject this mismatch. For a smaller
+  rational carrier, exact divisibility suffices. A nonzero
+  remainder still permits a shared selected root, as tested with
+  (t + 1)(2t² − 1) and (2t² − 1)². The general sign check handles
+  that case. The [cost review](feature-tradeoffs.md#sturm-partitions-and-crossing-incidence-27-december-2026)
+  records the extra proof cost and the direct evaluation pilot.
+- Compared seven inputs under both policies and seven refinement
+  limits in fresh processes. All 98 isolation results, work records
+  and dispatch traces matched the parent. Running the incidence
+  probe first affected two first-use counts in an exploratory
+  comparison. The isolated runs use the same initialization order.
+  Crossing semantics intentionally changed for invalid selections.
+- Passed 20 focused tests, a broader 334-test selection, 83 tests
+  in five integration targets and 19 doctests. Hypercurve formatting,
+  all-feature all-target Clippy and the all-feature check through
+  Hyperpath, Hyperbrep and csgrs passed. The root manifest still
+  warns about unused `csgrs-wasm-docs` and `doc-image-embed`.
+  Rust 1.95 and WASI passed 17 and 19 focused tests respectively.
+- All expanded names matched documented tests on native (3,391),
+  Rust 1.95 (3,294) and WASI (3,386). Removing each of the eight
+  new comments separately identified its test alone. The ordinary
+  inventory counted 13,089 documented declarations, 314 named
+  exports and 177 implementation members. The test build accounted
+  for all 111 source omissions in the ordinary build. Checked
+  3,460 ordinary and 3,482 test fields, rendered contracts and
+  derived methods. Link checks passed on 604 public, 4,122 private
+  and 5,175 test pages.
+- The repository scan found 1,253 documented block locals and
+  literal documentation for 101,049 of 102,834 parsed declarations.
+  The remaining forms used inner documentation (1,782) or README
+  inclusion (three). Refreshed 42 lexical interval candidates in
+  two owners. These inventories do not certify semantic review
+  of every path or configuration. Full CI was waived for this session.
+
+Local evidence branch `rustdoc-sturm-boundaries-20261227` at
+`fdac00c8cff2f83763007bdd9bb018033e3ed0f1` retains
+`docs/evidence/2026-12-27-sturm-boundaries`
+(175 files, 1,285,054 bytes, digest `39dc61d58c46d3d4ffeb0c839fdf0428c0013da50cfff9b79174f30a9528e6f9`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -64743,10 +64823,12 @@ into generic polynomial copies and derivative rows outside normalization.
 Follow [native base witnesses](#native-base-witnesses-27-december-2026)
 into shared field allocation, scalar arithmetic, certified parameter
 copies, unchecked dense coefficient images and extension maps.
-Follow [rational root reconstruction](#rational-root-reconstruction-27-december-2026)
-into the represented boundary list, sorted boundary variations,
-pending Sturm intervals and isolated root buffers. Check denominator
-clearing and the pending cells in square-free Bernstein isolation.
+Follow [Sturm partitions and crossing incidence](#sturm-partitions-and-crossing-incidence-27-december-2026)
+into `simple_root_classifications`. Verify source correspondence
+and multiplicity across a whole batch before sharing divisibility
+evidence. Check allocation of shared root owners, denominator
+clearing and pending cells in nonrational and square-free
+Bernstein isolation.
 Measure the small-degree conversion path with checked
 storage and work polling intact. Check when an unchanged exact hull
 can safely avoid repeated subdivision without losing a work receipt.

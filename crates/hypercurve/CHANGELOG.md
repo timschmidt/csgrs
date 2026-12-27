@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Bézier crossing tests reject a different root in the same bracket.
+  Closed-interval isolation reports undecided boundary order and
+  stops on refused Sturm partitions, root buffers or coefficient
+  copies. A retry starts with the original polynomial.
 - Square-free Bézier projections count each bisection used to recover
   a rational parameter against the refinement budget. A refused
   integer or residue row stops the search with `StorageUnavailable`.
