@@ -1,7 +1,7 @@
 //! Criterion latency comparisons for the default operation families.
 //! The benchmark group runs the registration functions below. Some
 //! pairs capture different amounts of work, including result conversion.
-//! Named relation and triangle fixtures check their expected answers on each call.
+//! Scalar vector, relation and triangle fixtures check their expected answers on each call.
 
 use std::cmp::Ordering;
 use std::hint::black_box;
@@ -10,8 +10,7 @@ use criterion::Criterion;
 use exactcore_hyper_comparison::linear::{
     InverseCheck, MatrixBinary, VectorBinary, bareiss_determinant_projection,
     bareiss_inverse_projection, matrix_binary_projection, matrix_transpose_projection,
-    vector_binary_projection, vector_cross3_projection, vector_dot_projection,
-    vector_norm_projection,
+    vector_binary_projection, vector_cross3_projection,
 };
 use exactcore_hyper_comparison::lines::{
     Line2IntersectionProjection, line2_intersection_projection,
@@ -23,6 +22,7 @@ use exactcore_hyper_comparison::metrics::{
     plane3_point_distance_projection, point2_distance_projection, point3_distance_projection,
     segment2_point_distance_projection, segment3_point_distance_projection,
 };
+use exactcore_hyper_comparison::vector_benchmark::{self as vectors, VECTOR_PROJECTIONS};
 use exactcore_hyper_comparison::{
     ComplexBinary, ExprBinary, ExprUnary, RELATION_BENCHMARKS, RationalBinary, RationalUnary,
     RealRootCount, TriangleBenchmark, area2, bivariate_eval, bivariate_resultant_eval,
@@ -273,8 +273,17 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
         || complex_left.norm_squared(),
     );
 
-    let left2 = [3, -4];
-    let right2 = [7, 11];
+    for query in VECTOR_PROJECTIONS {
+        pair(
+            criterion,
+            query.id(),
+            || query.oracle(),
+            query.hyper_runner(),
+        );
+    }
+
+    let left2 = vectors::LEFT2;
+    let right2 = vectors::RIGHT2;
     let a2 = Vector2::new(left2.map(r));
     let b2 = Vector2::new(right2.map(r));
     pair(
@@ -291,25 +300,13 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     );
     pair(
         criterion,
-        "vector2.dot",
-        || vector_dot_projection(&left2, &right2).unwrap(),
-        || a2.dot(&b2),
-    );
-    pair(
-        criterion,
-        "vector2.norm",
-        || vector_norm_projection(&left2).unwrap(),
-        || a2.norm(),
-    );
-    pair(
-        criterion,
         "vector2.wedge",
         || area2([0, 0, left2[0], left2[1], right2[0], right2[1]]),
         || a2.wedge(&b2),
     );
 
-    let left3 = [3, -4, 5];
-    let right3 = [7, 11, -13];
+    let left3 = vectors::LEFT3;
+    let right3 = vectors::RIGHT3;
     let a3 = Vector3::new(left3.map(r));
     let b3 = Vector3::new(right3.map(r));
     pair(
@@ -326,25 +323,13 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     );
     pair(
         criterion,
-        "vector3.dot",
-        || vector_dot_projection(&left3, &right3).unwrap(),
-        || a3.dot(&b3),
-    );
-    pair(
-        criterion,
         "vector3.cross",
         || vector_cross3_projection(left3, right3).unwrap(),
         || a3.cross(&b3),
     );
-    pair(
-        criterion,
-        "vector3.norm",
-        || vector_norm_projection(&left3).unwrap(),
-        || a3.norm(),
-    );
 
-    let left4 = [3, -4, 5, -6];
-    let right4 = [7, 11, -13, 17];
+    let left4 = vectors::LEFT4;
+    let right4 = vectors::RIGHT4;
     let a4 = Vector4::new(left4.map(r));
     let b4 = Vector4::new(right4.map(r));
     pair(
@@ -358,18 +343,6 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
         "vector4.subtract",
         || vector_binary_projection(VectorBinary::Subtract, &left4, &right4).unwrap(),
         || &a4 - &b4,
-    );
-    pair(
-        criterion,
-        "vector4.dot",
-        || vector_dot_projection(&left4, &right4).unwrap(),
-        || a4.dot(&b4),
-    );
-    pair(
-        criterion,
-        "vector4.norm",
-        || vector_norm_projection(&left4).unwrap(),
-        || a4.norm(),
     );
 
     let left3m = matrices::LEFT3;

@@ -380,6 +380,15 @@ fn exactcore_matrix_determinant_loses_column_swap_sign_and_position() {
     );
 }
 
+/// A recursive sum of 65,536 expression nodes overflowed a 2 MiB
+/// stack. The sum is 2¹⁶ and its positive root is exactly 2⁸.
+#[test]
+fn long_norm_projects_without_recursive_sum() {
+    let values = vec![1_i64; 65_536];
+    assert_eq!(vector_norm_projection(&values), Ok(256.));
+    assert_eq!(vector_dot_projection(&values, &values), Ok(65_536.));
+}
+
 /// Form small exact differences before any projection. Rounding the
 /// inputs independently would erase the unit in both products.
 #[test]

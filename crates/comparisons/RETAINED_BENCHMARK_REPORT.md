@@ -1,5 +1,10 @@
 # exactCorelib / Hyper retained-native benchmark comparison
 
+The archived vector dot and norm runs projected a scalar only in
+the one-shot CORE adapter. Original aggregates include those runs.
+The [current workloads](INTEGRATION.md#vector-scalar-projections)
+check a projection in each library.
+
 The archived `matrix3.inverse` and `matrix4.inverse` IDs measured
 different outputs. CORE stopped before division. Hyper attempted
 inversion. Original aggregates retain this mismatch. See the
@@ -445,16 +450,16 @@ explicitly as the fourth argument when desired.
 | `real.tan` | matched | 1.20 µs [1.19 µs, 1.29 µs] | 75.56 ns [74.17 ns, 76.36 ns] | Hyper 15.91× | hyper |
 | `triangulation.delaunay_complex` | adapted | 150.64 µs [150.06 µs, 157.31 µs] | 99.34 µs [77.76 µs, 154.51 µs] | Hyper 1.52× | overlap |
 | `vector2.add` | matched | 191.92 ns [191.69 ns, 192.38 ns] | 51.39 ns [51.20 ns, 51.52 ns] | Hyper 3.73× | hyper |
-| `vector2.dot` | matched | 254.05 ns [253.86 ns, 254.61 ns] | 56.96 ns [56.78 ns, 57.34 ns] | Hyper 4.46× | hyper |
-| `vector2.norm` | matched | 176.46 ns [176.30 ns, 176.84 ns] | 88.66 ns [88.45 ns, 88.84 ns] | Hyper 1.99× | hyper |
+| `vector2.dot` | historical-proxy | 254.05 ns [253.86 ns, 254.61 ns] | 56.96 ns [56.78 ns, 57.34 ns] | Hyper 4.46× | hyper |
+| `vector2.norm` | historical-proxy | 176.46 ns [176.30 ns, 176.84 ns] | 88.66 ns [88.45 ns, 88.84 ns] | Hyper 1.99× | hyper |
 | `vector2.subtract` | matched | 194.46 ns [193.79 ns, 194.96 ns] | 53.35 ns [53.29 ns, 53.56 ns] | Hyper 3.64× | hyper |
 | `vector2.wedge` | matched | 228.21 ns [227.04 ns, 244.37 ns] | 57.61 ns [57.36 ns, 57.68 ns] | Hyper 3.96× | hyper |
 | `vector3.add` | matched | 282.23 ns [281.63 ns, 283.02 ns] | 80.27 ns [80.03 ns, 80.39 ns] | Hyper 3.52× | hyper |
 | `vector3.cross` | matched | 907.58 ns [904.42 ns, 911.66 ns] | 189.10 ns [188.66 ns, 189.34 ns] | Hyper 4.80× | hyper |
-| `vector3.dot` | matched | 363.67 ns [362.81 ns, 364.21 ns] | 82.61 ns [82.37 ns, 83.01 ns] | Hyper 4.40× | hyper |
-| `vector3.norm` | matched | 206.92 ns [206.67 ns, 207.36 ns] | 177.73 ns [177.28 ns, 178.70 ns] | Hyper 1.16× | hyper |
+| `vector3.dot` | historical-proxy | 363.67 ns [362.81 ns, 364.21 ns] | 82.61 ns [82.37 ns, 83.01 ns] | Hyper 4.40× | hyper |
+| `vector3.norm` | historical-proxy | 206.92 ns [206.67 ns, 207.36 ns] | 177.73 ns [177.28 ns, 178.70 ns] | Hyper 1.16× | hyper |
 | `vector3.subtract` | matched | 310.06 ns [289.68 ns, 318.32 ns] | 82.31 ns [81.95 ns, 82.78 ns] | Hyper 3.77× | hyper |
 | `vector4.add` | matched | 391.11 ns [390.52 ns, 391.94 ns] | 102.22 ns [102.05 ns, 102.39 ns] | Hyper 3.83× | hyper |
-| `vector4.dot` | matched | 474.93 ns [474.15 ns, 475.54 ns] | 99.30 ns [99.16 ns, 99.47 ns] | Hyper 4.78× | hyper |
-| `vector4.norm` | matched | 256.36 ns [255.77 ns, 257.02 ns] | 244.17 ns [242.74 ns, 245.75 ns] | Hyper 1.05× | hyper |
+| `vector4.dot` | historical-proxy | 474.93 ns [474.15 ns, 475.54 ns] | 99.30 ns [99.16 ns, 99.47 ns] | Hyper 4.78× | hyper |
+| `vector4.norm` | historical-proxy | 256.36 ns [255.77 ns, 257.02 ns] | 244.17 ns [242.74 ns, 245.75 ns] | Hyper 1.05× | hyper |
 | `vector4.subtract` | matched | 390.21 ns [389.38 ns, 393.85 ns] | 104.59 ns [104.32 ns, 104.90 ns] | Hyper 3.73× | hyper |

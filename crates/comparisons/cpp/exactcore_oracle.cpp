@@ -473,9 +473,7 @@ extern "C" int ec_vector_dot_projection(
         const int n = static_cast<int>(count);
         const auto a = comparison_linear::vector(left, n);
         const auto b = comparison_linear::vector(right, n);
-        CORE::BigRat result(0);
-        for (int i = 0; i < n; ++i) result += a[i] * b[i];
-        return project(numeric(result), out);
+        return project(comparison_linear::dot_projection(a, b), out);
     });
 }
 
@@ -512,12 +510,9 @@ extern "C" int ec_vector_norm_projection(
     if (count > std::numeric_limits<std::uint32_t>::max()) return -6;
     if (!count) return project(0, out);
     return checked_query([&]() -> int {
-        CORE::Expr sum(0);
-        for (std::size_t i = 0; i < count; ++i) {
-            const CORE::Expr value = integer_expression(values[i]);
-            sum += value * value;
-        }
-        return project(sqrt(sum).doubleValue(), out);
+        return project(comparison_linear::norm_projection(count, [values](std::size_t i) {
+            return comparison_linear::component(values[i]);
+        }), out);
     });
 }
 

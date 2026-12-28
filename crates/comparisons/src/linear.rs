@@ -210,7 +210,10 @@ pub fn vector_cross3_projection(left: [i64; 3], right: [i64; 3]) -> Result<[f64;
 }
 
 /// Project the Euclidean norm through CORE's square-root expression.
-/// The native expression loop admits at most `u32::MAX` entries.
+/// The adapter accumulates rational squares before building one root,
+/// keeping expression depth independent of the number of components.
+/// Counts above `u32::MAX` fail with −6. Empty input projects to zero.
+/// The finite observation need not be correctly rounded.
 pub fn vector_norm_projection(values: &[i64]) -> Result<f64, OracleError> {
     let mut out = 0.0;
     // SAFETY: the native call borrows only this slice and one writable scalar.
@@ -427,6 +430,9 @@ mod tests {
                 -6
             );
             assert_eq!(ec_vector_norm_projection(1, std::ptr::null(), &mut out), -1);
+            if let Some(oversized) = (u32::MAX as usize).checked_add(1) {
+                assert_eq!(ec_vector_norm_projection(oversized, &entry, &mut out), -6);
+            }
             assert_eq!(
                 ec_bareiss_determinant_projection(1, &entry, std::ptr::null_mut()),
                 -1

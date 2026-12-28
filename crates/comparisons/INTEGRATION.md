@@ -86,6 +86,46 @@ determinant still fails on this same input. For the singular square
 [[1, 2], [2, 4]], the zero block also differs from the true adjugate
 [[4, −2], [−2, 1]].
 
+## Vector scalar projections
+
+The pinned CORE header declares two competing `dotProduct` templates.
+With GCC, a call on `VectorT<BigRat>` is ambiguous. Instantiating
+`VectorT<Expr>::norm()` also fails at its internal dot product.
+The [adapter](cpp/linear_inputs.h) composes rational products and
+sums explicitly. These rows measure adapted operations.
+
+The dot product accepts equally sized slices up to the signed native
+`int` limit. Norms accept up to `u32::MAX` components. Both return
+zero on empty input. For a norm, the adapter accumulates squares in
+one rational and constructs one square root expression. The earlier
+chain of additions crashed on 65,536 ones with a 2 MiB stack. The
+[regression](tests/linear_algebra.rs) requires a projected norm of
+256. Arithmetic and allocation costs still depend on the input.
+
+The [fixture table](src/vector_benchmark.rs) supplies prefixes of
+(3, −4, 5, −6) and (7, 11, −13, 17). Select the dimension with
+`vector2.`, `vector3.` or `vector4.`.
+
+| Suffix | Two components | Three components | Four components |
+| --- | ---: | ---: | ---: |
+| `dot_projection` | −23 | −88 | −190 |
+| `norm_projection` | 5 | √50 | √86 |
+
+Each iteration includes conversion to binary64 and checks the result.
+Integer targets require equality. For each irrational norm, the closed
+range includes the nearest binary64 value and its two immediate
+neighbors. These bounds apply only to these fixtures. The direct
+CORE path also constructs the input. Retained native and Hyper runs
+lift it once. A failed check stops the retained native loop with −2
+or panics in the Rust runner.
+
+Archived `dot` and `norm` IDs measured a projection only on the
+one-shot CORE path. Rust stopped at a real object. The retained CORE
+loop stopped at a rational dot product or a square root expression.
+The [analyzers](scripts/measurement-status.mjs) mark the old adapter
+pairs `historical-mismatch` and the retained pairs `historical-proxy`.
+Keep those results separate from the six current measurements.
+
 ## Verified inverse products
 
 For input A, let d and B denote the scalar and block from augmented

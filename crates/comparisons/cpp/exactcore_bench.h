@@ -29,6 +29,14 @@ ec_benchmark_fixture *ec_benchmark_relation_new(int family, int operation,
                                                 const int64_t *coordinates,
                                                 size_t count, int expected);
 
+/* Copy count entries (2 through 4) from each supplied vector. A null
+ * right selects the left norm, otherwise compute the dot product. Reject
+ * missing left, invalid count, nonfinite or reversed bounds and construction
+ * failure with null. Each binary64 result must lie in [low, high]. */
+ec_benchmark_fixture *ec_benchmark_vector_projection_new(size_t count, const int64_t *left,
+                                                        const int64_t *right,
+                                                        double low, double high);
+
 /* Copy 9 or 16 row-major entries. Return null on malformed input or
  * construction failure. Each iteration normalizes the rational block
  * and fails on a zero divisor or a nonidentity product in either order. */

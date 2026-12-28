@@ -44,7 +44,7 @@ require both exact identity products on every iteration.
 
 The same review date includes a [planar segment correction](INTEGRATION.md#planar-line-and-segment-observations).
 A collapsed operand inside another segment exposed a dimension error.
-The headline counts include this divergence and all six entry points
+The headline counts include this divergence and all seven entry points
 in the [retained fixture header](cpp/exactcore_bench.h).
 
 The [planar metrics](INTEGRATION.md#planar-metrics) review reproduced
@@ -80,8 +80,8 @@ There is a substantial, useful common kernel. exactCore and Hyper agree througho
 the tested domains for exact rational arithmetic, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 45 match
-directly, 5 match after an explicit convention adapter, 14 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 43 match
+directly, 7 match through explicit adapters, 14 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -111,11 +111,11 @@ The historical counterexample table below identifies later changes in test statu
 | Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
 | Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 45 (69.2% of all rows) |
-| Adapted/convention matches | 5 (7.7%) |
+| Direct matches | 43 (66.2% of all rows) |
+| Adapted/convention matches | 7 (10.8%) |
 | Known divergences | 14 (21.5%) |
 | Unsafe blocked family | 1 (1.5%) |
-| Native exactCore C ABI entry points | 62 (56 oracle + 6 benchmark-fixture) |
+| Native exactCore C ABI entry points | 63 (56 oracle + 7 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
 | Ignored counterexample tests | 19 |
 | Paired benchmark cases | 160 (480 Criterion functions across three tiers) |
@@ -124,7 +124,7 @@ The historical counterexample table below identifies later changes in test statu
 tables, property domains, degeneracies, and witnesses actually exercised. It is
 strong differential evidence, not a proof for every possible input. “Adapted”
 means the mathematical information overlaps but an intentional convention,
-precondition, or output normalization differs. “Divergent” means a concrete safe
+precondition, output normalization or composition of primitives differs. “Divergent” means a concrete safe
 counterexample is preserved. “Blocked” means running the pair would be unsound or
 the crate cannot currently be built without changing the subjects under audit.
 
@@ -217,7 +217,7 @@ Those are Hyper-only rather than failed comparisons.
 | Facility | exactCore support | Hyper relationship |
 |---|---|---|
 | Complex numbers | Generic `ComplexT`, Cartesian and polar construction, `+ - * /`, equality, real/imaginary parts, argument and modulus | Arithmetic and squared norm match `hyperlattice::Complex`; Hyper convenience operations composed from these are not double-counted |
-| Vectors | Dynamic `VectorT`, arithmetic, dot product, norm, and 3D cross product | Compared with fixed `Vector2`, `Vector3`, and `Vector4`; common operations match |
+| Vectors | Dynamic `VectorT`, arithmetic, dot product, norm, and 3D cross product | Compared with fixed `Vector2`, `Vector3` and `Vector4`. [Dot and norm projections](INTEGRATION.md#vector-scalar-projections) use arithmetic composed by the adapter. |
 | Matrices | Dynamic `MatrixT`, arithmetic, transpose, fraction-free determinant, adjugate and inverse | Compared with `Matrix3`/`Matrix4`; both Bareiss queries diverge on column pivots |
 | Univariate polynomials | `Polynomial`: arithmetic, composition, differentiation, pseudo-remainder, resultants, discriminant helper, GCD, square-free helpers | Broad direct overlap with `hypersolve`; the repeated-root fixture exposes a resultant magnitude error and the discriminant has different normalization |
 | Root algorithms | Sturm and Descartes counting/isolation, refinement, root bounds | Both implementations count the three integer roots of the historical cubic in the December check |
@@ -349,10 +349,10 @@ fixtures have exactly representable components. Larger inputs can lose bits.
 |---|---|---|---|---|
 | `complex-binary` | matched | `ComplexT + - * /` | `Complex` operators | Exact rational real and imaginary components agree |
 | `complex-norm` | matched | squared modulus | `Complex::norm_squared` | Exact rational result agrees |
-| `vector-dot` | matched | dynamic-vector dot product | `Vector2/3/4::dot` | Dimensions 2, 3 and 4 agree |
+| `vector-dot` | adapted | rational product sum | `Vector2/3/4::dot` | The pinned dot templates are ambiguous. The adapter projects the sum once. |
 | `vector-binary` | matched | vector addition/subtraction | fixed-vector operators | Components agree in dimensions 2, 3 and 4 |
 | `vector-cross` | matched | 3D cross product | `Vector3::cross` | Exact integer components agree |
-| `vector-norm` | matched | norm and squared norm | fixed-vector norm APIs | Zero and nonzero vectors agree; 2D wedge is cross-checked through signed area |
+| `vector-norm` | adapted | rational sum of squares and expression root | fixed-vector norm APIs | Includes zero and a 65,536-component native regression. The paired projections cover dimensions 2–4. |
 | `matrix-determinant` | divergent | fraction-free Bareiss determinant | `Matrix3/4::determinant` | Ordinary samples agree, but exactCore returns the wrong result when a required column pivot is not the current column |
 | `matrix-binary` | matched | matrix addition/subtraction/multiplication | `Matrix3/4` operators | Row-major 3×3 and 4×4 results agree |
 | `matrix-transpose` | matched | matrix transpose | `Matrix3/4::transpose` | Exact entries agree |

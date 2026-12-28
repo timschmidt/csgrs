@@ -85,6 +85,11 @@ test("polynomial and geometric eligibility survives Criterion report generation"
       "path.circle_point_membership", "path.circle_circle_relation",
     ]) expected[id + suffix] = "adapted";
   }
+  const vectors = [2, 3, 4].flatMap((n) => ["vector" + n + ".norm", "vector" + n + ".dot"]);
+  for (const id of vectors) {
+    expected[id] = "historical-proxy";
+    expected[id + "_projection"] = "adapted";
+  }
   for (const operation of Object.keys(expected)) {
     for (const implementation of ["exactCorelib", "exactCorelib-retained", "hypersolve"]) {
       const directory = path.join(root, operation, implementation, "new");
@@ -109,6 +114,9 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     });
     const { rows } = JSON.parse(output);
     const statuses = Object.fromEntries(rows.map((row) => [row.operation, row.semanticStatus]));
+    for (const id of vectors) {
+      expected[id] = tier === "adapter" ? "historical-mismatch" : "historical-proxy";
+    }
     assert.deepEqual(statuses, {
       ...expected,
       "bivariate.resultant": tier === "adapter" ? "historical-proxy" : "historical-mismatch",
@@ -130,6 +138,10 @@ test("both memory tables qualify archived polynomial and geometry workloads", ()
     assert.equal(markdown.split(`${id} (${expected})`).length - 1, 2);
   };
   for (let i = 0; i <= 4; i++) check("polynomial.binary_" + i, "historical-proxy");
+  for (const n of [2, 3, 4]) {
+    check("vector" + n + ".norm", "historical-proxy");
+    check("vector" + n + ".dot", "historical-proxy");
+  }
   for (const order of [3, 4]) {
     check("matrix" + order + ".inverse", "historical-mismatch");
     check("matrix" + order + ".determinant", "divergent-family");

@@ -15,6 +15,7 @@ use hypermesh::MeshContext;
 use hyperreal::{Rational, Real, RealSign};
 
 use crate::matrix_benchmark::{self as matrices, matrix3, matrix4};
+use crate::vector_benchmark::{self as vectors, VectorProjection};
 use crate::{
     COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
     cubic_benchmark, curve_benchmark, mesh_benchmark, mesh_benchmark::p3, path_benchmark,
@@ -281,40 +282,41 @@ fn complex_runner(id: &str) -> Option<Runner> {
 /// Select a fixed integer vector pair by dimension. The validated operation
 /// selects arithmetic, dot product, norm, planar wedge or spatial cross product.
 fn vector_runner(id: &str) -> Option<Runner> {
-    let operation = id.split_once('.')?.1.to_owned();
-    match id.split_once('.')?.0 {
+    if let Some(query) = VectorProjection::find(id) {
+        let run = query.hyper_runner();
+        return Some(Box::new(move || {
+            black_box(run());
+        }));
+    }
+    let (prefix, operation) = id.split_once('.')?;
+    let operation = operation.to_owned();
+    match prefix {
         "vector2" => {
-            let left = Vector2::new([r(3), r(-4)]);
-            let right = Vector2::new([r(7), r(11)]);
+            let left = Vector2::new(vectors::LEFT2.map(r));
+            let right = Vector2::new(vectors::RIGHT2.map(r));
             Some(Box::new(move || match operation.as_str() {
                 "add" => drop(black_box(&left + &right)),
                 "subtract" => drop(black_box(&left - &right)),
-                "dot" => drop(black_box(left.dot(&right))),
-                "norm" => drop(black_box(left.norm())),
                 "wedge" => drop(black_box(left.wedge(&right))),
                 _ => unreachable!(),
             }))
         }
         "vector3" => {
-            let left = Vector3::new([r(3), r(-4), r(5)]);
-            let right = Vector3::new([r(7), r(11), r(-13)]);
+            let left = Vector3::new(vectors::LEFT3.map(r));
+            let right = Vector3::new(vectors::RIGHT3.map(r));
             Some(Box::new(move || match operation.as_str() {
                 "add" => drop(black_box(&left + &right)),
                 "subtract" => drop(black_box(&left - &right)),
-                "dot" => drop(black_box(left.dot(&right))),
                 "cross" => drop(black_box(left.cross(&right))),
-                "norm" => drop(black_box(left.norm())),
                 _ => unreachable!(),
             }))
         }
         "vector4" => {
-            let left = Vector4::new([r(3), r(-4), r(5), r(-6)]);
-            let right = Vector4::new([r(7), r(11), r(-13), r(17)]);
+            let left = Vector4::new(vectors::LEFT4.map(r));
+            let right = Vector4::new(vectors::RIGHT4.map(r));
             Some(Box::new(move || match operation.as_str() {
                 "add" => drop(black_box(&left + &right)),
                 "subtract" => drop(black_box(&left - &right)),
-                "dot" => drop(black_box(left.dot(&right))),
-                "norm" => drop(black_box(left.norm())),
                 _ => unreachable!(),
             }))
         }

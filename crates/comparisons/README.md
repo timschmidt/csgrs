@@ -257,7 +257,9 @@ compared.
 The oracle and Hyper calls run in the same process with the same integer or
 rational input. Decimal queries compare exact fractions as text.
 [Vector and matrix queries](INTEGRATION.md#linear-projections) observe
-binary64 projections, even for rational results. The [inverse
+binary64 projections, even for rational results. The [scalar vector
+benchmarks](INTEGRATION.md#vector-scalar-projections) check the
+projected dot product or norm in every iteration. The [inverse
 check](INTEGRATION.md#verified-inverse-products) uses both exact
 matrix products independently of those projections.
 Algebraic/transcendental values and Euclidean distances are compared

@@ -93,6 +93,11 @@ int main() {
     assert(remaining == -1);
     assert(ec_vector_dot_projection(4, a, a, &scalar) == 0 && scalar == 30);
     remaining = 0;
+    assert(ec_vector_norm_projection(4, a, &scalar) == -5 && scalar == 30);
+    assert(remaining == -1);
+    assert(ec_vector_norm_projection(2, a + 2, &scalar) == 0 && scalar == 5);
+    scalar = 30;
+    remaining = 0;
     assert(ec_bareiss_inverse_projection(2, a, &scalar, result, &check) == -5);
     assert(remaining == -1 && scalar == 30 && check == -1);
     assert(ec_bareiss_inverse_projection(2, a, &scalar, result, &check) == 0 && scalar == -2 && check == 2);

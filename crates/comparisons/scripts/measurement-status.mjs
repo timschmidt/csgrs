@@ -2,6 +2,14 @@
 // different queries. Other numbered runs often stopped at a classifier,
 // determinant or orientation without reducing it to the named result.
 export function measurementWarning(operation, tier = "retained") {
+  // Only the archived one-shot CORE call projected a scalar. Both
+  // retained loops stopped at their native result objects.
+  if (/^vector[234]\.(dot|norm)$/.test(operation)) {
+    return tier === "adapter" ? "historical-mismatch" : "historical-proxy";
+  }
+  // The native vector templates fail to instantiate. Both adapter tiers
+  // compose rational products and sums and project their scalar result.
+  if (/^vector[234]\.(dot|norm)_projection$/.test(operation)) return "adapted";
   // Archived CORE runs stopped at the raw block and scalar. Exact
   // product checks qualify the new fixtures, but the pivot defect remains.
   if (/^matrix[34]\.inverse$/.test(operation)) return "historical-mismatch";

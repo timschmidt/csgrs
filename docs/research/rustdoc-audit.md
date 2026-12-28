@@ -64386,6 +64386,81 @@ Local evidence branch `rustdoc-inverse-comparison-20261228` at
 `9ba3a78e5d7d9e6b1be779b38bb0d1ee63fc2c4e` retains `docs/evidence/2026-12-28-inverse-comparison`
 (96 files, 310,797 bytes, digest `42b81fda24973a1655030c64e19d9f63cb84084a23bb0f282c8bd6a64a4d2423`).
 
+## Vector scalar projections (28 December 2026)
+
+Followed [verified inverse products](#verified-inverse-products-28-december-2026)
+into comparison scalar observations under P6, P28–30 and P35–37.
+The harness owns its C adapter, failure boundary and cost labels.
+
+**Reproduction.** With a 2 MiB stack on `9721113f3`, vectors of
+1,024 and 16,384 ones gave 32 and 128. A fresh process with 65,536
+ones exited on SIGSEGV. The one-shot norm built a chain of expression
+additions. Two separate C++ probes found the ambiguous `dotProduct`
+overloads in the pinned CORE header, both on rational vectors and
+inside the expression vector norm. Neither measurement calls those
+templates. Both are now classified as adapted.
+
+Read the affected paths in `crates/comparisons/src/linear.rs`,
+`crates/comparisons/cpp/exactcore_oracle.h`,
+`crates/comparisons/cpp/exactcore_oracle.cpp` and
+`crates/comparisons/cpp/linear_inputs.h`. The dot result and norm
+radicand use rational sums. Constructing only the final root keeps
+the expression depth independent of length. The original long
+input gave 256 on the same stack. Preserved it in
+`crates/comparisons/tests/linear_algebra.rs` with the exact self-dot.
+The linear module tests cover the oversized dimension guard and
+empty input. Checked allocation refusal and retry in
+`crates/comparisons/tests/native_allocations.cpp`.
+The count guards give no total resource bound.
+
+Reviewed `crates/comparisons/src/vector_benchmark.rs`, including the
+six scalar fixtures, exact integer expectations, adjacent binary64
+bounds, wrong-answer retries and malformed inputs. Traced norm and
+dot through `crates/hyperlattice/src/vector.rs` and projection in
+`crates/hyperreal/src/real/convert.rs`. Followed setup and result
+checks through `crates/comparisons/src/lib.rs`,
+`crates/comparisons/cpp/exactcore_bench.h`,
+`crates/comparisons/cpp/exactcore_bench.cpp`,
+`crates/comparisons/src/memory_operations.rs` and
+`crates/comparisons/benches/comparable.rs`. The first fixture enum
+reserved space for the largest operand pair. Replaced it with
+dimension-specific closures. See the [allocation record](feature-tradeoffs.md#vector-scalar-projections-28-december-2026).
+Each loop now checks a projected scalar. The irrational targets
+allow the nearest binary64 value and its neighbors. No general
+rounding or exact equality guarantee follows.
+
+Reviewed the [ID changes](../MIGRATIONS.md#vector-scalar-projections-2026-12-28)
+in `crates/comparisons/src/operation_catalog.rs` and registration in
+`crates/comparisons/tests/coverage_manifest.rs`. Checked each table's
+production calls separately. Updated `crates/comparisons/coverage/comparable-api.tsv`
+and `crates/comparisons/COMPARISON_REPORT.md`. The old adapter pair
+projected only CORE. Retained runs stopped at result objects.
+Reproduced the missing qualifications with
+`crates/comparisons/scripts/test-analyze-criterion.mjs` and checked
+`crates/comparisons/scripts/measurement-status.mjs` through both
+Criterion tiers and both memory reports. Historical aggregates
+retain their original inputs. See the [projection contract](../../crates/comparisons/INTEGRATION.md#vector-scalar-projections).
+
+**Validation.** Serialized tests passed 205 with 18 ignored under all
+features and 163 with 13 ignored by default. Targeted release tests
+passed 82 with one ignored. Passed 417 benchmark smoke cases, 20 Node
+tests, 26 Python tests including an optimized repeat, all-target
+all-feature comparison Clippy with warnings denied, formatting,
+14 interval tests and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 453 library declarations and 30 fields, 41 private and 34
+public derived methods and links on 335 private and 191 public pages.
+Checked 152 worker declarations, 49 fields, 19 derived methods and
+links on 76 pages. Checked test and benchmark JSON and matched 97
+registrations across five targets. Matched 115 integration digests
+and 1,265 documented block locals. Of 103,417 parsed declarations,
+101,614 used literal documentation, 1,800 used inner module
+documentation and three included READMEs. Semantic review remains open.
+
+Local evidence branch `rustdoc-vector-comparison-20261228` at
+`8a342188e6f5344ebec706afcb966997701d94fd` retains `docs/evidence/2026-12-28-vector-comparison`
+(110 files, 404,465 bytes, digest `c4260a0e7dd35be6b81a451beec7512cc5366c97dec2f097cb558473087d4fe0`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64396,11 +64471,11 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [verified inverse products](#verified-inverse-products-28-december-2026)
-into vector norm and dot product measurements in
-`crates/comparisons/src/linear.rs` and
-`crates/comparisons/cpp/exactcore_bench.cpp`. Check evaluation
-and projection boundaries across both timing tiers and memory runs.
+actually run for each adapter. Follow [vector scalar projections](#vector-scalar-projections-28-december-2026)
+into binary vector and matrix projections, including the planar wedge
+through signed area. Check input conversion and result materialization
+in `crates/comparisons/src/linear.rs` and
+`crates/comparisons/cpp/exactcore_bench.cpp`.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

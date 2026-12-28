@@ -1,5 +1,10 @@
 # exactCorelib / Hyper complete memory-sweep results
 
+The archived vector dot and norm runs projected a scalar only in
+the one-shot CORE adapter. Original aggregates include those runs.
+The [current workloads](INTEGRATION.md#vector-scalar-projections)
+check a projection in each library.
+
 The archived `matrix3.inverse` and `matrix4.inverse` IDs measured
 different outputs. CORE stopped before division. Hyper attempted
 inversion. Original aggregates retain this mismatch. See the

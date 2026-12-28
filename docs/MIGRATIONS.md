@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Vector scalar projections (2026-12-28)
+
+In comparison timing and memory runs, replace the `dot` and `norm`
+suffixes for `vector2`, `vector3` and `vector4` with `dot_projection`
+and `norm_projection`. Keep old measurements under their original IDs.
+Each new run [checks a finite scalar](../crates/comparisons/INTEGRATION.md#vector-scalar-projections).
+
+Native retained callers pass two to four signed components per vector
+and the closed acceptance range to `ec_benchmark_vector_projection_new`.
+Pass a null second vector for the norm. Rust callers select an ID
+through `PreparedBenchmark::new`. The one-shot signatures are unchanged.
+
 ## Verified inverse products (2026-12-28)
 
 In the comparison harness, read `BareissInverseProjection.inverse_check`

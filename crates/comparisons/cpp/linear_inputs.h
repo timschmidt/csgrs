@@ -3,6 +3,7 @@
 
 // Included after CORE's double and long macros are removed. Both the
 // retained fixtures and the one-shot adapter supply checked dimensions.
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -25,6 +26,28 @@ inline VectorT<CORE::BigRat> vector(const std::int64_t *values, int count) {
     VectorT<CORE::BigRat> result(count);
     for (int i = 0; i < count; ++i) result[i] = component(values[i]);
     return result;
+}
+
+// Both paths project a completed rational dot product. The pinned
+// VectorT friend declaration and free dotProduct template disagree.
+inline double dot_projection(const VectorT<CORE::BigRat> &a,
+                             const VectorT<CORE::BigRat> &b) {
+    CORE::BigRat result(0);
+    for (int i = 0; i < a.dimension(); ++i) result += a[i] * b[i];
+    return result.doubleValue();
+}
+
+// Accumulate in a single rational. A chain of Expr additions can
+// exhaust the thread stack during evaluation or destruction. Read one
+// component at a time to preserve the direct adapter's size_t indexing.
+template <class Read>
+double norm_projection(std::size_t count, Read read) {
+    CORE::BigRat sum(0);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto &value = read(i);
+        sum += value * value;
+    }
+    return sqrt(CORE::Expr(sum)).doubleValue();
 }
 
 inline MatrixT<CORE::BigRat> matrix(const std::int64_t *values, int order) {

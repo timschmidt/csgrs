@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Vector scalar projections (28 December 2026)
+
+**Keep the rational accumulator and checked projections.** The
+[comparison review](rustdoc-audit.md#vector-scalar-projections-28-december-2026)
+reproduced a stack failure at 65,536 components. A single sum
+followed by one root completed that case on the same 2 MiB stack.
+The first Rust fixture stored space for the largest pair in every
+case. Specializing the closure at setup reduced tracked live payload
+on all six inputs, including 656 to 328 bytes for the planar norm.
+Rust now pays for a boxed call in the timing loop.
+
+Each entry gives tracked payload bytes at `9721113f3` and with
+the new projection checks. Isolated debug workers ran eight
+iterations per norm. Traffic includes requested reallocations.
+
+| Library and dimension | Fixture live | Loop traffic | Peak growth | Live after drop |
+| --- | ---: | ---: | ---: | ---: |
+| CORE 2 | 872 → 184 | 7,360 → 8,000 | 888 → 800 | 0 → 0 |
+| CORE 3 | 1,280 → 248 | 9,152 → 9,536 | 1,112 → 912 | 0 → 0 |
+| CORE 4 | 1,672 → 312 | 10,944 → 10,176 | 1,336 → 912 | 0 → 0 |
+| Hyper 2 | 636 → 328 | 800 → 800 | 592 → 592 | 1,008 → 800 |
+| Hyper 3 | 940 → 480 | 2,144 → 2,144 | 1,432 → 1,432 | 1,984 → 1,672 |
+| Hyper 4 | 1,244 → 632 | 3,032 → 3,032 | 1,504 → 1,504 | 2,192 → 1,776 |
+
+Dot fixtures retained 24 fewer bytes for CORE and three fewer
+for Hyper. Their loop traffic, peak growth and residuals were
+unchanged. Residuals include state retained by the process.
+The development oracle and benchmark object text changed by
+−172 and +209 bytes on x86-64. Benchmark data fell by 80 bytes.
+No shipped binary changes. These samples give no total memory
+bound or speed comparison across the different output contracts.
+Revisit the adaptations if the upstream templates change.
+
 ### Verified inverse products (28 December 2026)
 
 **Keep the exact checks in the comparison harness.** The

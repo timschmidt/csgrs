@@ -58,6 +58,8 @@ int ec_vector_dot_projection(size_t count, const int64_t *left, const int64_t *r
 int ec_vector_binary_projection(int operation, size_t count, const int64_t *left,
                                 const int64_t *right, double *out);
 int ec_vector_cross3_projection(const int64_t *left, const int64_t *right, double *out);
+/* Sum squares exactly without a recursive expression chain. Counts above
+ * UINT32_MAX return -6 before access. Only the final root is projected. */
 int ec_vector_norm_projection(size_t count, const int64_t *values, double *out);
 int ec_matrix_binary_projection(int operation, size_t order, const int64_t *left,
                                 const int64_t *right, double *out);

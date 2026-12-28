@@ -173,7 +173,7 @@ fn benchmark_operation_ids(source: &str) -> BTreeSet<String> {
     ids
 }
 
-/// Require the four timing targets and their shared relation table to cover
+/// Require the four timing targets and their shared relation and vector tables to cover
 /// the memory catalog exactly. Check that the target registers the table.
 #[test]
 fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
@@ -194,6 +194,14 @@ fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
         assert!(
             benchmark_ids.insert(query.id().to_owned()),
             "duplicate relation {}",
+            query.id()
+        );
+    }
+    assert!(benchmark_source.contains("for query in VECTOR_PROJECTIONS"));
+    for query in exactcore_hyper_comparison::vector_benchmark::VECTOR_PROJECTIONS {
+        assert!(
+            benchmark_ids.insert(query.id().to_owned()),
+            "duplicate vector projection {}",
             query.id()
         );
     }
@@ -383,6 +391,15 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         "the independently checked three-root cubic must be recorded in the manifest"
     );
 
+    for family in ["vector-dot", "vector-norm"] {
+        assert!(
+            comparison_rows
+                .iter()
+                .any(|row| row[0] == family && row[1] == "adapted"),
+            "{family} uses arithmetic composed in the adapter"
+        );
+    }
+
     let expected_divergences = [
         "matrix-determinant",
         "matrix-adjugate-inverse",
@@ -433,8 +450,29 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
 
     let tests = source_tree(&root.join("tests"));
     let mut benches = source_tree(&root.join("benches"));
-    assert!(benches.contains("query.oracle()"));
-    benches.push_str(&fs::read_to_string(root.join("src/relation_benchmark.rs")).unwrap());
+    for (marker, source, hyper) in [
+        (
+            "for &query in RELATION_BENCHMARKS {",
+            "relation_benchmark",
+            "query.hyper_runner(POLICY)",
+        ),
+        (
+            "for query in VECTOR_PROJECTIONS {",
+            "vector_benchmark",
+            "query.hyper_runner()",
+        ),
+    ] {
+        let (_, tail) = benches.split_once(marker).expect("table registration");
+        let (registration, _) = tail.split_once("\n    }").expect("end of benchmark loop");
+        for call in ["pair(", "query.id()", "query.oracle()", hyper] {
+            assert!(registration.contains(call), "{marker} missing {call}");
+        }
+        let helpers = fs::read_to_string(root.join(format!("src/{source}.rs"))).unwrap();
+        let (production, _) = helpers
+            .split_once("#[cfg(test)]")
+            .expect("fixture regression tests");
+        benches.push_str(production);
+    }
     assert!(benches.contains("query.oracle_runner(),"));
     benches.push_str(&fs::read_to_string(root.join("src/triangle_benchmark.rs")).unwrap());
     assert!(benches.contains("planar_benchmark::native_delaunay,"));
@@ -573,6 +611,12 @@ fn exhaustive_report_mentions_every_manifest_row_and_crate() {
 fn checked_workloads_replace_archived_ids() {
     for (archive, current) in [
         ("real.sign", "real.sin_sign"),
+        ("vector2.dot", "vector2.dot_projection"),
+        ("vector2.norm", "vector2.norm_projection"),
+        ("vector3.dot", "vector3.dot_projection"),
+        ("vector3.norm", "vector3.norm_projection"),
+        ("vector4.dot", "vector4.dot_projection"),
+        ("vector4.norm", "vector4.norm_projection"),
         ("matrix3.inverse", "matrix3.inverse_products"),
         ("matrix4.inverse", "matrix4.inverse_products"),
         ("polynomial.evaluate", "polynomial.horner_at_7"),

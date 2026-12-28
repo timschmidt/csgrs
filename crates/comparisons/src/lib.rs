@@ -66,6 +66,7 @@ pub mod spatial;
 /// Shared spatial triangle inputs and checked Boolean projections.
 mod triangle_benchmark;
 pub mod triangles;
+pub mod vector_benchmark;
 
 /// All concrete Criterion IDs, including feature-specific suites.
 pub use operation_catalog::COMPARABLE_OPERATION_IDS;
@@ -119,6 +120,15 @@ unsafe extern "C" {
         coordinates: *const i64,
         count: usize,
         expected: c_int,
+    ) -> *mut NativeBenchmarkFixture;
+    /// Copy two to four components per input. A null right pointer
+    /// selects the norm. Each projection must fall in the closed range.
+    fn ec_benchmark_vector_projection_new(
+        count: usize,
+        left: *const i64,
+        right: *const i64,
+        low: f64,
+        high: f64,
     ) -> *mut NativeBenchmarkFixture;
     /// Retain one 3×3 or 4×4 integer matrix, or return null on failure.
     fn ec_benchmark_inverse_new(count: usize, values: *const i64) -> *mut NativeBenchmarkFixture;
@@ -315,6 +325,8 @@ impl PreparedBenchmark {
                 )
             };
             (native, "ec_benchmark_triangle_new")
+        } else if let Some(query) = vector_benchmark::VectorProjection::find(operation_id) {
+            (query.native(), "ec_benchmark_vector_projection_new")
         } else if let Some(input) = matrix_benchmark::inverse_input(operation_id) {
             // SAFETY: the complete square lives through the native copy.
             let native = unsafe { ec_benchmark_inverse_new(input.len(), input.as_ptr()) };

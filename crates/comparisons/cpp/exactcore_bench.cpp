@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -472,14 +473,6 @@ ec_benchmark_fixture *vector_fixture(const std::string &id) {
       const VectorT<CORE::BigRat> result = state->left - state->right;
       benchmark_observe(result);
     });
-  if (suffix == "dot")
-    return fixture([state]() {
-      CORE::BigRat result(0);
-      for (int index = 0; index < state->left.dimension(); ++index) {
-        result += state->left[index] * state->right[index];
-      }
-      benchmark_observe(result);
-    });
   if (suffix == "cross" && dimension == 3)
     return fixture([state]() {
       const VectorT<CORE::BigRat> result = state->left.cross(state->right);
@@ -491,21 +484,6 @@ ec_benchmark_fixture *vector_fixture(const std::string &id) {
           state->left[0] * state->right[1] - state->left[1] * state->right[0];
       benchmark_observe(result);
     });
-  if (suffix == "norm") {
-    const std::shared_ptr<std::vector<CORE::Expr>> expr_values(
-        new std::vector<CORE::Expr>());
-    for (std::size_t index = 0; index < left.size(); ++index) {
-      expr_values->push_back(expression(left[index]));
-    }
-    return fixture([expr_values]() {
-      CORE::Expr squared(0);
-      for (std::size_t index = 0; index < expr_values->size(); ++index) {
-        squared += (*expr_values)[index] * (*expr_values)[index];
-      }
-      const CORE::Expr result = sqrt(squared);
-      benchmark_observe(result);
-    });
-  }
   return 0;
 }
 
@@ -1503,6 +1481,35 @@ ec_benchmark_relation_new(int family, int operation,
     }
   } catch (...) {
     return 0;
+  }
+}
+
+extern "C" ec_benchmark_fixture *
+ec_benchmark_vector_projection_new(std::size_t count, const std::int64_t *left,
+                                   const std::int64_t *right, double low, double high) {
+  if (!left || count < 2 || count > 4 ||
+      !std::isfinite(low) || !std::isfinite(high) || low > high)
+    return nullptr;
+  try {
+    const int n = static_cast<int>(count);
+    const auto a = comparison_linear::vector(left, n);
+    const auto check = [low, high](double result) {
+      if (!(low <= result && result <= high))
+        throw std::runtime_error("unexpected vector projection");
+      benchmark_observe(result);
+    };
+    if (!right)
+      return fixture([a, count, check]() {
+        check(comparison_linear::norm_projection(count, [&a](std::size_t i) -> const CORE::BigRat & {
+          return a[static_cast<int>(i)];
+        }));
+      });
+    const auto b = comparison_linear::vector(right, n);
+    return fixture([a, b, check]() {
+      check(comparison_linear::dot_projection(a, b));
+    });
+  } catch (...) {
+    return nullptr;
   }
 }
 
