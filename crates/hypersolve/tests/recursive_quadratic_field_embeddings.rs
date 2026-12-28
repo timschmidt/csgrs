@@ -102,18 +102,17 @@ fn foreign_embeddings_scale_constant_speeds_and_adjoin_generators() {
     let (source_base, source) = sqrt_two_tower();
     let target = pair_base(constant_tensor(2, real(8)), constant_tensor(2, real(3)));
     let Classification::Decided(Some((joined, embedding))) =
-        recursive_embed_foreign_field(&source, base_arc(&target), vec![1], target.clone(), &policy)
-            .unwrap()
+        recursive_embed_foreign_field(&source, vec![1], target.clone(), &policy).unwrap()
     else {
         panic!("the source tower embeds");
     };
     assert!(Arc::ptr_eq(&base_arc(&joined), &base_arc(&target)));
     assert_eq!(joined.base_and_extension_path().1.len(), 1);
-    assert_eq!(embedding.axes, vec![1]);
-    assert_eq!(embedding.extensions.len(), 1);
+    assert_eq!(embedding.axes(), vec![1]);
+    assert_eq!(embedding.extensions().len(), 1);
     // sqrt(2) = sqrt(1/4) * sqrt(8) and sqrt(3) = sqrt(3/8) * sqrt(8).
-    assert_value(&embedding.first_root, &root_of(2));
-    assert_value(&embedding.second_root, &root_of(3));
+    assert_value(embedding.first_root(), &root_of(2));
+    assert_value(embedding.second_root(), &root_of(3));
 
     let value = source
         .element(
@@ -151,19 +150,14 @@ fn foreign_embeddings_reuse_an_existing_equal_generator() {
     let existing = target
         .extension(y.add(&target.constant(real(1)).unwrap()).unwrap())
         .unwrap();
-    let Classification::Decided(Some((joined, embedding))) = recursive_embed_foreign_field(
-        &source,
-        base_arc(&target),
-        vec![1],
-        existing.clone(),
-        &policy,
-    )
-    .unwrap() else {
+    let Classification::Decided(Some((joined, embedding))) =
+        recursive_embed_foreign_field(&source, vec![1], existing.clone(), &policy).unwrap()
+    else {
         panic!("the source tower embeds");
     };
     assert!(joined.same_field(&existing));
     assert!(Arc::ptr_eq(
-        &embedding.extensions[0].target,
+        &embedding.extensions()[0].target,
         &extension_arc(&existing)
     ));
     let image = embedding.value(&generator(&source), &joined).unwrap();
@@ -206,19 +200,14 @@ fn foreign_embeddings_prove_equal_generators_stored_differently() {
     )
     .unwrap();
     let existing = target.extension(disguised).unwrap();
-    let Classification::Decided(Some((joined, embedding))) = recursive_embed_foreign_field(
-        &source,
-        base_arc(&target),
-        vec![0],
-        existing.clone(),
-        &policy,
-    )
-    .unwrap() else {
+    let Classification::Decided(Some((joined, embedding))) =
+        recursive_embed_foreign_field(&source, vec![0], existing.clone(), &policy).unwrap()
+    else {
         panic!("the source tower embeds");
     };
     assert!(joined.same_field(&existing));
     assert!(Arc::ptr_eq(
-        &embedding.extensions[0].target,
+        &embedding.extensions()[0].target,
         &extension_arc(&existing)
     ));
 }
@@ -230,14 +219,9 @@ fn foreign_embeddings_adjoin_generators_distinct_from_existing_ones() {
     let (_, source) = sqrt_two_tower();
     let target = pair_base(constant_tensor(2, real(2)), constant_tensor(2, real(3)));
     let existing = target.extension(target.constant(real(5)).unwrap()).unwrap();
-    let Classification::Decided(Some((joined, embedding))) = recursive_embed_foreign_field(
-        &source,
-        base_arc(&target),
-        vec![1],
-        existing.clone(),
-        &policy,
-    )
-    .unwrap() else {
+    let Classification::Decided(Some((joined, embedding))) =
+        recursive_embed_foreign_field(&source, vec![1], existing.clone(), &policy).unwrap()
+    else {
         panic!("the source tower embeds");
     };
     assert_eq!(joined.base_and_extension_path().1.len(), 2);
@@ -256,8 +240,7 @@ fn foreign_embeddings_select_polynomial_and_constant_roots() {
     let source = cube_field(&[real(1), real(2), real(1)], &[real(2)]);
     let target = cube_field(&[real(1), real(0), real(1)], &[real(0), real(1)]);
     let Classification::Decided(Some((joined, embedding))) =
-        recursive_embed_foreign_field(&source, base_arc(&target), vec![0], target.clone(), &policy)
-            .unwrap()
+        recursive_embed_foreign_field(&source, vec![0], target.clone(), &policy).unwrap()
     else {
         panic!("the source base embeds");
     };
@@ -271,7 +254,7 @@ fn foreign_embeddings_select_polynomial_and_constant_roots() {
     .unwrap();
     assert!(
         embedding
-            .first_root
+            .first_root()
             .square()
             .unwrap()
             .subtract(&speed)
@@ -279,10 +262,10 @@ fn foreign_embeddings_select_polynomial_and_constant_roots() {
             .is_structurally_zero()
     );
     assert_encloses(
-        &embedding.first_root.interval(16, None).unwrap(),
+        &embedding.first_root().interval(16, None).unwrap(),
         &(real(1) + &c),
     );
-    assert_value(&embedding.second_root, &root_of(2));
+    assert_value(embedding.second_root(), &root_of(2));
     // sqrt(A) + sqrt(B) maps to (1 + c) + sqrt2.
     let value = axis_value(&source, &[real(0)], &[real(1)], &[real(1)], &[real(0)]).unwrap();
     let mapped = embedding.value(&value, &joined).unwrap();
@@ -300,16 +283,15 @@ fn foreign_embeddings_adjoin_irrational_speed_roots_and_reuse_prior_ones() {
     let source = cube_field(&[real(0), real(1)], &[real(0), real(4)]);
     let target = cube_field(&[real(1), real(0), real(1)], &[real(0), real(0), real(1)]);
     let Classification::Decided(Some((joined, embedding))) =
-        recursive_embed_foreign_field(&source, base_arc(&target), vec![0], target.clone(), &policy)
-            .unwrap()
+        recursive_embed_foreign_field(&source, vec![0], target.clone(), &policy).unwrap()
     else {
         panic!("the source base embeds");
     };
     // sqrt(c) is adjoined once; sqrt(4c) = 2*sqrt(c) reuses it.
     assert_eq!(joined.base_and_extension_path().1.len(), 1);
     let c = joined.lift(&cube(&target)).unwrap();
-    let first = joined.lift(&embedding.first_root).unwrap();
-    let second = joined.lift(&embedding.second_root).unwrap();
+    let first = joined.lift(embedding.first_root()).unwrap();
+    let second = joined.lift(embedding.second_root()).unwrap();
     assert!(
         first
             .square()
@@ -331,14 +313,9 @@ fn foreign_embeddings_adjoin_irrational_speed_roots_and_reuse_prior_ones() {
 
     // A field that already holds sqrt(c) reuses its authored generator.
     let existing = target.extension(cube(&target)).unwrap();
-    let Classification::Decided(Some((reused, _))) = recursive_embed_foreign_field(
-        &source,
-        base_arc(&target),
-        vec![0],
-        existing.clone(),
-        &policy,
-    )
-    .unwrap() else {
+    let Classification::Decided(Some((reused, _))) =
+        recursive_embed_foreign_field(&source, vec![0], existing.clone(), &policy).unwrap()
+    else {
         panic!("the source base embeds");
     };
     assert!(reused.same_field(&existing));
@@ -357,32 +334,18 @@ fn foreign_embeddings_reject_negative_speeds_and_malformed_axes() {
     let source = cube_field(&[real(0), real(-1)], &[real(1)]);
     let target = cube_field(&[real(1), real(0), real(1)], &[real(0), real(0), real(1)]);
     assert!(matches!(
-        recursive_embed_foreign_field(&source, base_arc(&target), vec![0], target.clone(), &policy),
+        recursive_embed_foreign_field(&source, vec![0], target.clone(), &policy),
         Err(TestError::Field(_))
     ));
     // An axis map whose length differs from the source rank, and one that
     // names an axis outside the target tuple.
     let positive = cube_field(&[real(1)], &[real(1)]);
     assert!(matches!(
-        recursive_embed_foreign_field(
-            &positive,
-            base_arc(&target),
-            vec![],
-            target.clone(),
-            &policy
-        )
-        .unwrap(),
+        recursive_embed_foreign_field(&positive, vec![], target.clone(), &policy).unwrap(),
         Classification::Decided(None)
     ));
     assert!(matches!(
-        recursive_embed_foreign_field(
-            &positive,
-            base_arc(&target),
-            vec![3],
-            target.clone(),
-            &policy
-        )
-        .unwrap(),
+        recursive_embed_foreign_field(&positive, vec![3], target.clone(), &policy).unwrap(),
         Classification::Decided(None)
     ));
 }
@@ -393,19 +356,14 @@ fn foreign_embeddings_map_a_zero_speed_to_zero() {
     let policy = TestContext::strict();
     let source = quadratic_base(0, 3);
     let target = quadratic_base(2, 3);
-    let Classification::Decided(Some((joined, embedding))) = recursive_embed_foreign_field(
-        &source,
-        base_arc(&target),
-        Vec::new(),
-        target.clone(),
-        &policy,
-    )
-    .unwrap() else {
+    let Classification::Decided(Some((joined, embedding))) =
+        recursive_embed_foreign_field(&source, Vec::new(), target.clone(), &policy).unwrap()
+    else {
         panic!("the source base embeds");
     };
     assert!(joined.same_field(&target));
-    assert!(embedding.first_root.is_coefficientwise_stored_zero());
-    assert_value(&embedding.second_root, &root_of(3));
+    assert!(embedding.first_root().is_coefficientwise_stored_zero());
+    assert_value(embedding.second_root(), &root_of(3));
     let mapped = embedding
         .value(&int_value(&source, [1, 5, 1, 7]), &joined)
         .unwrap();
@@ -473,22 +431,14 @@ fn base_only_rebase_checks_axes_before_publishing_a_field() {
     let target = pair_base(constant_tensor(2, real(2)), constant_tensor(2, real(3)));
     for invalid in [&[][..], &[2], &[usize::MAX]] {
         assert!(
-            recursive_rebase_field_preserving_base(&source, base_arc(&target), invalid).is_none(),
+            decided(source.rebase(base_arc(&target), invalid.to_vec())).is_none(),
             "invalid axis map {invalid:?}"
         );
     }
-    let (rebased, original, embeddings) =
-        recursive_rebase_field_preserving_base(&source, base_arc(&target), &[1]).unwrap();
+    let (rebased, map) = decided(source.rebase(base_arc(&target), vec![1])).unwrap();
     assert!(rebased.same_field(&target));
-    assert!(embeddings.is_empty());
-    let mapped = recursive_rebase_value_preserving_base(
-        &mixed_value(&source),
-        &original,
-        &base_arc(&target),
-        &[1],
-        &embeddings,
-    )
-    .unwrap();
+    assert!(map.extensions().is_empty());
+    let mapped = map.value(&mixed_value(&source)).unwrap();
     assert!(mapped.field().same_field(&rebased));
     assert_value(&mapped, &mixed_closed_form());
 }
@@ -498,47 +448,28 @@ fn base_only_rebase_checks_axes_before_publishing_a_field() {
 fn base_preserving_rebases_carry_values_into_a_larger_tuple() {
     let (source_base, source) = sqrt_two_tower();
     let target = pair_base(constant_tensor(2, real(2)), constant_tensor(2, real(3)));
-    let (rebased, original, embeddings) =
-        recursive_rebase_field_preserving_base(&source, base_arc(&target), &[1]).unwrap();
-    assert!(Arc::ptr_eq(&original, &base_arc(&source_base)));
+    let (rebased, map) = decided(source.rebase(base_arc(&target), vec![1])).unwrap();
+    assert!(Arc::ptr_eq(map.source_base(), &base_arc(&source_base)));
     assert!(Arc::ptr_eq(&base_arc(&rebased), &base_arc(&target)));
-    assert_eq!(embeddings.len(), 1);
+    assert_eq!(map.extensions().len(), 1);
     let value = source
         .element(
             mixed_value(&source_base),
             source_base.constant(real(3)).unwrap(),
         )
         .unwrap();
-    let mapped = recursive_rebase_value_preserving_base(
-        &value,
-        &original,
-        &base_arc(&target),
-        &[1],
-        &embeddings,
-    )
-    .unwrap();
+    let mapped = map.value(&value).unwrap();
     assert!(mapped.field().same_field(&rebased));
     assert_value(
         &mapped,
         &(mixed_closed_form() + real(3) * Tower::first_closed_form()),
     );
 
-    assert!(recursive_rebase_field_preserving_base(&source, base_arc(&target), &[0, 1]).is_none());
+    assert!(decided(source.rebase(base_arc(&target), vec![0, 1])).is_none());
     let foreign = int_value(&quadratic_base(2, 3), [1, 0, 0, 0]);
-    assert!(
-        recursive_rebase_value_preserving_base(
-            &foreign,
-            &original,
-            &base_arc(&target),
-            &[1],
-            &embeddings
-        )
-        .is_none()
-    );
-    assert!(
-        recursive_rebase_value_preserving_base(&value, &original, &base_arc(&target), &[1], &[])
-            .is_none()
-    );
+    assert!(map.value(&foreign).is_none());
+    let (_, base_only) = decided(source_base.rebase(base_arc(&target), vec![1])).unwrap();
+    assert!(base_only.value(&value).is_none());
 }
 
 /// Use the fixture field as the coefficient domain for strict ordered-field queries.
@@ -984,19 +915,14 @@ fn foreign_embeddings_of_deep_towers_skip_shallower_candidates() {
     let source = first.extension(generator(&first)).unwrap();
     let target = pair_base(constant_tensor(2, real(2)), constant_tensor(2, real(3)));
     let existing = target.extension(target.constant(real(5)).unwrap()).unwrap();
-    let Classification::Decided(Some((joined, embedding))) = recursive_embed_foreign_field(
-        &source,
-        base_arc(&target),
-        vec![1],
-        existing.clone(),
-        &policy,
-    )
-    .unwrap() else {
+    let Classification::Decided(Some((joined, embedding))) =
+        recursive_embed_foreign_field(&source, vec![1], existing.clone(), &policy).unwrap()
+    else {
         panic!("the source tower embeds");
     };
     // sqrt5, then both source generators.
     assert_eq!(joined.base_and_extension_path().1.len(), 3);
-    assert_eq!(embedding.extensions.len(), 2);
+    assert_eq!(embedding.extensions().len(), 2);
     let image = embedding.value(&generator(&source), &joined).unwrap();
     assert_value(&image, &Tower::second_closed_form());
     assert_value(&joined.lift(&generator(&existing)).unwrap(), &root_of(5));
@@ -1013,20 +939,14 @@ fn foreign_embeddings_with_undecidable_generator_equality_stay_undecided() {
     let target = pair_base(constant_tensor(2, real(2)), constant_tensor(2, real(3)));
     let existing = target.extension(target.constant(real(2)).unwrap()).unwrap();
     assert!(
-        recursive_embed_foreign_field(
-            &source,
-            base_arc(&target),
-            vec![1],
-            existing.clone(),
-            &policy
-        )
-        .unwrap()
-        .is_uncertain()
+        recursive_embed_foreign_field(&source, vec![1], existing.clone(), &policy)
+            .unwrap()
+            .is_uncertain()
     );
     // Generator identity is exact evidence under either query policy.
     let approximate = TestContext::approximate();
     assert!(
-        recursive_embed_foreign_field(&source, base_arc(&target), vec![1], existing, &approximate)
+        recursive_embed_foreign_field(&source, vec![1], existing, &approximate)
             .unwrap()
             .is_uncertain()
     );
@@ -1041,19 +961,13 @@ fn foreign_embeddings_with_undecidable_speed_signs_stay_undecided() {
     // u*c has an undecidable sign, so no positive root can be selected.
     let undecided = cube_field(&[real(0), undecidable_zero()], &[real(1)]);
     assert!(
-        recursive_embed_foreign_field(
-            &undecided,
-            base_arc(&target),
-            vec![0],
-            target.clone(),
-            &policy
-        )
-        .unwrap()
-        .is_uncertain()
+        recursive_embed_foreign_field(&undecided, vec![0], target.clone(), &policy)
+            .unwrap()
+            .is_uncertain()
     );
     let second = cube_field(&[real(1)], &[real(0), undecidable_zero()]);
     assert!(
-        recursive_embed_foreign_field(&second, base_arc(&target), vec![0], target, &policy)
+        recursive_embed_foreign_field(&second, vec![0], target, &policy)
             .unwrap()
             .is_uncertain()
     );
@@ -1163,4 +1077,147 @@ fn ordered_field_context_separates_exact_witness_zeros() {
         None | Some(Ordering::Equal)
     ));
     assert_eq!(context.sign(&hidden).unwrap(), Ordering::Equal);
+}
+
+/// An in-range index can substitute ∛2 for √2 while preserving tensor shape.
+#[test]
+fn map_integrity_rebase_checks_the_selected_coordinate() {
+    let source = sqrt_two_base();
+    let target = pair_base(constant_tensor(2, real(2)), constant_tensor(2, real(3)));
+    assert!(decided(source.rebase(base_arc(&target), vec![0])).is_none());
+}
+
+/// Matching roots do not justify replacing either of the two speed radicals.
+#[test]
+fn map_integrity_rebase_checks_both_speeds() {
+    let source = sqrt_two_base();
+    for (a, b) in [(5, 3), (2, 5)] {
+        let target = pair_base(constant_tensor(2, real(a)), constant_tensor(2, real(b)));
+        assert!(decided(source.rebase(base_arc(&target), vec![1])).is_none());
+    }
+}
+
+/// A foreign tower may change its speed basis but cannot change the selected root.
+#[test]
+fn map_integrity_foreign_checks_the_selected_coordinate() {
+    let source = sqrt_two_base();
+    let target = pair_base(constant_tensor(2, real(2)), constant_tensor(2, real(3)));
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        assert!(matches!(
+            recursive_embed_foreign_field(&source, vec![0], target.clone(), &policy).unwrap(),
+            Classification::Decided(None)
+        ));
+        assert_eq!(policy.approximations(), 0);
+    }
+}
+
+/// Replacing the selected speed after construction must not turn √2 into √3.
+#[test]
+fn map_integrity_foreign_cannot_swap_roots() {
+    let source = sqrt_two_base();
+    let target = pair_base(constant_tensor(2, real(2)), constant_tensor(2, real(3)));
+    let Classification::Decided(Some((field, map))) =
+        recursive_embed_foreign_field(&source, vec![1], target.clone(), &TestContext::strict())
+            .unwrap()
+    else {
+        panic!("expected map")
+    };
+    let mut copy = [map.first_root().clone(), map.second_root().clone()];
+    copy.swap(0, 1);
+    assert_value(&copy[0], &root_of(3));
+    assert_value(&copy[1], &root_of(2));
+    let first = axis_value(&source, &[real(0)], &[real(1)], &[real(0)], &[real(0)]).unwrap();
+    assert_value(&map.value(&first, &field).unwrap(), &root_of(2));
+}
+
+/// Identifying repeated coordinates sends xy to x². At the selected
+/// positive square root of two the reduced grid is [2, 0].
+#[test]
+fn map_integrity_repeated_axes_preserve_reduced_speeds_and_products() {
+    let source = decided(RecursiveQuadraticField::base(
+        vec![sqrt_two_root(), sqrt_two_root()],
+        DenseTensorPolynomial::try_new(vec![2, 2], [0, 0, 0, 1].map(real).into()).unwrap(),
+        constant_tensor(2, real(3)),
+    ))
+    .unwrap();
+    let image = |n| {
+        decided(RecursiveQuadraticField::base(
+            vec![sqrt_two_root()],
+            axis_tensor(&[real(n), real(0)]),
+            constant_tensor(1, real(3)),
+        ))
+        .unwrap()
+    };
+    let target = image(2);
+    let speed = RecursiveQuadraticValue::from_base(
+        base_arc(&source),
+        hypersolve::radical_expression::TwoSquareRootExpression {
+            rational: constant_tensor(2, real(0)),
+            first: constant_tensor(2, real(1)),
+            second: constant_tensor(2, real(0)),
+            product: constant_tensor(2, real(0)),
+        },
+    )
+    .unwrap();
+    assert!(decided(source.rebase(base_arc(&image(3)), vec![0, 0])).is_none());
+    let (_, map) = decided(source.rebase(base_arc(&target), vec![0, 0])).unwrap();
+    assert_eq!(map.axes(), [0, 0]);
+    let value = map.value(&speed).unwrap();
+    assert_value(&value, &root_of(2));
+    assert_value(&value.square().unwrap(), &real(2));
+}
+
+/// Identical labels cannot redirect the positive square root to its
+/// negative conjugate. Identical values cannot substitute another origin.
+#[test]
+fn map_integrity_rejects_conjugates_and_relabelled_copies() {
+    let source = sqrt_two_base();
+    let negative = selected_root(vec![real(-2), real(0), real(1)], real(-2), real(-1), 1).unwrap();
+    let mut relabelled = sqrt_two_root();
+    relabelled.interval_index += 1;
+    for other in [negative, relabelled] {
+        let target = decided(RecursiveQuadraticField::base(
+            vec![other],
+            constant_tensor(1, real(2)),
+            constant_tensor(1, real(3)),
+        ))
+        .unwrap();
+        assert!(decided(source.rebase(base_arc(&target), vec![0])).is_none());
+        assert!(
+            decided(
+                recursive_embed_foreign_field(&source, vec![0], target, &TestContext::strict())
+                    .unwrap()
+            )
+            .is_none()
+        );
+    }
+}
+
+/// Stop even a trivial identity map in a cancelled scope. A new
+/// attempt must still accept the same two source and target handles.
+#[test]
+fn map_integrity_cancelled_maps_remain_retryable() {
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    let token = CancellationToken::new();
+    token.cancel();
+    let source = sqrt_two_base();
+    let target = sqrt_two_base();
+    let rebase = || source.rebase(base_arc(&target), vec![0]);
+    let foreign = || {
+        recursive_embed_foreign_field(&source, vec![0], target.clone(), &TestContext::strict())
+            .unwrap()
+    };
+    let stopped = with_cancellable_budget(WorkBudget::ZERO, &token, || {
+        assert!(matches!(
+            rebase(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        ));
+        assert!(matches!(
+            foreign(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        ));
+    });
+    assert!(stopped.result.is_err());
+    assert!(decided(rebase()).is_some());
+    assert!(decided(foreign()).is_some());
 }

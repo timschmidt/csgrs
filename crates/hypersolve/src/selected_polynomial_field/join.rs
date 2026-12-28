@@ -4,10 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::*;
 use crate::recursive_quadratic_field::{
-    RecursiveQuadraticBaseField, RecursiveQuadraticExtensionEmbedding,
-    RecursiveQuadraticForeignBaseEmbedding, recursive_embed_foreign_field,
-    recursive_quadratic_source_union, recursive_rebase_field_preserving_base,
-    recursive_rebase_value_preserving_base,
+    RecursiveQuadraticExtensionEmbedding, RecursiveQuadraticForeignBaseEmbedding,
+    RecursiveQuadraticRebase, recursive_embed_foreign_field, recursive_quadratic_source_union,
 };
 use crate::tensor_support::{dense_reduce_selected_tuple_relations, dense_tensor_embed_axes};
 
@@ -67,16 +65,10 @@ enum NativeMap {
         Vec<RecursiveQuadraticExtensionEmbedding>,
     ),
     /// Reindex the first operand over a larger source tuple, preserving its two base radicals.
-    Rebased {
-        /// Original native tensor coordinate system.
-        source: Arc<RecursiveQuadraticBaseField>,
-        /// Native base over the union of selected root axes.
-        target: Arc<RecursiveQuadraticBaseField>,
-        /// Destination axis for each original tensor coordinate.
-        axes: Vec<usize>,
-        /// Transport of the radical extensions above the reindexed base.
-        extensions: Vec<RecursiveQuadraticExtensionEmbedding>,
-    },
+    Rebased(
+        /// Checked base change and generator images of the first operand.
+        RecursiveQuadraticRebase,
+    ),
     /// Transport the second operand's native base and extensions into the chosen tower.
     Foreign(
         /// Validated axis and radical images for the independently constructed source.
@@ -93,14 +85,7 @@ impl NativeEmbedding {
         }
         match &self.map {
             NativeMap::Extensions(extensions) => self.target.embed_value(value, extensions),
-            NativeMap::Rebased {
-                source,
-                target,
-                axes,
-                extensions,
-            } => self.target.lift(&recursive_rebase_value_preserving_base(
-                value, source, target, axes, extensions,
-            )?),
+            NativeMap::Rebased(map) => self.target.lift(&map.value(value)?),
             NativeMap::Foreign(embedding) => embedding.value(value, &self.target),
         }
     }
@@ -561,14 +546,8 @@ fn join_native<C: SelectedAlgebraContext>(
     // a genuinely new native radical may require rebuilding the polynomial path.
     if sources == first_base.sources() && first_axes.iter().copied().eq(0..sources.len()) {
         let (joined, foreign) = require_native(
-            recursive_embed_foreign_field(
-                second,
-                first_base.clone(),
-                second_axes,
-                first.clone(),
-                policy,
-            )
-            .map_err(SelectedPolynomialError::Context)?,
+            recursive_embed_foreign_field(second, second_axes, first.clone(), policy)
+                .map_err(SelectedPolynomialError::Context)?,
         )?;
         let map = NativeEmbedding {
             source: second.clone(),
@@ -593,25 +572,16 @@ fn join_native<C: SelectedAlgebraContext>(
     let RecursiveQuadraticField::Base(target_base) = &base else {
         unreachable!()
     };
-    let (rebased, source_base, extensions) = unavailable(recursive_rebase_field_preserving_base(
-        first,
-        target_base.clone(),
-        &first_axes,
-    ))?;
+    let (rebased, map) = require_native(first.rebase(target_base.clone(), first_axes))?;
     let (joined, foreign) = require_native(
-        recursive_embed_foreign_field(second, target_base.clone(), second_axes, rebased, policy)
+        recursive_embed_foreign_field(second, second_axes, rebased, policy)
             .map_err(SelectedPolynomialError::Context)?,
     )?;
     let mut maps = reserved_row(2).map_err(|_| StorageUnavailable)?;
     maps.push(NativeEmbedding {
         source: first.clone(),
         target: joined.clone(),
-        map: NativeMap::Rebased {
-            source: source_base,
-            target: target_base.clone(),
-            axes: first_axes,
-            extensions,
-        },
+        map: NativeMap::Rebased(map),
     });
     maps.push(NativeEmbedding {
         source: second.clone(),

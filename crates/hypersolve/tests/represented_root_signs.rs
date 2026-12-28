@@ -1266,7 +1266,6 @@ fn generator_joins_preserve_a_refused_radicand_sign() {
             if foreign {
                 recursive_quadratic_field::recursive_embed_foreign_field(
                     &generator,
-                    target.base_and_extension_path().0,
                     vec![0],
                     existing.clone(),
                     policy,

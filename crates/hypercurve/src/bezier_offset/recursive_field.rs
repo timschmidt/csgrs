@@ -2691,7 +2691,7 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         else {
             return Classification::Decided(None);
         };
-        if !recursive_quadratic_bases_equivalent(&base, &evaluation.embedding.target_base) {
+        if !recursive_quadratic_bases_equivalent(&base, evaluation.embedding.rebase.target_base()) {
             return Classification::Decided(None);
         }
         let Some(output_axis) = projection.dimensions().len().checked_sub(1) else {
@@ -2707,7 +2707,8 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             (evaluation.embedding.target_axis + 1 == projection.dimensions().len()
                 && evaluation
                     .embedding
-                    .source_axes
+                    .rebase
+                    .axes()
                     .iter()
                     .copied()
                     .eq(0..evaluation.embedding.target_axis))
@@ -4362,7 +4363,6 @@ impl BezierRecursiveProjectiveParameter2 {
                 };
                 let (joined, embedding) = match recursive_embed_foreign_field(
                     &coefficient_field,
-                    target_base,
                     axes,
                     authority.field.clone(),
                     policy,
@@ -5962,15 +5962,15 @@ impl BezierRecursiveQuadraticParallelEvaluation2 {
         &self,
         certificate: &BezierDenseSelectedCandidateBox2,
     ) -> Classification<Option<Vec<AlgebraicRootRepresentation>>> {
-        if certificate.sources.len() != self.embedding.source_axes.len() {
+        if certificate.sources.len() != self.embedding.rebase.axes().len() {
             return Classification::Decided(None);
         }
-        let base = self.embedding.target_base.sources();
+        let base = self.embedding.rebase.target_base().sources();
         let mut sources = decided!(crate::storage::workspace(base.len()));
         for source in base {
             sources.push(decided!(hypersolve::refine_source_bounds(source, 0)));
         }
-        for (source, axis) in certificate.sources.iter().zip(&self.embedding.source_axes) {
+        for (source, axis) in certificate.sources.iter().zip(self.embedding.rebase.axes()) {
             let Some(slot) = sources.get_mut(*axis) else {
                 return Classification::Decided(None);
             };
@@ -6646,13 +6646,7 @@ impl BezierRecursiveQuadraticTargetEmbedding2 {
     /// Transport a coefficient through the stored base-axis map and the original tower’s
     /// generator embeddings.
     pub(super) fn value(&self, value: &RecursiveQuadraticValue) -> Option<RecursiveQuadraticValue> {
-        recursive_rebase_value_preserving_base(
-            value,
-            &self.source_base,
-            &self.target_base,
-            &self.source_axes,
-            &self.extensions,
-        )
+        self.rebase.value(value)
     }
 
     /// Evaluate ascending powers at the embedded target using Horner arithmetic. Failure to

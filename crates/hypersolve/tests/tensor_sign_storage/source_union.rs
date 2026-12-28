@@ -257,3 +257,38 @@ fn source_union_intersection_proof_retries_without_splitting_the_axis() {
         assert_eq!(right, left);
     }
 }
+
+/// A refused common-root count must not produce an unchecked map or
+/// decided absence. Both map constructors can prove the overlap on retry.
+#[test]
+fn source_union_embedding_refusal_preserves_the_proof_obligation() {
+    use hypersolve::recursive_quadratic_field::{
+        RecursiveQuadraticField, recursive_embed_foreign_field,
+    };
+    let base = |lo, hi| {
+        let unit = support::constant(1, Real::one());
+        support::decided(RecursiveQuadraticField::base(
+            vec![support::root(&[-2, 0, 0, 1], lo, hi)],
+            unit.clone(),
+            unit,
+        ))
+        .unwrap()
+    };
+    let source = base(1.into(), support::q(3, 2));
+    let target = base(support::q(5, 4), 2.into());
+    let rebase = || source.rebase(target.base_and_extension_path().0, vec![0]);
+    let policy = Context::new(support::Mode::Approximate, support::Authority::Defer, false);
+    let foreign =
+        || recursive_embed_foreign_field(&source, vec![0], target.clone(), &policy).unwrap();
+    assert_eq!(
+        support::uncertain(refuse_matching_row::<Real, _>(4, 0, rebase)),
+        UncertaintyReason::StorageUnavailable
+    );
+    assert_eq!(
+        support::uncertain(refuse_matching_row::<Real, _>(4, 0, foreign)),
+        UncertaintyReason::StorageUnavailable
+    );
+    assert!(support::decided(rebase()).is_some());
+    assert!(support::decided(foreign()).is_some());
+    assert_eq!(policy.policy.observed.get(), 0);
+}

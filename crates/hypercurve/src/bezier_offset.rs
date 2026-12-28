@@ -3343,16 +3343,10 @@ struct BezierRecursiveQuadraticTargetEmbedding2 {
     field: RecursiveQuadraticField,
     /// Target-axis indeterminate lifted into that tower at the selected root.
     parameter: RecursiveQuadraticValue,
-    /// Original base used to recognize coefficients during transport.
-    source_base: Arc<RecursiveQuadraticBaseField>,
-    /// Base over the union of the original selected roots and the target root.
-    target_base: Arc<RecursiveQuadraticBaseField>,
-    /// Position in the joined base for each original source axis.
-    source_axes: Vec<usize>,
+    /// Checked axis and radical correspondences for coefficient transport.
+    rebase: RecursiveQuadraticRebase,
     /// Axis of the target selection, which can coincide with an existing source axis.
     target_axis: usize,
-    /// Transport of each original quadratic generator into the rebased tower.
-    extensions: Vec<RecursiveQuadraticExtensionEmbedding>,
 }
 
 /// One retained chord support and rational target over the endpoints' least

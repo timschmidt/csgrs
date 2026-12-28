@@ -14,6 +14,48 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked field embeddings (28 December 2026)
+
+At `4529d80dc`, a base-only rebase checked index bounds and trusted
+the caller to preserve the source and both speed radicals. The new
+map binds the proof to the corresponding bases and indices. This
+correctness change adds work before the first coefficient can move.
+An unchanged constant grid needs no new tensor to check its image.
+
+The optimized harness constructed the map, transported a prepared
+constant seven and dropped both results 2,048 times per batch on
+shared CPU 3. Prepared tuples and field construction are excluded.
+The parent borrowed the index slice. The harness copies that slice
+for the consuming API, costing eight bytes per coordinate here.
+Production joins can move the vector returned by the source union.
+The table gives median batch microseconds for the second series of
+nine alternating pairs after eight warmups per case and process.
+Requested totals and extra live peaks are bytes per call.
+
+| Case | Total before → after | Peak before → after | µs before → after |
+| --- | ---: | ---: | ---: |
+| ∛2 into (∛2, √2) | 592 → 600 | 528 → 536 | 2,479 → 2,704 |
+| √2 into (∛2, √2) | 592 → 600 | 528 → 536 | 2,456 → 2,690 |
+| ∛2 into a nested bracket | 528 → 536 | 496 → 504 | 2,413 → 3,355 |
+| One additional positive generator | 2,136 → 2,144 | 1,912 → 1,920 | 8,082 → 8,321 |
+| First squared speed 1 + √2 | 592 → 728 | 528 → 536 | 2,458 → 3,253 |
+| Repeated √2, xy reduced to 2 | 528 → 1,824 | 496 → 896 | 2,473 → 9,144 |
+| Wrong axis, now declined | 592 → 8 | 528 → 8 | 2,456 → 152 |
+| Changed speed, now declined | 592 → 88 | 528 → 88 | 2,476 → 777 |
+
+The first series ran during heavy compilation. Its allocation counts
+agreed and all six successful cases also had higher median times.
+Both series are archived. The development executable grew 92,272
+bytes. These measurements exclude stack, allocator overhead and
+shipped binaries. The last two rows changed outcomes. Neither these
+rows nor a constant coefficient alone establish correct transport.
+The regression suite checks the radical images and products.
+
+Reuse one map across coefficients. When a join has just computed
+the target speeds, replaying a repeated-axis reduction can duplicate
+that work. Investigate constructing the target and map together
+while preserving validation of independently supplied bases.
+
 ### Refined root axes and point witnesses (28 December 2026)
 
 Keep the first source position after a strict equality proof and use

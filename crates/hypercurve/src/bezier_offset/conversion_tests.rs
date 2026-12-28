@@ -24772,14 +24772,7 @@ fn recursive_field_embeddings_do_not_consume_approximate_generator_equalities() 
         );
         assert!(
             matches!(
-                recursive_embed_foreign_field(
-                    &foreign,
-                    target_base.clone(),
-                    vec![],
-                    first.clone(),
-                    &policy,
-                )
-                .unwrap(),
+                recursive_embed_foreign_field(&foreign, vec![], first.clone(), &policy,).unwrap(),
                 Classification::Uncertain(_)
             ),
             "{policy:?}: foreign fields require the same exact generator evidence"

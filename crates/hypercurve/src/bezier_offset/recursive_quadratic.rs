@@ -84,33 +84,12 @@ pub(super) fn recursive_quadratic_pair_value(
 /// maps. An unavailable component declines the whole point.
 pub(super) fn recursive_rebase_point_preserving_base(
     point: &BezierRecursiveQuadraticProjectivePoint2,
-    source_base: &Arc<RecursiveQuadraticBaseField>,
-    target_base: &Arc<RecursiveQuadraticBaseField>,
-    axes: &[usize],
-    embeddings: &[RecursiveQuadraticExtensionEmbedding],
+    map: &RecursiveQuadraticRebase,
 ) -> Option<BezierRecursiveQuadraticProjectivePoint2> {
     Some(BezierRecursiveQuadraticProjectivePoint2 {
-        x: recursive_rebase_value_preserving_base(
-            &point.x,
-            source_base,
-            target_base,
-            axes,
-            embeddings,
-        )?,
-        y: recursive_rebase_value_preserving_base(
-            &point.y,
-            source_base,
-            target_base,
-            axes,
-            embeddings,
-        )?,
-        denominator: recursive_rebase_value_preserving_base(
-            &point.denominator,
-            source_base,
-            target_base,
-            axes,
-            embeddings,
-        )?,
+        x: map.value(&point.x)?,
+        y: map.value(&point.y)?,
+        denominator: map.value(&point.denominator)?,
     })
 }
 
@@ -156,27 +135,19 @@ pub(super) fn recursive_merge_projective_point_fields(
     let RecursiveQuadraticField::Base(target_base) = &target_base_field else {
         unreachable!("a merged recursive field begins at its dense base")
     };
-    let Some((rebased_field, source_base, embeddings)) =
-        recursive_rebase_field_preserving_base(field, target_base.clone(), &first_axes)
+    let Some((rebased_field, map)) = decided!(field.rebase(target_base.clone(), first_axes), Ok)
     else {
         return Ok(Classification::Decided(None));
     };
     let mut rebased = decided!(crate::storage::workspace(represented.len()), Ok);
     for point in represented {
-        let Some(image) = recursive_rebase_point_preserving_base(
-            point,
-            &source_base,
-            target_base,
-            &first_axes,
-            &embeddings,
-        ) else {
+        let Some(image) = recursive_rebase_point_preserving_base(point, &map) else {
             return Ok(Classification::Decided(None));
         };
         rebased.push(image);
     }
     let (joined, embedding) = match recursive_embed_foreign_field(
         &point.denominator.field(),
-        target_base.clone(),
         second_axes,
         rebased_field,
         policy,
@@ -363,13 +334,13 @@ pub(super) fn recursive_quadratic_target_embedding(
     let Some(target_field) = decided!(RecursiveQuadraticField::base(sources, first, second)) else {
         return Classification::Decided(None);
     };
+    let RecursiveQuadraticField::Base(target_base) = target_field else {
+        unreachable!("a target-augmented recursive field begins at its dense base")
+    };
+    let Some((field, rebase)) = decided!(field.rebase(target_base.clone(), source_axes)) else {
+        return Classification::Decided(None);
+    };
     Classification::Decided((|| {
-        let RecursiveQuadraticField::Base(target_base) = &target_field else {
-            unreachable!("a target-augmented recursive field begins at its dense base")
-        };
-        let target_base = target_base.clone();
-        let (field, source_base, extensions) =
-            recursive_rebase_field_preserving_base(field, target_base.clone(), &source_axes)?;
         let target_axis = *target_axes
             .first()
             .expect("one target parameter retains one dense axis");
@@ -382,11 +353,8 @@ pub(super) fn recursive_quadratic_target_embedding(
         Some(BezierRecursiveQuadraticTargetEmbedding2 {
             parameter: field.lift(&target)?,
             field,
-            source_base,
-            target_base,
-            source_axes,
+            rebase,
             target_axis,
-            extensions,
         })
     })())
 }
@@ -1095,7 +1063,6 @@ pub(super) fn recursive_projective_point_source_in_field(
                     .bounded_exact_predicate_pass(|| {
                         recursive_embed_foreign_field(
                             &point.denominator.field(),
-                            target_base,
                             axes,
                             field.clone(),
                             &strict,

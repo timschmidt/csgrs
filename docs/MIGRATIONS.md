@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Checked recursive field embeddings (2026-12-28)
+
+Replace `recursive_rebase_field_preserving_base` with
+`source.rebase(target_base, axes)`. Move the index vector into the call.
+On `Classification::Decided(Some((field, map)))`, use `map.value(&value)`
+in place of `recursive_rebase_value_preserving_base`. The map retains
+both bases, the axes and the generator correspondences. A value from
+an earlier level stays at its corresponding level until lifted.
+
+The rebase checks the stored images of both squared speeds, allowing
+reduction by the target equations. Use
+`recursive_embed_foreign_field(&source, axes, target, &policy)` for
+different speed bases. The target tower supplies its own base. Read
+the resulting substitutions through `axes()`, `first_root()`,
+`second_root()` and `extensions()`.
+
+Both operations reject an out-of-range index or a different selection
+even when the speeds are constant. Handle decided absence separately
+from an open predicate, refused proof storage or exhausted work.
+Rebuild the map when the desired target changes.
+
 ## Selected root identity in field joins (2026-12-28)
 
 Use both index maps returned by `recursive_quadratic_source_union`.

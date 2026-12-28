@@ -65713,6 +65713,66 @@ Local evidence branch `rustdoc-field-axes-20261228` at
 `cb806a5f936a90d387201b3c220ce43d88f5077f` retains `docs/evidence/2026-12-28-field-axes`
 (109 files, 452,144 bytes, digest `dd4db016285e3e09a842a97a3cbb2a7617ba49210df3e1fd5ffcc529d5c4c056`).
 
+## Checked recursive field embeddings (28 December 2026)
+
+Reviewed the Hypersolve base-change and foreign substitution paths,
+including both map records, generator replay, selected source comparisons,
+the native join consumer in `selected_polynomial_field/join.rs`, and
+the affected Hypercurve projective merge, parameter evaluation, coefficient
+transport and test paths in `bezier_offset.rs` and its children. Checked the
+changed embedding, represented-root and storage fixtures. These are partial
+reviews. P3, P4, P6, P8–P11, P19, P30 and P35–P37 apply to exact
+transport of admitted field coordinates and positive generators.
+
+At `4529d80dc`, 47 focused tests and 15 Hypercurve tests passed.
+Four new cases failed. Both kinds of base change accepted an in-range
+substitution of ∛2 for √2. A rebase accepted a changed squared speed.
+Changing a published foreign map's first speed to its second made the
+image of √2 compare strictly greater than √2 and equal to √3.
+
+The [new API](../MIGRATIONS.md#checked-recursive-field-embeddings-2026-12-28)
+binds rebase indices and generator images to the checked bases. Validate
+every coordinate by the shared selected-source proof even when a speed
+is constant. Check both mapped speeds as stored or after reduction.
+Foreign transport derives its target base from the tower and may use
+different speeds. A declined map does not prove unequal scalars.
+Interval-only isolation and speed domains remain caller obligations.
+Value transport can still give absence on unavailable tensor operations.
+
+Eight regressions and two compile-fail examples cover the failures,
+repeated coordinates, conjugates and changed labels, cancellation, a
+refused common-root count and successful retries. The 55 focused tests
+and 18 Hypercurve tests passed. The [paired measurements](feature-tradeoffs.md#checked-field-embeddings-28-december-2026)
+report higher map construction and first-use costs, especially for a
+repeated-axis reduction. Dispatch matched on both simple insertions
+and the one-generator example. The two invalid inputs now decline.
+
+Passed 1,393 debug tests with tracing and proposal support, 420 optimized
+checks, 1,855 all-feature checks in selected suites, 11 guide and residual
+tests, 23 certification benchmark cases and dispatch tracing. Counts
+overlap. Passed formatting, targeted four-crate Clippy, fuzz checks,
+expanded inventories and public and private docs for Hypersolve,
+Hyperphysics and Hypercurve. Matched 1,757 documented tests across
+31 harnesses and checked two examples and both benches. The source
+scan found literal comments on 102,409 of 104,230 declarations and
+all 1,265 block-local items. Resolved 1,818 inner comments and three
+README inclusions. Updated interval candidates and matched 115
+integration digests. Repository-wide semantic review remains open.
+
+Open direct generator case on the edited tree. The archived
+`direct.rs` supplied a hand-built `RecursiveQuadraticExtensionEmbedding`
+from √2 to √3 on one shared base. Both `embed_value` and the value's
+`rebased_to_equivalent_base` returned an image squaring to three.
+These entry points still accept a slice of independently supplied pairs.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-embedding-20261228` at
+`c77742af80894f9f63cafbbaa50d8def32e11d2f` retains `docs/evidence/2026-12-28-embedding`
+(114 files, 455,404 bytes, digest `8e2d310bed98157ae50d23d5cf8a5eed1e396343830486af280797561c700cfe`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66454,11 +66514,12 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [source joins](#refined-source-axes-and-retained-points-28-december-2026),
-check remapped axes and radicands in `recursive_rebase_field_preserving_base`,
-`recursive_rebase_value_preserving_base` and `recursive_embed_foreign_field`
-in `crates/hypersolve/src/recursive_quadratic_field.rs`. Test in-range
-maps to a different root and changed public embedding records.
+After [checked field embeddings](#checked-recursive-field-embeddings-28-december-2026),
+promote the direct generator case above to regressions and close both
+routes in `crates/hypersolve/src/recursive_quadratic_field.rs`. Retain
+proofs for strictly equal generators with different representations.
+Check independently supplied extension parents and radicands. Investigate
+avoiding a duplicate speed reduction when constructing joined bases.
 Continue reconciling partial reviews
 with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain

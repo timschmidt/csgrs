@@ -156,6 +156,7 @@ pub struct RecursiveQuadraticExtension {
 /// One exact embedding of a source quadratic generator into a transient
 /// common tower. The target generator has the source radicand embedded in its
 /// own parent, so both name the same positive square root.
+#[derive(Debug)]
 pub struct RecursiveQuadraticExtensionEmbedding {
     /// Original extension whose positive generator is being transported.
     pub source: Arc<RecursiveQuadraticExtension>,
@@ -220,20 +221,52 @@ pub(crate) enum RecursiveQuadraticValueData {
     },
 }
 
+/// A checked change of axes that preserves both speed radicals.
+/// Construct with [`RecursiveQuadraticField::rebase`]. Keep the bases,
+/// indices and tower correspondences together when transporting values.
+///
+/// ```compile_fail,E0616
+/// use hypersolve::recursive_quadratic_field::RecursiveQuadraticRebase;
+/// fn redirect(map: &mut RecursiveQuadraticRebase) {
+///     map.axes[0] = 0;
+/// }
+/// ```
+#[derive(Debug)]
+pub struct RecursiveQuadraticRebase {
+    /// Base whose values this substitution accepts by shared identity.
+    source_base: Arc<RecursiveQuadraticBaseField>,
+    /// Common tuple on which mapped dense coefficients are reduced.
+    target_base: Arc<RecursiveQuadraticBaseField>,
+    /// Target index for each source axis, in original source order.
+    axes: Vec<usize>,
+    /// Generator correspondences above the base, in source construction order.
+    extensions: Vec<RecursiveQuadraticExtensionEmbedding>,
+}
+
 /// Substitutions for evaluating a source tower over a different selected-root base.
+/// [`recursive_embed_foreign_field`] binds the axes and radical images together.
+/// An image can be inspected or cloned without changing later substitutions.
+///
+/// ```compile_fail,E0616
+/// use hypersolve::recursive_quadratic_field::RecursiveQuadraticForeignBaseEmbedding;
+/// fn change_speed(map: &mut RecursiveQuadraticForeignBaseEmbedding) {
+///     map.first_root = map.second_root.clone();
+/// }
+/// ```
+#[derive(Debug)]
 pub struct RecursiveQuadraticForeignBaseEmbedding {
     /// Base whose values this substitution accepts by shared identity.
-    pub source_base: Arc<RecursiveQuadraticBaseField>,
+    source_base: Arc<RecursiveQuadraticBaseField>,
     /// Common tuple on which mapped dense coefficients are reduced.
-    pub target_base: Arc<RecursiveQuadraticBaseField>,
+    target_base: Arc<RecursiveQuadraticBaseField>,
     /// Target index for each source axis, in original source order.
-    pub axes: Vec<usize>,
+    axes: Vec<usize>,
     /// Image of the source base’s first speed radical.
-    pub first_root: RecursiveQuadraticValue,
+    first_root: RecursiveQuadraticValue,
     /// Image of the source base’s second speed radical.
-    pub second_root: RecursiveQuadraticValue,
+    second_root: RecursiveQuadraticValue,
     /// Generator correspondences above the base, in source construction order.
-    pub extensions: Vec<RecursiveQuadraticExtensionEmbedding>,
+    extensions: Vec<RecursiveQuadraticExtensionEmbedding>,
 }
 
 impl RecursiveQuadraticField {
@@ -2664,6 +2697,26 @@ impl RecursiveQuadraticBaseField {
 }
 
 impl RecursiveQuadraticForeignBaseEmbedding {
+    /// Target index of each source coordinate, in source order.
+    pub fn axes(&self) -> &[usize] {
+        &self.axes
+    }
+
+    /// Selected nonnegative image of the first speed in the common tower.
+    pub fn first_root(&self) -> &RecursiveQuadraticValue {
+        &self.first_root
+    }
+
+    /// Selected nonnegative image of the second speed in the common tower.
+    pub fn second_root(&self) -> &RecursiveQuadraticValue {
+        &self.second_root
+    }
+
+    /// Correspondences above the speed basis in source construction order.
+    pub fn extensions(&self) -> &[RecursiveQuadraticExtensionEmbedding] {
+        &self.extensions
+    }
+
     /// Remaps source exponents to the common axes and reduces by their defining relations.
     /// Returns `None` if the axis map, tensor construction or reduction fails.
     pub fn base_polynomial(
@@ -2916,13 +2969,13 @@ pub fn recursive_quadratic_rational_value(
 }
 
 /// Transports both speed radicals and subsequent generators into a common tower.
-/// The caller supplies the source-to-target axis correspondence and a tower over
-/// the target base. Matching positive generators can be reused after exact comparison.
+/// Each proposed axis must name the same selected source in the supplied tower.
+/// The tower determines the target base. Its speeds may differ from the source
+/// speeds. Matching positive generators can be reused after exact comparison.
 /// A missing embedding yields decided absence. Unresolved comparisons retain their
 /// uncertainty, and context or field invariant errors propagate to the caller.
 pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
     source: &RecursiveQuadraticField,
-    target_base: Arc<RecursiveQuadraticBaseField>,
     axes: Vec<usize>,
     mut field: RecursiveQuadraticField,
     policy: &C,
@@ -2935,12 +2988,21 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
     >,
     C::Error,
 > {
+    let target_base = field.retained_base().clone();
+    if !crate::decided!(
+        mapped_sources_match(source.retained_base(), &target_base, &axes),
+        Ok
+    ) {
+        return Ok(Classification::Decided(None));
+    }
     let (source_base, source_path) = source.base_and_extension_path();
     let embed_polynomial = |polynomial: &DenseTensorPolynomial| {
         dense_tensor_embed_axes(polynomial, target_base.sources.len(), &axes)
     };
     let Some(first_polynomial) = embed_polynomial(&source_base.first_speed_squared) else {
-        return Ok(Classification::Decided(None));
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
     };
     let (next, first_root) = match recursive_foreign_base_root(
         first_polynomial.clone(),
@@ -2957,7 +3019,9 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
     };
     field = next;
     let Some(second_polynomial) = embed_polynomial(&source_base.second_speed_squared) else {
-        return Ok(Classification::Decided(None));
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
     };
     let (next, second_root) = match recursive_foreign_base_root(
         second_polynomial,
@@ -2979,7 +3043,12 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
         axes,
         first_root,
         second_root,
-        extensions: Vec::with_capacity(source_path.len()),
+        extensions: crate::decided!(
+            crate::classification::coefficient_storage(crate::integer_interpolation::reserved_row(
+                source_path.len()
+            )),
+            Ok
+        ),
     };
     'source_extensions: for source in source_path {
         let Some(radicand) = embedding.value(&source.radicand, &field) else {
@@ -3027,6 +3096,11 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
                 target: target.clone(),
             });
         field = target_field;
+    }
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
     }
     Ok(Classification::Decided(Some((field, embedding))))
 }
@@ -3241,113 +3315,234 @@ pub fn recursive_quadratic_base_generator(
     .ok()
 }
 
-/// Maps the four dense coefficient terms and recursively transports extension
-/// coefficients using the supplied generator correspondences. The caller must
-/// preserve both speed radicands and the selected axes under this map. Missing
-/// mappings, incompatible coefficient fields or unavailable reductions yield `None`.
-pub fn recursive_rebase_value_preserving_base(
-    value: &RecursiveQuadraticValue,
-    source_base: &Arc<RecursiveQuadraticBaseField>,
-    target_base: &Arc<RecursiveQuadraticBaseField>,
-    axes: &[usize],
-    embeddings: &[RecursiveQuadraticExtensionEmbedding],
-) -> Option<RecursiveQuadraticValue> {
-    match value.data.as_ref() {
-        RecursiveQuadraticValueData::Base {
-            field, expression, ..
-        } if Arc::ptr_eq(field, source_base) => {
-            let embed = |polynomial: &DenseTensorPolynomial| {
-                dense_tensor_embed_axes(polynomial, target_base.sources.len(), axes).and_then(
-                    |polynomial| {
-                        dense_reduce_selected_tuple_relations(polynomial, &target_base.sources)
+impl RecursiveQuadraticRebase {
+    /// The original base. Value transport requires this exact shared handle.
+    pub fn source_base(&self) -> &Arc<RecursiveQuadraticBaseField> {
+        &self.source_base
+    }
+
+    /// The base where all transported dense coefficients are reduced.
+    pub fn target_base(&self) -> &Arc<RecursiveQuadraticBaseField> {
+        &self.target_base
+    }
+
+    /// Target coordinate assigned to each source in its original order.
+    pub fn axes(&self) -> &[usize] {
+        &self.axes
+    }
+
+    /// Generator pairs in parent-before-child order, excluding the two base speeds.
+    pub fn extensions(&self) -> &[RecursiveQuadraticExtensionEmbedding] {
+        &self.extensions
+    }
+
+    /// Move the four dense terms and any extension coefficients to their
+    /// corresponding target level. An unrelated source, missing generator
+    /// or unavailable coefficient operation gives `None`.
+    pub fn value(&self, value: &RecursiveQuadraticValue) -> Option<RecursiveQuadraticValue> {
+        match value.data.as_ref() {
+            RecursiveQuadraticValueData::Base {
+                field, expression, ..
+            } if Arc::ptr_eq(field, &self.source_base) => {
+                let embed = |polynomial: &DenseTensorPolynomial| {
+                    dense_tensor_embed_axes(polynomial, self.target_base.sources.len(), &self.axes)
+                        .and_then(|polynomial| {
+                            dense_reduce_selected_tuple_relations(
+                                polynomial,
+                                &self.target_base.sources,
+                            )
+                        })
+                };
+                RecursiveQuadraticValue::from_base(
+                    self.target_base.clone(),
+                    TwoSquareRootExpression {
+                        rational: embed(&expression.rational)?,
+                        first: embed(&expression.first)?,
+                        second: embed(&expression.second)?,
+                        product: embed(&expression.product)?,
                     },
                 )
-            };
-            RecursiveQuadraticValue::from_base(
-                target_base.clone(),
-                TwoSquareRootExpression {
-                    rational: embed(&expression.rational)?,
-                    first: embed(&expression.first)?,
-                    second: embed(&expression.second)?,
-                    product: embed(&expression.product)?,
-                },
-            )
-            .ok()
+                .ok()
+            }
+            RecursiveQuadraticValueData::Extension {
+                field,
+                retained,
+                radical,
+                ..
+            } => {
+                let target = self
+                    .extensions
+                    .iter()
+                    .find(|embedding| Arc::ptr_eq(&embedding.source, field))?
+                    .target
+                    .clone();
+                RecursiveQuadraticValue::from_extension(
+                    target,
+                    self.value(retained)?,
+                    self.value(radical)?,
+                )
+            }
+            RecursiveQuadraticValueData::Base { .. } => None,
         }
-        RecursiveQuadraticValueData::Extension {
-            field,
-            retained,
-            radical,
-            ..
-        } => {
-            let target = embeddings
-                .iter()
-                .find(|embedding| Arc::ptr_eq(&embedding.source, field))?
-                .target
-                .clone();
-            RecursiveQuadraticValue::from_extension(
-                target,
-                recursive_rebase_value_preserving_base(
-                    retained,
-                    source_base,
-                    target_base,
-                    axes,
-                    embeddings,
-                )?,
-                recursive_rebase_value_preserving_base(
-                    radical,
-                    source_base,
-                    target_base,
-                    axes,
-                    embeddings,
-                )?,
-            )
-        }
-        RecursiveQuadraticValueData::Base { .. } => None,
     }
 }
 
-/// Rebuilds a tower over a supplied base with the same speed radicands under
-/// the given source-to-target axis map. The caller establishes the correspondence
-/// of selected roots and speed polynomials. Checks the axis count and indices
-/// even for a base-only field. On success returns the new tower, original base,
-/// and generator maps needed to transport values.
-pub fn recursive_rebase_field_preserving_base(
-    field: &RecursiveQuadraticField,
-    target_base: Arc<RecursiveQuadraticBaseField>,
-    axes: &[usize],
-) -> Option<(
-    RecursiveQuadraticField,
-    Arc<RecursiveQuadraticBaseField>,
-    Vec<RecursiveQuadraticExtensionEmbedding>,
-)> {
-    let (source_base, source_path) = field.base_and_extension_path();
-    if source_base.sources.len() != axes.len()
-        || axes.iter().any(|&axis| axis >= target_base.sources.len())
-    {
-        return None;
-    }
-    let mut target = RecursiveQuadraticField::Base(target_base.clone());
-    let mut embeddings = Vec::with_capacity(source_path.len());
-    for source in source_path {
-        let radicand = recursive_rebase_value_preserving_base(
-            &source.radicand,
-            &source_base,
-            &target_base,
+impl RecursiveQuadraticField {
+    /// Replay this tower over a base with the same two squared speeds.
+    /// Each axis must preserve its source labels and selected root. Repetition
+    /// is allowed. Each mapped speed polynomial must match the target as
+    /// stored, either directly or after reduction by the target equations.
+    /// For different speed bases use [`recursive_embed_foreign_field`].
+    ///
+    /// Return the rebuilt field and a reusable map for values at any source
+    /// level. Missing correspondences or unavailable tensor images give
+    /// decided absence. Unresolved source comparisons, refused proof storage
+    /// and stopped work propagate as uncertainty. The map keeps both bases
+    /// alive and stores one pair per extension.
+    pub fn rebase(
+        &self,
+        target_base: Arc<RecursiveQuadraticBaseField>,
+        axes: Vec<usize>,
+    ) -> Classification<Option<(Self, RecursiveQuadraticRebase)>> {
+        let base = self.retained_base();
+        if !crate::decided!(mapped_sources_match(base, &target_base, &axes)) {
+            return Classification::Decided(None);
+        }
+        for (source, target) in [
+            (&base.first_speed_squared, &target_base.first_speed_squared),
+            (
+                &base.second_speed_squared,
+                &target_base.second_speed_squared,
+            ),
+        ] {
+            // A scalar grid is unchanged by every checked axis map.
+            if source.coefficients().len() == 1 && source.coefficients() == target.coefficients() {
+                continue;
+            }
+            let Some(image) = dense_tensor_embed_axes(source, target_base.sources.len(), &axes)
+            else {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            };
+            if image != *target {
+                match reduce_source_axes(image, &target_base.sources, 0) {
+                    Ok(reduced) if reduced == *target => {}
+                    Ok(_) => return Classification::Decided(None),
+                    Err(reason) => return Classification::Uncertain(reason),
+                }
+            }
+        }
+        let (source_base, path) = self.base_and_extension_path();
+        let mut target = Self::Base(target_base.clone());
+        let mut map = RecursiveQuadraticRebase {
+            source_base,
+            target_base,
             axes,
-            &embeddings,
-        )?;
-        let target_field = target.extension(radicand)?;
-        let RecursiveQuadraticField::Extension(target_extension) = &target_field else {
-            unreachable!("replaying a recursive generator creates an extension")
+            extensions: crate::decided!(crate::classification::coefficient_storage(
+                crate::integer_interpolation::reserved_row(path.len())
+            )),
         };
-        embeddings.push(RecursiveQuadraticExtensionEmbedding {
-            source,
-            target: target_extension.clone(),
-        });
-        target = target_field;
+        for source in path {
+            let Some(next) = map
+                .value(&source.radicand)
+                .and_then(|r| target.extension(r))
+            else {
+                return Classification::Decided(None);
+            };
+            let Self::Extension(extension) = &next else {
+                unreachable!("replaying a recursive generator creates an extension")
+            };
+            map.extensions.push(RecursiveQuadraticExtensionEmbedding {
+                source,
+                target: extension.clone(),
+            });
+            target = next;
+        }
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        Classification::Decided(Some((target, map)))
     }
-    Some((target, source_base, embeddings))
+}
+
+/// Check the entire positional correspondence before transporting any
+/// coefficient, including axes unused by the two speed polynomials.
+/// With admitted shapes and a checked map, dense axis embedding can
+/// only fail for storage. Identifying extents m and n produces m+n−1
+/// entries, at most m·n. All other added extents are one.
+fn mapped_sources_match(
+    source: &RecursiveQuadraticBaseField,
+    target: &RecursiveQuadraticBaseField,
+    axes: &[usize],
+) -> Classification<bool> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    if source.sources.len() != axes.len() {
+        return Classification::Decided(false);
+    }
+    for (original, &axis) in source.sources.iter().zip(axes) {
+        let Some(image) = target.sources.get(axis) else {
+            return Classification::Decided(false);
+        };
+        let same = same_selected_source(image, original);
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        if !crate::decided!(same) {
+            return Classification::Decided(false);
+        }
+    }
+    Classification::Decided(true)
+}
+
+/// Compare two admitted selections under the same source labels. A
+/// point permits strict incidence even across equation compaction.
+/// Interval-only selections require matching equations.
+fn same_selected_source(
+    existing: &AlgebraicRootRepresentation,
+    candidate: &AlgebraicRootRepresentation,
+) -> Classification<bool> {
+    if existing.constraint_index != candidate.constraint_index
+        || existing.symbol != candidate.symbol
+        || existing.interval_index != candidate.interval_index
+    {
+        return Classification::Decided(false);
+    }
+    if existing == candidate {
+        return Classification::Decided(true);
+    }
+    if existing.exact_point_witness().is_none() && candidate.exact_point_witness().is_none() {
+        if existing.polynomial_coefficients != candidate.polynomial_coefficients {
+            return Classification::Decided(false);
+        }
+        // Nested or disjoint isolators need no Sturm row.
+        if let Some(order) = crate::algebraic::compare_admitted_algebraic_root_representations(
+            existing,
+            candidate,
+            PredicatePolicy::STRICT,
+        )
+        .ordering
+        {
+            return Classification::Decided(order.is_eq());
+        }
+    }
+    // Compare points by incidence, or count common roots in the
+    // intersection. There is no need to order the difference.
+    let shared = crate::algebraic::admitted_represented_roots_share_isolated_common_root(
+        existing,
+        candidate,
+        PredicatePolicy::STRICT,
+    );
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    match shared {
+        Ok(same) => Classification::Decided(same),
+        Err(SturmError::StorageUnavailable) => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
+        Err(_) => Classification::Uncertain(UncertaintyReason::Predicate),
+    }
 }
 
 /// Find the first retained selection of this source. A changed equation
@@ -3359,49 +3554,11 @@ fn matching_source_axis(
     candidate: &AlgebraicRootRepresentation,
 ) -> Result<Option<usize>, UncertaintyReason> {
     for (axis, existing) in sources.iter().enumerate() {
-        if existing.constraint_index != candidate.constraint_index
-            || existing.symbol != candidate.symbol
-            || existing.interval_index != candidate.interval_index
-        {
-            continue;
-        }
-        if existing == candidate {
-            return Ok(Some(axis));
-        }
-        if existing.exact_point_witness().is_none() && candidate.exact_point_witness().is_none() {
-            if existing.polynomial_coefficients != candidate.polynomial_coefficients {
-                continue;
-            }
-            // Nested or disjoint isolators need no Sturm row.
-            if let Some(order) = crate::algebraic::compare_admitted_algebraic_root_representations(
-                existing,
-                candidate,
-                PredicatePolicy::STRICT,
-            )
-            .ordering
-            {
-                if order.is_eq() {
-                    return Ok(Some(axis));
-                }
-                continue;
-            }
-        }
-        // Compare points by incidence, or count common roots in the
-        // intersection. There is no need to order the difference.
-        let shared = crate::algebraic::admitted_represented_roots_share_isolated_common_root(
-            existing,
-            candidate,
-            PredicatePolicy::STRICT,
-        );
-        if crate::work_budget::exhaustion().is_some() {
-            return Err(UncertaintyReason::BudgetExhausted);
-        }
-        match shared {
-            Ok(true) => return Ok(Some(axis)),
-            Err(SturmError::StorageUnavailable) => {
-                return Err(UncertaintyReason::StorageUnavailable);
-            }
-            Ok(false) | Err(_) => {}
+        match same_selected_source(existing, candidate) {
+            Classification::Decided(true) => return Ok(Some(axis)),
+            Classification::Decided(false)
+            | Classification::Uncertain(UncertaintyReason::Predicate) => {}
+            Classification::Uncertain(reason) => return Err(reason),
         }
     }
     Ok(None)

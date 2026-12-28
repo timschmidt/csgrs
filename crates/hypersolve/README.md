@@ -441,6 +441,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   or a later point can still name the same axis after an exact proof.
   A joined field keeps the point without modifying either original field.
   Distinct axes can still represent equal values.
+- `RecursiveQuadraticField::rebase` checks the selected coordinates and
+  both squared speeds once. Use the returned map's `value` method to move
+  coefficients through the rebuilt positive-root tower. When the two speed
+  bases differ, `recursive_embed_foreign_field` can express the original
+  radicals in the target tower or extend it. Both paths require the
+  same source labels and a proof of the selected coordinate at each index.
 - `compare_algebraic_root_representations`, affine/Möbius/binary transforms,
   polynomial images, rational images, and arithmetic reports operate without
   first lowering roots to primitive floats.
