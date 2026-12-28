@@ -36,6 +36,35 @@ Verification rejects an unlisted artifact in the bundle.
 
 A command error, such as a missing archive, returns 1.
 
+## Readiness evidence
+
+A native release must include every check in `hyperdrc::default_checks()`
+once, in order, with the current registry and implementation versions.
+Each record must carry the release profile digest. Use
+`run_readiness_selected` for diagnosis. Its clean result applies only to
+the chosen checks.
+
+Both the live release report and bundle verifier use each check's finding
+count to partition the findings in emission order. Passed, inapplicable
+and skipped checks emit none. A failed check emits at least one, possibly
+only warnings. An uncertain check can emit findings before it encounters
+a missing input. A `geometry-uncertainty` finding must retain error severity
+and belong to an uncertain check.
+
+Uncertainty and skips without a nonblank reason block release, even with
+no findings. Error findings also block release. Verification checks these
+totals against the manifest. A malformed plan or inconsistent counts
+produce `ReleaseBlocker::DrcEvidence` in memory and fail bundle verification.
+
+When packaging a report with `ManufacturingReleaseBundle::from_report`,
+supply finite finding coordinates and areas. Encoding failures return
+`ManufacturingReleaseError::DrcEvidenceJson` with the original JSON error.
+Correct the source and regenerate the report before retrying.
+
+Replay checks consistency. The bundle lacks the original profile bytes,
+and verification does not rerun the geometric checks. A specialized
+finding label alone cannot identify its emitting selection.
+
 ## Fabrication evidence
 
 For a retained inventory, `FabricationManifest::verify_files` checks the

@@ -436,6 +436,11 @@ pub enum ManufacturingReleaseError {
         /// JSON codec diagnostic with an input location when available.
         serde_json::Error,
     ),
+    /// HyperDRC evidence could not be encoded for the bundle.
+    DrcEvidenceJson(
+        /// Source diagnostic, including a nonfinite finding coordinate or area.
+        serde_json::Error,
+    ),
     /// The release uses an unrecognized schema or version.
     UnsupportedManifest,
     /// Packaged evidence could not be constructed or reconciled.
@@ -480,6 +485,12 @@ impl Display for ManufacturingReleaseError {
             Self::ManifestJson(error) => {
                 write!(formatter, "invalid manufacturing release manifest: {error}")
             }
+            Self::DrcEvidenceJson(error) => {
+                write!(
+                    formatter,
+                    "cannot encode HyperDRC release evidence: {error}"
+                )
+            }
             Self::Panel(error) => write!(formatter, "release panel: {error}"),
             Self::CoordinateFrame(error) => {
                 write!(formatter, "invalid release coordinate frame: {error}")
@@ -502,7 +513,7 @@ impl std::error::Error for ManufacturingReleaseError {
             Self::Release(error) => Some(error),
             Self::Catalog(error) => Some(error),
             Self::Zip { source, .. } => Some(source),
-            Self::ManifestJson(error) => Some(error),
+            Self::ManifestJson(error) | Self::DrcEvidenceJson(error) => Some(error),
             Self::Filesystem { source, .. } => Some(source),
             Self::SemanticDocument(error) => Some(error),
             Self::FabricationManifest(error) => Some(error),
@@ -627,6 +638,10 @@ impl ManufacturingReleaseBundle {
     /// Reject an unsupported retained fabrication header or stale integrity
     /// findings before copying fabrication files. Replay checks the board ID,
     /// projected Job dimensions, catalog roles and selected blocker counts.
+    /// Supply the complete default HyperDRC plan in execution order. Subset
+    /// runs are suitable for investigation outside a manufacturing release.
+    /// Nonfinite finding geometry prevents packaging and returns
+    /// [`ManufacturingReleaseError::DrcEvidenceJson`] with the codec error.
     /// Supply the matching report. Two designs can share an identifier
     /// and projected dimensions while differing in copper geometry.
     /// Regenerate the report after editing the design.
@@ -813,7 +828,7 @@ impl ManufacturingReleaseBundle {
             test_coverage: &report.drc.test_coverage,
             violations: &report.drc.violations,
         })
-        .expect("DRC release evidence is infallibly serializable");
+        .map_err(ManufacturingReleaseError::DrcEvidenceJson)?;
         descriptors.push(ReleaseArtifactDescriptor::from_bytes(
             "evidence/hyperdrc.json",
             ReleaseArtifactRole::DrcReport,
@@ -1090,8 +1105,8 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
-    /// Check the profile identity and digest syntax, then reconcile check IDs,
-    /// uncertain or unexplained skipped checks and errors with the core.
+    /// Check the profile identity, default plan and contiguous finding batches.
+    /// Reconcile uncertain or unexplained skipped checks and errors with the core.
     /// The bundle lacks the original profile bytes needed to recompute its digest.
     fn verify_drc_evidence(&self) -> Result<(), ManufacturingReleaseError> {
         let core = &self.manifest.core;
@@ -1124,7 +1139,7 @@ impl ManufacturingReleaseBundle {
                 "HyperDRC evidence digest differs from the release core".into(),
             ));
         }
-        let evidence: serde_json::Value = serde_json::from_slice(bytes).map_err(|error| {
+        let mut evidence: serde_json::Value = serde_json::from_slice(bytes).map_err(|error| {
             ManufacturingReleaseError::Evidence(format!(
                 "HyperDRC evidence is invalid JSON: {error}"
             ))
@@ -1149,70 +1164,54 @@ impl ManufacturingReleaseBundle {
                 )));
             }
         }
+        // Serde can also decode structs from sequences and unit variants
+        // from single-key maps. Release records are objects with string tags.
         let checks = evidence["coverage"]["checks"].as_array().ok_or_else(|| {
-            ManufacturingReleaseError::Evidence(
-                "HyperDRC evidence has no complete coverage check array".into(),
-            )
+            ManufacturingReleaseError::Evidence("HyperDRC evidence has no coverage array".into())
         })?;
-        if checks.is_empty() {
+        if !checks.iter().all(|row| row["status"].is_string()) {
             return Err(ManufacturingReleaseError::Evidence(
-                "HyperDRC evidence selected no readiness checks".into(),
+                "HyperDRC coverage requires a string status on each record".into(),
             ));
         }
-        let mut identities = BTreeSet::new();
-        let mut coverage_blockers = 0_usize;
-        for check in checks {
-            let identity = check["check"]
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| {
-                    ManufacturingReleaseError::Evidence(
-                        "HyperDRC coverage record has no check identity".into(),
-                    )
-                })?;
-            if !identities.insert(identity) {
-                return Err(ManufacturingReleaseError::Evidence(format!(
-                    "duplicate HyperDRC coverage record {identity}"
-                )));
-            }
-            if check["policy_digest"].as_str()
-                != Some(self.manifest.core.capability_profile_digest.as_str())
-            {
-                return Err(ManufacturingReleaseError::Evidence(format!(
-                    "HyperDRC coverage record {identity} has the wrong policy digest"
-                )));
-            }
-            let status = check["status"].as_str().ok_or_else(|| {
-                ManufacturingReleaseError::Evidence(format!(
-                    "HyperDRC coverage record {identity} has no status"
-                ))
+        let coverage: hyperdrc::CheckCoverage = serde_json::from_value(evidence["coverage"].take())
+            .map_err(|error| {
+                ManufacturingReleaseError::Evidence(format!("invalid HyperDRC coverage: {error}"))
             })?;
-            match status {
-                "passed" | "failed" | "not_applicable" => {}
-                "uncertain" => coverage_blockers += 1,
-                "skipped" => {
-                    if check["reason"]
-                        .as_str()
-                        .is_none_or(|reason| reason.trim().is_empty())
-                    {
-                        coverage_blockers += 1;
-                    }
-                }
-                _ => {
-                    return Err(ManufacturingReleaseError::Evidence(format!(
-                        "HyperDRC coverage record {identity} has unknown status {status}"
-                    )));
-                }
-            }
-        }
         let violations = evidence["violations"].as_array().ok_or_else(|| {
             ManufacturingReleaseError::Evidence("HyperDRC evidence has no violation array".into())
         })?;
-        let drc_errors = violations
+        if !violations.iter().all(|row| row["severity"].is_string()) {
+            return Err(ManufacturingReleaseError::Evidence(
+                "HyperDRC findings require a string severity".into(),
+            ));
+        }
+
+        /// Native finding attributes needed to check the release gates.
+        #[derive(Deserialize)]
+        struct RecordedFinding {
+            /// May specialize the selected check or identify a geometry refusal.
+            check: String,
+            /// Unknown or missing classifications must fail decoding.
+            severity: hyperdrc::Severity,
+        }
+        let findings: Vec<RecordedFinding> = serde_json::from_value(evidence["violations"].take())
+            .map_err(|error| {
+                ManufacturingReleaseError::Evidence(format!("invalid HyperDRC findings: {error}"))
+            })?;
+        crate::workflow::validate_release_coverage(
+            &coverage,
+            &core.capability_profile_digest,
+            findings
+                .iter()
+                .map(|row| (row.check.as_str(), row.severity)),
+        )
+        .map_err(ManufacturingReleaseError::Evidence)?;
+        let drc_errors = findings
             .iter()
-            .filter(|violation| violation["severity"].as_str() == Some("error"))
+            .filter(|row| row.severity == hyperdrc::Severity::Error)
             .count();
-        self.verify_blocker_count("DrcCoverage", coverage_blockers)?;
+        self.verify_blocker_count("DrcCoverage", coverage.blocking_count())?;
         self.verify_blocker_count("DrcErrors", drc_errors)?;
         Ok(())
     }
@@ -2199,6 +2198,156 @@ mod tests {
         bundle.manifest.core_digest = core.digest().unwrap();
         bundle.refresh_manifest_file().unwrap();
         bundle.verify_integrity().unwrap();
+    }
+
+    /// Change only the DRC evidence of an unsigned fixture. Refresh its digest
+    /// and catalog so replay must decide whether the records are consistent.
+    fn replace_drc_evidence(bundle: &mut ManufacturingReleaseBundle, evidence: &serde_json::Value) {
+        let bytes = serde_json::to_vec(evidence).unwrap();
+        bundle.manifest.core.drc_report_digest = PackageDigest::sha256(&bytes);
+        bundle.files.insert("evidence/hyperdrc.json".into(), bytes);
+        recatalog(bundle);
+    }
+
+    /// A complete inventory of files can still contain the wrong plan, a
+    /// contradictory disposition or an unaccounted native finding.
+    #[test]
+    fn drc_replay_checks_plan_identity_and_finding_partition() {
+        use serde_json::{Value, json};
+
+        let mut bundle = verified_board();
+        let original: Value =
+            serde_json::from_slice(&bundle.files["evidence/hyperdrc.json"]).unwrap();
+        let checks = original["coverage"]["checks"].as_array().unwrap();
+        let failed = checks.iter().position(|c| c["status"] == "failed").unwrap();
+        let passed = checks.iter().position(|c| c["status"] == "passed").unwrap();
+        let skipped = checks
+            .iter()
+            .position(|c| c["status"] == "skipped")
+            .unwrap();
+        let mut accepted = Vec::new();
+        let mut reject = |case: &'static str, evidence: Value| {
+            replace_drc_evidence(&mut bundle, &evidence);
+            match bundle.verify_drc_evidence() {
+                Err(ManufacturingReleaseError::Evidence(_)) => {}
+                Ok(()) => accepted.push(case),
+                Err(error) => panic!("{case}: {error}"),
+            }
+        };
+        for (case, path, replacement) in [
+            ("registry", "/coverage/registry_version", json!(0)),
+            (
+                "implementation",
+                "/coverage/checks/0/check_version",
+                json!(0),
+            ),
+            (
+                "unregistered",
+                "/coverage/checks/0/check",
+                json!("unregistered"),
+            ),
+            (
+                "unknown severity",
+                "/violations/0/severity",
+                json!("unknown"),
+            ),
+            (
+                "object severity",
+                "/violations/0/severity",
+                json!({"warning":null}),
+            ),
+            (
+                "object status",
+                "/coverage/checks/0/status",
+                json!({"skipped":null}),
+            ),
+            ("missing severity", "/violations/0/severity", Value::Null),
+            (
+                "unreported uncertainty",
+                "/violations/0/check",
+                json!("geometry-uncertainty"),
+            ),
+            (
+                "unknown disposition",
+                "/coverage/checks/0/status",
+                json!("unknown"),
+            ),
+            (
+                "wrong policy",
+                "/coverage/checks/0/policy_digest",
+                json!("wrong"),
+            ),
+        ] {
+            let mut changed = original.clone();
+            *changed.pointer_mut(path).unwrap() = replacement;
+            reject(case, changed);
+        }
+        for (case, index, field, replacement) in [
+            ("failed without rows", failed, "finding_count", json!(0)),
+            ("passed with rows", failed, "status", json!("passed")),
+            ("invented failure", passed, "status", json!("failed")),
+            ("omitted reason", skipped, "reason", Value::Null),
+            ("blank reason", skipped, "reason", json!("  ")),
+            ("oversized batch", failed, "finding_count", json!(u64::MAX)),
+        ] {
+            let mut changed = original.clone();
+            changed["coverage"]["checks"][index][field] = replacement;
+            reject(case, changed);
+        }
+        let mut changed = original.clone();
+        changed["coverage"]["checks"]
+            .as_array_mut()
+            .unwrap()
+            .swap(0, 1);
+        reject("reordered", changed);
+        let mut changed = original.clone();
+        changed["coverage"]["checks"]
+            .as_array_mut()
+            .unwrap()
+            .remove(passed);
+        reject("omitted check", changed);
+        let mut changed = original.clone();
+        changed["violations"]
+            .as_array_mut()
+            .unwrap()
+            .push(original["violations"][0].clone());
+        reject("unclaimed finding", changed);
+        assert!(
+            accepted.is_empty(),
+            "accepted inconsistent evidence: {accepted:?}"
+        );
+    }
+
+    /// Empty uncertain batches and unexplained skips still block a release.
+    /// An explained skip contributes no blocker, even though it is inconclusive.
+    #[test]
+    fn drc_replay_retains_blockers_without_error_findings() {
+        use serde_json::json;
+
+        let mut bundle = verified_board();
+        let mut evidence: serde_json::Value =
+            serde_json::from_slice(&bundle.files["evidence/hyperdrc.json"]).unwrap();
+        let rows = evidence["coverage"]["checks"].as_array_mut().unwrap();
+        let mut skipped = rows.iter_mut().filter(|row| row["status"] == "skipped");
+        let unresolved = skipped.next().unwrap();
+        unresolved["status"] = json!("uncertain");
+        unresolved["reason"] = json!("required layer unavailable");
+        skipped.next().unwrap()["reason"] = json!("  ");
+        skipped
+            .next()
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("reason");
+        replace_drc_evidence(&mut bundle, &evidence);
+        assert!(matches!(
+            bundle.verify(),
+            Err(ManufacturingReleaseError::Evidence(_))
+        ));
+        bundle.manifest.core.release_clean = false;
+        bundle.manifest.core.release_blockers = vec!["DrcCoverage(3)".into()];
+        recatalog(&mut bundle);
+        bundle.verify().unwrap();
     }
 
     /// The first valid manifest cannot hide a second or make unlisted

@@ -67066,6 +67066,64 @@ Local evidence branch `rustdoc-report-assembly-20261228` at
 `69e0622226b72461baf070a5fba61b3988c34880` retains `docs/evidence/2026-12-28-report-assembly`
 (92 files, 304,556 bytes, digest `1c2860d2ac0cce9e0f93ac9f47f01f1e639eb5fb4bde30a3c58c28b03d981250`).
 
+## Manufacturing readiness evidence (28 December 2026)
+
+Followed [report assembly](#hyperdrc-report-assembly-28-december-2026)
+through HyperDRC coverage, text output, HyperCircuit native checks,
+release gates and manufacturing replay. At `b1a3449f9` default coverage
+used registry 0 while an executed empty plan used 1. Both now use the
+registry constant. Empty and repeated plans retain their selected scope.
+The CLI still prints inconclusive counts and uses active findings and
+run failures for exit status. Coverage alone cannot determine that status.
+
+Repackaging the clean unsigned board with fresh digests exposed 13
+accepted inconsistencies, including omitted checks, unknown severity
+and unclaimed findings. The live release and replay now require the
+current full default plan in order and match each count to a contiguous
+batch. The replay test exercises 19 mutations, including object-valued
+tags that the underlying enum decoder can accept. Another test retains
+three coverage blockers without error findings. Native diagnostic
+subsets remain available. No check implementation changed.
+
+A separate public caller reproduced a panic while packaging a nonfinite
+marker. Packaging now returns `ManufacturingReleaseError::DrcEvidenceJson`
+and exposes the JSON cause. The regression requires a successful finite
+retry. See the [migration guide](../MIGRATIONS.md#hyperdrc-coverage-and-manufacturing-releases-2026-12-28).
+
+Replay cannot prove execution, recover absent capability profile bytes
+or certify finding geometry. Specialized labels alone cannot identify
+the emitting selection. The recorded counts and classifications are
+consistency evidence. See [verification costs](feature-tradeoffs.md#manufacturing-readiness-evidence-28-december-2026).
+The debug export probes agreed on 177,819 bytes over six formats at
+one and 64 active findings with one waiver. Five alternating pairs
+of debug bundle verifications had medians of 4,496,405 and 4,557,327
+µs before and after on a shared host. No throughput claim.
+
+Passed 2,460 HyperDRC release library tests, 37 documentation and
+integration cases, 42 HyperCircuit manufacturing and DRC tests, 17
+workflows, six DRC-only workflows and 11 EasyDuino tests. Excluded
+the independent Nano copper aggregate. Focused debug regressions,
+formatting and all-feature all-target Clippy passed for the affected
+scope. The owner waived full workflow checks.
+
+Both crates passed public and private all-feature Rustdoc with warnings
+denied. Checked 1,501 and 4,781 library fields respectively. Checked
+generated method pages and links, 1,507 and 4,781 test-build fields
+and expanded test documentation for 2,460, 164 and 17 cases including
+the workflow target. Reconciled 115 integration digests. Across tracked
+Rust files, 1,268 block-local items had literal docs. Of 104,059 parsed
+declarations, 102,241 had literal docs. Other module declarations resolve
+to 1,815 inner descriptions and three README inclusions. Semantic and
+configuration review continue.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived source, serial counts, controls and leak records.
+No new upstream execution or finding.
+
+Local evidence branch `rustdoc-coverage-identity-20261228` at
+`ef8a810b60f17e4d4e961d0940c2fa8e2fbb6ca8` retains `docs/evidence/2026-12-28-coverage-identity`
+(92 files, 288,252 bytes, digest `f8943f5a547bf36cbaf88f830c8d481c934c5b06856cdba8b4c210cde6067109`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67666,12 +67724,11 @@ into retained fragments, contour caches and the other paths
 publishing materialized curves. Follow
 [display ownership](#projected-measurements-and-display-ownership-28-december-2026)
 through touching or crossing sampled loops in SVG export.
-Follow [report assembly](#hyperdrc-report-assembly-28-december-2026)
-into empty-plan registry identity, caller-supplied coverage and
-policy skips. Compare default coverage with an executed empty
-plan. Trace uncertain-only coverage into native release decisions,
-text and side artifacts. Revisit cold allocation traffic on large
-sampled drawings and repeated collections.
+Follow [manufacturing readiness evidence](#manufacturing-readiness-evidence-28-december-2026)
+into finding labels, evidence context and profile binding. Trace
+coverage-only failures through side artifacts and CI consumers.
+Revisit cold allocation traffic on large sampled drawings and
+repeated collections.
 Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention

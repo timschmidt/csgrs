@@ -416,6 +416,25 @@ fn checked_fluent_design_reports_cohesive_release_evidence() {
     assert!(report.is_release_clean(), "{:?}", report.release_blockers());
 }
 
+/// A subset can be inspected in isolation. It cannot stand in for all
+/// selections in the native release report, even if all retained checks pass.
+#[test]
+fn release_requires_the_complete_readiness_plan() {
+    let checked = fluent_release_design();
+    let mut report = checked.release_report(ReleaseOptions::default()).unwrap();
+    assert!(report.is_release_clean());
+    let last = report.drc.coverage.checks.pop().unwrap();
+    assert_eq!(last.finding_count, 0);
+    assert!(report.drc.is_release_clean());
+    assert!(matches!(
+        report.release_blockers().as_slice(),
+        [ReleaseBlocker::DrcEvidence(_)]
+    ));
+    assert!(!report.is_release_clean());
+    report.drc.coverage.checks.push(last);
+    assert!(report.is_release_clean());
+}
+
 /// Identical rail names in different definitions cannot share local DRC connections or pads.
 #[cfg(feature = "interchange")]
 #[test]
@@ -1225,6 +1244,72 @@ fn manufacturing_release_preserves_typed_stage_errors() {
     let error = ManufacturingReleaseError::from(cause.clone());
     assert_eq!(error.source().unwrap().downcast_ref(), Some(&cause));
     assert!(ReleaseError::MissingPcb.source().is_none());
+}
+
+/// A caller can supply a finding that cannot be encoded. Preserve the
+/// serializer's diagnostic and allow a retry with a finite marker.
+#[cfg(feature = "interchange")]
+#[test]
+fn bundle_rejects_nonfinite_drc_geometry() {
+    use hyperdrc::{CheckExecutionStatus, Severity, Violation};
+    use std::error::Error;
+
+    let checked = fluent_release_design();
+    let document = SemanticDocument::new(checked.circuit, Some(checked.schematic))
+        .unwrap()
+        .with_pcb(checked.layout)
+        .unwrap();
+    let mut report = document.release_report(ReleaseOptions::default()).unwrap();
+    let record = report
+        .drc
+        .coverage
+        .checks
+        .iter_mut()
+        .find(|row| row.status == CheckExecutionStatus::Passed)
+        .unwrap();
+    let name = record.check.clone();
+    record.status = CheckExecutionStatus::Failed;
+    record.finding_count = 1;
+    let index = report
+        .drc
+        .coverage
+        .checks
+        .iter()
+        .take_while(|row| row.check != name)
+        .map(|row| row.finding_count)
+        .sum();
+    let marker = |x| {
+        Violation::new(
+            &name,
+            Severity::Warning,
+            vec![],
+            None,
+            vec![],
+            vec![[x, 0.0]],
+            None,
+        )
+    };
+    let build = |report: &hypercircuit::ReleaseReport| {
+        ManufacturingReleaseBundle::from_report(
+            &document,
+            report,
+            ManufacturingReleaseOptions::for_document(&document),
+        )
+    };
+    report.drc.violations.insert(index, marker(f64::NAN));
+    let error = build(&report).unwrap_err();
+    assert!(matches!(
+        error,
+        hypercircuit::ManufacturingReleaseError::DrcEvidenceJson(_)
+    ));
+    let source = error
+        .source()
+        .unwrap()
+        .downcast_ref::<serde_json::Error>()
+        .unwrap();
+    assert_eq!(source.to_string(), "nonfinite report coordinate");
+    report.drc.violations[index] = marker(1.0);
+    assert!(build(&report).unwrap().manifest.core.release_clean);
 }
 
 /// Matching malformed metadata across the report and every check cannot

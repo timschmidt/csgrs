@@ -164,6 +164,13 @@ Native authoring systems can use `ReadinessRunner` to share the same coverage
 accounting while supplying richer geometry and semantic identities than a
 file-only pipeline can recover.
 
+Coverage describes the selected plan in order, including repeated checks.
+An empty plan has the current registry version and no blockers. Before
+accepting a report, compare the selections, versions and policy digests
+with the plan you require. Deserializing coverage only reads the recorded
+claims. HyperCircuit [requires the full default plan](../hypercircuit/docs/manufacturing-release.md#readiness-evidence)
+for a manufacturing release.
+
 Pass the destination vector to `run`. Its callback receives a `FindingSink`
 for each selected check. Use `sink.push(finding)` or `sink.extend(batch)`.
 Only new findings count toward that selection. If the callback returns an

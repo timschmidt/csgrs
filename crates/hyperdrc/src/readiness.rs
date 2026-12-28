@@ -6,7 +6,7 @@
 //! Check findings separately from coverage. An executed check with findings
 //! can have complete coverage, while an uncertain check can have no findings.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Check, Violation};
 
@@ -70,7 +70,7 @@ impl Default for ReadinessContext {
 }
 
 /// Stable execution state recorded in release evidence.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckExecutionStatus {
     /// The check executed and emitted no findings.
@@ -86,7 +86,7 @@ pub enum CheckExecutionStatus {
 }
 
 /// Coverage evidence for one registered check.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CheckExecutionRecord {
     /// Stable kebab-case check identifier.
     pub check: String,
@@ -115,13 +115,28 @@ pub struct CheckExecutionRecord {
     pub reason: Option<String>,
 }
 
-/// Complete ordered coverage for one readiness run.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+/// Ordered coverage for one readiness run. The default represents an
+/// empty plan in the current registry. It establishes no check results.
+///
+/// Deserialization reads the recorded claims. Before relying on them,
+/// check the registry and implementation versions, selection order,
+/// policy identity and finding counts against the expected run.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CheckCoverage {
     /// Registry schema version used to plan the run.
     pub registry_version: u32,
     /// One record for every selected check, in execution order.
     pub checks: Vec<CheckExecutionRecord>,
+}
+
+impl Default for CheckCoverage {
+    /// Use the same schema identity as an empty [`ReadinessRunner`] plan.
+    fn default() -> Self {
+        Self {
+            registry_version: CHECK_REGISTRY_VERSION,
+            checks: Vec::new(),
+        }
+    }
 }
 
 impl CheckCoverage {
@@ -316,8 +331,8 @@ impl ReadinessRunner {
             });
         }
         Ok(CheckCoverage {
-            registry_version: CHECK_REGISTRY_VERSION,
             checks: records,
+            ..CheckCoverage::default()
         })
     }
 }
@@ -326,6 +341,36 @@ impl ReadinessRunner {
 /// Check ordering, provenance and non-execution accounting without file I/O.
 mod tests {
     use super::*;
+
+    /// Default report construction and an executed empty plan must name
+    /// the same registry in the model and both JSON run headers.
+    #[test]
+    fn empty_plan_preserves_registry_identity() {
+        let coverage = ReadinessRunner::new([])
+            .run(&mut vec![], |_, _| -> Result<_, ()> {
+                panic!("empty plan executed a check")
+            })
+            .unwrap();
+        assert_eq!(coverage.registry_version, CHECK_REGISTRY_VERSION);
+        assert_eq!(CheckCoverage::default(), coverage);
+        assert!(coverage.is_complete());
+        assert_eq!(coverage.blocking_count(), 0);
+        assert_eq!(coverage.inconclusive_count(), 0);
+
+        let report = crate::ReportParts::default().finish();
+        assert_eq!(report.parts().coverage, coverage);
+        let expected =
+            serde_json::json!({"registry_version": CHECK_REGISTRY_VERSION, "checks": []});
+        let full = serde_json::to_value(&report).unwrap();
+        let lines = crate::jsonl::report_to_jsonl(&report).unwrap();
+        let header: serde_json::Value = serde_json::from_str(&lines).unwrap();
+        assert_eq!(full["coverage"], expected);
+        assert_eq!(header["coverage"], expected);
+        assert_eq!(
+            serde_json::from_value::<CheckCoverage>(expected).unwrap(),
+            coverage
+        );
+    }
 
     /// An interrupted plan keeps the prefix and partial batch. Retrying
     /// attributes only fresh findings, even when the same check repeats.
@@ -473,6 +518,10 @@ mod tests {
         assert!(!coverage.is_complete());
         assert_eq!(coverage.inconclusive_count(), 3);
         assert_eq!(coverage.blocking_count(), 2);
+        let replay: CheckCoverage =
+            serde_json::from_slice(&serde_json::to_vec(&coverage).unwrap()).unwrap();
+        assert_eq!(replay, coverage);
+        assert_eq!(replay.blocking_count(), 2);
         for record in &coverage.checks {
             assert_eq!(record.policy_digest.as_deref(), Some("rules"));
             assert_eq!(record.normalized_input_digests, ["a", "b"]);

@@ -71,6 +71,11 @@ pub enum ReleaseBlocker {
         /// Number of uncertain checks plus skipped checks lacking a reason.
         usize,
     ),
+    /// The native report lacks consistent evidence for the default release plan.
+    DrcEvidence(
+        /// First mismatched selection, policy binding or finding partition.
+        String,
+    ),
     /// Fabrication files or their manifest failed integrity checks.
     FabricationIntegrity(
         /// Number of file or manifest integrity issues.
@@ -136,6 +141,75 @@ pub struct ReleaseReport {
     pub assembly_round_trip: AssemblyRoundTripReport,
 }
 
+/// Match the native release plan and each selection's contiguous findings.
+/// The native workflow runs the entire registry once, without waiver filtering
+/// or deferred checks. A profiling subset cannot establish release coverage.
+/// The iterator supplies check names and severities in emission order.
+///
+/// This replays recorded decisions. Matching counts cannot prove that a
+/// geometric query ran or that its result was correct.
+pub(crate) fn validate_release_coverage<'a>(
+    coverage: &hyperdrc::CheckCoverage,
+    policy_digest: &str,
+    mut findings: impl ExactSizeIterator<Item = (&'a str, Severity)>,
+) -> Result<(), String> {
+    use hyperdrc::CheckExecutionStatus::{Failed, NotApplicable, Passed, Skipped, Uncertain};
+    use hyperdrc::readiness::{CHECK_IMPLEMENTATION_VERSION, CHECK_REGISTRY_VERSION};
+
+    if coverage.registry_version != CHECK_REGISTRY_VERSION {
+        return Err(format!(
+            "unexpected HyperDRC registry version {}",
+            coverage.registry_version
+        ));
+    }
+    let plan = hyperdrc::default_checks();
+    if coverage.checks.len() != plan.len() {
+        return Err(format!(
+            "HyperDRC release requires {} checks, found {}",
+            plan.len(),
+            coverage.checks.len()
+        ));
+    }
+    for (expected, record) in plan.iter().zip(&coverage.checks) {
+        let name = expected.slug();
+        if record.check != name || record.check_version != CHECK_IMPLEMENTATION_VERSION {
+            return Err(format!(
+                "expected HyperDRC {name} version {CHECK_IMPLEMENTATION_VERSION}, found {} version {}",
+                record.check, record.check_version
+            ));
+        }
+        if record.policy_digest.as_deref() != Some(policy_digest) {
+            return Err(format!(
+                "HyperDRC coverage record {name} has the wrong policy digest"
+            ));
+        }
+        let count = record.finding_count;
+        let consistent = match record.status {
+            Passed | NotApplicable | Skipped => count == 0,
+            Failed => count > 0,
+            // Unavailable inputs can leave a selection unresolved even
+            // after another layer emitted ordinary findings.
+            Uncertain => true,
+        };
+        if !consistent || count > findings.len() {
+            return Err(format!("inconsistent HyperDRC finding count for {name}"));
+        }
+        for (check, severity) in findings.by_ref().take(count) {
+            if check == "geometry-uncertainty"
+                && (record.status != Uncertain || severity != Severity::Error)
+            {
+                return Err(format!(
+                    "HyperDRC geometry uncertainty for {name} must block coverage and retain error severity"
+                ));
+            }
+        }
+    }
+    if findings.len() != 0 {
+        return Err("HyperDRC evidence contains findings outside the check plan".into());
+    }
+    Ok(())
+}
+
 impl ReleaseReport {
     /// Returns every remaining release gate in deterministic workflow order.
     pub fn release_blockers(&self) -> Vec<ReleaseBlocker> {
@@ -161,6 +235,16 @@ impl ReleaseReport {
         let drc_coverage = self.drc.coverage.blocking_count();
         if drc_coverage != 0 {
             blockers.push(ReleaseBlocker::DrcCoverage(drc_coverage));
+        }
+        if let Err(reason) = validate_release_coverage(
+            &self.drc.coverage,
+            &self.drc.capability_profile_digest,
+            self.drc
+                .violations
+                .iter()
+                .map(|row| (row.check(), row.severity())),
+        ) {
+            blockers.push(ReleaseBlocker::DrcEvidence(reason));
         }
         if !self.fabrication_integrity.is_empty() {
             blockers.push(ReleaseBlocker::FabricationIntegrity(

@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Manufacturing readiness evidence (28 December 2026)
+
+Keep the complete default check plan, typed coverage replay and fallible
+DRC encoding. At `b1a3449f9`, a bundle could omit a passing check or
+claim a failed check had emitted no findings. Packaging a nonfinite
+marker could panic.
+
+Five alternating pairs on one CPU measured a second `verify()` of the
+same clean `release-board-v1.zip` after loading it. Requested allocator
+traffic grew from 202,786,121 to 202,823,832 bytes per verification.
+Additional live requested bytes peaked at 3,280,290 in both builds.
+The linked debug probe grew from 82,843,880 to 83,041,008 bytes.
+The separate report export probe grew by 248 bytes and produced
+identical output, allocation traffic and peak live bytes for both
+nonempty reports. These development samples exclude stack use and do not predict
+shipped size or throughput.
+
+Revisit the intermediate JSON tree and owned record strings if evidence
+size becomes a limit. Preserve the string-only status and severity
+checks, typed failures and exact ordering when changing decoding.
+See the [audit](rustdoc-audit.md#manufacturing-readiness-evidence-28-december-2026).
+
 ### HyperDRC finding identity (28 December 2026)
 
 Keep the shared integer encoding of binary64 millionths, explicit

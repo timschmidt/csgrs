@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC coverage and manufacturing releases (2026-12-28)
+
+`CheckCoverage::default()` now records the current registry version,
+matching an empty run. Test `checks.is_empty()` for an empty selection.
+
+For [HyperCircuit manufacturing releases](../crates/hypercircuit/docs/manufacturing-release.md#readiness-evidence),
+regenerate partial or stale reports with the full default readiness plan.
+Preserve finding order and per-check counts. Handle
+`ReleaseBlocker::DrcEvidence(reason)` when matching live release blockers.
+Bundle verification rejects inconsistent evidence even with a refreshed
+artifact digest.
+
+Handle `ManufacturingReleaseError::DrcEvidenceJson` when packaging a
+caller-supplied report. Nonfinite finding geometry previously caused
+a panic. The JSON error is available through `Error::source()`.
+
 ## HyperDRC report assembly (2026-12-28)
 
 Replace `Report` literals with `ReportParts` and call `finish()`.
