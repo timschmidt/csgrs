@@ -156,13 +156,13 @@ fn readme_examples_name_their_required_features() {
     }
 }
 
-/// The published matrix must follow both ends of the migration window.
+/// The published matrix must follow both current schema versions.
 /// The numeric comparison uses the exact terminal tree, which can exceed
 /// the length of a connected route with a shared junction.
 #[cfg(feature = "interchange")]
 #[test]
 fn capability_matrix_tracks_schema_and_terminal_tree_contracts() {
-    use hypercircuit::{SEMANTIC_SCHEMA_MIN_MIGRATABLE_VERSION, SEMANTIC_SCHEMA_VERSION};
+    use hypercircuit::{DESIGN_HISTORY_VERSION, SEMANTIC_SCHEMA_VERSION};
 
     let matrix = include_str!("../CAPABILITY_MATRIX.md");
     let row = |workflow: &str| {
@@ -172,13 +172,12 @@ fn capability_matrix_tracks_schema_and_terminal_tree_contracts() {
         assert!(rows.next().is_none(), "duplicate {workflow}");
         found
     };
-    let migration = format!(
-        "v{SEMANTIC_SCHEMA_MIN_MIGRATABLE_VERSION}–v{} inputs to v{SEMANTIC_SCHEMA_VERSION}",
-        SEMANTIC_SCHEMA_VERSION - 1,
+    let versions = format!(
+        "Only semantic JSON v{SEMANTIC_SCHEMA_VERSION} and editor history v{DESIGN_HISTORY_VERSION} are accepted."
     );
     assert!(
-        row("JSON/editor interchange").contains(&migration),
-        "expected {migration}"
+        row("JSON/editor interchange").contains(&versions),
+        "expected {versions}"
     );
     let quality = row("Routing and router handoff");
     assert!(quality.contains("`terminal_mst_length()`"));

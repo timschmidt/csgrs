@@ -143,7 +143,7 @@ jobs:
           cargo test --locked -p hypercircuit --all-features \
             --test authoring --test layout_module --test release_workflow --test workflow \
             --test cli --test interchange --test curved_outline --test curved_routing \
-            --test legacy_csgrs --test readme --test routing_corpus --test autoroute \
+            --test edit --test fabrication --test kicad_schematic --test readme --test routing_corpus --test autoroute \
             --test stitching --test lceda --test simulation --test mosfet \
             -- --format pretty --color never --test-threads=2 | tee "$log"
           for case in \
@@ -152,6 +152,11 @@ jobs:
             retained_project_cli_checks_exports_and_releases_one_document \
             mixed_linear_reactive_diode_run_replays_every_nonlinear_endpoint \
             route_quality_can_be_shorter_than_the_terminal_spanning_tree \
+            only_current_semantic_revision_is_accepted \
+            only_current_history_revision_is_accepted \
+            missing_design_revision_is_not_a_fresh_document \
+            fabrication_requires_explicit_manifest_evidence \
+            geometry_claims_cannot_supply_a_semantic_document \
             capability_matrix_tracks_schema_and_terminal_tree_contracts
           do
             grep -Fxq "test $case ... ok" "$log" || { echo "Missing passing test $case"; exit 1; }

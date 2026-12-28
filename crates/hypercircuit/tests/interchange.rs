@@ -1,4 +1,4 @@
-//! Validate native semantic JSON replay, source identities and the supported schema migrations.
+//! Validate native semantic JSON replay, source identities and schema rejection.
 
 #![cfg(feature = "interchange")]
 
@@ -16,10 +16,10 @@ use hypercircuit::{
     SchematicPinSide, SchematicPoint, SchematicPresentation, SchematicSymbol,
     SchematicSymbolDefinition, SchematicSymbolDefinitionId, SchematicSymbolId, SchematicSymbolUnit,
     SchematicWire, SchematicWireId, SchematicWireMetadata, SchematicWireStyle, SemanticDocument,
-    SemanticInterchangeError, SemanticMigrationStep, SemanticOrigin, SemanticTarget, SignalBundle,
-    SignalBundleId, SignalBundleLibrary, SourcePosition, SourceSpan, SourceStimulus,
-    SourceWaveform, StackupLayer, StackupLayerKind, SubcircuitInstance, SubcircuitInstanceId,
-    TransientPolicy, TransientRunPolicy,
+    SemanticInterchangeError, SemanticOrigin, SemanticTarget, SignalBundle, SignalBundleId,
+    SignalBundleLibrary, SourcePosition, SourceSpan, SourceStimulus, SourceWaveform, StackupLayer,
+    StackupLayerKind, SubcircuitInstance, SubcircuitInstanceId, TransientPolicy,
+    TransientRunPolicy,
 };
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
@@ -179,24 +179,57 @@ fn authored_coppertrace_intent_round_trips_with_source_ranges_and_contracts() {
     assert_eq!(restored.design_intent, document.design_intent);
 }
 
-/// Migrate an absent design-intent field from version 28 and require the ordered migration receipt.
+/// Require rejection by the checked reader before applying current field rules.
+fn reject_revision(wire: &serde_json::Value, version: u32) {
+    assert_eq!(
+        SemanticDocument::from_json(&wire.to_string()).unwrap_err(),
+        SemanticInterchangeError::UnsupportedSchema {
+            schema: hypercircuit::SEMANTIC_SCHEMA.into(),
+            version,
+        }
+    );
+}
+
+/// A retired capture has neither device authoring nor pad mappings, even
+/// when every terminal, electrical and package claim has a review entry.
 #[test]
-fn version_twenty_eight_defaults_authored_design_intent() {
+fn geometry_claims_cannot_supply_a_semantic_document() {
+    let schema = "hypercircuit.legacy-csgrs-electronics";
+    let mut capture = serde_json::json!({
+        "schema":schema, "version":1, "source_handle":"mesh/qfn-16",
+        "family_id":"legacy-qfn", "variant_id":"qfn-16",
+        "package_aspects":["package"], "electrical_aspects":["electrical"],
+        "terminal_claims":[{"handle":"terminal-1", "name":"1", "role":"pin"}],
+        "omissions":[
+            {"LandPatternRequiresAuthoring":{"aspect":"package"}},
+            {"DeviceModelRequiresAuthoring":{"aspect":"electrical"}},
+            {"TerminalRequiresExplicitMapping":{"terminal":"terminal-1", "role":"pin"}}
+        ]
+    });
+    for version in [1, SEMANTIC_SCHEMA_VERSION] {
+        capture["version"] = version.into();
+        assert_eq!(
+            SemanticDocument::from_json(&capture.to_string()).unwrap_err(),
+            SemanticInterchangeError::UnsupportedSchema {
+                schema: schema.into(),
+                version
+            }
+        );
+    }
+}
+
+/// A v28 payload cannot silently acquire empty design intent.
+#[test]
+fn reject_pre_intent_document() {
     let document = fixture();
+    assert_eq!(
+        SemanticDocument::from_json(&document.to_json_pretty().unwrap()).unwrap(),
+        document
+    );
     let mut value = serde_json::to_value(&document).unwrap();
     value["version"] = serde_json::Value::from(28);
     value.as_object_mut().unwrap().remove("design_intent");
-
-    let (migrated, report) =
-        SemanticDocument::from_json_migrating(&serde_json::to_string(&value).unwrap()).unwrap();
-    assert_eq!(
-        report.steps,
-        vec![
-            SemanticMigrationStep::AuthoredDesignIntent,
-            SemanticMigrationStep::ManufacturingIntent,
-        ]
-    );
-    assert_eq!(migrated, document);
+    reject_revision(&value, 28);
 }
 
 /// Round-trip a reusable child circuit, hierarchical event target, transient run policy and presentation metadata.
@@ -338,15 +371,19 @@ fn invalid_canvas_and_wire_presentation_is_rejected_at_interchange_boundary() {
     );
 }
 
-/// Promote a legacy member name to a real-valued bundle member and verify the subsequent migration steps.
+/// Keep the authored type and reject v27 names without type evidence.
 #[test]
-fn version_twenty_seven_promotes_legacy_bundle_member_names_to_real_types() {
+fn reject_untyped_bundle_members() {
     let document = fixture()
         .with_signal_bundles(SignalBundleLibrary::new().with_bundle(SignalBundle::new(
             SignalBundleId::new("Status").unwrap(),
             vec![BundleMemberId::new("ready").unwrap()],
         )))
         .unwrap();
+    assert_eq!(
+        SemanticDocument::from_json(&document.to_json_pretty().unwrap()).unwrap(),
+        document
+    );
     let mut value = serde_json::to_value(&document).unwrap();
     value["version"] = serde_json::Value::from(27);
     value["signal_bundles"]["bundles"][0]["members"] = serde_json::json!(["ready"]);
@@ -357,21 +394,7 @@ fn version_twenty_seven_promotes_legacy_bundle_member_names_to_real_types() {
         .unwrap()
         .remove("schematic_presentation");
     value.as_object_mut().unwrap().remove("design_intent");
-
-    let (migrated, report) =
-        SemanticDocument::from_json_migrating(&serde_json::to_string(&value).unwrap()).unwrap();
-    assert_eq!(
-        report.steps,
-        vec![
-            SemanticMigrationStep::NativeInterfaceParity,
-            SemanticMigrationStep::AuthoredDesignIntent,
-            SemanticMigrationStep::ManufacturingIntent,
-        ]
-    );
-    assert_eq!(
-        migrated.signal_bundles.bundles[0].members[0].signal_type,
-        hypercircuit::PortSignalType::Real
-    );
+    reject_revision(&value, 27);
 }
 
 /// Reject serialization of a document whose version exceeds the supported schema.
@@ -385,10 +408,14 @@ fn unknown_schema_versions_are_rejected() {
     ));
 }
 
-/// Rebuild a version-eight polygon and missing fields, then check every migration step and equality to the current document.
+/// Reject a v8 board with bare vertices and no pad rotation or routing constraints.
 #[test]
-fn version_eight_json_migrates_through_each_additive_schema_boundary() {
+fn reject_point_only_board_outline() {
     let document = fixture();
+    assert_eq!(
+        SemanticDocument::from_json(&document.to_json_pretty().unwrap()).unwrap(),
+        document
+    );
     let mut value = serde_json::to_value(&document).unwrap();
     let legacy_exterior = value["pcb"]["outline"]["exterior"]
         .as_array()
@@ -413,63 +440,43 @@ fn version_eight_json_migrates_through_each_additive_schema_boundary() {
         .as_object_mut()
         .unwrap()
         .remove("rotation_degrees");
-    let json = serde_json::to_string(&value).unwrap();
-
-    let (migrated, report) = SemanticDocument::from_json_migrating(&json).unwrap();
-    assert_eq!(report.from_version, 8);
-    assert_eq!(report.to_version, SEMANTIC_SCHEMA_VERSION);
-    assert_eq!(
-        report.steps,
-        vec![
-            SemanticMigrationStep::ModuleParameters,
-            SemanticMigrationStep::AdvancedRoutingIntent,
-            SemanticMigrationStep::DiodeModels,
-            SemanticMigrationStep::ViaStyles,
-            SemanticMigrationStep::NetClassInheritance,
-            SemanticMigrationStep::RegionalRouteRules,
-            SemanticMigrationStep::MixedCurveBoardContours,
-            SemanticMigrationStep::PeriodicSourceWaveforms,
-            SemanticMigrationStep::AnalyticSourceWaveforms,
-            SemanticMigrationStep::MosfetModels,
-            SemanticMigrationStep::PreferredTraceWidths,
-            SemanticMigrationStep::ReusableSchematicSymbols,
-            SemanticMigrationStep::ExternalPcb3dModels,
-            SemanticMigrationStep::IndependentPcb3dModels,
-            SemanticMigrationStep::PadLocalRotations,
-            SemanticMigrationStep::DifferentialPairImpedance,
-            SemanticMigrationStep::PhaseTuningGroups,
-            SemanticMigrationStep::DifferentialPairNeckdown,
-            SemanticMigrationStep::MixedSignalWorkflow,
-            SemanticMigrationStep::NativeInterfaceParity,
-            SemanticMigrationStep::AuthoredDesignIntent,
-            SemanticMigrationStep::ManufacturingIntent,
-        ]
-    );
-    assert_eq!(migrated, document);
-    assert_eq!(SemanticDocument::from_json(&json).unwrap(), document);
+    reject_revision(&value, 8);
 }
 
-/// Reject versions on both sides of the migration window and retain the offending version in the diagnostic.
+/// A missing revision must not restart optimistic concurrency at zero,
+/// even when the surrounding history also starts at zero.
 #[test]
-fn versions_outside_the_migration_window_are_rejected() {
-    for version in [7, SEMANTIC_SCHEMA_VERSION + 1] {
-        let mut value = serde_json::to_value(fixture()).unwrap();
-        value["version"] = serde_json::Value::from(version);
-        let error =
-            SemanticDocument::from_json(&serde_json::to_string(&value).unwrap()).unwrap_err();
-        assert!(matches!(
-            error,
-            SemanticInterchangeError::UnsupportedSchema {
-                version: rejected,
-                ..
-            } if rejected == version
-        ));
+fn missing_design_revision_is_not_a_fresh_document() {
+    let mut value =
+        serde_json::to_value(hypercircuit::DesignHistory::new(fixture()).unwrap()).unwrap();
+    value["document"]
+        .as_object_mut()
+        .unwrap()
+        .remove("design_revision")
+        .unwrap();
+    assert!(
+        matches!(SemanticDocument::from_json(&value["document"].to_string()),
+        Err(SemanticInterchangeError::Json(message)) if message.contains("design_revision"))
+    );
+    assert!(
+        matches!(hypercircuit::DesignHistory::from_json(&value.to_string()),
+        Err(hypercircuit::DesignHistoryError::Json(message)) if message.contains("design_revision"))
+    );
+}
+
+/// Check every retired version and the upper boundary, retaining the rejected revision.
+#[test]
+fn only_current_semantic_revision_is_accepted() {
+    let mut value = serde_json::to_value(fixture()).unwrap();
+    for version in (0..SEMANTIC_SCHEMA_VERSION).chain([SEMANTIC_SCHEMA_VERSION + 1, u32::MAX]) {
+        value["version"] = version.into();
+        reject_revision(&value, version);
     }
 }
 
-/// Preserve absent impedance targets when migrating a differential pair from version 23.
+/// Keep explicitly absent targets and reject v23 pairs missing both impedance fields.
 #[test]
-fn version_twenty_three_defaults_new_differential_impedance_intent() {
+fn reject_pre_impedance_pair() {
     let mut document = fixture();
     let negative = NetId::new("signal-negative").unwrap();
     document.circuit.nets.push(Net {
@@ -492,6 +499,10 @@ fn version_twenty_three_defaults_new_differential_impedance_intent() {
             impedance_tolerance_ohms: None,
             neckdown: None,
         });
+    assert_eq!(
+        SemanticDocument::from_json(&document.to_json_pretty().unwrap()).unwrap(),
+        document
+    );
     let mut value = serde_json::to_value(&document).unwrap();
     value["version"] = serde_json::Value::from(23);
     let pair = value["pcb"]["rules"]["differential_pairs"][0]
@@ -499,56 +510,29 @@ fn version_twenty_three_defaults_new_differential_impedance_intent() {
         .unwrap();
     pair.remove("target_impedance_ohms");
     pair.remove("impedance_tolerance_ohms");
-
-    let (migrated, report) =
-        SemanticDocument::from_json_migrating(&serde_json::to_string(&value).unwrap()).unwrap();
-    assert_eq!(
-        report.steps,
-        vec![
-            SemanticMigrationStep::DifferentialPairImpedance,
-            SemanticMigrationStep::PhaseTuningGroups,
-            SemanticMigrationStep::DifferentialPairNeckdown,
-            SemanticMigrationStep::MixedSignalWorkflow,
-            SemanticMigrationStep::NativeInterfaceParity,
-            SemanticMigrationStep::AuthoredDesignIntent,
-            SemanticMigrationStep::ManufacturingIntent,
-        ]
-    );
-    let pair = &migrated.pcb.unwrap().rules.differential_pairs[0];
-    assert_eq!(pair.target_impedance_ohms, None);
-    assert_eq!(pair.impedance_tolerance_ohms, None);
+    reject_revision(&value, 23);
 }
 
-/// Default absent phase-tuning groups to an empty list while retaining the ordered migration receipt.
+/// Keep an authored empty group list and reject a v24 payload lacking it.
 #[test]
-fn version_twenty_four_defaults_new_phase_tuning_groups() {
+fn reject_pre_phase_tuning_rules() {
     let document = fixture();
+    assert_eq!(
+        SemanticDocument::from_json(&document.to_json_pretty().unwrap()).unwrap(),
+        document
+    );
     let mut value = serde_json::to_value(&document).unwrap();
     value["version"] = serde_json::Value::from(24);
     value["pcb"]["rules"]
         .as_object_mut()
         .unwrap()
         .remove("phase_tuning_groups");
-
-    let (migrated, report) =
-        SemanticDocument::from_json_migrating(&serde_json::to_string(&value).unwrap()).unwrap();
-    assert_eq!(
-        report.steps,
-        vec![
-            SemanticMigrationStep::PhaseTuningGroups,
-            SemanticMigrationStep::DifferentialPairNeckdown,
-            SemanticMigrationStep::MixedSignalWorkflow,
-            SemanticMigrationStep::NativeInterfaceParity,
-            SemanticMigrationStep::AuthoredDesignIntent,
-            SemanticMigrationStep::ManufacturingIntent,
-        ]
-    );
-    assert!(migrated.pcb.unwrap().rules.phase_tuning_groups.is_empty());
+    reject_revision(&value, 24);
 }
 
-/// Round-trip an explicit neckdown and verify that the version-25 spelling migrates to an absent neckdown.
+/// Preserve an explicit neckdown and reject the v25 document without it.
 #[test]
-fn version_twenty_five_defaults_new_differential_pair_neckdown() {
+fn round_trip_neckdown_and_reject_older_revision() {
     let mut document = fixture();
     let negative = NetId::new("signal-negative").unwrap();
     document.circuit.nets.push(Net {
@@ -585,54 +569,23 @@ fn version_twenty_five_defaults_new_differential_pair_neckdown() {
         .as_object_mut()
         .unwrap()
         .remove("neckdown");
-    let (migrated, report) =
-        SemanticDocument::from_json_migrating(&serde_json::to_string(&value).unwrap()).unwrap();
-    assert_eq!(
-        report.steps,
-        vec![
-            SemanticMigrationStep::DifferentialPairNeckdown,
-            SemanticMigrationStep::MixedSignalWorkflow,
-            SemanticMigrationStep::NativeInterfaceParity,
-            SemanticMigrationStep::AuthoredDesignIntent,
-            SemanticMigrationStep::ManufacturingIntent,
-        ]
-    );
-    assert!(
-        migrated.pcb.unwrap().rules.differential_pairs[0]
-            .neckdown
-            .is_none()
-    );
+    reject_revision(&value, 25);
 }
 
-/// Promote embedded version-19 symbol geometry into a reusable definition referenced by the surviving symbol.
+/// Current placements refer to a shared drawing. Reject v19 inline geometry.
 #[test]
-fn version_nineteen_promotes_embedded_symbol_geometry_into_a_library() {
-    let value = version_nineteen_symbol();
-    let (migrated, report) =
-        SemanticDocument::from_json_migrating(&serde_json::to_string(&value).unwrap()).unwrap();
-    assert_eq!(
-        report.steps,
-        vec![
-            SemanticMigrationStep::ReusableSchematicSymbols,
-            SemanticMigrationStep::ExternalPcb3dModels,
-            SemanticMigrationStep::IndependentPcb3dModels,
-            SemanticMigrationStep::PadLocalRotations,
-            SemanticMigrationStep::DifferentialPairImpedance,
-            SemanticMigrationStep::PhaseTuningGroups,
-            SemanticMigrationStep::DifferentialPairNeckdown,
-            SemanticMigrationStep::MixedSignalWorkflow,
-            SemanticMigrationStep::NativeInterfaceParity,
-            SemanticMigrationStep::AuthoredDesignIntent,
-            SemanticMigrationStep::ManufacturingIntent,
-        ]
-    );
-    let schematic = migrated.schematic.unwrap();
+fn reject_inline_symbol_geometry() {
+    let document = symbol_document();
+    let restored = SemanticDocument::from_json(&document.to_json_pretty().unwrap()).unwrap();
+    let schematic = restored.schematic.unwrap();
     assert_eq!(schematic.symbol_definitions.len(), 1);
     assert_eq!(
         schematic.symbols[0].definition,
         schematic.symbol_definitions[0].id
     );
     assert_eq!(schematic.symbol_definitions[0].units[0].pins.len(), 1);
+    let value = version_nineteen_symbol();
+    reject_revision(&value, 19);
 }
 
 /// Reject a decoded wire whose net is absent from the circuit.
@@ -795,7 +748,7 @@ mod symbolic;
 
 /// Keep the first occurrence from being overwritten, including escaped names in nested maps.
 #[test]
-fn guard_duplicate_fields_are_rejected_before_migration() {
+fn guard_duplicate_fields_are_rejected_before_schema_checks() {
     let json = serde_json::to_string(&fixture()).unwrap();
     for duplicate in [
         json.replacen(r#""version":"#, r#""version":7,"version":"#, 1),
@@ -807,7 +760,7 @@ fn guard_duplicate_fields_are_rejected_before_migration() {
         json.replacen(r#""x":"#, r#""x":null,"x":"#, 1),
     ] {
         assert_ne!(json, duplicate);
-        assert!(matches!(SemanticDocument::from_json_migrating(&duplicate),
+        assert!(matches!(SemanticDocument::from_json(&duplicate),
             Err(SemanticInterchangeError::Json(message)) if message.contains("duplicate")));
     }
 }
@@ -915,12 +868,11 @@ fn guard_event_admission_retains_address_and_scheduling_failures() {
     );
 }
 
-/// An old history still needs to retain the semantic reason an embedded board failed.
+/// A current history must retain the semantic reason an embedded board failed.
 #[test]
-fn guard_old_history_preserves_nested_validation() {
+fn guard_history_preserves_nested_validation() {
     let mut wire =
         serde_json::to_value(hypercircuit::DesignHistory::new(fixture()).unwrap()).unwrap();
-    wire["version"] = serde_json::json!(14);
     wire["document"]["pcb"]["outline"]["exterior"] = serde_json::json!([]);
     use std::error::Error;
     let error = hypercircuit::DesignHistory::from_json(&wire.to_string()).unwrap_err();
@@ -934,12 +886,11 @@ fn guard_old_history_preserves_nested_validation() {
     );
 }
 
-/// Legacy inputs can have all symbol keys and still have an ill-typed identity.
+/// A symbol-bearing operation with a numeric identity is malformed.
 #[test]
 fn guard_malformed_history_symbol_is_a_decode_error() {
     let mut wire =
         serde_json::to_value(hypercircuit::DesignHistory::new(fixture()).unwrap()).unwrap();
-    wire["version"] = serde_json::json!(14);
     wire["undo"] = serde_json::json!([{"forward":{"edits":[{"InsertSchematicSymbol":{"symbol":{
         "id": 5, "instance":"absent", "unit":1, "position":{}, "quarter_turns":0,
         "body_width":0, "body_height":0, "pins":[]
@@ -950,8 +901,8 @@ fn guard_malformed_history_symbol_is_a_decode_error() {
     ));
 }
 
-/// Recover the pre-library representation of a one-pin schematic symbol.
-fn version_nineteen_symbol() -> serde_json::Value {
+/// Build one instance with a single placed unit and a shared drawing.
+fn symbol_document() -> SemanticDocument {
     let net = NetId::new("signal").unwrap();
     let model = DeviceModelId::new("buffer").unwrap();
     let pin = PinRef::new("A").unwrap();
@@ -986,7 +937,7 @@ fn version_nineteen_symbol() -> serde_json::Value {
         parameters: Vec::new(),
     });
     let definition = SchematicSymbolDefinitionId::new("buffer-symbol").unwrap();
-    let document = SemanticDocument::new(
+    SemanticDocument::new(
         circuit,
         Some(SchematicLayout {
             symbol_definitions: vec![SchematicSymbolDefinition {
@@ -1016,8 +967,12 @@ fn version_nineteen_symbol() -> serde_json::Value {
             ..SchematicLayout::default()
         }),
     )
-    .unwrap();
-    let mut value = serde_json::to_value(document).unwrap();
+    .unwrap()
+}
+
+/// Recover the pre-library representation of the one-pin symbol.
+fn version_nineteen_symbol() -> serde_json::Value {
+    let mut value = serde_json::to_value(symbol_document()).unwrap();
     let unit = value["schematic"]["symbol_definitions"][0]["units"][0].clone();
     let symbol = value["schematic"]["symbols"][0].as_object_mut().unwrap();
     symbol.remove("definition");
@@ -1033,31 +988,28 @@ fn version_nineteen_symbol() -> serde_json::Value {
     value
 }
 
-/// The implicit first unit must apply to the placement as well as to its new definition.
+/// An inline drawing cannot supply a unit or overwrite an explicit definition,
+/// even when the current version tag is copied onto the old payload.
 #[test]
-fn guard_legacy_unit_defaults_on_both_sides() {
+fn reject_unbound_unit_and_conflicting_drawing() {
     let mut wire = version_nineteen_symbol();
     wire["schematic"]["symbols"][0]
         .as_object_mut()
         .unwrap()
         .remove("unit");
-    let document = SemanticDocument::from_json(&wire.to_string()).unwrap();
-    let schematic = document.schematic.unwrap();
-    assert_eq!(schematic.symbols[0].unit, 1);
-    assert_eq!(schematic.symbol_definitions[0].units[0].unit, 1);
-}
-
-/// An explicit reference cannot be overwritten by an inferred symbol definition.
-#[test]
-fn guard_legacy_symbol_cannot_override_selected_definition() {
+    reject_revision(&wire, 19);
     let mut wire = version_nineteen_symbol();
     wire["schematic"]["symbols"][0]["definition"] = serde_json::json!("other");
-    assert!(SemanticDocument::from_json(&wire.to_string()).is_err());
+    reject_revision(&wire, 19);
+    let mut current = serde_json::to_value(symbol_document()).unwrap();
+    current["schematic"]["symbols"][0]["body_width"] = serde_json::json!(Real::from(7));
+    assert!(matches!(SemanticDocument::from_json(&current.to_string()),
+        Err(SemanticInterchangeError::Json(message)) if message.contains("body_width")));
 }
 
 /// A second source of model intent cannot erase a retained legacy handle.
 #[test]
-fn guard_model_migration_cannot_discard_a_handle() {
+fn guard_model_handle_cannot_be_discarded() {
     let mut wire = serde_json::to_value(fixture()).unwrap();
     wire["version"] = serde_json::json!(20);
     let outline: Vec<_> = wire["pcb"]["outline"]["exterior"]
@@ -1071,12 +1023,29 @@ fn guard_model_migration_cannot_discard_a_handle() {
         "outline": outline, "height": Real::one(), "standoff": Real::one(),
         "model_handle": "models/part.STP"
     });
-    assert!(SemanticDocument::from_json(&wire.to_string()).is_err());
+    reject_revision(&wire, 20);
+    wire["version"] = SEMANTIC_SCHEMA_VERSION.into();
+    assert!(matches!(SemanticDocument::from_json(&wire.to_string()),
+        Err(SemanticInterchangeError::Json(message)) if message.contains("model_handle")));
     wire["pcb"]["land_patterns"][0]
         .as_object_mut()
         .unwrap()
         .remove("models");
-    let loaded = SemanticDocument::from_json(&wire.to_string()).unwrap();
+    wire["version"] = 20.into();
+    reject_revision(&wire, 20);
+
+    let mut document = fixture();
+    document.pcb.as_mut().unwrap().land_patterns[0].models.push(
+        hypercircuit::Pcb3dModelReference {
+            uri: "models/part.STP".into(),
+            format: hypercircuit::Pcb3dModelFormat::Step,
+            transform: hypercircuit::Pcb3dModelTransform {
+                offset_z: Real::one(),
+                ..Default::default()
+            },
+        },
+    );
+    let loaded = SemanticDocument::from_json(&document.to_json_pretty().unwrap()).unwrap();
     let model = &loaded.pcb.as_ref().unwrap().land_patterns[0].models[0];
     assert_eq!(model.uri, "models/part.STP");
     assert_eq!(model.format, hypercircuit::Pcb3dModelFormat::Step);
@@ -1115,9 +1084,8 @@ fn guard_history_does_not_infer_symbols_from_event_fields() {
             },
         }])
         .unwrap();
-    let mut wire =
+    let wire =
         serde_json::to_value(hypercircuit::DesignHistory::new(document.clone()).unwrap()).unwrap();
-    wire["version"] = serde_json::json!(14);
     assert_eq!(
         hypercircuit::DesignHistory::from_json(&wire.to_string())
             .unwrap()
@@ -1126,14 +1094,19 @@ fn guard_history_does_not_infer_symbols_from_event_fields() {
     );
 }
 
-/// Earlier and later states of one symbol can have different embedded drawings.
+/// Earlier and later states of one symbol can have different shared drawings.
 /// Check the selected definition after each inverse, save, reload and forward replay.
 #[test]
 fn guard_history_keeps_both_drawings_across_undo_and_redo() {
     use hypercircuit::{DesignEdit, DesignEditBatch, DesignEditId, DesignHistory};
-    let legacy = version_nineteen_symbol();
-    let document = SemanticDocument::from_json(&legacy.to_string()).unwrap();
-    let symbol = document.schematic.as_ref().unwrap().symbols[0].clone();
+    let mut document = symbol_document();
+    let drawing = document.schematic.as_mut().unwrap();
+    let mut narrow = drawing.symbol_definitions[0].clone();
+    narrow.id = SchematicSymbolDefinitionId::new("narrow").unwrap();
+    narrow.units[0].body_width = Real::from(7);
+    let symbol = drawing.symbols[0].clone();
+    drawing.symbols[0].definition = narrow.id.clone();
+    drawing.symbol_definitions.push(narrow);
     let mut history = DesignHistory::new(document).unwrap();
     history
         .commit(DesignEditBatch {
@@ -1145,16 +1118,18 @@ fn guard_history_keeps_both_drawings_across_undo_and_redo() {
             }],
         })
         .unwrap();
-    let mut wire = serde_json::to_value(history).unwrap();
-    wire["version"] = serde_json::json!(14);
-    let symbol = &legacy["schematic"]["symbols"][0];
-    let mut earlier = symbol.clone();
-    earlier["body_width"] = serde_json::json!(Real::from(7));
-    wire["document"]["schematic"] = legacy["schematic"].clone();
-    wire["document"]["version"] = serde_json::json!(19);
-    wire["undo"][0]["forward"]["edits"][0]["SetSchematicSymbolDefinition"]["symbol"] =
-        symbol.clone();
-    wire["undo"][0]["inverse"]["edits"][0]["SetSchematicSymbolDefinition"]["symbol"] = earlier;
+    let wire = serde_json::to_value(history).unwrap();
+    let mut old = wire.clone();
+    old["document"] = version_nineteen_symbol();
+    assert_eq!(
+        DesignHistory::from_json(&old.to_string()).unwrap_err(),
+        hypercircuit::DesignHistoryError::InvalidDocument(
+            SemanticInterchangeError::UnsupportedSchema {
+                schema: hypercircuit::SEMANTIC_SCHEMA.into(),
+                version: 19
+            }
+        )
+    );
     let width = |h: &DesignHistory| {
         let drawing = h.document().schematic.as_ref().unwrap();
         let chosen = &drawing.symbols[0].definition;

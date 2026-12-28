@@ -268,11 +268,6 @@ pub enum KiCadSchematicExportError {
         /// Underlying projection, validation or formatting error.
         source: Box<Self>,
     },
-    /// Legacy binary64 conversion failure. New exports use [`Self::Projection`].
-    NonFiniteScalar(
-        /// Field name from a legacy projection failure.
-        String,
-    ),
     /// Internal text formatting failed.
     Formatting,
 }
@@ -315,9 +310,6 @@ impl Display for KiCadSchematicExportError {
                 wire.as_str()
             ),
             Self::InvalidOptions => formatter.write_str("invalid KiCad schematic export options"),
-            Self::NonFiniteScalar(field) => {
-                write!(formatter, "KiCad schematic scalar is non-finite: {field}")
-            }
             Self::Projection { field, source } => {
                 write!(formatter, "cannot project {field}: {source}")
             }

@@ -457,7 +457,7 @@ fn release_fixture() -> (Circuit, SchematicLayout, PcbLayout) {
 }
 
 /// Check DC replay, placement, routing, materialization, readiness, CAM and assembly.
-/// Compare native replay and v20 migration separately from the KiCad projection,
+/// Compare native replay and v20 rejection separately from the KiCad projection,
 /// which must disclose constraint and via-mask loss.
 #[test]
 fn representative_board_spans_authoring_review_verification_and_release_outputs() {
@@ -663,25 +663,15 @@ fn representative_board_spans_authoring_review_verification_and_release_outputs(
         .remove(0);
     let body = pattern["body"].as_object_mut().unwrap();
     body.insert("model_handle".into(), model["uri"].clone());
-    let (migrated, migration) =
-        SemanticDocument::from_json_migrating(&serde_json::to_string(&legacy).unwrap()).unwrap();
     assert_eq!(
-        migration.steps,
-        vec![
-            hypercircuit::SemanticMigrationStep::ExternalPcb3dModels,
-            hypercircuit::SemanticMigrationStep::IndependentPcb3dModels,
-            hypercircuit::SemanticMigrationStep::PadLocalRotations,
-            hypercircuit::SemanticMigrationStep::DifferentialPairImpedance,
-            hypercircuit::SemanticMigrationStep::PhaseTuningGroups,
-            hypercircuit::SemanticMigrationStep::DifferentialPairNeckdown,
-            hypercircuit::SemanticMigrationStep::MixedSignalWorkflow,
-            hypercircuit::SemanticMigrationStep::NativeInterfaceParity,
-            hypercircuit::SemanticMigrationStep::AuthoredDesignIntent,
-            hypercircuit::SemanticMigrationStep::ManufacturingIntent,
-        ]
+        SemanticDocument::from_json(&legacy.to_string()).unwrap_err(),
+        hypercircuit::SemanticInterchangeError::UnsupportedSchema {
+            schema: hypercircuit::SEMANTIC_SCHEMA.into(),
+            version: 20
+        }
     );
     assert_eq!(
-        migrated.pcb.as_ref().unwrap().land_patterns[0].models[0].format,
+        restored.pcb.as_ref().unwrap().land_patterns[0].models[0].format,
         hypercircuit::Pcb3dModelFormat::Step
     );
 

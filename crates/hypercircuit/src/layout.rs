@@ -745,7 +745,10 @@ pub struct Pcb3dModelReference {
 }
 
 /// Review envelope for a package body.
+/// Model references belong to the land pattern. Reject extra body fields
+/// so a handle in the envelope cannot disappear on replay.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "interchange", serde(deny_unknown_fields))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct LandPatternBody {
     /// Footprint-local closed body envelope used for native 3D review.

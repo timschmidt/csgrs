@@ -13,20 +13,26 @@ from pathlib import Path
 from check_rustdoc_items import item_coverage
 
 
-def check_board_receipts(items, board, root, errors):
-    """Require a documented receipt on every board query and reject parallel projections."""
-    name = board["name"]
-    required = ({"boundary_geometry"} if name == "BoardOutline" else {
-        "classify_point", "inset", "contains_disc", "contains_segment", "contains_axis_aligned_box",
-    })
+def public_methods(items, target):
+    """Collect inherent public methods without counting trait implementations."""
     methods = {}
-    for key in board["inner"]["struct"]["impls"]:
+    for key in target["inner"]["struct"]["impls"]:
         impl = items[str(key)]["inner"]["impl"]
         if impl["trait"] is None:
             for item in impl["items"]:
                 method = items[str(item)]
                 if method["visibility"] == "public":
                     methods[method["name"]] = method
+    return methods
+
+
+def check_board_receipts(items, board, root, errors):
+    """Require a documented receipt on every board query and reject parallel projections."""
+    name = board["name"]
+    required = ({"boundary_geometry"} if name == "BoardOutline" else {
+        "classify_point", "inset", "contains_disc", "contains_segment", "contains_axis_aligned_box",
+    })
+    methods = public_methods(items, board)
     page = (root / "layout" / "board_boundary" / f"struct.{name}.html").read_text()
     for query in sorted(required):
         if query + "_outcome" in methods:
@@ -192,7 +198,9 @@ def check(inventory, root):
             "inspect_ipc2581_xml", "intelligent_exchange_adapter_available",
             "KiCadLibraryImportError", "KiCadLibraryImportOmission", "KiCadLibraryNumericImport",
             "KiCadPartLibraryImportOptions", "KiCadPartLibraryImportReport",
-            "SemanticDocument", "SemanticInterchangeError", "DesignHistory",
+            "SEMANTIC_SCHEMA", "SEMANTIC_SCHEMA_VERSION", "SemanticDocument",
+            "SemanticInterchangeError", "DESIGN_HISTORY_SCHEMA", "DESIGN_HISTORY_VERSION",
+            "DesignHistory", "DesignHistoryError",
             "EditAddress", "EditTarget", "DesignEdit", "EditReplayReport",
         })
     if "lceda" in modules:
@@ -204,20 +212,14 @@ def check(inventory, root):
             "LcedaProExportOptions", "LcedaProExportReport", "LcedaProImportReport",
             "LcedaSchematicImportReport", "LcedaSourceLengthUnit",
         })
-    if "legacy_csgrs" in modules:
-        files.add(str(source.with_name("legacy_csgrs.rs")))
-        required.update({
-            "LEGACY_CSGRS_ELECTRONICS_REMOVAL_VERSION", "LEGACY_CSGRS_ELECTRONICS_SCHEMA",
-            "LEGACY_CSGRS_ELECTRONICS_VERSION", "LegacyCsgrsElectronicsImport",
-            "LegacyCsgrsElectronicsImportError", "LegacyCsgrsElectronicsOmission",
-            "LegacyCsgrsTerminalClaim",
-        })
     # New modules participate immediately. Keep the explicit paths above so
     # a missing module cannot turn a previously checked scope into an empty pass.
     coverage = item_coverage(report, set())
     seen = {item["span"]["filename"] for item in items.values()
             if item["crate_id"] == crate["crate_id"] and item.get("span")}
     errors = [f"absent source {name}" for name in sorted(files - seen)]
+    if "legacy_csgrs" in modules:
+        errors.append("retired electronics reader is still exposed")
     for row in coverage["missing"]:
         if row["role"] != "derived trait member":
             errors.append(f"{row['source']}:{row['line']} missing {row['role']} docs for {row['name']}")
@@ -239,11 +241,23 @@ def check(inventory, root):
             continue
         if not target or not (target["docs"] or "").strip():
             errors.append(f"missing target documentation for {binding['source']}")
+        if target and name in {"SemanticDocument", "DesignHistory", "FabricationManifest"}:
+            methods = public_methods(items, target)
+            if "from_json" not in methods or "from_json_migrating" in methods:
+                errors.append(f"{name} must expose a single current-schema JSON reader")
+        if target and name in {"FabricationPackageError", "KiCadSchematicExportError"}:
+            variants = {items[str(key)]["name"] for key in target["inner"]["enum"]["variants"]}
+            if "Projection" not in variants or variants & {"NonFiniteDrill", "NonFiniteScalar"}:
+                errors.append(f"{name} must expose the typed projection failure alone")
         if target and name in {"BoardOutline", "BoardBoundaryGeometry"}:
             check_board_receipts(items, target, root, errors)
         if f'id="reexport.{name}"' not in index:
             errors.append(f"missing rendered re-export of {name}")
 
+    retired = {"SEMANTIC_SCHEMA_MIN_MIGRATABLE_VERSION", "DESIGN_HISTORY_MIN_MIGRATABLE_VERSION",
+               "SemanticMigrationReport", "SemanticMigrationStep", "DesignHistoryMigrationReport"}
+    for name in sorted(retired & names):
+        errors.append(f"retired schema export {name}")
     for name in sorted(required - names):
         errors.append(f"missing public path for {name}")
     if errors:

@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit native schemas (2026-12-27)
+
+Use `SemanticDocument::from_json` and `DesignHistory::from_json` directly.
+The checked readers accept semantic documents v30 and editor histories
+v15 containing a v30 document. Removed both `from_json_migrating` methods,
+migration step and report types, and the minimum migratable versions.
+
+Regenerate older documents from authored circuit and layout data. Supply
+the design revision, explicit shared drawings and placement references,
+typed bundle members, model transforms and directed contours. For an
+existing history preserve the replay base, log and reversible stacks.
+If those records are unavailable, start a new history from a validated
+snapshot and discard stale edits. Changing a version tag cannot recover
+missing evidence.
+
+The `legacy_csgrs` module and its exports have been removed. Author device
+models, terminal bindings, land patterns and pin-to-pad mappings explicitly.
+A captured geometry claim cannot supply circuit connectivity.
+
+Regenerate fabrication manifests from the source board and materialization.
+`FabricationManifest::from_json` requires v10 with explicit Gerber revisions,
+test points, their count and connectivity omissions. An incomplete record
+can fail JSON decoding before version checking. Verify the files separately.
+
+Remove matches on `FabricationPackageError::NonFiniteDrill` and
+`KiCadSchematicExportError::NonFiniteScalar`. Both exporters report
+`Projection` with the field and cause. Handle invalid drill dimensions
+through `FabricationPackageError::InvalidDimension`.
+
 ## Hypercircuit CLI and HyperDRC finding IDs (2026-12-27)
 
 Replace `hypercircuit release DESIGN OUTPUT` with

@@ -45,9 +45,6 @@ pub const DESIGN_HISTORY_SCHEMA: &str = "org.hypercircuit.design-history";
 /// Current serialized editor-history schema revision.
 pub const DESIGN_HISTORY_VERSION: u32 = 15;
 
-/// Oldest editor-history revision upgraded by this crate.
-pub const DESIGN_HISTORY_MIN_MIGRATABLE_VERSION: u32 = 1;
-
 /// Monotonic optimistic-concurrency token for one semantic design.
 #[derive(
     Clone,
@@ -2200,15 +2197,6 @@ pub struct ConcurrentCommitReport {
     pub commit: DesignHistoryReplayReport,
 }
 
-/// Evidence describing an automatic editor-history schema upgrade.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DesignHistoryMigrationReport {
-    /// Schema revision present in the input JSON.
-    pub from_version: u32,
-    /// Current schema revision assigned after decoding.
-    pub to_version: u32,
-}
-
 /// One reversible committed transaction retained on undo/redo stacks.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct ReversibleDesignEdit {
@@ -2234,10 +2222,8 @@ pub struct DesignHistory {
     /// Current retained semantic document.
     document: SemanticDocument,
     /// Earliest revision for which `replay_log` can prove intervening writes.
-    #[serde(default)]
     replay_base_revision: DesignRevision,
     /// Contiguous append-only replay evidence after `replay_base_revision`.
-    #[serde(default)]
     replay_log: Vec<EditReplayReport>,
     /// Transactions available to undo, oldest to newest.
     undo: Vec<ReversibleDesignEdit>,
@@ -2347,7 +2333,7 @@ pub enum DesignHistoryError {
     InvalidReplayLog,
     /// Serialized history JSON is malformed.
     Json(
-        /// Parser or migration message for the enclosing history.
+        /// Parser message for the enclosing history.
         String,
     ),
     /// Serialized history belongs to another schema family or revision.
@@ -2851,60 +2837,30 @@ impl DesignHistory {
             .map_err(|error| DesignHistoryError::Json(error.to_string()))
     }
 
-    /// Decodes and validates a retained reversible editor history.
+    /// Decode a current history with an explicit replay base and log.
+    /// Reject duplicate keys, then check the history and document headers
+    /// before interpreting version-specific edits or geometry. Validate the
+    /// snapshot and replay evidence before returning it. The JSON tree and
+    /// history are buffered without a total allocation or work limit.
     pub fn from_json(json: &str) -> Result<Self, DesignHistoryError> {
-        Self::from_json_migrating(json).map(|(history, _)| history)
-    }
-
-    /// Reject duplicate fields and upgrade older histories before checking
-    /// the current document and its replay log. A v1 history starts the log
-    /// at its current revision. Earlier writes cannot be inferred.
-    ///
-    /// Symbol migration uses current instance models and can add distinct
-    /// drawing definitions to each retained schematic. The loader buffers
-    /// the JSON tree and has no total allocation or work limit.
-    pub fn from_json_migrating(
-        json: &str,
-    ) -> Result<(Self, DesignHistoryMigrationReport), DesignHistoryError> {
-        let mut value = crate::json::parse(json)
+        let value = crate::json::parse(json)
             .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
-        let schema = value
-            .get("schema")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| DesignHistoryError::Json("history schema must be a string".into()))?
-            .to_owned();
-        let version = value
-            .get("version")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|version| u32::try_from(version).ok())
-            .ok_or_else(|| {
-                DesignHistoryError::Json(
-                    "history version must be an unsigned 32-bit integer".into(),
-                )
-            })?;
-        if schema != DESIGN_HISTORY_SCHEMA
-            || !(DESIGN_HISTORY_MIN_MIGRATABLE_VERSION..=DESIGN_HISTORY_VERSION).contains(&version)
-        {
-            return Err(DesignHistoryError::UnsupportedSchema { schema, version });
+        let (schema, version) =
+            crate::json::schema_version(&value, "history").map_err(DesignHistoryError::Json)?;
+        if schema != DESIGN_HISTORY_SCHEMA || version != DESIGN_HISTORY_VERSION {
+            return Err(DesignHistoryError::UnsupportedSchema {
+                schema: schema.to_owned(),
+                version,
+            });
         }
-        if version < 15 {
-            migrate_history_reusable_schematic_symbols(&mut value)?;
-        }
-        value["version"] = serde_json::Value::from(DESIGN_HISTORY_VERSION);
-        let mut history = replay::read_history(value)
+        let document = value
+            .get("document")
+            .ok_or_else(|| DesignHistoryError::Json("history document is missing".into()))?;
+        SemanticDocument::check_header(document).map_err(DesignHistoryError::InvalidDocument)?;
+        let history = replay::read_history(value)
             .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
-        if version == 1 {
-            history.replay_base_revision = history.document.design_revision;
-            history.replay_log.clear();
-        }
         history.validate()?;
-        Ok((
-            history,
-            DesignHistoryMigrationReport {
-                from_version: version,
-                to_version: DESIGN_HISTORY_VERSION,
-            },
-        ))
+        Ok(history)
     }
 
     /// Validate the current document and contiguous revision/address evidence.
@@ -2921,153 +2877,6 @@ impl DesignHistory {
             .map_err(DesignHistoryError::InvalidDocument)?;
         self.validate_replay()
     }
-}
-
-/// Upgrade the embedded document, then migrate only the symbol-bearing
-/// operations on each stack. Behavioral fields can have the same names as
-/// drawing fields and must never be interpreted as edit instructions.
-fn migrate_history_reusable_schematic_symbols(
-    value: &mut serde_json::Value,
-) -> Result<(), DesignHistoryError> {
-    let document_value = value
-        .get_mut("document")
-        .ok_or_else(|| DesignHistoryError::Json("history document is missing".into()))?;
-    let (document, _) = SemanticDocument::decode_value(document_value.take())
-        .map_err(DesignHistoryError::InvalidDocument)?;
-    *document_value = serde_json::to_value(document)
-        .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
-
-    let models = crate::interchange::models_by_instance(document_value);
-    let mut drawings = std::collections::BTreeMap::new();
-    let mut layouts = Vec::new();
-    let mut symbols = Vec::new();
-    let Some(root) = value.as_object_mut() else {
-        return Err(DesignHistoryError::Json("history must be an object".into()));
-    };
-    for (key, field) in root {
-        match key.as_str() {
-            "document" => {
-                if let Some(layout) = field
-                    .get_mut("schematic")
-                    .filter(|layout| !layout.is_null())
-                {
-                    layouts.push(layout);
-                }
-            }
-            "undo" | "redo" => {
-                for edit in history_edits(field) {
-                    for (kind, payload) in edit.as_object_mut().into_iter().flatten() {
-                        match kind.as_str() {
-                            "InsertSchematic" => layouts.extend(payload.get_mut("schematic")),
-                            "InsertSchematicSymbol" | "SetSchematicSymbolDefinition" => {
-                                symbols.extend(payload.get_mut("symbol"))
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    // Reserve existing names before assigning new ones. Different states
-    // of one placement may have different drawings on undo and redo.
-    for layout in &layouts {
-        for definition in layout
-            .get("symbol_definitions")
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(id) = definition.get("id").and_then(serde_json::Value::as_str) {
-                drawings.insert(id.to_owned(), None);
-            }
-        }
-    }
-    for layout in &mut layouts {
-        if let Some(placements) = layout
-            .get_mut("symbols")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            for symbol in placements {
-                migrate_history_symbol(symbol, &models, &mut drawings)?;
-            }
-        }
-    }
-    for symbol in symbols {
-        migrate_history_symbol(symbol, &models, &mut drawings)?;
-    }
-    if drawings.values().any(Option::is_some) {
-        for layout in layouts {
-            let library = layout
-                .as_object_mut()
-                .and_then(|layout| {
-                    layout
-                        .entry("symbol_definitions")
-                        .or_insert_with(|| serde_json::json!([]))
-                        .as_array_mut()
-                })
-                .ok_or_else(|| {
-                    DesignHistoryError::Json("invalid history schematic library".into())
-                })?;
-            library.extend(drawings.values().flatten().cloned());
-        }
-    }
-    Ok(())
-}
-
-/// Yield each forward and inverse edit of one stack. Final decoding
-/// reports any ill-typed containers skipped during this migration.
-fn history_edits(value: &mut serde_json::Value) -> impl Iterator<Item = &mut serde_json::Value> {
-    value
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-        .flat_map(|pair| pair.as_object_mut().into_iter().flatten())
-        .filter(|(key, _)| matches!(key.as_str(), "forward" | "inverse"))
-        .flat_map(|(_, batch)| {
-            batch
-                .get_mut("edits")
-                .and_then(serde_json::Value::as_array_mut)
-                .into_iter()
-                .flatten()
-        })
-}
-
-/// Intern one legacy drawing. Resolve collisions by exact JSON identity
-/// so editing a symbol's size does not silently change an earlier revision.
-fn migrate_history_symbol(
-    symbol: &mut serde_json::Value,
-    models: &std::collections::BTreeMap<String, String>,
-    drawings: &mut std::collections::BTreeMap<String, Option<serde_json::Value>>,
-) -> Result<(), DesignHistoryError> {
-    if !["body_width", "body_height", "pins"]
-        .iter()
-        .any(|key| symbol.get(*key).is_some())
-    {
-        return Ok(());
-    }
-    let mut drawing = crate::interchange::promote_symbol(symbol, models)
-        .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
-    let base = drawing["id"]
-        .as_str()
-        .ok_or_else(|| DesignHistoryError::Json("missing migrated symbol id".into()))?
-        .to_owned();
-    let mut id = base.clone();
-    let mut suffix = 1usize;
-    while let Some(existing) = drawings.get(&id) {
-        if existing.as_ref() == Some(&drawing) {
-            symbol["definition"] = id.into();
-            return Ok(());
-        }
-        id = format!("{base}:{suffix}");
-        drawing["id"] = id.clone().into();
-        suffix += 1;
-    }
-    symbol["definition"] = id.clone().into();
-    drawings.insert(id, Some(drawing));
-    Ok(())
 }
 
 /// Capture the pre-edit value on the current candidate, including the original

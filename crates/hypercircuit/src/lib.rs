@@ -107,8 +107,6 @@ pub mod layout;
 pub mod layout_module;
 #[cfg(feature = "lceda")]
 pub mod lceda;
-#[cfg(feature = "geometry")]
-pub mod legacy_csgrs;
 #[cfg(all(feature = "drc", feature = "interchange"))]
 pub mod manufacturing_release;
 #[cfg(feature = "geometry")]
@@ -237,9 +235,8 @@ pub use drc::{
 /// schema.
 #[cfg(feature = "interchange")]
 pub use edit::{
-    ConcurrentCommitReport, DESIGN_HISTORY_MIN_MIGRATABLE_VERSION, DESIGN_HISTORY_SCHEMA,
-    DESIGN_HISTORY_VERSION, DesignEdit, DesignEditBatch, DesignEditError, DesignHistory,
-    DesignHistoryAction, DesignHistoryError, DesignHistoryMigrationReport,
+    ConcurrentCommitReport, DESIGN_HISTORY_SCHEMA, DESIGN_HISTORY_VERSION, DesignEdit,
+    DesignEditBatch, DesignEditError, DesignHistory, DesignHistoryAction, DesignHistoryError,
     DesignHistoryReplayReport, DesignRevision, EditAddress, EditReplayReport, EditTarget,
     ReversibleDesignEdit,
 };
@@ -322,12 +319,10 @@ pub use intent::{
     QuantityDimension, ResolvedPartEvidence, SemanticOrigin, SemanticTarget, SourcePosition,
     SourceSpan,
 };
-/// Read versioned native JSON through validation and inspect any migrations before reusing
-/// the document.
+/// Decode and validate current semantic documents before replaying their circuit and layout.
 #[cfg(feature = "interchange")]
 pub use interchange::{
-    SEMANTIC_SCHEMA, SEMANTIC_SCHEMA_MIN_MIGRATABLE_VERSION, SEMANTIC_SCHEMA_VERSION,
-    SemanticDocument, SemanticInterchangeError, SemanticMigrationReport, SemanticMigrationStep,
+    SEMANTIC_SCHEMA, SEMANTIC_SCHEMA_VERSION, SemanticDocument, SemanticInterchangeError,
 };
 /// Bind a complete directional view of a named signal bundle to ordinary hierarchy ports.
 pub use interface::{
@@ -398,14 +393,6 @@ pub use lceda::{
     LcedaImportError, LcedaImportOmission, LcedaNumericImport, LcedaNumericProjection,
     LcedaProExportOptions, LcedaProExportReport, LcedaProImportReport, LcedaSchematicImportReport,
     LcedaSourceLengthUnit,
-};
-/// Inspect retired electronics handoffs for recoverable claims and explicit migration
-/// omissions.
-#[cfg(feature = "geometry")]
-pub use legacy_csgrs::{
-    LEGACY_CSGRS_ELECTRONICS_REMOVAL_VERSION, LEGACY_CSGRS_ELECTRONICS_SCHEMA,
-    LEGACY_CSGRS_ELECTRONICS_VERSION, LegacyCsgrsElectronicsImport,
-    LegacyCsgrsElectronicsImportError, LegacyCsgrsElectronicsOmission, LegacyCsgrsTerminalClaim,
 };
 /// Package deterministic release evidence and check manifests, archive limits and optional
 /// signatures.

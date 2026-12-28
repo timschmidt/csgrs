@@ -381,7 +381,7 @@ changes in connectivity and clearance.
 - `geometry` enables `materialize` for copper and process features, layer
   images, drill hits, projection evidence and 3D assembly and glTF reports.
 - `geometry` also enables `fabrication` for Gerber/X3, Gerber Job,
-  Excellon, IPC-D-356, manifests and contour policy.
+  Excellon, IPC-D-356, version 10 manifests and contour policy.
 - `drc` adds CAM round-trip checks, `HyperDrcHandoff`, material-property
   evidence, `HyperDrcReadinessReport` and the `workflow` types `ReleaseOptions`,
   `ReleaseReport` and `ReleaseBlocker`.
@@ -400,7 +400,7 @@ to the source.
 
 Available with `interchange` unless noted:
 
-- `SemanticDocument`, schema constants, migration reports, deterministic JSON;
+- `SemanticDocument`, schema constants and deterministic JSON;
 - `ProjectManifest`, named design providers, project/material metadata;
 - `DesignEdit`, `DesignEditBatch`, `DesignHistory`, revisions, undo/redo,
   optimistic rebasing, merge conflicts, and replay reports;
@@ -421,9 +421,10 @@ arguments and the other release subcommands.
 cargo run -p hypercircuit --features drc,interchange --bin hypercircuit -- --help
 ```
 
-`LegacyCsgrsElectronicsImport`, behind `geometry`, is migration-only support
-for old versioned CSGRS electrical claims. It never infers connectivity from a
-mesh and is scheduled for removal in HyperCircuit 0.4.0.
+Read semantic JSON v30 with `SemanticDocument::from_json` and history v15
+with `DesignHistory::from_json`. Both require a current document with
+an explicit design revision. Histories also require a replay base and log.
+Author electrical connectivity and pin-to-pad mappings in HyperCircuit.
 
 ### Multiphysics handoffs
 
@@ -443,7 +444,7 @@ These are boundary records. HyperCircuit does not embed a general field solver.
 | `interval-residuals` | residual and Jacobian enclosures over dyadic input boxes |
 | `dispatch-trace` | Hyperreal computation-path evidence |
 | `layout` | PCB authoring, placement, routing, tuning, panel, assembly, KiCad PCB and tsCircuit exchange |
-| `geometry` | CSGRS materialization, fabrication geometry, 3D scene reports, legacy CSGRS migration |
+| `geometry` | CSGRS materialization, fabrication geometry, 3D scene reports |
 | `drc` | HyperDRC and Hyperphysics property handoff; implies `geometry` |
 | `interchange` | semantic JSON, project manifests, edit history, KiCad library import, packages and release artifacts |
 | `lceda` | EasyEDA/LCEDA Pro adapter; implies `interchange` |

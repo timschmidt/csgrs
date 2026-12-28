@@ -7,22 +7,20 @@ use super::{
     EditReplayReport, ReversibleDesignEdit, SemanticDocument,
 };
 
-/// Decode the wire fields before admitting a history. The JSON migration path
-/// needs the typed validation error and may have to initialize the v1 log.
+/// Require the writer's complete replay range, even for an empty log.
+/// The checked JSON reader preserves typed errors from subsequent validation.
 #[derive(serde::Deserialize)]
 #[serde(rename = "DesignHistory", deny_unknown_fields)]
 struct StoredHistory {
     /// Schema family supplied by the writer.
     schema: String,
-    /// Revision after any JSON migration.
+    /// History schema revision as supplied.
     version: u32,
     /// Current semantic snapshot against which the revision chain must end.
     document: SemanticDocument,
     /// Lower bound on revisions available for rebasing.
-    #[serde(default)]
     replay_base_revision: DesignRevision,
     /// Ordered write sets since the retained lower bound.
-    #[serde(default)]
     replay_log: Vec<EditReplayReport>,
     /// Applied transactions in original commit order.
     undo: Vec<ReversibleDesignEdit>,
@@ -31,7 +29,7 @@ struct StoredHistory {
 }
 
 /// Move the decoded fields into a candidate. Both readers validate it
-/// before publication, after any required initialization of legacy revisions.
+/// before publishing any document or exposing the undo and redo branches.
 pub(super) fn read_history<'de, D: serde::Deserializer<'de>>(
     reader: D,
 ) -> Result<DesignHistory, D::Error> {
@@ -49,7 +47,7 @@ pub(super) fn read_history<'de, D: serde::Deserializer<'de>>(
 
 impl<'de> serde::Deserialize<'de> for DesignHistory {
     /// Admit a current schema snapshot only after checking document and replay
-    /// invariants. Use the JSON loaders for migrations and typed diagnostics.
+    /// invariants. Use [`DesignHistory::from_json`] for typed diagnostics.
     fn deserialize<D: serde::Deserializer<'de>>(reader: D) -> Result<Self, D::Error> {
         let history = read_history(reader)?;
         history.validate().map_err(serde::de::Error::custom)?;

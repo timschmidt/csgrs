@@ -69,7 +69,7 @@ Use the Hypercircuit column and supporting tests for this checkout.
 | Gerber X2, Excellon and IPC-D-356 | Yes | Out of scope | Partial | Replay checks selected X2 attributes and nonempty geometry, Excellon 4:6 scaling, tooling, plating, hits and slots, IPC net and pin records, manifest hashes and counts. These checks cannot establish identity of every emitted shape. |
 | BOM and pick-and-place | Yes | Partial | Implemented | Parse and reconcile fitted BOM, position, rotation, side and DNP CSV by logical reference. Missing fitted placements block review. Hyperparts owns procurement. |
 | 2D/3D preview | Yes | Review artifacts | Partial | SVG and exact-Z stackup reports retain source identities. Drill, slot and mask operations report failures. OBJ, VRML and self-contained glTF/GLB support selected triangle scenes. STEP and unsupported scene features remain omissions. The named glTF preview uses binary32 coordinates. |
-| JSON/editor interchange | Circuit JSON | JSON snapshots | Partial | Semantic JSON supports migration of v8–v29 inputs to v30. See [semantic replay](#semantic-replay) for version boundaries, validation, undo and conflicts. Distributed session transport remains open. |
+| JSON/editor interchange | Circuit JSON | JSON snapshots | Partial | Only semantic JSON v30 and editor history v15 are accepted. See [semantic replay](#semantic-replay) for version boundaries, validation, undo and conflicts. Distributed session transport remains open. |
 | Library/registry workflow | Yes | Parts crates | Partial | Semver catalogs, lockfiles, source pins and digests support local verification. `PartLibraryArtifact` joins electrical, symbolic, footprint and mapping records. `CircuitPackageStore` checks schema, identity and version on load. Authenticated network transport remains external. |
 | End-to-end representative-board tests | Yes | Yes | Implemented | See [completion gates](#completion-gates) for the separate fixtures and their feature requirements. |
 | Local routing-capacity refinement | Adaptive capacity depth | Out of scope | Implemented | `NegotiatedGridMode::LocallyRefined` combines coarse crossings with active nodes inside validated rectangular regions. Search skips inactive axes and preserves diagonal conflicts. The channel fixture uses 59 active nodes versus 169 on its global fine grid. |
@@ -212,20 +212,19 @@ dense BGA workloads remain open.
 
 ## Semantic replay
 
-`SemanticDocument` validates the schema and retained design before
-publishing a migrated document. `SemanticMigrationReport` lists
-boundaries crossed in order. The first supported version is 8.
-Earlier upgrades cover parameters, routing intent, device models,
-via styles and inheritance, regional policy, mixed contour conversion,
-waveforms, preferred widths, symbol libraries, model references,
-pad rotations, pair impedance, phase groups and neck-down intent.
+Use `SemanticDocument::from_json` for version 30 and
+`DesignHistory::from_json` for version 15 with a version 30 document.
+Both reject duplicate keys and validate the retained design. Write
+explicit symbol definitions, typed bundle members, model references,
+pad rotations and directed board spans. A symbol placement selects its
+drawing by identity. A package body describes its envelope separately
+from the land pattern's model references.
 
-| Version | Added capability |
-| --- | --- |
-| 27 | Signal bundles and authored event traces |
-| 28 | Typed ports and bundle members, hierarchy, run configuration and schematic presentation |
-| 29 | Source spans, net semantics, functional roles, typed values and part-resolution evidence |
-| 30 | Panel and design-for-test intent |
+Supply a design revision even for a new document. Histories carry an
+explicit replay base and log, including an empty log after compaction.
+`FabricationManifest::from_json` requires version 10 with the recorded
+Gerber revisions, test points and connectivity omissions. Decoding a
+manifest alone does not establish that its files match those claims.
 
 Keep the document revision distinct from the schema version. Atomic
 edit batches can attach or remove containers and edit circuit, schematic
@@ -238,13 +237,8 @@ contiguous history and can refuse compacted revisions.
 ## Workspace ownership audit
 
 Use `hypercircuit` for the electrical model and layout.
-`LegacyCsgrsElectronicsImport` reads captured version 1 claims. Its
-checked reader rejects incompatible schema families and revisions
-and requires omissions for package and electrical aspects and
-terminal roles. A role such as `pin` or `pad` cannot reconstruct a
-`DeviceModel` or `LandPattern`. Resolve the omissions and persist the
-ordinary semantic document before the scheduled removal in 0.4.0
-(`LEGACY_CSGRS_ELECTRONICS_REMOVAL_VERSION`).
+Author the device model, terminal bindings, land pattern and pin-to-pad
+mapping explicitly. Mesh metadata cannot establish any of those relations.
 
 ## Vocabulary placement
 
@@ -334,8 +328,7 @@ retains its source and net.
 `DesignEdit`, `DesignEditBatch`,
 `DesignEditId`, `EditTarget`, `EditAddress`, `EditReplayReport`,
 `ConcurrentCommitReport`, `DesignRevision`, `ReversibleDesignEdit`,
-`DesignHistory`, `DesignHistoryReplayReport`, `SemanticMigrationStep`,
-`SemanticMigrationReport`, `LayoutModule`, `LayoutModuleInstance`,
+`DesignHistory`, `DesignHistoryReplayReport`, `LayoutModule`, `LayoutModuleInstance`,
 `LayoutTransform`, `PlacementGroup` and `LayoutAssembly`.
 For candidate repours inspect `PhaseTuningZoneCollisionMode`,
 `PhaseTuningRealizedZoneEvidence` and `PhaseTuningRealizedZoneStatus`.
@@ -369,8 +362,9 @@ demonstrate that one model passes the entire sequence.
    review and release.
 6. Keep these checks in CI and keep electrical meaning out of the
    geometry kernel. The workspace runs the default suite and selects
-   all features for the board tests. The [legacy reader tests](tests/legacy_csgrs.rs)
-   check captured claims. Review the ownership boundary separately when
+   all features for the board tests. The [interchange tests](tests/interchange.rs)
+   reject geometry claims as a substitute for an authored circuit.
+   Review the ownership boundary separately when
    changing dependencies or public types.
 
 From the workspace root, run the board suites with the same features
@@ -381,7 +375,7 @@ Test and example links in this document refer to the source checkout.
 cargo test --locked -p hypercircuit --all-features \
   --test authoring --test layout_module --test release_workflow --test workflow \
   --test cli --test interchange --test curved_outline --test curved_routing \
-  --test legacy_csgrs --test readme --test routing_corpus --test autoroute \
+  --test edit --test fabrication --test kicad_schematic --test readme --test routing_corpus --test autoroute \
   --test stitching --test lceda --test simulation --test mosfet \
   -- --format pretty --color never --test-threads=2
 ```

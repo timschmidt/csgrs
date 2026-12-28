@@ -201,13 +201,10 @@ pub struct FabricationManifest {
     /// Generator crate and version.
     pub generated_by: String,
     /// Ucamco Gerber Layer Format revision targeted by emitted files.
-    #[serde(default)]
     pub gerber_layer_format_revision: String,
     /// Ucamco Gerber Job Format specification revision targeted by the sidecar.
-    #[serde(default)]
     pub gerber_job_format_revision: String,
     /// Ucamco public Gerber Job JSON Schema revision targeted by the sidecar.
-    #[serde(default)]
     pub gerber_job_schema_revision: String,
     /// Unit declared for retained source geometry.
     pub source_length_unit: FabricationLengthUnit,
@@ -222,13 +219,10 @@ pub struct FabricationManifest {
     /// Drill hits represented in the package.
     pub represented_drills: usize,
     /// Connected pad/via test points represented by IPC-D-356.
-    #[serde(default)]
     pub represented_test_points: usize,
     /// Expected source-addressable IPC-D-356 connectivity records.
-    #[serde(default)]
     pub test_points: Vec<FabricationTestPoint>,
     /// Pad sources omitted because they carry no logical net or pin.
-    #[serde(default)]
     pub connectivity_omissions: Vec<String>,
     /// Known production details that still require review.
     pub production_omissions: Vec<ProcessMaterializationOmission>,
@@ -257,7 +251,7 @@ pub enum FabricationManifestError {
     ),
     /// The manifest revision is newer or otherwise unsupported.
     UnsupportedVersion(
-        /// Revision outside the supported interval.
+        /// Revision that differs from the current manifest version.
         u32,
     ),
 }
@@ -288,26 +282,20 @@ impl Display for FabricationManifestError {
 impl std::error::Error for FabricationManifestError {}
 
 impl FabricationManifest {
-    /// Decode schema versions 7 through 10. Upgrade versions 7–9 in memory
-    /// with current format identifiers. File contents and totals require
-    /// separate replay. Migrated bytes can differ from the original JSON.
+    /// Decode one current manifest. A malformed or incomplete payload
+    /// fails during deserialization, before checking its family and version.
+    /// Require explicit Gerber revisions, test-point records and omissions.
+    /// File contents, revision strings and totals still need separate checks.
     pub fn from_json(bytes: &[u8]) -> Result<Self, FabricationManifestError> {
         let manifest = serde_json::from_slice::<Self>(bytes)
             .map_err(|error| FabricationManifestError::Json(error.to_string()))?;
         if manifest.schema != FABRICATION_MANIFEST_SCHEMA {
             return Err(FabricationManifestError::UnsupportedSchema(manifest.schema));
         }
-        if !matches!(manifest.version, 7..=FABRICATION_MANIFEST_VERSION) {
+        if manifest.version != FABRICATION_MANIFEST_VERSION {
             return Err(FabricationManifestError::UnsupportedVersion(
                 manifest.version,
             ));
-        }
-        let mut manifest = manifest;
-        if matches!(manifest.version, 7..=9) {
-            manifest.version = FABRICATION_MANIFEST_VERSION;
-            manifest.gerber_layer_format_revision = GERBER_LAYER_FORMAT_REVISION.into();
-            manifest.gerber_job_format_revision = GERBER_JOB_FORMAT_REVISION.into();
-            manifest.gerber_job_schema_revision = GERBER_JOB_SCHEMA_REVISION.into();
         }
         Ok(manifest)
     }
@@ -779,11 +767,6 @@ pub enum FabricationPackageError {
         /// Source of the unclassified drill.
         String,
     ),
-    /// Legacy drill projection failure. Checked export uses `Projection` or `InvalidDimension`.
-    NonFiniteDrill(
-        /// Legacy drill source or tool description.
-        String,
-    ),
     /// Connected pad/via identity cannot be represented faithfully in IPC-D-356.
     Connectivity(
         /// Source or unsupported electrical-test token.
@@ -833,9 +816,6 @@ impl Display for FabricationPackageError {
             Self::Gerber(error) => write!(formatter, "Gerber serialization failed: {error}"),
             Self::UnspecifiedPlating(source) => {
                 write!(formatter, "drill plating is unspecified: {source}")
-            }
-            Self::NonFiniteDrill(source) => {
-                write!(formatter, "drill cannot be finitely projected: {source}")
             }
             Self::Connectivity(source) => {
                 write!(

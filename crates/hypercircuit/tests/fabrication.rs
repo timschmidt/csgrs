@@ -145,7 +145,7 @@ fn via_board() -> (Circuit, PcbLayout, hypercircuit::PcbMaterializationReport) {
 
 /// Require aggregated copper before exporting a via with an open front
 /// mask, a tented back and a separate nonplated slot. Check file roles,
-/// synthetic zone metadata, manifest migration and corruption detection.
+/// synthetic zone metadata, manifest schema checks and corruption detection.
 /// With DRC enabled, reparse the package and challenge the drill count,
 /// missing manifest and altered connectivity.
 #[test]
@@ -285,21 +285,10 @@ fn certified_layer_images_emit_x2_copper_and_plated_excellon_files() {
     legacy.remove("represented_test_points");
     legacy.remove("test_points");
     legacy.remove("connectivity_omissions");
-    let migrated = FabricationManifest::from_json(&serde_json::to_vec(&legacy_value).unwrap())
-        .expect("version 7 manifests remain readable");
-    assert_eq!(migrated.version, hypercircuit::FABRICATION_MANIFEST_VERSION);
-    assert_eq!(migrated.represented_test_points, 0);
-    assert!(migrated.test_points.is_empty());
-    let mut version_eight_value = serde_json::to_value(&decoded).unwrap();
-    version_eight_value
-        .as_object_mut()
-        .unwrap()
-        .insert("version".into(), serde_json::json!(8));
-    let migrated =
-        FabricationManifest::from_json(&serde_json::to_vec(&version_eight_value).unwrap())
-            .expect("version 8 manifests remain readable");
-    assert_eq!(migrated.version, hypercircuit::FABRICATION_MANIFEST_VERSION);
-    assert_eq!(migrated.files, decoded.files);
+    assert!(
+        matches!(FabricationManifest::from_json(&serde_json::to_vec(&legacy_value).unwrap()),
+        Err(hypercircuit::FabricationManifestError::Json(message)) if message.contains("represented_test_points"))
+    );
 
     #[cfg(feature = "drc")]
     {
@@ -783,6 +772,44 @@ fn pad_and_artwork_intent_emit_unit_aware_mask_paste_and_legend_images() {
 fn via_package() -> FabricationPackage {
     let (_, layout, report) = via_board();
     FabricationPackage::from_materialization(&layout, &report).unwrap()
+}
+
+/// The version applies to every claim, including the Gerber format revisions.
+/// Changing the tag cannot upgrade earlier manufacturing evidence.
+#[test]
+fn fabrication_rejects_unsupported_manifest_versions() {
+    let mut value = serde_json::to_value(via_package().manifest).unwrap();
+    for version in (0..hypercircuit::FABRICATION_MANIFEST_VERSION)
+        .chain([hypercircuit::FABRICATION_MANIFEST_VERSION + 1, u32::MAX])
+    {
+        value["version"] = version.into();
+        assert_eq!(
+            FabricationManifest::from_json(&serde_json::to_vec(&value).unwrap()).unwrap_err(),
+            hypercircuit::FabricationManifestError::UnsupportedVersion(version)
+        );
+    }
+}
+
+/// Missing connectivity, test-point or format evidence cannot default to an
+/// empty record even when the current payload contains no affected features.
+#[test]
+fn fabrication_requires_explicit_manifest_evidence() {
+    let manifest = via_package().manifest;
+    for field in [
+        "gerber_layer_format_revision",
+        "gerber_job_format_revision",
+        "gerber_job_schema_revision",
+        "represented_test_points",
+        "test_points",
+        "connectivity_omissions",
+    ] {
+        let mut value = serde_json::to_value(&manifest).unwrap();
+        value.as_object_mut().unwrap().remove(field).unwrap();
+        assert!(
+            matches!(FabricationManifest::from_json(&serde_json::to_vec(&value).unwrap()),
+            Err(hypercircuit::FabricationManifestError::Json(message)) if message.contains(field))
+        );
+    }
 }
 
 /// A second copy must not be hidden by the first matching digest.

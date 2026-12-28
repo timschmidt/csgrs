@@ -62788,6 +62788,79 @@ Local evidence branch `rustdoc-circuit-aliases-20261227` at
 `3ad8bb1c85a46f4513750cc49f9bd78f6aacf665` retains `docs/evidence/2026-12-27-circuit-aliases`
 (92 files, 312,261 bytes, digest `6425e618ebb6a65a4906169a030fb04e96295d1d696473b2a08d26ec40c42956`).
 
+## Hypercircuit native schemas and export errors (27 December 2026)
+
+**Admission.** On `84c5c8534` traced the native circuit and board
+handoff through the crate root, semantic decoder, edit log, package and
+release readers, command fixtures, coverage checks and board workflow.
+P6, P19–20, P27, P29–30 and P35–37 apply to the checked JSON readers
+and exported evidence. The owner retired pre-release compatibility across
+the stack. This [changes input admission](../MIGRATIONS.md#hypercircuit-native-schemas-2026-12-27).
+It is separate from exact geometry support and external KiCad exchange.
+
+**Before.** The five original suites passed 136 cases. The staged tests
+reproduced 18 failures on the original readers. A separate case showed
+that a missing document revision could become zero. Semantic versions 8
+through 29 and histories 1 through 14 could acquire new fields, inferred
+definitions or replay state. Fabrication versions 7 through 9 could acquire
+current Gerber revision strings. The only in-tree Rust consumer of the
+retired csgrs electronics reader outside the library was its own suite.
+
+**Current contract.** Require semantic v30 including the explicit revision
+and history v15 with a current embedded document, replay base and log.
+Duplicate-key checks precede schema checks. Check both headers before
+interpreting edits. Reject conflicting inline fields on symbol placements
+and body envelopes. The tests retain earlier contour, drawing, model and
+rule inputs as rejections. Native drawings of widths 7 and 10 remain
+distinct through undo, save, reload and redo. Retired geometry claims
+cannot become a semantic document. The CI board step now includes edit,
+fabrication and schematic cases and requires the new guards.
+
+Fabrication v10 requires explicit format revisions, test points, their
+count and omissions. Incomplete records can fail decoding before header
+admission. Separate integrity and CAM checks remain necessary. Removed
+unreachable drill and schematic conversion variants. Checked projections
+still carry their source. Kept KiCad's drawing-frame omission because
+the external file can lack the native frame marker.
+
+**Checks.** All 19 failures now pass. Passed 114 library cases and 50
+edit, 34 interchange, 27 fabrication, 24 schematic and nine release
+workflow cases. Isolated interchange passed 84 cases and geometry passed
+19. All 454 cases in the board workflow and the named checks passed.
+Cargo declined the package listing on a dirty tree. Rechecked the named
+cases and package guides from a clean detached checkout of the staged
+tree, then removed it. Passed 38 additional integration cases, including
+all six pinned EasyDuino project imports, plus one doctest. The CLI replayed the pinned
+release source and six boards. Four stored boards changed only indentation
+after stripping the CLI newline. A second replay was byte-stable. Fresh
+KiCad imports have separate pins where the scalar spelling differs. Four
+unsupported revisions left a prior output intact. Formatting,
+all-feature all-target Hypercircuit Clippy with warnings denied and
+workspace checking passed. The workspace retained the two unused
+`csgrs-wasm-docs` and `doc-image-embed` manifest warnings. Zizmor 1.33.1
+reported no findings in its default offline mode. Full CI waived. No
+timing, size or general closure claim.
+
+**Rustdoc.** Compared root names and the public methods and variants
+of the two readers, manifest and two error types. Removed 13 root
+names, two migration methods and two variants. Verified seven negative
+inventory probes. Under all features the warning-denied builds covered
+775 documented root re-exports, 9,608 declarations, 4,672 fields,
+1,683 private pages and 863 public pages. Checked 3,143 private and
+2,980 public derived methods. Private checks also passed for default,
+geometry and interchange builds with 563, 1,386 and 1,394 linked pages.
+The first test inventory selected the same-named CLI. Rebuilt by source
+path and matched all 265 expanded registrations across the library and
+six integration targets. Checked 1,257 block-local items and 115
+integration digests. Of 103,047 parsed declarations, 101,253 had literal
+docs, 1,791 inner docs and three README sources. Passed 15 registrar
+and 14 interval fixtures and refreshed two schematic locations. This
+inventory does not establish line-by-line completeness.
+
+Local evidence branch `rustdoc-circuit-handoff-20261227` at
+`eb31afbbaba0797f71611aedc227a07bccd8b478` retains `docs/evidence/2026-12-27-circuit-handoff`
+(77 files, 388,425 bytes, digest `f618e4e798569a2fe1467b52770d72e4a9388edeb2330178b6e8d9e0c0ab8bfe`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -62797,10 +62870,12 @@ Follow [native DRC inputs](#native-drc-check-inputs-27-december-2026)
 into `crates/hyperdrc/src/kicad/model.rs`. Distinguish the fallible
 binary64 report projections from compatibility names. Trace ownership
 and allocation failures in `covers_by_size` and both handoff feature lists.
-Trace the retired handoff in `crates/hypercircuit/src/legacy_csgrs.rs`
-into its consumers and fixtures. Check `FabricationPackageError::NonFiniteDrill`
-and the schematic `NonFiniteScalar` against their current scalar domains.
-Separate retired API names from external format obligations.
+Check the unused LCEDA `NonFiniteScalar` against the live
+`DecimalProjection` and review both KiCad consumers of `arc_midpoint`.
+Trace the board edge error, route omission, full circles, unknown
+sweeps and dropped arithmetic failures in `crates/hypercircuit/src/kicad.rs`.
+Check whether a self-consistent but unsupported fabrication schema is
+distinguished from byte integrity by package and release consumers.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

@@ -2547,9 +2547,9 @@ fn concurrent_commits_rebase_disjoint_fields_and_reject_overlapping_writes() {
     assert_eq!(history.replay_log().len(), 2);
 }
 
-/// Refuse rebases before the retained lower bound after both compaction and legacy import.
+/// Refuse rebases before the retained lower bound after compaction and reload.
 #[test]
-fn replay_log_compaction_and_v1_migration_refuse_unprovable_rebases() {
+fn compacted_history_refuses_unprovable_rebases_after_reload() {
     let mut history = DesignHistory::new(fixture()).unwrap();
     history
         .commit(DesignEditBatch {
@@ -2586,13 +2586,17 @@ fn replay_log_compaction_and_v1_migration_refuse_unprovable_rebases() {
     let object = value.as_object_mut().unwrap();
     object.remove("replay_base_revision");
     object.remove("replay_log");
-    let (mut migrated, report) =
-        DesignHistory::from_json_migrating(&serde_json::to_string(&value).unwrap()).unwrap();
-    assert_eq!(report.from_version, 1);
-    assert_eq!(report.to_version, DESIGN_HISTORY_VERSION);
-    assert_eq!(migrated.replay_base_revision(), DesignRevision::new(1));
     assert_eq!(
-        migrated.commit_concurrent(stale),
+        DesignHistory::from_json(&value.to_string()).unwrap_err(),
+        DesignHistoryError::UnsupportedSchema {
+            schema: hypercircuit::DESIGN_HISTORY_SCHEMA.into(),
+            version: 1
+        }
+    );
+    let mut restored = DesignHistory::from_json(&history.to_json_pretty().unwrap()).unwrap();
+    assert_eq!(restored.replay_base_revision(), DesignRevision::new(1));
+    assert_eq!(
+        restored.commit_concurrent(stale),
         Err(DesignHistoryError::HistoryUnavailable {
             expected: DesignRevision::new(0),
             oldest: DesignRevision::new(1),
@@ -2623,26 +2627,35 @@ fn serialized_history_rejects_noncontiguous_replay_evidence() {
     );
 }
 
-/// Check the ordered history version range from two through fourteen and reject a future revision.
+/// Every unsupported history header must be rejected before replay.
 #[test]
-fn version_two_through_fourteen_histories_migrate_and_future_versions_are_rejected() {
+fn only_current_history_revision_is_accepted() {
     let history = DesignHistory::new(fixture()).unwrap();
-    for version in [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] {
-        let mut value = serde_json::to_value(&history).unwrap();
-        value["version"] = serde_json::Value::from(version);
-        let (migrated, report) =
-            DesignHistory::from_json_migrating(&serde_json::to_string(&value).unwrap()).unwrap();
-        assert_eq!(report.from_version, version);
-        assert_eq!(report.to_version, DESIGN_HISTORY_VERSION);
-        assert_eq!(migrated.document(), history.document());
-    }
-
     let mut value = serde_json::to_value(&history).unwrap();
-    value["version"] = serde_json::Value::from(DESIGN_HISTORY_VERSION + 1);
-    assert!(matches!(
-        DesignHistory::from_json(&serde_json::to_string(&value).unwrap()),
-        Err(DesignHistoryError::UnsupportedSchema { .. })
-    ));
+    for version in (0..DESIGN_HISTORY_VERSION).chain([DESIGN_HISTORY_VERSION + 1, u32::MAX]) {
+        value["version"] = version.into();
+        assert_eq!(
+            DesignHistory::from_json(&value.to_string()).unwrap_err(),
+            DesignHistoryError::UnsupportedSchema {
+                schema: hypercircuit::DESIGN_HISTORY_SCHEMA.into(),
+                version
+            }
+        );
+        assert!(serde_json::from_value::<DesignHistory>(value.clone()).is_err());
+    }
+}
+
+/// A zero-revision history still needs explicit evidence of its replay range.
+#[test]
+fn missing_replay_fields_are_not_empty_history() {
+    let history = DesignHistory::new(fixture()).unwrap();
+    for field in ["replay_base_revision", "replay_log"] {
+        let mut value = serde_json::to_value(&history).unwrap();
+        value.as_object_mut().unwrap().remove(field).unwrap();
+        assert!(matches!(DesignHistory::from_json(&value.to_string()),
+            Err(DesignHistoryError::Json(message)) if message.contains(field)));
+        assert!(serde_json::from_value::<DesignHistory>(value).is_err());
+    }
 }
 
 /// Keep the original revision and origin when a transform disagrees with a fixed placement.

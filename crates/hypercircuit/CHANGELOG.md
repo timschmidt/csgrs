@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Read only semantic documents v30, editor histories v15 and fabrication
+  manifests v10. Removed migration readers, reports, retired csgrs claims
+  and unused drill and schematic conversion errors. See the
+  [migration notes](../../docs/MIGRATIONS.md#hypercircuit-native-schemas-2026-12-27).
 - Board construction and containment queries now return certainty receipts
   under their direct names. Placement and phase tuning identify unresolved
   board checks and phase tuning keeps construction and query errors.
@@ -66,8 +70,7 @@
   handle the new span, direction and route construction errors in the
   [migration notes](../../docs/MIGRATIONS.md).
 - LCEDA mapping 6 rounds once to decimal and preserves distinct editor
-  identifiers. Legacy csgrs reports require explicit review entries for
-  every captured claim. See the [migration notes](../../docs/MIGRATIONS.md)
+  identifiers. See the [migration notes](../../docs/MIGRATIONS.md)
   for the new errors and guidance on regenerating archives.
 - LCEDA mapping 5 validates the complete stored archive, preserves
   editable decimal inputs and projects local copper by stack position.
@@ -103,7 +106,7 @@
   attachment and anchor moves check all affected component origins.
   See the [migration notes](../../docs/MIGRATIONS.md).
 - Native replay preserves validation findings and refuses ambiguous JSON
-  and uncertified board arcs. Legacy undo and redo retain distinct symbol
+  and uncertified board arcs. Undo and redo retain distinct symbol
   drawings. Handle undecided placement and transient checks using the
   [migration notes](../../docs/MIGRATIONS.md).
 - Electrical checks retain invalid graphs, unexpanded children and the
@@ -244,8 +247,7 @@
 - `geometry` and `drc` features: CSGRS materialization, fabrication outputs
   (Gerber X3, Gerber Job, Excellon, IPC-D-356), and HyperDRC readiness
   reports. Enabling both `drc` and `interchange` adds deterministic
-  manufacturing release bundles. `LegacyCsgrsElectronicsImport` is
-  migration-only and scheduled for removal in 0.4.0.
+  manufacturing release bundles.
 - `interchange` and `lceda` features: versioned `SemanticDocument` JSON,
   project manifests, edit history with undo and redo, KiCad library import,
   IPC-2581 inspection, and an EasyEDA/LCEDA Pro adapter.

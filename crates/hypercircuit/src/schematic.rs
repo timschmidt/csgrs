@@ -172,7 +172,9 @@ pub struct SchematicSymbolDefinition {
 }
 
 /// One placed schematic unit representing a logical circuit instance.
+/// Inline drawing fields would conflict with the selected definition.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "interchange", serde(deny_unknown_fields))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SchematicSymbol {
     /// Stable drawing identity; multiple units may reference one instance.

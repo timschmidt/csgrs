@@ -1,7 +1,7 @@
 //! Checked native JSON for circuits, authored intent, schematics and board geometry.
 //!
-//! Use [`SemanticDocument::from_json_migrating`] to retain the schema upgrade
-//! report. The loader rejects duplicate object keys before applying migrations.
+//! [`SemanticDocument::from_json`] rejects duplicate object keys and requires
+//! the current schema family and version before decoding the design.
 //! Exact points retain Hyperreal values. Lines and directed arcs must pass
 //! Hyperpath construction again under the strict circuit policy. Decoding a
 //! cubic retains its controls without proving regularity. Structural validation
@@ -14,7 +14,6 @@
 
 use crate::json;
 
-use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
 
 use hyperlattice::Point2;
@@ -32,73 +31,8 @@ use crate::{
 /// Stable schema family emitted by this crate.
 pub const SEMANTIC_SCHEMA: &str = "org.hypercircuit.semantic";
 
-/// Latest schema version understood by this crate.
+/// Only schema version accepted by the checked semantic reader and writer.
 pub const SEMANTIC_SCHEMA_VERSION: u32 = 30;
-
-/// Oldest schema revision upgraded by the built-in additive migrations.
-pub const SEMANTIC_SCHEMA_MIN_MIGRATABLE_VERSION: u32 = 8;
-
-/// One additive semantic-schema capability introduced after version 8.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SemanticMigrationStep {
-    /// Version 9 added module parameters and per-subcircuit overrides.
-    ModuleParameters,
-    /// Version 10 added constraint regions, escape policies, and length tuning.
-    AdvancedRoutingIntent,
-    /// Version 11 added nonlinear diode device models.
-    DiodeModels,
-    /// Version 12 added named via constructions and net-class selection.
-    ViaStyles,
-    /// Version 13 added cycle-safe net-class inheritance.
-    NetClassInheritance,
-    /// Version 14 added regional width and clearance overrides.
-    RegionalRouteRules,
-    /// Version 15 promoted polygon point rings into exact mixed-curve board contours.
-    MixedCurveBoardContours,
-    /// Version 16 added exact periodic pulse-source timing.
-    PeriodicSourceWaveforms,
-    /// Version 17 added exact sine and exponential source parameters.
-    AnalyticSourceWaveforms,
-    /// Version 18 added executable MOSFET polarity and D/G/S terminal roles.
-    MosfetModels,
-    /// Version 19 separated preferred routing width from enforced minimum width.
-    PreferredTraceWidths,
-    /// Version 20 separated reusable multipart symbol definitions from placements.
-    ReusableSchematicSymbols,
-    /// Version 21 made external package-model format and transform explicit.
-    ExternalPcb3dModels,
-    /// Version 22 separated package models from optional fallback body envelopes.
-    IndependentPcb3dModels,
-    /// Version 23 retained exact footprint-local pad rotation.
-    PadLocalRotations,
-    /// Version 24 made differential-pair target impedance explicit on the pair.
-    DifferentialPairImpedance,
-    /// Version 25 added atomic phase-tuning groups over retained patterns.
-    PhaseTuningGroups,
-    /// Version 26 added bounded reduced-width/spacing differential-pair fanout.
-    DifferentialPairNeckdown,
-    /// Version 27 added signal-bundle contracts and exact authored event traces.
-    MixedSignalWorkflow,
-    /// Version 28 added typed ports/bundle members, full hierarchy retention,
-    /// simulation-run configuration, and schematic presentation metadata.
-    NativeInterfaceParity,
-    /// Version 29 retained language-neutral source spans, net semantics,
-    /// functional roles, typed values, and concrete part-resolution evidence.
-    AuthoredDesignIntent,
-    /// Version 30 added typed panel and design-for-test manufacturing intent.
-    ManufacturingIntent,
-}
-
-/// Evidence describing an automatic semantic JSON upgrade.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SemanticMigrationReport {
-    /// Schema revision present in the input JSON.
-    pub from_version: u32,
-    /// Current schema revision assigned to the decoded document.
-    pub to_version: u32,
-    /// Additive capability boundaries crossed in ascending order.
-    pub steps: Vec<SemanticMigrationStep>,
-}
 
 /// A versioned semantic design document.
 ///
@@ -113,7 +47,6 @@ pub struct SemanticDocument {
     /// Exact schema revision.
     pub version: u32,
     /// Optimistic-concurrency revision for retained editor deltas.
-    #[serde(default)]
     pub design_revision: DesignRevision,
     /// Authoritative circuit graph and simulation intent.
     pub circuit: Circuit,
@@ -150,7 +83,7 @@ pub struct SemanticDocument {
 /// Failure to construct, encode, or decode a semantic design document.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SemanticInterchangeError {
-    /// Syntax, duplicate keys, migration conflicts, scalar or primitive decoding failures.
+    /// Syntax, duplicate keys, scalar or primitive decoding failures.
     Json(
         /// Decoder message, with position when the parser supplies one.
         String,
@@ -446,135 +379,31 @@ impl SemanticDocument {
         Ok(self)
     }
 
-    /// Decodes JSON, migrates supported older revisions, and validates the result.
+    /// Read one current document, rejecting duplicate keys at any depth.
+    /// Check the header before decoding the body, then validate the complete
+    /// design. The author must supply the design revision, including zero.
     pub fn from_json(json: &str) -> Result<Self, SemanticInterchangeError> {
-        Self::from_json_migrating(json).map(|(document, _)| document)
-    }
-
-    /// Decodes JSON and reports every additive schema boundary crossed.
-    pub fn from_json_migrating(
-        json: &str,
-    ) -> Result<(Self, SemanticMigrationReport), SemanticInterchangeError> {
         let value =
             json::parse(json).map_err(|error| SemanticInterchangeError::Json(error.to_string()))?;
-        Self::decode_value(value)
-    }
-
-    /// Upgrade a parsed document, including a document taken from an editor
-    /// history. The containing parser has already checked all object keys.
-    pub(crate) fn decode_value(
-        mut value: serde_json::Value,
-    ) -> Result<(Self, SemanticMigrationReport), SemanticInterchangeError> {
-        let schema = value
-            .get("schema")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                SemanticInterchangeError::Json(
-                    "semantic document schema must be a string".to_owned(),
-                )
-            })?
-            .to_owned();
-        let version = value
-            .get("version")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|version| u32::try_from(version).ok())
-            .ok_or_else(|| {
-                SemanticInterchangeError::Json(
-                    "semantic document version must be an unsigned 32-bit integer".to_owned(),
-                )
-            })?;
-        if schema != SEMANTIC_SCHEMA
-            || !(SEMANTIC_SCHEMA_MIN_MIGRATABLE_VERSION..=SEMANTIC_SCHEMA_VERSION)
-                .contains(&version)
-        {
-            return Err(SemanticInterchangeError::UnsupportedSchema { schema, version });
-        }
-
-        let mut steps = Vec::new();
-        if version < 9 {
-            steps.push(SemanticMigrationStep::ModuleParameters);
-        }
-        if version < 10 {
-            steps.push(SemanticMigrationStep::AdvancedRoutingIntent);
-        }
-        if version < 11 {
-            steps.push(SemanticMigrationStep::DiodeModels);
-        }
-        if version < 12 {
-            steps.push(SemanticMigrationStep::ViaStyles);
-        }
-        if version < 13 {
-            steps.push(SemanticMigrationStep::NetClassInheritance);
-        }
-        if version < 14 {
-            steps.push(SemanticMigrationStep::RegionalRouteRules);
-        }
-        if version < 15 {
-            migrate_board_contours(&mut value)?;
-            steps.push(SemanticMigrationStep::MixedCurveBoardContours);
-        }
-        if version < 16 {
-            steps.push(SemanticMigrationStep::PeriodicSourceWaveforms);
-        }
-        if version < 17 {
-            steps.push(SemanticMigrationStep::AnalyticSourceWaveforms);
-        }
-        if version < 18 {
-            steps.push(SemanticMigrationStep::MosfetModels);
-        }
-        if version < 19 {
-            steps.push(SemanticMigrationStep::PreferredTraceWidths);
-        }
-        if version < 20 {
-            migrate_reusable_schematic_symbols(&mut value)?;
-            steps.push(SemanticMigrationStep::ReusableSchematicSymbols);
-        }
-        if version < 21 {
-            migrate_external_pcb_3d_models(&mut value)?;
-            steps.push(SemanticMigrationStep::ExternalPcb3dModels);
-        }
-        if version < 22 {
-            migrate_independent_pcb_3d_models(&mut value)?;
-            steps.push(SemanticMigrationStep::IndependentPcb3dModels);
-        }
-        if version < 23 {
-            migrate_pad_local_rotations(&mut value)?;
-            steps.push(SemanticMigrationStep::PadLocalRotations);
-        }
-        if version < 24 {
-            steps.push(SemanticMigrationStep::DifferentialPairImpedance);
-        }
-        if version < 25 {
-            steps.push(SemanticMigrationStep::PhaseTuningGroups);
-        }
-        if version < 26 {
-            steps.push(SemanticMigrationStep::DifferentialPairNeckdown);
-        }
-        if version < 27 {
-            steps.push(SemanticMigrationStep::MixedSignalWorkflow);
-        }
-        if version < 28 {
-            migrate_typed_bundle_members(&mut value)?;
-            steps.push(SemanticMigrationStep::NativeInterfaceParity);
-        }
-        if version < 29 {
-            steps.push(SemanticMigrationStep::AuthoredDesignIntent);
-        }
-        if version < 30 {
-            steps.push(SemanticMigrationStep::ManufacturingIntent);
-        }
-        value["version"] = serde_json::Value::from(SEMANTIC_SCHEMA_VERSION);
+        Self::check_header(&value)?;
         let document = serde_json::from_value::<Self>(value)
             .map_err(|error| SemanticInterchangeError::Json(error.to_string()))?;
         document.validate()?;
-        Ok((
-            document,
-            SemanticMigrationReport {
-                from_version: version,
-                to_version: SEMANTIC_SCHEMA_VERSION,
-                steps,
-            },
-        ))
+        Ok(document)
+    }
+
+    /// Check a standalone or history-embedded document before deserializing
+    /// any version-specific geometry. Preserve both unsupported header fields.
+    pub(crate) fn check_header(value: &serde_json::Value) -> Result<(), SemanticInterchangeError> {
+        let (schema, version) = json::schema_version(value, "semantic document")
+            .map_err(SemanticInterchangeError::Json)?;
+        if schema != SEMANTIC_SCHEMA || version != SEMANTIC_SCHEMA_VERSION {
+            return Err(SemanticInterchangeError::UnsupportedSchema {
+                schema: schema.to_owned(),
+                version,
+            });
+        }
+        Ok(())
     }
 
     /// Encode deterministic pretty JSON after replaying semantic validation.
@@ -691,372 +520,6 @@ impl SemanticDocument {
         }
         Ok(())
     }
-}
-
-/// Before v28 a string member denoted a real signal. Preserve typed members
-/// supplied explicitly and leave final reference checks to bundle validation.
-fn migrate_typed_bundle_members(
-    value: &mut serde_json::Value,
-) -> Result<(), SemanticInterchangeError> {
-    let Some(bundles) = value
-        .get_mut("signal_bundles")
-        .and_then(|library| library.get_mut("bundles"))
-        .and_then(serde_json::Value::as_array_mut)
-    else {
-        return Ok(());
-    };
-    for bundle in bundles {
-        let members = bundle
-            .get_mut("members")
-            .and_then(serde_json::Value::as_array_mut)
-            .ok_or_else(|| {
-                SemanticInterchangeError::Json(
-                    "legacy signal bundle members must be an array".into(),
-                )
-            })?;
-        for member in members {
-            if let Some(id) = member.as_str() {
-                *member = serde_json::json!({
-                    "id": id,
-                    "signal_type": "Real",
-                });
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Match legacy placements to their root instance models. Missing and
-/// malformed references are diagnosed when resolving a placement or decoding the graph.
-pub(crate) fn models_by_instance(value: &serde_json::Value) -> BTreeMap<String, String> {
-    value
-        .get("circuit")
-        .and_then(|circuit| circuit.get("instances"))
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|instance| {
-            Some((
-                instance.get("id")?.as_str()?.to_owned(),
-                instance.get("model")?.as_str()?.to_owned(),
-            ))
-        })
-        .collect()
-}
-
-/// Move one embedded drawing into a single-unit definition and leave the
-/// placement pointing to that unit. Both records default to unit one.
-/// Mixed old and new selection fields cannot identify a unique drawing.
-pub(crate) fn promote_symbol(
-    symbol: &mut serde_json::Value,
-    models_by_instance: &BTreeMap<String, String>,
-) -> Result<serde_json::Value, SemanticInterchangeError> {
-    let object = symbol.as_object_mut().ok_or_else(|| {
-        SemanticInterchangeError::Json("legacy schematic symbol must be an object".into())
-    })?;
-    let symbol_id = object
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| {
-            SemanticInterchangeError::Json("legacy schematic symbol id must be a string".into())
-        })?
-        .to_owned();
-    let instance = object
-        .get("instance")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| {
-            SemanticInterchangeError::Json(
-                "legacy schematic symbol instance must be a string".into(),
-            )
-        })?;
-    let model = models_by_instance.get(instance).ok_or_else(|| {
-        SemanticInterchangeError::Json(format!(
-            "legacy schematic symbol {symbol_id} references absent instance {instance}"
-        ))
-    })?;
-    if object.contains_key("definition") {
-        return Err(SemanticInterchangeError::Json(format!(
-            "legacy symbol {symbol_id} also supplies a definition"
-        )));
-    }
-    let definition = format!("legacy:{symbol_id}");
-    object.insert(
-        "definition".into(),
-        serde_json::Value::String(definition.clone()),
-    );
-    let unit = object
-        .entry("unit")
-        .or_insert_with(|| serde_json::Value::from(1))
-        .clone();
-    let body_width = object.remove("body_width").ok_or_else(|| {
-        SemanticInterchangeError::Json(format!(
-            "legacy schematic symbol {symbol_id} has no body_width"
-        ))
-    })?;
-    let body_height = object.remove("body_height").ok_or_else(|| {
-        SemanticInterchangeError::Json(format!(
-            "legacy schematic symbol {symbol_id} has no body_height"
-        ))
-    })?;
-    let pins = object.remove("pins").ok_or_else(|| {
-        SemanticInterchangeError::Json(format!("legacy schematic symbol {symbol_id} has no pins"))
-    })?;
-    Ok(serde_json::json!({
-        "id": definition,
-        "model": model,
-        "name": symbol_id,
-        "units": [{
-            "unit": unit,
-            "body_width": body_width,
-            "body_height": body_height,
-            "pins": pins,
-            "graphics": [],
-        }],
-    }))
-}
-
-/// Before v20 each placed symbol carried its geometry. Keep the placement
-/// order and model identity, refusing to discard a second drawing.
-fn migrate_reusable_schematic_symbols(
-    value: &mut serde_json::Value,
-) -> Result<(), SemanticInterchangeError> {
-    let models = models_by_instance(value);
-    let Some(schematic) = value
-        .get_mut("schematic")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return Ok(());
-    };
-    if schematic.contains_key("symbol_definitions") {
-        if schematic
-            .get("symbols")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|symbols| {
-                symbols.iter().any(|s| {
-                    s.get("pins").is_some()
-                        || s.get("body_width").is_some()
-                        || s.get("body_height").is_some()
-                })
-            })
-        {
-            return Err(SemanticInterchangeError::Json(
-                "legacy symbol geometry conflicts with the symbol library".into(),
-            ));
-        }
-        return Ok(());
-    }
-    let symbols = schematic
-        .get_mut("symbols")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(|| {
-            SemanticInterchangeError::Json("legacy schematic symbols must be an array".into())
-        })?;
-    let definitions = symbols
-        .iter_mut()
-        .map(|symbol| promote_symbol(symbol, &models))
-        .collect::<Result<Vec<_>, _>>()?;
-    schematic.insert(
-        "symbol_definitions".into(),
-        serde_json::Value::Array(definitions),
-    );
-    Ok(())
-}
-
-/// Before v21 a model handle implied unit scale, zero rotation and a vertical
-/// offset equal to the body standoff. Infer the container from the URI suffix.
-fn migrate_external_pcb_3d_models(
-    value: &mut serde_json::Value,
-) -> Result<(), SemanticInterchangeError> {
-    let Some(patterns) = value
-        .get_mut("pcb")
-        .and_then(serde_json::Value::as_object_mut)
-        .and_then(|pcb| pcb.get_mut("land_patterns"))
-        .and_then(serde_json::Value::as_array_mut)
-    else {
-        return Ok(());
-    };
-    let zero = serde_json::to_value(Real::zero())
-        .map_err(|error| SemanticInterchangeError::Json(error.to_string()))?;
-    let one = serde_json::to_value(Real::one())
-        .map_err(|error| SemanticInterchangeError::Json(error.to_string()))?;
-    for pattern in patterns {
-        let Some(body) = pattern
-            .as_object_mut()
-            .and_then(|pattern| pattern.get_mut("body"))
-            .and_then(serde_json::Value::as_object_mut)
-        else {
-            continue;
-        };
-        if body.contains_key("model") {
-            if body
-                .get("model_handle")
-                .is_some_and(|handle| !handle.is_null())
-            {
-                return Err(SemanticInterchangeError::Json(
-                    "legacy body supplies both model and model_handle".into(),
-                ));
-            }
-            continue;
-        }
-        let legacy = body
-            .remove("model_handle")
-            .unwrap_or(serde_json::Value::Null);
-        let model = match legacy {
-            serde_json::Value::Null => serde_json::Value::Null,
-            serde_json::Value::String(uri) => {
-                let format = crate::layout::pcb_3d_model_format_from_uri(&uri);
-                let offset_z = body
-                    .get("standoff")
-                    .cloned()
-                    .unwrap_or_else(|| zero.clone());
-                serde_json::json!({
-                    "uri": uri,
-                    "format": format,
-                    "transform": {
-                        "offset_x": zero.clone(),
-                        "offset_y": zero.clone(),
-                        "offset_z": offset_z,
-                        "rotate_x_degrees": zero.clone(),
-                        "rotate_y_degrees": zero.clone(),
-                        "rotate_z_degrees": zero.clone(),
-                        "scale_x": one.clone(),
-                        "scale_y": one.clone(),
-                        "scale_z": one.clone(),
-                    }
-                })
-            }
-            _ => {
-                return Err(SemanticInterchangeError::Json(
-                    "legacy land-pattern body model_handle must be a string or null".into(),
-                ));
-            }
-        };
-        body.insert("model".into(), model);
-    }
-    Ok(())
-}
-
-/// Move a v21 body model to the pattern's independent model list.
-/// Do not discard a nonempty legacy declaration when a list is also present.
-fn migrate_independent_pcb_3d_models(
-    value: &mut serde_json::Value,
-) -> Result<(), SemanticInterchangeError> {
-    let Some(patterns) = value
-        .get_mut("pcb")
-        .and_then(serde_json::Value::as_object_mut)
-        .and_then(|pcb| pcb.get_mut("land_patterns"))
-        .and_then(serde_json::Value::as_array_mut)
-    else {
-        return Ok(());
-    };
-    for pattern in patterns {
-        let object = pattern.as_object_mut().ok_or_else(|| {
-            SemanticInterchangeError::Json("land pattern must be an object".into())
-        })?;
-        let model = object
-            .get_mut("body")
-            .and_then(serde_json::Value::as_object_mut)
-            .and_then(|body| body.remove("model"))
-            .unwrap_or(serde_json::Value::Null);
-        if object.contains_key("models") {
-            if !model.is_null() {
-                return Err(SemanticInterchangeError::Json(
-                    "legacy body model conflicts with pattern models".into(),
-                ));
-            }
-            continue;
-        }
-        object.insert(
-            "models".into(),
-            serde_json::Value::Array(match model {
-                serde_json::Value::Null => Vec::new(),
-                model => vec![model],
-            }),
-        );
-    }
-    Ok(())
-}
-
-/// Before v23 an absent local rotation meant exactly zero degrees.
-fn migrate_pad_local_rotations(
-    value: &mut serde_json::Value,
-) -> Result<(), SemanticInterchangeError> {
-    let Some(patterns) = value
-        .get_mut("pcb")
-        .and_then(serde_json::Value::as_object_mut)
-        .and_then(|pcb| pcb.get_mut("land_patterns"))
-        .and_then(serde_json::Value::as_array_mut)
-    else {
-        return Ok(());
-    };
-    let zero = serde_json::to_value(Real::zero())
-        .map_err(|error| SemanticInterchangeError::Json(error.to_string()))?;
-    for pattern in patterns {
-        let pads = pattern
-            .as_object_mut()
-            .and_then(|pattern| pattern.get_mut("pads"))
-            .and_then(serde_json::Value::as_array_mut)
-            .ok_or_else(|| {
-                SemanticInterchangeError::Json("land-pattern pads must be an array".into())
-            })?;
-        for pad in pads {
-            let pad = pad.as_object_mut().ok_or_else(|| {
-                SemanticInterchangeError::Json("land-pattern pad must be an object".into())
-            })?;
-            pad.entry("rotation_degrees")
-                .or_insert_with(|| zero.clone());
-        }
-    }
-    Ok(())
-}
-
-/// Convert the exterior and each hole of a pre-v15 polygon independently.
-fn migrate_board_contours(value: &mut serde_json::Value) -> Result<(), SemanticInterchangeError> {
-    let Some(outline) = value
-        .get_mut("pcb")
-        .and_then(serde_json::Value::as_object_mut)
-        .and_then(|pcb| pcb.get_mut("outline"))
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return Ok(());
-    };
-    if let Some(exterior) = outline.get_mut("exterior") {
-        *exterior = migrate_point_ring(exterior)?;
-    }
-    if let Some(cutouts) = outline
-        .get_mut("cutouts")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        for cutout in cutouts {
-            *cutout = migrate_point_ring(cutout)?;
-        }
-    }
-    Ok(())
-}
-
-/// Join each vertex to its cyclic successor, keeping the authored winding.
-/// Empty and degenerate rings remain subject to ordinary board validation.
-fn migrate_point_ring(
-    ring: &serde_json::Value,
-) -> Result<serde_json::Value, SemanticInterchangeError> {
-    let points = ring.as_array().ok_or_else(|| {
-        SemanticInterchangeError::Json("legacy board contour must be a point array".into())
-    })?;
-    if points.is_empty() {
-        return Ok(serde_json::Value::Array(Vec::new()));
-    }
-    let segments = points
-        .iter()
-        .enumerate()
-        .map(|(index, start)| {
-            serde_json::json!({
-                "kind": "line",
-                "start": start,
-                "end": &points[(index + 1) % points.len()],
-            })
-        })
-        .collect();
-    Ok(serde_json::Value::Array(segments))
 }
 
 /// Reject a qualified arc before losing its original three predicate receipts.

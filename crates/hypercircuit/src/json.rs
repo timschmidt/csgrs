@@ -1,15 +1,32 @@
-//! Read JSON trees with distinct decoded keys. Native migrations and editor
+//! Read JSON trees with distinct decoded keys. Native documents and editor
 //! histories consume ordinary values. Decimal adapters can reserve specific
 //! fields for exact scalar parsing before any binary floating conversion.
 
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value, value::RawValue};
 
-/// Parse a complete migration tree with the ordinary JSON nesting limit.
+/// Parse a complete document with the ordinary JSON nesting limit.
 /// Equivalent Unicode escapes in object keys cannot replace earlier evidence.
 #[cfg(feature = "interchange")]
 pub(crate) fn parse(text: &str) -> serde_json::Result<Value> {
     parse_with_tokens(text, &[], &[])
+}
+
+/// Read the native header before interpreting version-specific fields.
+/// Borrow the schema and reject non-integer or out-of-range revisions.
+/// The containing document or history supplies its diagnostic label.
+#[cfg(feature = "interchange")]
+pub(crate) fn schema_version<'a>(value: &'a Value, label: &str) -> Result<(&'a str, u32), String> {
+    let schema = value
+        .get("schema")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{label} schema must be a string"))?;
+    let version = value
+        .get("version")
+        .and_then(Value::as_u64)
+        .and_then(|version| u32::try_from(version).ok())
+        .ok_or_else(|| format!("{label} version must be an unsigned 32-bit integer"))?;
+    Ok((schema, version))
 }
 
 /// Preserve the complete JSON spelling of selected fields under an object
@@ -83,7 +100,7 @@ impl<'de> Visitor<'de> for ReadNode<'_> {
         formatter.write_str("a JSON value with unique object keys")
     }
 
-    /// Preserve a null for optional fields and explicit migration defaults.
+    /// Preserve explicit nulls for optional fields.
     fn visit_unit<E>(self) -> Result<Value, E> {
         Ok(Value::Null)
     }
