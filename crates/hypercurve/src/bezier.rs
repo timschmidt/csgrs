@@ -957,8 +957,11 @@ mod reversal_tests {
                     &crate::BezierSubcurve2::Quadratic(curve.clone()),
                 )
                 .unwrap();
-                let mut rational_images =
-                    vec![rational.transformed_affine([&a, &b, &c, &d, &x, &y])];
+                let mut rational_images = vec![
+                    rational
+                        .transformed_affine([&a, &b, &c, &d, &x, &y])
+                        .unwrap(),
+                ];
                 if let Ok(transform) = Similarity2::try_from_real_affine(
                     a.clone(),
                     b.clone(),
@@ -972,7 +975,7 @@ mod reversal_tests {
                             .transform_similarity_with_retained_provenance(&transform)
                             .unwrap(),
                     );
-                    rational_images.push(rational.transform_similarity(&transform));
+                    rational_images.push(rational.transform_similarity(&transform).unwrap());
                 }
                 for line in images
                     .iter()

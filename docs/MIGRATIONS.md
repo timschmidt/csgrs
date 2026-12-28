@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Rational Bézier similarities (2026-12-27)
+
+`hypercurve::RationalBezier2::transform_similarity` returns
+`CurveResult<RationalBezier2>`. In a function returning `CurveResult`,
+use `let image = span.transform_similarity(&map)?;` before evaluating
+or composing the image. A certified similarity preserves the source
+parameter, including the direction of a reversed chart. Transporting
+its control net and retained circle contacts can still fail.
+
+Handle `CurveError::StorageUnavailable` separately from a work refusal
+in `CurveError::UncertainFiniteCurveProjection`. Retry with the original
+span after resources are available. A failed transform produces no
+image. SVG callers should match `SvgError::Exact` for a blocked rational
+span transform or an error from exact similarity dispatch.
+
 ## Batched fiber root counts (2026-12-27)
 
 `hypersolve::count_bivariate_fiber_roots_at_algebraic_parameter_intervals`

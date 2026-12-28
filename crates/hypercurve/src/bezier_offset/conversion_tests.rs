@@ -4955,7 +4955,7 @@ fn nonuniform_rational_cusp_parallel_intersects_round_join_quarter() {
     let circle = triomphe::Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
         center,
         radius_squared: &quarter * &quarter,
-        tangent_contacts: Some(Arc::from([
+        tangent_contacts: Some(crate::test_support::decided(crate::storage::share_slice([
             crate::rational_bezier::RationalQuadraticCircleTangentContact2::Parallel(
                 crate::rational_bezier::RationalQuadraticParallelCircleContact2 {
                     parallel: parallel.clone(),
@@ -4964,7 +4964,7 @@ fn nonuniform_rational_cusp_parallel_intersects_round_join_quarter() {
                     eliminant_root_multiplicity: 3,
                 },
             ),
-        ])),
+        ]))),
     });
     let curve: RationalBezier2 = base
         .clone()
@@ -22348,7 +22348,9 @@ fn selected_fiber_circle_overlap_preserves_an_isolated_parameter_visit() {
         Real::zero(),
     )
     .unwrap();
-    let target = rational_circle_with_isolated_visit().transform_similarity(&transform);
+    let target = rational_circle_with_isolated_visit()
+        .transform_similarity(&transform)
+        .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let (circle, _) = selected_fiber_rational_quarter(false, &policy);
         for reversed in [false, true] {
@@ -22571,7 +22573,9 @@ fn rational_circle_component_clipping_keeps_shared_boundaries_in_their_cells() {
     .unwrap();
     // All three angular cells lie in the selected half-circle. Their
     // shared stationary endpoints must not become additional contacts.
-    let target = rational_circle_with_isolated_visit().transform_similarity(&quarter_turn);
+    let target = rational_circle_with_isolated_visit()
+        .transform_similarity(&quarter_turn)
+        .unwrap();
     let ratio = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let circle = synthetic_independent_unit_cusp_semicircle(&policy);
@@ -46654,6 +46658,7 @@ fn finite_circle_tangent_inverse_replays_independent_cuts() {
                         .unwrap();
                         let parallel = source
                             .transform_similarity(&scale)
+                            .unwrap()
                             .parallel_left(if reversed { -Real::one() } else { Real::one() })
                             .unwrap();
                         assert!(parallel.data.certified_ph_offset.set(None).is_ok());
@@ -47809,7 +47814,9 @@ fn finite_circle_components_replay_pair_radial_and_recursive_inverses() {
             -Real::one(),
         )
         .unwrap();
-        let quarter = finite_chart_unit_quarter().transform_similarity(&transform);
+        let quarter = finite_chart_unit_quarter()
+            .transform_similarity(&transform)
+            .unwrap();
         finite_circle_component_inverse_charts(
             &recursively_pair_radial_rational_center_half(&policy),
             &quarter,

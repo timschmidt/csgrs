@@ -3551,60 +3551,89 @@ impl RationalBezier2 {
     }
 
     /// Map homogeneous controls and endpoints with the six affine entries.
-    /// Preserve weights and any successfully mapped line image. Start a fresh
+    /// Preserve weights and any noncollapsed line image. Start a fresh
     /// unit chart without transferring circular or implicit conic evidence.
+    /// Propagate failed line transport and storage refusal for either
+    /// control row, the lineage or the completed span.
     /// Use [`Self::transform_similarity`] to transport certified circle contacts.
-    pub(crate) fn transformed_affine(&self, entries: [&Real; 6]) -> Self {
-        let [a, b, d, e, xoff, yoff] = entries;
-        let point = |point: &Point2| {
-            Point2::new(
-                a * point.x() + b * point.y() + xoff,
-                d * point.x() + e * point.y() + yoff,
-            )
-        };
-        let endpoints = [point(self.start()), point(self.end())];
-        let exact_line_image = self.data.exact_line_image.as_ref().and_then(|line| {
-            line.map_points_between(endpoints[0].clone(), endpoints[1].clone(), point)
-                .ok()
-        });
-        let data = RationalBezierData::new(
-            self.homogeneous_controls()
-                .iter()
-                .map(|control| {
-                    HomogeneousControl2::new(
-                        a * &control.x + b * &control.y + xoff * &control.weight,
-                        d * &control.x + e * &control.y + yoff * &control.weight,
-                        control.weight.clone(),
-                    )
-                })
-                .collect(),
-            endpoints,
-            RationalBezierLineage {
-                root: Shared::new(RationalBezierLineageRoot::default()),
-                range: ParamRange::new(Real::zero(), Real::one()),
-            },
-            exact_line_image,
-        );
-        let curve = Self {
-            data: Shared::new(data),
-        };
-        if let Some(points) = self.data.affine_control_points.get() {
-            let _ = curve
-                .data
-                .affine_control_points
-                .set(points.iter().map(point).collect());
-        }
-        curve
+    pub(crate) fn transformed_affine(&self, entries: [&Real; 6]) -> CurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            let [a, b, d, e, xoff, yoff] = entries;
+            let point = |point: &Point2| {
+                Point2::new(
+                    a * point.x() + b * point.y() + xoff,
+                    d * point.x() + e * point.y() + yoff,
+                )
+            };
+            let endpoints = [point(self.start()), point(self.end())];
+            let exact_line_image = if let Some(line) = &self.data.exact_line_image {
+                match line.map_points_between(endpoints[0].clone(), endpoints[1].clone(), point) {
+                    Ok(mapped) => Some(mapped),
+                    Err(CurveError::ZeroLengthLine) => None,
+                    Err(cause) => return Err(cause),
+                }
+            } else {
+                None
+            };
+            let mut controls = crate::storage::require_slots(crate::storage::workspace(
+                self.homogeneous_controls().len(),
+            ))?;
+            controls.extend(self.homogeneous_controls().iter().map(|control| {
+                HomogeneousControl2::new(
+                    a * &control.x + b * &control.y + xoff * &control.weight,
+                    d * &control.x + e * &control.y + yoff * &control.weight,
+                    control.weight.clone(),
+                )
+            }));
+            let data = RationalBezierData::new(
+                controls,
+                endpoints,
+                RationalBezierLineage::fresh()?,
+                exact_line_image,
+            );
+            if let Some(points) = self.data.affine_control_points.get() {
+                let mut mapped =
+                    crate::storage::require_slots(crate::storage::workspace(points.len()))?;
+                mapped.extend(points.iter().map(point));
+                let _ = data.affine_control_points.set(mapped);
+            }
+            data.share()
+        })
     }
 
     /// Apply a certified similarity directly to homogeneous controls. Transport
     /// the selected parameter range, available quadratic frame and any known
     /// injectivity through the invertible map. A retained circle supplies
     /// the transformed implicit equation, metric and tangent contact records.
-    /// This transformation uses infallible allocation for the new chart and span.
-    pub fn transform_similarity(&self, transform: &crate::Similarity2) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CurveError::StorageUnavailable`] if the control rows, chart,
+    /// or retained conic evidence cannot be stored. Propagates a work
+    /// refusal or failure to transport a contact's source. The original
+    /// chart stays available for retry and no incomplete image is returned.
+    ///
+    /// # Examples
+    ///
+    /// Reflect a quadratic across the line y = x without reversing its parameter.
+    ///
+    /// ```
+    /// use hypercurve::{Point2, RationalBezier2, Real, Similarity2};
+    /// # fn main() -> hypercurve::CurveResult<()> {
+    /// let span = RationalBezier2::try_new(
+    ///     vec![Point2::from_values(0, 0), Point2::from_values(1, 0), Point2::from_values(2, 1)],
+    ///     vec![Real::one(); 3],
+    /// )?;
+    /// let [a, b, c, d, x, y] = [0, 1, 1, 0, 0, 0].map(Real::from);
+    /// let map = Similarity2::try_from_real_affine(a, b, c, d, x, y)?;
+    /// let image = span.transform_similarity(&map)?;
+    /// assert_eq!(image.end(), &Point2::from_values(1, 2));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn transform_similarity(&self, transform: &crate::Similarity2) -> CurveResult<Self> {
         let (a, b, d, e, xoff, yoff) = transform.affine_components();
-        let mut image = self.transformed_affine([a, b, d, e, xoff, yoff]);
+        let mut image = self.transformed_affine([a, b, d, e, xoff, yoff])?;
         // A fresh image owns a fresh lineage. Transport the source chart along
         // with its frame; keeping only one would misidentify restricted roots.
         let lineage = &mut Shared::get_mut(&mut image.data)
@@ -3620,7 +3649,7 @@ impl RationalBezier2 {
             let _ = lineage
                 .root
                 .quadratic_conic_parameter_frame
-                .set(Shared::new(std::array::from_fn(|index| {
+                .set(crate::storage::share(std::array::from_fn(|index| {
                     let control = &frame[index];
                     let (x, y) = transform.transform_homogeneous_coordinates(
                         &control.x,
@@ -3628,24 +3657,18 @@ impl RationalBezier2 {
                         &control.weight,
                     );
                     HomogeneousControl2::new(x, y, control.weight.clone())
-                })));
+                }))?);
         }
         if let Some(circle) = self.retained_circular_conic() {
-            // These contacts were certified when authored. An invertible
-            // similarity preserves their nonzero line spans and source weights.
-            let circle = Shared::new(
-                circle
-                    .transform_similarity(transform)
-                    .expect("a certified similarity preserves valid circle contacts"),
-            );
-            let _ = lineage.root.implicit_quadratic_conic.set(
-                circle
-                    .implicit_coefficients()
-                    .expect("infallible similarity requires storage for the conic"),
-            );
+            let circle = crate::storage::share(circle.transform_similarity(transform)?)?;
+            let _ = lineage
+                .root
+                .implicit_quadratic_conic
+                .set(circle.implicit_coefficients()?);
             let _ = lineage.root.circular_conic.set(circle);
         }
-        image
+        crate::policy::check_curve_work()?;
+        Ok(image)
     }
 
     /// Reverse the control net and root interval, sharing the source proofs.

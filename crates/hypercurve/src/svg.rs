@@ -767,6 +767,26 @@ impl ExactAffine2 {
         )
     }
 
+    /// Map the homogeneous span in its own parameter. An SVG affine
+    /// map can shear the support, so this path carries no circle metric.
+    /// Keep a refused row or chart as an exact transformation blocker.
+    fn transform_rational(
+        &self,
+        curve: &crate::RationalBezier2,
+    ) -> SvgResult<crate::RationalBezier2> {
+        curve
+            .transformed_affine([
+                &self.m00, &self.m01, &self.m10, &self.m11, &self.tx, &self.ty,
+            ])
+            .map_err(|cause| {
+                SvgError::Exact(ExactCurveError::invalid(
+                    CurveOperation2::Transformation,
+                    crate::CurveFamily2::RationalBezier,
+                    cause,
+                ))
+            })
+    }
+
     /// Return a checked similarity when the exact affine coefficients admit one.
     fn similarity(&self) -> Option<Similarity2> {
         Similarity2::try_from_real_affine(
@@ -1200,7 +1220,7 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
             return curve
                 .transform_similarity_with_policy(&similarity, &CurveContext::STRICT)
                 .map(|curve| vec![curve.into_value()])
-                .map_err(svg_geometry_error);
+                .map_err(SvgError::Exact);
         }
         if let Some((source, range, reversed)) = curve.source_restriction() {
             let mut sources = transform_curve(source, transform)?;
@@ -1248,7 +1268,7 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
             return curve
                 .transform_similarity_with_policy(&similarity, &CurveContext::STRICT)
                 .map(|curve| vec![curve.into_value()])
-                .map_err(svg_geometry_error);
+                .map_err(SvgError::Exact);
         }
         Some(CurveGeometry2::Line(line)) => vec![Curve2::from(
             LineSeg2::try_new(
@@ -1263,7 +1283,7 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
                 return curve
                     .transform_similarity_with_policy(&similarity, &CurveContext::STRICT)
                     .map(|curve| vec![curve.into_value()])
-                    .map_err(svg_geometry_error);
+                    .map_err(SvgError::Exact);
             }
             curve
                 .native_bezier_fragments_with_policy(&CurveContext::STRICT)
@@ -1299,14 +1319,7 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
             .map_err(svg_geometry_error)?,
         )],
         Some(CurveGeometry2::RationalBezier(curve)) => {
-            vec![Curve2::from(curve.transformed_affine([
-                &transform.m00,
-                &transform.m01,
-                &transform.m10,
-                &transform.m11,
-                &transform.tx,
-                &transform.ty,
-            ]))]
+            vec![Curve2::from(transform.transform_rational(curve)?)]
         }
         Some(CurveGeometry2::PolynomialBSpline(curve)) => {
             vec![Curve2::from(
@@ -1386,16 +1399,9 @@ fn transform_bezier_subcurve(
             .map_err(invalid)
             .map_err(svg_geometry_error)?,
         )),
-        BezierSubcurve2::Rational(curve) => {
-            Ok(BezierSubcurve2::Rational(curve.transformed_affine([
-                &transform.m00,
-                &transform.m01,
-                &transform.m10,
-                &transform.m11,
-                &transform.tx,
-                &transform.ty,
-            ])))
-        }
+        BezierSubcurve2::Rational(curve) => Ok(BezierSubcurve2::Rational(
+            transform.transform_rational(curve)?,
+        )),
     }
 }
 
@@ -2465,4 +2471,47 @@ fn append_finite_path(
         output.push_str(" Z ");
     }
     Ok(())
+}
+
+/// A shear of a rational quadratic keeps its parameter and weights.
+/// Both SVG transport paths must expose the exact storage blocker.
+#[test]
+fn rational_svg_image_storage() {
+    use crate::{CurveFamily2, HomogeneousControl2, UncertaintyReason};
+    let source = crate::test_support::homogeneous_parabola();
+    let native = Curve2::from(source.clone());
+    let fragment = BezierSubcurve2::Rational(source.clone());
+    let shear = ExactAffine2::from_coefficients([1, 0, 1, 1, 0, 0].map(Real::from));
+    let map = || transform_curve(&native, &shear);
+    let span = || transform_bezier_subcurve(&fragment, &shear);
+    let expected = Some(SvgError::Exact(ExactCurveError::blocked(
+        CurveOperation2::Transformation,
+        CurveFamily2::RationalBezier,
+        UncertaintyReason::StorageUnavailable,
+    )));
+    let n = source.homogeneous_controls().len();
+    assert_eq!(
+        crate::storage::refuse_workspace_for::<HomogeneousControl2, _>(n, map).err(),
+        expected
+    );
+    assert_eq!(
+        crate::storage::refuse_workspace_for::<HomogeneousControl2, _>(n, span).err(),
+        expected
+    );
+    let images = map().unwrap();
+    assert_eq!(images.len(), 1);
+    let Some(CurveGeometry2::RationalBezier(curve)) = images[0].geometry() else {
+        panic!("rational span")
+    };
+    let BezierSubcurve2::Rational(piece) = span().unwrap() else {
+        panic!("rational fragment")
+    };
+    for image in [curve, &piece] {
+        assert_eq!(image.weights(), source.weights());
+        let t = crate::test_support::ratio(1, 2);
+        assert_eq!(
+            image.point_at(&t).unwrap(),
+            shear.transform_point(&source.point_at(&t).unwrap())
+        );
+    }
 }

@@ -720,25 +720,6 @@ pub(super) fn exact_offset_parallel_endpoint(
     }
 }
 
-/// Record ordinary double contact of the join circle with a parallel
-/// at the supplied point, when the endpoint parameter is available.
-/// A higher cusp multiplicity requires a separate proof.
-pub(super) fn exact_offset_parallel_tangent_contact(
-    span: &ExactOffsetSpan2,
-    at_start: bool,
-    point: &Point2,
-) -> Option<crate::rational_bezier::RationalQuadraticParallelCircleContact2> {
-    let (parallel, parameter, _) = exact_offset_parallel_endpoint(span, at_start)?;
-    Some(
-        crate::rational_bezier::RationalQuadraticParallelCircleContact2 {
-            parallel: parallel.clone(),
-            parameter,
-            point: point.clone(),
-            eliminant_root_multiplicity: 2,
-        },
-    )
-}
-
 /// Bind a tangent line endpoint to the incident parallel, its parameter
 /// and its traversal. Decline if the span has no scalar parallel endpoint.
 pub(super) fn exact_offset_parallel_line_tangent_contact(
@@ -755,14 +736,26 @@ pub(super) fn exact_offset_parallel_line_tangent_contact(
     ))
 }
 
-/// Retain line tangency at the supplied circle endpoint only for a
-/// materialized quadratic carrying the exact line image. A collapsed
-/// or unrecognized neighbor contributes no contact record.
-pub(super) fn exact_offset_line_tangent_contact(
+/// Record one ordinary double contact on a scalar parallel or the
+/// tangent of a materialized quadratic with a certified line image.
+/// The carriers are disjoint. Other endpoints contribute no witness.
+/// A cusp's higher multiplicity needs evidence from both sides.
+fn offset_circle_contact(
     span: &ExactOffsetSpan2,
     at_start: bool,
     point: &Point2,
 ) -> Option<crate::rational_bezier::RationalQuadraticCircleTangentContact2> {
+    use crate::rational_bezier::{
+        RationalQuadraticCircleTangentContact2 as Contact, RationalQuadraticParallelCircleContact2,
+    };
+    if let Some((parallel, parameter, _)) = exact_offset_parallel_endpoint(span, at_start) {
+        return Some(Contact::Parallel(RationalQuadraticParallelCircleContact2 {
+            parallel: parallel.clone(),
+            parameter,
+            point: point.clone(),
+            eliminant_root_multiplicity: 2,
+        }));
+    }
     let fragment = if at_start {
         span.fragments.first()
     } else {
@@ -775,12 +768,10 @@ pub(super) fn exact_offset_line_tangent_contact(
     else {
         return None;
     };
-    Some(
-        crate::rational_bezier::RationalQuadraticCircleTangentContact2::Line {
-            line: curve.retained_exact_line_image()?.clone(),
-            point: point.clone(),
-        },
-    )
+    Some(Contact::Line {
+        line: curve.retained_exact_line_image()?.clone(),
+        point: point.clone(),
+    })
 }
 
 /// Reuses the retained fillet-circle constructor for a round offset join
@@ -1050,6 +1041,8 @@ pub(super) fn append_retained_parallel_round_join(
 /// antipodal semicircle. The signed left distance fixes the direction.
 /// Preserve available contact evidence and decline unsupported point
 /// representations instead of approximating a missing center or trim.
+/// For represented endpoints, store the witnesses and reserve all
+/// output slots before appending the first rational chart.
 pub(super) fn append_exact_round_join(
     fragments: &mut Vec<BezierSplitFragment2>,
     previous: &ExactOffsetSpan2,
@@ -1099,45 +1092,37 @@ pub(super) fn append_exact_round_join(
                 return Ok(Classification::Uncertain(blocker.reason()));
             }
         };
-        let mut parallel_contacts = [
-            exact_offset_parallel_tangent_contact(previous, false, previous_offset_end),
-            exact_offset_parallel_tangent_contact(next, true, next_offset_start),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+        use crate::rational_bezier::RationalQuadraticCircleTangentContact2 as Contact;
+        let mut first = offset_circle_contact(previous, false, previous_offset_end);
+        let mut second = offset_circle_contact(next, true, next_offset_start);
         if sweep_kind == crate::arc_bezier::ArcSweepKind::Semicircle
-            && parallel_contacts.len() == 2
-            && parallel_contacts[0].parallel.source() == parallel_contacts[1].parallel.source()
-            && parallel_contacts[0].parameter == parallel_contacts[1].parameter
+            && let (Some(Contact::Parallel(a)), Some(Contact::Parallel(b))) =
+                (&mut first, &mut second)
+            && a.parallel.source() == b.parallel.source()
+            && a.parameter == b.parameter
         {
-            // A semicircle between the two limiting sides of one analytic cusp is
-            // centered at the cusp parallel. Each neighboring parallel therefore
-            // has this circle as its osculating circle, certifying one additional
-            // eliminant factor beyond ordinary tangency.
-            for contact in &mut parallel_contacts {
-                contact.eliminant_root_multiplicity = 3;
-            }
+            // Both limiting sides of one analytic cusp have this circle
+            // as their osculating circle, giving one extra eliminant factor.
+            a.eliminant_root_multiplicity = 3;
+            b.eliminant_root_multiplicity = 3;
         }
-        let tangent_contacts = parallel_contacts
-            .into_iter()
-            .map(crate::rational_bezier::RationalQuadraticCircleTangentContact2::Parallel)
-            .chain(
-                [
-                    exact_offset_line_tangent_contact(previous, false, previous_offset_end),
-                    exact_offset_line_tangent_contact(next, true, next_offset_start),
-                ]
-                .into_iter()
-                .flatten(),
-            )
-            .collect::<Vec<_>>();
+        // Keep parallel records before lines and traversal order within each family.
+        if matches!(first, Some(Contact::Line { .. }))
+            && matches!(second, Some(Contact::Parallel(_)))
+        {
+            std::mem::swap(&mut first, &mut second);
+        }
+        let tangent_contacts = Contact::share_pair(first, second)?;
         let circular_conic =
             crate::storage::share(crate::rational_bezier::RationalQuadraticCircle2 {
                 center: center.clone(),
                 radius_squared,
-                tangent_contacts: (!tangent_contacts.is_empty())
-                    .then(|| Arc::from(tangent_contacts)),
+                tangent_contacts,
             })?;
+        decided!(
+            crate::storage::reserve_for_append(fragments, decomposition.spans().len()),
+            Ok
+        );
         fragments.extend(decomposition.spans().iter().map(|span| {
             let curve = span.curve().clone().with_retained_conic_provenance(
                 span.curve().retained_implicit_quadratic_conic().cloned(),

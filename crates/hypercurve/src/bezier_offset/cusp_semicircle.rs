@@ -3904,7 +3904,7 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
                 parameter,
                 policy,
             } => Self::Rational {
-                curve: curve.transform_similarity(transform),
+                curve: curve.transform_similarity(transform)?,
                 parameter,
                 policy,
             },
@@ -7855,7 +7855,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
                 location,
                 tangent_cross_sign,
             } if &map.data.semicircle == source_carrier => {
-                let transformed_curve = map.data.curve.transform_similarity(transform);
+                let transformed_curve = map.data.curve.transform_similarity(transform)?;
                 let orientation_scale = Real::from(if transform.reverses_orientation() {
                     -1_i8
                 } else {

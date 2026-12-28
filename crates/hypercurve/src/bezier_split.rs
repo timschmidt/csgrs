@@ -3269,7 +3269,6 @@ mod finite_conic_split_regression {
     /// support and the associated tangent evidence.
     #[test]
     fn conic_homogeneous_cuts_retain_circle_and_tangent_evidence() {
-        use std::sync::Arc;
         let start = Point2::new(q(-3, 5), q(4, 5));
         let end = Point2::new(q(-3, 5), q(-4, 5));
         let arc = crate::CircularArc2::try_from_center(
@@ -3280,12 +3279,13 @@ mod finite_conic_split_regression {
         )
         .unwrap();
         let (implicit, mut circle) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
-        triomphe::Arc::make_mut(&mut circle).tangent_contacts = Some(Arc::from([
-            crate::rational_bezier::RationalQuadraticCircleTangentContact2::Line {
-                line: LineSeg2::try_new(start.clone(), Point2::new(q(-7, 5), q(1, 5))).unwrap(),
-                point: start.clone(),
-            },
-        ]));
+        triomphe::Arc::make_mut(&mut circle).tangent_contacts =
+            Some(crate::test_support::decided(crate::storage::share_slice([
+                crate::rational_bezier::RationalQuadraticCircleTangentContact2::Line {
+                    line: LineSeg2::try_new(start.clone(), Point2::new(q(-7, 5), q(1, 5))).unwrap(),
+                    point: start.clone(),
+                },
+            ])));
         let conic = RationalQuadraticBezier2::try_unit_end_weights(
             start,
             Point2::new(q(-5, 3), Real::zero()),

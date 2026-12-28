@@ -278,7 +278,7 @@ fn similarity_and_ordinary_line_controls_preserve_continuation() {
     )
     .unwrap();
     let source = RationalBezier2::from(native_circle(1));
-    let transformed = source.transform_similarity(&transform);
+    let transformed = source.transform_similarity(&transform).unwrap();
     drop(source);
     let line = RationalBezier2::try_new(
         vec![pt!(0, 0), pt!(1, 0), pt!(2, 0)],

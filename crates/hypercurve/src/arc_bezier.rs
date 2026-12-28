@@ -933,14 +933,16 @@ mod tests {
         let circle = triomphe::Arc::new(RationalQuadraticCircle2 {
             center: point(0, 0),
             radius_squared: &radius * &radius,
-            tangent_contacts: Some(Arc::from([RationalQuadraticCircleTangentContact2::Line {
-                line: crate::LineSeg2::try_new(
-                    start.clone(),
-                    Point2::new(radius.clone(), Real::one()),
-                )
-                .unwrap(),
-                point: start.clone(),
-            }])),
+            tangent_contacts: Some(crate::test_support::decided(crate::storage::share_slice([
+                RationalQuadraticCircleTangentContact2::Line {
+                    line: crate::LineSeg2::try_new(
+                        start.clone(),
+                        Point2::new(radius.clone(), Real::one()),
+                    )
+                    .unwrap(),
+                    point: start.clone(),
+                },
+            ]))),
         });
         // This is the ordinary quarter-circle control (r, r), with one
         // coordinate represented by a sum outside the strict sign frontier.

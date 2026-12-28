@@ -1,7 +1,6 @@
 //! Exact point incidence and transport of retained circle supports, charts and tangent contacts.
 
 use super::*;
-use std::sync::Arc;
 
 /// Construct an exact rational fixture coordinate with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
@@ -120,7 +119,7 @@ fn similarity_preserves_retained_circle_and_selected_chart() {
             for entries in [[3, -4, 4, 3, 7, -2], [3, 4, 4, -3, 1, 5]] {
                 let [a, b, c, d, x, y] = entries.map(Real::from);
                 let transform = crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap();
-                let image = source.transform_similarity(&transform);
+                let image = source.transform_similarity(&transform).unwrap();
                 let circle = image
                     .retained_circular_conic()
                     .expect("similarity retains the circle definition");
@@ -174,7 +173,7 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
         .unwrap();
     let source = circle_source(&center, -3);
     let mut circle = source.retained_circular_conic().unwrap().as_ref().clone();
-    circle.tangent_contacts = Some(Arc::from([
+    circle.tangent_contacts = Some(crate::test_support::decided(crate::storage::share_slice([
         Contact::Line {
             line,
             point: point.clone(),
@@ -185,7 +184,7 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
             point: point.clone(),
             eliminant_root_multiplicity: 2,
         }),
-    ]));
+    ])));
     let circle = triomphe::Arc::new(circle);
     let source = RationalBezier2::try_new(
         vec![
@@ -318,7 +317,7 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
     let circle = triomphe::Arc::new(RationalQuadraticCircle2 {
         center: center.clone(),
         radius_squared: Real::one(),
-        tangent_contacts: Some(Arc::from([
+        tangent_contacts: Some(crate::test_support::decided(crate::storage::share_slice([
             Contact::Line {
                 line,
                 point: point.clone(),
@@ -329,7 +328,7 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
                 point: point.clone(),
                 eliminant_root_multiplicity: 2,
             }),
-        ])),
+        ]))),
     });
     let conic = crate::RationalQuadraticBezier2::try_new(
         point.clone(),
@@ -345,10 +344,19 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
     for entries in [[3, -4, 4, 3, 7, -2], [3, 4, 4, -3, 1, 5]] {
         let [a, b, c, d, x, y] = entries.map(Real::from);
         let transform = crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap();
+        let map_contacts = || conic.transform_similarity_with_retained_provenance(&transform);
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Contact, _>(2, map_contacts).err(),
+            Some(CurveError::StorageUnavailable)
+        );
+        assert_eq!(
+            crate::storage::interrupt_owner::<[Contact], _>(0, None, map_contacts).err(),
+            Some(CurveError::StorageUnavailable)
+        );
         let conic_image = conic
             .transform_similarity_with_retained_provenance(&transform)
             .unwrap();
-        let rational_image = rational.transform_similarity(&transform);
+        let rational_image = rational.transform_similarity(&transform).unwrap();
         let mapped = crate::Curve2::from(conic.clone())
             .transform_similarity(&transform)
             .unwrap();
@@ -417,7 +425,9 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
     }
     // A nonuniform affine map preserves the conic but cannot retain a circle's metric.
     let [a, b, c, d, x, y] = [2, 1, 0, 3, 0, 0].map(Real::from);
-    let sheared = rational.transformed_affine([&a, &b, &c, &d, &x, &y]);
+    let sheared = rational
+        .transformed_affine([&a, &b, &c, &d, &x, &y])
+        .unwrap();
     assert!(sheared.retained_circular_conic().is_none());
     assert!(sheared.retained_implicit_quadratic_conic().is_none());
 }
@@ -718,7 +728,8 @@ fn retained_circle_contacts_reserve_the_complete_tangent_product() {
     let first = retracing_quarter();
     let [a, b, c, d, x, y] = [-1, 0, 0, 1, 2, 0].map(Real::from);
     let second = first
-        .transform_similarity(&crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap());
+        .transform_similarity(&crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap())
+        .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let visits = [Classification::Decided(Shared::<[BezierParameter2]>::from(
             Vec::from([
@@ -816,5 +827,100 @@ fn injective_axis_endpoint_storage_refusal_is_retryable() {
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         );
         assert_eq!(query(), expected);
+    }
+}
+
+/// A quarter circle remains circular under a scaled reflection. Refuse
+/// the six implicit coefficients at the public curve boundary and retry
+/// from the original chart. The image of (3/5, 4/5) is (1/5, 2/5).
+#[test]
+fn circle_image_storage() {
+    let source = circle_source(&pt!(0, 0), 1);
+    let curve = crate::Curve2::from(source);
+    let [a, b, c, d, x, y] = [2, 0, 0, -2, -1, 2].map(Real::from);
+    let transform = crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || curve.transform_similarity_with_policy(&transform, &policy);
+        assert_eq!(
+            crate::storage::interrupt_owner::<[Real; 6], _>(0, None, run).err(),
+            Some(ExactCurveError::blocked(
+                CurveOperation2::Transformation,
+                CurveFamily2::RationalBezier,
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        let image = crate::test_support::certified(run().unwrap());
+        let Some(crate::CurveGeometry2::RationalBezier(span)) = image.geometry() else {
+            panic!("native rational span")
+        };
+        let circle = span.retained_circular_conic().unwrap();
+        assert_eq!(circle.center, pt!(-1, 2));
+        assert_eq!(circle.radius_squared, r!(4));
+        assert_eq!(
+            span.point_at(&q(1, 2)).unwrap(),
+            Point2::new(q(1, 5), q(2, 5))
+        );
+    }
+}
+
+/// Only a complete image may reuse the parent parameter frame. Refuse
+/// each owner and row independently, cancel the final equation allocation,
+/// then invert a point on the original and the retried reflected chart.
+#[test]
+fn circle_chart_storage() {
+    use crate::storage::{interrupt_owner, refuse_workspace_for};
+    let source = circle_source(&pt!(0, 0), 1);
+    source
+        .retain_quadratic_conic_parameter_frame(&CurveContext::STRICT)
+        .unwrap();
+    let [a, b, c, d, x, y] = [0, 1, 1, 0, 0, 0].map(Real::from);
+    let map = crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap();
+    let run = || source.transform_similarity(&map);
+    for result in [
+        refuse_workspace_for::<HomogeneousControl2, _>(3, run),
+        refuse_workspace_for::<Point2, _>(3, run),
+        interrupt_owner::<RationalBezierLineageRoot, _>(0, None, run),
+        interrupt_owner::<RationalBezierData, _>(0, None, run),
+        interrupt_owner::<[HomogeneousControl2; 3], _>(0, None, run),
+        interrupt_owner::<crate::rational_bezier::RationalQuadraticCircle2, _>(0, None, run),
+        interrupt_owner::<[Real; 6], _>(0, None, run),
+    ] {
+        assert_eq!(result.unwrap_err(), CurveError::StorageUnavailable);
+    }
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let token = crate::CancellationToken::new();
+        let attempt = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let cancelled = interrupt_owner::<[Real; 6], _>(0, Some(token.clone()), run);
+                assert_eq!(
+                    cancelled.unwrap_err(),
+                    CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted
+                    }
+                );
+            },
+        );
+        assert_eq!(
+            attempt.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        let image = run().unwrap();
+        assert!(!Shared::ptr_eq(
+            &image.data.lineage.root,
+            &source.data.lineage.root
+        ));
+        for (chart, n, m) in [(&source, 3, 4), (&image, 4, 3)] {
+            let visits = parameters(
+                chart,
+                &Point2::new(q(n, 5), q(m, 5)),
+                &CurveParameterRange2::unit(),
+                &policy,
+            );
+            assert_eq!(visits.len(), 1);
+            parameter_equals(&visits[0], &q(1, 2));
+        }
     }
 }

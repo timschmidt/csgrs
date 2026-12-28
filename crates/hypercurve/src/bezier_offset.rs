@@ -435,7 +435,7 @@ impl BezierParallelSource2 {
                     points[3].clone(),
                 ))
             }
-            Self::Rational(source) => Self::Rational(source.transform_similarity(transform)),
+            Self::Rational(source) => Self::Rational(source.transform_similarity(transform)?),
         };
         Ok(transformed)
     }

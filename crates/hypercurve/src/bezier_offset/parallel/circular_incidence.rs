@@ -34,7 +34,7 @@ impl BezierParallel2 {
             &radius_scale,
             &translation_x,
             &translation_y,
-        ]);
+        ])?;
         let scale_sign =
             crate::classify::classified_real_sign(&radius_scale, &CurveContext::STRICT);
         let curve = if matches!(

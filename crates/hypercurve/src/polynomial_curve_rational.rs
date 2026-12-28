@@ -271,7 +271,7 @@ pub(super) fn intersect(
             return Ok(None);
         };
         let rational = match &chart.inverse {
-            Some(inverse) => rational.transform_similarity(inverse),
+            Some(inverse) => rational.transform_similarity(inverse).map_err(invalid)?,
             None => rational,
         };
         let section = Section::new(branch.topology().graph_equation(), &rational)?;

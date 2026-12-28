@@ -3218,7 +3218,9 @@ impl<'a> CurveCornerChain2<'a> {
     /// retained. Otherwise recover the anchored half charts and replay the
     /// companion contact in its own family. Update cuts and any full-side
     /// replacements together. A false candidate flag discards the empty
-    /// vector returned for an inadmissible contact. Errors abort the edit.
+    /// vector returned for an inadmissible contact. Store represented
+    /// contacts together in traversal order before publishing the support.
+    /// Refused storage and other errors abort the edit.
     fn retained_fillet_fragments(
         sources: [(&[BezierSplitFragment2], usize); 2],
         previous_cut: &mut CornerTrimCut2,
@@ -3386,24 +3388,25 @@ impl<'a> CurveCornerChain2<'a> {
                 represented_center.as_ref(),
             )
         {
-            let contacts = [
+            let [incoming, outgoing] = [
                 Self::represented_fillet_tangent_contact(
                     previous_fragment,
                     previous_cut,
                     previous_point,
                 ),
                 Self::represented_fillet_tangent_contact(next_fragment, next_cut, next_point),
-            ]
-            .into_iter()
-            .collect::<CurveResult<Vec<_>>>()
-            .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
+            ];
+            let error = |cause| curve_region_edit_error(CurveOperation2::Fillet, cause);
+            let tangent_contacts =
+                crate::rational_bezier::RationalQuadraticCircleTangentContact2::share_pair(
+                    incoming.map_err(error)?,
+                    outgoing.map_err(error)?,
+                )
+                .map_err(error)?;
             let circle = crate::storage::share(crate::rational_bezier::RationalQuadraticCircle2 {
                 center: center.clone(),
                 radius_squared: radius * radius,
-                tangent_contacts: (!contacts.is_empty()).then(|| Arc::from(contacts)),
+                tangent_contacts,
             })
             .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?;
             let arc = CircularArc2::new_with_certified_radius(
@@ -4695,15 +4698,25 @@ mod tests {
             line(Point2::from_values(4, 0), end.clone()),
         ];
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let outcome = resolve_certified_operation(&policy, |attempt| {
-                CurveCornerChain2::new(&source, false).fillet_vertex(
-                    1,
-                    &crate::CurveFillet2::new(Real::one()),
-                    CurveCornerMode2::TrimOnly,
-                    attempt,
-                )
-            })
-            .unwrap();
+            let run = || {
+                resolve_certified_operation(&policy, |attempt| {
+                    CurveCornerChain2::new(&source, false).fillet_vertex(
+                        1,
+                        &crate::CurveFillet2::new(Real::one()),
+                        CurveCornerMode2::TrimOnly,
+                        attempt,
+                    )
+                })
+            };
+            use crate::rational_bezier::RationalQuadraticCircleTangentContact2 as Contact;
+            assert_eq!(
+                crate::storage::interrupt_owner::<[Contact], _>(0, None, run).err(),
+                Some(ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Fillet,
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            let outcome = run().unwrap();
             assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
             let filleted = {
                 let solutions = outcome.value;

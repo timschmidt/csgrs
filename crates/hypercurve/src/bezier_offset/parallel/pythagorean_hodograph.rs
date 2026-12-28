@@ -289,7 +289,7 @@ impl BezierParallel2 {
                 &Real::one(),
                 &translation_x,
                 &translation_y,
-            ]);
+            ])?;
             return Ok(Classification::Decided(Some(curve)));
         }
         let rational_source = self.rational_source();

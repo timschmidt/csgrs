@@ -7087,7 +7087,11 @@ fn transform_retained_region_fragment<'a>(
             let transform = retained_similarity()?;
             let source = match fragment.source() {
                 BezierSelectedFiberSource2::Rational(curve) => {
-                    BezierSelectedFiberSource2::Rational(curve.transform_similarity(transform))
+                    BezierSelectedFiberSource2::Rational(
+                        curve
+                            .transform_similarity(transform)
+                            .map_err(affine_region_error)?,
+                    )
                 }
                 BezierSelectedFiberSource2::AnalyticParallel(parallel) => {
                     BezierSelectedFiberSource2::AnalyticParallel(
@@ -7200,7 +7204,8 @@ fn transform_region_subcurve(
                 curve.transform_similarity(similarity)
             } else {
                 curve.transformed_affine([m00, m01, m10, m11, tx, ty])
-            },
+            }
+            .map_err(affine_region_error)?,
         )),
     }
 }

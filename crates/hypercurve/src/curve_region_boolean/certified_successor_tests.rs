@@ -3276,7 +3276,7 @@ fn extended_conic_retains_certified_tangency_in_its_interior() {
         let circle = triomphe::Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
             center: center.clone(),
             radius_squared: Real::one(),
-            tangent_contacts: Some(Arc::from([
+            tangent_contacts: Some(crate::test_support::decided(crate::storage::share_slice([
                 crate::rational_bezier::RationalQuadraticCircleTangentContact2::Parallel(
                     crate::rational_bezier::RationalQuadraticParallelCircleContact2 {
                         parallel: parallel.clone(),
@@ -3285,7 +3285,7 @@ fn extended_conic_retains_certified_tangency_in_its_interior() {
                         eliminant_root_multiplicity: 2,
                     },
                 ),
-            ])),
+            ]))),
         });
         let curve = RationalBezier2::from(base.clone().with_retained_conic_provenance(
             base.retained_implicit_quadratic_conic().cloned(),
@@ -10429,14 +10429,14 @@ fn retained_parallel_tangent_refusal_and_retry() {
     let original = triomphe::Arc::new(RationalQuadraticCircle2 {
         center: center.clone(),
         radius_squared: r!(16),
-        tangent_contacts: Some(Arc::from([Contact::Parallel(
-            RationalQuadraticParallelCircleContact2 {
+        tangent_contacts: Some(crate::test_support::decided(crate::storage::share_slice([
+            Contact::Parallel(RationalQuadraticParallelCircleContact2 {
                 parallel: source.clone(),
                 parameter: r!(1 / 2),
                 point: pt!(0, 0),
                 eliminant_root_multiplicity: 2,
-            },
-        )])),
+            }),
+        ]))),
     });
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let empty = CurveRegion2::empty();

@@ -252,6 +252,7 @@ fn circular_native_components_preserve_normal_side_and_contacts() {
                     other_center.x(),
                     other_center.y(),
                 ])
+                .unwrap()
                 .parallel_left(q(-1, 4))
                 .unwrap();
             for (first, second) in [(&first, &other), (&other, &first)] {

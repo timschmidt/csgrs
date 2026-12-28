@@ -1496,9 +1496,11 @@ impl Curve2 {
                         .map_err(|cause| self.transform_error(cause))?,
                 )
             }
-            Some(CurveGeometry2::RationalBezier(curve)) => {
-                CurveGeometry2::RationalBezier(curve.transform_similarity(transform))
-            }
+            Some(CurveGeometry2::RationalBezier(curve)) => CurveGeometry2::RationalBezier(
+                curve
+                    .transform_similarity(transform)
+                    .map_err(|cause| self.transform_error(cause))?,
+            ),
             Some(CurveGeometry2::PolynomialBSpline(curve)) => CurveGeometry2::PolynomialBSpline(
                 curve.transform_similarity_raw(transform, policy)?,
             ),

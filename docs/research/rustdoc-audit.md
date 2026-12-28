@@ -62267,14 +62267,124 @@ Local evidence branch `rustdoc-corner-splices-20261227` at
 `b59d5850ae090e0e1bbf7a55225ab7ef2aa4bd62` retains `docs/evidence/2026-12-27-corner-splices`
 (317 files, 1,101,903 bytes, digest `c93c365fdcd04849571f90e89d799879cd6f9e9c961d97db8385f73b48b9e7d9`).
 
+## Rational similarities and circle contacts (27 December 2026)
+
+**Manual review.** On `649495399`, followed P6, P8–P10 and P12–P20
+through the rational control net, selected quadratic frame, retained
+circle, concentric images, fillets, round joins and exact SVG dispatch.
+Reviewed the changed branches and their callers in the 21 Rust paths
+in `paths.txt`, including polynomial and parallel conversion, subdivision,
+intersection and Boolean fixtures. This entry covers those paths through
+the operations, without extending review to unrelated parts of the files.
+
+On the parent, refusing a conic owner panicked in the public
+`RationalBezier2::transform_similarity`. Four other probes missed the
+requested reservation. Once the image could fail, SVG reduced an exact
+storage blocker to a geometry string. Cancellation during publication
+could still return a completed image. The staged regressions are in
+`reproduce.log`, `svgRed.log` and `cancelRed.log`.
+
+The public method now returns `CurveResult<Self>`. Updated the callers,
+example and migration directly. A general affine image checks both
+control rows when the affine cache is populated, starts a new lineage
+and drops a collapsed line certificate. A similarity additionally
+transports the chart range, known injectivity and available frame.
+Rebuild the circle equation from the mapped circle and check outstanding
+work before returning. Exact SVG transformation keeps the typed error.
+
+The contact table in `crates/hypercurve/src/rational_bezier.rs` now
+uses fallible shared slices. Empty pairs allocate nothing for contacts.
+Fillets compute both endpoint results before taking the incoming error
+first. Round joins store parallels before lines, preserve order within
+each family and use multiplicity three only for the semicircle with
+matching source and parameter. Reserve fragment space before appending.
+Identity concentric maps reuse the source. Successive signed factors
+compose on one link. A similarity maps the base contacts and preserves
+their parameter and multiplicity. Refused rows and owners discard the
+unpublished image. Scalar clones, line support and other allocations
+remain outside this local guarantee.
+
+Rechecked rational quadratic point inversion. The two axis root sets
+feed `quadratic_point_parameters_from_root_sets` in
+`crates/hypercurve/src/bezier_topology.rs` by iteration. There is no
+temporary candidate union to reserve. `push_unique_sorted` checks work
+and reserves when full. The retraced quadratic regression passed for
+both visits at 1/4 and 3/4, including refusals and retry.
+
+**Acceptance.** Five new tests and two strengthened cases passed on
+native all-feature debug and release and all-feature WASI. The six
+applicable cases also passed native default. They check typed refusal
+and retry, contact order, unchanged fragment output, reflected and
+reversed charts, concentric composition and the precise SVG blocker.
+The scaled reflection sends (3/5, 4/5) to (1/5, 2/5). A separate client
+checked direct and restricted reversed spans, endpoint images, weights
+and double reflection under both policies. Three debug calls per policy
+and span each requested nine allocations, 1,528 bytes for the direct
+span and 2,544 for the circular one. These are successful call samples.
+They establish neither a memory bound nor a speed comparison.
+
+Passed 518 distinct all-feature debug unit cases and 82 release cases,
+542 distinct combined. Passed 111 debug and 213 release
+integration cases in Hypercurve, 16 HyperBREP face cases and 20
+doctests. Two test-profile iterations in each of three editing lanes
+yielded two chamfer candidates per lane. See `sizes.log` for development
+artifact sizes and hashes. No comparative code size claim is made.
+
+**Documentation checks.** Rebuilt private inventories with hidden items
+for all 26 root workspace libraries. Only Hypercurve changed coverage
+digests relative to the preceding inventory. The 20 nested libraries
+were outside this rebuild. No missing direct prose outside derives,
+field errors or blank unnamed exports appeared in either configuration.
+
+| Features | Declarations | Fields | Non-derived impl members | Named exports | Derived gaps / members |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 51,345 | 15,978 | 1,557 | 3,749 | 10,996 / 10,996 |
+| All | 61,740 | 20,141 | 2,191 | 4,454 | 14,292 / 14,388 |
+
+Passed the workspace HTML checks and verified links on 7,451 public
+and 20,196 private pages without rewrites. Separate Hypercurve and
+HyperBREP public and private checks passed. Inspected nine rendered
+passages. Ordinary Hypercurve pages passed 2,320 private and 671
+public derived method checks. Native and WASI paired hidden pages
+still report the same 45 compiler-generated equality checks without
+direct prose. Both annotated copies and rendered indexes passed and
+the companion texts matched. Keep the direct gaps open.
+
+All 32 Hypercurve feature subsets matched the expected named source
+positions, 12,647 minimal plus 651 additions. Browser minimal and full
+and WASI full documentation matched Linux. Library and test inventories
+together cover all 328 Rust sources under `src`. The test view has
+14,300 declarations and 3,487 fields. Matched documented registrations
+for 3,403 native default, 3,505 native all-feature and 3,499 WASI tests.
+These counts measure registration separately from execution.
+
+Of 103,122 parsed declarations across tracked Rust sources, 101,327
+have literal documentation, 1,792 use inner docs and three include a
+README. All 1,256 block-local declarations have literal docs. Verified
+115 integration digests after reviewing the migration entry. These
+inventories do not establish complete semantic review.
+
+**Other checks.** Passed workspace formatting, Hypercurve all-target
+all-feature Clippy with warnings denied and the locked all-target
+all-feature workspace check. Cargo warned about two documentation
+dependencies in the root manifest. Verified the embedded PNG against
+`docs/csg.png` and 14 generated class descriptors in the root inventory.
+Passed 15 registrar fixtures, 14 interval tests and 104 repository
+checks. Updated 55 interval locations, keeping 4,882 candidates and
+the 3,526-line suffix. Full CI was waived.
+
+Local evidence branch `rustdoc-circle-witnesses-20261227` at
+`c093c41a6fd9b9e0b02e51aad91fa31cd431b231` retains `docs/evidence/2026-12-27-circle-witnesses`
+(226 files, 681,557 bytes, digest `c6ceb3a5760952d1b69c26440f317c8f2b8b7be7de29c3a8faf5ba5966873879`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed
-integrals and nesting caches. Follow [corner reconstruction](#corner-reconstruction-and-library-inventories-27-december-2026)
-into the two tangent witnesses in `crates/hypercurve/src/curve_corner_chain.rs`,
-the shared contact slice and its concentric and similarity images in
-`crates/hypercurve/src/rational_bezier.rs`. Check endpoint owners in
+integrals and nesting caches. Follow [rational similarities](#rational-similarities-and-circle-contacts-27-december-2026)
+into line and parallel support owners in `crates/hypercurve/src/bezier.rs`
+and `crates/hypercurve/src/bezier_offset/algebraic_chord.rs`, and replacement
+owners in `crates/hypercurve/src/curve_corner_chain.rs`. Check endpoint owners in
 `crates/hypercurve/src/bezier_region/corner_edit.rs` and certified
 ranges in `crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`.
 Trace cap publication into the round band and filled-side lists in
@@ -62792,10 +62902,10 @@ In `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`,
 trace resource refusals during component projection and residual branch
 selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
-In `crates/hypercurve/src/rational_bezier.rs`, check reservations
-when transforming a circle's contact list and collecting candidates
-for point inversion. Check the remaining scaled coordinate and dot
-product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
+In `crates/hypercurve/src/rational_bezier.rs`, check the two collected
+rows for circle promotion and the weighted distance copy in line
+relations against `RationalBezier2::promote_rational_quadratic`.
+Check the remaining scaled coordinate and dot product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
 Apply the pre-release rule to every crate. The annotated deprecations
 are removed. Audit remaining unannotated convenience projections before
 editing their consumers. Follow [board boundary receipts](#board-boundary-receipts-26-december-2026)

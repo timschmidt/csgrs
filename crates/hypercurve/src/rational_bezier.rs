@@ -5,7 +5,7 @@
 //! the supporting family for noncollinear controls. A construction or replay
 //! may also supply a circle equation used by later intersection and offset queries.
 
-use std::sync::Arc;
+use crate::storage::{require_slots, share_slice};
 use triomphe::Arc as Shared;
 
 use hyperreal::{Real, RealSign, ZeroKnowledge};
@@ -69,8 +69,9 @@ pub(crate) struct RationalQuadraticCircle2 {
     pub(crate) center: Point2,
     /// Squared distance from the center to every point on the circle.
     pub(crate) radius_squared: Real,
-    /// Shared construction witnesses available for later incidence queries.
-    pub(crate) tangent_contacts: Option<Arc<[RationalQuadraticCircleTangentContact2]>>,
+    /// Construction witnesses shared across the support's charts. A missing
+    /// list makes no claim about the absence of geometric tangencies.
+    pub(crate) tangent_contacts: Option<Shared<[RationalQuadraticCircleTangentContact2]>>,
 }
 
 /// Construction evidence for a tangent contact between a circular join and
@@ -183,6 +184,44 @@ pub(crate) enum RationalQuadraticCircleTangentContact2 {
     },
 }
 
+impl RationalQuadraticCircleTangentContact2 {
+    /// Share the available endpoint witnesses in the supplied order.
+    /// No evidence needs no allocation. A refusal discards both records.
+    pub(crate) fn share_pair(
+        first: Option<Self>,
+        second: Option<Self>,
+    ) -> CurveResult<Option<Shared<[Self]>>> {
+        let contacts = match (first, second) {
+            (None, None) => return Ok(None),
+            (Some(contact), None) | (None, Some(contact)) => share_slice([contact]),
+            (Some(a), Some(b)) => share_slice([a, b]),
+        };
+        require_slots(contacts).map(Some)
+    }
+
+    /// Transport a contact and its support together. Similarities preserve
+    /// the source parameter, multiplicity and signed concentric scale.
+    /// A failed source image or allocation invalidates the whole transfer.
+    fn transform_similarity(&self, transform: &crate::Similarity2) -> CurveResult<Self> {
+        Ok(match self {
+            Self::Line { line, point } => Self::Line {
+                line: line.transform_similarity(transform)?,
+                point: transform.transform_point(point),
+            },
+            Self::Parallel(contact) => Self::Parallel(RationalQuadraticParallelCircleContact2 {
+                parallel: contact.parallel.transform_similarity(transform)?,
+                parameter: contact.parameter.clone(),
+                point: transform.transform_point(&contact.point),
+                eliminant_root_multiplicity: contact.eliminant_root_multiplicity,
+            }),
+            Self::Concentric { source, scale } => Self::Concentric {
+                source: crate::storage::share(source.transform_similarity(transform)?)?,
+                scale: scale.clone(),
+            },
+        })
+    }
+}
+
 /// Shared implicit equation and the corresponding metric circle, in that order.
 /// Cloned spans can reuse both without copying the six coefficients.
 pub(crate) type CircularConic = (Shared<[Real; 6]>, Shared<RationalQuadraticCircle2>);
@@ -242,9 +281,9 @@ impl RationalQuadraticCircle2 {
     }
 
     /// The caller has certified that `scale` is nonzero. Keep one shared
-    /// construction edge; repeated concentric maps compose their scales.
-    /// A new image can fail to acquire its owner. The separate tangent
-    /// contact slice still uses infallible allocation.
+    /// construction edge and multiply signed scales on repeated maps.
+    /// Identity reuses the original owner. Failure to store the link
+    /// or image blocks publication without changing the source.
     pub(crate) fn concentric_image(
         circle: &Shared<Self>,
         scale: &Real,
@@ -252,8 +291,8 @@ impl RationalQuadraticCircle2 {
         if scale == &Real::one() {
             return Ok(Shared::clone(circle));
         }
-        let tangent_contacts = circle.tangent_contacts.as_ref().map(|contacts| {
-            let (source, scale) = match contacts.as_ref() {
+        let tangent_contacts = if let Some(contacts) = circle.tangent_contacts.as_deref() {
+            let (source, scale) = match contacts {
                 [
                     RationalQuadraticCircleTangentContact2::Concentric {
                         source,
@@ -262,8 +301,12 @@ impl RationalQuadraticCircle2 {
                 ] => (Shared::clone(source), previous * scale),
                 _ => (Shared::clone(circle), scale.clone()),
             };
-            Arc::from([RationalQuadraticCircleTangentContact2::Concentric { source, scale }])
-        });
+            Some(require_slots(share_slice([
+                RationalQuadraticCircleTangentContact2::Concentric { source, scale },
+            ]))?)
+        } else {
+            None
+        };
         crate::storage::share(Self {
             center: circle.center.clone(),
             radius_squared: &circle.radius_squared * scale * scale,
@@ -340,54 +383,20 @@ impl RationalQuadraticCircle2 {
     }
 
     /// Map the center and retained contact geometry and multiply the squared
-    /// radius by the squared similarity scale. Parallel contacts keep their
-    /// source parameter and root multiplicity. A contact transform can fail.
-    pub(crate) fn transform_similarity(
-        &self,
-        transform: &crate::Similarity2,
-    ) -> crate::CurveResult<Self> {
-        let tangent_contacts = self
-            .tangent_contacts
-            .as_ref()
-            .map(|contacts| {
+    /// radius by the squared similarity scale. Preserve contact order.
+    /// A refused temporary row, failed contact or refused shared table
+    /// leaves the source intact and returns no partial image.
+    pub(crate) fn transform_similarity(&self, transform: &crate::Similarity2) -> CurveResult<Self> {
+        let tangent_contacts = if let Some(contacts) = self.tangent_contacts.as_deref() {
+            let mapped = crate::storage::collect_exact(
                 contacts
                     .iter()
-                    .map(|contact| {
-                        Ok(match contact {
-                            RationalQuadraticCircleTangentContact2::Line { line, point } => {
-                                RationalQuadraticCircleTangentContact2::Line {
-                                    line: line.transform_similarity(transform)?,
-                                    point: transform.transform_point(point),
-                                }
-                            }
-                            RationalQuadraticCircleTangentContact2::Parallel(contact) => {
-                                RationalQuadraticCircleTangentContact2::Parallel(
-                                    RationalQuadraticParallelCircleContact2 {
-                                        parallel: contact
-                                            .parallel
-                                            .transform_similarity(transform)?,
-                                        parameter: contact.parameter.clone(),
-                                        point: transform.transform_point(&contact.point),
-                                        eliminant_root_multiplicity: contact
-                                            .eliminant_root_multiplicity,
-                                    },
-                                )
-                            }
-                            RationalQuadraticCircleTangentContact2::Concentric {
-                                source,
-                                scale,
-                            } => RationalQuadraticCircleTangentContact2::Concentric {
-                                source: crate::storage::share(
-                                    source.transform_similarity(transform)?,
-                                )?,
-                                scale: scale.clone(),
-                            },
-                        })
-                    })
-                    .collect::<crate::CurveResult<Vec<_>>>()
-                    .map(Arc::from)
-            })
-            .transpose()?;
+                    .map(|contact| contact.transform_similarity(transform)),
+            )?;
+            Some(require_slots(share_slice(require_slots(mapped)?))?)
+        } else {
+            None
+        };
         Ok(Self {
             center: transform.transform_point(&self.center),
             radius_squared: &self.radius_squared * transform.scale() * transform.scale(),

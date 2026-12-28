@@ -297,14 +297,14 @@ fn parabola_circle_contact() -> (
     let circle = triomphe::Arc::new(RationalQuadraticCircle2 {
         center: p(0, 1),
         radius_squared: Real::one(),
-        tangent_contacts: Some(Arc::from([Contact::Parallel(
-            RationalQuadraticParallelCircleContact2 {
+        tangent_contacts: Some(crate::test_support::decided(crate::storage::share_slice([
+            Contact::Parallel(RationalQuadraticParallelCircleContact2 {
                 parallel: parallel.clone(),
                 parameter: Real::zero(),
                 point: p(0, 0),
                 eliminant_root_multiplicity: 2,
-            },
-        )])),
+            }),
+        ]))),
     });
     (parallel, circle)
 }
@@ -9244,7 +9244,7 @@ fn independent_selected_circle_pair_fillet_retains_pair_native_circle() {
                         _ => None,
                     })
                     .expect("the transformed fillet retains its pair-radial carrier");
-                let transformed_line = line.transform_similarity(&transform);
+                let transformed_line = line.transform_similarity(&transform).unwrap();
                 let (transformed_contacts, transformed_parameter_map) =
                     match transformed_selected_radial
                         .semicircle()
@@ -9310,7 +9310,9 @@ fn independent_selected_circle_pair_fillet_retains_pair_native_circle() {
                         .semicircle()
                         .transform_similarity(&nested_reflection)
                         .expect("a second exact similarity retains pair provenance");
-                    let nested_line = transformed_line.transform_similarity(&nested_reflection);
+                    let nested_line = transformed_line
+                        .transform_similarity(&nested_reflection)
+                        .unwrap();
                     let nested_contacts = match nested_circle
                         .rational_intersections_with_parameter_map(&nested_line, &crate::CurveParameterRange2::unit(), &policy)
                         .expect("the nested pair-radial/rational system remains exact")
@@ -19197,5 +19199,151 @@ fn round_cap_splice() {
             Some(blocker)
         );
         verify();
+    }
+}
+
+/// A nonzero radial scaling retains one link to the original tangent.
+/// Failure to store the link must not turn the image into a bare circle.
+#[test]
+fn concentric_witness_storage() {
+    use crate::rational_bezier::{
+        RationalQuadraticCircle2 as Circle, RationalQuadraticCircleTangentContact2 as Contact,
+    };
+    let (parallel, source) = parabola_circle_contact();
+    let scale = q(-1, 2);
+    let run = || Circle::concentric_image(&source, &scale);
+    assert_eq!(
+        crate::storage::interrupt_owner::<[Contact], _>(0, None, run),
+        Err(CurveError::StorageUnavailable)
+    );
+    let image = run().unwrap();
+    let Some(
+        [
+            Contact::Concentric {
+                source: base,
+                scale: radial,
+            },
+        ],
+    ) = image.tangent_contacts.as_deref()
+    else {
+        panic!("one concentric link")
+    };
+    assert!(triomphe::Arc::ptr_eq(base, &source));
+    assert_eq!(radial, &scale);
+    let [a, b, c, d, x, y] = [2, 0, 0, -2, 1, 3].map(Real::from);
+    let transform = crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap();
+    let map = || image.transform_similarity(&transform);
+    for skip in 0..2 {
+        assert_eq!(
+            crate::storage::interrupt_owner::<[Contact], _>(skip, None, map),
+            Err(CurveError::StorageUnavailable)
+        );
+    }
+    let mapped = map().unwrap();
+    let incident = parallel
+        .with_distance(q(3, 2))
+        .transform_similarity(&transform)
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let contacts =
+            crate::test_support::decided(mapped.parallel_tangent_contacts_for(&incident, &policy));
+        assert_eq!(contacts.len(), 1);
+        assert_eq!(contacts[0].point, p(1, 0));
+        assert_eq!(contacts[0].parameter, Real::zero());
+        assert_eq!(contacts[0].eliminant_root_multiplicity, 2);
+    }
+}
+
+/// Round the outer corner of an eastbound then northbound path.
+/// Both tangent records must reach the unit quarter circle or neither
+/// the chart nor a partial contact table may reach the destination.
+/// Replacing the outgoing line by (t², 2t) keeps its contact at (1, 0).
+/// Its analytic parallel must precede the incoming line in the table.
+#[test]
+fn round_join_witness_storage() {
+    use crate::rational_bezier::RationalQuadraticCircleTangentContact2 as Contact;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let span = |start, end, from, to| {
+            let source = BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
+                LineSeg2::try_new(start, end).unwrap(),
+            ));
+            let offset = Segment2::Line(LineSeg2::try_new(from, to).unwrap());
+            crate::test_support::decided(
+                exact_offset_span_from_native_segment(&source, &offset, &policy).unwrap(),
+            )
+        };
+        let previous = span(p(-2, 0), p(0, 0), p(-2, -1), p(0, -1));
+        let next = span(p(0, 0), p(0, 2), p(1, 0), p(1, 2));
+        let mut fragments = Vec::new();
+        let run = |out: &mut Vec<_>| {
+            append_exact_round_join(
+                out,
+                &previous,
+                &next,
+                &r!(-1),
+                crate::arc_bezier::ArcSweepKind::Minor,
+                &policy,
+            )
+        };
+        assert_eq!(
+            crate::storage::interrupt_owner::<[Contact], _>(0, None, || run(&mut fragments)),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert!(fragments.is_empty());
+        assert_eq!(
+            crate::storage::interrupt_growth::<BezierSplitFragment2, _>(0, None, || run(
+                &mut fragments
+            )),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        assert!(fragments.is_empty());
+        crate::test_support::decided(run(&mut fragments).unwrap());
+        assert_eq!(fragments.len(), 1);
+        let Some(
+            [
+                Contact::Line { point: a, .. },
+                Contact::Line { point: b, .. },
+            ],
+        ) = retained_circle_tangent_contacts(&fragments[0])
+        else {
+            panic!("two tangent lines")
+        };
+        assert_eq!(a, &p(0, -1));
+        assert_eq!(b, &p(1, 0));
+
+        let source = BezierSubcurve2::Quadratic(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)));
+        let outgoing = crate::test_support::decided_ok(exact_offset_spans_from_materialized_curve(
+            &source,
+            &r!(-1),
+            &policy,
+        ));
+        let [next] = outgoing.as_slice() else {
+            panic!("one regular parabola offset")
+        };
+        fragments.clear();
+        crate::test_support::decided_ok(append_exact_round_join(
+            &mut fragments,
+            &previous,
+            next,
+            &r!(-1),
+            crate::arc_bezier::ArcSweepKind::Minor,
+            &policy,
+        ));
+        assert_eq!(fragments.len(), 1);
+        let Some([Contact::Parallel(contact), Contact::Line { point, .. }]) =
+            retained_circle_tangent_contacts(&fragments[0])
+        else {
+            panic!("parallel before line")
+        };
+        assert_eq!(point, &p(0, -1));
+        assert_eq!(contact.point, p(1, 0));
+        assert_eq!(contact.parameter, Real::zero());
+        assert_eq!(contact.eliminant_root_multiplicity, 2);
+        assert_eq!(
+            contact.parallel.point_at(&contact.parameter).unwrap(),
+            contact.point
+        );
     }
 }
