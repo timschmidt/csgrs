@@ -2,9 +2,11 @@
 //! Segment-to-center distance minus radius measures disk penetration. Boundary
 //! contacts also depend on the finite segment endpoints and selected arc sweep.
 
+use exactcore_hyper_comparison::lines::{
+    between2, line2_horizontal, line2_vertical, segment2_coincident,
+};
 use exactcore_hyper_comparison::{
-    between2, circle2_distance, circle2_relation, expr_constant, line2_relation, point2_distance,
-    segment2_relation,
+    circle2_distance, circle2_relation, expr_constant, point2_distance,
 };
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{
@@ -68,12 +70,12 @@ fn line_path_segment_metric_direction_and_axis_facts_match() {
     assert_eq!(diagonal.start_tangent(), p(8, -6));
     assert_eq!(diagonal.end_tangent(), p(8, -6));
     assert_eq!(diagonal.axis_length(POLICY), None);
-    assert_eq!(line2_relation(5, &[-2, 3, 6, -3, 0, 0, 0, 0]), 0);
-    assert_eq!(line2_relation(6, &[-2, 3, 6, -3, 0, 0, 0, 0]), 0);
+    assert!(!line2_vertical([-2, 3, 6, -3]).unwrap());
+    assert!(!line2_horizontal([-2, 3, 6, -3]).unwrap());
 
     let horizontal = line(9, 4, -3, 4);
     assert_eq!(horizontal.axis_length(POLICY), Some(r(12)));
-    assert_eq!(line2_relation(6, &[9, 4, -3, 4, 0, 0, 0, 0]), 1);
+    assert!(line2_horizontal([9, 4, -3, 4]).unwrap());
     assert_eq!(horizontal.bounds_min(), &p(-3, 4));
     assert_eq!(horizontal.bounds_max(), &p(9, 4));
 }
@@ -99,7 +101,7 @@ fn endpoint_equality_matches_core_segment_coincidence() {
             Some(expected)
         );
         let coordinates = [0, 0, end, 3, x0, y0, x1, y1];
-        assert_eq!(segment2_relation(2, &coordinates), i32::from(expected));
+        assert_eq!(segment2_coincident(coordinates).unwrap(), expected);
     }
 }
 
@@ -112,12 +114,12 @@ fn certified_axis_parameter_order_matches_core_between_predicate() {
         forward.compare_points_along(&p(2, 0), &p(8, 0), POLICY),
         SegmentParameterOrder::Before
     );
-    assert!(between2([0, 0, 2, 0, 8, 0]));
+    assert!(between2([0, 0, 2, 0, 8, 0]).unwrap());
     assert_eq!(
         reverse.compare_points_along(&p(8, 0), &p(2, 0), POLICY),
         SegmentParameterOrder::Before
     );
-    assert!(between2([10, 0, 8, 0, 2, 0]));
+    assert!(between2([10, 0, 8, 0, 2, 0]).unwrap());
     assert_eq!(
         forward.compare_points_along(&p(8, 0), &p(2, 0), POLICY),
         SegmentParameterOrder::After

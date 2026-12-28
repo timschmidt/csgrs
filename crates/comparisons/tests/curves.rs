@@ -2,10 +2,11 @@
 //! and the pinned native oracle. Point parameters and contact witnesses stay
 //! exact. Only metric and coordinate observations use binary64.
 
-use exactcore_hyper_comparison::{
-    circle2_distance, circle2_relation, line2_intersection, line2_relation, point2_distance,
-    segment2_relation,
+use exactcore_hyper_comparison::lines::{
+    Line2IntersectionProjection, line2_intersection_projection, line2_orientation,
+    segment2_contains, segment2_reported_dimension,
 };
+use exactcore_hyper_comparison::{circle2_distance, circle2_relation, point2_distance};
 use hypercurve::{
     CircleCircleRelation, CircularArc2, IntersectionKind, LineCircleRelation, LineLineIntersection,
     LineSeg2, LineSide, Point2, Real, Segment2, SegmentIntersection,
@@ -90,7 +91,7 @@ fn line_side_and_finite_point_containment_match() {
         assert_eq!(segment.classify_point(&query).unwrap(), expected_side);
         assert_eq!(segment.contains_point(&query).unwrap(), expected_contains);
 
-        let coordinates = [0, 0, 6, 0, x, y, 0, 0];
+        let coordinates = [0, 0, 6, 0, x, y];
         let expected_core_side = match expected_side {
             // CORE's Line2d member convention is reversed relative to the
             // ordinary oriented-line determinant used by hypercurve.
@@ -98,11 +99,8 @@ fn line_side_and_finite_point_containment_match() {
             LineSide::Right => 1,
             LineSide::On => 0,
         };
-        assert_eq!(line2_relation(0, &coordinates), expected_core_side);
-        assert_eq!(
-            segment2_relation(0, &coordinates),
-            i32::from(expected_contains)
-        );
+        assert_eq!(line2_orientation(coordinates).unwrap(), expected_core_side);
+        assert_eq!(segment2_contains(coordinates).unwrap(), expected_contains);
     }
 }
 
@@ -138,7 +136,10 @@ fn finite_line_intersection_topology_and_witnesses_match() {
             }
         };
         assert_eq!(hyper_dimension, expected);
-        assert_eq!(segment2_relation(1, &coordinates), hyper_dimension);
+        assert_eq!(
+            segment2_reported_dimension(coordinates).unwrap(),
+            hyper_dimension
+        );
         if let LineLineIntersection::Overlap {
             segment,
             a_range,
@@ -168,7 +169,11 @@ fn finite_line_intersection_topology_and_witnesses_match() {
             assert!(b_param >= Real::zero() && b_param <= Real::one());
             assert_eq!(first.point_at(a_param), point);
             assert_eq!(second.point_at(b_param), point);
-            let core = line2_intersection(coordinates).unwrap();
+            let Line2IntersectionProjection::Point(core) =
+                line2_intersection_projection(coordinates).unwrap()
+            else {
+                panic!("expected unique point")
+            };
             assert_close(core[0], as_f64(point.x()), "intersection x");
             assert_close(core[1], as_f64(point.y()), "intersection y");
         }
@@ -186,7 +191,10 @@ fn segment_enum_line_dispatch_matches_direct_and_core_paths() {
         .unwrap();
     assert_eq!(dispatched, SegmentIntersection::LineLine(direct.clone()));
     assert!(matches!(direct, LineLineIntersection::Point { .. }));
-    assert_eq!(segment2_relation(1, &[0, 0, 4, 4, 0, 4, 4, 0]), 0);
+    assert_eq!(
+        segment2_reported_dimension([0, 0, 4, 4, 0, 4, 4, 0]).unwrap(),
+        0
+    );
 }
 
 #[test]
@@ -292,4 +300,15 @@ fn core_circle_distance_cannot_distinguish_secant_from_tangent() {
 /// Record the construction disagreement for coincident segment endpoints.
 fn degenerate_line_segment_constructor_contracts_match() {
     assert!(LineSeg2::try_new(p(1, 2), p(1, 2)).is_ok());
+}
+
+/// A closed point-segment in CORE is outside the domain of LineSeg2.
+#[test]
+fn singleton_membership_and_curve_rejection_are_distinct() {
+    assert_eq!(segment2_contains([1, 2, 1, 2, 1, 2]), Ok(true));
+    assert_eq!(segment2_contains([1, 2, 1, 2, 1, 3]), Ok(false));
+    assert!(matches!(
+        LineSeg2::try_new(p(1, 2), p(1, 2)),
+        Err(hypercurve::CurveError::ZeroLengthLine)
+    ));
 }

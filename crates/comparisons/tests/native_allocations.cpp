@@ -96,4 +96,12 @@ int main() {
     assert(remaining == -1 && scalar == 30);
     assert(ec_bareiss_inverse_projection(2, a, &scalar, result) == 0 && scalar == -2);
     assert(result[0] == 4 && result[1] == -2 && result[2] == -3 && result[3] == 1);
+
+    // Failed point construction must leave both coordinates unchanged.
+    const int64_t cross[] = {0, 0, 4, 4, 0, 4, 4, 0};
+    remaining = 0;
+    assert(ec_line2_intersection_projection(8, cross, result) == -5);
+    assert(remaining == -1 && result[0] == 4 && result[1] == -2);
+    assert(ec_line2_intersection_projection(8, cross, result) == 0);
+    assert(result[0] == 2 && result[1] == 2);
 }

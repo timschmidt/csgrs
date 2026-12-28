@@ -21,7 +21,8 @@
 //! exactness and may be NaN on native failure. Integer relations can include
 //! negative geometric outcomes as well as adapter errors. No common sign test
 //! distinguishes the two. See [`linear`] for the limitations of matrix
-//! and vector observations. Integer powers require an exponent magnitude
+//! and vector observations. [`lines`] separates native planar relation
+//! failures from signed observations. Integer powers require an exponent magnitude
 //! that fits C++ long.
 //!
 //! Matrix inputs are row-major squares with a signed C++ int element count.
@@ -44,6 +45,7 @@ pub mod cubic_benchmark;
 #[cfg(feature = "curve")]
 pub mod curve_benchmark;
 pub mod linear;
+pub mod lines;
 #[cfg(feature = "mesh")]
 pub mod mesh_benchmark;
 /// Concrete workload names accepted by both measurement paths.
@@ -168,14 +170,6 @@ unsafe extern "C" {
     fn ec_orientation2(coordinates: *const i64) -> c_int;
     /// Convert the signed doubled area of three XY pairs to binary64.
     fn ec_area2(coordinates: *const i64) -> c_double;
-    /// Test strict betweenness on three XY pairs. Exceptions return −2.
-    fn ec_between2(coordinates: *const i64) -> c_int;
-    /// Read four XY pairs for line incidence, direction or intersection dimension.
-    fn ec_line2_relation(operation: c_int, coordinates: *const i64) -> c_int;
-    /// Write two coordinates for a unique point. Status 1 means no unique point.
-    fn ec_line2_intersection(coordinates: *const i64, output: *mut c_double) -> c_int;
-    /// Read four XY pairs for segment membership, dimension, coincidence or parallelism.
-    fn ec_segment2_relation(operation: c_int, coordinates: *const i64) -> c_int;
     /// Test the fourth XY pair against the oriented circle of the first three.
     fn ec_incircle2(coordinates: *const i64) -> c_int;
     /// Read center and endpoints and sign the native line metric or segment distance excess.
@@ -667,56 +661,6 @@ pub fn orientation2(coordinates: [i64; 6]) -> i32 {
 pub fn area2(coordinates: [i64; 6]) -> f64 {
     // SAFETY: the C++ adapter reads six elements.
     unsafe { ec_area2(coordinates.as_ptr()) }
-}
-
-/// Decode only the two Boolean results of the native betweenness predicate.
-/// A caught exception is a failed comparison, never a geometric answer.
-fn between_result(status: i32) -> Result<bool, OracleError> {
-    match status {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err(OracleError {
-            status,
-            operation: "ec_between2",
-        }),
-    }
-}
-
-/// Whether the middle point lies strictly between the first and third points.
-/// Panics on a native exception or an invalid Boolean status.
-pub fn between2(coordinates: [i64; 6]) -> bool {
-    // SAFETY: the C++ adapter reads six elements.
-    between_result(unsafe { ec_between2(coordinates.as_ptr()) }).expect("CORE betweenness failed")
-}
-
-/// Read four XY pairs for orientation, point membership, parallelism,
-/// intersection dimension, coincidence, vertical or horizontal direction
-/// (selectors 0–6). Panics on short input.
-pub fn line2_relation(operation: i32, coordinates: &[i64]) -> i32 {
-    assert!(coordinates.len() >= 8);
-    // SAFETY: operation-specific input has at least eight elements.
-    unsafe { ec_line2_relation(operation, coordinates.as_ptr()) }
-}
-
-/// Returns CORE's unique intersection point for two supporting lines, or
-/// `None` for parallel/coincident lines.
-pub fn line2_intersection(coordinates: [i64; 8]) -> Option<[f64; 2]> {
-    let mut output = [0.0; 2];
-    // SAFETY: the adapter reads eight inputs and writes two outputs on success.
-    let status = unsafe { ec_line2_intersection(coordinates.as_ptr(), output.as_mut_ptr()) };
-    match status {
-        0 => Some(output),
-        1 => None,
-        _ => panic!("CORE line intersection failed with status {status}"),
-    }
-}
-
-/// Read four XY pairs for point membership, intersection dimension,
-/// coincidence or parallelism (selectors 0–3). Panics on short input.
-pub fn segment2_relation(operation: i32, coordinates: &[i64]) -> i32 {
-    assert!(coordinates.len() >= 8);
-    // SAFETY: operation-specific input has at least eight elements.
-    unsafe { ec_segment2_relation(operation, coordinates.as_ptr()) }
 }
 
 /// Returns CORE's orientation-dependent in-circle determinant sign.
@@ -1319,22 +1263,6 @@ mod smoke_tests {
             assert_eq!(receive_triples(context, indices.as_ptr(), 3), 0);
         }
         assert_eq!(output, [[0, 1, 2]]);
-    }
-
-    /// Preserve exceptions and invalid positive statuses separately from false.
-    #[test]
-    fn between_status_distinguishes_failure_from_false() {
-        assert_eq!(between_result(0), Ok(false));
-        assert_eq!(between_result(1), Ok(true));
-        for status in [-2, -1, 2] {
-            assert_eq!(
-                between_result(status),
-                Err(OracleError {
-                    status,
-                    operation: "ec_between2"
-                })
-            );
-        }
     }
 
     /// Reject short input before the native read. A wrong expectation of −1

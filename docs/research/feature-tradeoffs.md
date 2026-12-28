@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Planar line and segment observations (28 December 2026)
+
+**Keep exact arity and resolve ambiguous zero projections.** The
+[planar review](rustdoc-audit.md#planar-line-and-segment-observations-28-december-2026)
+found an extra input point constructed on axis queries and a nonzero
+projection of the origin. The C11 probes compare the native one-shot
+calls with `bd26433ef`. On a horizontal line the adapter now reads
+two points. Requested C++ and GMP bytes fell from 3,200 to 2,480
+and peak live bytes fell from 2,872 to 2,152. Resolving the origin
+cost 80 additional requested bytes and 32 additional peak bytes.
+The other nine fixtures had unchanged allocation counts, traffic and
+peaks. Each returned to zero tracked live bytes after cache release.
+Development probe text grew by 3,104 bytes.
+
+Eight alternating process pairs on one CPU ran 2,000 checked calls
+per sample. The median axis query fell from 4.38 to 3.62 µs. The
+corrected origin projection took 42.35 µs compared with 38.82 µs
+for the incorrect result. The small nonzero point rose from 14.50 to
+15.05 µs with overlapping sample ranges. Revisit refinement cost
+if large cancelling coordinates become frequent. Neither Rust caller
+cost nor shipped geometry performance was measured by these probes.
+
 ### Linear comparison projections (28 December 2026)
 
 **Keep direct rational construction and checked projection.** The

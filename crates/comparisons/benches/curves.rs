@@ -2,11 +2,12 @@
 //! metric can merge contacts that the Rust topology distinguishes.
 
 use criterion::Criterion;
-use exactcore_hyper_comparison::planar_benchmark;
-use exactcore_hyper_comparison::{
-    circle2_distance, circle2_relation, line2_intersection, line2_relation, point2_distance,
-    segment2_relation,
+use exactcore_hyper_comparison::lines::{
+    Line2IntersectionProjection, line2_intersection_projection, line2_orientation,
+    segment2_contains, segment2_reported_dimension,
 };
+use exactcore_hyper_comparison::planar_benchmark;
+use exactcore_hyper_comparison::{circle2_distance, circle2_relation, point2_distance};
 
 /// Shared timing and retained-fixture setup.
 mod support;
@@ -29,31 +30,34 @@ fn curve_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "curve.line_side.checked",
-        checked(|| line2_relation(0, &[0, 0, 13, 2, 4, 4, 0, 0]), -1),
+        checked(|| line2_orientation([0, 0, 13, 2, 4, 4]).unwrap(), -1),
         curve_benchmark::line_side(),
     );
     pair(
         criterion,
         "curve.line_contains_point.checked",
-        checked(|| segment2_relation(0, &[0, 0, 13, 2, 4, 4, 0, 0]), 0),
+        checked(|| segment2_contains([0, 0, 13, 2, 4, 4]).unwrap(), false),
         curve_benchmark::line_contains_point(),
     );
     pair(
         criterion,
         "curve.line_intersection_topology.checked",
-        checked(|| segment2_relation(1, &coordinates), 0),
+        checked(|| segment2_reported_dimension(coordinates).unwrap(), 0),
         curve_benchmark::intersection(),
     );
     pair(
         criterion,
         "curve.line_intersection_witness.checked",
-        checked(|| line2_intersection(coordinates), Some([13.0, 2.0])),
+        checked(
+            || line2_intersection_projection(coordinates).unwrap(),
+            Line2IntersectionProjection::Point([13.0, 2.0]),
+        ),
         curve_benchmark::intersection(),
     );
     pair(
         criterion,
         "curve.segment_dispatch.checked",
-        checked(|| segment2_relation(1, &coordinates), 0),
+        checked(|| segment2_reported_dimension(coordinates).unwrap(), 0),
         curve_benchmark::segment_dispatch(),
     );
     pair(

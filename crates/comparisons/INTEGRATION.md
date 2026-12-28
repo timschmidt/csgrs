@@ -361,6 +361,42 @@ The [storage tests](tests/oracle_storage.rs) cover refusal and retry.
 The native intervals remain live while the bridge fills the Rust vector.
 The prepared benchmark checks the original CORE intervals directly.
 
+## Planar line and segment observations
+
+The [Rust adapter](src/lines.rs) takes exactly the XY pairs needed
+by each query. The [C contract](cpp/exactcore_oracle.h) checks the
+integer count and selector before reading. The separate retained
+relation constructor copies eight integers for each planar line or
+segment fixture and six for strict betweenness. Measurements still
+require small, serial inputs. A caught exception fails the query.
+The adapter cannot recover from a native process abort.
+
+For proper lines, the object returned by `Line2d::intersection`
+distinguishes coincidence from disjoint parallel supports. Only a
+point produces a pair of binary64 observations. CORE's separate
+dimension predicate checks parallelism first and gives −1 for both
+cases. Its member orientation uses −1 for left and 1 for right.
+
+[The planar tests](tests/geometry_2d.rs) also place (1, 0) strictly
+inside the closed segment from (0, 0) to (3, 0). Giving the singleton
+as either operand makes CORE report dimension one. Hyperlimit
+classifies endpoint contact. Two identical singleton segments also
+have just one common point. Preserve their zero lengths when
+interpreting equality. [The curve tests](tests/curves.rs) check that
+CORE accepts singleton membership while Hypercurve rejects construction.
+
+For lines spanning the signed 64-bit axes, projecting an exact zero
+from the midpoint of CORE's relative enclosure produced 2⁻¹³⁶. The
+adapter now refines ambiguous coordinates at 192 bits of absolute
+precision. For integer supports, each coordinate has a denominator
+dividing the magnitude of the two-direction determinant. Each
+direction component has magnitude below 2⁶⁴, so the determinant
+magnitude is below 2¹²⁹. An enclosure strictly inside (−2⁻¹²⁹, 2⁻¹²⁹)
+can contain only zero among these rational values. An ambiguous
+enclosure outside this bound gives −8. The adapter writes neither
+coordinate until both succeed. Finite nonzero projections can still
+lose information, as shown by the distinct lines x = 2⁵³ and x = 2⁵³+1.
+
 ## Line, segment and plane workloads
 
 The August campaigns and the current suite each include 29 discrete

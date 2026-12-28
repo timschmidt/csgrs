@@ -1,6 +1,8 @@
 //! Integer witnesses for discrete line, segment and plane comparisons.
 //!
-//! All paths use one packed coordinate sequence and one expected result per ID.
+//! Each ID fixes a coordinate sequence and one expected result. The one-shot
+//! planar adapter takes only the prefix required by its predicate. The retained
+//! and Hyper fixtures build all four points outside the timed loop.
 //! Scalar signs and orientations use −1, 0 and 1. A dimension of −1 denotes the
 //! empty intersection. Native exceptions have distinct statuses and cannot pass
 //! the result check. These fixtures use nonzero directions and proper planes.
@@ -15,8 +17,8 @@ use hyperlimit::{
 use hyperreal::Real;
 
 use crate::{
-    NativeBenchmarkFixture, between2, certified, ec_benchmark_relation_new, line2_relation,
-    line3_relation, plane3_relation, segment2_relation, segment3_relation,
+    NativeBenchmarkFixture, certified, ec_benchmark_relation_new, line3_relation, lines,
+    plane3_relation, segment3_relation,
 };
 
 /// Retained constructor discriminator. Within each family, operation codes
@@ -275,9 +277,24 @@ impl RelationBenchmark {
     pub fn oracle(self) -> i32 {
         let c = self.coordinates;
         let result = match self.family {
-            Family::Between => i32::from(between2(c.try_into().unwrap())),
-            Family::Line2 => line2_relation(self.operation, c),
-            Family::Segment2 => segment2_relation(self.operation, c),
+            Family::Between => i32::from(lines::between2(c.try_into().unwrap()).unwrap()),
+            Family::Line2 => match self.operation {
+                0 => lines::line2_orientation(c[..6].try_into().unwrap()).unwrap(),
+                1 => i32::from(lines::line2_contains(c[..6].try_into().unwrap()).unwrap()),
+                2 => i32::from(lines::line2_parallel(c.try_into().unwrap()).unwrap()),
+                3 => lines::line2_reported_dimension(c.try_into().unwrap()).unwrap(),
+                4 => i32::from(lines::line2_coincident(c.try_into().unwrap()).unwrap()),
+                5 => i32::from(lines::line2_vertical(c[..4].try_into().unwrap()).unwrap()),
+                6 => i32::from(lines::line2_horizontal(c[..4].try_into().unwrap()).unwrap()),
+                _ => unreachable!("fixed Line2 selector"),
+            },
+            Family::Segment2 => match self.operation {
+                0 => i32::from(lines::segment2_contains(c[..6].try_into().unwrap()).unwrap()),
+                1 => lines::segment2_reported_dimension(c.try_into().unwrap()).unwrap(),
+                2 => i32::from(lines::segment2_coincident(c.try_into().unwrap()).unwrap()),
+                3 => i32::from(lines::segment2_parallel(c.try_into().unwrap()).unwrap()),
+                _ => unreachable!("fixed Segment2 selector"),
+            },
             Family::Line3 => line3_relation(self.operation, c),
             Family::Segment3 => segment3_relation(self.operation, c),
             Family::Plane => plane3_relation(self.operation, c),

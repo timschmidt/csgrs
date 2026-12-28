@@ -2,10 +2,8 @@
 //! The native distance probes supply coarser outputs than boundary intersections.
 
 use criterion::Criterion;
-use exactcore_hyper_comparison::{
-    between2, circle2_distance, circle2_relation, line2_relation, point2_distance,
-    segment2_relation,
-};
+use exactcore_hyper_comparison::lines::{between2, line2_horizontal, segment2_coincident};
+use exactcore_hyper_comparison::{circle2_distance, circle2_relation, point2_distance};
 use hyperlimit::PredicatePolicy;
 
 /// Permit terminal approximation for path construction and classification.
@@ -31,19 +29,22 @@ fn path_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "path.line_axis_classification.checked",
-        checked(|| line2_relation(6, &[0, 4, 12, 4, 0, 0, 1, 0]), 1),
+        checked(|| line2_horizontal([0, 4, 12, 4]).unwrap(), true),
         path_benchmark::line_axis_classification(POLICY),
     );
     pair(
         criterion,
         "path.line_endpoint_equality.checked",
-        checked(|| segment2_relation(2, &[-2, 3, 6, -3, 6, -3, -2, 3]), 1),
+        checked(
+            || segment2_coincident([-2, 3, 6, -3, 6, -3, -2, 3]).unwrap(),
+            true,
+        ),
         path_benchmark::line_endpoint_equality(POLICY),
     );
     pair(
         criterion,
         "path.line_parameter_order.checked",
-        checked(|| between2([0, 0, 2, 0, 8, 0]), true),
+        checked(|| between2([0, 0, 2, 0, 8, 0]).unwrap(), true),
         path_benchmark::line_parameter_order(POLICY),
     );
     pair(

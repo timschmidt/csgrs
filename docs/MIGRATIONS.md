@@ -5,6 +5,43 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Planar line and segment observations (2026-12-28)
+
+Import the standalone comparison queries from
+[`lines`](../crates/comparisons/src/lines.rs). Each returns
+`Result<_, OracleError>`. Pass the XY coordinates by value in a fixed
+array. Remove unused trailing points. For `between2` the middle pair is
+the query. For the other three-point tests the last pair is the query.
+
+| Former call or selector | Current query | Integers |
+| --- | --- | ---: |
+| `between2` | `between2` | 6 |
+| `line2_relation` 0 | `line2_orientation` | 6 |
+| 1 | `line2_contains` | 6 |
+| 2 | `line2_parallel` | 8 |
+| 3 | `line2_reported_dimension` | 8 |
+| 4 | `line2_coincident` | 8 |
+| 5 | `line2_vertical` | 4 |
+| 6 | `line2_horizontal` | 4 |
+| `segment2_relation` 0 | `segment2_contains` | 6 |
+| 1 | `segment2_reported_dimension` | 8 |
+| 2 | `segment2_coincident` | 8 |
+| 3 | `segment2_parallel` | 8 |
+| `line2_intersection` | `line2_intersection_projection` | 8 |
+
+Handle the `Point`, `Parallel` and `Coincident` variants of
+`Line2IntersectionProjection` separately. Only orientation and
+reported dimensions return signed integers. The remaining predicates
+return Booleans. A collapsed line or a segment without a direction
+in a parallelism test gives −3.
+
+[C callers](../crates/comparisons/cpp/exactcore_oracle.h) now supply
+a coordinate count before each input pointer. The two relation
+functions retain the selectors above. Switch to
+`ec_line2_intersection_projection` and read the output only on status
+zero. The [integration notes](../crates/comparisons/INTEGRATION.md#planar-line-and-segment-observations)
+detail the native discrepancies and the retained fixture layout.
+
 ## Linear comparison projections (2026-12-28)
 
 Import vector and square matrix queries from the standalone comparison

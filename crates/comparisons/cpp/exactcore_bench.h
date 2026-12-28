@@ -19,7 +19,9 @@ ec_benchmark_fixture *ec_benchmark_fixture_new(const char *operation_id);
 
 /* Copy packed inputs for betweenness, planar line/segment, spatial
  * line/segment or plane (families 0 through 5). The operation selector
- * matches the corresponding oracle function. Count is in int64_t units.
+ * matches the corresponding oracle function. Planar fixtures copy all
+ * eight coordinates, even when the selector uses only the first four
+ * or six. Count is in int64_t units. Invalid directions return null.
  * A sign, dimension or Boolean mismatch fails the retained loop. */
 ec_benchmark_fixture *ec_benchmark_relation_new(int family, int operation,
                                                 const int64_t *coordinates,

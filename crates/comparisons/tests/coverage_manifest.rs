@@ -325,6 +325,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
             "path-contained-segment" => {
                 Some("disk_penetration_preserves_distinct_segment_boundary_contacts")
             }
+            "segment-relations-2d" => Some("singleton_segment_contact_has_zero_dimension"),
             "matrix-adjugate-inverse" => Some("pivoted_observations_cannot_decide_singularity"),
             _ => None,
         };
@@ -385,6 +386,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         "matrix-determinant",
         "matrix-adjugate-inverse",
         "line-relations-2d",
+        "segment-relations-2d",
         "circle-line-segment-2d",
         "plane-relations-3d",
         "triangle-relations-3d",
@@ -438,18 +440,36 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     assert!(body.contains("crate::empty_circle_triples(&SITES)"));
     benches.push_str(body);
     for symbol in declared {
-        let wrapper = match symbol.as_str() {
-            "ec_bivariate_resultant" => "bivariate_resultant_eval",
-            _ => symbol.strip_prefix("ec_").expect("ec_ prefix"),
+        let wrappers: &[&str] = match symbol.as_str() {
+            "ec_bivariate_resultant" => &["bivariate_resultant_eval"],
+            "ec_line2_relation" => &[
+                "line2_orientation",
+                "line2_contains",
+                "line2_parallel",
+                "line2_reported_dimension",
+                "line2_coincident",
+                "line2_vertical",
+                "line2_horizontal",
+            ],
+            "ec_segment2_relation" => &[
+                "segment2_contains",
+                "segment2_reported_dimension",
+                "segment2_coincident",
+                "segment2_parallel",
+            ],
+            _ => &[symbol.strip_prefix("ec_").expect("ec_ prefix")],
         };
-        assert!(
-            tests.contains(wrapper),
-            "native oracle {symbol} has no differential-test call through {wrapper}"
-        );
-        assert!(
-            benches.contains(wrapper),
-            "native oracle {symbol} has no paired benchmark call through {wrapper}"
-        );
+        for wrapper in wrappers {
+            let call = format!("{wrapper}(");
+            assert!(
+                tests.contains(&call),
+                "native oracle {symbol} has no differential-test call through {wrapper}"
+            );
+            assert!(
+                benches.contains(&call),
+                "native oracle {symbol} has no paired benchmark call through {wrapper}"
+            );
+        }
     }
 }
 

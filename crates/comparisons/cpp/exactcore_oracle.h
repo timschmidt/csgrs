@@ -71,10 +71,28 @@ int ec_bareiss_inverse_projection(size_t order, const int64_t *values,
 
 int ec_orientation2(const int64_t *coordinates);
 double ec_area2(const int64_t *coordinates);
-int ec_between2(const int64_t *coordinates);
-int ec_line2_relation(int operation, const int64_t *coordinates);
-int ec_line2_intersection(const int64_t *coordinates, double *output);
-int ec_segment2_relation(int operation, const int64_t *coordinates);
+/* Six coordinates A, B, C. Strict betweenness returns a Boolean,
+ * with the same argument and exception failures as the relations below. */
+int ec_between2(size_t count, const int64_t *coordinates);
+/* Borrow exactly count int64_t coordinates in XY order through return.
+ * The line selectors are orientation (0, six coordinates, left = -1),
+ * contains (1, six), parallel (2, eight), reported dimension (3, eight),
+ * coincident (4, eight), vertical (5, four) and horizontal (6, four).
+ * The segment selectors are contains (0, six), reported dimension (1,
+ * eight), coincident (2, eight) and parallel (3, eight).
+ * Boolean reports are 0 or 1. Dimensions range from -1 through 1.
+ * CORE can report -1 for coincident lines or 1 for singleton contacts.
+ * All three queries reject invalid pointers, counts or selectors (-2)
+ * and missing directions (-3). Lines and segment parallelism require
+ * distinct endpoints. Native exception or unexpected object gives -4,
+ * caught allocation failure -5 and nonfinite projection -7. */
+int ec_line2_relation(int operation, size_t count, const int64_t *coordinates);
+int ec_segment2_relation(int operation, size_t count, const int64_t *coordinates);
+/* Supply eight coordinates and two separate writable doubles. Only a
+ * unique point (0) writes the finite, possibly rounded XY pair.
+ * Distinct parallels (1) and coincident lines (2) leave it untouched.
+ * An unresolved coordinate interval spanning zero returns -8. */
+int ec_line2_intersection_projection(size_t count, const int64_t *coordinates, double *output);
 int ec_incircle2(const int64_t *coordinates);
 int ec_circle2_relation(int operation, int64_t radius, const int64_t *coordinates);
 double ec_circle2_distance(int operation, int64_t first_radius, int64_t second_radius,

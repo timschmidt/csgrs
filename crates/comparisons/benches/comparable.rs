@@ -12,18 +12,20 @@ use exactcore_hyper_comparison::linear::{
     matrix_binary_projection, matrix_transpose_projection, vector_binary_projection,
     vector_cross3_projection, vector_dot_projection, vector_norm_projection,
 };
+use exactcore_hyper_comparison::lines::{
+    Line2IntersectionProjection, line2_intersection_projection,
+};
 use exactcore_hyper_comparison::{
     ComplexBinary, ExprBinary, ExprUnary, RELATION_BENCHMARKS, RationalBinary, RationalUnary,
     RealRootCount, TriangleBenchmark, area2, bivariate_eval, bivariate_resultant_eval,
     circle2_distance, circle2_relation, complex_binary, complex_norm_squared, cubic_benchmark,
     expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary, incircle2,
-    line2_intersection, line2_point_distance, line3_point_distance, orientation2, orientation3,
-    plane3_point_distance, point2_distance, point3_distance, polynomial_binary_eval,
-    polynomial_derivative_eval, polynomial_discriminant, polynomial_eval, polynomial_gcd_degree,
-    polynomial_resultant, polynomial_root_count, polynomial_root_count_interval,
-    polynomial_root_interval_projections, polynomial_square_free_degree, rational_binary,
-    rational_compare, rational_parts, rational_unary, segment2_point_distance,
-    segment3_point_distance, triangle3_relation, volume3,
+    line2_point_distance, line3_point_distance, orientation2, orientation3, plane3_point_distance,
+    point2_distance, point3_distance, polynomial_binary_eval, polynomial_derivative_eval,
+    polynomial_discriminant, polynomial_eval, polynomial_gcd_degree, polynomial_resultant,
+    polynomial_root_count, polynomial_root_count_interval, polynomial_root_interval_projections,
+    polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
+    rational_unary, segment2_point_distance, segment3_point_distance, triangle3_relation, volume3,
 };
 use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4};
 use hyperlimit::{
@@ -496,7 +498,10 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "geometry2.line_intersection.checked",
-        checked(|| line2_intersection(lines), Some([13.0, 2.0])),
+        checked(
+            || line2_intersection_projection(lines).unwrap(),
+            Line2IntersectionProjection::Point([13.0, 2.0]),
+        ),
         planar_benchmark::intersection(),
     );
     pair(

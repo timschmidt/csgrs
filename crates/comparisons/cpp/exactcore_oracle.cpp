@@ -28,6 +28,7 @@
 #include "empty_circle_complex.h"
 #include "exactcore_oracle.h"
 #include "linear_inputs.h"
+#include "line2_inputs.h"
 
 namespace {
 
@@ -406,7 +407,7 @@ bool square_fits(std::size_t order, bool augmented = false) {
 }
 
 template <typename Query>
-int linear_query(Query query) {
+int checked_query(Query query) {
     try {
         return query();
     } catch (const std::bad_alloc &) {
@@ -441,6 +442,25 @@ int project(const MatrixT<CORE::BigRat> &matrix, double *out) {
     return 0;
 }
 
+// The intersection of integer supports has denominator dividing the
+// absolute direction determinant. Each difference is smaller than 2^64,
+// so that determinant is smaller than 2^129. An enclosing interval
+// strictly inside (-2^-129, 2^-129) therefore proves exact zero.
+int project_line_coordinate(CORE::Expr value, double *out) {
+    const auto &initial = value.r_approx(52);
+    if (!initial.has_zero() || initial.is_exact()) return project(initial.get_d(), out);
+
+    // A relative approximation spanning zero can have a nonzero center.
+    // Request 129 separation bits plus more than a binary64 significand.
+    const auto &refined = value.a_approx(192);
+    if (!refined.has_zero()) return project(refined.get_d(), out);
+    const double separation = std::ldexp(1.0, -129);
+    if (refined.getLeft().get_d(MPFR_RNDD) > -separation &&
+        refined.getRight().get_d(MPFR_RNDU) < separation)
+        return project(0.0, out);
+    return -8;
+}
+
 } // namespace
 
 extern "C" int ec_vector_dot_projection(
@@ -448,7 +468,7 @@ extern "C" int ec_vector_dot_projection(
     if (!out || (count && (!left || !right))) return -1;
     if (!count) return project(0, out);
     if (count > std::numeric_limits<int>::max()) return -6;
-    return linear_query([&]() -> int {
+    return checked_query([&]() -> int {
         const int n = static_cast<int>(count);
         const auto a = comparison_linear::vector(left, n);
         const auto b = comparison_linear::vector(right, n);
@@ -465,7 +485,7 @@ extern "C" int ec_vector_binary_projection(
     if (!count) return 0;
     if (!left || !right || !out) return -1;
     if (count > std::numeric_limits<int>::max()) return -6;
-    return linear_query([&]() -> int {
+    return checked_query([&]() -> int {
         const int n = static_cast<int>(count);
         const auto a = comparison_linear::vector(left, n);
         const auto b = comparison_linear::vector(right, n);
@@ -477,7 +497,7 @@ extern "C" int ec_vector_binary_projection(
 extern "C" int ec_vector_cross3_projection(
     const std::int64_t *left, const std::int64_t *right, double *out) {
     if (!left || !right || !out) return -1;
-    return linear_query([&]() -> int {
+    return checked_query([&]() -> int {
         const auto a = comparison_linear::vector(left, 3);
         const auto b = comparison_linear::vector(right, 3);
         const auto result = a.cross(b);
@@ -490,7 +510,7 @@ extern "C" int ec_vector_norm_projection(
     if (!out || (count && !values)) return -1;
     if (count > std::numeric_limits<std::uint32_t>::max()) return -6;
     if (!count) return project(0, out);
-    return linear_query([&]() -> int {
+    return checked_query([&]() -> int {
         CORE::Expr sum(0);
         for (std::size_t i = 0; i < count; ++i) {
             const CORE::Expr value = integer_expression(values[i]);
@@ -507,7 +527,7 @@ extern "C" int ec_matrix_binary_projection(
     if (!order) return 0;
     if (!left || !right || !out) return -1;
     if (!square_fits(order)) return -6;
-    return linear_query([&]() -> int {
+    return checked_query([&]() -> int {
         const int n = static_cast<int>(order);
         const auto a = comparison_linear::matrix(left, n);
         const auto b = comparison_linear::matrix(right, n);
@@ -522,7 +542,7 @@ extern "C" int ec_matrix_transpose_projection(
     if (!order) return 0;
     if (!values || !out) return -1;
     if (!square_fits(order)) return -6;
-    return linear_query([&]() -> int {
+    return checked_query([&]() -> int {
         return project(transpose(comparison_linear::matrix(values, static_cast<int>(order))), out);
     });
 }
@@ -532,7 +552,7 @@ extern "C" int ec_bareiss_determinant_projection(
     if (!out || (order && !values)) return -1;
     if (!order) return project(1, out);
     if (!square_fits(order)) return -6;
-    return linear_query([&]() -> int {
+    return checked_query([&]() -> int {
         const auto matrix = comparison_linear::matrix(values, static_cast<int>(order));
         return project(numeric(matrix.determinant()), out);
     });
@@ -543,7 +563,7 @@ extern "C" int ec_bareiss_inverse_projection(
     if (!reported_determinant || (order && (!values || !block))) return -1;
     if (!order) return project(1, reported_determinant);
     if (!square_fits(order, true)) return -6;
-    return linear_query([&]() -> int {
+    return checked_query([&]() -> int {
         const int n = static_cast<int>(order);
         const auto matrix = comparison_linear::matrix(values, n);
         MatrixT<CORE::BigRat> output(n);
@@ -572,64 +592,74 @@ extern "C" double ec_area2(const std::int64_t *coordinates) {
     }
 }
 
-extern "C" int ec_between2(const std::int64_t *coordinates) {
-    try {
-        return ::between(point2(coordinates), point2(coordinates + 2), point2(coordinates + 4)) ? 1 : 0;
-    } catch (...) {
-        return -2;
-    }
+extern "C" int ec_between2(std::size_t count, const std::int64_t *coordinates) {
+    if (!coordinates || count != 6) return -2;
+    return checked_query([&]() -> int {
+        return ::between(point2(coordinates), point2(coordinates + 2), point2(coordinates + 4));
+    });
 }
 
-extern "C" int ec_line2_relation(int operation, const std::int64_t *coordinates) {
-    try {
+extern "C" int ec_line2_relation(int operation, std::size_t count,
+                                  const std::int64_t *coordinates) {
+    if (!coordinates || !count || count != comparison_lines::line_count(operation)) return -2;
+    if (!comparison_lines::directions(coordinates, count)) return -3;
+    return checked_query([&]() -> int {
         const ::Line2d first(point2(coordinates), point2(coordinates + 2));
+        if (operation == 5) return first.isVertical();
+        if (operation == 6) return first.isHorizontal();
         const ::Point2d third = point2(coordinates + 4);
         if (operation == 0) return first.orientation(third);
-        if (operation == 1) return first.contains(third) ? 1 : 0;
-        if (operation == 5) return first.isVertical() ? 1 : 0;
-        if (operation == 6) return first.isHorizontal() ? 1 : 0;
+        if (operation == 1) return first.contains(third);
         const ::Line2d second(third, point2(coordinates + 6));
         switch (operation) {
-            case 2: return first.isParallel(second) ? 1 : 0;
+            case 2: return first.isParallel(second);
             case 3: return first.intersects(second);
-            case 4: return first.isCoincident(second) ? 1 : 0;
-            default: return -3;
+            case 4: return first.isCoincident(second);
+            default: return -2;
         }
-    } catch (...) {
-        return -2;
-    }
+    });
 }
 
-extern "C" int ec_line2_intersection(const std::int64_t *coordinates, double *output) {
-    try {
+extern "C" int ec_line2_intersection_projection(std::size_t count,
+                                                 const std::int64_t *coordinates,
+                                                 double *output) {
+    if (!coordinates || !output || count != 8) return -2;
+    if (!comparison_lines::directions(coordinates, count)) return -3;
+    return checked_query([&]() -> int {
         const ::Line2d first(point2(coordinates), point2(coordinates + 2));
         const ::Line2d second(point2(coordinates + 4), point2(coordinates + 6));
         std::unique_ptr<::GeomObj> object(first.intersection(second));
-        const ::Point2d *point = dynamic_cast<const ::Point2d *>(object.get());
-        if (!point) return 1;
-        output[0] = numeric(point->X());
-        output[1] = numeric(point->Y());
+        if (!object) return 1;
+        if (dynamic_cast<const ::Line2d *>(object.get())) return 2;
+        const auto *point = dynamic_cast<const ::Point2d *>(object.get());
+        if (!point) return -4;
+        double x, y;
+        int status = project_line_coordinate(point->X(), &x);
+        if (status) return status;
+        status = project_line_coordinate(point->Y(), &y);
+        if (status) return status;
+        output[0] = x;
+        output[1] = y;
         return 0;
-    } catch (...) {
-        return -2;
-    }
+    });
 }
 
-extern "C" int ec_segment2_relation(int operation, const std::int64_t *coordinates) {
-    try {
+extern "C" int ec_segment2_relation(int operation, std::size_t count,
+                                     const std::int64_t *coordinates) {
+    if (!coordinates || !count || count != comparison_lines::segment_count(operation)) return -2;
+    if (operation == 3 && !comparison_lines::directions(coordinates, count)) return -3;
+    return checked_query([&]() -> int {
         ::Segment2d first(point2(coordinates), point2(coordinates + 2));
         const ::Point2d third = point2(coordinates + 4);
-        if (operation == 0) return first.contains(third) ? 1 : 0;
+        if (operation == 0) return first.contains(third);
         const ::Segment2d second(third, point2(coordinates + 6));
         switch (operation) {
             case 1: return first.intersects(second);
-            case 2: return first.isCoincident(second) ? 1 : 0;
-            case 3: return first.isParallel(second) ? 1 : 0;
-            default: return -3;
+            case 2: return first.isCoincident(second);
+            case 3: return first.isParallel(second);
+            default: return -2;
         }
-    } catch (...) {
-        return -2;
-    }
+    });
 }
 
 extern "C" int ec_incircle2(const std::int64_t *coordinates) {

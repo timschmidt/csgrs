@@ -295,8 +295,9 @@ active witnesses and ignored regressions preserve the observed differences.
 12. duplicate Delaunay inputs are accepted by the exactCore-backed adapter while
     `hypertri` rejects them; cocircular output is a cell complex versus a
     tie-broken triangulation.
-13. exactCore accepts a zero-length `Segment2d`; `hypercurve::LineSeg2` rejects
-    it as a degenerate curve.
+13. CORE accepts a singleton segment and can report a one-dimensional
+    [intersection](INTEGRATION.md#planar-line-and-segment-observations) with it.
+    `hypercurve::LineSeg2` rejects equal endpoints.
 14. a line segment wholly inside a circle has no boundary hit in `hyperpath`,
     while exactCore's signed segment/boundary metric is negative.
 

@@ -40,6 +40,11 @@ permutation defect independently of the standalone determinant.
 The current family counts include both divergences. The historical
 inverse timings cover different output contracts.
 
+The same review date includes a [planar segment correction](INTEGRATION.md#planar-line-and-segment-observations).
+A collapsed operand inside another segment exposed a dimension error.
+The headline counts include this divergence and the two additional
+retained fixture constructors declared in the current benchmark header.
+
 **Qualification update, 2026-12-18.** The August inventory lists 70
 passing tests and 19 ignored witnesses. Its original headline said 71
 passes, but the eleven suite rows account for 70. These historical totals
@@ -62,8 +67,8 @@ There is a substantial, useful common kernel. exactCore and Hyper agree througho
 the tested domains for exact rational arithmetic, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 49 match
-directly, 3 match after an explicit convention adapter, 12 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 48 match
+directly, 3 match after an explicit convention adapter, 13 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -93,11 +98,11 @@ The historical counterexample table below identifies later changes in test statu
 | Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
 | Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 49 (75.4% of all rows) |
+| Direct matches | 48 (73.8% of all rows) |
 | Adapted/convention matches | 3 (4.6%) |
-| Known divergences | 12 (18.5%) |
+| Known divergences | 13 (20.0%) |
 | Unsafe blocked family | 1 (1.5%) |
-| Native exactCore C ABI entry points | 57 (54 oracle + 3 benchmark-fixture) |
+| Native exactCore C ABI entry points | 59 (54 oracle + 5 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
 | Ignored counterexample tests | 19 |
 | Paired benchmark cases | 160 (480 Criterion functions across three tiers) |
@@ -357,8 +362,8 @@ checks in the feature suites.
 | `signed-area-2d` | matched | `area`/`area2` | `orient2d_value` | Both use doubled signed triangle area and agree exactly |
 | `between-2d` | matched | strict `between(a,b,c)` | `classify_point_segment` | The middle point must lie in the open segment. The current fixture distinguishes the argument order. |
 | `line-relations-2d` | divergent | member orientation, incidence, parallel/coincident and axis predicates | point/line and vector classifiers | Incidence and ordinary relations agree; exactCore member orientation is reversed and coincident lines report disjoint intersection dimension |
-| `line-intersection-2d` | matched | `Line2d::intersection` | `intersect_supporting_lines2` | Unique intersection witnesses agree; coincident topology is isolated in the divergent row |
-| `segment-relations-2d` | matched | containment, parallel/coincident and line/segment intersections | point/segment and segment/segment classifiers | Crossings, endpoint touches, overlaps, disjoint cases and degenerate contacts agree |
+| `line-intersection-2d` | matched | `Line2d::intersection` | `intersect_supporting_lines2` | Projected points agree on the fixtures. The returned native line object distinguishes coincidence from distinct parallels. |
+| `segment-relations-2d` | divergent | containment, parallel/coincident and line/segment intersections | point/segment and segment/segment classifiers | Nonzero cases agree. [The singleton test](INTEGRATION.md#planar-line-and-segment-observations) gives native dimension one for a single common point. |
 | `incircle-2d` | matched | `incircle` | `incircle2` | Inside/outside/boundary signs agree for both triangle windings |
 | `circle-line-segment-2d` | divergent | circle/line distance and segment-boundary relation | `classify_circle_line2`, `classify_circle_segment2` | The native line metric merges secancy and tangency. An ignored regression records the clamping. Segment penetration alone gives no boundary count. |
 | `circle-point-distance` | matched | center distance minus radius | Hyper center norm minus radius / supporting-circle APIs | Signed values agree for the tested points. The bridge now preserves integer radii above 2⁵³ through subtraction. |
@@ -558,7 +563,7 @@ the observations remain reviewable even though that checkout has no commit ID.
 ### Source-only exactCore hazards outside the differential count
 
 These observations were found while tracing the compared implementations. They
-are not included among the 12 divergent rows because the harness has no safe,
+are not included among the 13 divergent rows because the harness has no safe,
 same-contract pair for them. They have not been repaired in either subject tree.
 
 - **`Circle2d` object lifetime and initialization.** In

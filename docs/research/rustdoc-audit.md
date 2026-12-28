@@ -63702,6 +63702,92 @@ Local evidence branch `rustdoc-oracle-linear-20261228` at
 `e8a2fbfe024b11cacf2446a8c5b4dfd206c06dca` retains `docs/evidence/2026-12-28-oracle-linear`
 (172 files, 466,606 bytes, digest `1e761ee747799668bcf9669a260bad53eec2a80eb3b67a064737ce50cf2a8305`).
 
+## Planar line and segment observations (28 December 2026)
+
+At `bd26433ef` traced strict betweenness, the seven line and four
+segment selectors and the supporting-line intersection through
+`crates/comparisons/src/lib.rs`, `crates/comparisons/cpp/exactcore_oracle.h`
+and `crates/comparisons/cpp/exactcore_oracle.cpp`. P6, P28–30 and
+P35–37 apply to signed integer XY input, native ownership, failure and
+the limits of projected evidence. The harness observes the pinned
+implementation and has no authority over modeling decisions.
+
+**Reproduction.** The parent returned status one and Rust `None`
+for distinct parallels, coincident supports and a zero direction
+in either position. CORE constructs a line for coincidence despite
+reporting dimension −1. The adapter discarded that object type.
+The retained constructor accepted an invalid line. The original
+point and axis calls required padding and the Rust intersection
+wrapper panicked on failure. The C relation functions read points
+before rejecting unknown selectors and had no length argument.
+
+Reviewed `crates/comparisons/src/lines.rs` and
+`crates/comparisons/cpp/line2_inputs.h`. The [new queries](../MIGRATIONS.md#planar-line-and-segment-observations-2026-12-28)
+check exact arity and distinguish missing directions, signed
+observations and failures. Point coordinates commit together after
+finite projection. The native allocation test in
+`crates/comparisons/tests/native_allocations.cpp` checks refusal and
+retry with both output slots prefilled.
+
+Intersecting the full signed axes projected the origin to (2⁻¹³⁶, 0)
+on the parent. The first new regression failed identically. The
+[determinant bound](../../crates/comparisons/INTEGRATION.md#planar-line-and-segment-observations)
+now resolves a zero in the native enclosure without treating a nearby
+point as equal. Both signs of 1/(1+(2⁶³−1)²) remain nonzero. A separate
+C11 probe checked 3,320 pairs against rational arithmetic, including
+2,684 point results, 574 coincident pairs and 62 distinct parallels.
+Maximum observed difference from the converted rational points was
+zero units of the last place. This does not establish general correct
+rounding. The [cost record](feature-tradeoffs.md#planar-line-and-segment-observations-28-december-2026)
+includes the additional work for the origin.
+
+Reviewed the affected cases and their evidence in
+`crates/comparisons/tests/geometry_2d.rs`, `crates/comparisons/tests/curves.rs`
+and `crates/comparisons/tests/paths.rs`. A singleton inside another
+segment gives native dimension one in both orders. Hyperlimit reports
+endpoint contact. The active curve test checks native membership
+against explicit zero-length rejection. The three original ignored
+equality controls still fail for the same reasons. Updated the
+linear geometry rows in `crates/comparisons/coverage/comparable-api.tsv`
+and the checks in `crates/comparisons/tests/coverage_manifest.rs` for
+the active singleton witness and every named relation wrapper.
+
+Checked the relevant inputs and result checks in
+`crates/comparisons/src/relation_benchmark.rs`,
+`crates/comparisons/cpp/exactcore_bench.cpp`,
+`crates/comparisons/cpp/exactcore_bench.h` and the callers in
+`crates/comparisons/benches/comparable.rs`,
+`crates/comparisons/benches/curves.rs` and
+`crates/comparisons/benches/paths.rs`. The retained integer conversion
+has a decimal path for platforms with narrow long. Only LP64 ran.
+Historical campaigns remain separate from the current counts in
+`crates/comparisons/COMPARISON_REPORT.md` and the discrepancy summary
+in `crates/comparisons/README.md`.
+
+**Checks.** Verified 85 CORE files at `e9b4e4af4` and MPFR 4.2.2
+development inputs. Serial tests passed 138 with 13 ignored by
+default and 179 with 18 ignored under all features. The release
+subset passed 90 with five ignored. Passed 465 comparable, curve
+and path smoke cases, 26 comparison tooling tests including the
+optimized repeat, C++ syntax checks, standalone all-feature all-target
+Clippy with warnings denied and both formatting checks. Full CI
+remains waived.
+
+Nightly Rustdoc initially flagged an undocumented point tuple field.
+After correction, checked 385 library declarations, 24 fields,
+37 private and 30 public derived methods and links on 287 private
+and 147 public pages. JSON also covered 398 test-mode library
+declarations, five integration binaries and 39 benchmark declarations.
+Expanded registrations matched 45 library and 50 integration tests.
+Passed 15 Rustdoc and 14 interval tool tests. Counted 1,265 documented
+block locals and 101,507 literal comments among 103,305 parsed
+declarations. Another 1,795 modules used inner documentation and
+three included READMEs. Semantic review remains open.
+
+Local evidence branch `rustdoc-oracle-line2-20261228` at
+`e0e4998eeccf903a5befc5f6d7c766b75707adc0` retains `docs/evidence/2026-12-28-oracle-line2`
+(112 files, 334,611 bytes, digest `dba96c19386c0b758ad32c15daedf2c15836b54855e3979ad8a2feb11b60c3ef`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -63712,11 +63798,13 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [linear projections](#linear-comparison-projections-28-december-2026)
-into `line2_relation`, `line2_intersection` and `segment2_relation`
-in `crates/comparisons/src/lib.rs`. Check coordinate arity, selectors,
-integer conversion, degeneracies and whether the interface distinguishes
-topology from query failure. Revisit the unequal outputs of the two
+actually run for each adapter. Follow [singleton contact](#planar-line-and-segment-observations-28-december-2026)
+into `SegmentIntersection::has_positive_length_overlap` in
+`crates/hyperlimit/src/classify.rs` and all callers, including
+coplanar tests and constrained triangulation. Check identical point
+segments and retain source evidence where dimensions matter. Continue
+the planar oracle review with distance and circle queries in
+`crates/comparisons/src/lib.rs`. Revisit the unequal outputs of the two
 inverse workloads before drawing timing comparisons.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values

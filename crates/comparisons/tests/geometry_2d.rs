@@ -1,13 +1,19 @@
 //! Compare exact planar predicates on small integer inputs with a serialized
-//! native oracle. Discrete comparisons preserve the native status code.
+//! native oracle. Checked line queries keep failures separate from signed results.
 //! Metrics and constructed point coordinates use finite binary64 views.
 //! Ignored tests state the expected geometry for known oracle discrepancies.
 
 use std::cmp::Ordering;
 
+use exactcore_hyper_comparison::lines::{
+    Line2IntersectionProjection, between2, line2_coincident, line2_contains, line2_horizontal,
+    line2_intersection_projection, line2_orientation, line2_parallel, line2_reported_dimension,
+    line2_vertical, segment2_coincident, segment2_contains, segment2_parallel,
+    segment2_reported_dimension,
+};
 use exactcore_hyper_comparison::{
-    area2, between2, circle2_relation, incircle2, line2_intersection, line2_point_distance,
-    line2_relation, orientation2, point2_distance, segment2_point_distance, segment2_relation,
+    area2, circle2_relation, incircle2, line2_point_distance, orientation2, point2_distance,
+    segment2_point_distance,
 };
 use hyperlimit::{
     CircleLineRelation, CircleSegmentRelation, LineSide, Point2, PointSegmentLocation,
@@ -124,7 +130,7 @@ fn orientation_area_line_side_and_collinearity_match() {
         let hyper_sign = orient2(&a, &b, &query, POLICY).value().unwrap();
         assert_eq!(orientation2(coordinates), sign_number(hyper_sign));
         assert_eq!(
-            line2_relation(0, &[coordinates.as_slice(), &[0, 0]].concat()),
+            line2_orientation(coordinates).unwrap(),
             exactcore_line_side_number(
                 classify_point_line(&a, &b, &query, POLICY).value().unwrap()
             ),
@@ -133,8 +139,8 @@ fn orientation_area_line_side_and_collinearity_match() {
         let hyper_area = orient2d_value(&a, &b, &query).to_f64_lossy().unwrap();
         assert_close(area2(coordinates), hyper_area, "twice signed area");
         assert_eq!(
-            line2_relation(1, &[coordinates.as_slice(), &[0, 0]].concat()),
-            i32::from(hyper_sign == Sign::Zero),
+            line2_contains(coordinates).unwrap(),
+            hyper_sign == Sign::Zero,
         );
     }
 }
@@ -159,23 +165,21 @@ fn strict_between_and_closed_segment_point_classification_match() {
             .unwrap();
         assert_eq!(hyper, expected);
         assert_eq!(
-            between2(coordinates),
+            between2(coordinates).unwrap(),
             hyper == PointSegmentLocation::OnSegment
         );
 
-        let padded = [
+        let segment_query = [
             coordinates[0],
             coordinates[1],
             coordinates[4],
             coordinates[5],
             coordinates[2],
             coordinates[3],
-            0,
-            0,
         ];
         assert_eq!(
-            segment2_relation(0, &padded),
-            i32::from(point_on_segment(&a, &b, &query, POLICY).value().unwrap()),
+            segment2_contains(segment_query).unwrap(),
+            point_on_segment(&a, &b, &query, POLICY).value().unwrap(),
         );
     }
 }
@@ -183,7 +187,7 @@ fn strict_between_and_closed_segment_point_classification_match() {
 #[test]
 /// Compare parallelism, coincidence, axis direction and unique intersection
 /// coordinates on four pairs of nondegenerate lines.
-fn line_relations_and_exact_intersection_construction_match() {
+fn line_relations_and_projected_intersections_match() {
     let cases = [
         [0, 0, 4, 4, 0, 4, 4, 0],
         [0, 0, 4, 0, 0, 3, 4, 3],
@@ -210,7 +214,7 @@ fn line_relations_and_exact_intersection_construction_match() {
         .value()
         .expect("integer directions must certify")
             == Sign::Zero;
-        assert_eq!(line2_relation(2, &coordinates), i32::from(parallel));
+        assert_eq!(line2_parallel(coordinates).unwrap(), parallel);
 
         let coincident = classify_point_line(&a, &b, &c, POLICY)
             .value()
@@ -220,9 +224,22 @@ fn line_relations_and_exact_intersection_construction_match() {
                 .value()
                 .expect("integer point incidence must certify")
                 == LineSide::On;
-        assert_eq!(line2_relation(4, &coordinates), i32::from(coincident));
+        assert_eq!(line2_coincident(coordinates).unwrap(), coincident);
 
-        let core_point = line2_intersection(coordinates);
+        let core_point = match line2_intersection_projection(coordinates).unwrap() {
+            Line2IntersectionProjection::Point(p) => {
+                assert!(!parallel);
+                Some(p)
+            }
+            Line2IntersectionProjection::Parallel => {
+                assert!(parallel && !coincident);
+                None
+            }
+            Line2IntersectionProjection::Coincident => {
+                assert!(coincident);
+                None
+            }
+        };
         let hyperlimit::PredicateOutcome::Decided {
             value: hyper_point,
             certainty: hyperlimit::Certainty::Exact | hyperlimit::Certainty::Filtered,
@@ -243,16 +260,16 @@ fn line_relations_and_exact_intersection_construction_match() {
                 hyper.y.to_f64_lossy().unwrap(),
                 "line intersection y",
             );
-            assert_eq!(line2_relation(3, &coordinates), 0);
+            assert_eq!(line2_reported_dimension(coordinates).unwrap(), 0);
         }
 
         assert_eq!(
-            line2_relation(5, &coordinates),
-            i32::from(coordinates[0] == coordinates[2]),
+            line2_vertical(coordinates[..4].try_into().unwrap()).unwrap(),
+            coordinates[0] == coordinates[2],
         );
         assert_eq!(
-            line2_relation(6, &coordinates),
-            i32::from(coordinates[1] == coordinates[3]),
+            line2_horizontal(coordinates[..4].try_into().unwrap()).unwrap(),
+            coordinates[1] == coordinates[3],
         );
     }
 }
@@ -279,13 +296,13 @@ fn segment_intersection_topology_matches() {
             .unwrap();
         assert_eq!(hyper, expected);
 
-        let core_dimension = segment2_relation(1, &coordinates);
+        let core_dimension = segment2_reported_dimension(coordinates).unwrap();
         assert!((-1..=1).contains(&core_dimension));
         assert_eq!(core_dimension != -1, hyper.intersects());
         assert_eq!(core_dimension == 1, hyper.has_positive_length_overlap());
         assert_eq!(
-            segment2_relation(2, &coordinates),
-            i32::from(hyper == SegmentIntersection::Identical)
+            segment2_coincident(coordinates).unwrap(),
+            hyper == SegmentIntersection::Identical
         );
 
         let parallel = orient2(
@@ -303,7 +320,7 @@ fn segment_intersection_topology_matches() {
         .value()
         .expect("integer directions must certify")
             == Sign::Zero;
-        assert_eq!(segment2_relation(3, &coordinates), i32::from(parallel));
+        assert_eq!(segment2_parallel(coordinates).unwrap(), parallel);
     }
 }
 
@@ -436,7 +453,7 @@ proptest! {
         prop_assume!(coordinates[4] != coordinates[6] || coordinates[5] != coordinates[7]);
         let [a, b, c, d] = points(coordinates);
         let hyper = classify_segment_intersection(&a, &b, &c, &d, POLICY).value().unwrap();
-        let core = segment2_relation(1, &coordinates);
+        let core = segment2_reported_dimension(coordinates).unwrap();
         prop_assert!((-1..=1).contains(&core));
         prop_assert_eq!(core != -1, hyper.intersects());
         prop_assert_eq!(core == 1, hyper.has_positive_length_overlap());
@@ -448,7 +465,7 @@ proptest! {
 /// Require dimension one for a shared supporting line despite the parallel-first oracle test.
 fn exactcore_coincident_lines_report_disjoint_dimension() {
     let coordinates = [0, 0, 4, 4, 2, 2, 8, 8];
-    assert_eq!(line2_relation(3, &coordinates), 1);
+    assert_eq!(line2_reported_dimension(coordinates).unwrap(), 1);
 }
 
 #[test]
@@ -456,8 +473,11 @@ fn exactcore_coincident_lines_report_disjoint_dimension() {
 /// Record the sign disagreement between the directed line and free orientation tests.
 fn exactcore_line_member_orientation_does_not_match_free_orientation2d() {
     let coordinates = [0, 0, 5, 0, 1, 3];
-    let padded = [0, 0, 5, 0, 1, 3, 0, 0];
-    assert_eq!(line2_relation(0, &padded), orientation2(coordinates));
+
+    assert_eq!(
+        line2_orientation(coordinates).unwrap(),
+        orientation2(coordinates)
+    );
 }
 
 #[test]
@@ -472,8 +492,8 @@ fn exactcore_circle_line_distance_is_not_a_signed_boundary_distance() {
 #[test]
 fn strict_between_benchmark_uses_the_middle_point() {
     use exactcore_hyper_comparison::PreparedBenchmark;
-    assert!(between2([0, 0, 6, 1, 12, 2]));
-    assert!(!between2([0, 0, 12, 2, 6, 1]));
+    assert!(between2([0, 0, 6, 1, 12, 2]).unwrap());
+    assert!(!between2([0, 0, 12, 2, 6, 1]).unwrap());
     PreparedBenchmark::new("geometry2.strict_between")
         .unwrap()
         .run_iterations(2)
@@ -498,4 +518,87 @@ fn circle_distance_preserves_integer_radii_before_subtraction() {
         ],
         [-1.0, 0.0, 1.0, 1.0, 0.0]
     );
+}
+
+/// The intersection object retains its full dimension even though the
+/// separate parallel-first dimension predicate gives the disjoint code.
+#[test]
+fn coincident_lines_return_a_line_despite_the_dimension_report() {
+    let same = [0, 0, 4, 4, 2, 2, 8, 8];
+    assert_eq!(line2_reported_dimension(same), Ok(-1));
+    assert_eq!(line2_coincident(same), Ok(true));
+    assert_eq!(
+        line2_intersection_projection(same),
+        Ok(Line2IntersectionProjection::Coincident)
+    );
+    let parallel = [0, 0, 4, 4, 2, 3, 8, 9];
+    assert_eq!(line2_reported_dimension(parallel), Ok(-1));
+    assert_eq!(line2_coincident(parallel), Ok(false));
+    assert_eq!(
+        line2_intersection_projection(parallel),
+        Ok(Line2IntersectionProjection::Parallel)
+    );
+}
+
+/// A singleton strictly inside a longer closed segment contributes one
+/// common point in either operand order. CORE reports dimension one.
+#[test]
+fn singleton_segment_contact_has_zero_dimension() {
+    for coords in [[1, 0, 1, 0, 0, 0, 3, 0], [0, 0, 3, 0, 1, 0, 1, 0]] {
+        let [a, b, c, d] = points(coords);
+        assert_eq!(
+            classify_segment_intersection(&a, &b, &c, &d, POLICY).value(),
+            Some(SegmentIntersection::EndpointTouch)
+        );
+        assert_eq!(segment2_reported_dimension(coords), Ok(1));
+        assert_eq!(segment2_coincident(coords), Ok(false));
+    }
+    let both = [1, 0, 1, 0, 1, 0, 1, 0];
+    assert_eq!(segment2_coincident(both), Ok(true));
+    assert_eq!(segment2_reported_dimension(both), Ok(1));
+    assert_eq!(segment2_contains([1, 0, 1, 0, 1, 0]), Ok(true));
+    assert_eq!(segment2_contains([1, 0, 1, 0, 2, 0]), Ok(false));
+    assert_eq!(between2([1, 0, 1, 0, 1, 0]), Ok(false));
+}
+
+/// Neighboring exact vertical lines remain distinct even when the
+/// projected intersection with y = 1 loses a unit in x.
+#[test]
+fn line_projection_does_not_determine_incidence() {
+    let x = (1_i64 << 53) + 1;
+    assert_eq!(line2_contains([x, 0, x, 2, x - 1, 1]), Ok(false));
+    assert_eq!(line2_contains([x, 0, x, 2, x, 1]), Ok(true));
+    assert_eq!(
+        line2_intersection_projection([x, 0, x, 2, x - 1, 1, x + 1, 1]),
+        Ok(Line2IntersectionProjection::Point([(x - 1) as f64, 1.]))
+    );
+    assert_eq!(
+        line2_intersection_projection([x, 0, x, 2, x - 1, 0, x - 1, 2]),
+        Ok(Line2IntersectionProjection::Parallel)
+    );
+    let lo = i64::MIN;
+    let hi = i64::MAX;
+    assert_eq!(
+        line2_intersection_projection([lo, 0, hi, 0, 0, lo, 0, hi]),
+        Ok(Line2IntersectionProjection::Point([0., 0.]))
+    );
+    assert_eq!(between2([lo, 0, 0, 0, hi, 0]), Ok(true));
+}
+
+/// The lines y = n x and x + n y = 1 meet at x = 1/(1+n²).
+/// Reflect both across the y axis to test the opposite nonzero sign.
+/// At n = 2⁶³−1 the projected magnitude rounds to 2⁻¹²⁶.
+#[test]
+fn small_rational_intersections_survive_zero_resolution() {
+    let n = i64::MAX;
+    for sign in [-1, 1] {
+        let input = [0, 0, sign, n, sign, 0, sign * (1 - n), 1];
+        assert_eq!(
+            line2_intersection_projection(input),
+            Ok(Line2IntersectionProjection::Point([
+                sign as f64 * 2_f64.powi(-126),
+                2_f64.powi(-63)
+            ]))
+        );
+    }
 }

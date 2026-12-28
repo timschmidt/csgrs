@@ -25,6 +25,7 @@
 #include "empty_circle_complex.h"
 #include "exactcore_bench.h"
 #include "linear_inputs.h"
+#include "line2_inputs.h"
 
 /*
  * This file is deliberately benchmark-specific. The correctness oracle keeps
@@ -92,7 +93,9 @@ bool begins_with(const std::string &id, const char *prefix) {
 }
 
 CORE::BigInt integer(std::int64_t value) {
-  return CORE::BigInt(static_cast<long>(value));
+  if (std::numeric_limits<long>::digits >= std::numeric_limits<std::int64_t>::digits)
+    return CORE::BigInt(static_cast<long>(value));
+  return CORE::BigInt(std::to_string(value));
 }
 
 CORE::BigRat rational(std::int64_t numerator, std::int64_t denominator) {
@@ -635,6 +638,8 @@ struct Lines2 {
 ec_benchmark_fixture *line2_relation_fixture(int operation,
                                              const std::int64_t *coordinates,
                                              int expected) {
+  const auto used = comparison_lines::line_count(operation);
+  if (!used || !comparison_lines::directions(coordinates, used)) return 0;
   const std::shared_ptr<Lines2> state(new Lines2(coordinates));
   switch (operation) {
   case 0:
@@ -709,6 +714,8 @@ struct Segments2 {
 ec_benchmark_fixture *
 segment2_relation_fixture(int operation, const std::int64_t *coordinates,
                           int expected) {
+  if (!comparison_lines::segment_count(operation) ||
+      (operation == 3 && !comparison_lines::directions(coordinates, 8))) return 0;
   const std::shared_ptr<Segments2> state(new Segments2(coordinates));
   switch (operation) {
   case 0:
