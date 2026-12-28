@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use exactcore_hyper_comparison::delaunay_dt4;
+use exactcore_hyper_comparison::empty_circle_triples;
 use hypertri::{
     ExactPoint, Point2, PointD, PredicatePolicy, Real, TriangulationCertainty, TriangulationContext,
 };
@@ -44,7 +44,7 @@ fn checked_cells(
 
 /// Drop native winding and iteration order after checking each index triple.
 fn canonical_core(points: &[[i64; 2]]) -> BTreeSet<[usize; 3]> {
-    let cells = delaunay_dt4(points).unwrap();
+    let cells = empty_circle_triples(points).unwrap();
     checked_cells(
         points.len(),
         cells
@@ -92,6 +92,40 @@ fn canonical_hyper_triangulation(points: &[[i64; 2]]) -> BTreeSet<[usize; 3]> {
 #[should_panic(expected = "repeated triangle")]
 fn repeated_triangle_is_not_silently_deduplicated() {
     checked_cells(3, [[0, 1, 2], [2, 1, 0]]);
+}
+
+/// Distinct occurrences of the origin generate two triples with
+/// opposite windings. A triple containing both origins is degenerate.
+#[test]
+fn empty_circle_triples_keep_duplicate_site_indices() {
+    let sites = [[0, 0], [4, 0], [0, 4], [0, 0]];
+    assert_eq!(
+        empty_circle_triples(&sites).unwrap(),
+        [[0, 1, 2], [1, 2, 3]]
+    );
+    for n in 0..3 {
+        assert!(empty_circle_triples(&sites[..n]).unwrap().is_empty());
+    }
+}
+
+/// At the signed limits a unit displacement is lost in binary64.
+/// Keep all four exact ties on each translated square, then exclude
+/// the outer triangles of a square spanning the full i64 range.
+#[test]
+fn empty_circle_triples_preserve_extreme_integer_coordinates() {
+    for x in [i64::MIN, i64::MAX - 1] {
+        let square = [[x, x], [x + 1, x], [x + 1, x + 1], [x, x + 1]];
+        assert_eq!(
+            empty_circle_triples(&square).unwrap(),
+            [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]]
+        );
+    }
+    let (lo, hi) = (i64::MIN, i64::MAX);
+    let sites = [[lo, lo], [hi, lo], [hi, hi], [lo, hi], [0, 0]];
+    assert_eq!(
+        empty_circle_triples(&sites).unwrap(),
+        [[0, 1, 4], [0, 3, 4], [1, 2, 4], [2, 3, 4]]
+    );
 }
 
 /// Reject coincident site coordinates before attempting to classify their cells.
@@ -215,7 +249,7 @@ proptest! {
 fn duplicate_point_preconditions_match() {
     let points = [[0, 0], [4, 0], [0, 4], [0, 0]];
     let hyper_points = points.iter().copied().map(point_d).collect::<Vec<_>>();
-    let core = delaunay_dt4(&points);
+    let core = empty_circle_triples(&points);
     let hyper = hypertri::nd::delaunay_complex(&CONTEXT, &hyper_points);
     assert_eq!(core.is_err(), hyper.is_err());
 }

@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Empty-circle comparison storage (27 December 2026)
+
+**Keep a single checked transfer of the completed list.** The
+[oracle review](rustdoc-audit.md#empty-circle-comparison-oracle-27-december-2026)
+reproduced four allocation aborts on `399837017`. Original site order
+and exact triples matched the parent. Both versions use the same
+native scan. Reconsider the transfer if larger inputs require an
+explicit native work or memory budget.
+
+| Fixture | Triples | Parent Rust peak (bytes) | Final Rust peak (bytes) | Rust bytes held in either result |
+| --- | ---: | ---: | ---: | ---: |
+| 48 collinear sites | 0 | 208,320 | 0 | 0 |
+| Six-site fan | 5 | 396 | 60 | 60 |
+| Eight cocircular sites | 56 | 1,472 | 672 | 672 |
+| Repeated origin | 2 | 136 | 24 | 24 |
+
+Each final call made zero or one Rust allocation. The temporary
+streaming implementation retained 36, 96 and 24 extra bytes in
+the three nonempty results and was discarded. The counters cover
+requested Rust payloads from entry to result drop. The native list
+overlaps the Rust copy. C++ allocation, allocator overhead, RSS and
+stack are outside the table.
+
+Six alternating pairs on one CPU measured 2,000 complete scans of
+the fan per sample after 20 warmups, with the ordered result checked
+each time. Median per-call times were 85,500 and 83,689 ns on this
+host. The development probe text shrank by 117 bytes. The comparison
+harness is unpublished. No general speedup or shipped size claim follows.
+
 ### HyperDRC report buffers and sampled widths (27 December 2026)
 
 **Keep checked copies and direct aggregation of report leaves.**

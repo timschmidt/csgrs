@@ -59,6 +59,31 @@ concurrent deallocation failure. The `memory-profile` feature remains separate
 from timed Criterion measurements. Existing ignored tests are retained known
 contract differences or failures; they do not count as passing comparisons.
 
+## Empty-circle triples
+
+`empty_circle_triples` borrows the interleaved coordinates of a slice of
+`[i64; 2]`. The [native scan](cpp/empty_circle_complex.h) lifts each
+integer exactly, rejects collinear triples and tests strict interior
+membership using the orientation and incircle signs. A zero incircle
+determinant keeps the tie. Indices identify input occurrences, including
+distinct sites with equal coordinates.
+
+The one-shot C entry point `ec_empty_circle_triples` returns a status.
+It lends a nonempty result to the receiver once, with the total number
+of **indices**. The receiver must copy them before returning. No pointer
+survives the call. The Rust receiver checks for complete triples and
+reserves their exact count. A failure drops the private result. An empty
+answer needs no receiver call or Rust allocation. Both the native list
+and Rust copy are live during a successful transfer. The retained
+benchmark checks its native list directly.
+
+See [the C declaration](cpp/exactcore_oracle.h) for argument and status
+rules. Native exception handling cannot recover from a process abort.
+The [allocation tests](tests/empty_circle_storage.rs) inject Rust
+allocation refusals. The [index tests](tests/triangulation.rs) cover
+duplicate occurrences, full-range integer coordinates and the distinction
+between cocircular triples and a tie-broken triangulation.
+
 ## Verify the original import
 
 From `crates/comparisons` in the CSGRS checkout, pass a local clone of

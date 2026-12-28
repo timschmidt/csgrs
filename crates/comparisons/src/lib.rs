@@ -26,7 +26,7 @@
 //! Supply valid divisors and nondegenerate supports where required.
 
 use hyperlimit::{Certainty, PredicateOutcome};
-use std::ffi::{CStr, CString, c_char, c_double, c_int};
+use std::ffi::{CStr, CString, c_char, c_double, c_int, c_void};
 use std::fmt;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -355,12 +355,13 @@ unsafe extern "C" {
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
-    /// Enumerate empty-circle triples of input indices. Return −3 if capacity is insufficient.
-    fn ec_delaunay_dt4(
+    /// Borrow interleaved coordinates. Deliver a nonempty result in one
+    /// synchronous call with the flat index count. No pointers are retained.
+    fn ec_empty_circle_triples(
         xy: *const i64,
         point_count: usize,
-        triangle_indices: *mut u32,
-        triangle_capacity: usize,
+        receive: Option<unsafe extern "C" fn(*mut c_void, *const u32, usize) -> c_int>,
+        context: *mut c_void,
     ) -> c_int;
 }
 
@@ -1341,41 +1342,156 @@ pub fn bivariate_resultant_eval(
     })
 }
 
-/// Runs an independent exact O(n⁴) empty-circle enumeration using exactCorelib
-/// scalar arithmetic. The name is retained for compatibility with the original
-/// comparison operation. The output buffer reserves space for all triples.
-/// Cocircular inputs can yield overlapping cells. Duplicate coordinates
-/// receive no separate rejection in this adapter.
-pub fn delaunay_dt4(points: &[[i64; 2]]) -> Result<Vec<[u32; 3]>, OracleError> {
-    let flattened: Vec<i64> = points.iter().flatten().copied().collect();
-    let capacity = points
-        .len()
-        .saturating_mul(points.len().saturating_sub(1))
-        .saturating_mul(points.len().saturating_sub(2))
-        / 6;
-    let mut triangles = vec![0_u32; 3 * capacity.max(1)];
-    // SAFETY: input has two coordinates per point and output has three indices per slot.
+/// Copy the complete native result with one checked reservation. Reject
+/// malformed buffers (−1), incomplete triples (−2), unrepresentable sizes
+/// (−6) and allocation refusal (−3). Contain unwinding panics (255).
+///
+/// # Safety
+/// For a well-formed shape, the caller must lend a live contiguous array
+/// of `count` indices and exclusive access to the fresh output vector in
+/// `context`. The buffers must not overlap.
+unsafe extern "C" fn receive_triples(
+    context: *mut c_void,
+    indices: *const u32,
+    count: usize,
+) -> c_int {
+    if context.is_null() || indices.is_null() {
+        return -1;
+    }
+    if count > isize::MAX as usize / size_of::<u32>() {
+        return -6;
+    }
+    if !count.is_multiple_of(3) {
+        return -2;
+    }
+    std::panic::catch_unwind(|| {
+        // SAFETY: both borrows end before the native vector is destroyed.
+        // The shape checks establish a representable slice of complete triples.
+        let cells = unsafe { std::slice::from_raw_parts(indices.cast::<[u32; 3]>(), count / 3) };
+        let triples = unsafe { &mut *context.cast::<Vec<[u32; 3]>>() };
+        if triples.try_reserve_exact(cells.len()).is_err() {
+            return -3;
+        }
+        triples.extend_from_slice(cells);
+        0
+    })
+    .unwrap_or(255)
+}
+
+/// Enumerate noncollinear site triples whose open circumdisk contains no
+/// input point. Return increasing zero-based indices in lexicographic order.
+/// Coincident sites keep distinct indices. A cocircular square contributes
+/// all four triples, which overlap. Fewer than three sites or a collinear
+/// input yield an empty vector.
+///
+/// The exactCore scalar scan uses O(n⁴) predicates, O(n) input expressions
+/// and storage proportional to the accepted triples (up to O(n³)). The
+/// native index list stays live during the single Rust copy. These
+/// counts do not bound scalar work or memory. Use small comparison fixtures.
+/// The caller receives no partial result. [`OracleError::status`] distinguishes
+/// missing arguments (−1), incomplete native triples (−2),
+/// an output reservation failure (−3), a native exception (−4), a caught
+/// native allocation failure (−5), an unrepresentable buffer size or site
+/// index (−6), and a caught Rust panic (255). Aborting allocators and native
+/// assertions can still terminate the process.
+pub fn empty_circle_triples(points: &[[i64; 2]]) -> Result<Vec<[u32; 3]>, OracleError> {
+    let mut triples = Vec::new();
+    // SAFETY: the flat view borrows two consecutive coordinates per site.
+    // The native scan only reads the input and uses the output exclusively
+    // through receive_triples before returning. Neither pointer escapes.
     let status = unsafe {
-        ec_delaunay_dt4(
-            flattened.as_ptr(),
+        ec_empty_circle_triples(
+            points.as_flattened().as_ptr(),
             points.len(),
-            triangles.as_mut_ptr(),
-            capacity.max(1),
+            Some(receive_triples),
+            std::ptr::from_mut(&mut triples).cast(),
         )
     };
-    status_result(status, "delaunay_dt4")?;
-    Ok(triangles[..3 * status as usize]
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|triangle| [triangle[0], triangle[1], triangle[2]])
-        .collect())
+    if status != 0 {
+        return Err(OracleError {
+            status,
+            operation: "empty_circle_triples",
+        });
+    }
+    Ok(triples)
 }
 
 #[cfg(test)]
 /// Check static linkage and retained fixture lifetime across the C ABI.
 mod smoke_tests {
     use super::*;
+
+    /// Null arguments and an impossible site count fail before any
+    /// coordinate access. A tied scan forwards the receiver status once.
+    #[test]
+    fn empty_circle_scan_checks_inputs_and_stops_at_refusal() {
+        /// Count the indices delivered and reject the result with a distinct
+        /// positive status, which must never become a successful count.
+        ///
+        /// # Safety
+        /// The context must point to the test's exclusively borrowed counter.
+        unsafe extern "C" fn stop(context: *mut c_void, _: *const u32, count: usize) -> c_int {
+            // SAFETY: the test supplies its counter for this synchronous call.
+            let record = unsafe { &mut *context.cast::<(usize, usize)>() };
+            record.0 += 1;
+            record.1 = count;
+            255
+        }
+        let sites = [0_i64, 0, 4, 0, 4, 4, 0, 4];
+        let xy = sites.as_ptr();
+        let mut calls = (0_usize, 0_usize);
+        let context = std::ptr::from_mut(&mut calls).cast();
+        // SAFETY: invalid shapes and nulls are defined rejection cases.
+        // The only accepted nonempty input has four complete pairs and a
+        // receiver borrowing the counter until this call returns.
+        unsafe {
+            assert_eq!(
+                ec_empty_circle_triples(std::ptr::null(), 0, Some(stop), context),
+                0
+            );
+            assert_eq!(
+                ec_empty_circle_triples(std::ptr::null(), 4, Some(stop), context),
+                -1
+            );
+            assert_eq!(ec_empty_circle_triples(xy, 4, None, context), -1);
+            assert_eq!(
+                ec_empty_circle_triples(xy, 4, Some(stop), std::ptr::null_mut()),
+                -1
+            );
+            assert_eq!(
+                ec_empty_circle_triples(xy, usize::MAX, Some(stop), context),
+                -6
+            );
+            #[cfg(target_pointer_width = "64")]
+            assert_eq!(
+                ec_empty_circle_triples(xy, u32::MAX as usize + 2, Some(stop), context),
+                -6
+            );
+            assert_eq!(ec_empty_circle_triples(xy, 4, Some(stop), context), 255);
+        }
+        assert_eq!(calls, (1, 12));
+    }
+
+    /// Malformed native output cannot be truncated to a successful prefix.
+    #[test]
+    fn empty_circle_receiver_rejects_bad_shapes() {
+        let mut output = Vec::<[u32; 3]>::new();
+        let context = std::ptr::from_mut(&mut output).cast();
+        let indices = [0, 1, 2, 3];
+        // SAFETY: invalid counts and null pointers are rejected before access.
+        // The valid call borrows three initialized indices and a fresh vector.
+        unsafe {
+            assert_eq!(receive_triples(context, std::ptr::null(), 3), -1);
+            assert_eq!(
+                receive_triples(std::ptr::null_mut(), indices.as_ptr(), 3),
+                -1
+            );
+            assert_eq!(receive_triples(context, indices.as_ptr(), usize::MAX), -6);
+            assert_eq!(receive_triples(context, indices.as_ptr(), 4), -2);
+            assert_eq!(receive_triples(context, indices.as_ptr(), 3), 0);
+        }
+        assert_eq!(output, [[0, 1, 2]]);
+    }
 
     /// Preserve exceptions and invalid positive statuses separately from false.
     #[test]
@@ -1482,10 +1598,11 @@ mod smoke_tests {
         assert_eq!(polynomial_root_count(&[-2, 0, 1]), 2);
     }
 
-    /// Reuse each native curve, mesh and path fixture twice and reject an unknown ID.
+    /// Reuse the native planar fan, curve, mesh and path fixtures twice and reject an unknown ID.
     #[test]
     fn retained_feature_fixtures_construct_and_run() {
         let feature_operations = [
+            "triangulation.delaunay_complex.checked",
             "curve.line_length.checked",
             "curve.line_side.checked",
             "curve.line_contains_point.checked",

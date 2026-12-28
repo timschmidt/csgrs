@@ -429,7 +429,7 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     let planar = fs::read_to_string(root.join("src/planar_benchmark.rs")).unwrap();
     let (_, native) = planar.split_once("pub fn native_delaunay()").unwrap();
     let (body, _) = native.split_once("\n}").unwrap();
-    assert!(body.contains("crate::delaunay_dt4(&SITES)"));
+    assert!(body.contains("crate::empty_circle_triples(&SITES)"));
     benches.push_str(body);
     for symbol in declared {
         let wrapper = match symbol.as_str() {

@@ -94,9 +94,18 @@ int ec_bivariate_resultant(int eliminate_y, const int64_t *left, const int64_t *
                            size_t x_count, size_t y_count, int64_t retained_value,
                            char *out, size_t out_len);
 
-/* Independent O(n^4) empty-circumcircle enumeration using exactCore scalars. */
-int ec_delaunay_dt4(const int64_t *xy, size_t point_count, uint32_t *triangle_indices,
-                    size_t triangle_capacity);
+/* Borrow point_count consecutive XY pairs. Enumerate noncollinear triples
+ * with an empty open circumdisk in lexicographic index order. For a nonempty
+ * result call receive(context, indices, index_count) once and return its status.
+ * Each consecutive group of three indices names one triple. The receiver
+ * must not retain the pointer, throw, or reenter the oracle. Empty results
+ * return zero without calling receive. Require nonnull receive and context,
+ * and nonnull xy for nonempty input. Status -1 means a missing argument,
+ * -6 an unrepresentable size or index, -5 a caught allocation failure,
+ * and -4 another native exception. */
+int ec_empty_circle_triples(const int64_t *xy, size_t point_count,
+                             int (*receive)(void *, const uint32_t *, size_t),
+                             void *context);
 
 #ifdef __cplusplus
 }

@@ -42,6 +42,14 @@ edge-extension and linear resultant inputs from the two saved regression
 files. They also check separated coplanar triangles and the constant
 resultant independently of the external oracle.
 
+**Qualification update, 2026-12-27.** The [one-shot oracle](INTEGRATION.md#empty-circle-triples)
+now borrows the input and transfers only the actual triples. The ordered
+output on the six-site fan, cocircular and duplicate-site cases remains
+unchanged. Active tests cover the adapter's duplicate-site semantics
+and Hypertri's separate rejection. The ignored equality control below
+continues to identify that domain difference. Older one-shot timings
+include the former worst-case reservation and extra copies.
+
 ## Executive conclusion
 
 There is a substantial, useful common kernel. exactCore and Hyper agree throughout

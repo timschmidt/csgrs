@@ -142,7 +142,7 @@ const FAN: [[u32; 3]; 5] = [[0, 1, 5], [0, 4, 5], [1, 2, 5], [2, 3, 5], [3, 4, 5
 /// Run the one-shot native oracle. Abort the measurement on failure or if
 /// any original index differs from the expected six-site fan.
 pub fn native_delaunay() -> Vec<[u32; 3]> {
-    let cells = crate::delaunay_dt4(&SITES).unwrap();
+    let cells = crate::empty_circle_triples(&SITES).unwrap();
     assert_eq!(cells, FAN, "unexpected native Delaunay cells");
     cells
 }

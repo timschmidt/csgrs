@@ -3,25 +3,34 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
 #include <CORE/CORE.h>
 
 namespace exactcore_hyper_comparison {
 
+// The last original index, not the number of triples, must fit uint32_t.
+inline bool indices_fit(std::size_t count) {
+  return count == 0 || count - 1 <= std::numeric_limits<std::uint32_t>::max();
+}
+
 // Enumerate every nondegenerate point triple whose open circumcircle contains
 // no other input point. Cocircular triples are retained, so the result is a
 // Delaunay complex whose cells may overlap. Append three original indices
 // per cell in lexicographic order. Duplicate coordinates keep their own
-// indices. Both callers supply small equal-length arrays with indices fitting
-// uint32_t. Unequal coordinate lengths give an empty vector. The exhaustive
-// scan takes O(n^4) predicates and can retain O(n^3) indices.
+// indices. Reject unequal coordinate lengths or unrepresentable indices
+// before starting the O(n^4) scan. The vector holds only accepted indices,
+// up to O(n^3) on cocircular inputs.
 inline std::vector<std::uint32_t> exhaustive_empty_circle_complex(
     const std::vector<CORE::Expr> &x,
     const std::vector<CORE::Expr> &y) {
   std::vector<std::uint32_t> cells;
   if (x.size() != y.size())
-    return cells;
+    throw std::invalid_argument("unequal site coordinate lengths");
+  if (!indices_fit(x.size()))
+    throw std::length_error("site index exceeds uint32_t");
 
   const std::size_t point_count = x.size();
   for (std::size_t i = 0; i + 2 < point_count; ++i) {

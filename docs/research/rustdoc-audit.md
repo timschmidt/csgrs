@@ -63428,6 +63428,70 @@ Local evidence branch `rustdoc-drc-selectors-20261227` at
 `216cc94b5e54bee33b9eb604be0f6e4ff9217a68` retains `docs/evidence/2026-12-27-drc-selectors`
 (92 files, 536,771 bytes, digest `064824cc06333e8992e61511391f29979331dd9504d4a5afd68a75b176335a07`).
 
+## Empty-circle comparison oracle (27 December 2026)
+
+On `399837017` reviewed the planar oracle boundary in
+`crates/comparisons/src/lib.rs`, the one-shot fan in
+`crates/comparisons/src/planar_benchmark.rs`, the complete scan in
+`crates/comparisons/cpp/empty_circle_complex.h` and its callers in
+`crates/comparisons/cpp/exactcore_oracle.cpp` and
+`crates/comparisons/cpp/exactcore_bench.cpp`. Checked the C declaration
+in `crates/comparisons/cpp/exactcore_oracle.h` and followed the
+signature through the benchmark and
+`crates/comparisons/coverage/comparable-api.tsv`. The larger files
+were reviewed only along these paths. P6, P19–20, P26–28, P30 and
+P35–37 apply to exact integer sites, original indices and failure.
+
+**Witnesses.** The parent aborted in four separate processes on
+refusal of either the coordinate copy or the worst-case output.
+Even 18 collinear sites requested 9,792 output bytes. The parent
+also cast the number of faces to a signed C integer. This range issue
+was identified by inspection. No billion-face test was attempted.
+
+The [new API](../MIGRATIONS.md#empty-circle-comparison-oracle-2026-12-27)
+borrows the original coordinates. Native arithmetic and predicate
+order remain unchanged. C++ passes the completed flat index array
+and its length to Rust once for a nonempty answer. The receiver rejects
+incomplete triples and reserves the exact count. The returned status
+has no payload. Tests cover null arguments, unrepresentable indices,
+malformed output, nonzero callback status and retry. A separate C11
+client checked all four square triples and receiver refusal. A C++
+probe refused native allocation and verified status −5 and recovery.
+
+Reviewed `crates/comparisons/tests/empty_circle_storage.rs` and
+`crates/comparisons/tests/triangulation.rs` and the oracle mapping
+in `crates/comparisons/tests/coverage_manifest.rs`. The active
+tests check full-range coordinates, opposite windings at duplicate
+sites, 56 ordered ties with one Rust allocation and no Rust allocation
+for an empty answer. The ignored equality control retains the deliberate
+difference with Hypertri's duplicate-site rejection. The
+[storage measurements](feature-tradeoffs.md#empty-circle-comparison-storage-27-december-2026)
+include a discarded streaming implementation. Output can still be cubic,
+predicate count quartic and native allocation outside Rust's control.
+
+**Validation.** Verified 85 exactCorelib files at `e9b4e4af4` and
+the MPFR 4.2.2 development package. Serial tests passed 112 with
+13 ignored in the default configuration and 152 with 18 ignored
+under all features. The comparable benchmark passed 417 smoke cases.
+Both allocation tests passed in release. Ran 26 comparison tooling
+tests including the optimized repeat, repository and standalone
+formatting and standalone all-target all-feature Clippy with warnings
+denied. Full CI remains waived.
+
+Nightly warnings-denied Rustdoc checked 349 library declarations,
+18 fields, 27 private and 20 public derived methods, and links on
+264 private and 132 public pages. Test JSON covered 358 library
+declarations and the three affected integration binaries. Expanded
+registrations matched 36 library and 21 integration tests. Passed
+15 Rustdoc and 14 interval tool tests. Source review found literal
+documentation on 1,264 block locals and 101,441 of 103,236 declarations.
+Another 1,792 modules used inner documentation and three included
+READMEs. These are inventory results. Full semantic review remains open.
+
+Local evidence branch `rustdoc-empty-circles-20261227` at
+`65725ae4a2ab761853ed2354f210732d11ffa542` retains `docs/evidence/2026-12-27-empty-circles`
+(103 files, 347,618 bytes, digest `4b6af6e62658006571edd9b46352123d76f201656dc008c66791dde7da479f41`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -63438,8 +63502,10 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Review the empty-circle enumeration
-name and triple allocation in `crates/comparisons/src/lib.rs`.
+actually run for each adapter. Follow [empty-circle transfer](#empty-circle-comparison-oracle-27-december-2026)
+into `polynomial_isolate_roots` in `crates/comparisons/src/lib.rs`.
+Check degree and length narrowing, pair-buffer refusal, zero-polynomial
+semantics, projection of isolating intervals and benchmark consumers.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

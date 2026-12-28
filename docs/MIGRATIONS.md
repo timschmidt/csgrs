@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Empty-circle comparison oracle (2026-12-27)
+
+Use `empty_circle_triples` in the standalone comparison harness in
+place of `delaunay_dt4`. Its output can contain overlapping triples.
+Index order and the treatment of duplicate sites are unchanged.
+
+C callers now pass a receiver and context to `ec_empty_circle_triples`
+instead of supplying a worst-case output buffer to `ec_delaunay_dt4`.
+The receiver gets a borrowed array and an index count. Copy the result
+during the call. Accept only status zero, including when an empty
+result skips the receiver. See the [handoff and failure rules](../crates/comparisons/INTEGRATION.md#empty-circle-triples).
+
 ## HyperDRC check names and distance arguments (2026-12-27)
 
 Use the same selectors in explicit CLI plans, Rust calls and built-in

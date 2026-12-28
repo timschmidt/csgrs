@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <new>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1094,24 +1095,28 @@ extern "C" int ec_bivariate_resultant(
     }
 }
 
-extern "C" int ec_delaunay_dt4(
+extern "C" int ec_empty_circle_triples(
     const std::int64_t *xy,
     std::size_t point_count,
-    std::uint32_t *triangle_indices,
-    std::size_t triangle_capacity) {
+    int (*receive)(void *, const std::uint32_t *, std::size_t),
+    void *context) {
+    if (!receive || !context || (!xy && point_count != 0)) return -1;
+    if (!exactcore_hyper_comparison::indices_fit(point_count) ||
+        point_count > std::numeric_limits<std::ptrdiff_t>::max() / (2 * sizeof(*xy)))
+        return -6;
+    if (point_count < 3) return 0;
     try {
         std::vector<CORE::Expr> x(point_count), y(point_count);
         for (std::size_t index = 0; index < point_count; ++index) {
             x[index] = integer_expression(xy[2 * index]);
             y[index] = integer_expression(xy[2 * index + 1]);
         }
-        const std::vector<std::uint32_t> cells =
-            exactcore_hyper_comparison::exhaustive_empty_circle_complex(x, y);
-        const std::size_t face_count = cells.size() / 3;
-        if (face_count > triangle_capacity) return -3;
-        for (std::size_t index = 0; index < cells.size(); ++index)
-            triangle_indices[index] = cells[index];
-        return static_cast<int>(face_count);
+        const auto cells = exactcore_hyper_comparison::exhaustive_empty_circle_complex(x, y);
+        return cells.empty() ? 0 : receive(context, cells.data(), cells.size());
+    } catch (const std::length_error &) {
+        return -6;
+    } catch (const std::bad_alloc &) {
+        return -5;
     } catch (...) {
         return -4;
     }

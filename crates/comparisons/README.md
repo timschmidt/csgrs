@@ -207,6 +207,14 @@ The checkout contains substantially more than elementary predicates:
   written exhaustive empty-circumcircle enumeration over exactCorelib's public
   exact scalar types; it does not copy the `dt4` demo implementation.
 
+For planar integer sites, `empty_circle_triples(&sites)` returns
+increasing triples of original indices in lexicographic order. The open
+circumdisk must be empty. A square yields all four triples, so use this
+oracle to compare exhaustive complexes. A triangulator can select a
+diagonal and return only two faces. Duplicate coordinates keep separate
+indices. Use small fixtures because the scan takes up to O(n⁴) predicates
+and can return O(n³) triples. See the [handoff contract](INTEGRATION.md#empty-circle-triples).
+
 The Hyper workspace goes beyond this surface with Bezier/B-spline/NURBS curve
 topology, mesh booleans and B-reps, paths and route constraints, SDFs, voxels,
 rendering carriers, physics, packing, evolutionary search, PCB/circuit tooling,
