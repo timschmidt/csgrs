@@ -122,34 +122,6 @@ CORE::Expr expression(std::int64_t numerator, std::int64_t denominator = 1) {
   return ::Point3d(expression(x), expression(y), expression(z));
 }
 
-template <typename T>
-CORE::Polynomial<T> polynomial(const std::vector<std::int64_t> &coefficients) {
-  if (coefficients.empty())
-    return CORE::Polynomial<T>();
-  std::vector<T> converted(coefficients.size());
-  for (std::size_t index = 0; index < coefficients.size(); ++index) {
-    converted[index] = T(integer(coefficients[index]));
-  }
-  return CORE::Polynomial<T>(static_cast<int>(converted.size() - 1),
-                             &converted[0]);
-}
-
-CORE::BiPoly<CORE::BigInt>
-bivariate(const std::vector<std::int64_t> &coefficients, std::size_t x_count,
-          std::size_t y_count) {
-  std::vector<CORE::Polynomial<CORE::BigInt>> rows;
-  rows.reserve(y_count);
-  for (std::size_t y = 0; y < y_count; ++y) {
-    std::vector<CORE::BigInt> row(x_count);
-    for (std::size_t x = 0; x < x_count; ++x) {
-      row[x] = integer(coefficients[x * y_count + y]);
-    }
-    rows.push_back(
-        CORE::Polynomial<CORE::BigInt>(static_cast<int>(x_count - 1), &row[0]));
-  }
-  return CORE::BiPoly<CORE::BigInt>(rows);
-}
-
 // Keep only the requested observation. The parsed fraction dies
 // before constructing the remaining inputs and the callable.
 int order_target(const CORE::BigRat &target) {
@@ -769,19 +741,10 @@ ec_benchmark_fixture *geometry3_fixture(const std::string &id) {
   return 0;
 }
 
-struct PolynomialState {
-  CORE::Polynomial<CORE::BigInt> left;
-  CORE::Polynomial<CORE::BigInt> right;
-  CORE::BigInt x;
-
-  explicit PolynomialState(bool nonfactor)
-      : left(
-            polynomial<CORE::BigInt>(std::vector<std::int64_t>{-6, 11, -6, 1})),
-        right(polynomial<CORE::BigInt>(nonfactor
-              ? std::vector<std::int64_t>{1, 0, 1}
-              : std::vector<std::int64_t>{2, -3, 1})),
-        x(integer(7)) {}
-};
+// Fixed fixtures use ascending integer coefficients. Each closure captures
+// just the operands it needs so unused inputs never inflate retained bytes.
+using Polynomial = CORE::Polynomial<CORE::BigInt>;
+using Bivariate = CORE::BiPoly<CORE::BigInt>;
 
 // Check the exact projection inside each iteration, before the output dies.
 void observe_integer(const CORE::BigInt &value, int expected) {
@@ -790,102 +753,75 @@ void observe_integer(const CORE::BigInt &value, int expected) {
   benchmark_observe(value);
 }
 
-void observe_degree(const CORE::Polynomial<CORE::BigInt> &value, int expected) {
+void observe_degree(const Polynomial &value, int expected) {
   const int degree = value.getTrueDegree();
   if (degree != expected)
     throw std::runtime_error("unexpected polynomial degree");
   benchmark_observe(degree);
 }
 
+Polynomial cubic() {
+  return Polynomial(std::vector<CORE::BigInt>{-6, 11, -6, 1});
+}
+
+// Construct the pair once. Copying a lambda with two polynomial values
+// would keep three full pairs live during setup.
+struct PolynomialPair {
+  const Polynomial left = cubic();
+  const Polynomial right;
+
+  explicit PolynomialPair(bool nonfactor)
+      : right(nonfactor ? std::vector<CORE::BigInt>{1, 0, 1}
+                        : std::vector<CORE::BigInt>{2, -3, 1}) {}
+};
+
 ec_benchmark_fixture *polynomial_fixture(const std::string &id) {
   if (!begins_with(id, "polynomial."))
     return 0;
   if (is(id, "polynomial.square_free_degree")) {
     // (x - 1)(x + 2)^2 has two distinct factors.
-    const CORE::Polynomial<CORE::BigInt> input =
-        polynomial<CORE::BigInt>(std::vector<std::int64_t>{-4, 0, 3, 1});
+    const Polynomial input(std::vector<CORE::BigInt>{-4, 0, 3, 1});
     return fixture([input]() {
-      CORE::Polynomial<CORE::BigInt> result = input;
+      Polynomial result = input;
       result.sqFreePart();
       observe_degree(result, 2);
     });
   }
-  const std::shared_ptr<PolynomialState> state(
-      new PolynomialState(is(id, "polynomial.monic_remainder_at_7")));
-  if (is(id, "polynomial.horner_at_7"))
-    return fixture([state]() {
-      observe_integer(state->left.eval(state->x), 120);
-    });
-  if (is(id, "polynomial.sum_at_7"))
-    return fixture([state]() {
-      const CORE::Polynomial<CORE::BigInt> result = state->left + state->right;
-      observe_integer(result.eval(state->x), 150);
-    });
-  if (is(id, "polynomial.difference_at_7"))
-    return fixture([state]() {
-      const CORE::Polynomial<CORE::BigInt> result = state->left - state->right;
-      observe_integer(result.eval(state->x), 90);
-    });
-  if (is(id, "polynomial.product_at_7"))
-    return fixture([state]() {
-      const CORE::Polynomial<CORE::BigInt> result = state->left * state->right;
-      observe_integer(result.eval(state->x), 3600);
-    });
-  if (is(id, "polynomial.monic_remainder_at_7"))
-    return fixture([state]() {
-      CORE::Polynomial<CORE::BigInt> result = state->left;
-      result.pseudoRemainder(state->right);
-      observe_integer(result.eval(state->x), 70);
-    });
-  if (is(id, "polynomial.composition_at_7"))
-    return fixture([state]() {
-      const CORE::Polynomial<CORE::BigInt> result =
-          composeHorner(state->left, state->right);
-      observe_integer(result.eval(state->x), 21924);
-    });
-  if (is(id, "polynomial.second_derivative_at_7"))
-    return fixture([state]() {
-      CORE::Polynomial<CORE::BigInt> result = state->left;
-      result.differentiate();
-      result.differentiate();
-      observe_integer(result.eval(state->x), 30);
-    });
-  if (is(id, "polynomial.shared_factor_resultant"))
-    return fixture([state]() {
-      observe_integer(CORE::res(state->left, state->right), 0);
-    });
-  if (is(id, "polynomial.cubic_discriminant"))
-    return fixture([state]() {
+  if (is(id, "polynomial.cubic_discriminant")) {
+    const auto left = cubic();
+    return fixture([left]() {
       // This proxy agrees with the standard discriminant only on some inputs.
-      const CORE::BigInt result = CORE::disc(state->left);
+      const CORE::BigInt result = CORE::disc(left);
       if (result != 4)
         throw std::runtime_error("unexpected cubic discriminant proxy");
       benchmark_observe(result);
     });
-  if (is(id, "polynomial.gcd_degree"))
-    return fixture([state]() {
-      observe_degree(CORE::gcd(state->left, state->right), 2);
-    });
-  if (is(id, "polynomial.sturm_total"))
-    return fixture([state]() {
-      const CORE::Sturm<CORE::BigInt> roots(state->left);
+  }
+  if (is(id, "polynomial.sturm_total")) {
+    const auto left = cubic();
+    return fixture([left]() {
+      const CORE::Sturm<CORE::BigInt> roots(left);
       const int result = roots.numberOfRoots();
       if (result != 3)
         throw std::runtime_error("expected three distinct real roots");
       benchmark_observe(result);
     });
-  if (is(id, "polynomial.sturm_closed_1_2"))
-    return fixture([state]() {
-      const CORE::Sturm<CORE::BigInt> roots(state->left);
+  }
+  if (is(id, "polynomial.sturm_closed_1_2")) {
+    const auto left = cubic();
+    return fixture([left]() {
+      const CORE::Sturm<CORE::BigInt> roots(left);
       const int result =
           roots.numberOfRoots(CORE::BigFloat(1L), CORE::BigFloat(2L));
       if (result != 2)
         throw std::runtime_error("expected both closed endpoints");
       benchmark_observe(result);
     });
-  if (is(id, "polynomial.isolate_cubic"))
-    return fixture([state]() {
-      const CORE::Sturm<CORE::BigInt> roots(state->left);
+  }
+  if (is(id, "polynomial.isolate_cubic")) {
+    const auto left = cubic();
+    return fixture([left]() {
+      const CORE::Sturm<CORE::BigInt> roots(left);
       CORE::BFVecInterval intervals;
       roots.isolateRoots(intervals);
       if (intervals.size() != 3)
@@ -900,41 +836,93 @@ ec_benchmark_fixture *polynomial_fixture(const std::string &id) {
       }
       benchmark_observe(intervals);
     });
+  }
+
+  if (is(id, "polynomial.horner_at_7")) {
+    const auto left = cubic();
+    const CORE::BigInt x(7);
+    return fixture([left, x]() {
+      observe_integer(left.eval(x), 120);
+    });
+  }
+  if (is(id, "polynomial.second_derivative_at_7")) {
+    const auto left = cubic();
+    const CORE::BigInt x(7);
+    return fixture([left, x]() {
+      Polynomial result = left;
+      result.differentiate();
+      result.differentiate();
+      observe_integer(result.eval(x), 30);
+    });
+  }
+
+  const auto pair = std::make_shared<const PolynomialPair>(
+      is(id, "polynomial.monic_remainder_at_7"));
+  if (is(id, "polynomial.shared_factor_resultant"))
+    return fixture([pair]() {
+      observe_integer(CORE::res(pair->left, pair->right), 0);
+    });
+  if (is(id, "polynomial.gcd_degree"))
+    return fixture([pair]() {
+      observe_degree(CORE::gcd(pair->left, pair->right), 2);
+    });
+  const CORE::BigInt x(7);
+  if (is(id, "polynomial.sum_at_7"))
+    return fixture([pair, x]() {
+      const Polynomial result = pair->left + pair->right;
+      observe_integer(result.eval(x), 150);
+    });
+  if (is(id, "polynomial.difference_at_7"))
+    return fixture([pair, x]() {
+      const Polynomial result = pair->left - pair->right;
+      observe_integer(result.eval(x), 90);
+    });
+  if (is(id, "polynomial.product_at_7"))
+    return fixture([pair, x]() {
+      const Polynomial result = pair->left * pair->right;
+      observe_integer(result.eval(x), 3600);
+    });
+  if (is(id, "polynomial.monic_remainder_at_7"))
+    return fixture([pair, x]() {
+      Polynomial result = pair->left;
+      result.pseudoRemainder(pair->right);
+      observe_integer(result.eval(x), 70);
+    });
+  if (is(id, "polynomial.composition_at_7"))
+    return fixture([pair, x]() {
+      const Polynomial result = composeHorner(pair->left, pair->right);
+      observe_integer(result.eval(x), 21924);
+    });
   return 0;
 }
-
-struct BivariateState {
-  CORE::BiPoly<CORE::BigInt> left;
-  CORE::BiPoly<CORE::BigInt> right;
-  CORE::BigInt x;
-  CORE::BigInt y;
-
-  BivariateState()
-      : left(bivariate(std::vector<std::int64_t>{0, 1, -1, 0}, 2, 2)),
-        right(bivariate(std::vector<std::int64_t>{-1, 1, 1, 0}, 2, 2)),
-        x(integer(3)), y(integer(7)) {}
-};
 
 ec_benchmark_fixture *bivariate_fixture(const std::string &id) {
   if (!begins_with(id, "bivariate."))
     return 0;
-  const std::shared_ptr<BivariateState> state(new BivariateState());
-  if (is(id, "bivariate.difference_at_3_7"))
-    return fixture([state]() {
-      const CORE::BigInt result =
-          state->left.eval<CORE::BigInt>(state->x, state->y);
-      observe_integer(result, 4);
+  // CORE stores ascending powers of u with a polynomial in t per row.
+  // Preserve the original dense 2 x 2 grids including the zero t*u term.
+  const Polynomial slope(std::vector<CORE::BigInt>{1, 0});
+  std::vector<Polynomial> rows{Polynomial(std::vector<CORE::BigInt>{0, -1}), slope};
+  const auto p = std::make_shared<const Bivariate>(rows);
+  if (is(id, "bivariate.difference_at_3_7")) {
+    const CORE::BigInt t(3), u(7);
+    return fixture([p, t, u]() {
+      observe_integer(p->eval<CORE::BigInt>(t, u), 4);
     });
-  if (is(id, "bivariate.eliminate_second_at_7"))
-    return fixture([state]() {
+  }
+  if (is(id, "bivariate.eliminate_second_at_7")) {
+    rows[0] = Polynomial(std::vector<CORE::BigInt>{-1, 1});
+    const auto q = std::make_shared<const Bivariate>(rows);
+    const CORE::BigInt t(7);
+    return fixture([p, q, t]() {
       // resY reduces both arguments in place. Copy inside the loop or
       // every call after the first would measure a different system.
-      auto left = state->left;
-      auto right = state->right;
-      const CORE::Polynomial<CORE::BigInt> resultant = CORE::resY(left, right);
-      const CORE::BigInt result = resultant.eval(state->y);
-      observe_integer(result, 13);
+      auto left = *p;
+      auto right = *q;
+      const Polynomial resultant = CORE::resY(left, right);
+      observe_integer(resultant.eval(t), 13);
     });
+  }
   return 0;
 }
 

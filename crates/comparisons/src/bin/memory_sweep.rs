@@ -1741,6 +1741,35 @@ mod tests {
         }
     }
 
+    /// Compare retained operands without running the leaking native reductions.
+    /// The payload must grow when adding a site or a second polynomial.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn polynomial_fixtures_retain_only_the_requested_inputs() {
+        let _guard = NATIVE.lock().unwrap();
+        let payload = |id| {
+            let row = measure_exact_operation(id, 0).unwrap();
+            assert_eq!(row.operation.live_bytes, row.fixture.live_bytes);
+            row.fixture
+                .live_bytes
+                .checked_sub(row.drop_phase.live_bytes)
+                .unwrap()
+        };
+        let cubic = payload("polynomial.sturm_total");
+        let at_site = payload("polynomial.horner_at_7");
+        let pair = payload("polynomial.gcd_degree");
+        let pair_at_site = payload("polynomial.sum_at_7");
+        assert!(cubic > 0 && cubic < at_site && cubic < pair);
+        assert!(pair_at_site > at_site && pair_at_site > pair);
+        assert_eq!(payload("polynomial.cubic_discriminant"), cubic);
+        assert_eq!(payload("polynomial.isolate_cubic"), cubic);
+        assert_eq!(payload("polynomial.second_derivative_at_7"), at_site);
+        assert_eq!(payload("polynomial.shared_factor_resultant"), pair);
+        assert!(
+            payload("bivariate.difference_at_3_7") < payload("bivariate.eliminate_second_at_7")
+        );
+    }
+
     /// Unknown units must never be reported as KiB or converted to a zero reading.
     #[test]
     fn malformed_memory_units_are_rejected() {

@@ -1,8 +1,11 @@
 //! Fixed integer polynomial workloads shared by latency and memory runs.
 //! Each factory retains its inputs. The closure constructs the requested
 //! polynomial or report, checks the projected answer and panics on a refusal
-//! or mismatch. The −128 refinement floor applies to the two univariate
-//! elimination routines on these exact integer inputs.
+//! or mismatch. The univariate resultant and signed chain use −128 for
+//! initial refinement before strict fallback. Bivariate elimination uses
+//! the default degree cap of 32 and strict refinement. Neither setting
+//! limits total work or storage. Evaluating one polynomial value cannot
+//! certify equality of all coefficients.
 
 use crate::cubic_benchmark::COEFFICIENTS;
 use hyperlimit::PredicatePolicy;
@@ -85,7 +88,8 @@ pub fn composition() -> impl Fn() -> Real {
 }
 
 /// Restore the sign of the first pseudo-remainder. This projection requires
-/// a nonconstant monic divisor of degree at most that of the dividend so the
+/// inputs with no trailing zeros and a nonconstant monic divisor of
+/// degree at most that of the dividend. These conditions ensure that the
 /// chain neither swaps operands nor rescales the ordinary remainder.
 fn monic_remainder(p: &[Real], q: &[Real]) -> Vec<Real> {
     assert!(q.len() > 1 && q.len() <= p.len());
@@ -149,7 +153,7 @@ pub fn gcd_degree() -> impl Fn() -> usize {
     }
 }
 
-/// Removing the repeated factor x+2 reduces the degree to two.
+/// Removing one copy of x+2 under the supplied predicate policy leaves degree two.
 /// A declined reduction must stop the run before a degree is recorded.
 pub fn square_free_degree(policy: PredicatePolicy) -> impl Fn() -> usize {
     let p = REPEATED.map(Real::from);
@@ -208,7 +212,7 @@ fn eliminate(
 }
 
 /// For u−t and u+t−1 the determinant in u is 2t−1. Check the
-/// specialization at t = 7 with the default interpolation degree cap.
+/// specialization at t = 7 with the default interpolation degree cap of 32.
 pub fn bivariate_resultant() -> impl Fn() -> Real {
     let (p, q, t) = (grid(DIFFERENCE), grid(SUM_MINUS_ONE), Real::from(7));
     move || {

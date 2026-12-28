@@ -2,6 +2,9 @@
 //! for either timing or allocation measurement. Every invocation checks the
 //! final answer and panics on a refusal or wrong result. Root counts include
 //! construction of the Sturm chain. Only the isolation case builds isolators.
+//! The supplied policy governs scalar decisions for counts and isolation.
+//! The discriminant uses an initial refinement limit of −128 followed by
+//! strict fallback. These fixtures have no total work or storage limit.
 
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
@@ -16,6 +19,7 @@ pub const COEFFICIENTS: [i64; 4] = [-6, 11, -6, 1];
 
 /// For a genuine cubic p the discriminant is −Res(p,p′) divided by its
 /// leading coefficient. The caller supplies a nonzero cubic term.
+/// Storage failure, an undecided resultant or refused division panics.
 fn cubic_discriminant(p: &[Real; 4]) -> Real {
     let derivative = polynomial_derivative(p).expect("reserve the cubic derivative");
     let report = resultant_univariate_polynomials(p, &derivative, -128).unwrap();
@@ -48,7 +52,8 @@ pub fn total(policy: PredicatePolicy) -> impl Fn() -> usize {
 }
 
 /// Convert Sturm ownership of `(a,b]` to the native closed interval `[a,b]`.
-/// A singleton has no half-open part. Require certified endpoint decisions.
+/// A singleton has no half-open part. Require ordered integer endpoints.
+/// A declined endpoint or count decision panics before publishing a count.
 fn closed_count(
     sequence: &UnivariateSturmSequence,
     a: i64,
@@ -138,7 +143,14 @@ mod tests {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             total(policy)();
             closed_interval(policy)();
-            isolation(policy)();
+            let report = isolation(policy)();
+            assert_eq!(report.constraint_index, 0);
+            assert_eq!(report.symbol, Some(SymbolId(0)));
+            assert_eq!(report.degree, Some(3));
+            assert_eq!(
+                report.multiplicity,
+                Some(hypersolve::RootMultiplicityStatus::SquareFree)
+            );
             let sequence = UnivariateSturmSequence::from_coefficients(&p, policy).unwrap();
             for (a, b, expected) in [
                 (0, 4, 3),

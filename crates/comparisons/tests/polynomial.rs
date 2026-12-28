@@ -602,6 +602,33 @@ fn bivariate_elimination_preserves_the_retained_parameter() {
     );
 }
 
+/// CORE's sparse pseudo-quotient loses missing powers (upstream R7).
+/// Elimination only needs its leading coefficient here. For a monic
+/// cubic f with f(0) = 1, Res(f, y) = −f(0) = −1. Reversing the operands
+/// multiplies the determinant by (−1)³. Check both coordinate orders.
+#[test]
+fn sparse_quotient_gaps_preserve_the_resultant() {
+    let linear = [0, 1, 0, 0];
+    for cubic in [[1, 0, 0, 1], [1, 1, 0, 1], [1, 1, 1, 1]] {
+        for (left, right, expected) in [(&cubic, &linear, -1), (&linear, &cubic, 1)] {
+            let report = resultant_bivariate_polynomial_system(
+                &BivariatePolynomial::new(vec![reals(left)]),
+                &BivariatePolynomial::new(vec![reals(right)]),
+                CurveResultantParameter::First,
+                CurveIntersectionResultantConfig::default(),
+            );
+            assert_eq!(report.status, CurveIntersectionResultantStatus::Constructed);
+            assert_eq!(report.resultant_coefficients, [real(expected)]);
+            for (axis, nx, ny) in [(Eliminate::X, 4, 1), (Eliminate::Y, 1, 4)] {
+                assert_eq!(
+                    polynomial::bivariate_resultant_eval(axis, left, right, nx, ny, 7).unwrap(),
+                    expected.to_string()
+                );
+            }
+        }
+    }
+}
+
 /// CORE reduces both arguments of resY in place. Without per-call
 /// copies, the fixed system returns 13 once and then zero. Cover both
 /// successive iterations in a batch and reuse of the same handle.

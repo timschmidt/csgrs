@@ -179,13 +179,15 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
-/// A benchmark-only exactCore fixture whose native inputs outlive every timed
-/// iteration.
+/// A benchmark-only exactCore fixture that retains the fixed inputs
+/// across calls. Each iteration may still allocate temporaries, copy
+/// destructive operands, construct results and check the observation.
+/// For example, bivariate elimination copies both grids before reduction.
 ///
-/// Fixtures are deliberately neither `Send` nor `Sync`: the audited exactCore
-/// geometry path is not safe to invoke concurrently. Construction may parse
-/// fixed benchmark literals and build native objects, but [`Self::run_iterations`]
-/// performs neither task.
+/// Keep calls serial. This handle is neither `Send` nor `Sync`. Dropping
+/// it releases the captured inputs. CORE can leak allocations during
+/// arithmetic, including polynomial pseudo-division. Use separate worker
+/// processes when measuring retained memory.
 pub struct PreparedBenchmark {
     /// Unique C++ allocation, released in Drop even when iteration fails.
     native: NonNull<NativeBenchmarkFixture>,
@@ -242,9 +244,10 @@ impl PreparedBenchmark {
         })
     }
 
-    /// Runs only the prepared native operation for the requested iteration
-    /// count. The C++ loop contains compiler barriers around every operation.
-    /// A native exception, including an unexpected relation result, returns −2.
+    /// Repeat the prepared operation between compiler barriers. Zero iterations
+    /// skip the operation and its checks. A caught native exception, including
+    /// a result mismatch, stops the loop and returns status −2. The error
+    /// omits the number of completed iterations. Work per iteration is unbounded.
     pub fn run_iterations(&mut self, iterations: u64) -> Result<(), OracleError> {
         // SAFETY: `native` is uniquely borrowed and remains valid until `Drop`.
         let status = unsafe { ec_benchmark_fixture_run(self.native.as_ptr(), iterations) };

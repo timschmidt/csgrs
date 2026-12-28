@@ -64990,6 +64990,86 @@ Local evidence branch `rustdoc-polynomial-queries-20261228` at
 `e5a032badde7207a785d97a8d770b172722a1f50` retains `docs/evidence/2026-12-28-polynomial-queries`
 (122 files, 556,627 bytes, digest `64d193205796aa4dc8d96e29b889301a5edd4079de8103881b035afc612db5ab`).
 
+## Retained polynomial inputs (28 December 2026)
+
+Followed [polynomial queries](#polynomial-comparison-queries-28-december-2026)
+into the 14 univariate and two bivariate workloads. Under P6,
+P28–30 and P35–37 the comparison harness owns input lifetime,
+delivery of checked observations and the measured operation.
+The domain here is fixed integer input in serial worker processes.
+
+**Reproduction.** On `b3dff3300` the native fixture for a Sturm
+count retained the same 416 bytes as a sum at seven, including
+an unused quadratic and site. Evaluating u−t retained both
+bivariate polynomials. A zero-iteration setup test failed on the
+parent. Reviewed `crates/comparisons/cpp/exactcore_bench.cpp`
+from coefficient construction through the 16 loops and teardown
+and checked the boundary in `crates/comparisons/cpp/exactcore_bench.h`.
+The selected closure now retains the inputs it consumes. Bivariate
+elimination still copies both polynomials inside each iteration.
+
+Checked `PreparedBenchmark` in `crates/comparisons/src/lib.rs`
+and the counter phases in `crates/comparisons/src/bin/memory_sweep.rs`.
+Zero iterations skip the arithmetic. Every native fixture left zero
+tracked bytes after teardown in those probes. Compared setup, one
+call and eight calls in fresh processes. The
+[measurements](feature-tradeoffs.md#retained-polynomial-inputs-28-december-2026)
+record the rejected pair capture, smaller retained payloads and
+unchanged arithmetic residuals. The measured native object matched
+the Cargo archive byte for byte.
+
+Reviewed all of `crates/comparisons/src/polynomial_benchmark.rs`
+and `crates/comparisons/src/cubic_benchmark.rs`, including private
+helpers and expanded tests. Checked the initial refinement limit,
+strict fallback, signed chain, default interpolation cap and
+endpoint ownership in `crates/hypersolve/src/resultant.rs`,
+`crates/hypersolve/src/curve_resultant.rs` and
+`crates/hypersolve/src/root_isolation.rs`. The cubic test checks
+the constraint, symbol, degree and square-free evidence under both
+policies. Followed the runners through
+`crates/comparisons/src/memory_operations.rs` and
+`crates/comparisons/benches/comparable.rs`. The
+[guide](../../crates/comparisons/INTEGRATION.md#polynomial-arithmetic-and-elimination)
+distinguishes fixture setup, destructive copies, scalar observations
+and full coefficient evidence.
+
+**Running CORE report.** Verified all 85 external digests for
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838` and reran the standalone
+program in `crates/comparisons/CORE_BUG_REPORT.md`. The original
+serial results remained at 40 discrepancies and four controls.
+Separate R7 checks reproduced three incorrect quotients, with a
+correct dense quotient and four correct remainder observations.
+In `crates/comparisons/tests/polynomial.rs`, both native elimination
+axes and operand orders agreed with the determinant identity and
+the constant Hypersolve result on the sparse and dense cubics.
+R8 leaked 16 bytes after assigning zero to a unit polynomial.
+LeakSanitizer reproduced the GCD, Sturm count and bivariate
+elimination residuals without the comparison harness. The unit
+and evaluation controls were clean. No claim of general closure
+or a memory bound follows from these inputs.
+
+**Validation.** Serialized comparison tests passed 233 with 18
+ignored under all features and 190 with 13 ignored by default.
+Targeted release tests passed 110 with four ignored. Passed 417
+benchmark smoke cases, 13 paired quick workloads, 20 Node and
+26 Python tests including an optimized repeat, all-target all-feature
+comparison Clippy with warnings denied, formatting, 14 interval
+and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 586 library declarations, 55 fields, 59 private and 48
+public derived methods and links on 388 private and 224 public
+pages. Checked 152 worker declarations, 49 fields, 19 derived
+methods and links on 76 pages. Checked test and benchmark JSON
+and matched 129 registrations across five targets. Matched 115
+integration digests and 1,266 documented block locals. Of 103,587
+parsed declarations, 101,774 had literal documentation, 1,810 used
+inner module documentation and three included READMEs.
+Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-retained-polynomials-20261228` at
+`cf4c1674777aefd2a13c05bf942a965a9f566d9f` retains `docs/evidence/2026-12-28-retained-polynomials`
+(119 files, 538,691 bytes, digest `c0a5c20cb0076d5018c2a525f51b1408386537303f92e44e17a6649b01ae5538`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65002,12 +65082,10 @@ Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-decem
 into the mapping between declared capability fields and checks
 actually run for each adapter. Follow [real expression observations](#real-expression-observations-28-december-2026)
 into inverse trigonometric projection traffic in
-`crates/hyperreal/src/real/convert.rs`. Follow
-[polynomial queries](#polynomial-comparison-queries-28-december-2026)
-into retained fixture construction, elimination and live bytes
-after teardown in `crates/comparisons/src/polynomial_benchmark.rs`,
-`crates/comparisons/src/cubic_benchmark.rs` and
-`crates/comparisons/cpp/exactcore_bench.cpp`. Keep the
+`crates/hyperreal/src/real/convert.rs`. Recheck
+[retained polynomial inputs](#retained-polynomial-inputs-28-december-2026)
+on the next CORE revision, including the direct leak probes.
+Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
 current with independently reproduced upstream findings. Keep
 adapter failures separate.

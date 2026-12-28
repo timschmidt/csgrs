@@ -13,7 +13,8 @@ Three separate template instantiations failed to compile. Two
 invalid-input probes exited the calling process. Separate probes
 timed out on four arccosines and observed a zero sign with an
 escape warning on a positive logarithm. The polynomial probes
-cover padding, ownership, integer conversion and signed overflow.
+cover padding, ownership, sparse division, integer conversion
+and signed overflow.
 The table IDs match the program output. The counts include the contract questions
 below. All results refer to the pinned revision.
 
@@ -80,6 +81,44 @@ stops in the argument swap at `Poly.h:1549` and `Curves.tcc:1466`
 respectively. The degrees each fit in `int`, but their product
 does not. For a parity check on nonnegative degrees, testing
 whether both degrees are odd avoids the multiplication.
+
+**R7. Missing powers in bivariate division.** Divide by y with
+integer coefficients independent of x. The remainder should be
+1 in every row. For this monic divisor the quotient is unique.
+
+| Dividend | Expected quotient | Expected at y = 2 | Observed at y = 2 |
+| --- | --- | --- | --- |
+| y³ + y² + y + 1 | y² + y + 1 | 7 | 7 |
+| y³ + 1 | y² | 4 | 1 |
+| y³ + y + 1 | y² + 1 | 5 | 3 |
+| 1 | 0 | 0 | 1 |
+
+In `Curves.tcc:1152–1189`, `pseudoRemainderY` appends one
+coefficient per reduction. Reversing this list loses skipped
+powers. Placing each coefficient at the actual degree difference
+would preserve gaps. When the dividend degree is smaller, the
+early return gives the dividend instead of a zero quotient.
+
+**R8. Assigning zero.** Construct the unit polynomial and
+assign a default zero polynomial. The new degree is correctly −1
+but LeakSanitizer reports a 16-byte leak on this build. The
+control destroys the unit without assigning and is clean.
+`PolyBase.h:101–110` sets the new degree before checking
+whether to release the old coefficients. The destructor then
+skips deletion. This case requires no pseudo-division.
+
+**Leak checks on higher-level operations.** With
+p = (x−1)(x−2)(x−3), the following independent processes returned
+the expected observations. Each row uses one call. LeakSanitizer
+reported the following totals after normal scope exit. These
+are symptoms, and some traces share the sites in R4.
+
+| Probe | Observation | Leaked bytes | Allocations |
+| --- | --- | --- | --- |
+| Evaluate p at 7 | 120 | 0 | 0 |
+| GCD of p and (x−1)(x−2) | degree 2 | 192 | 10 |
+| Sturm count for p | 3 | 256 | 18 |
+| Eliminate y from y−x and y+x−1, evaluate at x = 7 | 13 | 808 | 45 |
 
 **F1. Integer bound conversion on LP64.** Constructing a
 `BigFloat` from the signed long 4,294,967,297 gives 4,294,967,296.
@@ -262,11 +301,15 @@ done
 ./core-check division
 ./core-check padded
 ./core-check linear
+./core-check quotient
 ./core-check integer-bound
 (ulimit -c 0; ulimit -v 524288; timeout -k 1 3 ./core-check padded-gcd)
 (ulimit -c 0; ulimit -v 524288; timeout -k 1 3 ./core-check padded-res)
 g++ "${flags[@]}" -O1 -g -fsanitize=leak -fno-omit-frame-pointer core.cpp "${sources[@]}" -lmpfr -lgmp -o leak-check
 ./leak-check division
+for probe in unit assign-zero eval-cubic gcd-cubic count-cubic eliminate-y; do
+  ./leak-check "$probe"
+done
 g++ "${flags[@]}" -O1 -g -fsanitize=signed-integer-overflow -fno-sanitize-recover=signed-integer-overflow core.cpp "${sources[@]}" -lmpfr -lgmp -o degree-check
 ./degree-check res-degree
 ./degree-check resY-degree
@@ -350,6 +393,45 @@ int main(int argc, char** argv) {
 #endif
     if (argc == 2) {
         const std::string key(argv[1]);
+        if (key == "quotient") {
+            const P one = P::Unity(), zero;
+            auto divide = [&](const char* label, std::vector<P> f, int expected) {
+                std::vector<P> y{zero, one};
+                CORE::BiPoly<Z> a(f), b(y);
+                const auto q = a.pseudoRemainderY(b);
+                check(label, q.eval<Z>(Z(1),Z(2)), expected);
+                check("R7 remainder", a.eval<Z>(Z(1),Z(2)), 1);
+            };
+            divide("R7 dense", {one,one,one,one}, 7);
+            divide("R7 trailing", {one,zero,zero,one}, 4);
+            divide("R7 internal", {one,one,zero,one}, 5);
+            divide("R7 smaller", {one}, 0);
+            return failures != 0;
+        }
+        if (key == "unit" || key == "assign-zero") {
+            P a = P::Unity();
+            if (key == "assign-zero") a = P();
+            check("R8 degree", a.getTrueDegree(), key == "unit" ? 0 : -1);
+            return failures != 0;
+        }
+        if (key == "eval-cubic" || key == "gcd-cubic" || key == "count-cubic") {
+            const P p(std::vector<Z>{-6,11,-6,1});
+            if (key == "eval-cubic") check("evaluation", p.eval(Z(7)), 120);
+            if (key == "gcd-cubic") {
+                const P q(std::vector<Z>{2,-3,1});
+                check("GCD degree", CORE::gcd(p,q).getTrueDegree(), 2);
+            }
+            if (key == "count-cubic") check("count", CORE::Sturm<Z>(p).numberOfRoots(), 3);
+            return failures != 0;
+        }
+        if (key == "eliminate-y") {
+            const P slope(std::vector<Z>{1,0});
+            std::vector<P> f{P(std::vector<Z>{0,-1}), slope};
+            std::vector<P> g{P(std::vector<Z>{-1,1}), slope};
+            CORE::BiPoly<Z> a(f), b(g);
+            check("elimination", CORE::resY(a,b).eval(Z(7)), 13);
+            return failures != 0;
+        }
         if (key == "res-degree" || key == "resY-degree") {
             constexpr int m = 46341;
             if (key == "res-degree") {

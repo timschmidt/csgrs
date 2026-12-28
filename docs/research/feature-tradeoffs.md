@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained polynomial inputs (28 December 2026)
+
+**Keep the smaller native fixtures.** The
+[retained input review](rustdoc-audit.md#retained-polynomial-inputs-28-december-2026)
+found that even a single Sturm count retained an unused quadratic
+and an evaluation site. Isolated x86-64 workers recorded the
+following live input payloads in bytes. All 16 operations retained
+the same operands needed by the computation and the same checks.
+
+| Native workload | At `b3dff3300` | Current |
+| --- | ---: | ---: |
+| Discriminant, both counts and isolation | 416 | 192 |
+| Evaluation and second derivative | 416 | 232 |
+| Resultant and GCD | 416 | 368 |
+| Sum, difference, product, remainder and composition | 416 | 408 |
+| Square-free degree | 192 | 192 |
+| Bivariate evaluation | 608 | 360 |
+| Bivariate elimination | 608 | 528 |
+
+Rejected capturing polynomial pairs by value. For the sum,
+the first change lowered retained payload to 376 bytes but
+raised peak setup from 476 to 612. Sharing the immutable pair
+brought the peak to 460 and reduced setup traffic from 884 to
+652. Across the 16 operations, setup traffic decreased in every
+case and setup peak never increased. The GCC 14.2 `-O3` development
+benchmark object grew from 329,902 to 333,255 text bytes. Data
+stayed at 12,512 bytes.
+
+Native probes at zero, one and eight calls matched the parent for
+operation traffic, peak growth and residual bytes. Teardown after
+zero calls left zero bytes. At eight calls the independent worker
+measurements agreed and the Hyper measurements were unchanged.
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md#arithmetic)
+reproduces leaks of 192 bytes per GCD, 256 per Sturm count and
+808 per bivariate elimination on this build. Recheck those costs
+when the upstream implementation changes. The short timing samples
+check report generation only.
+
 ### Polynomial comparison queries (28 December 2026)
 
 **Keep the significant coefficient checks.** The

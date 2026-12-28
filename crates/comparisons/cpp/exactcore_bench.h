@@ -12,8 +12,9 @@ typedef struct ec_benchmark_fixture ec_benchmark_fixture;
 
 /*
  * Construct one of the fixed-input native fixtures named by the Criterion
- * operation ID. All parsing and exactCore input-object construction happens
- * here, outside the measured loop.
+ * operation ID. Retain the fixed inputs until free. The loop can still
+ * allocate working storage, including copies for destructive reduction.
+ * Return null on an unknown ID, a null pointer or a caught setup failure.
  */
 ec_benchmark_fixture *ec_benchmark_fixture_new(const char *operation_id);
 
@@ -92,7 +93,8 @@ ec_benchmark_fixture *ec_benchmark_triangle_new(int operation,
 int ec_benchmark_fixture_run(ec_benchmark_fixture *fixture,
                              uint64_t iterations);
 
-/* Destroy a retained fixture and all exactCore objects it owns. */
+/* Destroy the fixture and its owned inputs. This cannot reclaim storage
+ * lost within CORE operations such as polynomial pseudo-division. */
 void ec_benchmark_fixture_free(ec_benchmark_fixture *fixture);
 
 #ifdef __cplusplus

@@ -579,6 +579,17 @@ require a zero remainder and resultant and a degree-one GCD for
 x² − 1 and x − 1, including padded encodings. The adapter preserves
 CORE's other resultant and discriminant discrepancies.
 
+The [retained native loop](cpp/exactcore_bench.cpp) keeps the
+operands and evaluation sites used by the selected workload.
+For example, counting roots retains one cubic. A sum at seven
+retains the cubic, its quadratic factor and the site. Comparing
+live payloads requires a fresh worker per measurement. The
+[setup test](src/bin/memory_sweep.rs) uses zero iterations to
+separate retained inputs from arithmetic. Running an operation
+can still leak memory after all inputs have been released.
+The [standalone probes](CORE_BUG_REPORT.md#arithmetic) include
+GCD, Sturm counting and bivariate elimination.
+
 These 12 replacements use the same [Rust closures](src/polynomial_benchmark.rs)
 for timing and allocation measurements. Each path checks the scalar or degree
 inside the loop. The adapter also converts values to decimal text for
@@ -631,6 +642,14 @@ inside each iteration. The Rust loop requires successful elimination with
 the requested parameter before evaluating the coefficients. The
 [regressions](tests/polynomial.rs) exercise repeated calls across batches,
 padded divisors, the original divisible pair and nonzero remainders.
+
+In R7, CORE loses missing powers in a bivariate pseudo-quotient.
+The comparison exposes the resultant only. For the tested monic
+cubics f with f(0) = 1 and divisor y, the leading quotient
+coefficient survives and Res(f,y) = −1. The regression checks
+both argument orders and native elimination axes, along with the
+complete constant coefficient row from Hypersolve. It makes no
+claim about general agreement on sparse inputs.
 
 ## Unary sign and cubic workloads
 

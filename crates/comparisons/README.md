@@ -273,11 +273,12 @@ The cubic fixture also checks the integer root in each reported interval.
 
 Criterion reports wall-clock costs for the public operation on each side. The
 one-shot exactCore tier intentionally includes the narrow C ABI's decimal
-input/output conversion. The retained tier removes fixed-input parsing,
-input-object construction, result serialization, and per-iteration FFI, making
-it the closer kernel comparison. It is still not a cycle-level equivalence
-study: output richness, lazy evaluation, caching, precision policy, and
-algorithmic contracts can differ, as detailed in the retained report.
+input/output conversion. The retained tier prepares fixed operands once
+and batches calls across the FFI boundary. Timed iterations can still
+copy operands for destructive operations, construct results and check
+observations. Output detail, lazy evaluation, caching and precision policy
+can differ between implementations. Run memory measurements in separate
+workers because some CORE reductions leak storage.
 
 ## Findings captured as regressions
 
