@@ -178,8 +178,8 @@ pub fn gold_finger_edge_readiness(
 /// Review board drills followed by supplied drills against all kinds of
 /// likely finger copper on selected layers (all layers for an empty list).
 /// A center inside or on copper qualifies, as does a boundary gap at most
-/// the drill radius plus `keepout` in mm. Contact counts without area, so
-/// `min_area` is unused. A negative combined radius or a failed predicate
+/// the drill radius plus `keepout` in mm. Tangency counts as contact.
+/// A negative combined radius or a failed predicate
 /// or marker produces uncertainty. Independent pairs continue unless the
 /// shared work budget runs out, which rejects the whole review.
 pub fn gold_finger_drill_keepout_readiness(
@@ -187,7 +187,6 @@ pub fn gold_finger_drill_keepout_readiness(
     extra_drills: &[DrillFeature],
     selected_layers: &[String],
     keepout: &Scalar,
-    _min_area: &Scalar,
 ) -> Vec<Violation> {
     /// Attribute both the warning and any failed check to the same rule.
     const CHECK: &str = "gold-finger-drill-keepout-readiness";

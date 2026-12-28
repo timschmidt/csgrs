@@ -434,7 +434,7 @@ impl CapabilityProfile {
 pub fn opinionated_prototype_profile() -> CapabilityProfile {
     example_profile(
         "generic-prototype",
-        "1",
+        "2",
         scalar("0.15"),
         scalar("0.15"),
         scalar("0.30"),
@@ -447,7 +447,7 @@ pub fn opinionated_prototype_profile() -> CapabilityProfile {
 pub fn mainstream_profile() -> CapabilityProfile {
     example_profile(
         "generic-mainstream",
-        "1",
+        "2",
         scalar("0.10"),
         scalar("0.10"),
         scalar("0.20"),
@@ -460,7 +460,7 @@ pub fn mainstream_profile() -> CapabilityProfile {
 pub fn hdi_profile() -> CapabilityProfile {
     example_profile(
         "generic-hdi",
-        "1",
+        "2",
         scalar("0.075"),
         scalar("0.075"),
         scalar("0.15"),
@@ -471,7 +471,8 @@ pub fn hdi_profile() -> CapabilityProfile {
 
 /// Construct a built-in example with the supplied trace, spacing, drill,
 /// annular ring and layer limits. All three examples share the remaining
-/// fields and identify themselves as illustrative.
+/// fields and identify themselves as illustrative. Derive enforcement
+/// names from the same check variants used to construct the default plan.
 fn example_profile(
     id: &str,
     revision: &str,
@@ -481,71 +482,64 @@ fn example_profile(
     annular: Scalar,
     layers: usize,
 ) -> CapabilityProfile {
-    let mut enforcement = BTreeMap::new();
-    for (field, checks) in [
+    use crate::Check;
+
+    let enforcement = [
         (
             "drilling.minimum_mechanical_drill",
-            vec!["drill-table-consistency"],
+            Check::DrillTableConsistency,
         ),
-        ("drilling.minimum_laser_drill", vec!["via-in-pad-readiness"]),
+        ("drilling.minimum_laser_drill", Check::ViaInPadReadiness),
         (
             "drilling.minimum_routed_slot",
-            vec!["authored-routed-slot-readiness"],
+            Check::AuthoredRoutedSlotReadiness,
         ),
-        ("drilling.minimum_annular_ring", vec!["annular-ring"]),
+        ("drilling.minimum_annular_ring", Check::AnnularRing),
         (
             "drilling.maximum_mechanical_aspect_ratio",
-            vec!["drill-aspect-ratio"],
+            Check::DrillAspectRatio,
         ),
         (
             "drilling.maximum_laser_aspect_ratio",
-            vec!["drill-aspect-ratio"],
+            Check::DrillAspectRatio,
         ),
-        (
-            "imaging.minimum_trace_width",
-            vec!["copper-width-readiness"],
-        ),
-        ("imaging.minimum_spacing", vec!["different-net-spacing"]),
-        (
-            "imaging.minimum_copper_to_edge",
-            vec!["board-edge-clearance"],
-        ),
-        ("imaging.minimum_mask_dam", vec!["solder-mask-sliver"]),
-        ("imaging.minimum_legend_width", vec!["silkscreen-min-width"]),
+        ("imaging.minimum_trace_width", Check::CopperWidthReadiness),
+        ("imaging.minimum_spacing", Check::DifferentNetSpacing),
+        ("imaging.minimum_copper_to_edge", Check::BoardEdgeClearance),
+        ("imaging.minimum_mask_dam", Check::SolderMaskSliver),
+        ("imaging.minimum_legend_width", Check::SilkscreenMinWidth),
         (
             "imaging.registration_tolerance",
-            vec!["registration-tolerance"],
+            Check::LayerRegistrationTolerance,
         ),
         (
             "panel_assembly.minimum_rail_width",
-            vec!["panelization-clearance"],
+            Check::PanelizationClearance,
         ),
         (
             "panel_assembly.minimum_web_width",
-            vec!["panelization-clearance"],
+            Check::PanelizationClearance,
         ),
         (
             "panel_assembly.minimum_tooling_hole",
-            vec!["tooling-hole-readiness"],
+            Check::ToolingHoleReadiness,
         ),
         (
             "panel_assembly.minimum_fiducial_diameter",
-            vec!["fiducial-readiness"],
+            Check::FiducialReadiness,
         ),
         (
             "panel_assembly.maximum_component_height",
-            vec!["production-artifact-readiness"],
+            Check::ProductionArtifactReadiness,
         ),
         (
             "panel_assembly.minimum_stencil_area_ratio",
-            vec!["stencil-area-ratio-readiness"],
+            Check::StencilAreaRatioReadiness,
         ),
-    ] {
-        enforcement.insert(
-            field.into(),
-            checks.into_iter().map(str::to_owned).collect(),
-        );
-    }
+    ]
+    .into_iter()
+    .map(|(field, check)| (field.to_owned(), vec![check.slug()]))
+    .collect();
     CapabilityProfile {
         schema: CAPABILITY_PROFILE_SCHEMA.into(),
         schema_version: CAPABILITY_PROFILE_VERSION,
@@ -620,6 +614,33 @@ mod tests {
             assert_eq!(profile.class, CapabilityProfileClass::ExampleNotWarranty);
             assert!(profile.notice.contains("confirm"));
             assert!(profile.digest().unwrap().starts_with("sha256:"));
+        }
+    }
+
+    /// Built-in check identifiers must resolve in the default native plan.
+    /// User-defined profiles can still reference an external registry.
+    #[test]
+    fn builtins_use_default_selectors() {
+        let plan = crate::default_checks()
+            .iter()
+            .map(|check| check.slug())
+            .collect::<Vec<_>>();
+        for profile in [
+            opinionated_prototype_profile(),
+            mainstream_profile(),
+            hdi_profile(),
+        ] {
+            assert_eq!(profile.revision, "2");
+            assert_eq!(profile.enforcement.len(), 18);
+            assert_eq!(
+                profile.enforcement["imaging.registration_tolerance"],
+                ["layer-registration-tolerance"]
+            );
+            for (field, checks) in profile.enforcement {
+                for check in checks {
+                    assert!(plan.contains(&check), "{} {field} {check}", profile.id);
+                }
+            }
         }
     }
 

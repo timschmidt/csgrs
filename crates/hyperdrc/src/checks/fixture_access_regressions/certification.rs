@@ -370,7 +370,6 @@ impl Rule {
                 &[],
                 &Scalar::one(),
                 &Scalar::one(),
-                &Scalar::zero(),
             ),
         }
     }

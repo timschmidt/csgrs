@@ -91,14 +91,14 @@ fn access(
 ) -> Vec<Violation> {
     testpoint_accessibility_readiness(board, points, diameter, spacing, &Scalar::one())
 }
-/// Check one probe against every layer with a zero report area threshold.
+/// Check one probe against every copper layer using the supplied spacing.
 fn clearance(
     board: &BoardModel,
     point: Ipc356Point,
     diameter: &Scalar,
     spacing: &Scalar,
 ) -> Vec<Violation> {
-    testpoint_copper_clearance_readiness(board, &[point], &[], diameter, spacing, &Scalar::zero())
+    testpoint_copper_clearance_readiness(board, &[point], &[], diameter, spacing)
 }
 
 #[test]
@@ -524,14 +524,8 @@ fn fixture_independent_copper_after_negative_diameter() {
     let mut invalid = point(0.into());
     invalid.diameter = Some((-1).into());
     let points = [invalid, point(scalar("0.5"))];
-    let findings = testpoint_copper_clearance_readiness(
-        &board,
-        &points,
-        &[],
-        &Scalar::one(),
-        &Scalar::zero(),
-        &scalar("1e400"),
-    );
+    let findings =
+        testpoint_copper_clearance_readiness(&board, &points, &[], &Scalar::one(), &Scalar::zero());
     assert_eq!(findings.len(), 2, "{findings:?}");
     uncertain(&findings[..1]);
     assert_eq!(findings[1].locations, [[0.5, 0.0], [0.0, 0.0]]);

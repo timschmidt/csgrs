@@ -85,7 +85,7 @@ pub fn testpoint_coverage_readiness(
 /// the copper or on its boundary and closed boundary gaps within clearance
 /// plus half the larger of the supplied and minimum diameters. Missing
 /// diameters use the minimum. An empty layer selection includes all layers.
-/// This is a distance check. The legacy `_min_area` argument has no effect.
+/// Tangency counts as contact even when there is no overlap area.
 /// A failed pair leaves independently certified findings intact.
 pub fn testpoint_copper_clearance_readiness(
     board: &BoardModel,
@@ -93,7 +93,6 @@ pub fn testpoint_copper_clearance_readiness(
     selected_layers: &[String],
     minimum_diameter: &Scalar,
     clearance: &Scalar,
-    _min_area: &Scalar,
 ) -> Vec<Violation> {
     /// Identify the probe envelope check on unrelated copper, including cases
     /// where the overlap query fails.

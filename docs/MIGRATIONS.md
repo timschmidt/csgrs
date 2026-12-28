@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC check names and distance arguments (2026-12-27)
+
+Use the same selectors in explicit CLI plans, Rust calls and built-in
+capability profiles. The default plan keeps all 160 checks in order.
+
+| Removed selector and `Check` variant | Use instead |
+| --- | --- |
+| `drill-copper-clearance` / `DrillCopperClearance` | `drill-to-copper-clearance` / `DrillToCopperClearance` |
+| `net-spacing` / `NetSpacing` | `different-net-spacing` / `DifferentNetSpacing` |
+| `registration-tolerance` / `RegistrationTolerance` | `layer-registration-tolerance` / `LayerRegistrationTolerance` |
+
+The `--registration-tolerance` rule value still sets the physical
+tolerance. Only the name passed to `--check` changes. Built-in profile
+revision 2 uses `layer-registration-tolerance` in the enforcement table.
+Regenerate policy digests and release evidence for those profiles.
+Review finding identifiers and waivers bound to the policy digest.
+External registries can still declare their own identifiers.
+
+Drop the final area argument from `gold_finger_drill_keepout_readiness`
+and `testpoint_copper_clearance_readiness`. Both measure distance and
+include tangency. Neither used the area threshold.
+
 ## HyperDRC sampled widths and report allocation (2026-12-27)
 
 Regenerate readiness reports and review waivers for check version 25.

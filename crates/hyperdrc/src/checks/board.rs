@@ -4682,7 +4682,7 @@ mod tests {
                 gold_finger_spacing_readiness(&board, &[], &1.into(), &0.into()),
                 gold_finger_readiness(&board, &[]),
                 gold_finger_edge_readiness(&board, &[], &1.into()),
-                gold_finger_drill_keepout_readiness(&board, &[], &[], &0.into(), &0.into()),
+                gold_finger_drill_keepout_readiness(&board, &[], &[], &0.into()),
             ]
         };
         let expected = review();
@@ -6108,7 +6108,7 @@ mod tests {
     #[test]
     fn gold_finger_drill_keepout_readiness_rejects_denied_search() {
         let board = finger_markers(CopperKind::Pad);
-        let review = || gold_finger_drill_keepout_readiness(&board, &[], &[], &1.into(), &0.into());
+        let review = || gold_finger_drill_keepout_readiness(&board, &[], &[], &1.into());
         assert!(review().is_empty());
         let denied = hypercurve::evaluate_with_budget(
             crate::PREDICATE_POLICY,
@@ -6426,7 +6426,6 @@ mod tests {
             &sidecar_drills,
             &[],
             &crate::scalar::scalar("0.2"),
-            &crate::scalar::scalar("1.0e-9"),
         );
 
         assert_eq!(violations.len(), 1);
@@ -6466,8 +6465,7 @@ mod tests {
                 &board,
                 &sidecar_drills,
                 &[],
-                &crate::scalar::scalar("0.2"),
-                &crate::scalar::scalar("1.0e-9")
+                &crate::scalar::scalar("0.2")
             )
             .is_empty()
         );
@@ -6515,7 +6513,6 @@ mod tests {
             &sidecar_drills,
             &[],
             &crate::scalar::scalar("0.4"),
-            &crate::scalar::scalar("1.0e-9"),
         );
 
         assert_eq!(violations.len(), 1);

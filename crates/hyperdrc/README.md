@@ -58,14 +58,16 @@ silently disappear because an adapter lacked data.
   active findings, waived findings, and aggregate counts.
 - `Violation` is one stable finding with severity, evidence identity, source
   layers, geometry, locations, semantic subjects, and an optional message.
-- `Check` identifies a registered readiness check.
+- `Check` identifies a registered readiness check. Pass its `slug()`
+  to `--check`. The default plan contains each selectable check once.
+  Explicit plans retain order and repeated selections.
 - `ReadinessRunner` executes an ordered native check plan and produces
   `CheckCoverage`.
 - `CheckExecutionRecord` and `CheckExecutionStatus` preserve whether each
   selected check passed, failed, was inapplicable, uncertain, or skipped.
 - `RuleConfig`, `EffectiveRules`, `CapabilityProfile`, `Waiver`, and
   `BaselineFile` describe policy and review state.
-- `PcbRegion` is the current exact-aware profile compatibility carrier.
+- `PcbRegion` owns native material and shares checked report views.
   `PcbGeometryUncertainty` is returned when a geometry decision cannot be
   certified.
 - `Scalar` is
@@ -350,7 +352,10 @@ findings for native adapters.
 - `opinionated_prototype_profile`, `mainstream_profile`, `hdi_profile`.
 
 Capability profiles validate and digest the process envelope so release
-evidence can name the exact policy it used.
+evidence can name the exact policy it used. The built-in profiles use
+the check names from the default plan. An external profile can name
+checks from another registry. Validation alone does not establish
+that a check ran or enforced a declared limit.
 
 ### Parsers and source records
 

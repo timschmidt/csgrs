@@ -497,13 +497,7 @@ fn second_component_reaches_board_checks() {
         };
         let returns = return_path_proximity_readiness(&board, &[], &r);
         board.copper[1].net = Some("GOLD".into());
-        let holes = gold_finger_drill_keepout_readiness(
-            &board,
-            &[],
-            &[],
-            &(&r - scalar("0.5")),
-            &Scalar::zero(),
-        );
+        let holes = gold_finger_drill_keepout_readiness(&board, &[], &[], &(&r - scalar("0.5")));
         assert_eq!(holes.len(), 1, "{holes:?}");
         if both {
             assert!(returns.is_empty(), "{returns:?}");

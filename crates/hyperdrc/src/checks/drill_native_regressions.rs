@@ -420,14 +420,8 @@ fn native_keepout_projects_only_required_markers() {
                 .is_empty()
         );
         assert!(
-            super::board::gold_finger_drill_keepout_readiness(
-                &model,
-                &[],
-                &layers,
-                &1.into(),
-                &0.into()
-            )
-            .is_empty()
+            super::board::gold_finger_drill_keepout_readiness(&model, &[], &layers, &1.into())
+                .is_empty()
         );
     }
     model.drills[0].net = Some("GOLD".into());
@@ -492,7 +486,6 @@ fn native_keepout_rejects_negative_diameter() {
         &[],
         &[],
         &1.into(),
-        &0.into(),
     ));
 }
 
@@ -501,13 +494,8 @@ fn native_keepout_rejects_negative_diameter() {
 fn native_keepout_gold_extreme_radius() {
     let mut model = board(vec![drill(0.into(), 0.into(), 1.into())]);
     model.copper.push(finger(2.));
-    let findings = super::board::gold_finger_drill_keepout_readiness(
-        &model,
-        &[],
-        &[],
-        &scalar("1e400"),
-        &0.into(),
-    );
+    let findings =
+        super::board::gold_finger_drill_keepout_readiness(&model, &[], &[], &scalar("1e400"));
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].check, "gold-finger-drill-keepout-readiness");
     assert_eq!(findings[0].locations, [[0., 0.], [2., 0.]]);
@@ -519,9 +507,8 @@ fn native_keepout_gold_extreme_radius() {
 fn native_keepout_gold_requires_decided_contact() {
     let mut model = board(vec![drill(0.into(), 0.into(), 1.into())]);
     model.copper.push(finger(2.));
-    let review = |gap: Scalar| {
-        super::board::gold_finger_drill_keepout_readiness(&model, &[], &[], &gap, &0.into())
-    };
+    let review =
+        |gap: Scalar| super::board::gold_finger_drill_keepout_readiness(&model, &[], &[], &gap);
     assert!(review(scalar("0.99999999999999999")).is_empty());
     assert_eq!(
         review(1.into())[0].check,
@@ -723,7 +710,6 @@ fn native_keepout_distinguishes_area_and_contact() {
                 &[],
                 &[],
                 &1.into(),
-                &0.into(),
             ));
         },
     );

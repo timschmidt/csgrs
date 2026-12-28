@@ -1884,7 +1884,6 @@ fn main() {
                 &[],
                 &scalar("0.40"),
                 &scalar("0.10"),
-                &scalar("1.0e-9"),
             );
         }
     });
@@ -3066,7 +3065,6 @@ fn main() {
                 &gold_finger_keepout_drills,
                 &[],
                 &scalar("0.4"),
-                &scalar("1.0e-9"),
             );
         }
     });

@@ -100,6 +100,13 @@ Check version 25 covers sampled stroke widths and checked report buffers.
 The 2026-12-27 update changes only the 160 version fields per board
 in each plan. The ordinary snapshot retains the earlier run's results.
 
+Built-in capability profile revision 2 names the default registration
+check. The update changes the profile revision and its 161 digest
+occurrences per board in each plan. The six regenerated fast reports
+also contain 862 finding identities bound to the revised policy.
+The ordered checks, physical limits, finding counts and round-trip
+results are unchanged.
+
 An unfiltered full-pipeline run compares ordinary `release_report` coverage,
 finding counts, typed blockers, and independent round-trip dispositions against
 `ordinary-release.json`. Regenerate it only after reviewing an intentional

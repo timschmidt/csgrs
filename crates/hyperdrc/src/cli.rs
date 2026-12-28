@@ -171,8 +171,6 @@ pub enum Check {
     CastellationHoleReadiness,
     /// Find via copper overlapping same-net pads for fill or tenting review.
     ViaInPadReadiness,
-    /// Legacy spelling of drill-to-copper-clearance.
-    DrillCopperClearance,
     /// Check drill keepouts for intersections with copper.
     DrillToCopperClearance,
     /// Check drill edges against the board outline clearance.
@@ -363,12 +361,8 @@ pub enum Check {
     EdgePlatingIntentReadiness,
     /// Check edge gaps between plated holes at the board edge.
     CastellationPitchReadiness,
-    /// Legacy spelling of different-net-spacing.
-    NetSpacing,
     /// Check same-layer clearance between KiCad features on different nets.
     DifferentNetSpacing,
-    /// Legacy spelling of layer-registration-tolerance.
-    RegistrationTolerance,
     /// Screen cross-layer copper proximity under registration tolerance.
     LayerRegistrationTolerance,
     /// Check copper clearance from panel graphics and drill keepouts.
@@ -401,7 +395,6 @@ pub enum Check {
 
 impl Check {
     /// Return the selected command-line name used for coverage and plan identity.
-    /// Legacy spellings retain distinct names even when dispatch is shared.
     /// Individual findings can have more specific identifiers.
     pub fn slug(self) -> String {
         self.to_possible_value()
@@ -412,9 +405,8 @@ impl Check {
 }
 
 /// Ordered plan used by [`crate::run`] when no checks were supplied and
-/// returned by [`crate::default_checks`] for native callers. Includes the
-/// current spellings of the drill clearance, net spacing and registration
-/// checks once each. Explicit selections replace this plan.
+/// returned by [`crate::default_checks`] for native callers. Each selectable
+/// check occurs once. Explicit selections replace this plan and can repeat.
 pub const DEFAULT_CHECKS: &[Check] = &[
     Check::MaskIslandKeepout,
     Check::CopperOverlap,
@@ -1111,21 +1103,17 @@ mod tests {
         assert!(help.contains("fraction"));
     }
 
-    /// All selectable names round-trip, but the default plan runs each legacy pair once.
+    /// Every selectable name round-trips and occurs exactly once in the default plan.
     #[test]
     fn check_names_and_default_plan_agree() {
-        let legacy = [
-            Check::DrillCopperClearance,
-            Check::NetSpacing,
-            Check::RegistrationTolerance,
-        ];
+        assert_eq!(Check::value_variants().len(), DEFAULT_CHECKS.len());
         for &check in Check::value_variants() {
             let slug = check.slug();
             let cli = Cli::try_parse_from(["hyperdrc", "--check", &slug]).unwrap();
             assert_eq!(cli.checks, [check]);
             assert_eq!(
                 DEFAULT_CHECKS.iter().filter(|&&item| item == check).count(),
-                usize::from(!legacy.contains(&check)),
+                1,
                 "{slug}"
             );
         }
@@ -1927,26 +1915,40 @@ mod tests {
         assert!(result.is_err());
     }
 
-    /// Preserve historical check identities for callers with existing plans.
+    /// Retired check names must fail during parsing, before any board I/O.
     #[test]
-    fn parses_legacy_check_names_for_plan_named_checks() {
+    fn rejects_retired_selectors() {
+        for slug in [
+            "drill-copper-clearance",
+            "net-spacing",
+            "registration-tolerance",
+        ] {
+            let error = Cli::try_parse_from(["hyperdrc", "--check", slug, "top.gbr"]).unwrap_err();
+            assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue, "{slug}");
+            assert!(error.to_string().contains(slug));
+        }
+    }
+
+    /// Preserve explicit drill, spacing and registration selections in input order.
+    #[test]
+    fn parses_canonical_clearance_checks_in_requested_order() {
         let cli = Cli::parse_from([
             "hyperdrc",
             "--check",
-            "drill-copper-clearance",
+            "drill-to-copper-clearance",
             "--check",
-            "net-spacing",
+            "different-net-spacing",
             "--check",
-            "registration-tolerance",
+            "layer-registration-tolerance",
             "top.gbr",
         ]);
 
         assert_eq!(
             cli.checks,
             vec![
-                Check::DrillCopperClearance,
-                Check::NetSpacing,
-                Check::RegistrationTolerance
+                Check::DrillToCopperClearance,
+                Check::DifferentNetSpacing,
+                Check::LayerRegistrationTolerance
             ]
         );
     }

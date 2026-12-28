@@ -63360,6 +63360,74 @@ Local evidence branch `rustdoc-drc-views-20261227` at
 `b839d98b9f18678940f24a145a94371212dc5392` retains `docs/evidence/2026-12-27-drc-views`
 (98 files, 419,679 bytes, digest `1a7b0ed4d86eb6675b1e7bb87b71983b0b3b72bc453930acbe960ab8c03d10ba`).
 
+## HyperDRC selectors and distance arguments (27 December 2026)
+
+Reviewed the selector definitions and round-trip tests in
+`crates/hyperdrc/src/cli.rs`, corresponding branches in `src/app.rs`,
+and built-in enforcement and digest inputs in `src/capability.rs`.
+Followed the registration identifier through `crates/hypercircuit/src/drc.rs`,
+`tests/workflow.rs`, the six EasyDuino boards and the manufacturing bundle.
+The pre-release caller rule and P6, P18–20, P26–27 and P29–30 apply.
+
+**Acceptance.** On `a7bb9d420`, the parser accepted retired selectors and
+the prototype registration entry failed membership in the default plan.
+Removed three duplicate `Check` variants. The parser now rejects each old
+selection before opening inputs. All 160 names round-trip and the default
+order is unchanged. The independent `--registration-tolerance` value option
+remains. All 18 built-in fields now derive their declared check identifiers
+from variants. External profiles can use other registries. Membership
+does not prove that each declared limit was enforced.
+
+Removed ignored final area arguments from the two distance checks in
+`src/checks/board/fingers.rs` and `src/checks/assembly/testpoint.rs`.
+Checked all 23 calls, including `benches/parser_geometry_smoke.rs`,
+`src/checks/assembly.rs`, `src/checks/board.rs`,
+`src/checks/distance/native_regressions.rs`,
+`src/checks/drill_native_regressions.rs`,
+`src/checks/fixture_access_regressions.rs` and
+`src/checks/fixture_access_regressions/certification.rs`. Paired optimized
+callers under STRICT and APPROXIMATE_512 produced identical serialized
+findings for separated, tangent and overlapping envelopes. Compiling
+the old callers against the repaired library rejected all three
+retired variants and both obsolete signatures. See
+[caller changes](../MIGRATIONS.md#hyperdrc-check-names-and-distance-arguments-2026-12-27).
+The review covered affected paths and test bodies.
+
+**Downstream evidence.** Canonical bytes for all three built-in
+profiles changed only in the registration selector and revision 2.
+The first update missed policy-bound finding IDs. All six fast
+comparisons failed. Regenerated the six reports and compared all
+fields. Only the profile revision, policy digests and 862 bound
+identifiers changed. The ordinary snapshot contains no finding IDs.
+Updated its policy metadata without rerunning the ordinary pipeline.
+Verified the 22-member ZIP, all artifact lengths and digests and the
+seven stackup evidence IDs using independent length-delimited fields.
+Only DRC evidence and its manifest changed. The second run with
+updates disabled passed 11 EasyDuino and 15 workflow tests plus 40
+selected HyperCircuit library tests in release.
+
+**Checks.** Passed 2,429 HyperDRC library tests, 176 integration
+tests, five example tests and five doctests. Formatting, HyperDRC
+all-feature all-target Clippy with warnings denied and workspace
+checking passed with the same two root manifest warnings. The owner
+waived full CI. Excluded three timing tests and the long Nano case.
+
+Rustdoc with warnings denied checked 4,361 library declarations,
+1,498 fields, 778 private and 592 public derived methods and links on
+2,019 private and 655 public pages. Test JSON covered 4,927 library
+declarations and 1,504 fields. Expanded registrations matched 2,432
+HyperDRC and 15 workflow tests. Direct benchmark Rustdoc omitted the
+same-package dependency. Running Rustdoc with Cargo's benchmark
+check arguments covered all 19 declarations. Passed 15 Rustdoc and
+14 interval tool tests. The tracked-source inventory found all 1,263
+block locals documented and direct documentation for 101,428 of
+103,223 declarations. Another 1,792 modules used inner documentation
+and three included READMEs. Semantic review remains open.
+
+Local evidence branch `rustdoc-drc-selectors-20261227` at
+`216cc94b5e54bee33b9eb604be0f6e4ff9217a68` retains `docs/evidence/2026-12-27-drc-selectors`
+(92 files, 536,771 bytes, digest `064824cc06333e8992e61511391f29979331dd9504d4a5afd68a75b176335a07`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -63368,8 +63436,10 @@ located unannotated compatibility inputs. See `callers.txt` in its archive.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
-Trace unneeded HyperDRC check aliases and ignored area arguments
-through capability profiles and the release evidence.
+Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
+into the mapping between declared capability fields and checks
+actually run for each adapter. Review the empty-circle enumeration
+name and triple allocation in `crates/comparisons/src/lib.rs`.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

@@ -578,6 +578,12 @@ fn semantic_release_preserves_authored_intent_and_source_spans_in_drc_handoff() 
             && record.status == hyperdrc::CheckExecutionStatus::Failed
     }));
     assert_eq!(report.drc.capability_profile_id, "generic-prototype");
+    let profile = hyperdrc::opinionated_prototype_profile();
+    assert_eq!(report.drc.capability_profile_revision, profile.revision);
+    assert_eq!(
+        report.drc.capability_profile_digest,
+        profile.digest().unwrap()
+    );
     assert!(report.drc.capability_profile_digest.starts_with("sha256:"));
     assert!(report.drc.coverage.checks.iter().all(|record| {
         record.policy_digest.as_deref() == Some(report.drc.capability_profile_digest.as_str())

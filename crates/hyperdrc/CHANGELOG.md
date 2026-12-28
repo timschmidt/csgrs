@@ -11,6 +11,9 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Use one name per check across the CLI and built-in profiles. Remove
+  ignored area arguments from two contact checks. See the
+  [caller changes](../../docs/MIGRATIONS.md#hyperdrc-check-names-and-distance-arguments-2026-12-27).
 - Preserve sampled stroke widths when the squared chord length or
   half-width is subnormal. Report refused profile and drawing buffers
   with their allocation cause. See the

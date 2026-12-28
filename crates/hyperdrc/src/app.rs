@@ -1851,7 +1851,7 @@ fn run_checks(
                         ));
                     }
                 }
-                Check::DrillCopperClearance | Check::DrillToCopperClearance => {
+                Check::DrillToCopperClearance => {
                     for (item_index, board) in boards.iter().enumerate() {
                         progress_check_item(
                             &check_name,
@@ -2484,7 +2484,6 @@ fn run_checks(
                             selected_drills(),
                             selected_copper(),
                             &(&rules.clearance * crate::scalar::scalar("2")),
-                            &rules.min_area,
                         ));
                     }
                 }
@@ -2633,7 +2632,6 @@ fn run_checks(
                                 selected_copper(),
                                 &rules.assembly.testpoint_min_diameter,
                                 &rules.assembly.testpoint_min_spacing,
-                                &rules.min_area,
                             ),
                         );
                     }
@@ -2882,7 +2880,7 @@ fn run_checks(
                         ));
                     }
                 }
-                Check::NetSpacing | Check::DifferentNetSpacing => {
+                Check::DifferentNetSpacing => {
                     for (item_index, board) in boards.iter().enumerate() {
                         progress_check_item(
                             &check_name,
@@ -2899,7 +2897,7 @@ fn run_checks(
                         ));
                     }
                 }
-                Check::RegistrationTolerance | Check::LayerRegistrationTolerance => {
+                Check::LayerRegistrationTolerance => {
                     for board in boards {
                         results.record(checks::registration_tolerance(
                             board,

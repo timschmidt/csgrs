@@ -1010,7 +1010,6 @@ mod tests {
             &[],
             &crate::scalar::scalar("0.4"),
             &crate::scalar::scalar("0.1"),
-            &crate::scalar::scalar("1.0e-9"),
         );
 
         assert_eq!(violations.len(), 1);
@@ -1032,8 +1031,7 @@ mod tests {
                 &[point],
                 &[],
                 &crate::scalar::scalar("0.4"),
-                &crate::scalar::scalar("0.1"),
-                &crate::scalar::scalar("1.0e-9")
+                &crate::scalar::scalar("0.1")
             )
             .is_empty()
         );
@@ -1049,8 +1047,7 @@ mod tests {
                 &[point],
                 &[],
                 &crate::scalar::scalar("0.4"),
-                &crate::scalar::scalar("0.1"),
-                &crate::scalar::scalar("1.0e-9")
+                &crate::scalar::scalar("0.1")
             )
             .is_empty()
         );
@@ -1069,8 +1066,7 @@ mod tests {
                 &[point],
                 &["F.Cu".to_string()],
                 &crate::scalar::scalar("0.4"),
-                &crate::scalar::scalar("0.1"),
-                &crate::scalar::scalar("1.0e-9")
+                &crate::scalar::scalar("0.1")
             )
             .is_empty()
         );
@@ -1101,7 +1097,6 @@ mod tests {
             &[],
             &crate::scalar::scalar("0.4"),
             &crate::scalar::scalar("0.1"),
-            &crate::scalar::scalar("1.0e-9"),
         );
 
         assert_eq!(violations.len(), 1);
