@@ -2898,7 +2898,9 @@ impl BezierAlgebraicChordParallelPoint2 {
     /// direction only. Cache both physical images after construction.
     /// Missing point imports can decline, incompatible arithmetic can
     /// remain undecided and a contradictory speed is a topology error.
-    /// A refused generator lookup stops the search before scalar replay.
+    /// A failed lookup or scalar proof cannot justify a new generator.
+    /// Propagate storage and work refusals before caching the pair. A
+    /// product with an unresolved source divisor can remain unsupported.
     pub(in crate::bezier_offset) fn recursive_projective_frame(
         &self,
         policy: &CurveContext,
@@ -2941,12 +2943,15 @@ impl BezierAlgebraicChordParallelPoint2 {
         let origin = decided!(positive_recursive_projective_point(origin)?, Ok);
         let start = decided!(positive_recursive_projective_point(start)?, Ok);
         let end = decided!(positive_recursive_projective_point(end)?, Ok);
-        let Some((dx, dy, _)) = end.difference_numerators(&start) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(speed_squared) = dx.square().and_then(|x| x.add(&dy.square()?)) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let parent = origin.denominator.field();
+        let (dx, dy, _) = decided!(
+            chord_product(&parent, end.difference_numerators(&start)),
+            Ok
+        );
+        let speed_squared = decided!(
+            chord_product(&parent, dx.square().and_then(|x| x.add(&dy.square()?))),
+            Ok
+        );
         // `source_direction_endpoints` belongs to an already-validated
         // nondegenerate chord. Its squared speed is therefore certified
         // nonzero independently of this recursive representation; interval
@@ -2968,7 +2973,6 @@ impl BezierAlgebraicChordParallelPoint2 {
                 return Ok(Classification::Uncertain(reason));
             }
         }
-        let parent = origin.denominator.field();
         let (field, speed) = if let Some(speed) =
             decided!(parent.retained_positive_square_root(&speed_squared), Ok)
         {
@@ -2979,17 +2983,7 @@ impl BezierAlgebraicChordParallelPoint2 {
                 "retained-generator",
             );
             (parent.clone(), speed)
-        } else if let Some(speed) = speed_squared
-            .exact_real_value_with_retained_witnesses()
-            .and_then(|speed_squared| speed_squared.sqrt().ok())
-            .and_then(|speed| parent.constant(speed))
-            .filter(|speed| {
-                speed
-                    .square()
-                    .and_then(|square| square.subtract(&speed_squared))
-                    .is_some_and(|difference| difference.is_structurally_zero())
-            })
-        {
+        } else if let Some(speed) = decided!(replay_chord_speed(&parent, &speed_squared), Ok) {
             // A scalar speed may replace a generator only when its
             // square still replays against the retained radicand.
             // Otherwise keep the defining relation over selected source
@@ -3017,23 +3011,22 @@ impl BezierAlgebraicChordParallelPoint2 {
             );
             (field, speed)
         };
-        let Some((origin, start, end, dx, dy, speed)) = (|| {
-            Some((
-                origin.lifted_to(&field)?,
-                start.lifted_to(&field)?,
-                end.lifted_to(&field)?,
-                field.lift(&dx)?,
-                field.lift(&dy)?,
-                field.lift(&speed)?,
-            ))
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (origin, start, end, dx, dy, speed) = decided!(
+            chord_coefficient((|| {
+                Some((
+                    origin.lifted_to(&field)?,
+                    start.lifted_to(&field)?,
+                    end.lifted_to(&field)?,
+                    field.lift(&dx)?,
+                    field.lift(&dy)?,
+                    field.lift(&speed)?,
+                ))
+            })()),
+            Ok
+        );
         let (unit_x, unit_y) = match self.data.direction {
             BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
-                let Some(unit_x) = dy.scale(&Real::from(-1_i8)) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
+                let unit_x = decided!(chord_coefficient(dy.scale(&Real::from(-1_i8))), Ok);
                 (unit_x, dx)
             }
             BezierAlgebraicChordUnitDisplacement2::Tangent => (dx, dy),
@@ -3069,10 +3062,10 @@ impl BezierAlgebraicChordParallelPoint2 {
             }
             origins
         };
-        let [Some(first), Some(second)] = origins.each_ref().map(displaced) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let points = [first, second];
+        let points = [
+            decided!(chord_product(&field, displaced(&origins[0])), Ok),
+            decided!(chord_product(&field, displaced(&origins[1])), Ok),
+        ];
         let _ = self.data.recursive_points.set(points.clone());
         Ok(Classification::Decided(Some(
             BezierAlgebraicChordParallelRecursiveFrame2 {
@@ -3082,11 +3075,11 @@ impl BezierAlgebraicChordParallelPoint2 {
         )))
     }
 
-    /// Evaluates this unit-tangent or unit-normal displacement in the
-    /// recursive field already owned by its source geometry. The source chord
-    /// contributes one positive speed generator shared by both Cartesian
-    /// coordinates; flattening either case into independent coordinates would
-    /// lose that correlation and multiply the algebraic degree.
+    /// Return the requested endpoint after checking work and consuming the
+    /// retained policies, including on a cache hit. Both coordinates use
+    /// the same positive speed. Reuse a generator or a verified scalar
+    /// before extending the source field. An unavailable source import may
+    /// decline, while a failed frame proof leaves the pair uncached.
     pub(in crate::bezier_offset) fn recursive_projective_point(
         &self,
         policy: &CurveContext,

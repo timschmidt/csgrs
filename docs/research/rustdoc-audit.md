@@ -65964,6 +65964,74 @@ Local evidence branch `rustdoc-radical-20261228` at
 `476d34fecf1021d4d0ba2c9440e000787966b688` retains `docs/evidence/2026-12-28-radical`
 (117 files, 607,219 bytes, digest `fdfb07cb1f05dab89fc8036ec30b9d45f321f48b8cf9af86fe120cd69ec75585`).
 
+## Chord speed replay and retained side proofs (28 December 2026)
+
+Reviewed `crates/hypercurve/src/bezier_offset/conversion_tests/displacement_replay.rs`
+throughout, including both cache orders, reversal and qualification.
+Under the same offset module reviewed `algebraic_chord/points.rs`
+at 2711–2871 and 2896–3103 and `algebraic_chord.rs` at 15–86,
+2470–2696, 2774–2791 and 5566–5634. Followed the projective
+difference, lift and direction consumers into Hypersolve constants,
+products, reductions and generator construction. The larger files
+remain partially reviewed.
+
+P3, P4, P6, P8–P11, P19, P30 and P35–P37 apply to nondegenerate
+chords imported in a common field. On `1dacb9e1e` refusing the speed
+row for the chord (0,0) to (3,0) caused the frame to cache both
+displaced endpoints with an unnecessary generator. A failed residual
+could also justify a new generator. A failed product or sum could
+discard the retained expression and permit a different sign proof.
+
+The frame distinguishes absent scalar evidence and a nonzero residual
+from interrupted arithmetic. Both endpoints must finish before caching.
+The side predicate propagates failed coefficient operations through
+generator replay. A shared work stop takes precedence. Constants,
+ancestor lifts and linear combinations of reduced coefficients need
+only checked storage. Products may also need a modulus inverse. Nonzero
+rational leading coefficients make that decision exact. For other leads
+the optional product still loses the cause. The chord then reports
+unsupported and an outer optional specialization can decline. Typed
+resource reporting remains incomplete there.
+
+After refusing the first speed row or the last coordinate row, retry
+from the other endpoint gives (3,2) then (0,2) in the base field.
+The cold retry uses one scalar speed and the cached read uses none.
+Checked the same coordinates under inherited qualification. Squaring
+three exceeds a four-bit numerator-plus-denominator cap and passes at
+five. Refusing the product or sum in −10 + (2√5)√5 stops the retained
+proof. Retry gives zero. A missing generator still allows the affine
+proof. Both success traces for the unqualified pair, including cache
+hits and certainty receipts, matched the parent under both policies.
+
+Passed 182 parent and 185 revised Hypercurve tests in debug. After
+the final documentation and assertion changes, passed 184 in debug
+and the third-generation fillet with subsequent Booleans in release.
+Passed the same 19 focused cases in default, all-feature and optimized
+all-feature runs, 21 doctests and 26 Hyperbrep checks covering
+extrusion, splits, malformed archives and fresh-process replay. Counts
+overlap. Passed formatting, four-crate Clippy, default and all-feature
+public and private Hypercurve docs, fields, generated methods and links.
+All 3,537 expanded library tests have documentation. Checked 102,456
+literal comments among 104,277 parsed declarations, 1,818 inner comments,
+three README inclusions, all 1,265 block-local declarations and 115
+integration digests. Refreshed interval candidate locations.
+Repository-wide review remains open.
+
+The follow-up probe in `zero.rs` used exact prime radicands. At depth
+22 each sibling pair shares storage. The two zero tests still descend
+both ways through 23 distinct values, giving 4,194,304 paths to the
+leaf. Five optimized samples gave medians of 53.4 ms for stored zero
+and 106.7 ms for structural zero on this host under concurrent load.
+These measurements concern only the unchanged predicates.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-chord-20261228` at
+`e8fa68baa085f75e8c855ff19e6d1149f3cd3001` retains `docs/evidence/2026-12-28-chord`
+(81 files, 262,190 bytes, digest `ee99ad61e9f27446bad77b3b60de6c54e3746d18e1c2c45f0cf933a651ade875`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66705,15 +66773,13 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [generator lookup](#positive-generator-lookup-and-axis-import-28-december-2026),
-review the scalar speed replay and coefficient fallback in
-`crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`
-and `crates/hypercurve/src/bezier_offset/algebraic_chord.rs`.
-Check whether missing constants, products or lifts change which
-representation gets selected. In Hypersolve trace repeated traversal
-of shared zero coefficients in `is_structurally_zero` and
-`is_coefficientwise_stored_zero`, and duplicate speed reduction
-when building joint bases.
+After [chord speed replay](#chord-speed-replay-and-retained-side-proofs-28-december-2026),
+preserve the actual reduction error from Hypersolve products over
+symbolic leading coefficients through the optional side predicate.
+Use the shared-zero witness to check duplicate traversal in
+`is_structurally_zero` and `is_coefficientwise_stored_zero`, preserving
+their distinct proof rules. Check repeated speed reduction when
+building joint bases.
 Continue reconciling partial reviews
 with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain

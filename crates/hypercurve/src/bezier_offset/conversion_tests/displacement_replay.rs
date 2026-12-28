@@ -118,7 +118,8 @@ fn displacement_representation_replays_policy() {
     );
 }
 
-/// Import the endpoint and direction in one shared speed extension.
+/// The exact speed of three keeps both images in the base field even
+/// when the displacement carries an approximate construction receipt.
 #[test]
 fn displacement_frame_replays_policy() {
     let (start, _) = horizontal_offset(true);
@@ -126,6 +127,14 @@ fn displacement_frame_replays_policy() {
         qualified_replay(|| start.recursive_projective_frame(&CurveContext::APPROXIMATE_512))
             .unwrap();
     for (p, x) in frame.displaced.iter().zip([0, 3]) {
+        assert!(matches!(
+            p.denominator.field(),
+            RecursiveQuadraticField::Base(_)
+        ));
+        assert_eq!(
+            p.exact_point_with_retained_witnesses(),
+            Some(Point2::from_values(x, 2))
+        );
         assert!(
             decided(p.bounds_refined(2))
                 .contains_point(&Point2::from_values(x, 2))
@@ -291,6 +300,105 @@ fn displacement_keeps_trimmed_origin() {
                         expected
                     );
                 }
+            }
+        }
+    }
+}
+
+/// Count singleton coefficient rows through the positive speed proof for
+/// this rational chord. The next row embeds its scalar speed of three.
+fn speed_replay_prefix(policy: &CurveContext) -> usize {
+    use crate::test_support::decided_ok;
+    let (point, _) = horizontal_offset(false);
+    crate::bezier_offset::matching_rows::<Real>(1, || {
+        decided(point.consume_policy(policy));
+        let [a, b] = point.source_direction_endpoints(policy);
+        let points = decided_ok(recursive_projective_evidence_points(
+            &[point.source_endpoint(), a, b],
+            policy,
+        ))
+        .unwrap();
+        let [origin, start, end]: [_; 3] = points.try_into().unwrap();
+        let origin = decided_ok(positive_recursive_projective_point(origin));
+        let start = decided_ok(positive_recursive_projective_point(start));
+        let end = decided_ok(positive_recursive_projective_point(end));
+        let (dx, dy, _) = end.difference_numerators(&start).unwrap();
+        let squared = dx.square().unwrap().add(&dy.square().unwrap()).unwrap();
+        assert_eq!(
+            decided_ok(squared.sign_with_nonzero_certificate()),
+            RealSign::Positive
+        );
+        let field = origin.denominator.field();
+        assert!(decided(field.retained_positive_square_root(&squared)).is_none());
+        assert_eq!(
+            squared
+                .exact_real_value_with_retained_witnesses()
+                .unwrap()
+                .sqrt()
+                .unwrap(),
+            Real::from(3)
+        );
+    })
+}
+
+/// Refuse the scalar embedding or the last displaced coordinate row.
+/// Neither failure may publish an endpoint. Retry from the opposite end
+/// using the base field for the entire pair.
+#[test]
+fn displacement_speed_replay_refusal() {
+    use crate::bezier_offset::{matching_rows, refuse_matching_row};
+    use crate::test_support::decided_ok;
+    for policy in [&CurveContext::STRICT, &CurveContext::APPROXIMATE_512] {
+        let prefix = speed_replay_prefix(policy);
+        let (control, _) = horizontal_offset(false);
+        let total = matching_rows::<Real>(1, || {
+            decided_ok(control.recursive_projective_frame(policy)).unwrap();
+        });
+        assert!(total > prefix + 1);
+        for skip in [prefix, total - 1] {
+            let (start, end) = horizontal_offset(false);
+            let result = refuse_matching_row::<Real, _>(1, skip, || {
+                start.recursive_projective_frame(policy)
+            });
+            assert!(matches!(
+                result,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert!(start.data.recursive_points.get().is_none());
+            for (point, expected) in [(end, pt!(3, 2)), (start, pt!(0, 2))] {
+                // End triggers the retry. Start must use that cached pair.
+                let query = || decided_ok(point.recursive_projective_point(policy)).unwrap();
+                #[cfg(feature = "dispatch-trace")]
+                let image = {
+                    let image = hyperreal::dispatch_trace::with_recording(query);
+                    let trace = hyperreal::dispatch_trace::take_trace();
+                    assert_eq!(
+                        trace.path_count(
+                            "hypercurve",
+                            "recursive-chord-displacement-speed",
+                            "exact-real-witness"
+                        ),
+                        u64::from(point.at_end)
+                    );
+                    assert_eq!(
+                        trace.path_count(
+                            "hypercurve",
+                            "recursive-chord-displacement-speed",
+                            "new-generator"
+                        ),
+                        0
+                    );
+                    image
+                };
+                #[cfg(not(feature = "dispatch-trace"))]
+                let image = query();
+                assert!(matches!(
+                    image.denominator.field(),
+                    RecursiveQuadraticField::Base(_)
+                ));
+                assert_eq!(image.exact_point_with_retained_witnesses(), Some(expected));
             }
         }
     }

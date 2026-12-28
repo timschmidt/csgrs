@@ -12,6 +12,78 @@ mod replay;
 mod selected_points;
 mod tangent;
 
+/// A constant, ancestor lift or linear combination of already reduced
+/// coefficients in the chord's common field needs only checked storage.
+/// Observe a stopped budget before reporting the row or publishing a value.
+fn chord_coefficient<T>(value: Option<T>) -> Classification<T> {
+    crate::policy::classification_after_work(match value {
+        Some(value) => Classification::Decided(value),
+        None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+    })
+}
+
+/// Classify a product of known compatible chord coordinates. A product
+/// can also require division by the leading coefficient of a source
+/// polynomial. A nonzero rational lead makes that decision exact. For
+/// other leads the optional product cannot distinguish an unresolved
+/// reduction from a refused row. Stop the proof without guessing a cause.
+fn chord_product<T>(mut field: &RecursiveQuadraticField, value: Option<T>) -> Classification<T> {
+    if value.is_none() {
+        while let RecursiveQuadraticField::Extension(extension) = field {
+            field = extension.parent();
+        }
+        if let RecursiveQuadraticField::Base(base) = field
+            && !base.sources().iter().all(|source| {
+                source
+                    .polynomial_coefficients
+                    .last()
+                    .and_then(Real::exact_rational_ref)
+                    .is_some_and(|lead| !lead.is_zero())
+            })
+        {
+            return crate::policy::classification_after_work(Classification::Uncertain(
+                UncertaintyReason::Unsupported,
+            ));
+        }
+    }
+    chord_coefficient(value)
+}
+
+/// Reuse a scalar speed only if its square equals the retained radicand
+/// coefficient by coefficient. Missing scalar evidence or a nonzero
+/// residual permits a generator. An interrupted replay does not.
+fn replay_chord_speed(
+    parent: &RecursiveQuadraticField,
+    squared: &RecursiveQuadraticValue,
+) -> Classification<Option<RecursiveQuadraticValue>> {
+    let Some(speed) = squared
+        .exact_real_value_with_retained_witnesses()
+        .and_then(|value| value.sqrt().ok())
+    else {
+        return crate::policy::decided_after_work(None);
+    };
+    let speed = decided!(chord_coefficient(parent.constant(speed)));
+    let square = decided!(chord_product(parent, speed.square()));
+    let residual = decided!(chord_coefficient(square.subtract(squared)));
+    crate::policy::decided_after_work(residual.is_structurally_zero().then_some(speed))
+}
+
+/// Form the signed side numerator in the common field when its positive
+/// speed generator is already present. Only a missing generator leaves
+/// this expression absent. Preserve failures before trying another sign proof.
+fn retained_chord_side(
+    field: &RecursiveQuadraticField,
+    squared: &RecursiveQuadraticValue,
+    radical: &RecursiveQuadraticValue,
+    cross: &RecursiveQuadraticValue,
+) -> Classification<Option<RecursiveQuadraticValue>> {
+    let Some(speed) = decided!(field.retained_positive_square_root(squared)) else {
+        return Classification::Decided(None);
+    };
+    let normal = decided!(chord_product(field, radical.multiply(&speed)));
+    chord_coefficient(cross.add(&normal)).map(Some)
+}
+
 impl BezierAlgebraicChord2 {
     /// Constructs a nonzero exact chord from retained affine endpoint evidence.
     ///
@@ -2406,7 +2478,9 @@ impl BezierAlgebraicChord2 {
     /// the positive source speed, and `affine_positive_root_sign` compares
     /// the two correlated magnitudes without constructing the displaced
     /// Cartesian coordinates or their determinant in a larger tower.
-    /// Propagate a refused generator comparison before trying a new sign proof.
+    /// Preserve work and checked storage failures while forming these terms
+    /// and replaying a generator. An unresolved source reduction may leave
+    /// a product unsupported. Only a completed expression enters sign selection.
     pub(super) fn normal_offset_recursive_point_side(
         &self,
         point: &CurvePoint2,
@@ -2519,49 +2593,55 @@ impl BezierAlgebraicChord2 {
                 }
             }
         }
-        let Some((direction_x, direction_y, _)) = direction_end.difference_numerators(&origin)
-        else {
-            return Ok(Classification::Decided(None));
-        };
-        let Some((point_x, point_y, point_denominator)) = point.difference_numerators(&origin)
-        else {
-            return Ok(Classification::Decided(None));
-        };
-        let Some((point_x, point_y)) = (|| {
-            Some((
-                point_x.subtract(&point_denominator.scale(&support.translation_x)?)?,
-                point_y.subtract(&point_denominator.scale(&support.translation_y)?)?,
-            ))
-        })() else {
-            return Ok(Classification::Decided(None));
-        };
-        let Some(cross) = direction_x.multiply(&point_y).and_then(|first| {
-            direction_y
-                .multiply(&point_x)
-                .and_then(|second| first.subtract(&second))
-        }) else {
-            return Ok(Classification::Decided(None));
-        };
+        let field = origin.denominator.field();
+        let (direction_x, direction_y, _) = decided!(
+            chord_product(&field, direction_end.difference_numerators(&origin)),
+            Ok
+        );
+        let (point_x, point_y, point_denominator) = decided!(
+            chord_product(&field, point.difference_numerators(&origin)),
+            Ok
+        );
+        let (point_x, point_y) = decided!(
+            chord_coefficient((|| {
+                Some((
+                    point_x.subtract(&point_denominator.scale(&support.translation_x)?)?,
+                    point_y.subtract(&point_denominator.scale(&support.translation_y)?)?,
+                ))
+            })()),
+            Ok
+        );
+        let cross = decided!(
+            chord_product(
+                &field,
+                direction_x.multiply(&point_y).and_then(|first| {
+                    direction_y
+                        .multiply(&point_x)
+                        .and_then(|second| first.subtract(&second))
+                })
+            ),
+            Ok
+        );
         let sign = match support.direction {
             BezierAlgebraicChordUnitDisplacement2::Tangent => cross.sign(policy)?,
             BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
-                let Some(speed_squared) = direction_x
-                    .square()
-                    .and_then(|x| direction_y.square().and_then(|y| x.add(&y)))
-                else {
-                    return Ok(Classification::Decided(None));
-                };
-                let Some(radical) = point_denominator.scale(&(-support.distance.clone())) else {
-                    return Ok(Classification::Decided(None));
-                };
-                let field = cross.field();
-                let retained_speed =
-                    decided!(field.retained_positive_square_root(&speed_squared), Ok);
-                let retained_value = retained_speed.as_ref().and_then(|speed| {
-                    radical
-                        .multiply(speed)
-                        .and_then(|normal| cross.add(&normal))
-                });
+                let speed_squared = decided!(
+                    chord_product(
+                        &field,
+                        direction_x
+                            .square()
+                            .and_then(|x| direction_y.square().and_then(|y| x.add(&y)))
+                    ),
+                    Ok
+                );
+                let radical = decided!(
+                    chord_coefficient(point_denominator.scale(&(-support.distance.clone()))),
+                    Ok
+                );
+                let retained_value = decided!(
+                    retained_chord_side(&field, &speed_squared, &radical, &cross),
+                    Ok
+                );
                 let bounded_exact_pass = policy.has_bounded_exact_predicate_budget();
                 let bounded_steps = if bounded_exact_pass { 128 } else { 512 };
                 let retained_sign = if let Some(value) = retained_value.as_ref() {
@@ -5481,5 +5561,74 @@ impl BezierAlgebraicChord2 {
                 policy: policy.retained_object_policy(),
             }),
         })
+    }
+}
+
+/// Isolate the two coefficient proofs that must finish before selecting
+/// a different speed representation or falling back to an affine sign.
+#[cfg(test)]
+mod speed_tests {
+    use super::*;
+    use crate::test_support::decided;
+    use hypersolve::work_budget::{WorkKind, with_coefficient_bit_limit};
+
+    /// Squaring three needs four numerator bits and one denominator bit.
+    /// A four-bit cap must stop replay, even when the witness is cached.
+    #[test]
+    fn chord_speed_square_budget() {
+        let field = decided(recursive_rational_base(vec![])).unwrap();
+        let squared = field.constant(Real::from(9)).unwrap();
+        let replay = || replay_chord_speed(&field, &squared);
+        assert_eq!(
+            squared.exact_real_value_with_retained_witnesses(),
+            Some(Real::from(9))
+        );
+        let denied = with_coefficient_bit_limit(4, || {
+            assert!(matches!(
+                replay(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::CoefficientGrowth
+        );
+        let speed = decided(with_coefficient_bit_limit(5, replay).result.unwrap()).unwrap();
+        assert_eq!(
+            speed.exact_real_value_with_retained_witnesses(),
+            Some(Real::from(3))
+        );
+    }
+
+    /// The retained expression −10 + (2√5)√5 vanishes. Refuse the
+    /// first product row or final sum row after finding the generator.
+    /// A different square with no generator still allows the affine proof.
+    #[test]
+    fn chord_speed_retained_side_refusal() {
+        let base = decided(recursive_rational_base(vec![])).unwrap();
+        let square = base.constant(Real::from(5)).unwrap();
+        let field = base.extension(square.clone()).unwrap();
+        let speed = decided(field.extension_generator()).unwrap();
+        let radical = speed.scale(&Real::from(2)).unwrap();
+        let cross = field.constant(Real::from(-10)).unwrap();
+        let side = |square: &RecursiveQuadraticValue| {
+            retained_chord_side(&field, square, &radical, &cross)
+        };
+        assert!(decided(side(&base.constant(Real::from(7)).unwrap())).is_none());
+        let lookup = matching_rows::<Real>(1, || {
+            assert!(decided(field.retained_positive_square_root(&square)).is_some());
+        });
+        let total = matching_rows::<Real>(1, || {
+            assert!(decided(side(&square)).unwrap().is_structurally_zero());
+        });
+        assert!(total > lookup + 1);
+        for skip in [lookup, total - 1] {
+            let result = refuse_matching_row::<Real, _>(1, skip, || side(&square));
+            assert!(matches!(
+                result,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            assert!(decided(side(&square)).unwrap().is_structurally_zero());
+        }
     }
 }
