@@ -9,8 +9,10 @@
 //! That exporter linearizes at a requested 0.001 mm tolerance and truncates
 //! binary64 coordinates to millionths. Hypercircuit writes profile, component,
 //! drill and test-point coordinates directly, rounding to six decimal places
-//! with ties to even. The two projections can differ. Neither certifies that
-//! tiny features, clearances or topology survive quantization. Gerber Job
+//! with ties to even. On the profile grid, reject collapsed line and cubic
+//! chords, partial arcs that become full turns and zero endpoint radii.
+//! These local checks do not establish equal projected radii, preserved
+//! clearances or topology. Copper and profile grids can differ. Gerber Job
 //! dimensions round independently to positive finite binary64 millimetres
 //! with ties to even. The total uses the exact sum. Only curved exteriors
 //! omit Size. CAM replay checks whether these projections can agree.
@@ -143,7 +145,8 @@ impl FabricationExportOptions {
     }
 
     /// Request cubic subdivision in source units. The projector checks the
-    /// target only when it encounters a cubic and can fail on stagnation.
+    /// target only when it encounters a cubic. Subdivision can stall and
+    /// the CAM grid can collapse a chord even if the cubic endpoints differ.
     pub fn with_cubic_contour_chord_error(mut self, chord_error: f64) -> Self {
         self.contour_projection =
             FabricationContourProjectionPolicy::CubicBezierPolyline { chord_error };
@@ -814,8 +817,8 @@ pub enum FabricationPackageError {
         /// Last comparison stage reached under the circuit policy.
         stage: hyperlimit::Escalation,
     },
-    /// A coordinate exceeds the 4.6 field, a slot collapses or a required
-    /// tool or Job dimension is nonpositive after projection.
+    /// A coordinate exceeds the 4.6 field, a slot or profile edge collapses,
+    /// or a radius, tool or Job dimension is nonpositive after projection.
     InvalidDimension(
         /// Affected feature and failed dimension.
         String,
@@ -1964,8 +1967,12 @@ fn profile_gerber(
 
 /// Move to the first point and emit lines and circular arcs with signed center
 /// offsets. Reject empty contours and require opt-in subdivision for cubic edges.
-/// Record the leaf count after encoding a cubic. The caller discards the
-/// partial buffer on failure, including an undecided control projection.
+/// Compare each encoded endpoint to the current pen position after unit
+/// conversion and rounding. Equal endpoints are valid only for a full
+/// circle with nonzero radius. Check both radial vectors against the
+/// encoded center, which is relative to the current pen position.
+/// Record the leaf count only after encoding every chord. The caller
+/// discards the partial buffer on failure.
 fn write_profile_contour(
     output: &mut String,
     contour: &crate::BoardContour,
@@ -1979,42 +1986,60 @@ fn write_profile_contour(
             "empty board profile {source}"
         )));
     };
-    let coordinate = |value: &Real| cam_coordinate(&(value.clone() * factor.clone()), source);
-    writeln!(
-        output,
-        "X{}Y{}D02*",
-        coordinate(&first.start().x)?,
-        coordinate(&first.start().y)?
-    )
-    .expect("writing to String cannot fail");
+    let coordinate = |value: &Real| cam_coordinate(&(value * factor), source);
+    let point = |p: &hyperlattice::Point2| -> Result<_, FabricationPackageError> {
+        Ok([coordinate(&p.x)?, coordinate(&p.y)?])
+    };
+    let mut pen = point(first.start())?;
+    writeln!(output, "X{}Y{}D02*", pen[0], pen[1]).expect("writing to String cannot fail");
     for (index, segment) in contour.segments().iter().enumerate() {
-        match segment {
-            crate::BoardContourSegment::Line(line) => {
-                writeln!(
-                    output,
-                    "G01*X{}Y{}D01*",
-                    coordinate(&line.end().x)?,
-                    coordinate(&line.end().y)?
-                )
-                .expect("writing to String cannot fail");
+        let mut line = |end, chord: Option<usize>| {
+            let next = point(end)?;
+            if next == pen {
+                let edge = match chord {
+                    Some(leaf) => format!("chord[{leaf}]"),
+                    None => "line".into(),
+                };
+                return Err(FabricationPackageError::InvalidDimension(format!(
+                    "{source}[{index}] collapsed {edge}"
+                )));
             }
-            crate::BoardContourSegment::CircularArc(arc) => {
-                let i = arc.center().x.clone() - arc.start().x.clone();
-                let j = arc.center().y.clone() - arc.start().y.clone();
-                writeln!(
-                    output,
-                    "{}*X{}Y{}I{}J{}D01*",
-                    if arc.direction() == hyperpath::ArcDirection::Cw {
-                        "G02"
-                    } else {
-                        "G03"
-                    },
-                    coordinate(&arc.end().x)?,
-                    coordinate(&arc.end().y)?,
-                    coordinate(&i)?,
-                    coordinate(&j)?
-                )
+            writeln!(output, "G01*X{}Y{}D01*", next[0], next[1])
                 .expect("writing to String cannot fail");
+            pen = next;
+            Ok(())
+        };
+        match segment {
+            crate::BoardContourSegment::Line(segment) => line(segment.end(), None)?,
+            crate::BoardContourSegment::CircularArc(arc) => {
+                let next = point(arc.end())?;
+                let i = coordinate(&(&arc.center().x - &arc.start().x))?;
+                let j = coordinate(&(&arc.center().y - &arc.start().y))?;
+                // Signed ten-digit grid values and their sums fit in i64.
+                let grid = |value: &str| value.parse::<i64>().expect("checked 4.6 coordinate");
+                let offset = [grid(&i), grid(&j)];
+                let displacement = [
+                    grid(&next[0]) - grid(&pen[0]),
+                    grid(&next[1]) - grid(&pen[1]),
+                ];
+                if offset == [0, 0] || displacement == offset {
+                    return Err(FabricationPackageError::InvalidDimension(format!(
+                        "{source}[{index}] collapsed arc radius"
+                    )));
+                }
+                if (pen == next) != arc.facts().known_full_circle {
+                    return Err(FabricationPackageError::InvalidDimension(format!(
+                        "{source}[{index}] arc endpoints changed full-turn status"
+                    )));
+                }
+                let mode = if arc.direction() == hyperpath::ArcDirection::Cw {
+                    "G02"
+                } else {
+                    "G03"
+                };
+                writeln!(output, "{mode}*X{}Y{}I{i}J{j}D01*", next[0], next[1])
+                    .expect("writing to String cannot fail");
+                pen = next;
             }
             crate::BoardContourSegment::CubicBezier(bezier) => {
                 let FabricationContourProjectionPolicy::CubicBezierPolyline { chord_error } =
@@ -2035,14 +2060,8 @@ fn write_profile_contour(
                     }
                     other => FabricationPackageError::ContourProjection(Box::new(other)),
                 })?;
-                for point in &points {
-                    writeln!(
-                        output,
-                        "G01*X{}Y{}D01*",
-                        coordinate(&point.x)?,
-                        coordinate(&point.y)?
-                    )
-                    .expect("writing to String cannot fail");
+                for (leaf, endpoint) in points.iter().enumerate() {
+                    line(endpoint, Some(leaf))?;
                 }
                 projections.push(MaterializationProjection::CubicBezierBoardContourPolyline {
                     source: source.to_owned(),
@@ -2231,5 +2250,115 @@ mod tests {
             Some(&Problem::OutOfRange)
         );
         assert!(projections.is_empty());
+    }
+
+    /// Exact metric point for 4.6 grid boundary cases.
+    fn metric(x: &str, y: &str) -> hyperlattice::Point2 {
+        hyperlattice::Point2::new(x.parse().unwrap(), y.parse().unwrap())
+    }
+
+    /// Encode one edge to isolate the interpolation command from layout
+    /// validation. A failed cubic must never receive a success receipt.
+    fn encode_edge(
+        edge: crate::BoardContourSegment,
+    ) -> Result<String, super::FabricationPackageError> {
+        let mut output = String::new();
+        let mut projections = Vec::new();
+        let result = super::write_profile_contour(
+            &mut output,
+            &crate::BoardContour::from_segments(vec![edge]),
+            &hyperreal::Real::one(),
+            "board.cutout[1]",
+            super::FabricationContourProjectionPolicy::CubicBezierPolyline { chord_error: 5e-8 },
+            &mut projections,
+        );
+        if result.is_err() {
+            assert!(projections.is_empty());
+        }
+        result.map(|()| output)
+    }
+
+    /// The midpoint rounds to (1,0) in grid units, just like the end.
+    /// Checking the original endpoints alone would miss this collapsed leaf.
+    #[test]
+    fn profile_grid_checks_every_generated_chord() {
+        let curve = hyperpath::CubicBezier::new(
+            metric("0", "0"),
+            metric("1e-6", "0"),
+            metric("1e-6", "0"),
+            metric("1e-6", "1e-7"),
+        );
+        let error = encode_edge(curve.into()).unwrap_err();
+        assert!(
+            matches!(error, super::FabricationPackageError::InvalidDimension(detail)
+            if detail.contains("board.cutout[1][0]") && detail.contains("chord[1]"))
+        );
+    }
+
+    /// Construct a certified CCW edge and exercise its two radial vectors
+    /// after independent rounding of the initial point and center offsets.
+    fn profile_arc(
+        center: hyperlattice::Point2,
+        radius: &str,
+        start: hyperlattice::Point2,
+        end: hyperlattice::Point2,
+    ) -> crate::BoardContourSegment {
+        hyperpath::ExplicitCircularArc::new(
+            center,
+            radius.parse().unwrap(),
+            start,
+            end,
+            hyperpath::ArcDirection::Ccw,
+            hyperlimit::PredicatePolicy::STRICT,
+        )
+        .unwrap()
+        .into()
+    }
+
+    /// The rational pair (24/25,7/25) lies on the unit circle. Both
+    /// endpoints round to the same grid point for a one-step radius.
+    #[test]
+    fn profile_grid_distinguishes_a_partial_arc_from_a_circle() {
+        let start = metric("1e-6", "0");
+        let circle = profile_arc(metric("0", "0"), "1e-6", start.clone(), start.clone());
+        assert_eq!(
+            encode_edge(circle).unwrap(),
+            "X0000000001Y0000000000D02*\nG03*X0000000001Y0000000000I-0000000001J0000000000D01*\n"
+        );
+        let partial = profile_arc(metric("0", "0"), "1e-6", start, metric("9.6e-7", "2.8e-7"));
+        let error = encode_edge(partial).unwrap_err();
+        assert!(
+            matches!(error, super::FabricationPackageError::InvalidDimension(detail)
+            if detail.contains("board.cutout[1][0]") && detail.contains("arc"))
+        );
+    }
+
+    /// A sub-grid full turn with no encoded displacement has no radius.
+    #[test]
+    fn profile_grid_requires_a_nonzero_center_offset() {
+        let start = metric("4e-7", "0");
+        let circle = profile_arc(metric("0", "0"), "4e-7", start.clone(), start);
+        let error = encode_edge(circle).unwrap_err();
+        assert!(
+            matches!(error, super::FabricationPackageError::InvalidDimension(detail)
+            if detail.contains("board.cutout[1][0]") && detail.contains("radius"))
+        );
+    }
+
+    /// In grid units the start rounds from 0.4 to 0 and I from 0.6 to 1.
+    /// The endpoint (1.36,0.48) rounds onto that encoded center.
+    #[test]
+    fn profile_grid_requires_a_nonzero_final_radius() {
+        let arc = profile_arc(
+            metric("1e-6", "0"),
+            "6e-7",
+            metric("4e-7", "0"),
+            metric("1.36e-6", "4.8e-7"),
+        );
+        let error = encode_edge(arc).unwrap_err();
+        assert!(
+            matches!(error, super::FabricationPackageError::InvalidDimension(detail)
+            if detail.contains("board.cutout[1][0]") && detail.contains("radius"))
+        );
     }
 }

@@ -445,3 +445,39 @@ fn mixed_route_reports_the_unrepresentable_control() {
         );
     }
 }
+
+/// A straight cubic takes the projected stroke path. Its two twelve-edge
+/// caps survive layer aggregation and the projection remains visible in CAM.
+#[test]
+fn stroke_caps_survive_layer_aggregation() {
+    use hypercircuit::{MaterializationContext, MaterializationProjection};
+    let (circuit, mut layout) = fixture();
+    layout.routes[0].width = Real::from(2);
+    layout.routes[0].segments = vec![CubicBezier::new(p(0, 0), p(1, 0), p(3, 0), p(4, 0)).into()];
+    for context in [
+        MaterializationContext::STRICT,
+        MaterializationContext::APPROXIMATE_512,
+    ] {
+        let report = layout
+            .materialize(&circuit, &context, MaterializationOptions::default())
+            .unwrap();
+        assert!(matches!(report.projections.as_slice(),
+            [MaterializationProjection::CubicBezierRoutePolyline {source, ..}] if source == "rf-bend"));
+        for region in [
+            &report.copper_features[0].profile,
+            report.copper_layers[0].copper.as_ref().unwrap(),
+        ] {
+            let paths = region.boundary_paths().unwrap();
+            assert_eq!(paths.len(), 1);
+            assert_eq!(paths[0].curves().len(), 26);
+        }
+        let package = FabricationPackage::from_materialization(&layout, &report).unwrap();
+        assert_eq!(package.manifest.geometry_projections, report.projections);
+        assert!(package.verify_integrity().is_empty());
+        #[cfg(feature = "drc")]
+        {
+            let audit = package.audit_cam_round_trip();
+            assert!(audit.is_release_clean(), "{:?}", audit.issues);
+        }
+    }
+}

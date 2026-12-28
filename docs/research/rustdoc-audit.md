@@ -65265,6 +65265,69 @@ Local evidence branch `rustdoc-route-strokes-20261228` at
 `9de6bcdf5f8728e178c5d088706ba26b3f2bf9f2` retains `docs/evidence/2026-12-28-route-strokes`
 (79 files, 260,921 bytes, digest `ee54b01386c1595b9eebfef863046c091231b7c2a262bc7dee7b18a6e019f75d`).
 
+## Projected stroke caps and Gerber profiles (28 December 2026)
+
+Followed [mixed routes](#mixed-route-projection-28-december-2026)
+through `finite_stroked_polyline_profile`,
+`finite_swept_polyline_profile` and the polygon admission call in
+`crates/hypercircuit/src/materialize.rs`. Read the profile writer,
+decimal and grid conversions and Gerber geometry check in
+`crates/hypercircuit/src/fabrication.rs`. Reviewed the changed tests in
+`crates/hypercircuit/tests/curved_routing.rs` and
+`crates/hypercircuit/tests/curved_outline.rs`. These are partial
+module reviews.
+
+**P6, P19, P27, P29–30 and P35–37.** On `5f11329ae`, seven
+unit regressions and a public export regression failed. A width-two
+stroke from (0,0) to (4,0) had 21 pieces, its reverse 26 and
+a translated copy 18. The last sample of each cap competed with
+the side contact. A duplicate could select the rectangle and
+joint fallback. Residuals in the axial joint coordinates also
+created extra intersections with the rectangle.
+
+The sides now supply the cap contacts once. Eleven interior
+samples use the outward tangent. The fallback rotates one
+quadrant by signed permutations. Verified the 26 edges of the
+two-point stroke under both policies, exact axial tips and
+contacts, vertex equality on reversal and 18 edges for the
+axis-aligned fallback. Checked feature and layer boundaries
+through a straight cubic and exported the result. The projection
+receipt identifies the family and target. It cannot distinguish
+the fallback or certify the original stroke. See the
+[paired measurements](feature-tradeoffs.md#projected-stroke-caps-and-gerber-profiles-28-december-2026).
+
+**Profile grid.** A half-step line and two generated cubic chords
+encoded no movement. A partial arc emitted the same command as a
+full circle. Each endpoint could independently lose its radius.
+Check the actual rounded pen positions and signed center offsets.
+Require each chord to advance, both radii to survive and the
+full-turn flag to agree with Hyperpath. Verified a true full
+circle, 13 grid steps for 0.0000005 inches, rejection at the
+millimetre tie, projection receipts, integrity and CAM replay.
+The parser's nonempty check cannot prove preserved topology.
+See the [migration](../MIGRATIONS.md#projected-stroke-caps-and-gerber-profiles-2026-12-28).
+These findings do not implicate upstream CORE.
+
+**Validation.** Passed 79 geometry tests and 333 all-feature
+library, integration and documentation tests including fabrication,
+curved routes and outlines, materialization, CLI, autorouting,
+preview, release workflow and stitching. Passed workspace formatting,
+all-feature all-target Hypercircuit Clippy with warnings denied,
+14 interval and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 775 root re-exports, 9,741 declarations, 4,746 fields,
+3,165 private and 2,980 public derived methods and links on
+1,706 private and 863 public pages. Checked private geometry and
+DRC builds separately and matched 196 compiled test registrations
+across five targets. Matched all 115 integration digests and all
+1,265 block locals. Of 103,706 parsed declarations, 101,889 had
+literal documentation, 1,814 used inner module docs and three
+included READMEs. Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-stroke-caps-20261228` at
+`43b5136fbdbb43a1b548cbbc74b60250a232972a` retains `docs/evidence/2026-12-28-stroke-caps`
+(69 files, 240,829 bytes, digest `2c29b91b3a77c8874b6c454a652f149e046290f99659ee74a077cae430476ad0`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65284,12 +65347,13 @@ Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
 current with independently reproduced upstream findings. Keep
 adapter failures separate.
-Follow [mixed route projection](#mixed-route-projection-28-december-2026)
-through cap endpoints and the fallback joint polygons in
-`crates/hypercircuit/src/materialize.rs`. Check whether the last
-semicircle sample repeats the next side vertex and whether rounding
-changes the selected stroke. Trace generated chords through CAM
-coordinate rounding and contour reconstruction.
+Follow [projected stroke caps](#projected-stroke-caps-and-gerber-profiles-28-december-2026)
+into `polygon_profile` in `crates/hypercircuit/src/materialize.rs`.
+It currently maps all native construction failures to
+`InvalidPolygon`, which can select the fallback. Preserve kernel
+failures separately from geometric degeneracy. Check the resulting
+projection evidence and trace CAM arc sweep and radius consistency
+into `src/io/gerber.rs`.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

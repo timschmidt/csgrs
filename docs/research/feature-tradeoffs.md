@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Projected stroke caps and Gerber profiles (28 December 2026)
+
+**Keep the corrected contacts.** The
+[stroke audit](rustdoc-audit.md#projected-stroke-caps-and-gerber-profiles-28-december-2026)
+found 21, 26, 19, 18 and 28 boundary pieces for five two-point
+strokes on `5f11329ae`. All five now have 26. Each development
+probe constructed the five strokes twice under strict policy and
+materialized their boundary paths. Seven alternating x86-64 runs
+after warm-up gave the following costs.
+
+| Variant | Median time (µs) | Peak process RSS (KiB) | Test executable (bytes) |
+| --- | ---: | ---: | ---: |
+| Parent | 202,857 | 24,484 | 53,733,288 |
+| Corrected | 87,888 | 22,752 | 53,794,040 |
+
+The boundary changed, so these timings cannot establish a speedup
+for equivalent work. Peak RSS includes the harness. Recheck release
+cost and the frequency of fallback on longer mixed routes. The
+probe does not time Gerber encoding.
+
 ### Mixed route projection (28 December 2026)
 
 **Keep the filtered comparison.** The

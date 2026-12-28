@@ -872,3 +872,57 @@ fn reversed_edge_projection_requires_more_digits() {
             .contains("(gr_arc (start 0.877 0.562) (mid 0.65 0.8) (end 0.358 0.951)")
     );
 }
+
+/// At the half-step tie the first two vertices of this valid board
+/// project to the origin. Inches give enough grid separation to export.
+#[cfg(feature = "geometry")]
+#[test]
+fn profile_grid_rejects_a_collapsed_line_after_unit_conversion() {
+    use hypercircuit::{FabricationLengthUnit, FabricationPackageError, MaterializationContext};
+    let mut layout = layout(false);
+    layout.outline.exterior = BoardContour::polygon(vec![
+        p(0, 0),
+        Point2::new("5e-7".parse().unwrap(), Real::zero()),
+        p(1, 1),
+        p(0, 1),
+    ])
+    .unwrap();
+    let materialized = layout
+        .materialize(
+            &circuit(),
+            &MaterializationContext::STRICT,
+            MaterializationOptions::default(),
+        )
+        .unwrap();
+    let converted = FabricationPackage::from_materialization_with_options(
+        &layout,
+        &materialized,
+        FabricationExportOptions {
+            source_length_unit: FabricationLengthUnit::Inch,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(converted.verify_integrity().is_empty());
+    let profile = converted
+        .files
+        .iter()
+        .find(|file| file.name.ends_with("-Profile.gbr"))
+        .unwrap();
+    // 5e-7 inches is 12.7 grid steps.
+    assert!(
+        std::str::from_utf8(&profile.bytes)
+            .unwrap()
+            .contains("G01*X0000000013Y0000000000D01*")
+    );
+    #[cfg(feature = "drc")]
+    {
+        let audit = converted.audit_cam_round_trip();
+        assert!(audit.is_release_clean(), "{:?}", audit.issues);
+    }
+    let error = FabricationPackage::from_materialization(&layout, &materialized).unwrap_err();
+    assert!(
+        matches!(error,FabricationPackageError::InvalidDimension(detail)
+        if detail.contains("board.exterior[0]") && detail.contains("line"))
+    );
+}

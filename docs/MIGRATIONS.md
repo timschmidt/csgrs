@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Projected stroke caps and Gerber profiles (2026-12-28)
+
+Regenerate mixed-route copper, DRC results and fabrication checksums.
+Each side now supplies the tangent contacts of a twelve-edge cap once.
+Previously the trigonometric endpoint could add a short edge or trigger
+the rectangle and joint fallback. The fallback now places each joint's
+axis contacts directly on the corresponding axes.
+
+Handle `FabricationPackageError::InvalidDimension` if a board profile
+line or projected cubic chord loses its length after rounding to six
+decimal places in millimetres. For arcs, check for an endpoint rounded
+onto the encoded center or a change in full-turn status. Diagnostics
+identify the contour and zero-based segment, plus the zero-based chord
+for a cubic. Inspect the original design and declared source units
+before generating a new package.
+
 ## Mixed route projection (2026-12-28)
 
 Handle `GeometryMaterializationError::Projection { field, source }` for

@@ -278,7 +278,13 @@ pub struct ProductionTextEvidence {
     pub sha256: String,
 }
 
-/// Audited finite projection used at an explicit geometry/output boundary.
+/// Finite projection at a geometry or output boundary.
+///
+/// Route entries identify each curved family present and its centerline
+/// target. The entire route uses a polygonal stroke with twelve edges per
+/// cap and miters limited to four half-widths. A rejected outline can
+/// retry as rectangles with sixteen-sided joints. These entries do not
+/// distinguish the retry or bound the error of the resulting copper.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum MaterializationProjection {
     /// Exact hyperpath arc projected to a polyline before stroke materialization.
@@ -413,7 +419,8 @@ pub struct MaterializedCopperFeature {
     pub identity: MaterializedCopperIdentity,
     /// Exact board-space source anchor for diagnostics and spatial policies.
     pub anchor: Point2,
-    /// Exact-aware materialized copper profile.
+    /// Materialized board-space region. A curved trace retains the
+    /// projected polygon here. Its source curves remain in the layout.
     pub profile: CurveRegion2,
 }
 
@@ -3924,9 +3931,15 @@ fn route_profile(
     Ok((profile, projections))
 }
 
-/// Build a binary64 outline with miter lengths capped at four half-widths
-/// and twelve steps per semicircle. Refuse collapsed segments and retry
-/// invalid outlines as unions of projected rectangles and joints.
+/// Stroke one projected centerline in binary64. Each side owns its two
+/// tangent contacts. Sample only the eleven interior vertices of each
+/// twelve-edge cap, measuring angle from the outward tangent so that
+/// reversing a segment uses the same local frame at each physical end.
+///
+/// Cap miter lengths at four half-widths. Reject lost widths, collapsed
+/// centerline edges and nonfinite lengths. On polygon admission failure
+/// retry with rectangles and polygonal joints. That construction has a
+/// different boundary and may require a Boolean per segment and joint.
 fn finite_stroked_polyline_profile(
     points: &[Point2],
     width: &Real,
@@ -3971,6 +3984,12 @@ fn finite_stroked_polyline_profile(
         let next = directions[index.min(directions.len() - 1)];
         let previous_normal = [-previous[1] * side, previous[0] * side];
         let next_normal = [-next[1] * side, next[0] * side];
+        if index == 0 || index == directions.len() {
+            return [
+                points[index][0] + previous_normal[0] * half_width,
+                points[index][1] + previous_normal[1] * half_width,
+            ];
+        }
         let sum = [
             previous_normal[0] + next_normal[0],
             previous_normal[1] + next_normal[1],
@@ -3989,32 +4008,35 @@ fn finite_stroked_polyline_profile(
             points[index][1] + miter[1] * half_width / denominator,
         ]
     };
-    let mut outline = (0..points.len())
-        .map(|index| offset(index, 1.0))
-        .collect::<Vec<_>>();
-    let cap_steps = 12;
-    let end_direction = directions[directions.len() - 1];
-    let end_angle = end_direction[1].atan2(end_direction[0]);
-    for step in 1..=cap_steps {
-        let angle = end_angle + std::f64::consts::FRAC_PI_2
-            - std::f64::consts::PI * step as f64 / cap_steps as f64;
-        outline.push([
-            points[points.len() - 1][0] + half_width * angle.cos(),
-            points[points.len() - 1][1] + half_width * angle.sin(),
-        ]);
-    }
+    /// Each semicircle omits both contacts supplied by the sides.
+    const CAP_STEPS: i32 = 12;
+    let mut outline = Vec::new();
+    outline
+        .try_reserve_exact(2 * (points.len() + CAP_STEPS as usize - 1))
+        .map_err(|_| {
+            GeometryMaterializationError::RouteOutline(format!(
+                "{source} projected outline storage unavailable"
+            ))
+        })?;
+    outline.extend((0..points.len()).map(|index| offset(index, 1.0)));
+    let cap = |center: [f64; 2], [tx, ty]: [f64; 2]| {
+        (1..CAP_STEPS).map(move |step| {
+            let angle =
+                f64::from(CAP_STEPS / 2 - step) * (std::f64::consts::PI / f64::from(CAP_STEPS));
+            let (sin, cos) = angle.sin_cos();
+            [
+                center[0] + half_width * (tx * cos - ty * sin),
+                center[1] + half_width * (ty * cos + tx * sin),
+            ]
+        })
+    };
+    outline.extend(cap(
+        points[points.len() - 1],
+        directions[directions.len() - 1],
+    ));
     outline.extend((0..points.len()).rev().map(|index| offset(index, -1.0)));
-    let start_direction = directions[0];
-    let start_angle = start_direction[1].atan2(start_direction[0]);
-    for step in 1..=cap_steps {
-        let angle = start_angle
-            - std::f64::consts::FRAC_PI_2
-            - std::f64::consts::PI * step as f64 / cap_steps as f64;
-        outline.push([
-            points[0][0] + half_width * angle.cos(),
-            points[0][1] + half_width * angle.sin(),
-        ]);
-    }
+    let [tx, ty] = directions[0];
+    outline.extend(cap(points[0], [-tx, -ty]));
     let outline = outline
         .into_iter()
         .map(finite_profile_point)
@@ -4028,7 +4050,10 @@ fn finite_stroked_polyline_profile(
     }
 }
 
-/// Union one projected rectangle per segment and one regular 16-gon per vertex.
+/// Union one projected rectangle per segment and a regular 16-gon
+/// per vertex. Rotate the same quadrant by swapping coordinates and
+/// changing signs so the four axial contacts have no trigonometric
+/// residual. Propagate failures without publishing a partial union.
 fn finite_swept_polyline_profile(
     points: &[[f64; 2]],
     half_width: f64,
@@ -4076,18 +4101,20 @@ fn finite_swept_polyline_profile(
         )?;
     }
 
-    /// Vertex count for the fallback joint polygon.
-    const ROUND_STEPS: usize = 16;
+    let quadrant: [[f64; 2]; 4] = std::array::from_fn(|step| {
+        let (y, x) = (step as f64 * std::f64::consts::FRAC_PI_8).sin_cos();
+        [x * half_width, y * half_width]
+    });
     for (index, point) in points.iter().enumerate() {
-        let joint = (0..ROUND_STEPS)
-            .map(|step| {
-                let angle = std::f64::consts::TAU * step as f64 / ROUND_STEPS as f64;
-                finite_profile_point([
-                    point[0] + half_width * angle.cos(),
-                    point[1] + half_width * angle.sin(),
-                ])
-            })
-            .collect::<Result<Vec<_>, GeometryMaterializationError>>()?;
+        let mut joint = Vec::with_capacity(16);
+        let mut offsets = quadrant;
+        for _ in 0..4 {
+            for offset in &mut offsets {
+                let [x, y] = *offset;
+                joint.push(finite_profile_point([point[0] + x, point[1] + y])?);
+                *offset = [-y, x];
+            }
+        }
         add_profile(
             polygon_profile(&joint, source, decisions)?,
             &format!("joint {index}"),
@@ -5048,5 +5075,77 @@ mod tests {
             Err(super::GeometryMaterializationError::RouteOutline(message))
                 if message.contains("thin") && message.contains("half-width")
         ));
+    }
+
+    /// Collect the sole loop of a two-unit-wide projected trace. Require
+    /// certified topology on the adopted polygon under both policies.
+    fn stroke_vertices(points: &[Point2], context: MaterializationContext) -> Vec<CurvePoint2> {
+        let decisions = MaterializationDecisions::new(&context);
+        let region =
+            super::finite_stroked_polyline_profile(points, &Real::from(2), "trace", &decisions)
+                .unwrap();
+        let paths = region.boundary_paths().unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+        paths[0]
+            .curves()
+            .iter()
+            .map(|curve| curve.start().coordinates().unwrap().clone())
+            .collect()
+    }
+
+    /// Two sides and two twelve-edge caps are independent of translation,
+    /// traversal and orientation. Reversal must preserve every vertex.
+    #[test]
+    fn stroke_caps_have_one_vertex_per_seam() {
+        let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            for (a, b) in [
+                (p(0, 0), p(4, 0)),
+                (p(10, 10), p(14, 10)),
+                (p(0, 0), p(0, 4)),
+                (p(0, 0), p(3, 4)),
+            ] {
+                let points = [a, b];
+                let forward = stroke_vertices(&points, context);
+                let mut reversed = points.clone();
+                reversed.reverse();
+                let backward = stroke_vertices(&reversed, context);
+                assert_eq!(forward.len(), 26, "{points:?}");
+                assert_eq!(backward.len(), 26, "{points:?}");
+                assert!(forward.iter().all(|v| backward.contains(v)));
+            }
+        }
+    }
+
+    /// Both axial tips and all four tangent contacts have exact integer
+    /// coordinates. No nearly coincident trig sample can replace them.
+    #[test]
+    fn stroke_caps_hit_the_axis() {
+        let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+        let vertices = stroke_vertices(&[p(0, 0), p(4, 0)], MaterializationContext::STRICT);
+        for point in [p(-1, 0), p(5, 0), p(0, 1), p(0, -1), p(4, 1), p(4, -1)] {
+            assert!(vertices.contains(&super::curve_point(&point)), "{point:?}");
+        }
+    }
+
+    /// A projected rectangle and two sixteen-sided joints leave two
+    /// exposed half-polygons and two sides. The tangent contacts coincide.
+    #[test]
+    fn stroke_caps_fallback_has_no_slivers() {
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let region = super::finite_swept_polyline_profile(
+            &[[0.0, 0.0], [4.0, 0.0]],
+            1.0,
+            "trace",
+            &decisions,
+        )
+        .unwrap();
+        let paths = region.boundary_paths().unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].curves().len(), 18);
     }
 }

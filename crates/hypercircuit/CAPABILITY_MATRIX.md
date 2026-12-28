@@ -185,8 +185,11 @@ dense BGA workloads remain open.
   finite sagitta target. Cubic subdivision tests the distance of both
   rounded interior controls to each closed chord, including the end
   caps. Ambiguous floating-point comparisons use a strict predicate on
-  those binary64 values. The report and fabrication manifest retain the
-  requested targets. Neither the targets nor `MaterializationContext::STRICT`
+  those binary64 values. Each polygonal cap has twelve edges between
+  side contacts. A rejected outline can retry as rectangles with
+  sixteen-sided joints. The report and fabrication manifest retain the
+  requested targets without identifying which stroke succeeded.
+  Neither the targets nor `MaterializationContext::STRICT`
   certify the final copper outline against the original route. Input
   rounding, midpoint arithmetic, joins and caps can change the result.
 - **KiCad PCB.** Copper lines and directed arcs, placements,
@@ -215,7 +218,11 @@ dense BGA workloads remain open.
   Cubic profiles require an explicit positive chord-error policy.
   The same local cubic test precedes six-place CAM rounding. The
   manifest records contour, segment, requested distance and leaf
-  count. Inspect independent parse results, assembly reconciliation,
+  count. Export checks that each line and generated chord moves on
+  the metric 4.6 grid. Arcs must retain their full-turn status and
+  both radial vectors must be nonzero relative to the encoded center.
+  These checks cannot establish equal rounded radii or rule out
+  new intersections. Inspect independent parse results, assembly reconciliation,
   DRC dispositions and omissions before release. Clean evidence under
   one profile cannot certify a factory process.
 - **Review.** LCEDA uses stable identities against the baseline. 3D model
