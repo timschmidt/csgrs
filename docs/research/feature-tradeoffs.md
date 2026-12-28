@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Quadratic alpha comparison evidence (28 December 2026)
+
+Keep the scaled order and open point requests. For both predicate
+policies, 14 inputs on `4b7702894` and the edited library matched on
+certification, presence of the denominator and all recorded dispatch
+counts. They include masked residuals, derivatives and coefficients.
+
+Nine alternating optimized pairs on shared CPU 3 checked and dropped
+reports for prepared copies of x² + x, x² + 4x + 2 and x² + x + 1
+at zero under strict policy. All three cases kept the same allocation
+traffic and extra live peak per call, 242 bytes for one row and 3,878
+bytes for 16 rows. No requested bytes remained live above baseline.
+Median times in µs for 32,000 single-row calls were 47,496 → 42,184,
+52,359 → 50,405 and 47,321 → 48,039. For 2,000 batches of 16 they
+were 40,307 → 40,683, 49,296 → 48,744 and 47,778 → 47,014.
+Every timing range overlapped its counterpart. The development cost
+and diagnostic binaries grew by 96 and 3,448 bytes. These measurements
+exclude setup, stack and allocator overhead and establish no speedup
+or shipped binary size bound.
+
 ### Mixed square proofs and read-only reports (28 December 2026)
 
 Keep the square solver's affine admission and shared residual storage.

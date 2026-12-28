@@ -81,7 +81,11 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
     assert_eq!(alpha.rows().len(), 1);
     assert_eq!(
         alpha.rows()[0].status,
-        UnivariateQuadraticAlphaStatus::CertifiedSmaleAlphaBound
+        UnivariateQuadraticAlphaStatus::Threshold {
+            scaled_order: Ok(std::cmp::Ordering::Less),
+            residual_request: None,
+            derivative_request: None
+        }
     );
     let replay = certify_candidate(&problem.analyze(), &context);
     assert!(!replay.all_satisfied());
@@ -123,7 +127,14 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
         assert_eq!(alpha.rows().len(), 1);
         assert_eq!(
             alpha.rows()[0].status,
-            UnivariateQuadraticAlphaStatus::CertifiedSmaleAlphaBound
+            UnivariateQuadraticAlphaStatus::Threshold {
+                scaled_order: Ok(std::cmp::Ordering::Less),
+                residual_request: Some(hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided
+                }),
+                derivative_request: None
+            }
         );
         let domain = certify_candidate_domains(&qualified, &context, policy);
         assert_eq!(domain.checks.len(), 1);

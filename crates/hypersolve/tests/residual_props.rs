@@ -6728,11 +6728,16 @@ proptest! {
         ).unwrap();
 
         prop_assert_eq!(report.rows().len(), 1);
-        prop_assert!(matches!(
-            report.rows()[0].status,
-            hypersolve::UnivariateQuadraticAlphaStatus::BoundFailed
-                | hypersolve::UnivariateQuadraticAlphaStatus::ZeroDerivative
-        ));
+        let expected = if center == 0 {
+            hypersolve::UnivariateQuadraticAlphaStatus::ZeroDerivative
+        } else {
+            hypersolve::UnivariateQuadraticAlphaStatus::Threshold {
+                scaled_order: Ok(std::cmp::Ordering::Greater),
+                residual_request: None,
+                derivative_request: None,
+            }
+        };
+        prop_assert_eq!(&report.rows()[0].status, &expected);
         prop_assert!(!report.all_examined_rows_certified());
     }
 

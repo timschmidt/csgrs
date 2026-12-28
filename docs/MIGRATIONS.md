@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Quadratic alpha comparisons (2026-12-28)
+
+Use `UnivariateQuadraticAlphaStatus::is_certified()` for the inclusive
+Newton basin test or match `ExactSimpleRoot` for an exact simple root.
+Replace `CertifiedSmaleAlphaBound` and `BoundFailed` matches with
+`Threshold { scaled_order, residual_request, derivative_request }`.
+The order compares eight times the numerator with the denominator.
+`Ok(Less)` certifies the bound. `Ok(Equal)` also requires
+`derivative_request.is_none()`. A greater left side rules out the
+certificate even when the derivative could be zero.
+
+For the old `Undecided` case, inspect `UndecidedDerivative` at a root,
+`UndecidedResidual` at a stationary point or `UndecidedMultiplicity`
+when both vanish. Each carries the predicate request. At the threshold
+step inspect all three fields. The order can be unresolved and a decided
+order can coexist with an open point comparison.
+
 ## Square proof reports and quadratic bounds (2026-12-28)
 
 Read `AffineKrawczykReport` and `MultivariateQuadraticKrawczykReport`

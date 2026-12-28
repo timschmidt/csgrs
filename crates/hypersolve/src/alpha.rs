@@ -7,10 +7,11 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::{PredicatePolicy, compare_reals};
+use hyperlimit::{PredicatePolicy, PredicateRefinement, compare_reals};
 use hyperreal::Real;
 
 use crate::analysis::ProblemAnalysis;
+use crate::classification::certified_ordering;
 use crate::eval::EvaluationContext;
 use crate::model::ConstraintKind;
 use crate::symbolic::SymbolId;
@@ -29,9 +30,10 @@ pub struct UnivariateQuadraticAlphaRow {
     pub residual: Option<Real>,
     /// Signed derivative `2*a*x + b` at the supplied center, absent for an unbound symbol.
     pub derivative: Option<Real>,
-    /// Exact numerator `|f(x)|*|a|` of the conservative alpha bound.
+    /// Exact `N = |f(x)|*|a|`. Present for a simple root or a threshold comparison.
     pub alpha_numerator: Option<Real>,
-    /// Exact denominator `|f'(x)|^2` of the conservative alpha bound.
+    /// Exact `D = |f'(x)|²`, present alongside the numerator. Its presence
+    /// alone does not prove it safe to divide by this value.
     pub alpha_denominator: Option<Real>,
     /// Proof status for this row.
     pub status: UnivariateQuadraticAlphaStatus,
@@ -42,13 +44,22 @@ pub struct UnivariateQuadraticAlphaRow {
 pub enum UnivariateQuadraticAlphaStatus {
     /// The candidate is already an exact simple root of this row.
     ExactSimpleRoot,
-    /// The exact sufficient test `8*|f(x)|*|a| <= |f'(x)|^2` succeeded.
-    ///
-    /// This uses the conservative alpha threshold `1/8`, which is below
-    /// Smale's common alpha constant `(13 - 3*sqrt(17))/4`. Keeping the bound
-    /// rational avoids introducing a square-root comparison solely for the
-    /// certificate threshold.
-    CertifiedSmaleAlphaBound,
+    /// Compared `8N` with `D` after neither point check proved zero.
+    /// Strict inequality `8N < D` proves regularity because `N ≥ 0`.
+    /// Equality needs a separate proof of a nonzero derivative. A greater
+    /// left side rules out this certificate, even if the ratio is undefined.
+    /// Failure of this sufficient test does not establish divergence.
+    Threshold {
+        /// Order of eight times the numerator relative to the squared
+        /// derivative, or the outstanding comparison request.
+        scaled_order: Result<Ordering, PredicateRefinement>,
+        /// Unresolved comparison of the absolute residual with zero.
+        /// A strictly successful bound can coexist with this request.
+        residual_request: Option<PredicateRefinement>,
+        /// Unresolved comparison of the absolute derivative with zero.
+        /// Absence here means the derivative was proved nonzero.
+        derivative_request: Option<PredicateRefinement>,
+    },
     /// The candidate is an exact multiple root, so Newton uniqueness from a
     /// nonzero derivative is not available.
     ExactMultipleRoot,
@@ -62,16 +73,41 @@ pub enum UnivariateQuadraticAlphaStatus {
         /// Missing symbol.
         symbol: SymbolId,
     },
-    /// A sign or ordering needed by the proof was not decidable under policy.
-    Undecided,
-    /// The alpha sufficient condition was exactly checked and failed.
-    BoundFailed,
+    /// Both point values vanish. The leading coefficient comparison
+    /// could not distinguish a double root from the zero polynomial.
+    UndecidedMultiplicity(
+        /// Request and stage from comparing the signed leading coefficient with zero.
+        PredicateRefinement,
+    ),
+    /// A root was proved but its derivative might vanish.
+    UndecidedDerivative(
+        /// Request and stage from comparing the absolute derivative with zero.
+        PredicateRefinement,
+    ),
+    /// The derivative vanishes but the residual might also vanish.
+    UndecidedResidual(
+        /// Request and stage from comparing the absolute residual with zero.
+        PredicateRefinement,
+    ),
 }
 
 impl UnivariateQuadraticAlphaStatus {
-    /// Returns whether this status is a proof-producing acceptance.
+    /// Whether this row proves a simple root at the center or certifies a
+    /// Newton basin at the conservative inclusive threshold `1/8`.
     pub const fn is_certified(&self) -> bool {
-        matches!(self, Self::ExactSimpleRoot | Self::CertifiedSmaleAlphaBound)
+        matches!(
+            self,
+            Self::ExactSimpleRoot
+                | Self::Threshold {
+                    scaled_order: Ok(Ordering::Less),
+                    ..
+                }
+                | Self::Threshold {
+                    scaled_order: Ok(Ordering::Equal),
+                    derivative_request: None,
+                    ..
+                }
+        )
     }
 }
 
@@ -120,6 +156,13 @@ impl UnivariateQuadraticAlphaReport {
 /// policy, with approximate terminals disabled. An exact simple root also
 /// qualifies. The report skips inactive rows, non-equalities and rows without
 /// a retained univariate quadratic form. Check the original system separately.
+///
+/// For a Newton step `s = -f/f'`, the new residual is `a*s²` and the new
+/// derivative has magnitude at least `|f'|*(1 - 2*alpha)`. Thus for
+/// `alpha <= 1/8` the next alpha is at most `alpha²/(1 - 2*alpha)²`,
+/// at most `2*alpha/9`. Each subsequent step has magnitude at most
+/// one sixth of the previous one. The iterates converge and the residual
+/// tends to zero. This argument applies to the retained polynomial only.
 ///
 /// An already denied scope stops the call before examination. Cancellation
 /// and exhaustion are polled between rows and before publication. An error
@@ -213,24 +256,28 @@ fn classify_alpha_bound(
     let quadratic_abs = quadratic.abs();
 
     let policy = policy.certified_only();
-    let residual_order = compare_reals(&residual_abs, &Real::zero(), policy).value();
-    let derivative_order = compare_reals(&derivative_abs, &Real::zero(), policy).value();
+    let residual_order = certified_ordering(compare_reals(&residual_abs, &Real::zero(), policy));
+    let derivative_order =
+        certified_ordering(compare_reals(&derivative_abs, &Real::zero(), policy));
 
     use UnivariateQuadraticAlphaStatus as Status;
     match (residual_order, derivative_order) {
-        (Some(Ordering::Equal), Some(Ordering::Equal)) => {
-            let status = match compare_reals(quadratic, &Real::zero(), policy).value() {
-                Some(Ordering::Equal) => Status::IdenticallyZeroPolynomial,
-                Some(Ordering::Less | Ordering::Greater) => Status::ExactMultipleRoot,
-                None => Status::Undecided,
+        (Ok(Ordering::Equal), Ok(Ordering::Equal)) => {
+            let status = match certified_ordering(compare_reals(quadratic, &Real::zero(), policy)) {
+                Ok(Ordering::Equal) => Status::IdenticallyZeroPolynomial,
+                Ok(Ordering::Less | Ordering::Greater) => Status::ExactMultipleRoot,
+                Err(request) => Status::UndecidedMultiplicity(request),
             };
             return alpha_status(status);
         }
-        (Some(Ordering::Equal), None) | (None, Some(Ordering::Equal)) => {
-            return alpha_status(Status::Undecided);
+        (Ok(Ordering::Equal), Err(request)) => {
+            return alpha_status(Status::UndecidedDerivative(request));
         }
-        (_, Some(Ordering::Equal)) => return alpha_status(Status::ZeroDerivative),
-        (Some(Ordering::Equal), _) => {
+        (Err(request), Ok(Ordering::Equal)) => {
+            return alpha_status(Status::UndecidedResidual(request));
+        }
+        (_, Ok(Ordering::Equal)) => return alpha_status(Status::ZeroDerivative),
+        (Ok(Ordering::Equal), _) => {
             return AlphaBoundClassification {
                 status: Status::ExactSimpleRoot,
                 alpha_numerator: Some(Real::zero()),
@@ -243,14 +290,10 @@ fn classify_alpha_bound(
     let numerator = residual_abs * quadratic_abs;
     let denominator = derivative_abs.clone() * derivative_abs;
     let sufficient_left = numerator.clone() * Real::from(8);
-    let status = match compare_reals(&sufficient_left, &denominator, policy).value() {
-        // A strict inequality proves the denominator positive because the left side is nonnegative.
-        Some(Ordering::Less) => UnivariateQuadraticAlphaStatus::CertifiedSmaleAlphaBound,
-        Some(Ordering::Equal) if derivative_order.is_some() => {
-            UnivariateQuadraticAlphaStatus::CertifiedSmaleAlphaBound
-        }
-        Some(Ordering::Greater) => UnivariateQuadraticAlphaStatus::BoundFailed,
-        Some(Ordering::Equal) | None => UnivariateQuadraticAlphaStatus::Undecided,
+    let status = Status::Threshold {
+        scaled_order: certified_ordering(compare_reals(&sufficient_left, &denominator, policy)),
+        residual_request: residual_order.err(),
+        derivative_request: derivative_order.err(),
     };
     AlphaBoundClassification {
         status,

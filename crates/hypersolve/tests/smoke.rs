@@ -11073,7 +11073,11 @@ fn univariate_quadratic_alpha_certifies_exact_simple_root_and_nearby_basin() {
 
     assert_eq!(
         near_report.rows()[0].status,
-        hypersolve::UnivariateQuadraticAlphaStatus::CertifiedSmaleAlphaBound
+        hypersolve::UnivariateQuadraticAlphaStatus::Threshold {
+            scaled_order: Ok(std::cmp::Ordering::Less),
+            residual_request: None,
+            derivative_request: None
+        }
     );
     assert_eq!(near_report.rows()[0].alpha_numerator, Some(real(1)));
     assert_eq!(near_report.rows()[0].alpha_denominator, Some(real(100)));
@@ -11114,7 +11118,11 @@ fn univariate_quadratic_alpha_reports_multiple_root_and_failed_bound() {
     .unwrap();
     assert_eq!(
         far_report.rows()[0].status,
-        hypersolve::UnivariateQuadraticAlphaStatus::BoundFailed
+        hypersolve::UnivariateQuadraticAlphaStatus::Threshold {
+            scaled_order: Ok(std::cmp::Ordering::Greater),
+            residual_request: None,
+            derivative_request: None
+        }
     );
 }
 

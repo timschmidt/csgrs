@@ -3,6 +3,22 @@
 //! Branching code consults a value only after its sign or order relation is
 //! decided; an undecided step keeps the reason it could not be decided.
 
+use std::cmp::Ordering;
+
+use hyperlimit::{PredicateOutcome, PredicateRefinement};
+
+/// Extract a certified comparison or retain its refinement request and stage.
+/// Callers must disable approximate terminals before comparing. This projection
+/// discards the certainty and stage of a decided result.
+pub(crate) fn certified_ordering(
+    outcome: PredicateOutcome<Ordering>,
+) -> Result<Ordering, PredicateRefinement> {
+    match outcome {
+        PredicateOutcome::Decided { value, .. } => Ok(value),
+        PredicateOutcome::Unknown { needed, stage } => Err(PredicateRefinement { needed, stage }),
+    }
+}
+
 /// Unwraps a decided [`Classification`], or returns its uncertainty, unchanged,
 /// from the enclosing function.
 ///

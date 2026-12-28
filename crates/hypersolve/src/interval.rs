@@ -23,6 +23,7 @@ use crate::analysis::ProblemAnalysis;
 use crate::certification::{
     CandidateResidualBall, certify_candidate, certify_candidate_with_residual_balls,
 };
+use crate::classification::certified_ordering;
 use crate::eval::EvaluationContext;
 use crate::polynomial::QuadraticResidual;
 use crate::symbolic::SymbolId;
@@ -1074,7 +1075,7 @@ pub fn certify_affine_krawczyk_box(
             );
         };
         let displacement = abs_real(&step);
-        match interval_ordering(compare_reals(&displacement, radius, policy)) {
+        match certified_ordering(compare_reals(&displacement, radius, policy)) {
             Ok(Ordering::Less | Ordering::Equal) => {}
             Ok(Ordering::Greater) => {
                 return affine_krawczyk_report(
@@ -1469,7 +1470,7 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
         let &radius = radius_by_symbol
             .get(&variable.symbol)
             .expect("radius presence checked before Krawczyk construction");
-        match interval_ordering(compare_reals(&image_radius, radius, policy)) {
+        match certified_ordering(compare_reals(&image_radius, radius, policy)) {
             Ok(Ordering::Less | Ordering::Equal) => {}
             Ok(Ordering::Greater) => {
                 return multivariate_quadratic_krawczyk_report(
@@ -1495,7 +1496,7 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
                 );
             }
         }
-        match interval_ordering(compare_reals(&contraction_bound, &Real::from(1), policy)) {
+        match certified_ordering(compare_reals(&contraction_bound, &Real::from(1), policy)) {
             Ok(Ordering::Less) => {}
             Ok(Ordering::Equal | Ordering::Greater) => {
                 return multivariate_quadratic_krawczyk_report(
@@ -1760,14 +1761,6 @@ fn multivariate_quadratic_radius(
     )))
 }
 
-/// Keep the request and stage of an unresolved certified ordering.
-fn interval_ordering(outcome: PredicateOutcome<Ordering>) -> Result<Ordering, PredicateRefinement> {
-    match outcome {
-        PredicateOutcome::Decided { value, .. } => Ok(value),
-        PredicateOutcome::Unknown { needed, stage } => Err(PredicateRefinement { needed, stage }),
-    }
-}
-
 /// Use structural signs first, then strict comparison for the radius
 /// precondition and for transport of a point verdict to a fixed coordinate.
 fn variable_radius_sign(radius: &Real) -> Result<Ordering, PredicateRefinement> {
@@ -1775,7 +1768,7 @@ fn variable_radius_sign(radius: &Real) -> Result<Ordering, PredicateRefinement> 
         Some(RealSign::Zero) => Ok(Ordering::Equal),
         Some(RealSign::Positive) => Ok(Ordering::Greater),
         Some(RealSign::Negative) => Ok(Ordering::Less),
-        None => interval_ordering(compare_reals(
+        None => certified_ordering(compare_reals(
             radius,
             &Real::zero(),
             PredicatePolicy::STRICT,
@@ -1875,7 +1868,7 @@ fn validate_krawczyk_variable_balls(
     policy: PredicatePolicy,
 ) -> Result<HashMap<SymbolId, &Real>, IntervalBoxError> {
     validated_radii(variable_balls, |radius| {
-        interval_ordering(compare_reals(
+        certified_ordering(compare_reals(
             radius,
             &Real::zero(),
             policy.certified_only(),
@@ -2050,7 +2043,8 @@ fn quadratic_krawczyk_bounds_status(
     denominator: &Real,
     policy: PredicatePolicy,
 ) -> QuadraticKrawczykStatus {
-    let compare = |left: &Real, right: &Real| interval_ordering(compare_reals(left, right, policy));
+    let compare =
+        |left: &Real, right: &Real| certified_ordering(compare_reals(left, right, policy));
     let containment = compare(image_radius, radius);
     let contraction = compare(numerator, denominator);
     match (containment, contraction) {

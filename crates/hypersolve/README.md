@@ -589,12 +589,15 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   Alpha skips non-equalities and rows without a retained univariate quadratic
   form. Univariate Krawczyk reports every active row. Both calls discard
   partial results on cancellation or exhaustion of an active work budget.
-- The quadratic alpha report requires a proved zero residual and a proved
-  nonzero derivative for `ExactSimpleRoot`. With a zero residual and an
-  unresolved derivative, both predicate policies return `Undecided`. An
-  unbound center leaves both point measurements absent. A stationary root is
-  double only if the quadratic coefficient is provably nonzero. Exact
-  cancellation to the zero polynomial has its own status.
+- The quadratic alpha report distinguishes an exact simple root from a
+  Newton basin certificate. Read `Threshold.scaled_order` as the comparison
+  of `8 |f| |a|` with `|f′|²`. Strictly less proves a positive denominator.
+  Equality qualifies only with an independent nonzero derivative proof.
+  Use `is_certified()` for either kind of acceptance. Both policies keep
+  unresolved point and threshold requests. A stationary root is double
+  only if the leading coefficient is provably nonzero. Exact cancellation
+  to the zero polynomial has its own status. An unbound center leaves
+  both point measurements absent.
 - Univariate and multivariate quadratic Krawczyk reports require certified
   containment and contraction comparisons under both predicate policies.
   Handle the univariate certifier’s radius-validation and work errors before

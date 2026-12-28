@@ -65533,6 +65533,62 @@ Local evidence branch `rustdoc-square-reports-20261228` at
 `5154c8a9a1a381a75b697123815f024ae3f5a4ad` retains `docs/evidence/2026-12-28-square-reports`
 (120 files, 441,435 bytes, digest `4dfb81c6b631a750f23c0569843d7cde44a083cb876cf27199d0fb34bbbe2346`).
 
+## Quadratic alpha comparisons and point evidence (28 December 2026)
+
+Followed [square reports](#square-report-integrity-and-mixed-rows-28-december-2026)
+at `4b7702894`. Read `crates/hypersolve/src/alpha.rs` and
+`crates/hypersolve/tests/alpha_proof_classification.rs` throughout.
+Traced retained evaluation, row selection and cancellation, shared
+ordering extraction in `classification.rs` and its `interval.rs`
+callers. Reviewed numerical proposals, generated offsets, scalar proof
+selection, policy and smoke cases and the alpha benchmark call
+(P4, P6, P8, P9, P11, P19, P30, P35–P37).
+
+Three new parent failures conflated strict and boundary certificates,
+open derivative and residual predicates, and an excessive numerator
+with and without a regularity proof. For x² + bx + c at zero the
+threshold compares 8|c| with b². With b = 4 the cases c = 1 and c = 2
+both certify. With c = 1 and b masked by an addition identity the
+comparison can be greater while the derivative check stays open.
+
+Preserved signed point evidence and the comparison order. The status
+now carries the scaled comparison and both outstanding point requests
+when present. Strict success proves a positive denominator. Equality
+requires separate derivative evidence. Early exits retain the residual,
+derivative or leading coefficient request. The convergence argument
+uses the exact next Newton residual. No proof of joint feasibility
+follows. Updated callers and the migration guide directly.
+
+All 28 parent and edited dispatch traces matched, including open
+comparisons. See [measurements](feature-tradeoffs.md#quadratic-alpha-comparison-evidence-28-december-2026).
+Passed 122 focused checks, 860 feature checks, 142 optimized checks,
+11 guide and consumer checks and 1,320 in the broader selection with
+doctests, hyperphysics, hyperdynamics, hyperpath and the atlas. Counts
+overlap. Ten benchmark smoke cases, dispatch, two fuzz target builds,
+formatting and all-target Clippy for the three selected crates passed.
+Full CI waived for this worktree.
+
+The first inventories rejected three undocumented tuple fields. Added
+their request and stage documentation. Rechecked private and public
+pages, fields, derived members and links for default, all features and
+dispatch tracing in hypersolve and default and all features in
+hyperphysics. The three solver inventories covered 9,450 distinct span
+keys in 124 files. The selected 21 expanded harnesses had 1,224
+documented tests. Checked both benches and two examples. The source
+scan found literal comments on 102,370 of 104,191 declarations and
+all 1,265 block-local items. Resolved the remaining 1,821 through
+1,818 inner comments and three README inclusions. All 115 integration
+digests matched. Refreshed the interval inventory. Repository-wide
+semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-alpha-requests-20261228` at
+`f7bdef64777899cdf9dac512298389782f94b240` retains `docs/evidence/2026-12-28-alpha-requests`
+(102 files, 366,361 bytes, digest `5dd671f6b9cabefb6675efd6b268b053329b3da165a7dfe9db8280944e566888`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66274,10 +66330,8 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Follow [square reports](#square-report-integrity-and-mixed-rows-28-december-2026)
-into `crates/hypersolve/src/alpha.rs`. Check which comparisons are
-unresolved, whether exact threshold equality remains distinct and
-how the source coefficient and derivative qualify the result. Check the
+After [alpha comparisons](#quadratic-alpha-comparisons-and-point-evidence-28-december-2026),
+return to `crates/hypersolve/src/rank.rs` and measure the
 remaining cost of tall augmented rank searches. Check selected source
 identity in recursive field axis merging and retention of optional
 point witnesses across retries. Continue reconciling partial reviews
