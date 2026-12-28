@@ -24826,7 +24826,10 @@ fn retained_polynomial_base_roots_select_the_nonnegative_sheet_on_any_axis() {
                     .unwrap();
             let source_base = source.base_and_extension_path().0;
             let point = BezierRecursiveQuadraticProjectivePoint2 {
-                x: recursive_quadratic_base_generator(&source_base, true).unwrap(),
+                x: crate::test_support::decided(recursive_quadratic_base_generator(
+                    &source_base,
+                    true,
+                )),
                 y: source.constant(Real::zero()).unwrap(),
                 denominator: source.constant(Real::one()).unwrap(),
             };

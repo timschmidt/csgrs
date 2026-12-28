@@ -400,7 +400,7 @@ fn foreign_base_roots_scale_prior_generators() {
     )
     .unwrap();
     let scaled = scaled.value();
-    let generator = recursive_quadratic_base_generator(&base, true).unwrap();
+    let generator = decided(recursive_quadratic_base_generator(&base, true));
     assert!(
         scaled
             .subtract(&generator.scale(&real(2)).unwrap())
@@ -674,7 +674,7 @@ fn projection_retains_zeros_of_a_lone_speed_radical() {
     }
     // The radicand c³ - 2 vanishes only after applying the selected cubic relation.
     let field = cube_field(&[real(-2), real(0), real(0), real(1)], &[real(3)]);
-    let speed = recursive_quadratic_base_generator(&base_arc(&field), true).unwrap();
+    let speed = decided(recursive_quadratic_base_generator(&base_arc(&field), true));
     let (_, projected) = recursive_quadratic_polynomial_projection(vec![speed]).unwrap();
     assert!(
         projected

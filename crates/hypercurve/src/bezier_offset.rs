@@ -12282,6 +12282,7 @@ fn represented_chord_unit_direction(
 /// Reuses a certified direction or shared analytic field before dividing by
 /// the positive speed. A correlated tensor retains the norm relation when
 /// independently represented quotients cannot select the two coordinates.
+/// A refused generator lookup or construction stops the direction proof.
 fn construct_chord_unit_direction(
     chord: &BezierAlgebraicChord2,
     direction: BezierAlgebraicChordUnitDisplacement2,
@@ -12331,21 +12332,19 @@ fn construct_chord_unit_direction(
                 }
             }
             let parent = speed_squared.field();
-            let (field, speed) =
-                if let Some(speed) = parent.retained_positive_square_root(&speed_squared) {
-                    (parent, speed)
-                } else {
-                    let Some(field) = parent.extension(speed_squared) else {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                    };
-                    let Some(speed) = parent
-                        .constant(Real::zero())
-                        .and_then(|zero| field.element(zero, parent.constant(Real::one())?))
-                    else {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                    };
-                    (field, speed)
+            let (field, speed) = if let Some(speed) =
+                decided!(parent.retained_positive_square_root(&speed_squared), Ok)
+            {
+                (parent, speed)
+            } else {
+                let Some(field) = parent.extension(speed_squared) else {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                 };
+                let Some(speed) = decided!(field.extension_generator(), Ok) else {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                };
+                (field, speed)
+            };
             let orientation = Real::from(if reversed { -1_i8 } else { 1_i8 });
             let components = match direction {
                 BezierAlgebraicChordUnitDisplacement2::Tangent => {

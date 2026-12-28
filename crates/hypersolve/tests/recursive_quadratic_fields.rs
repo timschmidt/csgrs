@@ -675,35 +675,31 @@ fn retained_root_value_imports_only_existing_axes() {
 fn retained_positive_square_root_recovers_authored_generators_only() {
     let tower = Tower::new();
     let radicand = int_value(&tower.base, [1, 1, 0, 0]);
-    let root = tower
-        .second
-        .retained_positive_square_root(&radicand)
-        .unwrap();
+    let root = decided(tower.second.retained_positive_square_root(&radicand)).unwrap();
     assert!(root.field().same_field(&tower.second));
     assert_value(&root, &Tower::first_closed_form());
     // The square of the second generator is the first generator.
     let first = generator(&tower.first);
-    let root = tower.second.retained_positive_square_root(&first).unwrap();
+    let root = decided(tower.second.retained_positive_square_root(&first)).unwrap();
     assert_value(&root, &Tower::second_closed_form());
     // A radicand without an authored generator, or from a foreign field.
     assert!(
-        tower
-            .second
-            .retained_positive_square_root(&int_value(&tower.base, [5, 0, 0, 0]))
-            .is_none()
+        decided(
+            tower
+                .second
+                .retained_positive_square_root(&int_value(&tower.base, [5, 0, 0, 0]))
+        )
+        .is_none()
     );
     assert!(
-        tower
-            .first
-            .retained_positive_square_root(&int_value(&quadratic_base(2, 3), [1, 1, 0, 0]))
-            .is_none()
+        decided(
+            tower
+                .first
+                .retained_positive_square_root(&int_value(&quadratic_base(2, 3), [1, 1, 0, 0]))
+        )
+        .is_none()
     );
-    assert!(
-        tower
-            .base
-            .retained_positive_square_root(&radicand)
-            .is_none()
-    );
+    assert!(decided(tower.base.retained_positive_square_root(&radicand)).is_none());
 }
 
 /// Transport two generators to an equivalent base, check their correspondence and compare a mixed value there.
@@ -1056,11 +1052,11 @@ fn base_generators_are_the_positive_speed_roots() {
     let field = quadratic_base(5, 7);
     let base = base_arc(&field);
     assert_value(
-        &recursive_quadratic_base_generator(&base, true).unwrap(),
+        &decided(recursive_quadratic_base_generator(&base, true)),
         &root_of(5),
     );
     assert_value(
-        &recursive_quadratic_base_generator(&base, false).unwrap(),
+        &decided(recursive_quadratic_base_generator(&base, false)),
         &root_of(7),
     );
     let rational = recursive_quadratic_rational_value(&base, constant_tensor(0, real(9))).unwrap();
@@ -2124,5 +2120,67 @@ fn dense_scale_distinguishes_unresolved_coefficients_from_zero() {
     assert_eq!(
         decided(dense_exact_positive_scale(&late, &late)),
         Some(real(1))
+    );
+}
+
+/// An independently authored repeat has the same positive scalar value
+/// but a distinct coordinate. Lookup keeps the earliest basis element.
+#[test]
+fn retained_generator_chooses_the_oldest_matching_square() {
+    let base = quadratic_base(2, 3);
+    assert!(decided(base.extension_generator()).is_none());
+    let square = base.constant(real(5)).unwrap();
+    let first = base.extension(square.clone()).unwrap();
+    let repeat = first.extension(first.constant(real(5)).unwrap()).unwrap();
+    let latest = decided(repeat.extension_generator()).unwrap();
+    let (a, b) = latest.extension_coefficients().unwrap();
+    assert!(a.is_coefficientwise_stored_zero());
+    assert!(b.is_coefficientwise_stored_one());
+    for query in [square.clone(), repeat.lift(&square).unwrap()] {
+        let root = decided(repeat.retained_positive_square_root(&query)).unwrap();
+        assert!(root.field().same_field(&repeat));
+        let (retained, radical) = root.extension_coefficients().unwrap();
+        assert!(radical.is_coefficientwise_stored_zero());
+        let (a, b) = retained.extension_coefficients().unwrap();
+        assert!(a.is_coefficientwise_stored_zero());
+        assert!(b.is_coefficientwise_stored_one());
+        assert_value(&root, &root_of(5));
+    }
+    assert!(decided(repeat.retained_positive_square_root(&latest)).is_none());
+}
+
+/// A cancelled query must publish neither a miss nor a partially
+/// constructed generator. Both base and extension remain reusable.
+#[test]
+fn retained_generator_cancellation_preserves_the_original_tower() {
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    let base = quadratic_base(2, 3);
+    let handle = base_arc(&base);
+    let square = base.constant(real(5)).unwrap();
+    let field = base.extension(square.clone()).unwrap();
+    let token = CancellationToken::new();
+    token.cancel();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        let reason = UncertaintyReason::BudgetExhausted;
+        for result in [
+            field.retained_positive_square_root(&square),
+            base.retained_positive_square_root(&square),
+            field.extension_generator(),
+        ] {
+            assert!(matches!(result, Classification::Uncertain(r) if r == reason));
+        }
+        assert!(
+            matches!(recursive_quadratic_base_generator(&handle, false), Classification::Uncertain(r) if r == reason)
+        );
+    });
+    assert!(stopped.result.is_err());
+    assert_value(
+        &decided(field.retained_positive_square_root(&square)).unwrap(),
+        &root_of(5),
+    );
+    assert_value(&decided(field.extension_generator()).unwrap(), &root_of(5));
+    assert_value(
+        &decided(recursive_quadratic_base_generator(&handle, false)),
+        &root_of(3),
     );
 }

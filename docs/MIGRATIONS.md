@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Looking up a positive generator (2026-12-28)
+
+Match `field.retained_positive_square_root(&square)` as
+`Classification<Option<RecursiveQuadraticValue>>`. Reuse the value on
+`Decided(Some(root))`. On `Decided(None)`, another exact construction
+may apply. Propagate `Uncertain(reason)` before attempting any fallback.
+An interrupted comparison can hide an existing generator. Adjoining a
+second copy changes the field representation.
+
+Use `field.extension_generator()` to obtain the newest generator as a
+value in its own tower. It has the same result shape and gives decided
+absence on a base. This operation assumes the caller established strict
+positivity when creating the extension. To select either of the two base
+speeds, handle `recursive_quadratic_base_generator` as
+`Classification<RecursiveQuadraticValue>`. A refused coefficient row
+returns `Uncertain(StorageUnavailable)`.
+
+For `retained_root_value`, a missing source axis still gives
+`Decided(None)`. After matching an axis, a refused coefficient row
+now gives `Uncertain(StorageUnavailable)`. Keep that distinction
+when deciding whether to import another source.
+
 ## Exact speed comparisons (2026-12-28)
 
 Match the result of `dense_exact_positive_scale` and

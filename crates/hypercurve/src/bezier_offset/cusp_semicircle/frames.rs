@@ -537,6 +537,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// keeping the center and unit normal in one field. Reconstructing their
     /// Cartesian coordinates separately loses this correlation and can turn
     /// a tangent contact into a large independent-root elimination.
+    /// A refused base radical row leaves the frame undecided.
     fn recursive_parallel_normal_frame_authority(
         &self,
         policy: &CurveContext,
@@ -574,14 +575,14 @@ impl BezierAlgebraicCuspSemicircle2 {
         ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some((field, center, support_center)) = (|| {
-            let RecursiveQuadraticField::Base(base) = &field else {
-                unreachable!("a parallel-normal frame begins in its source field")
-            };
+        let RecursiveQuadraticField::Base(base) = &field else {
+            unreachable!("a parallel-normal frame begins in its source field")
+        };
+        let speed = decided!(recursive_quadratic_base_generator(base, true), Ok);
+        let Some((center, support_center)) = (|| {
             let value = |coefficients: &[Real]| {
                 recursive_quadratic_rational_value(base, dense(coefficients)?)
             };
-            let speed = recursive_quadratic_base_generator(base, true)?;
             let weight = value(source.weight.unwrap_or(&[Real::one()]))?;
             let denominator = weight.multiply(&speed)?;
             let normal_x = value(&differential.tangent_y)?
@@ -608,7 +609,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 y: center_y,
                 denominator,
             };
-            Some((field, center, support_center))
+            Some((center, support_center))
         })() else {
             return Ok(Classification::Decided(None));
         };

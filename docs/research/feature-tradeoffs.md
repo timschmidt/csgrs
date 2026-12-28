@@ -14,6 +14,50 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Positive generator lookup (28 December 2026)
+
+At `3f0947739`, refusing the last comparison row for a tower already
+containing √u, u = ∛2, published a second copy of the generator.
+Keep typed construction failures. Search the existing equations in
+order and construct only the matching generator. The defining square
+already belongs to the parent. Lift it to the query field before
+subtracting so the coefficient checks retain their original order.
+
+The [audit evidence](rustdoc-audit.md#positive-generator-lookup-and-axis-import-28-december-2026)
+includes two versions of the search. Comparing in successive parent
+fields took less storage but changed the order of zero checks. In the
+last-match case the zero-scale count grew from 68 to 96 and on a miss
+from 3 to 63. The retained version matches both original counts. All
+14 snapshots match the parent outside the explicitly checked decreases
+in scalar constructors and temporary rationals. For instance, the
+last-match case creates 324 zeros instead of 527 and 332 temporary
+rationals instead of 548 under both policies.
+
+Nine optimized pairs alternated order on shared CPU 3. Each process
+warmed each case eight times and completed and dropped 64 embeddings
+per timed batch. For the first four cases import the squared speeds
+u and 1 into the indicated tower. Check depth, root ownership, sign,
+the defining square and the unit. In the four-level cases the other
+squares were 5, 7 and 11, with 13 also present on a miss. The last
+three cases repeat the [polynomial replay workloads](#exact-polynomial-square-replay-28-december-2026).
+No approximate terminal was consumed.
+
+| Case | Requested bytes per call | Extra peak live bytes | STRICT batch µs | APPROXIMATE_512 batch µs |
+| --- | ---: | ---: | ---: | ---: |
+| Single level | 7,056 → 6,968 | 5,720 → 4,424 | 861 → 781 | 858 → 787 |
+| Oldest of four | 37,248 → 30,344 | 35,912 → 23,864 | 3,211 → 2,472 | 3,244 → 2,478 |
+| Newest of four | 120,072 → 79,872 | 35,912 → 23,864 | 9,905 → 6,287 | 9,954 → 6,336 |
+| No match in four | 127,176 → 81,776 | 35,912 → 23,864 | 10,390 → 6,388 | 10,337 → 6,433 |
+| Prior root | 4,320 → 4,320 | 3,432 → 3,432 | 551 → 558 | 544 → 560 |
+| Polynomial square | 3,552 → 3,496 | 1,616 → 1,616 | 638 → 655 | 643 → 656 |
+| Constant | 2,488 → 2,392 | 1,688 → 1,688 | 317 → 320 | 316 → 325 |
+
+These medians increased on all three controls. Shared-host timing
+varied substantially. Requested heap counts exclude setup, allocator
+overhead and stack. The development probe grew from 8,551,792 to
+8,555,376 bytes. Shipped sizes were unmeasured. Revisit repeated lifts
+and shared zero coefficients before generalizing to deep towers.
+
 ### Exact polynomial square replay (28 December 2026)
 
 Keep strict coefficient decisions and typed comparison failures. At

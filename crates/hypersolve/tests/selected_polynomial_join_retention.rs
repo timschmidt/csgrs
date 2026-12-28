@@ -574,9 +574,7 @@ fn foreign_join_graph() -> SelectedPolynomialDefinition {
     let s = value(second_base.retained_root_value(&sqrt_two_root())).unwrap();
     let radicand = s.add(&second_base.constant(real(1)).unwrap()).unwrap();
     let second_native = second_base.extension(radicand.clone()).unwrap();
-    let radical = second_native
-        .retained_positive_square_root(&radicand)
-        .unwrap();
+    let radical = decided(second_native.retained_positive_square_root(&radicand)).unwrap();
     let second = SelectedPolynomialField::from_recursive(second_native);
     let radical = second.import_recursive(&radical).unwrap();
     let second_root = root_over(&radical);

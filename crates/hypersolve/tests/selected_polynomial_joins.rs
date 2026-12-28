@@ -196,9 +196,7 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
         .add(&second_base.constant(real(1)).unwrap())
         .unwrap();
     let second_native = second_base.extension(radicand.clone()).unwrap();
-    let r_native = second_native
-        .retained_positive_square_root(&radicand)
-        .unwrap();
+    let r_native = decided(second_native.retained_positive_square_root(&radicand)).unwrap();
     let second = SelectedPolynomialField::from_recursive(second_native);
     let r = second.import_recursive(&r_native).unwrap();
     let s = second.import_recursive(&s_native).unwrap();

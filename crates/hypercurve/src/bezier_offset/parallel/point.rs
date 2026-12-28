@@ -1474,6 +1474,7 @@ impl BezierAnalyticParallelPoint2 {
     /// Tangential displacement cancels identically.  Retaining this compact
     /// line avoids adjoining two independently rebuilt copies of the same
     /// speed root when a miter point is classified against a third support.
+    /// An interrupted root lookup or construction leaves the line undecided.
     pub(in crate::bezier_offset) fn recursive_tangent_line_to(
         &self,
         end: &Self,
@@ -1579,7 +1580,9 @@ impl BezierAnalyticParallelPoint2 {
                 return Ok(Classification::Decided(None));
             };
             let mut field = speed_squared.field();
-            let speed = if let Some(speed) = field.retained_positive_square_root(&speed_squared) {
+            let speed = if let Some(speed) =
+                decided!(field.retained_positive_square_root(&speed_squared), Ok)
+            {
                 speed
             } else {
                 match policy.strict_predicate_pass(|| {
@@ -1607,14 +1610,7 @@ impl BezierAnalyticParallelPoint2 {
                 let Some(extension) = field.extension(speed_squared) else {
                     return Ok(Classification::Decided(None));
                 };
-                let Some(speed) = extension.element(
-                    field.constant(Real::zero()).ok_or_else(|| {
-                        CurveError::Topology("an analytic tangent line lost its zero".into())
-                    })?,
-                    field.constant(Real::one()).ok_or_else(|| {
-                        CurveError::Topology("an analytic tangent line lost its unit".into())
-                    })?,
-                ) else {
+                let Some(speed) = decided!(extension.extension_generator(), Ok) else {
                     return Ok(Classification::Decided(None));
                 };
                 field = extension;

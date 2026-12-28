@@ -394,3 +394,212 @@ fn speed_root_stops_after_refused_optional_proofs() {
         );
     }
 }
+
+/// The tower already contains √u for u³ = 2. Losing the last two-term
+/// comparison row must stop selection before another copy is adjoined.
+#[test]
+fn retained_generator_comparison_refusal_cannot_extend_the_tower() {
+    use hypersolve::recursive_quadratic_field::{
+        RecursiveQuadraticField, recursive_quadratic_rational_value,
+    };
+    let unit = support::constant(1, Real::one());
+    let base = support::decided(RecursiveQuadraticField::base(
+        vec![support::cbrt2()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
+    let square = support::tensor(&[2], ints(&[0, 1]));
+    let u = recursive_quadratic_rational_value(&base.base_and_extension_path().0, square.clone())
+        .unwrap();
+    let tower = base.extension(u.clone()).unwrap();
+    for mode in [support::Mode::Strict, support::Mode::Approximate] {
+        let policy = Context::new(mode, support::Authority::Defer, false);
+        let select = || tower.speed_root(&square, None, &policy).unwrap();
+        let refused = refuse_final_row::<Real, _>(2, select);
+        if let Classification::Decided(Some((field, _))) = &refused {
+            panic!(
+                "refused comparison published a tower of depth {}",
+                field.base_and_extension_path().1.len()
+            );
+        }
+        assert_eq!(
+            support::uncertain(refused),
+            UncertaintyReason::StorageUnavailable
+        );
+        let (field, root) = support::decided(select()).unwrap();
+        assert!(field.same_field(&tower));
+        assert!(root.value().field().same_field(&tower));
+        assert!(
+            root.value()
+                .square()
+                .unwrap()
+                .subtract(&tower.lift(&u).unwrap())
+                .unwrap()
+                .is_structurally_zero()
+        );
+        assert_eq!(
+            support::decided(root.value().sign(&policy).unwrap()),
+            RealSign::Positive
+        );
+        assert_eq!(policy.policy.observed.get(), 0);
+    }
+}
+
+/// A base radical has four singleton coefficient rows, each with its
+/// own shape. Refuse each in both orientations and verify the selected
+/// defining equation on retry.
+#[test]
+fn base_generator_refuses_each_rank_and_coefficient_row() {
+    use hypersolve::recursive_quadratic_field::{
+        RecursiveQuadraticField, recursive_quadratic_base_generator,
+    };
+    let base = support::decided(RecursiveQuadraticField::base(
+        vec![support::cbrt2()],
+        support::constant(1, Real::from(2)),
+        support::constant(1, Real::from(3)),
+    ))
+    .unwrap();
+    let handle = base.base_and_extension_path().0;
+    for (first, expected) in [(true, 2), (false, 3)] {
+        let create = || recursive_quadratic_base_generator(&handle, first);
+        for row in 0..4 {
+            assert_eq!(
+                support::uncertain(refuse_matching_row::<usize, _>(1, row, create)),
+                UncertaintyReason::StorageUnavailable
+            );
+            assert_eq!(
+                support::uncertain(refuse_matching_row::<Real, _>(1, row, create)),
+                UncertaintyReason::StorageUnavailable
+            );
+        }
+        let generator = support::decided(create());
+        let square = base.constant(Real::from(expected)).unwrap();
+        assert!(
+            generator
+                .square()
+                .unwrap()
+                .subtract(&square)
+                .unwrap()
+                .is_structurally_zero()
+        );
+    }
+}
+
+/// The top generator needs both a zero and a unit from the parent.
+/// Neither the first nor the final refused row can become a missing root.
+#[test]
+fn retained_generator_retries_both_extension_coefficients() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    let unit = support::constant(1, Real::one());
+    let base = support::decided(RecursiveQuadraticField::base(
+        vec![support::cbrt2()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
+    let square = base.constant(Real::from(5)).unwrap();
+    let tower = base.extension(square.clone()).unwrap();
+    let create = || tower.extension_generator();
+    let lookup = || tower.retained_positive_square_root(&square);
+    for refused in [
+        refuse_row::<Real, _>(1, create),
+        refuse_final_row::<Real, _>(1, create),
+        refuse_row::<usize, _>(1, lookup),
+        refuse_final_row::<Real, _>(1, lookup),
+    ] {
+        assert_eq!(
+            support::uncertain(refused),
+            UncertaintyReason::StorageUnavailable
+        );
+    }
+    let expected = tower.lift(&square).unwrap();
+    for root in [
+        support::decided(create()).unwrap(),
+        support::decided(lookup()).unwrap(),
+    ] {
+        assert!(root.field().same_field(&tower));
+        assert!(
+            root.square()
+                .unwrap()
+                .subtract(&expected)
+                .unwrap()
+                .is_structurally_zero()
+        );
+    }
+}
+
+/// A refused final coefficient cannot turn zero or a proportional
+/// speed into an inapplicable input. Both retry in the original base.
+#[test]
+fn base_generator_speed_output_refusals() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    let unit = support::constant(1, Real::one());
+    let base = support::decided(RecursiveQuadraticField::base(
+        vec![support::cbrt2()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
+    let policy = Context::new(support::Mode::Strict, support::Authority::Defer, false);
+    for (n, sign) in [(0, RealSign::Zero), (4, RealSign::Positive)] {
+        let square = support::constant(1, Real::from(n));
+        let select = || base.speed_root(&square, None, &policy).unwrap();
+        assert_eq!(
+            support::uncertain(refuse_final_row::<Real, _>(1, select)),
+            UncertaintyReason::StorageUnavailable
+        );
+        let (field, root) = support::decided(select()).unwrap();
+        assert!(base.same_field(&field));
+        assert_eq!(support::decided(root.value().sign(&policy).unwrap()), sign);
+        assert!(
+            root.value()
+                .square()
+                .unwrap()
+                .subtract(&base.constant(Real::from(n)).unwrap())
+                .unwrap()
+                .is_structurally_zero()
+        );
+    }
+}
+
+/// After finding the source, refusing the linear power row still means
+/// the lookup was interrupted. It cannot make the retained axis absent.
+#[test]
+fn source_union_import_refusal_after_matching_the_axis() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    let unit = support::constant(1, Real::one());
+    let source = support::cbrt2();
+    let base = support::decided(RecursiveQuadraticField::base(
+        vec![source.clone()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
+    let field = base
+        .extension(base.constant(Real::from(3)).unwrap())
+        .unwrap();
+    let import = || field.retained_root_value(&source);
+    for refused in [
+        refuse_final_row::<Real, _>(2, import),
+        refuse_final_row::<Real, _>(1, import),
+        refuse_final_row::<usize, _>(1, import),
+    ] {
+        assert_eq!(
+            support::uncertain(refused),
+            UncertaintyReason::StorageUnavailable
+        );
+    }
+    let x = support::decided(import()).unwrap();
+    assert!(x.field().same_field(&field));
+    let cube = x.square().unwrap().multiply(&x).unwrap();
+    assert!(
+        cube.subtract(&field.constant(Real::from(2)).unwrap())
+            .unwrap()
+            .is_structurally_zero()
+    );
+    assert_eq!(
+        support::decided(x.sign(&Context::strict()).unwrap()),
+        RealSign::Positive
+    );
+}

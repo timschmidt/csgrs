@@ -384,6 +384,7 @@ pub(super) fn recursive_quadratic_polynomial_is_identically_zero(
 /// Embed the isolated parameter and strictly check its homogeneous weight. For a normal
 /// parallel require positive squared speed and reuse or adjoin its positive root. Zero weight
 /// or required speed rejects the candidate.
+/// A refused generator row stops evaluation before another root can be adjoined.
 pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     field: &RecursiveQuadraticField,
     base: &Arc<RecursiveQuadraticBaseField>,
@@ -417,9 +418,11 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     }
     if unit_target_speed {
         let speed_field = embedding.field.clone();
-        let speed = speed_field.constant(Real::one()).ok_or_else(|| {
-            CurveError::Topology("a recursive rational target lost its exact unit speed".into())
-        })?;
+        let Some(speed) = speed_field.constant(Real::one()) else {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        };
         return Ok(Classification::Decided(Some(
             BezierRecursiveQuadraticParallelEvaluation2 {
                 embedding,
@@ -448,7 +451,7 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     let parent = embedding.field.clone();
     // A target field may already own this speed as a generator; a second
     // copy would make the tower reducible and its coefficients explode.
-    if let Some(speed) = parent.retained_positive_square_root(&speed_squared) {
+    if let Some(speed) = decided!(parent.retained_positive_square_root(&speed_squared), Ok) {
         return Ok(Classification::Decided(Some(
             BezierRecursiveQuadraticParallelEvaluation2 {
                 embedding,
@@ -460,18 +463,9 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     let speed_field = parent.extension(speed_squared).ok_or_else(|| {
         CurveError::Topology("a recursive parallel speed could not extend its target field".into())
     })?;
-    let speed = speed_field
-        .element(
-            parent.constant(Real::zero()).ok_or_else(|| {
-                CurveError::Topology("a recursive parallel speed lost its zero".into())
-            })?,
-            parent.constant(Real::one()).ok_or_else(|| {
-                CurveError::Topology("a recursive parallel speed lost its unit".into())
-            })?,
-        )
-        .ok_or_else(|| {
-            CurveError::Topology("a recursive parallel speed root exceeded its field budget".into())
-        })?;
+    let speed = decided!(speed_field.extension_generator(), Ok).ok_or_else(|| {
+        CurveError::Topology("a recursive parallel speed requires an extension".into())
+    })?;
     Ok(Classification::Decided(Some(
         BezierRecursiveQuadraticParallelEvaluation2 {
             embedding,

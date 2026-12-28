@@ -2898,6 +2898,7 @@ impl BezierAlgebraicChordParallelPoint2 {
     /// direction only. Cache both physical images after construction.
     /// Missing point imports can decline, incompatible arithmetic can
     /// remain undecided and a contradictory speed is a topology error.
+    /// A refused generator lookup stops the search before scalar replay.
     pub(in crate::bezier_offset) fn recursive_projective_frame(
         &self,
         policy: &CurveContext,
@@ -2968,64 +2969,54 @@ impl BezierAlgebraicChordParallelPoint2 {
             }
         }
         let parent = origin.denominator.field();
-        let (field, speed) =
-            if let Some(speed) = parent.retained_positive_square_root(&speed_squared) {
-                #[cfg(feature = "dispatch-trace")]
-                hyperreal::dispatch_trace::record(
-                    "hypercurve",
-                    "recursive-chord-displacement-speed",
-                    "retained-generator",
-                );
-                (parent.clone(), speed)
-            } else if let Some(speed) = speed_squared
-                .exact_real_value_with_retained_witnesses()
-                .and_then(|speed_squared| speed_squared.sqrt().ok())
-                .and_then(|speed| parent.constant(speed))
-                .filter(|speed| {
-                    speed
-                        .square()
-                        .and_then(|square| square.subtract(&speed_squared))
-                        .is_some_and(|difference| difference.is_structurally_zero())
-                })
-            {
-                // A scalar speed may replace a generator only when its
-                // square still replays against the retained radicand.
-                // Otherwise keep the defining relation over selected source
-                // axes; the generator also retains its scalar witness for
-                // cheap evaluation without discarding that relation.
-                #[cfg(feature = "dispatch-trace")]
-                hyperreal::dispatch_trace::record(
-                    "hypercurve",
-                    "recursive-chord-displacement-speed",
-                    "exact-real-witness",
-                );
-                (parent.clone(), speed)
-            } else {
-                let Some(field) = parent.extension(speed_squared) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
-                let Some(speed) = field.element(
-                    parent.constant(Real::zero()).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive chord displacement lost its zero coefficient".into(),
-                        )
-                    })?,
-                    parent.constant(Real::one()).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive chord displacement lost its unit coefficient".into(),
-                        )
-                    })?,
-                ) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
-                #[cfg(feature = "dispatch-trace")]
-                hyperreal::dispatch_trace::record(
-                    "hypercurve",
-                    "recursive-chord-displacement-speed",
-                    "new-generator",
-                );
-                (field, speed)
+        let (field, speed) = if let Some(speed) =
+            decided!(parent.retained_positive_square_root(&speed_squared), Ok)
+        {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "recursive-chord-displacement-speed",
+                "retained-generator",
+            );
+            (parent.clone(), speed)
+        } else if let Some(speed) = speed_squared
+            .exact_real_value_with_retained_witnesses()
+            .and_then(|speed_squared| speed_squared.sqrt().ok())
+            .and_then(|speed| parent.constant(speed))
+            .filter(|speed| {
+                speed
+                    .square()
+                    .and_then(|square| square.subtract(&speed_squared))
+                    .is_some_and(|difference| difference.is_structurally_zero())
+            })
+        {
+            // A scalar speed may replace a generator only when its
+            // square still replays against the retained radicand.
+            // Otherwise keep the defining relation over selected source
+            // axes; the generator also retains its scalar witness for
+            // cheap evaluation without discarding that relation.
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "recursive-chord-displacement-speed",
+                "exact-real-witness",
+            );
+            (parent.clone(), speed)
+        } else {
+            let Some(field) = parent.extension(speed_squared) else {
+                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
+            let Some(speed) = decided!(field.extension_generator(), Ok) else {
+                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            };
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "recursive-chord-displacement-speed",
+                "new-generator",
+            );
+            (field, speed)
+        };
         let Some((origin, start, end, dx, dy, speed)) = (|| {
             Some((
                 origin.lifted_to(&field)?,

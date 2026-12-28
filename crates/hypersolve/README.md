@@ -456,6 +456,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   coefficients. If this is inconclusive, an independent exact proof
   can still succeed at the selected tuple. A refused comparison or
   square replay row stops selection with `StorageUnavailable`.
+- `extension_generator` returns the positive root defining the
+  newest level. `retained_positive_square_root` searches the existing
+  levels for the oldest matching equation and lifts its root into the
+  current field. Both distinguish absence from an interrupted search.
+  A structural miss leaves open equalities requiring a selected-root
+  predicate.
 - `polynomial_square_root` certifies a square under STRICT even when
   approximate decisions are permitted elsewhere. For example,
   `(1 - t)²` yields `1 - t` because its constant term is positive.

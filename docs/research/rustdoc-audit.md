@@ -65900,6 +65900,70 @@ Local evidence branch `rustdoc-square-20261228` at
 `b295f688680e1a254813e450656d7a5852407522` retains `docs/evidence/2026-12-28-square`
 (110 files, 450,817 bytes, digest `07dab36d25f93c87b15189e35da7c41a9341be49f45de7dac98a7c023d1d6c63`).
 
+## Positive generator lookup and axis import (28 December 2026)
+
+Reviewed the retained generator, constant, lift, axis import, structural
+comparison and speed paths in
+`crates/hypersolve/src/recursive_quadratic_field.rs` (especially
+165–185, 403–463, 755–889, 3261–3487 and 3594–3642). Checked
+`crates/hypersolve/tests/tensor_sign_storage/source_union.rs` throughout,
+including the allocator controls, exact retry relations and cancellation.
+Reviewed the affected recursive field and selected join tests. Followed
+the Hypercurve callers through direction construction, parallel frames,
+tangent lines, chord displacement, line-side predicates and circle frame
+import. These are partial reviews of the other files.
+
+P3, P4, P6, P8–P11, P19, P30 and P35–P37 govern evidence, predicate
+order and explicit failure for the selected base tuple and its finite
+positive tower. Reproduced two failures on `3f0947739`. Given u = ∛2,
+a tower already containing √u grew from one level to two after refusal
+of the last two-term coefficient row during comparison. Separately,
+refusing the linear power row after the source matched turned a retained
+axis into decided absence.
+
+A generator squares to its defining radicand in the parent. Search
+oldest first and lift each stored equation into the query field for
+subtraction. Construct the positive basis element only for a proved
+structural match. A miss still leaves other selected-root equalities
+open. An earlier attempt compared parent coordinates directly and
+changed zero-test counts. The [retained search](feature-tradeoffs.md#positive-generator-lookup-28-december-2026)
+preserves every predicate count on the 14 measured probes. The changed
+counts are scalar constructors and temporary rationals. Recursive stack
+use, scalar internals, shared allocations and arbitrary-depth costs
+remain outside the measured heap claims.
+
+Both speed lookups and base generator construction preserve checked
+coefficient failures. The five Hypercurve lookup consumers propagate
+uncertainty before choosing another representation. Base radical
+construction in the parallel-normal frame also preserves the refusal.
+Selected axis import now shares the checked polynomial lift and keeps
+a proved point witness on the imported value. Seven tests cover the
+two reproductions, cancellation, rank and coefficient refusals, oldest
+matching coordinates, positive signs, zero and proportional speeds
+and retry under the original tower. The independent source tests
+also exercise contact, reversal, tiny displacements and retry.
+
+Passed 110 focused tests and the same 76 Hypercurve consumers as the
+parent. Passed 1,444 tracing and proposal checks, 470 optimized checks,
+1,910 selected all-feature checks including fresh-process replay, 11
+guide and residual tests, 23 benchmark cases and dispatch tracing.
+Counts overlap. Passed formatting, four-crate Clippy, the interval
+fuzz build and public and private documentation for Hypersolve,
+Hyperphysics and Hypercurve. Matched 1,808 documented tests across
+35 expanded harnesses and checked both benches and two examples.
+The literal scan covered 102,447 of 104,268 declarations. Resolved
+1,818 inner comments and three README inclusions. All 1,265 block-local
+declarations passed separately. Refreshed interval candidate locations
+and matched 115 integration digests. Repository-wide review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-radical-20261228` at
+`476d34fecf1021d4d0ba2c9440e000787966b688` retains `docs/evidence/2026-12-28-radical`
+(117 files, 607,219 bytes, digest `fdfb07cb1f05dab89fc8036ec30b9d45f321f48b8cf9af86fe120cd69ec75585`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66641,12 +66705,15 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [exact square proofs](#exact-polynomial-squares-and-speed-comparisons-28-december-2026),
-review `retained_positive_square_root` and base-generator construction
-in `crates/hypersolve/src/recursive_quadratic_field.rs`. Trace refused
-tower coefficients through structural reuse and new extensions in
-Hypersolve and Hypercurve. Investigate avoiding duplicate speed
-reduction when building joint bases.
+After [generator lookup](#positive-generator-lookup-and-axis-import-28-december-2026),
+review the scalar speed replay and coefficient fallback in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`
+and `crates/hypercurve/src/bezier_offset/algebraic_chord.rs`.
+Check whether missing constants, products or lifts change which
+representation gets selected. In Hypersolve trace repeated traversal
+of shared zero coefficients in `is_structurally_zero` and
+`is_coefficientwise_stored_zero`, and duplicate speed reduction
+when building joint bases.
 Continue reconciling partial reviews
 with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain

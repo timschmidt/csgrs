@@ -2406,6 +2406,7 @@ impl BezierAlgebraicChord2 {
     /// the positive source speed, and `affine_positive_root_sign` compares
     /// the two correlated magnitudes without constructing the displaced
     /// Cartesian coordinates or their determinant in a larger tower.
+    /// Propagate a refused generator comparison before trying a new sign proof.
     pub(super) fn normal_offset_recursive_point_side(
         &self,
         point: &CurvePoint2,
@@ -2554,7 +2555,8 @@ impl BezierAlgebraicChord2 {
                     return Ok(Classification::Decided(None));
                 };
                 let field = cross.field();
-                let retained_speed = field.retained_positive_square_root(&speed_squared);
+                let retained_speed =
+                    decided!(field.retained_positive_square_root(&speed_squared), Ok);
                 let retained_value = retained_speed.as_ref().and_then(|speed| {
                     radical
                         .multiply(speed)
