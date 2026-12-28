@@ -294,3 +294,202 @@ fn denied_dense_work_reaches_replay_and_simplex() {
             .accepted
     );
 }
+
+/// The coefficient √2 − √3 is strictly negative. Both affine entry points
+/// must isolate x = 1 before rank analysis has warmed the scalar sign.
+#[test]
+fn direct_affine_pivot_is_independent_of_rank_warmup() {
+    use hypersolve::{
+        ActiveSetAffineRegenerationStatus, Constraint, Expr, Problem, SymbolId,
+        analyze_exact_affine_rank, regenerate_active_set_affine_candidate,
+        solve_direct_affine_equalities, solve_direct_affine_system,
+    };
+    for single_first in [false, true] {
+        let coefficient = Real::from(2).sqrt().unwrap() - Real::from(3).sqrt().unwrap();
+        let mut problem = Problem::default();
+        problem.add_variable("x", Real::zero());
+        let x = Expr::anonymous_symbol(SymbolId(0));
+        problem.add_constraint(Constraint::equality(
+            "scaled",
+            Expr::real(coefficient.clone()) * x - Expr::real(coefficient),
+        ));
+        let analysis = problem.analyze();
+        let check_single = || {
+            let single = solve_direct_affine_equalities(&analysis).unwrap();
+            assert_eq!(single.len(), 1);
+            assert_eq!(single[0].value, Real::one());
+        };
+        let check_square = || {
+            let direct = solve_direct_affine_system(&analysis);
+            assert!(direct.solved(), "{:?}", direct.status);
+            assert_eq!(direct.assignments.len(), 1);
+            assert_eq!(direct.assignments[0].value, Real::one());
+        };
+        if single_first {
+            check_single();
+        } else {
+            check_square();
+        }
+        let rank = analyze_exact_affine_rank(&analysis, -64);
+        assert_eq!(rank.coefficient_rank, Some(1));
+        assert_eq!(rank.augmented_rank, Some(1));
+        check_square();
+        check_single();
+        let replay = regenerate_active_set_affine_candidate(&analysis, &[true], Default::default());
+        assert_eq!(replay.status, ActiveSetAffineRegenerationStatus::Certified);
+        assert!(replay.audit.unwrap().all_consistent());
+    }
+}
+
+/// Approximation can hide 2^-2048. An unresolved column must not be
+/// called singular, including after warming the approximate predicate.
+#[test]
+fn direct_affine_pivot_unknown_is_distinct_from_singular() {
+    use hypersolve::{
+        Constraint, DirectAffineSystemStatus, DirectSolveError, Expr, Problem, SymbolId,
+        solve_direct_affine_equalities, solve_direct_affine_system,
+    };
+    let tiny = hidden_positive();
+    assert!(matches!(
+        classify_real_sign(&tiny, PredicatePolicy::APPROXIMATE_512),
+        PredicateOutcome::Decided {
+            value: Sign::Zero,
+            certainty: Certainty::Approximate,
+            ..
+        }
+    ));
+    for (coefficient, expected) in [
+        (tiny, DirectAffineSystemStatus::UndecidedPivot { pivot: 0 }),
+        (
+            Real::zero(),
+            DirectAffineSystemStatus::Singular { pivot: 0 },
+        ),
+    ] {
+        let mut problem = Problem::default();
+        problem.add_variable("x", Real::zero());
+        problem.add_constraint(Constraint::equality(
+            "scaled",
+            Expr::real(coefficient) * Expr::anonymous_symbol(SymbolId(0)),
+        ));
+        let analysis = problem.analyze();
+        let direct = solve_direct_affine_system(&analysis);
+        assert_eq!(direct.status, expected);
+        assert!(!direct.solved());
+        assert!(direct.assignments.is_empty());
+        assert_eq!(direct.constraint_indices, [0]);
+        let single = solve_direct_affine_equalities(&analysis);
+        if matches!(expected, DirectAffineSystemStatus::UndecidedPivot { .. }) {
+            assert_eq!(
+                single.unwrap_err(),
+                DirectSolveError::UnknownCoefficientSign {
+                    constraint_index: 0,
+                    variable_column: 0
+                }
+            );
+        } else {
+            assert!(single.unwrap().is_empty());
+        }
+    }
+}
+
+/// The first entry is undecided. A later strict negative pivot still
+/// establishes the unique zero solution, even after the row swap.
+#[test]
+fn direct_affine_pivot_can_follow_an_undecided_entry() {
+    use hypersolve::{
+        Constraint, Expr, Problem, SymbolId, certify_candidate, context_from_problem,
+        solve_direct_affine_system,
+    };
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::one());
+    problem.add_variable("y", Real::one());
+    let x = Expr::anonymous_symbol(SymbolId(0));
+    let y = Expr::anonymous_symbol(SymbolId(1));
+    let negative = Real::from(2).sqrt().unwrap() - Real::from(3).sqrt().unwrap();
+    problem.add_constraint(Constraint::equality(
+        "first",
+        Expr::real(hidden_positive()) * x.clone() + y,
+    ));
+    problem.add_constraint(Constraint::equality("second", Expr::real(negative) * x));
+    let analysis = problem.analyze();
+    let solved = solve_direct_affine_system(&analysis);
+    assert!(solved.solved(), "{:?}", solved.status);
+    assert_eq!(solved.constraint_indices, [0, 1]);
+    assert_eq!(solved.assignments.len(), 2);
+    let mut ctx = context_from_problem(&problem);
+    for assignment in solved.assignments {
+        assert_eq!(assignment.value, Real::zero());
+        ctx.bind(assignment.symbol, assignment.value);
+    }
+    assert!(certify_candidate(&analysis, &ctx).all_satisfied());
+}
+
+/// The single rational equation x = 0 requires no strict fallback. Pin
+/// every scalar path for rank, one-row isolation and square elimination.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn direct_affine_rational_dispatch_counts() {
+    use hyperreal::dispatch_trace::{self, RationalTraceStats};
+    use hypersolve::{
+        Constraint, Expr, Problem, SymbolId, analyze_exact_affine_rank,
+        solve_direct_affine_equalities, solve_direct_affine_system,
+    };
+    let check = |temporaries, paths: &[(&str, &str, u64)]| {
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(trace.dispatch.len(), paths.len(), "{trace:?}");
+        for &(operation, path, count) in paths {
+            assert_eq!(
+                trace.path_count("real", operation, path),
+                count,
+                "{trace:?}"
+            );
+        }
+        assert_eq!(
+            trace.rational,
+            RationalTraceStats {
+                temporary_rationals: temporaries,
+                ..Default::default()
+            }
+        );
+    };
+    let mut p = Problem::default();
+    p.add_variable("x", Real::zero());
+    p.add_constraint(Constraint::equality(
+        "row",
+        Expr::anonymous_symbol(SymbolId(0)),
+    ));
+    let a = p.analyze();
+    dispatch_trace::reset();
+    let rank = dispatch_trace::with_recording(|| analyze_exact_affine_rank(&a, -64));
+    assert_eq!(rank.coefficient_rank, Some(1));
+    check(
+        0,
+        &[
+            ("certified_sign_until", "structural-facts", 2),
+            ("structural_facts", "exact-rational", 2),
+        ],
+    );
+    dispatch_trace::reset();
+    let single = dispatch_trace::with_recording(|| solve_direct_affine_equalities(&a)).unwrap();
+    assert_eq!(single.len(), 1);
+    check(
+        1,
+        &[
+            ("constructor", "zero", 1),
+            ("div", "zero", 1),
+            ("structural_facts", "exact-rational", 1),
+        ],
+    );
+    dispatch_trace::reset();
+    assert!(dispatch_trace::with_recording(|| solve_direct_affine_system(&a)).solved());
+    check(
+        1,
+        &[
+            ("constructor", "rational", 1),
+            ("constructor", "zero", 1),
+            ("div", "same-class", 1),
+            ("div", "zero", 1),
+            ("structural_facts", "exact-rational", 1),
+        ],
+    );
+}

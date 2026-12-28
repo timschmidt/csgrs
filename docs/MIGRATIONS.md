@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Direct affine pivots (2026-12-28)
+
+Replace matches on `DirectAffineSystemStatus::SingularOrUnsupportedPivot`
+with separate handling of `Singular` and `UndecidedPivot`. Both retain
+the zero-based pivot column. Only `Singular` proves rank deficiency.
+Use augmented rank to check consistency. An undecided pivot leaves
+rank open and supplies no assignments.
+
+Direct affine solving now tries strict sign decisions when structural
+evidence runs out. For example, `(√2 − √3)x = √2 − √3` can solve on
+the first attempt. Active-set regeneration and modified Newton seeding
+can therefore reach candidate replay earlier.
+
 ## Joint equality classes (2026-12-28)
 
 Pass the source equations for all connected symbols together to

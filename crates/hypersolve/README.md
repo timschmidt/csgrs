@@ -378,8 +378,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   evaluate_residuals}` exposes retained row structure.
 - `AffineResidual::from_expr`, `QuadraticResidual::from_expr`, and
   `UnivariateQuadraticResidual::from_expr` recognize useful exact forms.
-- `solve_direct_affine_equalities` and `solve_direct_affine_system` solve
-  supported one-row or square affine systems.
+- `solve_direct_affine_equalities` isolates one-variable equalities.
+  `solve_direct_affine_system` uses square Gauss–Jordan elimination.
+  Both try strict scalar signs when structural signs alone cannot settle
+  a coefficient or pivot. A column of proved zeros gives `Singular`.
+  A column with unresolved entries and no certified nonzero gives
+  `UndecidedPivot`. Replay assignments against the original constraints.
 - `determinant_bareiss`, `solve_dense_linear_system_bareiss`, and the sparse,
   multi-right-hand-side, pattern-preserving, and minimum-degree Bareiss
   variants provide exact fraction-free linear algebra with reports. Dense
@@ -390,7 +394,9 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   pivot, and replay signs keep the requested refinement bound as their fast
   path, then use the strict exact predicate cascade; unsupported identities
   remain explicit rather than becoming approximate sparse decisions.
-- `analyze_exact_affine_rank` reports exact rank evidence.
+- `analyze_exact_affine_rank` compares coefficient and augmented ranks
+  for affine equalities and soft rows. It visits one minor at a time.
+  Searching all minors of a given order can still take combinatorial work.
 - `find_equality_substitutions` extracts unit-difference equations.
   Use `validate_equality_substitutions` for diagnostics. Pass all equations
   together to `equality_substitution_classes` to validate their offsets

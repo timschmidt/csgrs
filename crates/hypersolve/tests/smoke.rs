@@ -12305,7 +12305,7 @@ fn direct_affine_system_solves_square_rows_and_replays_exactly() {
     let singular_report = solve_direct_affine_system(&singular.analyze());
     assert_eq!(
         singular_report.status,
-        DirectAffineSystemStatus::SingularOrUnsupportedPivot { pivot: 1 }
+        DirectAffineSystemStatus::Singular { pivot: 1 }
     );
 }
 

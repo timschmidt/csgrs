@@ -1,8 +1,9 @@
 //! Certify the rank and nullity of the active affine equality and soft rows.
 //! Compare the coefficient and augmented ranks to detect inconsistent equations.
 //! Rank is the largest order with a provably nonzero minor once all larger
-//! minors have been proved zero. The enumeration can be combinatorial in
-//! rows and columns. The precision floor governs sign refinement alone.
+//! minors have been proved zero. Each pair of index selections uses linear
+//! storage in the minor order. The number of determinants can still be
+//! combinatorial. The precision floor governs sign refinement alone.
 
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
@@ -52,8 +53,13 @@ pub struct ExactAffineRankReport {
 ///
 /// Active equality and soft rows are treated as equality-like equations.
 /// Active inequalities are skipped because their rank contribution depends on
-/// active-set certification. Non-affine equality rows are reported explicitly
-/// rather than lowered through a lossy Jacobian rank hint.
+/// active-set certification. All variable columns participate, including fixed
+/// ones. A missing affine form withholds both ranks. Search each matrix in
+/// descending minor order, trying row selections first and varying columns
+/// within each selection. Only the current minor and its two index lists are
+/// needed for enumeration. The source matrices and determinant workspace
+/// still require separate storage. A determinant error stops the search.
+/// An unknown sign allows further minors of the same order to settle rank.
 pub fn analyze_exact_affine_rank(
     analysis: &ProblemAnalysis<'_>,
     min_precision: i32,
@@ -175,25 +181,24 @@ fn exact_matrix_rank(matrix: &[Vec<Real>], min_precision: i32) -> Result<usize, 
 
     for size in (1..=max_rank).rev() {
         let mut unresolved_minor = false;
-        let row_combinations = combinations(row_count, size);
-        let column_combinations = combinations(column_count, size);
-        for rows in &row_combinations {
-            for columns in &column_combinations {
-                let minor = minor_matrix(matrix, rows, columns);
-                let determinant = determinant_bareiss(&minor, min_precision)?;
-                match determinant.determinant.certified_sign_until(min_precision) {
-                    CertifiedRealSign::Known {
-                        sign: RealSign::Negative | RealSign::Positive,
-                        ..
-                    } => return Ok(size),
-                    CertifiedRealSign::Known {
-                        sign: RealSign::Zero,
-                        ..
-                    } => {}
-                    CertifiedRealSign::Unknown { .. } => {
-                        unresolved_minor = true;
-                    }
-                }
+        let mut rows: Vec<_> = (0..size).collect();
+        let mut columns: Vec<_> = (0..size).collect();
+        loop {
+            let minor = minor_matrix(matrix, &rows, &columns);
+            let determinant = determinant_bareiss(&minor, min_precision)?;
+            match determinant.determinant.certified_sign_until(min_precision) {
+                CertifiedRealSign::Known {
+                    sign: RealSign::Negative | RealSign::Positive,
+                    ..
+                } => return Ok(size),
+                CertifiedRealSign::Known {
+                    sign: RealSign::Zero,
+                    ..
+                } => {}
+                CertifiedRealSign::Unknown { .. } => unresolved_minor = true,
+            }
+            if !advance_minor(&mut rows, &mut columns, row_count, column_count) {
+                break;
             }
         }
         if unresolved_minor {
@@ -215,36 +220,43 @@ fn minor_matrix(matrix: &[Vec<Real>], rows: &[usize], columns: &[usize]) -> Vec<
         .collect()
 }
 
-/// Enumerate strictly increasing index selections of the given size from 0..width.
-fn combinations(width: usize, size: usize) -> Vec<Vec<usize>> {
-    if size == 0 {
-        return vec![Vec::new()];
+/// Advance one pair of increasing selections in row-major lexicographic
+/// order. Carry from the last column choice to the next row choice. When
+/// both lists wrap to their initial values every minor has been visited.
+fn advance_minor(
+    rows: &mut [usize],
+    columns: &mut [usize],
+    row_count: usize,
+    column_count: usize,
+) -> bool {
+    for (indices, width) in [(columns, column_count), (rows, row_count)] {
+        let size = indices.len();
+        for i in (0..size).rev() {
+            if indices[i] < width - (size - i) {
+                let next = indices[i] + 1;
+                for (offset, index) in indices[i..].iter_mut().enumerate() {
+                    *index = next + offset;
+                }
+                return true;
+            }
+            indices[i] = i;
+        }
     }
-    if size > width {
-        return Vec::new();
-    }
-    let mut result = Vec::new();
-    let mut current = Vec::with_capacity(size);
-    push_combinations(0, width, size, &mut current, &mut result);
-    result
+    false
 }
 
-/// Extend an increasing prefix only when enough indices remain to complete it.
-fn push_combinations(
-    start: usize,
-    width: usize,
-    size: usize,
-    current: &mut Vec<usize>,
-    result: &mut Vec<Vec<usize>>,
-) {
-    if current.len() == size {
-        result.push(current.clone());
-        return;
+/// Cross the row boundary twice and require every ordered 2-by-2 minor
+/// of a 3-by-4 matrix exactly once, including the final lower-right minor.
+#[test]
+fn affine_rank_minor_order_matches_nested_selections() {
+    let mut rows = [0, 1];
+    let mut columns = [0, 1];
+    for row in [[0, 1], [0, 2], [1, 2]] {
+        for column in [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]] {
+            assert_eq!((rows, columns), (row, column));
+            let more = advance_minor(&mut rows, &mut columns, 3, 4);
+            assert_eq!(more, (row, column) != ([1, 2], [2, 3]));
+        }
     }
-    let remaining = size - current.len();
-    for value in start..=width - remaining {
-        current.push(value);
-        push_combinations(value + 1, width, size, current, result);
-        current.pop();
-    }
+    assert_eq!((rows, columns), ([0, 1], [0, 1]));
 }

@@ -32,14 +32,9 @@ pub struct DirectAffineSolution {
     pub value: Real,
 }
 
-/// Status for exact direct solving of a square affine equality system.
-///
-/// This is the report-bearing version of SolveSpace's pre-Newton affine
-/// reduction for the Hyper stack. It solves only active equality systems whose
-/// rows already have affine coefficient forms, using exact Gaussian elimination
-/// over [`Real`]. The output remains a candidate assignment: the exact
-/// construction/proof boundary still requires ordinary residual replay before
-/// accepting it.
+/// Outcome of exact Gauss–Jordan elimination on active affine equalities.
+/// Only [`Self::Solved`] supplies assignments. Even then the caller must
+/// replay the source constraints and check bounds and any fixed coordinates.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DirectAffineSystemStatus {
     /// The square affine system was solved exactly.
@@ -61,9 +56,16 @@ pub enum DirectAffineSystemStatus {
         /// Source constraint index.
         constraint_index: usize,
     },
-    /// No certified nonzero pivot could be selected.
-    SingularOrUnsupportedPivot {
-        /// Pivot column where elimination failed.
+    /// Every remaining entry in the pivot column is provably zero. The
+    /// coefficient matrix is singular whether or not the equations agree.
+    Singular {
+        /// First column where elimination proved rank deficiency.
+        pivot: usize,
+    },
+    /// No nonzero pivot was certified and at least one entry remains
+    /// undecided. This leaves the rank open.
+    UndecidedPivot {
+        /// Column whose remaining entries could not settle pivot selection.
         pivot: usize,
     },
     /// The exact pivot division failed.
@@ -464,8 +466,9 @@ impl EqualitySubstitutionProblem {
 /// Failure modes for direct affine reduction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DirectSolveError {
-    /// The row coefficient was structurally unknown, so selecting the variable
-    /// would require an unproved branch.
+    /// The row scan could not establish a coefficient sign. Single-variable
+    /// affine solving uses strict sign fallback. Quadratic and unit-difference
+    /// recognition require structural evidence.
     UnknownCoefficientSign {
         /// Source constraint index.
         constraint_index: usize,
@@ -558,12 +561,13 @@ pub(crate) fn direct_quadratic_roots(
 
 /// Solve a square active affine equality system exactly.
 ///
-/// This helper is intentionally stricter than the lossy dense solver: every
-/// active constraint must be an equality with an affine residual form, and
-/// the active equality row count must equal the variable count. It constructs
-/// `A*x = -c` directly from retained affine coefficients and solves with
-/// certified nonzero pivots. The returned assignments are proposal values that
-/// should be replayed through [`crate::certify_candidate`] before trust.
+/// Every active constraint must be an equality with a retained affine form.
+/// The number of active rows must match the number of variables, including
+/// fixed ones. The empty system succeeds with no assignments. For each
+/// column, prefer the first structurally signed nonzero entry. If none is
+/// available, try strict sign decisions before reporting singularity or
+/// an undecided pivot. The solver does not enforce variable bounds or fixed
+/// values. Replay the returned candidate with [`crate::certify_candidate`].
 pub fn solve_direct_affine_system(analysis: &ProblemAnalysis<'_>) -> DirectAffineSystemReport {
     let variable_count = analysis.problem().variables.len();
     let mut matrix = Vec::new();
@@ -645,8 +649,9 @@ pub fn solve_direct_affine_system(analysis: &ProblemAnalysis<'_>) -> DirectAffin
 ///
 /// Skip inactive, non-equality and non-affine rows. A row with zero coefficients
 /// throughout or a second known nonzero coefficient contributes no candidate.
+/// When a structural sign is missing, try a strict scalar sign decision.
 /// An undecided coefficient encountered during the scan or a failed division
-/// returns the source error for the batch.
+/// returns the source error for the batch, without partial assignments.
 pub fn solve_direct_affine_equalities(
     analysis: &ProblemAnalysis<'_>,
 ) -> Result<Vec<DirectAffineSolution>, DirectSolveError> {
@@ -660,7 +665,11 @@ pub fn solve_direct_affine_equalities(
         };
         let mut nonzero = None;
         for (column, coefficient) in affine.coefficients().iter().enumerate() {
-            match coefficient.structural_facts().sign {
+            match coefficient
+                .structural_facts()
+                .sign
+                .or_else(|| strict_real_sign(coefficient))
+            {
                 Some(RealSign::Zero) => {}
                 Some(RealSign::Negative | RealSign::Positive) => {
                     if nonzero.replace((column, coefficient)).is_some() {
@@ -690,23 +699,49 @@ pub fn solve_direct_affine_equalities(
     Ok(solutions)
 }
 
-/// Reduce a caller-validated square system by Gauss–Jordan elimination. Select the
-/// first structurally signed nonzero pivot in each column and report its column on failure.
+/// Preserve the first structurally proved pivot in elimination order.
+/// Only if that search fails, revisit the suffix starting at the first
+/// unknown. A later certified nonzero still resolves the column. Singularity
+/// requires every remaining entry to have a zero proof.
+fn direct_affine_pivot(
+    matrix: &[Vec<Real>],
+    pivot: usize,
+) -> Result<usize, DirectAffineSystemStatus> {
+    let mut first_unknown = None;
+    for (row, values) in matrix.iter().enumerate().skip(pivot) {
+        match values[pivot].structural_facts().sign {
+            Some(RealSign::Negative | RealSign::Positive) => return Ok(row),
+            Some(RealSign::Zero) => {}
+            None => {
+                first_unknown.get_or_insert(row);
+            }
+        }
+    }
+    if let Some(start) = first_unknown {
+        let mut unresolved = false;
+        for (row, values) in matrix.iter().enumerate().skip(start) {
+            match strict_real_sign(&values[pivot]) {
+                Some(RealSign::Negative | RealSign::Positive) => return Ok(row),
+                Some(RealSign::Zero) => {}
+                None => unresolved = true,
+            }
+        }
+        if unresolved {
+            return Err(DirectAffineSystemStatus::UndecidedPivot { pivot });
+        }
+    }
+    Err(DirectAffineSystemStatus::Singular { pivot })
+}
+
+/// Reduce a caller-validated square system by Gauss–Jordan elimination.
+/// Failure names the pivot column and discards the partial right-hand side.
 fn solve_exact_affine_matrix(
     mut matrix: Vec<Vec<Real>>,
     mut rhs: Vec<Real>,
 ) -> Result<Vec<Real>, DirectAffineSystemStatus> {
     let n = rhs.len();
     for pivot in 0..n {
-        let pivot_row = (pivot..n).find(|&row| {
-            matches!(
-                matrix[row][pivot].structural_facts().sign,
-                Some(RealSign::Negative | RealSign::Positive)
-            )
-        });
-        let Some(pivot_row) = pivot_row else {
-            return Err(DirectAffineSystemStatus::SingularOrUnsupportedPivot { pivot });
-        };
+        let pivot_row = direct_affine_pivot(&matrix, pivot)?;
         if pivot_row != pivot {
             matrix.swap(pivot_row, pivot);
             rhs.swap(pivot_row, pivot);

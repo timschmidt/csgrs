@@ -65113,6 +65113,71 @@ Local evidence branch `rustdoc-affine-rows-20261228` at
 `9f29f7281c108f596e4ad270eafe891ba4efe8a6` retains `docs/evidence/2026-12-28-affine-rows`
 (116 files, 381,191 bytes, digest `539eb5be13161a581b9bcf722be2851a10f325df15515e5089d8d3b0ff8bae1b`).
 
+## Affine pivots and minor search (28 December 2026)
+
+Followed [joint equality classes](#joint-equality-classes-28-december-2026)
+into single-row isolation and square Gauss–Jordan elimination in
+`crates/hypersolve/src/direct.rs` at `1060de66d` (P3, P4, P6, P11, P19,
+P30, P35–P37). Reviewed the strict scalar helper in
+`crates/hypersolve/src/real_interval.rs`, active-mask replay in
+`crates/hypersolve/src/active_set.rs` and seed consumption in
+`crates/hypersolve/src/solver.rs`. Rechecked all of
+`crates/hypersolve/src/rank.rs` and its determinant and row removal
+paths in `crates/hypersolve/src/bareiss.rs` and
+`crates/hypersolve/src/failed_constraints.rs`.
+
+For (√2 − √3)x = √2 − √3 the cold square solver refused the pivot
+and the one-row solver reported an unknown coefficient sign. Rank
+analysis certified rank one. Active-mask replay then solved the same
+equation. Try strict signs when structural facts cannot settle the
+coefficient or column. Preserve the first structural pivot when one
+exists. The cold solution now gives x = 1 and passes replay.
+[Separate singularity from undecided pivots](../MIGRATIONS.md#direct-affine-pivots-2026-12-28).
+Both failure reports retain the pivot column and withhold assignments.
+
+The old rank search materialized every row and column combination
+before evaluating a single determinant. The replacement advances two
+increasing selections in place, with columns varying first. Unknown
+minor signs can still be superseded at the same order. Without a
+nonzero witness they still prevent descent. The 18-minor order test
+checks both carries. The allocation observer in
+`crates/hypersolve/tests/tensor_sign_storage.rs` caught a 98,304-byte
+table allocation on the parent. The
+[paired measurements](feature-tradeoffs.md#affine-pivot-evidence-and-rank-storage-28-december-2026)
+show peak extra requested bytes falling from 40,841,080 to 40,872 on
+the 10 × 20 fixture. Tall dependent matrices still have combinatorial
+determinant work. No total-work or memory bound follows.
+
+Reviewed new cases and existing pivot and rank fixtures in
+`crates/hypersolve/tests/bareiss_singularity.rs`, the hidden positive
+helper in `crates/hypersolve/tests/support/hidden_positive.rs` and
+the square-system test in `crates/hypersolve/tests/smoke.rs`. A
+previously approximate zero for 2^-2048 cannot prove singularity.
+A later strictly proved pivot can settle a column with an unresolved
+entry. Twelve rational dispatch snapshots matched the parent. These
+are path reviews except where a whole-file review is stated.
+
+Passed 255 focused release tests and 1,468 selected all-feature tests
+and doctests including active-set, scalar representation, storage,
+physics and RK4 cases. Expanded discovery matched 1,263 tests.
+Workspace formatting and all-feature all-target Clippy for Hypersolve
+and Hyperphysics passed. Warning-denied public and private HTML and
+private JSON passed item, field, derived, link and rendered page checks
+on default, all and dispatch-trace Hypersolve and default and all
+Hyperphysics. All 115 integration digests and local interval locations
+matched. All 1,265 block locals and 102,311 of 104,132 declarations
+had literal documentation. The remainder resolved to 1,818 inner
+module descriptions and three README inclusions. Full CI waived.
+Repository-wide semantic review continues.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved standalone sources, 40 failures, four controls and separate
+probe records. No new upstream run or finding.
+
+Local evidence branch `rustdoc-affine-pivots-20261228` at
+`b17bd5aabdf9302107a5dd1b87f70996acbd57e0` retains `docs/evidence/2026-12-28-affine-pivots`
+(99 files, 325,905 bytes, digest `b9f25ab7d2d38df2282e6f367589bfcad9f3bf903167b17cba0b73f4f137ce93`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65854,11 +65919,13 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Follow [joint equality classes](#joint-equality-classes-28-december-2026)
-into direct affine rank, pivot selection and unknown coefficients.
-Check selected source identity in recursive field axis merging and
-retention of optional point witnesses across retries. Continue
-reconciling partial reviews with whole-file records and conditional bodies.
+Follow [direct affine pivots](#affine-pivots-and-minor-search-28-december-2026)
+into interval center inversion in `crates/hypersolve/src/interval.rs`.
+Check unresolved and singular pivot reports, work denial and the
+remaining cost of tall augmented rank searches. Check selected source
+identity in recursive field axis merging and retention of optional
+point witnesses across retries. Continue reconciling partial reviews
+with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and independently built targets. Inspect generated and function-local

@@ -8976,3 +8976,28 @@ fn fiber_batch_storage() {
         }
     }
 }
+
+/// The first eight columns already form an identity minor. Searching either
+/// matrix must not build a table of all 12,870 or 24,310 column selections.
+#[test]
+fn affine_rank_does_not_materialize_column_combinations() {
+    use hypersolve::{Constraint, Expr, Problem, SymbolId, analyze_exact_affine_rank};
+    let mut problem = Problem::default();
+    for column in 0..16 {
+        problem.add_variable(format!("x{column}"), Real::zero());
+        if column < 8 {
+            problem.add_constraint(Constraint::equality(
+                "independent",
+                Expr::anonymous_symbol(SymbolId(column)),
+            ));
+        }
+    }
+    let analysis = problem.analyze();
+    let layout = Layout::array::<Vec<usize>>(4096).unwrap();
+    WATCH.set(Some(layout));
+    let report = analyze_exact_affine_rank(&analysis, -64);
+    assert_eq!(WATCH.take(), Some(layout));
+    assert_eq!(report.coefficient_rank, Some(8));
+    assert_eq!(report.augmented_rank, Some(8));
+    assert_eq!(report.degrees_of_freedom, Some(8));
+}

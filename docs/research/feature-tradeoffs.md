@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Affine pivot evidence and rank storage (28 December 2026)
+
+Keep the strict fallback because both direct solvers can isolate x = 1
+in (√2 − √3)x = √2 − √3 before any rank query. Keep the incremental
+minor search because it bounds the live index storage by twice the
+minor order. Reconsider determinant work on tall or deficient matrices
+before extending the diagnostic to larger systems.
+
+Nine alternating optimized pairs on a shared logical CPU compared
+`1060de66d` with the edit. Each rank call analyzes both matrices for
+the same prepared cyclic unit rows, with x₀ first and zero constants.
+The table reports peak extra live requested bytes and median batch
+microseconds. Allocation figures exclude stack and allocator overhead.
+
+| Rows × columns | Calls | Parent bytes | Edited bytes | Parent µs | Edited µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 × 1 | 12,000 | 720 | 520 | 16,612 | 10,950 |
+| 3 × 3 | 1,200 | 3,088 | 2,824 | 8,739 | 6,917 |
+| 8 × 8 | 150 | 18,088 | 17,096 | 6,415 | 6,211 |
+| 2 × 5 | 1,500 | 3,016 | 2,312 | 9,374 | 5,228 |
+| 8 × 16 | 16 | 2,368,616 | 26,312 | 60,921 | 764 |
+| 10 × 20 | 2 | 40,841,080 | 40,872 | 108,331 | 153 |
+| 16 × 8 | 1 | 1,245,424 | 28,504 | 200,217 | 195,721 |
+
+Wide examples settle both ranks at the first minor. For the tall
+examples the search must exclude every minor of order one above
+the coefficient rank in the augmented matrix. A separate 20 × 10
+pair went from 21,115,776 to 43,832 peak bytes but still requested
+2,458,969,440 bytes cumulatively after the edit.
+
+The rational direct probes at orders one, three and eight had matching
+total requested bytes, peak live bytes and overlapping timing ranges. The development
+rank executable shrank by 272 bytes. The combined direct and rank probe
+grew by 252,368 bytes. These sizes are specific to the linked harnesses.
+See `2026-12-28-affine-pivots/paired.log`, `timing.log` and `fullsize.log`.
+
 ### Joint equality classes (28 December 2026)
 
 Keep the validated collection. It prevents overlapping groups from
