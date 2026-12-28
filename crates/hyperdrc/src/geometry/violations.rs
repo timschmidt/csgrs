@@ -2,6 +2,7 @@
 
 use super::{Coord, LineString, MultiPolygon, Polygon};
 use crate::Scalar;
+use crate::operations::{buffer, collect_buffer, reserve};
 use crate::report::ViolationPolygon;
 
 /// Test helper for comparing report rings. Apply a strict area cutoff to
@@ -18,11 +19,11 @@ pub fn multipolygon_to_shapes(
             let area = polygon.unsigned_area();
             (area > min_area).then(|| ViolationPolygon {
                 area,
-                exterior: ring_to_coordinates(polygon.exterior()),
+                exterior: ring_to_coordinates(polygon.exterior(), None).unwrap(),
                 holes: polygon
                     .interiors()
                     .iter()
-                    .map(ring_to_coordinates)
+                    .map(|ring| ring_to_coordinates(ring, None).unwrap())
                     .collect(),
             })
         })
@@ -35,8 +36,9 @@ pub fn multipolygon_to_shapes(
 /// The release predicate uses the authoritative native region area. The stored
 /// `ViolationPolygon::area` measures the report rings in `f64` and can differ
 /// from the native area, especially on coarsely sampled arcs.
-/// Missing integrals, unknown thresholds, exhausted budgets and non-finite
-/// report output return an error; no partial list is published.
+/// Missing integrals, unknown thresholds, exhausted budgets, refused
+/// ring or list reservations and nonfinite report output return an
+/// error. Only qualifying polygons need drawing buffers.
 pub fn multipolygon_to_shapes_scalar(
     multipolygon: &MultiPolygon<f64>,
     min_area: &Scalar,
@@ -48,7 +50,9 @@ pub fn multipolygon_to_shapes_scalar(
             if !crate::scalar::try_compare(&area, min_area)?.is_gt() {
                 continue;
             }
-            shapes.push(finite_shape(polygon)?);
+            let shape = finite_shape(polygon, None)?;
+            reserve(&mut shapes, 1, "report-area-filter", None)?;
+            shapes.push(shape);
         }
         Ok(shapes)
     })
@@ -68,7 +72,12 @@ impl crate::projection::NativeProfile<'_> {
             if !crate::scalar::try_compare(&self.area(layer)?, minimum)?.is_gt() {
                 return Ok(Vec::new());
             }
-            self.report(layer)?.0.iter().map(finite_shape).collect()
+            let report = self.report(layer)?;
+            let mut shapes = buffer(report.0.len(), "report-area-filter", Some(layer))?;
+            for polygon in &report.0 {
+                shapes.push(finite_shape(polygon, Some(layer))?);
+            }
+            Ok(shapes)
         })
     }
 }
@@ -77,22 +86,22 @@ impl crate::projection::NativeProfile<'_> {
 /// Reject a missing exterior, non-finite coordinates or overflow in the display area.
 pub(crate) fn finite_shape(
     polygon: &Polygon<f64>,
+    source: Option<&str>,
 ) -> Result<ViolationPolygon, crate::PcbGeometryUncertainty> {
-    polygon.require_report(None)?;
+    polygon.require_report(source)?;
     let area = polygon.unsigned_area();
     if !area.is_finite() {
         return Err(crate::operations::failure(
             "report-area-filter",
-            None,
+            source,
             "report area is not finite",
         ));
     }
-    let exterior = ring_to_coordinates(polygon.exterior());
-    let holes = polygon
-        .interiors()
-        .iter()
-        .map(ring_to_coordinates)
-        .collect::<Vec<_>>();
+    let exterior = ring_to_coordinates(polygon.exterior(), source)?;
+    let mut holes = buffer(polygon.interiors().len(), "report-area-filter", source)?;
+    for ring in polygon.interiors() {
+        holes.push(ring_to_coordinates(ring, source)?);
+    }
     Ok(ViolationPolygon {
         area,
         exterior,
@@ -116,6 +125,14 @@ pub(crate) fn multipolygon_area_scalar(
 }
 
 /// Copy report points in traversal order, preserving any closing vertex.
-fn ring_to_coordinates(ring: &LineString<f64>) -> Vec<[f64; 2]> {
-    ring.0.iter().map(|Coord { x, y }| [*x, *y]).collect()
+/// Reserve the complete drawing before reading any points.
+fn ring_to_coordinates(
+    ring: &LineString<f64>,
+    source: Option<&str>,
+) -> Result<Vec<[f64; 2]>, crate::PcbGeometryUncertainty> {
+    collect_buffer(
+        ring.0.iter().map(|Coord { x, y }| [*x, *y]),
+        "report-area-filter",
+        source,
+    )
 }

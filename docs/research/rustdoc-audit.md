@@ -63302,17 +63302,74 @@ Local evidence branch `rustdoc-drc-spatial-20261227` at
 `c76e9ae9dca714dcba08cd488a579a72657bf0ab` retains `docs/evidence/2026-12-27-drc-spatial`
 (105 files, 493,828 bytes, digest `c22743a29cd9d634d0661d35c7235ae6d2bc445e88ee6025f30c0257240bc73b`).
 
+## HyperDRC report buffers and sampled widths (27 December 2026)
+
+Followed [spatial reservations](#hyperdrc-spatial-reservations-27-december-2026)
+on `6ef3cc92e`. P6, P18–20, P26–27, P29–30 and P35–37 apply to
+native aggregation, sampled strips, report storage and downstream
+readiness evidence. Reviewed the aggregation and projection paths in
+`crates/hyperdrc/src/geometry/region.rs`, `src/region/projection.rs`
+and `src/geometry/violations.rs`. Traced the affected owners and helpers
+in `src/lib.rs`, `src/geometry/types.rs`, `src/geometry/primitives.rs`
+and `src/region/operations.rs` through `src/checks/board.rs`,
+`src/checks/layer/sanity.rs` and `src/readiness.rs`. The latter reviews
+cover the affected paths only.
+
+**Witnesses.** The parent release library aborted in eight separate
+processes when a test allocator refused one request. The new tests
+in `crates/hyperdrc/tests/coverage_reservation.rs` cover owner lists,
+rectangle compaction, generated polygons, aggregate and retained
+copies, holes, violation rings and shape lists. Checks include
+source and operation identity, typed reservation cause, unchanged
+geometry, multiplicity, strict area selection and retry. Failed
+aggregation requires reconstruction. Copying a completed cached view
+can fail independently of the view. Native contour clones, shared
+allocations, diagnostics, upstream drawings and arrangements still
+allocate separately.
+
+Two horizontal cubics with four equal chords exposed width ratios
+9/8 and 4/3 on every strip. One squared displacement rounded to the
+smallest subnormal. Half of a three-unit width rounded to two units.
+The tests in `src/geometry/stroke_regressions.rs` check exact strip
+area and all four extrema. Both cases now construct a native strip
+from the sampled endpoints. Neither case recovers an unsampled curve.
+See [the paired storage comparison](feature-tradeoffs.md#hyperdrc-report-buffers-and-sampled-widths-27-december-2026).
+
+**Checks.** Passed 2,427 HyperDRC unit tests, 176 integration tests,
+five example tests and five doctests. All 16 reservation tests passed
+in release. Passed 11 EasyDuino, 15 workflow and 40 selected HyperCircuit
+library tests in release. Version 25 changed 1,920 recorded EasyDuino
+version fields and 160 in the regenerated 22-member manufacturing ZIP
+plus its dependent digests. The ordinary snapshot retains its earlier
+results. Omitted full CI, three timing tests, the long Nano case and
+the ordinary six-board pipeline under the owner's waiver.
+
+Formatting, all-feature all-target HyperDRC Clippy with warnings denied
+and workspace checking passed. The two root manifest warnings remain.
+Rustdoc with warnings denied checked 4,364 library declarations and
+1,498 fields, 778 private and 592 public derived methods and links on
+2,019 private and 655 public pages. Test JSON covered 4,930 library
+declarations and 1,504 fields. Expanded registrations matched 2,430
+library and 16 allocation tests. Passed 15 Rustdoc and 14 interval
+tool tests. The source inventory found literal documentation on all
+1,263 block locals and 101,429 of 103,224 parsed declarations. The
+remaining 1,792 modules had inner documentation and three included
+READMEs. Semantic and configuration review continues.
+
+Local evidence branch `rustdoc-drc-views-20261227` at
+`b839d98b9f18678940f24a145a94371212dc5392` retains `docs/evidence/2026-12-27-drc-views`
+(98 files, 419,679 bytes, digest `1a7b0ed4d86eb6675b1e7bb87b71983b0b3b72bc453930acbe960ab8c03d10ba`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
 [retained extrema review](#retained-extrema-and-box-containment-27-december-2026)
 located unannotated compatibility inputs. See `callers.txt` in its archive.
-Follow [spatial reservations](#hyperdrc-spatial-reservations-27-december-2026)
-into the remaining HyperDRC allocation boundaries in
-`src/geometry/region.rs`, `src/region/projection.rs` and
-`src/geometry/violations.rs`. Check aggregate report copies, generated
-rings, the area gate and sampled normals. Exercise cold and warm cache
-denial, source multiplicity and retries before claiming wider bounds.
+Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
+into native contour copies and the upstream profile materialization
+path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
+Trace unneeded HyperDRC check aliases and ignored area arguments
+through capability profiles and the release evidence.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

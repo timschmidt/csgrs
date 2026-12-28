@@ -78,8 +78,11 @@ each source profile, even if several cover the same material.
 
 `arc_line_polygons` and `bezier_line_polygons` generate rectangular
 strokes from projected chords. The normal and corners use binary64.
-If the computed norm vanishes, a corner becomes nonfinite or adjacent
-corners coincide, distinct samples use a native straight strip.
+Distinct samples use a native straight strip if the squared length
+or half-width is zero, subnormal or nonfinite, a corner becomes
+nonfinite or adjacent corners coincide. For example, halving a width
+of three binary64 subnormal units rounds up to two units. The native
+strip keeps the exact half-width even when its display corners round.
 Size overflow, a refused reservation or a nonfinite sample returns
 one failed polygon. Assemble the result
 with `polygons_to_profile` and check `try_into_native` before using it.
@@ -102,6 +105,15 @@ policy and preserve source, measurement and shared-budget failures. Only
 certified empty geometry has no bounds. Completed values may be cached, but
 warm caches still respect source and budget failures. Required area, bounds and
 dimension consumers propagate uncertainty to readiness records.
+
+Check profile aggregation before using a region. Failure to reserve
+owner, rectangle run or contour tables survives on the failed owner.
+Rebuild from the original inputs after such a failure. For a valid
+region, `try_to_multipolygon` checks storage for polygons, holes and
+vertices. A refused copy can leave a complete shared report ready for
+retry. Violation filtering checks native area before reserving output
+for each qualifying polygon. These checks leave upstream projection,
+native arrangement and individual contour allocations outside their scope.
 
 `transform_polygon` transforms the retained native carrier under the same
 STRICT and shared-budget guard. Source or transform failures remain attached

@@ -7,7 +7,8 @@ use hypercurve::{Aabb2, Contour2, CurveRegion2, Point2};
 use std::sync::Arc;
 
 use super::{MultiPolygon, Polygon};
-use crate::{LayerMetadata, PcbGeometryUncertainty, PcbRegion};
+use crate::operations::{buffer, failure, reserve};
+use crate::{ConstructionFailure, LayerMetadata, PcbGeometryUncertainty, PcbRegion};
 
 /// Retain the polygon's native fill, optional label and finite authored view.
 /// Checked queries propagate the same failures as [`polygons_to_profile`].
@@ -32,8 +33,7 @@ pub fn polygons_to_profile(
     let had_non_finite_input = polygons.iter().any(Polygon::has_non_finite_coordinates);
     let source = metadata.as_ref().map(|m| m.name.as_str());
     let construction = crate::operations::evaluate("profile-aggregation", source, || {
-        let region = aggregate_exact_regions(&polygons)
-            .map_err(|detail| crate::operations::failure("profile-aggregation", source, detail))?;
+        let region = aggregate_exact_regions(&polygons, source)?;
         Ok((region, exact_input_polygon_bounds(&polygons)))
     });
     // Retain source occurrences even when a drawing failed. Reprojecting
@@ -47,14 +47,20 @@ pub fn polygons_to_profile(
             had_non_finite_input,
             finite_projection,
         ),
-        Err(error) => PcbRegion::new_with_exact_bounds_and_projection(
-            Arc::new(CurveRegion2::empty()),
-            metadata,
-            None,
-            had_non_finite_input,
-            finite_projection,
-        )
-        .with_exact_construction_error(error.to_string()),
+        Err(error) => {
+            let mut failed = PcbRegion::new_with_exact_bounds_and_projection(
+                Arc::new(CurveRegion2::empty()),
+                metadata,
+                None,
+                had_non_finite_input,
+                finite_projection,
+            );
+            failed.exact_construction_error = Some(Arc::new(ConstructionFailure {
+                detail: error.to_string(),
+                cause: error.cause,
+            }));
+            failed
+        }
     }
 }
 
@@ -73,27 +79,27 @@ pub(crate) fn regions_to_profile(
             region.ensure_exact_geometry("profile-aggregation")?;
             owners.push(region.region.clone());
         }
-        aggregate_native_regions(&owners)
-            .map_err(|detail| crate::operations::failure("profile-aggregation", source, detail))
+        aggregate_native_regions(&owners, source)
     })?;
     PcbRegion::new_aggregate(native, metadata, regions)
 }
 
 /// Validate every polygon before using empty or identity laws. A native
 /// handoff alone leaves the topology policy to its caller.
-fn aggregate_exact_regions(polygons: &[Polygon<f64>]) -> Result<Arc<CurveRegion2>, String> {
-    let regions = polygons
-        .iter()
-        .map(|polygon| {
-            polygon
-                .try_exact_region()
-                .map_err(|error| error.to_string())?
-                .regularized_region()
-                .map_err(|error| error.to_string())?;
-            Ok(polygon.shared_exact_region())
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    aggregate_native_regions(&regions)
+fn aggregate_exact_regions(
+    polygons: &[Polygon<f64>],
+    source: Option<&str>,
+) -> Result<Arc<CurveRegion2>, PcbGeometryUncertainty> {
+    let mut regions = buffer(polygons.len(), "profile-aggregation", source)?;
+    for polygon in polygons {
+        polygon
+            .try_exact_region()
+            .map_err(|error| failure("profile-aggregation", source, error))?
+            .regularized_region()
+            .map_err(|error| failure("profile-aggregation", source, error))?;
+        regions.push(polygon.shared_exact_region());
+    }
+    aggregate_native_regions(&regions, source)
 }
 
 /// Test both extrema of a certified outer envelope against a closed box.
@@ -137,11 +143,17 @@ fn covering_rectangle(regions: &[Arc<CurveRegion2>]) -> Option<Arc<CurveRegion2>
 /// pops one entry, allowing complete rows to combine in the same pass.
 /// Keep untouched contours and decline the shortcut for mixed inputs or
 /// failed construction. The caller checks the shared work budget.
-fn compact_rectangles(regions: &[Arc<CurveRegion2>]) -> Option<Vec<Contour2>> {
+/// Failure to reserve the run or output table blocks the operation.
+fn compact_rectangles(
+    regions: &[Arc<CurveRegion2>],
+    source: Option<&str>,
+) -> Result<Option<Vec<Contour2>>, PcbGeometryUncertainty> {
     let mut runs: Vec<(Aabb2, Option<&CurveRegion2>)> = Vec::new();
     let mut merged = false;
     for region in regions.iter().filter(|region| !region.is_empty()) {
-        let mut current = super::axis_aligned_rectangle(region)?;
+        let Some(mut current) = super::axis_aligned_rectangle(region) else {
+            return Ok(None);
+        };
         let mut original = Some(region.as_ref());
         while let Some((last, _)) = runs.last() {
             let same_x = last.min_x() == current.min_x() && last.max_x() == current.max_x();
@@ -157,17 +169,21 @@ fn compact_rectangles(regions: &[Arc<CurveRegion2>]) -> Option<Vec<Contour2>> {
             original = None;
             merged = true;
         }
+        reserve(&mut runs, 1, "profile-aggregation", source)?;
         runs.push((current, original));
     }
     if !merged {
-        return None;
+        return Ok(None);
     }
-    runs.into_iter()
-        .map(|(bounds, original)| {
-            if let Some(region) = original {
-                let native = region.native_contours_fast_path().ok()??;
-                return native.material_contours().first().cloned();
-            }
+    let mut contours = buffer(runs.len(), "profile-aggregation", source)?;
+    for (bounds, original) in runs {
+        let contour = if let Some(region) = original {
+            region
+                .native_contours_fast_path()
+                .ok()
+                .flatten()
+                .and_then(|native| native.material_contours().first().cloned())
+        } else {
             super::rectangle::rectangle_contour([
                 bounds.min().clone(),
                 Point2::new(bounds.max_x().clone(), bounds.min_y().clone()),
@@ -175,8 +191,13 @@ fn compact_rectangles(regions: &[Arc<CurveRegion2>]) -> Option<Vec<Contour2>> {
                 Point2::new(bounds.min_x().clone(), bounds.max_y().clone()),
             ])
             .ok()
-        })
-        .collect()
+        };
+        let Some(contour) = contour else {
+            return Ok(None);
+        };
+        contours.push(contour);
+    }
+    Ok(Some(contours))
 }
 
 /// Union already validated owners under STRICT. Reuse a unique nonempty
@@ -185,7 +206,12 @@ fn compact_rectangles(regions: &[Arc<CurveRegion2>]) -> Option<Vec<Contour2>> {
 /// remaining native line/arc contours in one arrangement,
 /// or reduce the original owners when any carrier lacks that specialization.
 /// Authored occurrences are retained separately by the report wrapper.
-fn aggregate_native_regions(regions: &[Arc<CurveRegion2>]) -> Result<Arc<CurveRegion2>, String> {
+/// Check outer table growth. Individual contour copies and the native
+/// arrangement still allocate independently.
+fn aggregate_native_regions(
+    regions: &[Arc<CurveRegion2>],
+    source: Option<&str>,
+) -> Result<Arc<CurveRegion2>, PcbGeometryUncertainty> {
     let mut nonempty = regions.iter().filter(|region| !region.is_empty());
     let Some(first) = nonempty.next() else {
         return Ok(Arc::new(CurveRegion2::empty()));
@@ -196,23 +222,36 @@ fn aggregate_native_regions(regions: &[Arc<CurveRegion2>]) -> Result<Arc<CurveRe
     if let Some(cover) = covering_rectangle(regions) {
         return Ok(cover);
     }
-    if let Some(material) = compact_rectangles(regions) {
+    if let Some(material) = compact_rectangles(regions, source)? {
         return CurveRegion2::try_from_native_material_contours(material)
             .map(Arc::new)
-            .map_err(|error| error.to_string());
+            .map_err(|error| failure("profile-aggregation", source, error));
     }
     let mut material = Vec::new();
     let mut holes = Vec::new();
     for region in regions {
         let Some(native) = region
             .native_contours_fast_path()
-            .map_err(|error| error.to_string())?
+            .map_err(|error| failure("profile-aggregation", source, error))?
         else {
             // The line/arc adapter is only a bulk fast path. Other supported
             // carriers stay native and use the kernel's regularized union.
-            return union_native_regions(regions).map_err(|error| error.to_string());
+            return union_native_regions(regions)
+                .map_err(|error| failure("profile-aggregation", source, error));
         };
+        reserve(
+            &mut material,
+            native.material_contours().len(),
+            "profile-aggregation",
+            source,
+        )?;
         material.extend(native.material_contours().iter().cloned());
+        reserve(
+            &mut holes,
+            native.hole_contours().len(),
+            "profile-aggregation",
+            source,
+        )?;
         holes.extend(native.hole_contours().iter().cloned());
     }
     if material.is_empty() && holes.is_empty() {
@@ -220,7 +259,7 @@ fn aggregate_native_regions(regions: &[Arc<CurveRegion2>]) -> Result<Arc<CurveRe
     }
     CurveRegion2::try_from_native_contours(material, holes)
         .map(Arc::new)
-        .map_err(|error| error.to_string())
+        .map_err(|error| failure("profile-aggregation", source, error))
 }
 
 /// Recursively union a nonempty slice in source order with logarithmic
@@ -303,7 +342,7 @@ mod tests {
             .chain([crate::geometry::rect_polygon([5.0, 5.0], [0.5, 0.5], 0.0)])
             .map(|polygon| polygon.shared_exact_region())
             .collect::<Vec<_>>();
-        let contours = super::compact_rectangles(&regions).unwrap();
+        let contours = super::compact_rectangles(&regions, None).unwrap().unwrap();
         assert_eq!(contours.len(), 2);
         assert!(contours.iter().all(|contour| contour.segments().len() == 4));
     }
@@ -318,7 +357,7 @@ mod tests {
         assert!(
             region
                 .exact_construction_error()
-                .is_some_and(|detail| detail.contains("fewer than three"))
+                .is_some_and(|error| error.detail.contains("fewer than three"))
         );
     }
 }

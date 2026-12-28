@@ -164,13 +164,23 @@ pub struct PcbRegion {
     /// Whether any source ring contained a nonfinite report coordinate.
     had_non_finite_input: bool,
     /// Retained source or budget failure that prevents use of the placeholder.
-    exact_construction_error: Option<Arc<str>>,
+    exact_construction_error: Option<Arc<ConstructionFailure>>,
     /// Per-input views shared by clones until the authoritative region changes.
     views: Arc<RegionViews>,
     /// Flattened authored leaves for reports. These profiles may overlap.
     /// Share the reserved vector directly. Converting to an Arc slice
     /// would allocate the entire variable-length payload a second time.
     finite_projection_sources: Option<Arc<Vec<PcbRegion>>>,
+}
+
+/// Diagnostic shared by clones of an unusable owner. A checked query
+/// supplies its own operation and label while preserving the root cause.
+#[derive(Debug)]
+struct ConstructionFailure {
+    /// Original construction context, including any nested operation.
+    detail: String,
+    /// Underlying error when the constructor could identify it.
+    cause: Option<PcbGeometryCause>,
 }
 
 /// Successful views of one immutable input. Component-derived polygons
@@ -346,13 +356,16 @@ impl PcbRegion {
     }
 
     /// Borrow the original failure so callers can distinguish unavailable material from empty material.
-    pub(crate) fn exact_construction_error(&self) -> Option<&str> {
+    fn exact_construction_error(&self) -> Option<&ConstructionFailure> {
         self.exact_construction_error.as_deref()
     }
 
     /// Mark this owner as unusable for checked queries. Retry construction from the original input.
-    pub(crate) fn with_exact_construction_error(mut self, detail: impl Into<Arc<str>>) -> Self {
-        self.exact_construction_error = Some(detail.into());
+    pub(crate) fn with_exact_construction_error(mut self, detail: impl Into<String>) -> Self {
+        self.exact_construction_error = Some(Arc::new(ConstructionFailure {
+            detail: detail.into(),
+            cause: None,
+        }));
         self
     }
 
@@ -376,10 +389,14 @@ impl PcbRegion {
     /// A successful check here says nothing about the current work budget.
     fn ensure_constructed(&self, operation: &str) -> Result<(), PcbGeometryUncertainty> {
         match self.exact_construction_error() {
-            Some(detail) => Err(self.geometry_uncertainty(
-                operation,
-                format!("input exact-region construction failed: {detail}"),
-            )),
+            Some(error) => {
+                let mut failure = self.geometry_uncertainty(
+                    operation,
+                    format!("input exact-region construction failed: {}", error.detail),
+                );
+                failure.cause.clone_from(&error.cause);
+                Err(failure)
+            }
             None => Ok(()),
         }
     }

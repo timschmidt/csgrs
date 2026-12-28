@@ -96,6 +96,10 @@ The 2026-12-27 check version 24 update changes the same 160 fields
 per board and plan for KiCad track range and sampled graphics.
 The native inputs and recorded finding counts are unchanged.
 
+Check version 25 covers sampled stroke widths and checked report buffers.
+The 2026-12-27 update changes only the 160 version fields per board
+in each plan. The ordinary snapshot retains the earlier run's results.
+
 An unfiltered full-pipeline run compares ordinary `release_report` coverage,
 finding counts, typed blockers, and independent round-trip dispositions against
 `ordinary-release.json`. Regenerate it only after reviewing an intentional

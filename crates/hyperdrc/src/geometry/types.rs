@@ -416,14 +416,45 @@ impl Polygon<f64> {
         self
     }
 
-    /// Borrow the exterior display vertices. An unavailable drawing can
+    /// Duplicate the ordered display rings after report validation. Reserve
+    /// each variable-length buffer before copying. The native fill, original
+    /// traversal, diagnostics and successful measurements remain shared.
+    pub(crate) fn copy_for_report(
+        &self,
+        source: Option<&str>,
+    ) -> Result<Self, crate::PcbGeometryUncertainty> {
+        let copy = |ring: &LineString<f64>| {
+            let mut points = crate::operations::buffer(ring.0.len(), "report-projection", source)?;
+            points.extend_from_slice(&ring.0);
+            Ok::<_, crate::PcbGeometryUncertainty>(LineString(points))
+        };
+        let exterior = copy(&self.exterior)?;
+        let mut interiors =
+            crate::operations::buffer(self.interiors.len(), "report-projection", source)?;
+        for ring in &self.interiors {
+            interiors.push(copy(ring)?);
+        }
+        Ok(Self {
+            exterior,
+            interiors,
+            outline: self.outline.clone(),
+            region: self.region.clone(),
+            exact_construction_error: self.exact_construction_error.clone(),
+            exact_area: self.exact_area.clone(),
+            exact_bounds: self.exact_bounds.clone(),
+        })
+    }
+
+    /// Borrow the exterior display vertices without validating finiteness.
+    /// An unavailable drawing can
     /// leave this empty even for a positive native area. Use [`crate::PcbRegionExt::try_to_multipolygon`]
     /// on the assembled profile to require a complete report.
     pub const fn exterior(&self) -> &LineString<f64> {
         &self.exterior
     }
 
-    /// Returns finite hole boundaries used by report code.
+    /// Borrow hole boundaries in report order. Invalid source coordinates
+    /// can remain visible here until a checked projection rejects them.
     pub fn interiors(&self) -> &[LineString<f64>] {
         &self.interiors
     }

@@ -228,7 +228,7 @@ fn feature_review(
             };
             for polygon in polygons {
                 if let Some(shape) = source_result(
-                    crate::geometry::finite_shape(polygon),
+                    crate::geometry::finite_shape(polygon, Some(name)),
                     &layers,
                     subjects,
                     findings,
@@ -236,8 +236,10 @@ fn feature_review(
                     if locations.len() < 8
                         && let Some(point) = polygon_report_marker(polygon)
                     {
+                        crate::operations::reserve(&mut locations, 1, SANITY, Some(name))?;
                         locations.push(point);
                     }
+                    crate::operations::reserve(&mut shapes, 1, SANITY, Some(name))?;
                     shapes.push(shape);
                 }
             }

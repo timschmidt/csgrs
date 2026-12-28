@@ -173,16 +173,19 @@ fn stroke_report(
     Ok(LineString(points))
 }
 
-/// Form a strip for an already sampled chord. Decline a zero computed
-/// length, nonfinite corners or a collapsed edge so the caller can try
+/// Form a strip for an already sampled chord. Decline a squared length
+/// or half-width outside the normal range, nonfinite corners or a
+/// collapsed edge so the caller can try
 /// the native strip on the two finite samples.
 fn projected_stroke_corners(start: [f64; 2], end: [f64; 2], width: f64) -> Option<[[f64; 2]; 4]> {
     let dx = end[0] - start[0];
     let dy = end[1] - start[1];
-    let length = (dx * dx + dy * dy).sqrt();
-    if length == 0.0 {
+    let squared = dx * dx + dy * dy;
+    // Gradual underflow can change the width even if all corners remain distinct.
+    if !squared.is_normal() || !(width * 0.5).is_normal() {
         return None;
     }
+    let length = squared.sqrt();
 
     let nx = -dy / length * width / 2.0;
     let ny = dx / length * width / 2.0;
@@ -325,8 +328,9 @@ pub(crate) fn place_polygon(
 }
 
 /// Sample the signed circular sweep in degrees at uniform angular
-/// intervals. Stroke each chord with binary64 corners. When the norm
-/// vanishes, a corner overflows or a side collapses, use [`line_polygon`]
+/// intervals. Stroke each chord with binary64 corners. When the squared
+/// length or half-width is subnormal, zero or nonfinite, a corner
+/// overflows or a side collapses, use [`line_polygon`]
 /// on the sampled endpoints. Exactness is relative to the finite ring
 /// or, for the fallback, to the chord and width.
 /// Use at least four steps. Nonfinite arguments yield no polygons.

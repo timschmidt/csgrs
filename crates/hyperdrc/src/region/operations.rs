@@ -74,6 +74,19 @@ pub(crate) fn buffer<T>(
     Ok(values)
 }
 
+/// Check growth before appending to a private geometry buffer. Attribute
+/// the additional count to its owner. The caller discards the prefix on error.
+pub(crate) fn reserve<T>(
+    values: &mut Vec<T>,
+    count: usize,
+    operation: &str,
+    source: Option<&str>,
+) -> Result<(), PcbGeometryUncertainty> {
+    values
+        .try_reserve(count)
+        .map_err(|error| reservation_failure(operation, source, count, error))
+}
+
 /// Collect a source sequence in order, reserving the lower size hint
 /// and checking growth even for iterators with an inexact hint. Failure
 /// drops the partial buffer. Element construction can allocate separately.
@@ -84,9 +97,7 @@ pub(crate) fn collect_buffer<T>(
 ) -> Result<Vec<T>, PcbGeometryUncertainty> {
     let mut result = buffer(values.size_hint().0, operation, source)?;
     for value in values {
-        result
-            .try_reserve(1)
-            .map_err(|error| reservation_failure(operation, source, 1, error))?;
+        reserve(&mut result, 1, operation, source)?;
         result.push(value);
     }
     Ok(result)

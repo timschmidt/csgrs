@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC report buffers and sampled widths (27 December 2026)
+
+**Keep checked copies and direct aggregation of report leaves.**
+The [report audit](rustdoc-audit.md#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
+reproduced eight allocation aborts on `6ef3cc92e`. A release probe
+projected and filtered 128 repeated squares, a 15-hole profile, a
+sampled disk and 13 generated components. The four serialized shape
+lists matched across revisions, cold and warm views and both policies.
+
+The first request used 127 fewer allocations and 13,208 fewer requested
+bytes per policy. On repeat calls both versions requested 64,840 bytes
+in 331 allocations. Peak and live increases were unchanged in every
+pair. The probe excludes fixture setup, serialization and allocator
+overhead. Development text grew by 3,660 bytes. Shipped size and
+timing were unmeasured. Revisit with large nested contours and profile
+projection costs. The separate native strip fallback fixes subnormal
+width errors. Its cost depends on the sampled endpoints.
+
 ### HyperDRC spatial reservations (27 December 2026)
 
 **Keep checked candidate lists and direct residual grouping.**

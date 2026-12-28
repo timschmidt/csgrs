@@ -102,3 +102,33 @@ fn sampled_strokes_keep_small_displacements_and_widths() {
         );
     }
 }
+
+/// Check the four dyadic chord areas and all native extents independently.
+fn check_chord_width(x: f64, width: f64) {
+    let controls = [[0., 0.], [x, 0.], [2. * x, 0.], [3. * x, 0.]];
+    let path = super::bezier_line_polygons(&controls, width, 4);
+    assert_eq!(path.len(), 4);
+    let step = Scalar::try_from(0.75 * x).unwrap();
+    let width = Scalar::try_from(width).unwrap();
+    let half = crate::scalar::half(&width);
+    for (i, strip) in path.iter().enumerate() {
+        let left = &step * Scalar::from(i as i32);
+        assert_eq!(strip.try_area().unwrap(), &step * &width);
+        assert_eq!(
+            strip.try_bounds().unwrap(),
+            Some([left.clone(), -half.clone(), &left + &step, half.clone()])
+        );
+    }
+}
+
+/// A nonzero subnormal squared length loses relative precision.
+#[test]
+fn sampled_chords_retain_width_after_gradual_underflow() {
+    check_chord_width(1.5 * 2_f64.powi(-537), 2.);
+}
+
+/// Half of three units in the last place rounds to two in binary64.
+#[test]
+fn sampled_chords_retain_odd_subnormal_width() {
+    check_chord_width(1., f64::from_bits(3));
+}

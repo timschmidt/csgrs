@@ -5,7 +5,7 @@ use std::sync::Arc;
 use hypercurve::CurveRegion2;
 
 use crate::geometry::{Coord, LineString, MultiPolygon, Polygon, Rect};
-use crate::operations::{evaluate, failure};
+use crate::operations::{buffer, collect_buffer, evaluate, failure, reserve};
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 
 /// Markers have a single zero coordinate. An unsigned zero is certified
@@ -98,7 +98,7 @@ pub(super) fn finite_polygons(
     source: Option<&str>,
 ) -> Result<MultiPolygon<f64>, PcbGeometryUncertainty> {
     evaluate("report-projection", source, || {
-        let mut polygons = Vec::with_capacity(components.len());
+        let mut polygons = buffer(components.len(), "report-projection", source)?;
         for component in components {
             let profiles =
                 csgrs::curve::try_finite_profiles(component, csgrs::GeometryContext::STRICT)
@@ -113,11 +113,10 @@ pub(super) fn finite_polygons(
             }
             for profile in profiles {
                 let exterior = finite_ring(profile.material().points(), source)?;
-                let interiors = profile
-                    .holes()
-                    .iter()
-                    .map(|hole| finite_ring(hole.points(), source))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut interiors = buffer(profile.holes().len(), "report-projection", source)?;
+                for hole in profile.holes() {
+                    interiors.push(finite_ring(hole.points(), source)?);
+                }
                 polygons.push(Polygon::from_shared_exact_region(
                     component.clone(),
                     exterior,
@@ -147,15 +146,15 @@ fn finite_ring(
             "finite material/hole ring must be closed with at least three finite vertices",
         ));
     }
-    Ok(LineString(
-        points
-            .iter()
-            .map(|point| Coord {
-                x: point[0],
-                y: point[1],
-            })
-            .collect(),
-    ))
+    collect_buffer(
+        points.iter().map(|point| Coord {
+            x: point[0],
+            y: point[1],
+        }),
+        "report-projection",
+        source,
+    )
+    .map(LineString)
 }
 
 /// One source profile in report order. Repeated or overlapping authored
@@ -217,7 +216,9 @@ impl NativeProfile<'_> {
         match self {
             Self::Retained(polygon) => evaluate("report-projection", Some(layer), || {
                 polygon.require_report(Some(layer))?;
-                Ok(MultiPolygon(vec![polygon.clone()]))
+                let mut polygons = buffer(1, "report-projection", Some(layer))?;
+                polygons.push(polygon.copy_for_report(Some(layer))?);
+                Ok(MultiPolygon(polygons))
             }),
             Self::Component(component) => {
                 finite_polygons(std::slice::from_ref(component), Some(layer))
@@ -241,22 +242,17 @@ impl PcbRegion {
             if self.finite_projection_sources.is_some() {
                 self.ensure_exact_geometry("native-profiles")?;
             }
-            let reserve = |profiles: &mut Vec<_>, count| {
-                profiles.try_reserve(count).map_err(|error| {
-                    crate::operations::reservation_failure("native-profiles", label, count, error)
-                })
-            };
             for source in self.report_sources() {
                 if let Some(polygons) = source.views.finite_projection.get() {
                     source.ensure_exact_geometry("native-profiles")?;
-                    reserve(&mut profiles, polygons.0.len())?;
+                    reserve(&mut profiles, polygons.0.len(), "native-profiles", label)?;
                     for polygon in &polygons.0 {
                         polygon.try_exact_region()?;
                         profiles.push(NativeProfile::Retained(polygon));
                     }
                 } else {
                     let parts = source.exact_component_regions()?;
-                    reserve(&mut profiles, parts.len())?;
+                    reserve(&mut profiles, parts.len(), "native-profiles", label)?;
                     profiles.extend(parts.iter().map(NativeProfile::Component));
                 }
             }
@@ -357,10 +353,28 @@ pub trait PcbRegionExt {
 }
 
 impl PcbRegionExt for PcbRegion {
-    /// Return an owned copy of the shared report. A cold query projects all source
-    /// owners or native components before publishing. Concurrent attempts may
-    /// duplicate work but read the same winning view. Errors remain local.
+    /// Return an owned report. A refused output allocation can leave a
+    /// complete shared view available for retry. No partial copy escapes.
     fn try_to_multipolygon(&self) -> Result<MultiPolygon<f64>, PcbGeometryUncertainty> {
+        let mut polygons = Vec::new();
+        self.append_report(
+            &mut polygons,
+            self.metadata().as_ref().map(|m| m.name.as_str()),
+        )?;
+        Ok(MultiPolygon(polygons))
+    }
+}
+
+impl PcbRegion {
+    /// Project all leaves or components before caching. Concurrent attempts
+    /// may duplicate work but use the same winning view. Append validated
+    /// polygons to a private result, attributing list growth to its owner
+    /// and ring copies to their source. The caller drops the list on failure.
+    fn append_report(
+        &self,
+        output: &mut Vec<Polygon>,
+        destination: Option<&str>,
+    ) -> Result<(), PcbGeometryUncertainty> {
         let source = self
             .metadata()
             .as_ref()
@@ -370,8 +384,8 @@ impl PcbRegionExt for PcbRegion {
             if self.views.finite_projection.get().is_none() {
                 let projected = if let Some(sources) = &self.finite_projection_sources {
                     let mut polygons = Vec::new();
-                    for source in sources.iter() {
-                        polygons.extend(source.try_to_multipolygon()?.0);
+                    for leaf in sources.iter() {
+                        leaf.append_report(&mut polygons, source)?;
                     }
                     MultiPolygon(polygons)
                 } else {
@@ -388,7 +402,16 @@ impl PcbRegionExt for PcbRegion {
             for polygon in &report.0 {
                 polygon.require_report(source)?;
             }
-            Ok(report.clone())
+            let count = report.0.len();
+            if output.capacity() == 0 {
+                *output = buffer(count, "report-projection", destination)?;
+            } else {
+                reserve(output, count, "report-projection", destination)?;
+            }
+            for polygon in &report.0 {
+                output.push(polygon.copy_for_report(source)?);
+            }
+            Ok(())
         })
     }
 }

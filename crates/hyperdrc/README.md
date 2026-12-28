@@ -397,9 +397,10 @@ evidence can name the exact policy it used.
   `PcbGeometryUncertainty`; `BoardModel::copper_layers` and `all_copper` also
   return `Result` so callers retain geometry failures. Copper aggregation
   reports reservation failures for selected feature lists, layer tables,
-  native owner lists and flattened report sources. Name copies, native
-  construction, shared allocations and report materialization can still
-  allocate separately.
+  native owners, contour lists and flattened report sources. Checked
+  polygon and violation reports also reserve their ring and list buffers.
+  Name copies, native construction, individual contour clones, shared
+  allocations and upstream drawing generation can allocate separately.
 - `exact_path_rules::certify_annular_ring` and
   `classify_via_drill_policy` delegate via geometry to Hyperpath while keeping
   DRC policy labels in HyperDRC;
@@ -740,7 +741,7 @@ It defines the exactness, certainty, boundary, cache, validation, and evidence
 requirements shared by the Hyper crates.
 
 Native copper aggregation keeps checked source geometry and diagnostics
-independent of report coordinates. Readiness implementation version 24
-covers exact straight-track admission and sampled KiCad curve validation.
-Recompute older reports and review changed findings and waivers. See the
-[caller migration](../../docs/MIGRATIONS.md#kicad-track-range-and-sampled-graphics-2026-12-27).
+independent of report coordinates. Readiness implementation version 25
+covers stroke width underflow and report buffer failures. Recompute
+older reports and review changed findings and waivers. See the
+[caller migration](../../docs/MIGRATIONS.md#hyperdrc-sampled-widths-and-report-allocation-2026-12-27).

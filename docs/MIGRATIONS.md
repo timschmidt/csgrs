@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC sampled widths and report allocation (2026-12-27)
+
+Regenerate readiness reports and review waivers for check version 25.
+For sampled arcs and cubic Béziers, a subnormal squared chord length
+or half-width can change the stroke even when all four corners remain
+distinct. These cases now use a native strip on the sampled endpoints.
+Sampling still has no certified error bound against the original curve.
+
+Handle `PcbGeometryCause::Reservation` when constructing profiles or
+requesting polygon and violation reports. Retry a failed drawing from
+the native owner. If aggregation itself failed, rebuild the owner from
+its inputs before retrying the query.
+
 ## KiCad track range and sampled graphics (2026-12-27)
 
 Recompute HyperDRC readiness reports and waivers for check version 24.

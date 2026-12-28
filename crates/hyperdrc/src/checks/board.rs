@@ -463,6 +463,7 @@ fn components_above<'a>(
     for component in region.exact_component_regions()? {
         let profile = NativeProfile::Component(component);
         if crate::scalar::try_compare(&profile.area(layer)?, minimum)?.is_gt() {
+            crate::operations::reserve(&mut parts, 1, "report-area-filter", Some(layer))?;
             parts.push(profile);
         }
     }
@@ -475,10 +476,11 @@ fn report_components(
     parts: Vec<NativeProfile<'_>>,
     layer: &str,
 ) -> Result<Vec<crate::report::ViolationPolygon>, PcbGeometryUncertainty> {
-    let mut shapes = Vec::new();
+    // Each selected component must project to exactly one polygon.
+    let mut shapes = crate::operations::buffer(parts.len(), "report-area-filter", Some(layer))?;
     for part in parts {
         for polygon in &part.report(layer)?.0 {
-            shapes.push(crate::geometry::finite_shape(polygon)?);
+            shapes.push(crate::geometry::finite_shape(polygon, Some(layer))?);
         }
     }
     Ok(shapes)
@@ -495,7 +497,9 @@ pub(super) fn component_shapes_above(
     let mut shapes = Vec::new();
     for component in components {
         let profile = crate::projection::NativeProfile::Component(component);
-        shapes.extend(profile.shapes_above(layer, min_area)?);
+        let next = profile.shapes_above(layer, min_area)?;
+        crate::operations::reserve(&mut shapes, next.len(), "report-area-filter", Some(layer))?;
+        shapes.extend(next);
     }
     Ok(shapes)
 }

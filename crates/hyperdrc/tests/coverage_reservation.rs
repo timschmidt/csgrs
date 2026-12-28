@@ -1,6 +1,6 @@
-//! Reject cover, spatial or aggregate reservations on warm owners, then retry.
-//! The test allocator affects only this integration binary and the thread
-//! running the selected check. Inputs use ordinary squares and round drills.
+//! Refuse selected reservations during PCB construction, checks and reporting.
+//! Each probe affects only this integration binary and the calling thread.
+//! Rebuild failed owners or retry failed views from unchanged native geometry.
 
 use hyperdrc::checks::{paste_overhang_from_features, solder_mask_expansion_from_features};
 use hyperdrc::geometry::{polygon_to_profile, rect_polygon};
@@ -355,4 +355,281 @@ fn native_profiles_reject_denial() {
         assert_eq!(actual.island_index, expected.island_index);
         assert_eq!(actual.polygons[0].exterior, expected.polygons[0].exterior);
     }
+}
+
+/// Refuse one output buffer and require the original allocator cause,
+/// including layer attribution where the owner has metadata.
+fn report_denial<T: std::fmt::Debug>(
+    size: usize,
+    operation: &str,
+    layer: Option<&str>,
+    attempt: impl FnOnce() -> Result<T, hyperdrc::PcbGeometryUncertainty>,
+) {
+    DENY_MATCH.set((size, 1));
+    let result = attempt();
+    assert_eq!(DENY_MATCH.replace((0, 0)).1, 0, "untested allocation");
+    let error = result.unwrap_err();
+    assert_eq!(error.operation, operation, "{error}");
+    assert_eq!(error.source.as_deref(), layer);
+    assert!(
+        matches!(
+            error.cause,
+            Some(hyperdrc::PcbGeometryCause::Reservation(_))
+        ),
+        "{error}"
+    );
+    assert!(std::error::Error::source(&error).is_some());
+}
+
+/// Report a warm sampled circle with the authored resolution intact
+/// after refusal of the owned exterior copy.
+#[test]
+fn cached_ring_copy_rejects_denial() {
+    use hyperdrc::{LayerMetadata, PcbRegionExt, geometry::circle_polygon};
+    let region = polygon_to_profile(
+        circle_polygon([0., 0.], 2., 256),
+        Some(LayerMetadata {
+            name: "disk".into(),
+        }),
+    );
+    let view = region.try_to_multipolygon().unwrap();
+    report_denial(
+        257 * size_of::<[f64; 2]>(),
+        "report-projection",
+        Some("disk"),
+        || region.try_to_multipolygon(),
+    );
+    let retry = region.try_to_multipolygon().unwrap();
+    assert_eq!(view, retry);
+    assert_eq!(retry.0[0].exterior().0.len(), 257);
+    assert_eq!(retry.0[0].try_area().unwrap(), region.try_area().unwrap());
+}
+
+/// Retain each occurrence across both a cold aggregate reservation
+/// failure and a refused warm result copy. Native union area counts once.
+#[test]
+fn aggregate_report_copy_rejects_denial() {
+    use hyperdrc::{
+        PcbRegionExt,
+        geometry::Polygon,
+        kicad::{BoardModel, CopperFeature, CopperKind},
+    };
+    let region = polygon_to_profile(rect_polygon([0., 0.], [4., 4.], 0.), None);
+    let board = BoardModel {
+        source: "repeated".into(),
+        copper: vec![
+            CopperFeature {
+                layer: "F.Cu".into(),
+                net: None,
+                kind: CopperKind::Pad,
+                region,
+                location: [0.into(), 0.into()]
+            };
+            8
+        ],
+        drills: vec![],
+        board_outline: None,
+        panel_features: None,
+    };
+    let all = board.all_copper().unwrap();
+    for _ in 0..2 {
+        report_denial(
+            8 * size_of::<Polygon>(),
+            "report-projection",
+            Some("KiCad copper"),
+            || all.try_to_multipolygon(),
+        );
+        assert_eq!(all.try_area().unwrap(), Scalar::from(16));
+        let view = all.try_to_multipolygon().unwrap();
+        assert_eq!(view.0.len(), 8);
+        assert!(
+            view.0
+                .iter()
+                .all(|p| p.try_area().unwrap() == Scalar::from(16))
+        );
+    }
+}
+
+/// A rejected ring after a qualifying square must discard the prefix.
+/// Equality at the cutoff skips both drawings entirely.
+#[test]
+fn violation_ring_copy_rejects_denial() {
+    use hyperdrc::geometry::{MultiPolygon, circle_polygon, multipolygon_to_shapes_scalar};
+    let view = MultiPolygon(vec![
+        rect_polygon([0., 0.], [4., 4.], 0.),
+        circle_polygon([10., 0.], 2., 256),
+    ]);
+    let zero = Scalar::zero();
+    let run = || multipolygon_to_shapes_scalar(&view, &zero);
+    assert_eq!(run().unwrap().len(), 2);
+    let bytes = 257 * size_of::<[f64; 2]>();
+    DENY_MATCH.set((bytes, 1));
+    let below = multipolygon_to_shapes_scalar(&view, &Scalar::from(16));
+    assert_eq!(DENY_MATCH.replace((0, 0)).1, 1);
+    assert!(below.unwrap().is_empty());
+    report_denial(bytes, "report-area-filter", None, run);
+    let retry = run().unwrap();
+    assert_eq!(retry.len(), 2);
+    assert_eq!(retry[0].area, 16.);
+    assert_eq!(retry[1].exterior.len(), 257);
+}
+
+/// A filter refusal while appending the ninth repeated occurrence must
+/// leave the original list and its cached integrals usable.
+#[test]
+fn violation_shape_list_rejects_denial() {
+    use hyperdrc::{
+        geometry::{MultiPolygon, multipolygon_to_shapes_scalar},
+        report::ViolationPolygon,
+    };
+    let view = MultiPolygon(vec![rect_polygon([0., 0.], [4., 4.], 0.); 9]);
+    let run = || multipolygon_to_shapes_scalar(&view, &Scalar::zero());
+    assert_eq!(run().unwrap().len(), 9);
+    report_denial(
+        16 * size_of::<ViolationPolygon>(),
+        "report-area-filter",
+        None,
+        run,
+    );
+    let retry = run().unwrap();
+    assert_eq!(retry.len(), 9);
+    assert!(retry.iter().all(|shape| shape.area == 16.));
+}
+
+/// Reserving native owners is part of construction. A failed owner
+/// must reject later queries, while rebuilding from the sources succeeds.
+#[test]
+fn polygon_owner_list_rejects_denial() {
+    use hyperdrc::{LayerMetadata, geometry::polygons_to_profile};
+    let square = rect_polygon([0., 0.], [4., 4.], 0.);
+    let make = |polygons| {
+        polygons_to_profile(
+            polygons,
+            Some(LayerMetadata {
+                name: "lands".into(),
+            }),
+        )
+    };
+    let inputs = vec![square.clone(); 128];
+    report_denial(
+        128 * size_of::<usize>(),
+        "region-area",
+        Some("lands"),
+        || make(inputs).try_area(),
+    );
+    assert_eq!(
+        make(vec![square; 128]).try_area().unwrap(),
+        Scalar::from(16)
+    );
+}
+
+/// Use an already decomposed native union, so denying the outer
+/// polygon list happens before converting any component to a ring.
+#[test]
+fn generated_polygon_list_rejects_denial() {
+    use hyperdrc::{
+        PcbRegionExt,
+        geometry::{Polygon, polygons_to_profile},
+    };
+    let disjoint = polygons_to_profile(
+        (0..13)
+            .map(|i| rect_polygon([10. * f64::from(i), 0.], [4., 4.], 0.))
+            .collect(),
+        None,
+    );
+    let native = PcbRegion::new(disjoint.try_into_native().unwrap(), None);
+    assert!(
+        paste_overhang_from_features("P", &native, "C", [], &Scalar::zero(), &Scalar::from(16))
+            .is_empty()
+    );
+    report_denial(13 * size_of::<Polygon>(), "report-projection", None, || {
+        native.try_to_multipolygon()
+    });
+    let view = native.try_to_multipolygon().unwrap();
+    assert_eq!(view.0.len(), 13);
+    assert_eq!(native.try_to_multipolygon().unwrap(), view);
+    assert_eq!(native.try_area().unwrap(), Scalar::from(208));
+}
+
+/// Copy each interior ring in source order. A refused hole table
+/// blocks the drawing or violation independently of native area.
+#[test]
+fn report_holes_reject_denial() {
+    use hyperdrc::{
+        PcbRegionExt,
+        geometry::{LineString, Polygon, multipolygon_to_shapes_scalar},
+    };
+    let exterior = rect_polygon([0., 0.], [80., 8.], 0.).exterior().clone();
+    let holes: Vec<_> = (-7..=7)
+        .map(|i| {
+            rect_polygon([4. * f64::from(i), 0.], [2., 2.], 0.)
+                .exterior()
+                .clone()
+        })
+        .collect();
+    let region = polygon_to_profile(Polygon::new(exterior, holes.clone()), None);
+    let view = region.try_to_multipolygon().unwrap();
+    assert_eq!(view.0[0].interiors(), holes);
+    assert_eq!(view.0[0].try_area().unwrap(), Scalar::from(580));
+    report_denial(
+        15 * size_of::<LineString>(),
+        "report-projection",
+        None,
+        || region.try_to_multipolygon(),
+    );
+    assert_eq!(region.try_to_multipolygon().unwrap(), view);
+    let run = || multipolygon_to_shapes_scalar(&view, &Scalar::zero());
+    report_denial(
+        15 * size_of::<Vec<[f64; 2]>>(),
+        "report-area-filter",
+        None,
+        run,
+    );
+    let shapes = run().unwrap();
+    assert_eq!(shapes.len(), 1);
+    assert_eq!(shapes[0].area, 580.);
+    assert_eq!(shapes[0].holes.len(), 15);
+    for (ring, expected) in shapes[0].holes.iter().zip(&holes) {
+        assert!(
+            ring.iter()
+                .copied()
+                .eq(expected.coords().map(|p| [p.x, p.y]))
+        );
+    }
+}
+
+/// The first two squares share an edge. The remaining sixteen need
+/// separate contours. Neither table refusal permits a partial union.
+#[test]
+fn rectangle_compaction_rejects_denial() {
+    use hypercurve::{Aabb2, Contour2, CurveRegion2};
+    use hyperdrc::geometry::polygons_to_profile;
+    let inputs = || {
+        (0..18)
+            .map(|i| {
+                let x = if i == 1 { 4. } else { 10. * f64::from(i) };
+                rect_polygon([x, 0.], [4., 4.], 0.)
+            })
+            .collect()
+    };
+    for bytes in [
+        16 * size_of::<(Aabb2, Option<&CurveRegion2>)>(),
+        17 * size_of::<Contour2>(),
+    ] {
+        let polygons = inputs();
+        report_denial(bytes, "region-area", None, || {
+            polygons_to_profile(polygons, None).try_area()
+        });
+    }
+    let retry = polygons_to_profile(inputs(), None);
+    assert_eq!(retry.try_area().unwrap(), Scalar::from(288));
+    assert_eq!(
+        retry
+            .try_into_native()
+            .unwrap()
+            .material_components()
+            .unwrap()
+            .len(),
+        17
+    );
 }
