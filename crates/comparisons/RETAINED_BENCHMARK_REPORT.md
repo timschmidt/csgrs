@@ -1,5 +1,10 @@
 # exactCorelib / Hyper retained-native benchmark comparison
 
+The archived `matrix3.inverse` and `matrix4.inverse` IDs measured
+different outputs. CORE stopped before division. Hyper attempted
+inversion. Original aggregates retain this mismatch. See the
+[current product checks](INTEGRATION.md#verified-inverse-products).
+
 The [polynomial replay guide](INTEGRATION.md#polynomial-arithmetic-and-elimination)
 identifies archived Rust probes that skipped part of the operation.
 Repeated elimination also changed the retained native inputs.
@@ -140,7 +145,7 @@ transcendental numeric throughput. `real.exp2` and `real.exp10` are the
 largest gaps—about 346× and 292× in exactCore's favor—because the two libraries
 take very different lazy construction paths. Conversely, Hyper's largest
 matched advantages include path endpoint equality (34.4×), path parameter order
-(26.5×), polynomial composition (19.2×), matrix-3 inverse-family work (16.1×),
+(26.5×), polynomial composition (19.2×),
 `real.tan` (15.9×), and incircle (11.4×).
 
 The 102× exactCore advantage on the tiny `bivariate.resultant` fixture deserves
@@ -242,9 +247,8 @@ not a paired hypothesis test.
 - Lazy-real rows compare graph construction. A numeric-throughput campaign must
   force both libraries to the same precision and certification target.
 - `matrix3.inverse` and `matrix4.inverse` time exactCore's
-  `bareissInverse` determinant-plus-adjugate path, while Hyper returns a
-  normalized inverse. They share the inverse computational family but not
-  identical result materialization.
+  `bareissInverse` scalar and unscaled block. The Hyper path calls
+  inverse and leaves the result unchecked.
 - Some Hyper policy APIs return richer evidence than exactCore's reduced relation
   codes. The semantic-status column identifies adapted and divergent families,
   but even matched APIs can have different result carriers.
@@ -365,13 +369,13 @@ explicitly as the fourth argument when desired.
 | `geometry3.volume` | matched | 1.60 µs [1.60 µs, 1.61 µs] | 551.42 ns [548.00 ns, 554.38 ns] | Hyper 2.90× | hyper |
 | `matrix3.add` | matched | 1.01 µs [1.00 µs, 1.01 µs] | 441.18 ns [439.77 ns, 463.11 ns] | Hyper 2.28× | hyper |
 | `matrix3.determinant` | divergent-family | 2.10 µs [2.10 µs, 2.10 µs] | 181.26 ns [180.96 ns, 181.76 ns] | Hyper 11.59× | hyper |
-| `matrix3.inverse` | matched | 13.96 µs [13.95 µs, 13.99 µs] | 868.58 ns [866.55 ns, 869.93 ns] | Hyper 16.08× | hyper |
+| `matrix3.inverse` | historical-mismatch | 13.96 µs [13.95 µs, 13.99 µs] | 868.58 ns [866.55 ns, 869.93 ns] | Hyper 16.08× | hyper |
 | `matrix3.multiply` | matched | 3.33 µs [3.33 µs, 3.34 µs] | 603.84 ns [600.89 ns, 614.66 ns] | Hyper 5.52× | hyper |
 | `matrix3.subtract` | matched | 1.02 µs [1.01 µs, 1.02 µs] | 455.91 ns [453.95 ns, 461.54 ns] | Hyper 2.23× | hyper |
 | `matrix3.transpose` | matched | 195.95 ns [195.75 ns, 196.47 ns] | 296.84 ns [296.42 ns, 297.48 ns] | exactCore 1.51× | exactCore |
 | `matrix4.add` | matched | 1.90 µs [1.89 µs, 1.93 µs] | 616.68 ns [616.02 ns, 618.18 ns] | Hyper 3.08× | hyper |
 | `matrix4.determinant` | divergent-family | 5.35 µs [5.25 µs, 5.38 µs] | 796.71 ns [795.93 ns, 799.26 ns] | Hyper 6.71× | hyper |
-| `matrix4.inverse` | matched | 33.70 µs [33.62 µs, 34.57 µs] | 3.64 µs [3.62 µs, 3.65 µs] | Hyper 9.27× | hyper |
+| `matrix4.inverse` | historical-mismatch | 33.70 µs [33.62 µs, 34.57 µs] | 3.64 µs [3.62 µs, 3.65 µs] | Hyper 9.27× | hyper |
 | `matrix4.multiply` | matched | 6.89 µs [6.88 µs, 6.91 µs] | 1.12 µs [1.09 µs, 1.19 µs] | Hyper 6.15× | hyper |
 | `matrix4.subtract` | matched | 1.82 µs [1.81 µs, 1.84 µs] | 725.93 ns [701.28 ns, 741.10 ns] | Hyper 2.51× | hyper |
 | `matrix4.transpose` | matched | 404.03 ns [403.46 ns, 404.64 ns] | 329.41 ns [329.16 ns, 329.76 ns] | Hyper 1.23× | hyper |

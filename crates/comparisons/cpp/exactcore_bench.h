@@ -29,6 +29,11 @@ ec_benchmark_fixture *ec_benchmark_relation_new(int family, int operation,
                                                 const int64_t *coordinates,
                                                 size_t count, int expected);
 
+/* Copy 9 or 16 row-major entries. Return null on malformed input or
+ * construction failure. Each iteration normalizes the rational block
+ * and fails on a zero divisor or a nonidentity product in either order. */
+ec_benchmark_fixture *ec_benchmark_inverse_new(size_t count, const int64_t *values);
+
 /* Copy the same 12, 15 or 18 integers as ec_triangle3_relation.
  * The same support and clipping checks apply. Invalid input or failure
  * returns null. Each iteration must produce the expected Boolean. */

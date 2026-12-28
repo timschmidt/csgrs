@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Verified inverse products (28 December 2026)
+
+**Keep the exact checks in the comparison harness.** The
+[review](rustdoc-audit.md#verified-inverse-products-28-december-2026)
+found a wrong divisor hidden by binary64 rounding. Both sides now
+materialize an inverse and check both products. The retained input
+omits the unused second matrix. The development oracle and benchmark
+objects grew by 1,219 and 1,495 text bytes on x86-64, with unchanged
+data and BSS. No shipped artifact changes.
+
+These isolated debug workers ran eight iterations per input. Each
+cell gives tracked payload bytes on `fa0f38e98` and after the change.
+Traffic includes requested reallocations during the loop.
+
+| Library and order | Fixture live | Loop traffic | Peak growth | Live after drop |
+| --- | ---: | ---: | ---: | ---: |
+| CORE 3 | 1,240 → 600 | 129,024 → 187,136 | 3,184 → 3,184 | 0 → 0 |
+| CORE 4 | 2,096 → 1,032 | 305,792 → 425,344 | 5,536 → 5,536 | 0 → 0 |
+| Hyper 3 | 2,039 → 1,368 | 2,016 → 2,016 | 2,016 → 2,016 | 3,160 → 2,952 |
+| Hyper 4 | 2,503 → 1,704 | 13,312 → 13,312 | 1,664 → 1,664 | 936 → 936 |
+
+The residuals include state retained by the process. These measurements
+do not identify leaks or bound total memory. The old workloads lacked
+the product checks and CORE omitted normalization. The latency samples
+exercise reporting only. Revisit this cost if the workloads change.
+
 ### Spatial triangle observations (28 December 2026)
 
 **Keep exact support checks and the clipping guard.** The

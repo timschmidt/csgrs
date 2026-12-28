@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Verified inverse products (2026-12-28)
+
+In the comparison harness, read `BareissInverseProjection.inverse_check`
+after handling the query result. Require `InverseCheck::Verified` for
+a completed inversion. Preserve `ZeroDivisor` and `FailedIdentity`
+as separate diagnostic outcomes. The scalar and unscaled block remain
+lossy observations. C callers of `ec_bareiss_inverse_projection` must
+pass a final writable `int *` for the check and discard all outputs
+on nonzero status.
+
+Use `matrix3.inverse_products` and `matrix4.inverse_products` in
+Criterion and memory runs. Native retained callers pass nine or
+sixteen row-major integers to `ec_benchmark_inverse_new`. The old
+`matrix3.inverse` and `matrix4.inverse` IDs are retired. Keep archived
+measurements separate because [the work changed](../crates/comparisons/INTEGRATION.md#verified-inverse-products).
+
 ## Spatial triangle observations (2026-12-28)
 
 Replace `triangle3_relation(selector, &coordinates)` in the comparison

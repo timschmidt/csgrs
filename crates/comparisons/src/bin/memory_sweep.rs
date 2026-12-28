@@ -1344,7 +1344,7 @@ const QUICK_OPERATION_IDS: &[&str] = &[
     "real.sqrt",
     "complex.multiply",
     "vector3.cross",
-    "matrix4.inverse",
+    "matrix4.inverse_products",
     "geometry2.line_intersection.checked",
     "geometry3.triangle_intersects_triangle",
     "polynomial.shared_factor_resultant",

@@ -50,6 +50,7 @@ pub mod cubic_benchmark;
 pub mod curve_benchmark;
 pub mod linear;
 pub mod lines;
+pub mod matrix_benchmark;
 #[cfg(feature = "mesh")]
 pub mod mesh_benchmark;
 pub mod metrics;
@@ -119,6 +120,8 @@ unsafe extern "C" {
         count: usize,
         expected: c_int,
     ) -> *mut NativeBenchmarkFixture;
+    /// Retain one 3×3 or 4×4 integer matrix, or return null on failure.
+    fn ec_benchmark_inverse_new(count: usize, values: *const i64) -> *mut NativeBenchmarkFixture;
     /// Copy the selected XYZ triples or return null on invalid or unsafe input.
     fn ec_benchmark_triangle_new(
         operation: c_int,
@@ -312,6 +315,10 @@ impl PreparedBenchmark {
                 )
             };
             (native, "ec_benchmark_triangle_new")
+        } else if let Some(input) = matrix_benchmark::inverse_input(operation_id) {
+            // SAFETY: the complete square lives through the native copy.
+            let native = unsafe { ec_benchmark_inverse_new(input.len(), input.as_ptr()) };
+            (native, "ec_benchmark_inverse_new")
         } else if let Some(query) = RelationBenchmark::find(operation_id) {
             (query.native(), "ec_benchmark_relation_new")
         } else {
@@ -1192,6 +1199,46 @@ mod smoke_tests {
             std::panic::catch_unwind(|| bivariate_resultant_eval(false, &[1], &[], 1, 1, 0))
                 .is_err()
         );
+    }
+
+    /// Reject malformed inputs before copying and reject both kinds of
+    /// invalid Bareiss result on every nonempty run of the same fixture.
+    #[test]
+    fn retained_inverse_requires_verified_products() {
+        use linear::InverseCheck::{FailedIdentity, ZeroDivisor};
+        // SAFETY: the supported count requires a nonnull pointer. The
+        // unsupported count is backed by enough live elements.
+        unsafe {
+            assert!(ec_benchmark_inverse_new(9, std::ptr::null()).is_null());
+            assert!(ec_benchmark_inverse_new(4, [0; 4].as_ptr()).is_null());
+        }
+        for (input, expected) in [
+            ([0; 9], ZeroDivisor),
+            ([0, 1, 0, 0, 0, 1, 2, 0, 3], FailedIdentity),
+        ] {
+            assert_eq!(
+                linear::bareiss_inverse_projection(&input)
+                    .unwrap()
+                    .inverse_check,
+                expected
+            );
+            // SAFETY: the constructor copies all nine live elements.
+            let native = unsafe { ec_benchmark_inverse_new(input.len(), input.as_ptr()) };
+            let mut fixture = PreparedBenchmark {
+                native: NonNull::new(native).unwrap(),
+                _not_send_or_sync: PhantomData,
+            };
+            for _ in 0..2 {
+                fixture.run_iterations(0).unwrap();
+                assert_eq!(
+                    fixture.run_iterations(1),
+                    Err(OracleError {
+                        status: -2,
+                        operation: "ec_benchmark_fixture_run",
+                    })
+                );
+            }
+        }
     }
 
     /// A false expected value for a genuine line hit must fail inside the timed loop.

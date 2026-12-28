@@ -560,18 +560,26 @@ extern "C" int ec_bareiss_determinant_projection(
 }
 
 extern "C" int ec_bareiss_inverse_projection(
-    std::size_t order, const std::int64_t *values, double *reported_determinant, double *block) {
-    if (!reported_determinant || (order && (!values || !block))) return -1;
-    if (!order) return project(1, reported_determinant);
+    std::size_t order, const std::int64_t *values, double *reported_determinant,
+    double *block, int *inverse_check) {
+    if (!reported_determinant || !inverse_check || (order && (!values || !block))) return -1;
+    if (!order) {
+        *inverse_check = static_cast<int>(comparison_linear::InverseCheck::verified);
+        return project(1, reported_determinant);
+    }
     if (!square_fits(order, true)) return -6;
     return checked_query([&]() -> int {
         const int n = static_cast<int>(order);
         const auto matrix = comparison_linear::matrix(values, n);
         MatrixT<CORE::BigRat> output(n);
-        const double reported = numeric(matrix.bareissInverse(&output));
+        const auto divisor = matrix.bareissInverse(&output);
+        const double reported = numeric(divisor);
         if (!std::isfinite(reported)) return -7;
         const int status = project(output, block);
         if (status) return status;
+        // Preserve the diagnostic projection before consuming the exact block.
+        *inverse_check = static_cast<int>(
+            comparison_linear::normalize_and_check(matrix, divisor, output));
         *reported_determinant = reported;
         return 0;
     });

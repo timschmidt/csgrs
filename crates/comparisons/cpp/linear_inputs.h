@@ -35,5 +35,22 @@ inline MatrixT<CORE::BigRat> matrix(const std::int64_t *values, int order) {
     return result;
 }
 
+// The numeric values cross the C ABI. A zero report can come from an
+// invertible input. A nonzero report can scale the wrong block.
+enum class InverseCheck { zero_divisor = 0, failed_identity = 1, verified = 2 };
+
+// Consume the raw block in place. Do not infer success from the reported
+// determinant or rounded coefficients. Both products use exact rationals.
+inline InverseCheck normalize_and_check(const MatrixT<CORE::BigRat> &input,
+                                        const CORE::BigRat &divisor,
+                                        MatrixT<CORE::BigRat> &block) {
+    if (divisor == 0) return InverseCheck::zero_divisor;
+    block *= CORE::BigRat(1) / divisor;
+    const auto unit = identity<CORE::BigRat>(input.dimension_1());
+    const bool left = (input * block) == unit;
+    const bool right = (block * input) == unit;
+    return left && right ? InverseCheck::verified : InverseCheck::failed_identity;
+}
+
 } // namespace comparison_linear
 #endif

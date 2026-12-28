@@ -7,13 +7,14 @@
 use std::cmp::Ordering;
 use std::hint::black_box;
 
-use hyperlattice::{Complex, Matrix3, Matrix4, Vector2, Vector3, Vector4};
+use hyperlattice::{Complex, Matrix3, Vector2, Vector3, Vector4};
 use hyperlimit::{
     Plane3, PredicatePolicy, incircle2, orient2, orient2d_value, orient3, point_plane_value,
 };
 use hypermesh::MeshContext;
 use hyperreal::{Rational, Real, RealSign};
 
+use crate::matrix_benchmark::{self as matrices, matrix3, matrix4};
 use crate::{
     COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
     cubic_benchmark, curve_benchmark, mesh_benchmark, mesh_benchmark::p3, path_benchmark,
@@ -321,54 +322,43 @@ fn vector_runner(id: &str) -> Option<Runner> {
     }
 }
 
-/// Group nine exact integer entries into three consecutive rows.
-fn matrix3(values: [i64; 9]) -> Matrix3 {
-    Matrix3::new([
-        [r(values[0]), r(values[1]), r(values[2])],
-        [r(values[3]), r(values[4]), r(values[5])],
-        [r(values[6]), r(values[7]), r(values[8])],
-    ])
-}
-
-/// Group sixteen exact integer entries into four consecutive rows.
-fn matrix4(values: [i64; 16]) -> Matrix4 {
-    Matrix4::new([
-        [r(values[0]), r(values[1]), r(values[2]), r(values[3])],
-        [r(values[4]), r(values[5]), r(values[6]), r(values[7])],
-        [r(values[8]), r(values[9]), r(values[10]), r(values[11])],
-        [r(values[12]), r(values[13]), r(values[14]), r(values[15])],
-    ])
-}
-
 /// Retain square matrices of order three or four for arithmetic, transpose,
-/// determinant or inversion. The inverse probe clones the input on each call.
+/// determinant or inversion. Inverse runs check both products each time.
 fn matrix_runner(id: &str) -> Option<Runner> {
     let (prefix, operation) = id.split_once('.')?;
     let operation = operation.to_owned();
     match prefix {
         "matrix3" => {
-            let left = matrix3([2, -1, 3, 4, 0, 5, -2, 7, 1]);
-            let right = matrix3([1, 2, 0, -3, 4, 1, 5, -2, 6]);
+            let left = matrix3(matrices::LEFT3);
+            if operation == "inverse_products" {
+                return Some(Box::new(move || {
+                    drop(black_box(matrices::inverse_products3(&left)))
+                }));
+            }
+            let right = matrix3(matrices::RIGHT3);
             Some(Box::new(move || match operation.as_str() {
                 "add" => drop(black_box(&left + &right)),
                 "subtract" => drop(black_box(&left - &right)),
                 "multiply" => drop(black_box(&left * &right)),
                 "transpose" => drop(black_box(left.transpose())),
                 "determinant" => drop(black_box(left.determinant())),
-                "inverse" => drop(black_box(left.clone().inverse())),
                 _ => unreachable!(),
             }))
         }
         "matrix4" => {
-            let left = matrix4([2, 1, 0, 3, -1, 4, 2, 0, 5, 0, 3, 1, 2, -2, 1, 6]);
-            let right = matrix4([1, 0, 2, -1, 3, 1, 0, 4, -2, 5, 1, 0, 0, 2, 3, 1]);
+            let left = matrix4(matrices::LEFT4);
+            if operation == "inverse_products" {
+                return Some(Box::new(move || {
+                    drop(black_box(matrices::inverse_products4(&left)))
+                }));
+            }
+            let right = matrix4(matrices::RIGHT4);
             Some(Box::new(move || match operation.as_str() {
                 "add" => drop(black_box(&left + &right)),
                 "subtract" => drop(black_box(&left - &right)),
                 "multiply" => drop(black_box(&left * &right)),
                 "transpose" => drop(black_box(left.transpose())),
                 "determinant" => drop(black_box(left.determinant())),
-                "inverse" => drop(black_box(left.clone().inverse())),
                 _ => unreachable!(),
             }))
         }

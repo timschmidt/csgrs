@@ -205,8 +205,9 @@ fn input_and_output_refusals_are_recoverable() {
 #[test]
 fn linear_projection_refusal_and_retry() {
     use exactcore_hyper_comparison::linear::{
-        BareissInverseProjection, MatrixBinary, VectorBinary, bareiss_inverse_projection,
-        matrix_binary_projection, matrix_transpose_projection, vector_binary_projection,
+        BareissInverseProjection, InverseCheck, MatrixBinary, VectorBinary,
+        bareiss_inverse_projection, matrix_binary_projection, matrix_transpose_projection,
+        vector_binary_projection,
     };
     let a = [1, 2, 3, 4];
     check_reservations(
@@ -233,6 +234,7 @@ fn linear_projection_refusal_and_retry() {
         || bareiss_inverse_projection(&a),
         BareissInverseProjection {
             reported_determinant: -2.,
+            inverse_check: InverseCheck::Verified,
             output_block: vec![4., -2., -3., 1.],
         },
     );

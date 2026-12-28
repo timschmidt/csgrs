@@ -38,12 +38,14 @@ suite counts below predate these regressions and the active path test.
 query](INTEGRATION.md#linear-projections) reproduces the signed
 permutation defect independently of the standalone determinant.
 The current family counts include both divergences. The historical
-inverse timings cover different output contracts.
+inverse timings cover different output contracts. Current
+[inverse workloads](INTEGRATION.md#verified-inverse-products)
+require both exact identity products on every iteration.
 
 The same review date includes a [planar segment correction](INTEGRATION.md#planar-line-and-segment-observations).
 A collapsed operand inside another segment exposed a dimension error.
-The headline counts include this divergence and the two additional
-retained fixture constructors declared in the current benchmark header.
+The headline counts include this divergence and all six entry points
+in the [retained fixture header](cpp/exactcore_bench.h).
 
 The [planar metrics](INTEGRATION.md#planar-metrics) review reproduced
 four process exits on collapsed supports. The counts now include a
@@ -113,7 +115,7 @@ The historical counterexample table below identifies later changes in test statu
 | Adapted/convention matches | 5 (7.7%) |
 | Known divergences | 14 (21.5%) |
 | Unsafe blocked family | 1 (1.5%) |
-| Native exactCore C ABI entry points | 61 (56 oracle + 5 benchmark-fixture) |
+| Native exactCore C ABI entry points | 62 (56 oracle + 6 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
 | Ignored counterexample tests | 19 |
 | Paired benchmark cases | 160 (480 Criterion functions across three tiers) |
@@ -354,7 +356,7 @@ fixtures have exactly representable components. Larger inputs can lose bits.
 | `matrix-determinant` | divergent | fraction-free Bareiss determinant | `Matrix3/4::determinant` | Ordinary samples agree, but exactCore returns the wrong result when a required column pivot is not the current column |
 | `matrix-binary` | matched | matrix addition/subtraction/multiplication | `Matrix3/4` operators | Row-major 3×3 and 4×4 results agree |
 | `matrix-transpose` | matched | matrix transpose | `Matrix3/4::transpose` | Exact entries agree |
-| `matrix-adjugate-inverse` | divergent | augmented Bareiss scalar and unscaled block | `Matrix3/4::inverse` | The [active pivot test](INTEGRATION.md#linear-projections) gives zero for an invertible signed permutation. A singular input can lose all cofactors. |
+| `matrix-adjugate-inverse` | divergent | augmented Bareiss scalar and unscaled block | `Matrix3/4::inverse` | The [active pivot test](INTEGRATION.md#linear-projections) gives zero for an invertible signed permutation. A singular input can lose all cofactors. Even a nonzero divisor can [fail the exact product check](INTEGRATION.md#verified-inverse-products). |
 
 The determinant regression uses the matrix `[0,0,-1; 0,1,0; 1,0,0]`. exactCore's
 pivot permutation is used during elimination but the final determinant is read from

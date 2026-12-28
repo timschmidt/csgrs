@@ -257,7 +257,10 @@ compared.
 The oracle and Hyper calls run in the same process with the same integer or
 rational input. Decimal queries compare exact fractions as text.
 [Vector and matrix queries](INTEGRATION.md#linear-projections) observe
-binary64 projections, even for rational results. Algebraic/transcendental values and Euclidean distances are compared
+binary64 projections, even for rational results. The [inverse
+check](INTEGRATION.md#verified-inverse-products) uses both exact
+matrix products independently of those projections.
+Algebraic/transcendental values and Euclidean distances are compared
 after numeric evaluation with stated tolerances. Root-isolation comparisons check counts and overlap of projected intervals.
 The cubic fixture also checks the integer root in each reported interval.
 

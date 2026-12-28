@@ -2,6 +2,11 @@
 // different queries. Other numbered runs often stopped at a classifier,
 // determinant or orientation without reducing it to the named result.
 export function measurementWarning(operation, tier = "retained") {
+  // Archived CORE runs stopped at the raw block and scalar. Exact
+  // product checks qualify the new fixtures, but the pivot defect remains.
+  if (/^matrix[34]\.inverse$/.test(operation)) return "historical-mismatch";
+  if (/^matrix[34]\.(determinant|inverse_products)$/.test(operation)) return "divergent-family";
+
   // Checked fixtures add result validation and retain all Rust inputs.
   // The family limitations also apply to the archived measurements.
   operation = operation.replace(/\.checked$/, "");

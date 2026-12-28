@@ -86,11 +86,39 @@ determinant still fails on this same input. For the singular square
 [[1, 2], [2, 4]], the zero block also differs from the true adjugate
 [[4, −2], [−2, 1]].
 
-The `matrix3.inverse` and `matrix4.inverse` workloads time different
-outputs. Hyper constructs an inverse. CORE supplies an unscaled block
-and a scalar, projected only in the one-shot tier. Interpreting the
-block as an adjugate requires the nonsingular, no-swap path. Do not
-infer a comparison of completed inversions from these timings.
+## Verified inverse products
+
+For input A, let d and B denote the scalar and block from augmented
+Bareiss elimination. The [one-shot query](src/linear.rs) keeps both
+binary64 projections for diagnosis. It reports the result of a
+separate rational check in `inverse_check`.
+
+- `ZeroDivisor` skips division. Both the invertible permutation above
+  and the singular square reach this outcome.
+- `FailedIdentity` rejects X = B/d. For [[0, 1], [2, 3]], CORE gives
+  d = 3 and AB = 2I. A difference of one can disappear in binary64
+  when the divisor is 2⁵³. Both tests use the unrounded operands.
+- `Verified` means AX = XA = I. This includes the empty identity.
+  Swapping the first two columns of the order-three identity still
+  gives a verified inverse even though CORE reports +1 for determinant −1.
+
+Only the last outcome establishes invertibility. Neither failure
+proves singularity. An error such as projection overflow prevents
+publication of the entire report.
+
+`matrix3.inverse_products` and `matrix4.inverse_products` use
+[fixed inputs](src/matrix_benchmark.rs) with determinants 28 and
+267. Every iteration in both libraries requires an inverse and
+both exact identity products. Timings include these checks, the
+Hyper input clone and, for the one-shot CORE adapter, transfer of
+the raw projections. The retained constructor copies the integer
+input once. A failed native check stops the retained loop with −2.
+The family remains divergent on column pivots.
+
+Archived `matrix3.inverse` and `matrix4.inverse` runs measured
+different outputs. Hyper attempted inversion without checking the
+result. CORE stopped at the scalar and unscaled block. Exclude those
+rows from comparisons of completed inversions.
 
 ## Decimal results
 

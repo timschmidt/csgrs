@@ -1,5 +1,10 @@
 # exactCorelib / Hyper benchmark comparison
 
+The archived `matrix3.inverse` and `matrix4.inverse` IDs measured
+different outputs. CORE stopped before division. Hyper attempted
+inversion. Original aggregates retain this mismatch. See the
+[current product checks](INTEGRATION.md#verified-inverse-products).
+
 The [polynomial replay guide](INTEGRATION.md#polynomial-arithmetic-and-elimination)
 identifies archived Rust probes that skipped part of the operation.
 Repeated elimination also changed the retained native inputs.
@@ -413,13 +418,13 @@ above. Rows are sorted by operation name.
 | `geometry3.volume` | matched | 16.52 µs [15.59 µs, 18.39 µs] | 1.21 µs [1.19 µs, 1.25 µs] | Hyper 13.63× | hyper |
 | `matrix3.add` | matched | 6.09 µs [5.81 µs, 6.48 µs] | 763.66 ns [757.37 ns, 785.11 ns] | Hyper 7.97× | hyper |
 | `matrix3.determinant` | divergent-family | 6.23 µs [5.86 µs, 6.67 µs] | 384.26 ns [382.34 ns, 400.02 ns] | Hyper 16.21× | hyper |
-| `matrix3.inverse` | matched | 30.65 µs [30.61 µs, 30.68 µs] | 1.78 µs [1.78 µs, 1.79 µs] | Hyper 17.21× | hyper |
+| `matrix3.inverse` | historical-mismatch | 30.65 µs [30.61 µs, 30.68 µs] | 1.78 µs [1.78 µs, 1.79 µs] | Hyper 17.21× | hyper |
 | `matrix3.multiply` | matched | 11.00 µs [10.90 µs, 11.05 µs] | 1.32 µs [1.31 µs, 1.33 µs] | Hyper 8.34× | hyper |
 | `matrix3.subtract` | matched | 5.80 µs [5.77 µs, 6.24 µs] | 836.44 ns [818.99 ns, 916.08 ns] | Hyper 6.93× | hyper |
 | `matrix3.transpose` | matched | 2.37 µs [2.36 µs, 2.38 µs] | 428.34 ns [425.37 ns, 434.19 ns] | Hyper 5.53× | hyper |
 | `matrix4.add` | matched | 10.51 µs [10.45 µs, 10.59 µs] | 1.20 µs [1.20 µs, 1.20 µs] | Hyper 8.78× | hyper |
 | `matrix4.determinant` | divergent-family | 13.39 µs [13.28 µs, 13.60 µs] | 1.60 µs [1.58 µs, 1.63 µs] | Hyper 8.39× | hyper |
-| `matrix4.inverse` | matched | 76.01 µs [70.01 µs, 81.56 µs] | 6.63 µs [6.59 µs, 6.66 µs] | Hyper 11.47× | hyper |
+| `matrix4.inverse` | historical-mismatch | 76.01 µs [70.01 µs, 81.56 µs] | 6.63 µs [6.59 µs, 6.66 µs] | Hyper 11.47× | hyper |
 | `matrix4.multiply` | matched | 21.64 µs [21.52 µs, 22.08 µs] | 2.32 µs [2.27 µs, 2.54 µs] | Hyper 9.33× | hyper |
 | `matrix4.subtract` | matched | 11.08 µs [10.73 µs, 20.36 µs] | 1.46 µs [1.36 µs, 1.60 µs] | Hyper 7.57× | hyper |
 | `matrix4.transpose` | matched | 4.81 µs [4.30 µs, 5.52 µs] | 550.31 ns [545.67 ns, 574.42 ns] | Hyper 8.74× | hyper |

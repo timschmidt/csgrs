@@ -64307,6 +64307,85 @@ Local evidence branch `rustdoc-triangle-oracle-20261228` at
 `c96983be75fb2630ad404b2c43f7bf2ae2e77cc1` retains `docs/evidence/2026-12-28-triangle-oracle`
 (87 files, 289,339 bytes, digest `e17147f8b08e859dcca82584a568f480c4a90e5cba5df647330668199ca4a280`).
 
+## Verified inverse products (28 December 2026)
+
+Followed [spatial triangle observations](#spatial-triangle-observations-28-december-2026)
+into the two inverse workloads on `fa0f38e98`. The comparison
+harness owns the result check, allocation failure reporting and
+measurement labels under P6, P28–30 and P35–37.
+
+**Reproduction.** On the two timing inputs the original raw block
+gave 28I and 267I after left multiplication. CORE stopped before
+division. Hyper returned an unchecked inversion result. Both
+analyzers called these workloads matched. For [[0,1],[2,3]] the
+reported scale was three and the product was 2I. A separate signed
+permutation gave zero at determinant one.
+
+Reviewed the augmented elimination and matrix operators in pinned
+CORE and followed the rational normalization and both products in
+`crates/comparisons/cpp/linear_inputs.h`. Read the changed paths in
+`crates/comparisons/cpp/exactcore_oracle.cpp`,
+`crates/comparisons/cpp/exactcore_oracle.h`,
+`crates/comparisons/cpp/exactcore_bench.cpp` and
+`crates/comparisons/cpp/exactcore_bench.h`.
+The [report](../MIGRATIONS.md#verified-inverse-products-2026-12-28)
+in `crates/comparisons/src/linear.rs` distinguishes zero scale,
+failed identity and two verified exact products. A successful check
+does not certify the determinant. The projected block stays unscaled.
+The native retained loop rejects either failure on every call.
+
+Followed `crates/hyperlattice/src/matrix/core.rs` into the shared
+fixtures in `crates/comparisons/src/matrix_benchmark.rs`.
+Checked affected calls in `crates/comparisons/src/lib.rs`,
+`crates/comparisons/src/memory_operations.rs`,
+`crates/comparisons/src/operation_catalog.rs`,
+`crates/comparisons/src/bin/memory_sweep.rs` and
+`crates/comparisons/benches/comparable.rs`. Both implementations
+must materialize and verify an inverse. The one-shot CORE call
+also transfers the projections. The [tradeoff record](feature-tradeoffs.md#verified-inverse-products-28-december-2026)
+covers retained inputs, loop traffic and residuals. Different
+completed work precludes a before-and-after speed claim.
+
+Reviewed `crates/comparisons/tests/linear_algebra.rs`, including
+exact cofactor fractions, singular input, swap parity and a unit
+error hidden by projection at 2⁵³. Tested refusal and retry in
+`crates/comparisons/tests/native_allocations.cpp` and
+`crates/comparisons/tests/oracle_storage.rs`. Checked retirement
+of both IDs in `crates/comparisons/tests/coverage_manifest.rs`.
+The deliberately rerun ignored determinant test still failed
+with zero versus one. The external implementation remains unchanged.
+
+Tracked the new labels through
+`crates/comparisons/scripts/measurement-status.mjs`,
+`crates/comparisons/scripts/analyze-criterion.mjs` and
+`crates/comparisons/scripts/analyze-memory.mjs`. Reproduced two
+report failures in `crates/comparisons/scripts/test-analyze-criterion.mjs`
+before the correction. Verified current qualifications on both
+Criterion tiers and archived and live memory rows. Updated the
+coverage table, comparison reports, README and [integration guide](../../crates/comparisons/INTEGRATION.md#verified-inverse-products).
+Historical aggregates retain their original workloads.
+
+**Validation.** Serialized tests passed 202 with 18 ignored under
+all features and 160 with 13 ignored by default. The targeted
+release run passed 79 with one ignored. Passed 417 benchmark
+smoke cases, 20 Node tests, 26 Python tests including an optimized
+repeat, all-target all-feature comparison Clippy with warnings
+denied, formatting, 14 interval tests and 15 Rustdoc tool tests.
+Full CI waived.
+
+Checked 428 library declarations and 25 fields, 40 private and 33
+public derived methods and links on 324 private and 182 public pages.
+Checked 152 worker declarations, 49 fields, 19 derived methods and
+links on 76 pages. Checked test and benchmark JSON and matched 94
+registrations across five targets. Matched 115 integration digests
+and 1,265 documented block locals. Of 103,388 parsed declarations
+101,586 used literal documentation, 1,799 used inner module
+documentation and three included READMEs. Semantic review remains open.
+
+Local evidence branch `rustdoc-inverse-comparison-20261228` at
+`9ba3a78e5d7d9e6b1be779b38bb0d1ee63fc2c4e` retains `docs/evidence/2026-12-28-inverse-comparison`
+(96 files, 310,797 bytes, digest `42b81fda24973a1655030c64e19d9f63cb84084a23bb0f282c8bd6a64a4d2423`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64317,12 +64396,11 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [spatial triangle observations](#spatial-triangle-observations-28-december-2026)
-into the one-shot and retained comparison paths for the two matrix
-inverse workloads in `crates/comparisons/src/linear.rs`,
-`crates/comparisons/src/memory_operations.rs` and
-`crates/comparisons/benches/comparable.rs`. Reconcile their unequal
-outputs before drawing timing comparisons.
+actually run for each adapter. Follow [verified inverse products](#verified-inverse-products-28-december-2026)
+into vector norm and dot product measurements in
+`crates/comparisons/src/linear.rs` and
+`crates/comparisons/cpp/exactcore_bench.cpp`. Check evaluation
+and projection boundaries across both timing tiers and memory runs.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

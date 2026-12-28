@@ -87,14 +87,15 @@ int main() {
     const int64_t a[] = {1, 2, 3, 4};
     double result[4] = {};
     double scalar = 0;
+    int check = -1;
     remaining = 0;
     assert(ec_vector_dot_projection(4, a, a, &scalar) == -5);
     assert(remaining == -1);
     assert(ec_vector_dot_projection(4, a, a, &scalar) == 0 && scalar == 30);
     remaining = 0;
-    assert(ec_bareiss_inverse_projection(2, a, &scalar, result) == -5);
-    assert(remaining == -1 && scalar == 30);
-    assert(ec_bareiss_inverse_projection(2, a, &scalar, result) == 0 && scalar == -2);
+    assert(ec_bareiss_inverse_projection(2, a, &scalar, result, &check) == -5);
+    assert(remaining == -1 && scalar == 30 && check == -1);
+    assert(ec_bareiss_inverse_projection(2, a, &scalar, result, &check) == 0 && scalar == -2 && check == 2);
     assert(result[0] == 4 && result[1] == -2 && result[2] == -3 && result[3] == 1);
 
     // Failed point construction must leave both coordinates unchanged.

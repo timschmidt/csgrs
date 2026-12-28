@@ -512,14 +512,12 @@ ec_benchmark_fixture *vector_fixture(const std::string &id) {
 struct MatrixState {
   MatrixT<CORE::BigRat> left;
   MatrixT<CORE::BigRat> right;
-  int dimension;
 
   MatrixState(const std::vector<std::int64_t> &left_values,
               const std::vector<std::int64_t> &right_values,
               int matrix_dimension)
       : left(comparison_linear::matrix(left_values.data(), matrix_dimension)),
-        right(comparison_linear::matrix(right_values.data(), matrix_dimension)),
-        dimension(matrix_dimension) {}
+        right(comparison_linear::matrix(right_values.data(), matrix_dimension)) {}
 };
 
 ec_benchmark_fixture *matrix_fixture(const std::string &id) {
@@ -566,13 +564,6 @@ ec_benchmark_fixture *matrix_fixture(const std::string &id) {
     return fixture([state]() {
       const CORE::BigRat result = state->left.determinant();
       benchmark_observe(result);
-    });
-  if (suffix == "inverse")
-    return fixture([state]() {
-      MatrixT<CORE::BigRat> adjugate(state->dimension);
-      const CORE::BigRat determinant = state->left.bareissInverse(&adjugate);
-      benchmark_observe(determinant);
-      benchmark_observe(adjugate);
     });
   return 0;
 }
@@ -1512,6 +1503,24 @@ ec_benchmark_relation_new(int family, int operation,
     }
   } catch (...) {
     return 0;
+  }
+}
+
+extern "C" ec_benchmark_fixture *
+ec_benchmark_inverse_new(std::size_t count, const std::int64_t *values) {
+  if (!values || (count != 9 && count != 16)) return nullptr;
+  try {
+    const auto matrix = comparison_linear::matrix(values, count == 9 ? 3 : 4);
+    return fixture([matrix]() {
+      MatrixT<CORE::BigRat> block(matrix.dimension_1());
+      const auto divisor = matrix.bareissInverse(&block);
+      if (comparison_linear::normalize_and_check(matrix, divisor, block) !=
+          comparison_linear::InverseCheck::verified)
+        throw std::runtime_error("unverified Bareiss inverse");
+      benchmark_observe(block);
+    });
+  } catch (...) {
+    return nullptr;
   }
 }
 

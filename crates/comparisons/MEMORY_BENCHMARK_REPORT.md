@@ -1,5 +1,10 @@
 # exactCorelib / Hyper comprehensive memory comparison
 
+The archived `matrix3.inverse` and `matrix4.inverse` IDs measured
+different outputs. CORE stopped before division. Hyper attempted
+inversion. Original aggregates retain this mismatch. See the
+[current product checks](INTEGRATION.md#verified-inverse-products).
+
 The [scaling checks](INTEGRATION.md#memory-scaling-checks) also postdate
 this archive. The original Rust traversal checksum could count an
 incorrect classification as a completed query.

@@ -3,10 +3,12 @@
 //! native column-pivot discrepancy separate from no-swap cases.
 
 use exactcore_hyper_comparison::linear::{
-    MatrixBinary, VectorBinary, bareiss_determinant_projection, bareiss_inverse_projection,
-    matrix_binary_projection, matrix_transpose_projection, vector_binary_projection,
-    vector_cross3_projection, vector_dot_projection, vector_norm_projection,
+    InverseCheck, MatrixBinary, VectorBinary, bareiss_determinant_projection,
+    bareiss_inverse_projection, matrix_binary_projection, matrix_transpose_projection,
+    vector_binary_projection, vector_cross3_projection, vector_dot_projection,
+    vector_norm_projection,
 };
+use exactcore_hyper_comparison::matrix_benchmark::{self as matrices, matrix3, matrix4};
 use exactcore_hyper_comparison::{ComplexBinary, area2, complex_binary, complex_norm_squared};
 use hyperlattice::{Complex, Matrix3, Matrix4, Rational, Real, Vector2, Vector3, Vector4};
 use proptest::prelude::*;
@@ -21,7 +23,7 @@ fn rr(text: &str) -> Real {
     Real::new(text.parse::<Rational>().unwrap())
 }
 
-/// Require a rational normal form for the complex arithmetic result.
+/// Require a rational normal form for the exact arithmetic result.
 fn exact(value: &Real) -> Rational {
     value
         .exact_rational_normal_form()
@@ -56,25 +58,6 @@ fn assert_real_vector(core: &[f64], hyper: &[Real], context: &str) {
             &format!("{context}[{index}]"),
         );
     }
-}
-
-/// Lay out nine exact integers in row-major order to match the native buffer.
-fn matrix3(values: [i64; 9]) -> Matrix3 {
-    Matrix3::new([
-        [r(values[0]), r(values[1]), r(values[2])],
-        [r(values[3]), r(values[4]), r(values[5])],
-        [r(values[6]), r(values[7]), r(values[8])],
-    ])
-}
-
-/// Lay out sixteen exact integers in row-major order to match the native buffer.
-fn matrix4(values: [i64; 16]) -> Matrix4 {
-    Matrix4::new([
-        [r(values[0]), r(values[1]), r(values[2]), r(values[3])],
-        [r(values[4]), r(values[5]), r(values[6]), r(values[7])],
-        [r(values[8]), r(values[9]), r(values[10]), r(values[11])],
-        [r(values[12]), r(values[13]), r(values[14]), r(values[15])],
-    ])
 }
 
 /// Copy all three rows in order for component-wise observation.
@@ -273,6 +256,7 @@ fn check_matrix3(left: [i64; 9], right: [i64; 9]) {
         "augmented Bareiss scalar",
     );
     if determinant != r(0) {
+        assert_eq!(report.inverse_check, InverseCheck::Verified);
         let inverse = a.clone().inverse().unwrap();
         assert_eq!(&a * &inverse, Matrix3::identity());
         assert_eq!(&inverse * &a, Matrix3::identity());
@@ -280,6 +264,7 @@ fn check_matrix3(left: [i64; 9], right: [i64; 9]) {
             output_block.iter().map(|value| value / core_det).collect();
         assert_real_vector(&expected_inverse, &flatten3(&inverse), "matrix3 inverse");
     } else {
+        assert_eq!(report.inverse_check, InverseCheck::ZeroDivisor);
         assert_eq!(a.inverse(), Err(hyperlattice::Problem::DivideByZero));
     }
 }
@@ -320,6 +305,7 @@ fn check_matrix4(left: [i64; 16], right: [i64; 16]) {
         "augmented Bareiss scalar",
     );
     if determinant != r(0) {
+        assert_eq!(report.inverse_check, InverseCheck::Verified);
         let inverse = a.clone().inverse().unwrap();
         assert_eq!(&a * &inverse, Matrix4::identity());
         assert_eq!(&inverse * &a, Matrix4::identity());
@@ -327,6 +313,7 @@ fn check_matrix4(left: [i64; 16], right: [i64; 16]) {
             output_block.iter().map(|value| value / core_det).collect();
         assert_real_vector(&expected_inverse, &flatten4(&inverse), "matrix4 inverse");
     } else {
+        assert_eq!(report.inverse_check, InverseCheck::ZeroDivisor);
         assert_eq!(a.inverse(), Err(hyperlattice::Problem::DivideByZero));
     }
 }
@@ -421,6 +408,59 @@ fn large_integer_components_cancel_before_projection() {
     assert_eq!(projected, 9_007_199_254_740_994.0);
 }
 
+/// Column pivoting can return a nonzero scale unrelated to the block.
+/// Even when the projected scale and pivot coincide, the exact product
+/// retains the unit difference.
+#[test]
+fn nonzero_scale_does_not_certify_an_inverse() {
+    let wrong = bareiss_inverse_projection(&[0, 1, 2, 3]).unwrap();
+    assert_eq!(wrong.reported_determinant, 3.);
+    assert_eq!(wrong.output_block, [-3., 1., 2., 0.]);
+    assert_eq!(wrong.inverse_check, InverseCheck::FailedIdentity);
+
+    let x = 1_i64 << 53;
+    let rounded = bareiss_inverse_projection(&[0, 1, x + 1, x]).unwrap();
+    assert_eq!(rounded.reported_determinant, x as f64);
+    assert_eq!(rounded.output_block[2], rounded.reported_determinant);
+    assert_eq!(rounded.inverse_check, InverseCheck::FailedIdentity);
+}
+
+/// Check both benchmark inverses entry by entry against signed cofactors
+/// divided by the determinant. Each native block fits exactly in binary64.
+#[test]
+fn benchmark_inverses_match_cofactor_fractions() {
+    for (input, entries, scale, cofactors) in [
+        (
+            &matrices::LEFT3[..],
+            flatten3(&matrices::inverse_products3(&matrix3(matrices::LEFT3))),
+            28,
+            &[-35, 22, -5, -14, 8, 2, 28, -12, 4][..],
+        ),
+        (
+            &matrices::LEFT4[..],
+            flatten4(&matrices::inverse_products4(&matrix4(matrices::LEFT4))),
+            267,
+            &[
+                64, -35, 36, -38, 73, 31, -9, -35, -114, 54, 36, 51, 22, 13, -21, 37,
+            ][..],
+        ),
+    ] {
+        let report = bareiss_inverse_projection(input).unwrap();
+        assert_eq!(report.inverse_check, InverseCheck::Verified);
+        assert_eq!(report.reported_determinant, f64::from(scale));
+        assert_eq!(entries.len(), cofactors.len());
+        assert_eq!(report.output_block.len(), cofactors.len());
+        for (i, &numerator) in cofactors.iter().enumerate() {
+            assert_eq!(report.output_block[i], f64::from(numerator));
+            assert_exact_text(
+                &entries[i],
+                &format!("{numerator}/{scale}"),
+                "inverse entry",
+            );
+        }
+    }
+}
+
 /// A failed pivot search leaves a zero block, even for rank n−1.
 /// The cofactor formula gives [[4,−2],[−2,1]] for this singular square.
 #[test]
@@ -428,13 +468,16 @@ fn failed_pivot_block_is_not_an_adjugate() {
     let a = [1, 2, 2, 4];
     let report = bareiss_inverse_projection(&a).unwrap();
     assert_eq!(report.reported_determinant, 0.);
+    assert_eq!(report.inverse_check, InverseCheck::ZeroDivisor);
     assert_eq!(report.output_block, [0.; 4]);
     assert_ne!(report.output_block, [4., -2., -2., 1.]);
     let singleton = bareiss_inverse_projection(&[0]).unwrap();
     assert_eq!(singleton.reported_determinant, 0.);
+    assert_eq!(singleton.inverse_check, InverseCheck::ZeroDivisor);
     assert_eq!(singleton.output_block, [0.]);
     let unit = bareiss_inverse_projection(&[-3]).unwrap();
     assert_eq!(unit.reported_determinant, -3.);
+    assert_eq!(unit.inverse_check, InverseCheck::Verified);
     assert_eq!(unit.output_block, [1.]);
 }
 
@@ -451,6 +494,7 @@ fn pivoted_observations_cannot_decide_singularity() {
     assert_eq!(&inverse * &a, Matrix3::identity());
     let report = bareiss_inverse_projection(&values).unwrap();
     assert_eq!(report.reported_determinant, 0.);
+    assert_eq!(report.inverse_check, InverseCheck::ZeroDivisor);
     assert_eq!(report.output_block, [0., 0., -1., 0., -1., 0., 1., 0., 0.]);
 }
 
@@ -465,6 +509,7 @@ fn bareiss_reports_lose_odd_swap_parity() {
     assert_eq!(bareiss_determinant_projection(&values), Ok(1.));
     let report = bareiss_inverse_projection(&values).unwrap();
     assert_eq!(report.reported_determinant, 1.);
+    assert_eq!(report.inverse_check, InverseCheck::Verified);
     assert_eq!(report.output_block, values.map(|v| v as f64));
 }
 

@@ -8,13 +8,15 @@ use std::hint::black_box;
 
 use criterion::Criterion;
 use exactcore_hyper_comparison::linear::{
-    MatrixBinary, VectorBinary, bareiss_determinant_projection, bareiss_inverse_projection,
-    matrix_binary_projection, matrix_transpose_projection, vector_binary_projection,
-    vector_cross3_projection, vector_dot_projection, vector_norm_projection,
+    InverseCheck, MatrixBinary, VectorBinary, bareiss_determinant_projection,
+    bareiss_inverse_projection, matrix_binary_projection, matrix_transpose_projection,
+    vector_binary_projection, vector_cross3_projection, vector_dot_projection,
+    vector_norm_projection,
 };
 use exactcore_hyper_comparison::lines::{
     Line2IntersectionProjection, line2_intersection_projection,
 };
+use exactcore_hyper_comparison::matrix_benchmark::{self as matrices, matrix3, matrix4};
 use exactcore_hyper_comparison::metrics::{
     circle2_point_excess_projection, circle2_segment_excess_sign, disk2_gap_projection,
     disk2_line_gap_sign, line2_point_distance_projection, line3_point_distance_projection,
@@ -32,7 +34,7 @@ use exactcore_hyper_comparison::{
     polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
     rational_unary, volume3,
 };
-use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4};
+use hyperlattice::{Complex, Matrix3, Point3, Vector2, Vector3, Vector4};
 use hyperlimit::{
     Plane3, PredicatePolicy, incircle2 as hyper_incircle2, orient2, orient2d_value, orient3,
     point_plane_value,
@@ -74,25 +76,6 @@ fn p2(x: i64, y: i64) -> hyperlimit::Point2 {
 /// Construct a Cartesian spatial predicate input from integer coordinates.
 fn p3(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(r(x), r(y), r(z))
-}
-
-/// Group nine exact integer entries into three consecutive rows.
-fn matrix3(values: [i64; 9]) -> Matrix3 {
-    Matrix3::new([
-        [r(values[0]), r(values[1]), r(values[2])],
-        [r(values[3]), r(values[4]), r(values[5])],
-        [r(values[6]), r(values[7]), r(values[8])],
-    ])
-}
-
-/// Group sixteen exact integer entries into four consecutive rows.
-fn matrix4(values: [i64; 16]) -> Matrix4 {
-    Matrix4::new([
-        [r(values[0]), r(values[1]), r(values[2]), r(values[3])],
-        [r(values[4]), r(values[5]), r(values[6]), r(values[7])],
-        [r(values[8]), r(values[9]), r(values[10]), r(values[11])],
-        [r(values[12]), r(values[13]), r(values[14]), r(values[15])],
-    ])
 }
 
 /// Time exact fraction arithmetic, symbolic real operations on small fractions,
@@ -261,7 +244,7 @@ fn scalar_benchmarks(criterion: &mut Criterion) {
 
 /// Exercise rational complex arithmetic, integer vectors of dimensions two
 /// through four and square matrices of orders three and four. Inverse cases
-/// compare CORE's raw Bareiss scalar and block with the Rust inverse workload.
+/// require a completed inverse and two exact products on each path.
 fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     let complex_left = Complex::new(real("7/13"), real("-11/17"));
     let complex_right = Complex::new(real("19/23"), real("29/31"));
@@ -389,8 +372,8 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
         || a4.norm(),
     );
 
-    let left3m = [2, -1, 3, 4, 0, 5, -2, 7, 1];
-    let right3m = [1, 2, 0, -3, 4, 1, 5, -2, 6];
+    let left3m = matrices::LEFT3;
+    let right3m = matrices::RIGHT3;
     let a3m = matrix3(left3m);
     let b3m = matrix3(right3m);
     for (id, operation) in [
@@ -423,13 +406,16 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     );
     pair(
         criterion,
-        "matrix3.inverse",
-        || bareiss_inverse_projection(&left3m).unwrap(),
-        || a3m.clone().inverse(),
+        "matrix3.inverse_products",
+        checked(
+            || bareiss_inverse_projection(&left3m).unwrap().inverse_check,
+            InverseCheck::Verified,
+        ),
+        || matrices::inverse_products3(&a3m),
     );
 
-    let left4m = [2, 1, 0, 3, -1, 4, 2, 0, 5, 0, 3, 1, 2, -2, 1, 6];
-    let right4m = [1, 0, 2, -1, 3, 1, 0, 4, -2, 5, 1, 0, 0, 2, 3, 1];
+    let left4m = matrices::LEFT4;
+    let right4m = matrices::RIGHT4;
     let a4m = matrix4(left4m);
     let b4m = matrix4(right4m);
     for (id, operation) in [
@@ -462,9 +448,12 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     );
     pair(
         criterion,
-        "matrix4.inverse",
-        || bareiss_inverse_projection(&left4m).unwrap(),
-        || a4m.clone().inverse(),
+        "matrix4.inverse_products",
+        checked(
+            || bareiss_inverse_projection(&left4m).unwrap().inverse_check,
+            InverseCheck::Verified,
+        ),
+        || matrices::inverse_products4(&a4m),
     );
 }
 

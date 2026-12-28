@@ -4,6 +4,7 @@
 //! except that the norm takes the square root as an expression. Projection
 //! can discard low bits. The two Bareiss calls also expose native pivot
 //! errors. Never decide invertibility or exact equality from these samples.
+//! [`InverseCheck`] instead records the two exact rational product checks.
 //!
 //! Matrices are flat row-major squares. Zero-dimensional vectors have zero
 //! dot product and norm. Order zero gives determinant one and empty arrays.
@@ -38,8 +39,22 @@ pub enum MatrixBinary {
     Multiply = 2,
 }
 
-/// Observations from one invocation of CORE's augmented Bareiss routine.
-/// The adapter performs no division or pivot correction.
+/// Outcome of scaling CORE's unrounded block by the reciprocal of its
+/// reported divisor and checking the candidate against the input A.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InverseCheck {
+    /// CORE reported zero. Column pivots can do this even on an invertible A.
+    ZeroDivisor,
+    /// At least one of AX and XA differs from the identity. This rejects
+    /// the candidate X without deciding whether A has another inverse.
+    FailedIdentity,
+    /// Both exact products equal the identity, including the empty case.
+    /// The reported determinant can still have the wrong sign.
+    Verified,
+}
+
+/// Raw projections and an independent exact check from one invocation
+/// of CORE's augmented Bareiss routine. No pivot correction is applied.
 #[derive(Debug, PartialEq)]
 pub struct BareissInverseProjection {
     /// Native return value. Column swaps can change its sign or leave
@@ -50,6 +65,9 @@ pub struct BareissInverseProjection {
     /// adjugate on nonsingular inputs requiring no swaps. A singular
     /// matrix can have a nonzero adjugate even when this block is zero.
     pub output_block: Vec<f64>,
+    /// Verification uses the exact native entries before their loss of
+    /// precision. The projected block above remains unscaled.
+    pub inverse_check: InverseCheck,
 }
 
 unsafe extern "C" {
@@ -84,12 +102,13 @@ unsafe extern "C" {
     fn ec_matrix_transpose_projection(order: usize, values: *const i64, out: *mut f64) -> c_int;
     /// Project CORE's standalone determinant report, including any pivot error.
     fn ec_bareiss_determinant_projection(order: usize, values: *const i64, out: *mut f64) -> c_int;
-    /// Project the augmented routine's return value and separate output matrix.
+    /// Write the raw scalar, raw block and exact normalization outcome.
     fn ec_bareiss_inverse_projection(
         order: usize,
         values: *const i64,
         reported: *mut f64,
         block: *mut f64,
+        inverse_check: *mut c_int,
     ) -> c_int;
 }
 
@@ -255,30 +274,44 @@ pub fn bareiss_determinant_projection(values: &[i64]) -> Result<f64, OracleError
 /// Observe CORE's augmented Bareiss elimination, including the raw
 /// output for singular and pivoted matrices. Four times the entry count
 /// must fit a signed C++ int. See [`BareissInverseProjection`] for the
-/// limited interpretation of the two outputs.
+/// meaning of the raw outputs. A nonzero native divisor triggers rational
+/// normalization and two full matrix products. Neither check consumes
+/// the projections. Even a verified inverse can lose information in
+/// binary64. A nonfinite projection still fails the whole call.
 pub fn bareiss_inverse_projection(values: &[i64]) -> Result<BareissInverseProjection, OracleError> {
     let op = "bareiss_inverse_projection";
     let order = matrix_order(values.len(), true, op)?;
     let mut output_block = output(values.len(), op)?;
     let mut reported_determinant = 0.0;
-    // SAFETY: both square buffers have the checked order. The result
-    // scalar is separate and both output borrows end before publication.
+    let mut check = -1;
+    // SAFETY: the square buffers have the checked order. The two
+    // writable scalars and the block are live and disjoint.
     let status = unsafe {
         ec_bareiss_inverse_projection(
             order,
             values.as_ptr(),
             &mut reported_determinant,
             output_block.as_mut_ptr(),
+            &mut check,
         )
     };
-    finish(
-        op,
-        status,
-        BareissInverseProjection {
-            reported_determinant,
-            output_block,
-        },
-    )
+    finish(op, status, ())?;
+    let inverse_check = match check {
+        0 => InverseCheck::ZeroDivisor,
+        1 => InverseCheck::FailedIdentity,
+        2 => InverseCheck::Verified,
+        _ => {
+            return Err(OracleError {
+                operation: op,
+                status: -1,
+            });
+        }
+    };
+    Ok(BareissInverseProjection {
+        reported_determinant,
+        output_block,
+        inverse_check,
+    })
 }
 
 #[cfg(test)]
@@ -309,6 +342,7 @@ mod tests {
             Ok(BareissInverseProjection {
                 reported_determinant: 1.0,
                 output_block: Vec::new(),
+                inverse_check: InverseCheck::Verified,
             })
         );
     }
@@ -357,6 +391,7 @@ mod tests {
         let max = c_int::MAX as usize;
         let entry = 7_i64;
         let mut scalar = 17.0;
+        let mut check = 9;
         let mut out = 19.0;
         // SAFETY: the native contract rejects null and oversized ranges
         // before access. Each valid range below contains one element.
@@ -382,7 +417,13 @@ mod tests {
                 -6
             );
             assert_eq!(
-                ec_bareiss_inverse_projection(max.isqrt() / 2 + 1, &entry, &mut scalar, &mut out),
+                ec_bareiss_inverse_projection(
+                    max.isqrt() / 2 + 1,
+                    &entry,
+                    &mut scalar,
+                    &mut out,
+                    &mut check
+                ),
                 -6
             );
             assert_eq!(ec_vector_norm_projection(1, std::ptr::null(), &mut out), -1);
@@ -391,10 +432,27 @@ mod tests {
                 -1
             );
             assert_eq!(
-                ec_bareiss_inverse_projection(1, &entry, &mut scalar, std::ptr::null_mut()),
+                ec_bareiss_inverse_projection(
+                    1,
+                    &entry,
+                    &mut scalar,
+                    &mut out,
+                    std::ptr::null_mut()
+                ),
+                -1
+            );
+            assert_eq!(
+                ec_bareiss_inverse_projection(
+                    1,
+                    &entry,
+                    &mut scalar,
+                    std::ptr::null_mut(),
+                    &mut check
+                ),
                 -1
             );
         }
+        assert_eq!(check, 9);
         assert_eq!((scalar, out), (17.0, 19.0));
     }
 }

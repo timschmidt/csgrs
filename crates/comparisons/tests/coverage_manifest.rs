@@ -570,9 +570,11 @@ fn exhaustive_report_mentions_every_manifest_row_and_crate() {
 /// Ensure archived measurements cannot be replayed under different contracts.
 /// Invoke the new retained checks twice to catch state changes between calls.
 #[test]
-fn checked_scalar_and_polynomial_ids_replace_the_archived_workloads() {
+fn checked_workloads_replace_archived_ids() {
     for (archive, current) in [
         ("real.sign", "real.sin_sign"),
+        ("matrix3.inverse", "matrix3.inverse_products"),
+        ("matrix4.inverse", "matrix4.inverse_products"),
         ("polynomial.evaluate", "polynomial.horner_at_7"),
         ("polynomial.binary_0", "polynomial.sum_at_7"),
         ("polynomial.binary_1", "polynomial.difference_at_7"),

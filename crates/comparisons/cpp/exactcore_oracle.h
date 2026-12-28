@@ -66,8 +66,13 @@ int ec_matrix_transpose_projection(size_t order, const int64_t *values, double *
  * The inverse routine returns a scalar and an unscaled block. A zero
  * scalar does not prove singularity or identify a valid adjugate. */
 int ec_bareiss_determinant_projection(size_t order, const int64_t *values, double *out);
+/* Also write one exact check, including for the empty identity. Zero
+ * means no divisor, 1 a failed inverse product, 2 both products equal
+ * identity after rational normalization. Neither projected output is
+ * normalized. A verified inverse does not certify the determinant. */
 int ec_bareiss_inverse_projection(size_t order, const int64_t *values,
-                                  double *reported_determinant, double *block);
+                                  double *reported_determinant, double *block,
+                                  int *inverse_check);
 
 int ec_orientation2(const int64_t *coordinates);
 double ec_area2(const int64_t *coordinates);
