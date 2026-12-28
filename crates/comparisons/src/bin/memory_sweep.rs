@@ -1341,7 +1341,7 @@ struct SweepOptions {
 /// Thirteen retained cases selected by quick mode, one per operation family.
 const QUICK_OPERATION_IDS: &[&str] = &[
     "rational.multiply.checked",
-    "real.sqrt",
+    "real.sqrt.checked",
     "complex.multiply.checked",
     "vector3.cross_projection",
     "matrix4.inverse_products",
@@ -1759,7 +1759,7 @@ mod tests {
             ("--sizes", "4,04"),
             ("--workloads", "line-point,line-point"),
             ("--modes", "streaming,streaming"),
-            ("--operations", "real.sqrt,real.sqrt"),
+            ("--operations", "real.sqrt.checked,real.sqrt.checked"),
         ] {
             assert!(
                 parse_options(&[flag.into(), list.into()]).is_err(),

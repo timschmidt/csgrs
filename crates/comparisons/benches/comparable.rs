@@ -3,8 +3,8 @@
 //! pairs capture different amounts of work, including result conversion.
 //! Vector, matrix, relation and triangle fixtures check their expected answers on each call.
 
+use exactcore_hyper_comparison::real_benchmark::REAL_BENCHMARKS;
 use std::cmp::Ordering;
-use std::hint::black_box;
 
 use criterion::Criterion;
 use exactcore_hyper_comparison::complex_benchmark::COMPLEX_BENCHMARKS;
@@ -23,12 +23,11 @@ use exactcore_hyper_comparison::metrics::{
 use exactcore_hyper_comparison::rational_benchmark::RATIONAL_BENCHMARKS;
 use exactcore_hyper_comparison::vector_benchmark::{self as vectors, VECTOR_PROJECTIONS};
 use exactcore_hyper_comparison::{
-    ExprBinary, ExprUnary, RELATION_BENCHMARKS, RealRootCount, TriangleBenchmark, bivariate_eval,
+    RELATION_BENCHMARKS, RealRootCount, TriangleBenchmark, bivariate_eval,
     bivariate_resultant_eval, cubic_benchmark, determinant_benchmark as checks,
     determinants::{
         determinant2_projection, determinant3_projection, incircle2, orientation2, orientation3,
     },
-    expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary,
     polynomial_binary_eval, polynomial_derivative_eval, polynomial_discriminant, polynomial_eval,
     polynomial_gcd_degree, polynomial_resultant, polynomial_root_count,
     polynomial_root_count_interval, polynomial_root_interval_projections,
@@ -36,7 +35,7 @@ use exactcore_hyper_comparison::{
 };
 use hyperlattice::Point3;
 use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
-use hyperreal::{Rational, Real, RealSign};
+use hyperreal::Real;
 
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
 /// certainty than an exact result, so running a fixture alone proves no accuracy claim.
@@ -49,16 +48,6 @@ use support::{checked, pair};
 
 /// Implementation suffix used by Criterion and both analysis tiers.
 const HYPER_LABEL: &str = "hyper";
-
-/// Parse a fixed fraction exactly and panic if the fixture text is invalid.
-fn rational(text: &str) -> Rational {
-    text.parse().unwrap()
-}
-
-/// Embed a parsed rational literal in a real expression without binary64 conversion.
-fn real(text: &str) -> Real {
-    Real::new(rational(text))
-}
 
 /// Lift one signed integer coefficient or coordinate exactly.
 fn r(value: i64) -> Real {
@@ -75,7 +64,7 @@ fn p3(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(r(x), r(y), r(z))
 }
 
-/// Time exact fraction arithmetic, symbolic real operations on small fractions,
+/// Time exact fraction arithmetic, checked real projections on small fractions,
 /// constants, sign refinement of sin(1/3) to −128 and certified integer rounding.
 /// Some oracle calls include text or floating-point conversion.
 fn scalar_benchmarks(criterion: &mut Criterion) {
@@ -88,107 +77,14 @@ fn scalar_benchmarks(criterion: &mut Criterion) {
         );
     }
 
-    let unary_input = "1/3";
-    let input = real(unary_input);
-    for (id, operation, root_degree) in [
-        ("real.negate", ExprUnary::Negate, 0),
-        ("real.absolute", ExprUnary::Absolute, 0),
-        ("real.sqrt", ExprUnary::Sqrt, 0),
-        ("real.cbrt", ExprUnary::Cbrt, 0),
-        ("real.root_n", ExprUnary::RootN, 5),
-        ("real.exp", ExprUnary::Exp, 0),
-        ("real.ln", ExprUnary::Ln, 0),
-        ("real.log2", ExprUnary::Log2, 0),
-        ("real.log10", ExprUnary::Log10, 0),
-        ("real.sin", ExprUnary::Sin, 0),
-        ("real.cos", ExprUnary::Cos, 0),
-        ("real.tan", ExprUnary::Tan, 0),
-        ("real.asin", ExprUnary::Asin, 0),
-        ("real.acos", ExprUnary::Acos, 0),
-        ("real.atan", ExprUnary::Atan, 0),
-        ("real.square", ExprUnary::Square, 0),
-        ("real.exp2", ExprUnary::Exp2, 0),
-        ("real.exp10", ExprUnary::Exp10, 0),
-        ("real.cot", ExprUnary::Cot, 0),
-    ] {
+    for query in REAL_BENCHMARKS {
         pair(
             criterion,
-            id,
-            || expr_unary(operation, black_box(unary_input), root_degree),
-            || match operation {
-                ExprUnary::Negate => -input.clone(),
-                ExprUnary::Absolute => input.clone().abs(),
-                ExprUnary::Sqrt => input.clone().sqrt().unwrap(),
-                ExprUnary::Cbrt => input.clone().cbrt().unwrap(),
-                ExprUnary::RootN => input.clone().root_n(root_degree).unwrap(),
-                ExprUnary::Exp => input.clone().exp().unwrap(),
-                ExprUnary::Ln => input.clone().ln().unwrap(),
-                ExprUnary::Log2 => input.clone().log2().unwrap(),
-                ExprUnary::Log10 => input.clone().log10().unwrap(),
-                ExprUnary::Sin => input.clone().sin(),
-                ExprUnary::Cos => input.clone().cos(),
-                ExprUnary::Tan => input.clone().tan().unwrap(),
-                ExprUnary::Asin => input.clone().asin().unwrap(),
-                ExprUnary::Acos => input.clone().acos().unwrap(),
-                ExprUnary::Atan => input.clone().atan().unwrap(),
-                ExprUnary::Square => input.clone().powi_i64(2).unwrap(),
-                ExprUnary::Exp2 => r(2).pow(input.clone()).unwrap(),
-                ExprUnary::Exp10 => r(10).pow(input.clone()).unwrap(),
-                ExprUnary::Cot => (input.clone().cos() / input.clone().sin()).unwrap(),
-            },
+            query.id(),
+            || query.oracle(),
+            query.hyper_runner(),
         );
     }
-
-    let binary_left = real("7/3");
-    let binary_right = real("5/11");
-    for (id, operation, parameter) in [
-        ("real.add", ExprBinary::Add, 0),
-        ("real.subtract", ExprBinary::Subtract, 0),
-        ("real.multiply", ExprBinary::Multiply, 0),
-        ("real.divide", ExprBinary::Divide, 0),
-        ("real.powi", ExprBinary::IntegerPower, 7),
-    ] {
-        pair(
-            criterion,
-            id,
-            || expr_binary(operation, "7/3", "5/11", parameter),
-            || match operation {
-                ExprBinary::Add => binary_left.clone() + binary_right.clone(),
-                ExprBinary::Subtract => binary_left.clone() - binary_right.clone(),
-                ExprBinary::Multiply => binary_left.clone() * binary_right.clone(),
-                ExprBinary::Divide => (binary_left.clone() / binary_right.clone()).unwrap(),
-                ExprBinary::IntegerPower => binary_left.clone().powi_i64(parameter).unwrap(),
-            },
-        );
-    }
-    pair(criterion, "real.pi", || expr_constant(0), Real::pi);
-    pair(criterion, "real.e", || expr_constant(1), Real::e);
-    pair(
-        criterion,
-        "real.sin_sign",
-        || {
-            let sign = expr_sign_unary(ExprUnary::Sin, unary_input, 0);
-            assert_eq!(sign, 1);
-            sign
-        },
-        || {
-            let sign = input.clone().sin().refine_sign_until(-128);
-            assert_eq!(sign, Some(RealSign::Positive));
-            sign
-        },
-    );
-    pair(
-        criterion,
-        "real.floor",
-        || expr_floor_ceil(false, "7/3").unwrap(),
-        || binary_left.floor_certified().unwrap(),
-    );
-    pair(
-        criterion,
-        "real.ceil",
-        || expr_floor_ceil(true, "7/3").unwrap(),
-        || binary_left.ceil_certified().unwrap(),
-    );
 }
 
 /// Exercise rational complex arithmetic, integer vectors of dimensions two

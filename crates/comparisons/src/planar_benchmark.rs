@@ -282,7 +282,7 @@ mod tests {
         check_length(&Real::from(-10), 5, 25);
     }
 
-    /// A native exception returning NaN cannot pass a projection check.
+    /// Reject a nonfinite distance even when the test callback returns it directly.
     #[test]
     #[should_panic(expected = "invalid distance projection")]
     fn reject_missing_metric() {

@@ -14,6 +14,45 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Real expression observations (28 December 2026)
+
+**Keep the checked projections.** The
+[real comparison audit](rustdoc-audit.md#real-expression-observations-28-december-2026)
+found that the one-shot CORE path requested binary64 while retained
+CORE and Hyper could stop at expression construction. The 26
+projection workloads now verify a common numerical target each
+iteration. Their old and new costs cover different work.
+
+The isolated debug workers measured the following tracked fixture
+payloads in bytes on x86-64. Each arrow starts at `8221f5dae`.
+The native constructor now retains only the operands used by the
+query. The Rust closures carry the checks.
+
+| Query | CORE live | Hyper live | CORE setup peak |
+| --- | --- | --- | --- |
+| Elementary unary | 1,248 → 424 | 160 → 192 | 1,288 → 480 |
+| Binary arithmetic | 1,248 → 824 | 312 → 344 | 1,288 → 872 |
+| Seventh power | 1,248 → 416 | 312 → 184 | 1,288 → 480 |
+| Constants | 16 → 24 | 0 → 40 | 1,288 → 24 |
+| Sine sign | 1,248 → 408 | 152 → 160 | 1,288 → 480 |
+| Integer bounds | 1,248 → 424 | 152 → 192 | 1,288 → 480 |
+
+Evaluating the projection can cost much more than constructing
+the expression. Over eight arcsines of 1/3, Hyper's tracked
+operation traffic including reallocations rose from 2,848 to
+491,832 bytes and peak growth from 576 to 8,192 bytes. After
+drop, 4,648 bytes remained live compared with 520 before. These
+measurements do not identify the owners of residual storage.
+CORE's traffic rose from 14,080 to 21,592 bytes and peak growth
+from 888 to 1,400 bytes, with zero residual. For sine sign and
+both integer bounds each library retained its prior operation
+traffic, peak growth and residual.
+
+With GCC 14.2.0 the development oracle object gained 1,431 text
+bytes and the benchmark object lost 17,449. No shipped target
+changed. Revisit the Hyper inverse trigonometric conversion path
+at the next comparison review using the same completed projection.
+
 ### Rational arithmetic and ordering (28 December 2026)
 
 **Keep exact answers and shorten target lifetimes.**

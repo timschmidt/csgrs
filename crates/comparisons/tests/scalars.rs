@@ -3,9 +3,9 @@
 //! proof of expression equality. Run the native calls serially.
 
 use exactcore_hyper_comparison::{
-    ExprBinary, ExprUnary, OracleError, expr_binary, expr_constant, expr_floor_ceil,
-    expr_sign_unary, expr_unary,
+    OracleError,
     rational::{self, Binary, Unary},
+    real::{self, Rounding},
 };
 use hyperreal::{Problem, Rational, Real, RealSign};
 use proptest::prelude::*;
@@ -220,106 +220,98 @@ proptest! {
 fn real_arithmetic_and_elementary_projections_match() {
     let binary_cases = [
         (
-            ExprBinary::Add,
+            real::Binary::Add,
             "7/3",
             "-5/11",
-            0,
             real("7/3") + real("-5/11"),
         ),
         (
-            ExprBinary::Subtract,
+            real::Binary::Subtract,
             "7/3",
             "-5/11",
-            0,
             real("7/3") - real("-5/11"),
         ),
         (
-            ExprBinary::Multiply,
+            real::Binary::Multiply,
             "7/3",
             "-5/11",
-            0,
             real("7/3") * real("-5/11"),
         ),
         (
-            ExprBinary::Divide,
+            real::Binary::Divide,
             "7/3",
             "-5/11",
-            0,
             (real("7/3") / real("-5/11")).unwrap(),
         ),
-        (
-            ExprBinary::IntegerPower,
-            "7/3",
-            "1",
-            5,
-            real("7/3").powi_i64(5).unwrap(),
-        ),
-        (
-            ExprBinary::IntegerPower,
-            "7/3",
-            "1",
-            -4,
-            real("7/3").powi_i64(-4).unwrap(),
-        ),
     ];
-    for (operation, left, right, parameter, hyper) in binary_cases {
+    for (operation, left, right, hyper) in binary_cases {
         assert_close(
-            expr_binary(operation, left, right, parameter),
+            real::binary_projection(operation, left, right).unwrap(),
             real_f64(hyper),
-            &format!("{operation:?}({left}, {right}, {parameter})"),
+            &format!("{operation:?}({left}, {right})"),
         );
     }
+    for exponent in [5, -4] {
+        assert_close(
+            real::power_projection("7/3", exponent).unwrap(),
+            real_f64(real("7/3").powi_i64(exponent).unwrap()),
+            &format!("(7/3)^{exponent}"),
+        );
+    }
+    assert_close(
+        real::constant_projection(real::Constant::Pi).unwrap(),
+        real_f64(Real::pi()),
+        "pi",
+    );
+    assert_close(
+        real::constant_projection(real::Constant::E).unwrap(),
+        real_f64(Real::e()),
+        "e",
+    );
 
-    assert_close(expr_constant(0), real_f64(Real::pi()), "pi");
-    assert_close(expr_constant(1), real_f64(Real::e()), "e");
-
-    let unary_cases: Vec<(ExprUnary, &str, u32, Real)> = vec![
-        (ExprUnary::Negate, "7/3", 0, -real("7/3")),
-        (ExprUnary::Absolute, "-7/3", 0, real("-7/3").abs()),
-        (ExprUnary::Sqrt, "2", 0, real("2").sqrt().unwrap()),
-        (ExprUnary::Cbrt, "-8", 0, real("-8").cbrt().unwrap()),
-        (ExprUnary::RootN, "81", 4, real("81").root_n(4).unwrap()),
-        (ExprUnary::Exp, "1/3", 0, real("1/3").exp().unwrap()),
-        (ExprUnary::Ln, "7/3", 0, real("7/3").ln().unwrap()),
-        (ExprUnary::Log2, "8", 0, real("8").log2().unwrap()),
-        (ExprUnary::Log10, "1000", 0, real("1000").log10().unwrap()),
-        (ExprUnary::Sin, "1/3", 0, real("1/3").sin()),
-        (ExprUnary::Cos, "1/3", 0, real("1/3").cos()),
-        (ExprUnary::Tan, "1/3", 0, real("1/3").tan().unwrap()),
-        (ExprUnary::Asin, "1/3", 0, real("1/3").asin().unwrap()),
-        (ExprUnary::Acos, "1/3", 0, real("1/3").acos().unwrap()),
-        (ExprUnary::Atan, "1/3", 0, real("1/3").atan().unwrap()),
+    let unary_cases: Vec<(real::Unary, &str, Real)> = vec![
+        (real::Unary::Negate, "7/3", -real("7/3")),
+        (real::Unary::Absolute, "-7/3", real("-7/3").abs()),
+        (real::Unary::Sqrt, "2", real("2").sqrt().unwrap()),
+        (real::Unary::Cbrt, "-8", real("-8").cbrt().unwrap()),
+        (real::Unary::Root(4), "81", real("81").root_n(4).unwrap()),
+        (real::Unary::Exp, "1/3", real("1/3").exp().unwrap()),
+        (real::Unary::Ln, "7/3", real("7/3").ln().unwrap()),
+        (real::Unary::Log2, "8", real("8").log2().unwrap()),
+        (real::Unary::Log10, "1000", real("1000").log10().unwrap()),
+        (real::Unary::Sin, "1/3", real("1/3").sin()),
+        (real::Unary::Cos, "1/3", real("1/3").cos()),
+        (real::Unary::Tan, "1/3", real("1/3").tan().unwrap()),
+        (real::Unary::Asin, "1/3", real("1/3").asin().unwrap()),
+        (real::Unary::Acos, "1/3", real("1/3").acos().unwrap()),
+        (real::Unary::Atan, "1/3", real("1/3").atan().unwrap()),
         (
-            ExprUnary::Square,
+            real::Unary::Square,
             "-7/3",
-            0,
             real("-7/3").powi_i64(2).unwrap(),
         ),
         (
-            ExprUnary::Exp2,
+            real::Unary::Exp2,
             "1/3",
-            0,
             real("2").pow(real("1/3")).unwrap(),
         ),
         (
-            ExprUnary::Exp10,
+            real::Unary::Exp10,
             "1/3",
-            0,
             real("10").pow(real("1/3")).unwrap(),
         ),
         (
-            ExprUnary::Cot,
+            real::Unary::Cot,
             "1/3",
-            0,
             (real("1/3").cos() / real("1/3").sin()).unwrap(),
         ),
     ];
 
-    for (operation, input, degree, hyper) in unary_cases {
+    for (operation, input, hyper) in unary_cases {
         assert_close(
-            expr_unary(operation, input, degree),
+            real::unary_projection(operation, input).unwrap(),
             real_f64(hyper),
-            &format!("{operation:?}({input}, {degree})"),
+            &format!("{operation:?}({input})"),
         );
     }
 }
@@ -328,27 +320,25 @@ fn real_arithmetic_and_elementary_projections_match() {
 /// Check signs against independent expectations at a −128 refinement limit, then compare exact floor and ceiling text.
 fn exact_real_sign_floor_and_ceil_match() {
     let sign_cases = [
-        (ExprUnary::Sqrt, "2", 0, RealSign::Positive),
-        (ExprUnary::Negate, "7/3", 0, RealSign::Negative),
-        (ExprUnary::Sin, "0", 0, RealSign::Zero),
-        (ExprUnary::Ln, "1/2", 0, RealSign::Negative),
-        (ExprUnary::RootN, "-32", 5, RealSign::Negative),
+        (real::Unary::Sqrt, "2", RealSign::Positive),
+        (real::Unary::Negate, "7/3", RealSign::Negative),
+        (real::Unary::Sin, "0", RealSign::Zero),
+        (real::Unary::Ln, "1/2", RealSign::Negative),
+        (real::Unary::Root(5), "-32", RealSign::Negative),
     ];
-    for (operation, input, degree, expected) in sign_cases {
-        let core = expr_sign_unary(operation, input, degree);
-        let expected_number = match expected {
-            RealSign::Negative => -1,
-            RealSign::Zero => 0,
-            RealSign::Positive => 1,
-        };
-        assert_eq!(core, expected_number, "CORE sign {operation:?}({input})");
+    for (operation, input, expected) in sign_cases {
+        assert_eq!(
+            real::sign(operation, input).unwrap(),
+            expected,
+            "CORE sign {operation:?}({input})"
+        );
 
         let hyper = match operation {
-            ExprUnary::Sqrt => real(input).sqrt().unwrap(),
-            ExprUnary::Negate => -real(input),
-            ExprUnary::Sin => real(input).sin(),
-            ExprUnary::Ln => real(input).ln().unwrap(),
-            ExprUnary::RootN => real(input).root_n(degree).unwrap(),
+            real::Unary::Sqrt => real(input).sqrt().unwrap(),
+            real::Unary::Negate => -real(input),
+            real::Unary::Sin => real(input).sin(),
+            real::Unary::Ln => real(input).ln().unwrap(),
+            real::Unary::Root(degree) => real(input).root_n(degree).unwrap(),
             _ => unreachable!(),
         };
         assert_eq!(hyper.refine_sign_until(-128), Some(expected));
@@ -357,12 +347,12 @@ fn exact_real_sign_floor_and_ceil_match() {
     for text in ["0", "1", "-1", "7/3", "-7/3", "1000000000001/10"] {
         let value = real(text);
         assert_eq!(
-            expr_floor_ceil(false, text).unwrap(),
+            real::round(Rounding::Floor, text).unwrap(),
             value.floor_certified().unwrap().to_string(),
             "floor({text})"
         );
         assert_eq!(
-            expr_floor_ceil(true, text).unwrap(),
+            real::round(Rounding::Ceil, text).unwrap(),
             value.ceil_certified().unwrap().to_string(),
             "ceil({text})"
         );
@@ -411,10 +401,127 @@ fn hyperreal_domain_failures_are_typed() {
 #[test]
 fn native_expression_sign_precedes_projection() {
     let tiny = format!("1/1{}", "0".repeat(400));
-    assert_eq!(expr_unary(ExprUnary::Negate, &tiny, 0), 0.0);
-    assert_eq!(expr_sign_unary(ExprUnary::Negate, &tiny, 0), -1);
-    assert_eq!(expr_sign_unary(ExprUnary::Absolute, &tiny, 0), 1);
-    assert_eq!(expr_sign_unary(ExprUnary::RootN, "1", 0), -2);
+    assert_eq!(
+        real::unary_projection(real::Unary::Negate, &tiny).unwrap(),
+        0.0
+    );
+    assert_eq!(
+        real::sign(real::Unary::Negate, &tiny).unwrap(),
+        RealSign::Negative
+    );
+    assert_eq!(
+        real::sign(real::Unary::Absolute, &tiny).unwrap(),
+        RealSign::Positive
+    );
+    assert_eq!(
+        real::sign(real::Unary::Root(0), "1").unwrap_err().status,
+        -2
+    );
+}
+
+/// Fractions on either side of an integer round to the same binary64
+/// value. Integer rounding must retain the side and reverse it on negation.
+#[test]
+fn integer_bounds_survive_lost_fractional_bits() {
+    let below = format!("{}/1{}", "9".repeat(100), "0".repeat(100));
+    let above = format!("1{}1/1{}", "0".repeat(99), "0".repeat(100));
+    for (input, floor, ceil) in [(&below, 0, 1), (&above, 1, 2)] {
+        for (text, lo, hi) in [
+            (input.clone(), floor.to_string(), ceil.to_string()),
+            (
+                format!("-{input}"),
+                (-ceil).to_string(),
+                (-floor).to_string(),
+            ),
+        ] {
+            assert_eq!(real::round(Rounding::Floor, &text).unwrap(), lo);
+            assert_eq!(real::round(Rounding::Ceil, &text).unwrap(), hi);
+            let x = real(&text);
+            assert_eq!(x.floor_certified().unwrap().to_string(), lo);
+            assert_eq!(x.ceil_certified().unwrap().to_string(), hi);
+        }
+    }
+}
+
+/// Unary, binary and power queries must reject overflow before publishing
+/// a projection. A subsequent valid call must still succeed.
+#[test]
+fn nonfinite_projections_are_failures() {
+    let huge = format!("1{}", "0".repeat(400));
+    assert_eq!(
+        real::unary_projection(real::Unary::Absolute, &huge)
+            .unwrap_err()
+            .status,
+        -7
+    );
+    assert_eq!(
+        real::binary_projection(real::Binary::Add, &huge, "1")
+            .unwrap_err()
+            .status,
+        -7
+    );
+    assert_eq!(real::power_projection("10", 400).unwrap_err().status, -7);
+    assert_close(real::power_projection("10", 2).unwrap(), 100., "retry");
+}
+
+/// A direct CORE call can stall before returning an expression. Bound
+/// the child so the failure stays local to this regression.
+#[test]
+fn arccosine_half_angle_avoids_recursion() {
+    /// The child exercises both sides of the reduction threshold.
+    const WORKER: &str = "CSGRS_CORE_ACOS_WORKER";
+    if std::env::var_os(WORKER).is_some() {
+        for (text, x) in [
+            ("-1", -1.0_f64),
+            ("-4/5", -0.8),
+            ("-1/2", -0.5),
+            ("1/2", 0.5),
+            ("4/5", 0.8),
+            ("1", 1.),
+        ] {
+            let angle = real::unary_projection(real::Unary::Acos, text).unwrap();
+            assert_close(angle, x.acos(), text);
+            assert_close(angle, real_f64(real(text).acos().unwrap()), text);
+            assert_eq!(
+                real::sign(real::Unary::Acos, text).unwrap(),
+                if x == 1. {
+                    RealSign::Zero
+                } else {
+                    RealSign::Positive
+                }
+            );
+        }
+        let near = "99999999999999999999/100000000000000000000";
+        let angle = real::unary_projection(real::Unary::Acos, near).unwrap();
+        // The next half-angle series term has relative size below 10^-20.
+        assert_close(angle / 1e-10, std::f64::consts::SQRT_2, near);
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "arccosine_half_angle_avoids_recursion",
+            "--test-threads=1",
+        ])
+        .env(WORKER, "1")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            let _ = child.kill();
+            child.wait().unwrap();
+            panic!("arccosine regression timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && report.contains("1 passed"),
+        "{report}"
+    );
 }
 
 /// CORE writes an escape warning in the working directory when it cannot
@@ -426,10 +533,13 @@ fn unproved_log_sign_is_distinct_from_zero() {
     const WORKER: &str = "CSGRS_CORE_LOG_SIGN_WORKER";
     if std::env::var_os(WORKER).is_some() {
         let near_one = format!("1{}1/1{}", "0".repeat(3999), "0".repeat(4000));
-        let sign = expr_sign_unary(ExprUnary::Ln, &near_one, 0);
+        let sign = real::sign(real::Unary::Ln, &near_one);
         assert!(
-            matches!(sign, 1 | -3),
-            "positive logarithm or explicit refusal required, got {sign}"
+            matches!(
+                sign,
+                Ok(RealSign::Positive) | Err(OracleError { status: -3, .. })
+            ),
+            "positive logarithm or explicit refusal required, got {sign:?}"
         );
         return;
     }
@@ -456,32 +566,57 @@ fn unproved_log_sign_is_distinct_from_zero() {
 #[test]
 fn native_unary_zeros_follow_the_exact_input() {
     for operation in [
-        ExprUnary::Negate,
-        ExprUnary::Absolute,
-        ExprUnary::Square,
-        ExprUnary::Sqrt,
-        ExprUnary::Cbrt,
-        ExprUnary::RootN,
-        ExprUnary::Sin,
-        ExprUnary::Tan,
-        ExprUnary::Asin,
-        ExprUnary::Atan,
+        real::Unary::Negate,
+        real::Unary::Absolute,
+        real::Unary::Square,
+        real::Unary::Sqrt,
+        real::Unary::Cbrt,
+        real::Unary::Root(3),
+        real::Unary::Sin,
+        real::Unary::Tan,
+        real::Unary::Asin,
+        real::Unary::Atan,
     ] {
-        assert_eq!(expr_sign_unary(operation, "0/5", 3), 0, "{operation:?}");
+        assert_eq!(
+            real::sign(operation, "0/5").unwrap(),
+            RealSign::Zero,
+            "{operation:?}"
+        );
     }
     for operation in [
-        ExprUnary::Ln,
-        ExprUnary::Log2,
-        ExprUnary::Log10,
-        ExprUnary::Acos,
+        real::Unary::Ln,
+        real::Unary::Log2,
+        real::Unary::Log10,
+        real::Unary::Acos,
     ] {
-        assert_eq!(expr_sign_unary(operation, "5/5", 0), 0, "{operation:?}");
+        assert_eq!(
+            real::sign(operation, "5/5").unwrap(),
+            RealSign::Zero,
+            "{operation:?}"
+        );
     }
-    assert_eq!(expr_unary(ExprUnary::Acos, "5/5", 0), 0.0);
-    assert_eq!(expr_sign_unary(ExprUnary::RootN, "0", 0), -2);
-    assert!(expr_unary(ExprUnary::RootN, "0", 0).is_nan());
-    assert_eq!(expr_sign_unary(ExprUnary::Cos, "0", 0), 1);
-    assert_eq!(expr_sign_unary(ExprUnary::Exp, "0", 0), 1);
+    assert_eq!(
+        real::unary_projection(real::Unary::Acos, "5/5").unwrap(),
+        0.
+    );
+    assert_eq!(
+        real::sign(real::Unary::Root(0), "0").unwrap_err().status,
+        -2
+    );
+    assert_eq!(
+        real::unary_projection(real::Unary::Root(0), "0")
+            .unwrap_err()
+            .status,
+        -2
+    );
+    assert_eq!(
+        real::sign(real::Unary::Cos, "0").unwrap(),
+        RealSign::Positive
+    );
+    assert_eq!(
+        real::sign(real::Unary::Exp, "0").unwrap(),
+        RealSign::Positive
+    );
 }
 
 /// Incomplete fractions and zero denominators must never reach canonicalization.
@@ -500,7 +635,7 @@ fn rational_text_must_parse_before_normalization() {
             rational::unary(Unary::Absolute, bad).unwrap_err().status,
             -4
         );
-        assert_eq!(expr_floor_ceil(false, bad).unwrap_err().status, -4);
+        assert_eq!(real::round(Rounding::Floor, bad).unwrap_err().status, -4);
         assert_eq!(
             complex::binary(complex::Binary::Add, ("0", "0"), (bad, "1"))
                 .unwrap_err()
@@ -508,9 +643,20 @@ fn rational_text_must_parse_before_normalization() {
             -4
         );
         assert_eq!(complex::norm_squared(("1", bad)).unwrap_err().status, -4);
-        assert!(expr_unary(ExprUnary::Negate, bad, 0).is_nan());
-        assert!(expr_binary(ExprBinary::IntegerPower, "2", bad, 2).is_nan());
-        assert_eq!(expr_sign_unary(ExprUnary::Sin, bad, 0), -2);
+        assert_eq!(
+            real::unary_projection(real::Unary::Negate, bad)
+                .unwrap_err()
+                .status,
+            -4
+        );
+        assert_eq!(
+            real::binary_projection(real::Binary::Add, "2", bad)
+                .unwrap_err()
+                .status,
+            -4
+        );
+        assert_eq!(real::power_projection(bad, 2).unwrap_err().status, -4);
+        assert_eq!(real::sign(real::Unary::Sin, bad).unwrap_err().status, -4);
     }
     assert_eq!(
         rational::parts("0x10/02").unwrap(),
@@ -525,23 +671,37 @@ fn rational_text_must_parse_before_normalization() {
 #[test]
 fn native_expression_domain_checks_precede_construction() {
     for (operation, text) in [
-        (ExprUnary::Sqrt, "-1"),
-        (ExprUnary::RootN, "-3"),
-        (ExprUnary::Ln, "0"),
-        (ExprUnary::Log2, "-1"),
-        (ExprUnary::Log10, "0"),
-        (ExprUnary::Asin, "-2"),
-        (ExprUnary::Acos, "2"),
-        (ExprUnary::Cot, "0"),
+        (real::Unary::Sqrt, "-1"),
+        (real::Unary::Root(2), "-3"),
+        (real::Unary::Ln, "0"),
+        (real::Unary::Log2, "-1"),
+        (real::Unary::Log10, "0"),
+        (real::Unary::Asin, "-2"),
+        (real::Unary::Acos, "2"),
+        (real::Unary::Cot, "0"),
     ] {
-        assert!(expr_unary(operation, text, 2).is_nan());
-        assert_eq!(expr_sign_unary(operation, text, 2), -2);
+        assert_eq!(
+            real::unary_projection(operation, text).unwrap_err().status,
+            -2
+        );
+        assert_eq!(real::sign(operation, text).unwrap_err().status, -2);
     }
-    assert!(expr_binary(ExprBinary::Divide, "1", "0", 0).is_nan());
-    assert!(expr_binary(ExprBinary::IntegerPower, "0", "0", -1).is_nan());
-    assert!(expr_binary(ExprBinary::IntegerPower, "1", "1", i64::MIN).is_nan());
-    assert_eq!(expr_binary(ExprBinary::IntegerPower, "0", "0", 0), 1.0);
-    assert_eq!(expr_unary(ExprUnary::RootN, "-8", 3), -2.0);
+    assert_eq!(
+        real::binary_projection(real::Binary::Divide, "1", "0")
+            .unwrap_err()
+            .status,
+        -2
+    );
+    assert_eq!(real::power_projection("0", -1).unwrap_err().status, -2);
+    assert_eq!(
+        real::power_projection("1", i64::MIN).unwrap_err().status,
+        -2
+    );
+    assert_eq!(real::power_projection("0", 0).unwrap(), 1.);
+    assert_eq!(
+        real::unary_projection(real::Unary::Root(3), "-8").unwrap(),
+        -2.
+    );
 }
 
 /// Round-trip integers across the old 65,535-digit payload boundary.

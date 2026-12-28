@@ -31,6 +31,7 @@
 #include "linear_inputs.h"
 #include "line2_inputs.h"
 #include "rational_inputs.h"
+#include "real_inputs.h"
 #include "triangle_query.h"
 
 namespace {
@@ -145,6 +146,23 @@ double numeric(const CORE::BigInt &value) {
     return value.doubleValue();
 }
 
+template <typename Query>
+int checked_query(Query query) {
+    try {
+        return query();
+    } catch (const std::bad_alloc &) {
+        return -5;
+    } catch (...) {
+        return -4;
+    }
+}
+
+int project(double value, double *out) {
+    if (!std::isfinite(value)) return -7;
+    *out = value;
+    return 0;
+}
+
 }  // namespace
 
 extern "C" int ec_rational_binary(
@@ -234,108 +252,74 @@ static UnaryStatus unary_expression(int operation, const char *text, std::uint32
             if (input == 1) return UnaryStatus::ExactZero;
             break;
     }
-    const CORE::Expr value(input);
-    switch (operation) {
-        case 0: result = -value; break;
-        case 1: result = CORE::abs(value); break;
-        case 2: result = sqrt(value); break;
-        case 3: result = cbrt(value); break;
-        case 4:
-            result = root(value, root_degree);
-            break;
-        case 5: result = exp(value); break;
-        case 6: result = log(value); break;
-        case 7: result = log2(value); break;
-        case 8: result = log10(value); break;
-        case 9: result = sin(value); break;
-        case 10: result = cos(value); break;
-        case 11: result = tan(value); break;
-        case 12: result = asin(value); break;
-        case 13: result = acos(value); break;
-        case 14: result = atan(value); break;
-        case 15: result = value * value; break;
-        case 16: result = exp2(value); break;
-        case 17: result = exp10(value); break;
-        case 18: result = cot(value); break;
-        default: return UnaryStatus::Invalid;
+    if (operation == 13 && (input.cmp(1, 2) > 0 || input.cmp(-1, 2) < 0)) {
+        // CORE's outer acos branch recurses without reducing the argument.
+        // Reduce in BigRat so even 1 - |x| below binary64 survives. The
+        // principal half-angle lies in [0, pi/6) and asin gets an input < 1/2.
+        const bool negative = input < 0;
+        const CORE::BigRat half = (CORE::BigRat(1) - (negative ? -input : input)) / 2;
+        const CORE::Expr angle = 2 * asin(sqrt(CORE::Expr(half)));
+        result = negative ? CORE::pi() - angle : angle;
+    } else {
+        result = real_input::unary(operation, CORE::Expr(input), root_degree);
     }
     return UnaryStatus::Expression;
 }
 
-extern "C" double ec_expr_unary(int operation, const char *text, std::uint32_t root_degree) {
-    try {
+extern "C" int ec_expr_unary_projection(int operation, const char *text,
+                                        std::uint32_t degree, double *out) {
+    if (!out || operation < 0 || operation > 18) return -1;
+    return checked_query([&]() -> int {
         CORE::Expr result;
-        const UnaryStatus status = unary_expression(operation, text, root_degree, result);
-        if (status == UnaryStatus::Invalid) return std::numeric_limits<double>::quiet_NaN();
-        if (status == UnaryStatus::ExactZero) return 0.0;
-        return result.doubleValue();
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+        const UnaryStatus status = unary_expression(operation, text, degree, result);
+        if (status == UnaryStatus::Invalid) return -2;
+        return project(status == UnaryStatus::ExactZero ? 0.0 : result.doubleValue(), out);
+    });
 }
 
-extern "C" double ec_expr_binary(
-    int operation,
-    const char *left,
-    const char *right,
-    std::int64_t integer_parameter) {
-    try {
-        const CORE::BigRat base = rational(left);
-        const CORE::BigRat other = rational(right);
-        if (operation == 3 && other == 0)
-            return std::numeric_limits<double>::quiet_NaN();
-        // CORE takes the absolute exponent in a signed long.
-        if (operation == 4 && ((base == 0 && integer_parameter < 0) ||
-                               integer_parameter <= std::numeric_limits<long>::min() ||
-                               integer_parameter > std::numeric_limits<long>::max()))
-            return std::numeric_limits<double>::quiet_NaN();
-        const CORE::Expr a(base);
-        const CORE::Expr b(other);
-        CORE::Expr result;
-        switch (operation) {
-            case 0: result = a + b; break;
-            case 1: result = a - b; break;
-            case 2: result = a * b; break;
-            case 3: result = a / b; break;
-            case 4: result = pow(a, static_cast<long>(integer_parameter)); break;
-            default: return std::numeric_limits<double>::quiet_NaN();
-        }
-        return result.doubleValue();
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_expr_binary_projection(int operation, const char *left,
+                                         const char *right, double *out) {
+    if (!out || operation < 0 || operation > 3) return -1;
+    return checked_query([&]() -> int {
+        const CORE::BigRat a = rational(left);
+        const CORE::BigRat b = rational(right);
+        if (operation == 3 && b == 0) return -2;
+        return project(real_input::binary(operation, CORE::Expr(a), CORE::Expr(b)).doubleValue(), out);
+    });
 }
 
-extern "C" double ec_expr_constant(int operation) {
-    try {
-        switch (operation) {
-            case 0: return CORE::pi().doubleValue();
-            case 1: return CORE::e().doubleValue();
-            default: return std::numeric_limits<double>::quiet_NaN();
-        }
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_expr_power_projection(const char *text, std::int64_t exponent, double *out) {
+    if (!out) return -1;
+    // CORE negates a negative exponent in signed long arithmetic.
+    if (exponent <= std::numeric_limits<long>::min() ||
+        exponent > std::numeric_limits<long>::max()) return -2;
+    return checked_query([&]() -> int {
+        const CORE::BigRat base = rational(text);
+        if (base == 0 && exponent < 0) return -2;
+        return project(pow(CORE::Expr(base), static_cast<long>(exponent)).doubleValue(), out);
+    });
 }
 
-extern "C" int ec_expr_sign_unary(int operation, const char *text, std::uint32_t root_degree) {
-    try {
+extern "C" int ec_expr_constant_projection(int operation, double *out) {
+    if (!out || operation < 0 || operation > 1) return -1;
+    return checked_query([&]() { return project(real_input::constant(operation).doubleValue(), out); });
+}
+
+extern "C" int ec_expr_sign_unary(int operation, const char *text, std::uint32_t degree) {
+    if (operation < 0 || operation > 18) return -2;
+    return checked_query([&]() -> int {
         CORE::Expr result;
-        const UnaryStatus status = unary_expression(operation, text, root_degree, result);
+        const UnaryStatus status = unary_expression(operation, text, degree, result);
         if (status == UnaryStatus::Invalid) return -2;
         if (status == UnaryStatus::ExactZero) return 0;
         const int sign = CORE::sign(result);
         return sign == 0 ? -3 : sign;
-    } catch (...) {
-        return -2;
-    }
+    });
 }
 
-extern "C" int ec_expr_floor_ceil(
-    int operation,
-    const char *text,
-    OracleTextReceiver out) {
+extern "C" int ec_expr_round(int operation, const char *text, OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
+        if (operation < 0 || operation > 1) return -1;
         const CORE::Expr value = expression(text);
         const CORE::BigInt result = operation == 0 ? CORE::floor(value) : CORE::ceil(value);
         return publish(out, render(result));
@@ -377,23 +361,6 @@ namespace {
 bool square_fits(std::size_t order, bool augmented = false) {
     const std::size_t limit = std::numeric_limits<int>::max() / (augmented ? 4 : 1);
     return !order || order <= limit / order;
-}
-
-template <typename Query>
-int checked_query(Query query) {
-    try {
-        return query();
-    } catch (const std::bad_alloc &) {
-        return -5;
-    } catch (...) {
-        return -4;
-    }
-}
-
-int project(double value, double *out) {
-    if (!std::isfinite(value)) return -7;
-    *out = value;
-    return 0;
 }
 
 int project(const VectorT<CORE::BigRat> &vector, double *out) {

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <limits>
 
 static int remaining = -1;
 
@@ -69,6 +70,26 @@ int main() {
     // Selectors are checked before input conversion. A refusal in
     // comparison must be distinguishable from invalid text or ordering.
     expected.calls = 0;
+    double observation = 91;
+    assert(ec_expr_round(2, "7/3", out) == -1);
+    assert(ec_expr_round(-1, nullptr, out) == -1 && expected.calls == 0);
+    assert(ec_expr_unary_projection(19, nullptr, 0, &observation) == -1);
+    assert(ec_expr_unary_projection(2, "-1", 0, &observation) == -2);
+    assert(ec_expr_binary_projection(4, "2", nullptr, &observation) == -1);
+    assert(ec_expr_binary_projection(3, "1", "0", &observation) == -2);
+    assert(ec_expr_power_projection("1", INT64_MIN, &observation) == -2);
+    assert(ec_expr_constant_projection(2, &observation) == -1);
+    assert(ec_expr_constant_projection(0, nullptr) == -1);
+    assert(ec_expr_sign_unary(-1, "1", 0) == -2);
+    assert(ec_expr_unary_projection(1, text, 0, &observation) == -7);
+    remaining = 0;
+    assert(ec_expr_binary_projection(0, "bad", "1", &observation) == -5);
+    remaining = -1;
+    assert(observation == 91);
+    assert(ec_expr_binary_projection(0, "2", "1", &observation) == 0 && observation == 3);
+    assert(!ec_benchmark_real_new(-1, 0) && !ec_benchmark_real_new(29, 0));
+    assert(!ec_benchmark_real_new(0, std::numeric_limits<double>::quiet_NaN()));
+    assert(!ec_benchmark_real_new(27, 2.5));
     assert(ec_rational_binary(4, nullptr, "1", out) == -1);
     assert(ec_rational_unary(-1, "bad", out) == -1);
     assert(ec_rational_binary(3, "1", "0/7", out) == -3);

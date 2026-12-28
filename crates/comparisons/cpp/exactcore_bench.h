@@ -37,6 +37,12 @@ ec_benchmark_fixture *ec_benchmark_vector_projection_new(size_t count, const int
                                                         const int64_t *right,
                                                         double low, double high);
 
+/* Fixed real cases. Unary on 1/3 (0..18, fifth root), binary on
+ * 7/3 and 5/11 (19..22), seventh power (23), pi and e (24..25),
+ * sine sign (26), floor and ceiling of 7/3 (27..28). Targets must
+ * be finite and the last three require exactly 1, 2 and 3. */
+ec_benchmark_fixture *ec_benchmark_real_new(int operation, double expected);
+
 /* Borrow GMP base-zero strings for setup. Add (0), subtract (1),
  * multiply (2), divide (3) and compare (7) require both operands.
  * Negate (4), absolute (5), reciprocal (6) and parts (8) require

@@ -2,7 +2,6 @@
 //! Segment-to-center distance minus radius measures disk penetration. Boundary
 //! contacts also depend on the finite segment endpoints and selected arc sweep.
 
-use exactcore_hyper_comparison::expr_constant;
 use exactcore_hyper_comparison::lines::{
     between2, line2_horizontal, line2_vertical, segment2_coincident,
 };
@@ -10,6 +9,7 @@ use exactcore_hyper_comparison::metrics::{
     circle2_point_excess_projection, circle2_segment_excess_sign, disk2_gap_projection,
     point2_distance_projection,
 };
+use exactcore_hyper_comparison::real;
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{
     ArcDirection, CardinalPoint, CircularArc, ExplicitArcPointClassification,
@@ -159,7 +159,7 @@ fn cardinal_arc_circle_geometry_and_symbolic_length_match() {
     assert_eq!(arc.start_tangent(), p(0, 5));
     assert_eq!(arc.end_tangent(), p(-5, 0));
     assert_close(
-        2.5 * expr_constant(0),
+        2.5 * real::constant_projection(real::Constant::Pi).unwrap(),
         arc.exact_length().to_f64_lossy().unwrap(),
         "quarter-circle length",
     );

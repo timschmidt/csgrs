@@ -7,8 +7,9 @@
 //!
 //! Inputs are small comparison fixtures. Rational text uses GMP base detection,
 //! including octal for a leading zero. A parse error or zero denominator yields
-//! status −4 for text outputs, −2 for comparison and unary sign, or NaN for
-//! floating observations. Respect each operation's mathematical domain.
+//! status −4 on real and rational queries except rational comparison
+//! (−2). See [`real`] for finite projection, domain and sign limits.
+//! Respect each operation's mathematical domain.
 //! Interior NULs are invalid input. Violated shape assertions panic.
 //! Native assertions and allocator aborts can terminate the process.
 //!
@@ -18,7 +19,8 @@
 //! callback panic (255). CORE's decimal buffer size, including sign,
 //! possible separator and terminator, must fit a C++ int. This is no
 //! bound on arithmetic work or native memory. Floating-point observations lose
-//! exactness and may be NaN on native failure. Integer relations can include
+//! exactness. Check the operation result before using a projection.
+//! Integer relations can include
 //! negative geometric outcomes as well as adapter errors. No common sign test
 //! distinguishes the two. See [`linear`] for the limitations of matrix
 //! and vector observations. [`lines`] and [`spatial`] separate native
@@ -38,7 +40,7 @@
 //! Supply valid divisors and nondegenerate supports where required.
 
 use hyperlimit::{Certainty, PredicateOutcome};
-use std::ffi::{c_char, c_double, c_int, c_void};
+use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -69,6 +71,8 @@ pub mod planar_benchmark;
 pub mod polynomial_benchmark;
 pub mod rational;
 pub mod rational_benchmark;
+pub mod real;
+pub mod real_benchmark;
 /// Checked planar and spatial relations shared across measurement paths.
 mod relation_benchmark;
 pub mod spatial;
@@ -163,21 +167,6 @@ unsafe extern "C" {
     /// Delete the unique native allocation and its captured inputs.
     fn ec_benchmark_fixture_free(fixture: *mut NativeBenchmarkFixture);
 
-    /// Approximate one rational-based expression. Invalid text, degree or domain gives NaN.
-    fn ec_expr_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_double;
-    /// Parse both strings, using the separate signed exponent for integer power.
-    fn ec_expr_binary(
-        operation: c_int,
-        left: *const c_char,
-        right: *const c_char,
-        integer_parameter: i64,
-    ) -> c_double;
-    /// Convert π or e to binary64. Unknown selectors return NaN.
-    fn ec_expr_constant(operation: c_int) -> c_double;
-    /// Return a sign, −2 on invalid input or exception, or −3 on unproved zero.
-    fn ec_expr_sign_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_int;
-    /// Write integer text after floor for selector zero or ceiling otherwise.
-    fn ec_expr_floor_ceil(operation: c_int, value: *const c_char, out: TextReceiver) -> c_int;
     /// Write the integer value of an ascending coefficient array at x.
     fn ec_polynomial_eval(
         coefficients: *const i64,
@@ -308,6 +297,8 @@ impl PreparedBenchmark {
             (native, "ec_benchmark_triangle_new")
         } else if let Some(query) = rational_benchmark::RationalBenchmark::find(operation_id) {
             (query.native(), "ec_benchmark_rational_new")
+        } else if let Some(query) = real_benchmark::RealBenchmark::find(operation_id) {
+            (query.native(), "ec_benchmark_real_new")
         } else if let Some(query) = complex_benchmark::ComplexBenchmark::find(operation_id) {
             (query.native(), "ec_benchmark_complex_new")
         } else if let Some(query) = vector_benchmark::VectorProjection::find(operation_id) {
@@ -410,132 +401,6 @@ fn status_result(status: i32, operation: &'static str) -> Result<(), OracleError
     } else {
         Ok(())
     }
-}
-
-/// Exact-real unary operations common to `Expr` and `Real`.
-#[derive(Clone, Copy, Debug)]
-#[repr(i32)]
-pub enum ExprUnary {
-    /// Change the sign of the rational argument.
-    Negate = 0,
-    /// Take the nonnegative magnitude.
-    Absolute = 1,
-    /// Take the principal square root of a nonnegative argument.
-    Sqrt = 2,
-    /// Take the real cube root.
-    Cbrt = 3,
-    /// Use the separate positive root degree. Even roots require nonnegative input.
-    RootN = 4,
-    /// Raise e to the argument.
-    Exp = 5,
-    /// Take the natural logarithm of a positive argument.
-    Ln = 6,
-    /// Take the base-two logarithm of a positive argument.
-    Log2 = 7,
-    /// Take the base-ten logarithm of a positive argument.
-    Log10 = 8,
-    /// Evaluate sine in radians.
-    Sin = 9,
-    /// Evaluate cosine in radians.
-    Cos = 10,
-    /// Evaluate tangent where cosine is nonzero.
-    Tan = 11,
-    /// Return the principal arcsine in radians on [−1, 1].
-    Asin = 12,
-    /// Return the principal arccosine in radians on [−1, 1].
-    Acos = 13,
-    /// Return the principal arctangent in radians.
-    Atan = 14,
-    /// Multiply the argument by itself.
-    Square = 15,
-    /// Raise two to the argument.
-    Exp2 = 16,
-    /// Raise ten to the argument.
-    Exp10 = 17,
-    /// Evaluate cotangent where sine is nonzero.
-    Cot = 18,
-}
-
-/// Exact-real binary operations common to `Expr` and `Real`.
-#[derive(Clone, Copy, Debug)]
-#[repr(i32)]
-pub enum ExprBinary {
-    /// Sum the rational-based expressions.
-    Add = 0,
-    /// Subtract the right expression from the left.
-    Subtract = 1,
-    /// Multiply the expressions.
-    Multiply = 2,
-    /// Divide by a nonzero right expression.
-    Divide = 3,
-    /// Raise the left expression to the separate integer exponent. Both inputs are parsed.
-    IntegerPower = 4,
-}
-
-/// Recognize exact zeros on rational inputs before constructing the unary
-/// expression, including acos(1). Otherwise return CORE's binary64 projection,
-/// which may underflow. Invalid text, degree or real domain, input allocation
-/// refusal and caught exceptions give NaN.
-pub fn expr_unary(operation: ExprUnary, value: &str, root_degree: u32) -> f64 {
-    let Ok(value) = c_string(value, "expr_unary", -4) else {
-        return f64::NAN;
-    };
-    // SAFETY: the C string lives through the call.
-    unsafe { ec_expr_unary(operation as i32, value.as_ptr(), root_degree) }
-}
-
-/// Convert a binary CORE expression to binary64. Invalid text, division by zero
-/// and negative powers of zero give NaN. Integer power parses both inputs and
-/// uses the separate exponent. Input allocation refusal gives NaN.
-/// Its magnitude must fit a C++ long or the result
-/// is NaN. Keep it small because CORE builds a factor per repetition.
-pub fn expr_binary(operation: ExprBinary, left: &str, right: &str, integer_parameter: i64) -> f64 {
-    let Ok(left) = c_string(left, "expr_binary", -4) else {
-        return f64::NAN;
-    };
-    let Ok(right) = c_string(right, "expr_binary", -4) else {
-        return f64::NAN;
-    };
-    // SAFETY: both C strings live through the call.
-    unsafe {
-        ec_expr_binary(
-            operation as i32,
-            left.as_ptr(),
-            right.as_ptr(),
-            integer_parameter,
-        )
-    }
-}
-
-/// Returns CORE's approximation of π (`0`) or e (`1`).
-pub fn expr_constant(operation: i32) -> f64 {
-    // SAFETY: this function has no pointer arguments.
-    unsafe { ec_expr_constant(operation) }
-}
-
-/// Return the unary sign (−1, 0 or 1) on valid rational inputs. Exact
-/// rational argument identities establish zeros. Other signs come from
-/// CORE before binary64 projection. CORE can assert a conditional zero at
-/// its refinement limit. Such a zero returns −3, while an invalid root
-/// degree, domain violation, invalid text, refused input copy or caught
-/// exception returns −2.
-/// Neither code denotes a sign.
-/// CORE supplies no separate certainty receipt and can log diagnostics.
-pub fn expr_sign_unary(operation: ExprUnary, value: &str, root_degree: u32) -> i32 {
-    let Ok(value) = c_string(value, "expr_sign_unary", -2) else {
-        return -2;
-    };
-    // SAFETY: the C string lives through the call.
-    unsafe { ec_expr_sign_unary(operation as i32, value.as_ptr(), root_degree) }
-}
-
-/// Computes exact floor (`false`) or ceil (`true`) through CORE `Expr`.
-pub fn expr_floor_ceil(ceil: bool, value: &str) -> Result<String, OracleError> {
-    let value = c_string(value, "expr_floor_ceil", -4)?;
-    text_output("expr_floor_ceil", |out| {
-        // SAFETY: all terminated inputs live through the synchronous call.
-        unsafe { ec_expr_floor_ceil(i32::from(ceil), value.as_ptr(), out) }
-    })
 }
 
 /// Evaluates an ascending-coefficient integer polynomial in CORE.

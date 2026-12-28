@@ -229,6 +229,14 @@ fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
             query.id()
         );
     }
+    assert!(benchmark_source.contains("for query in REAL_BENCHMARKS"));
+    for query in exactcore_hyper_comparison::real_benchmark::REAL_BENCHMARKS {
+        assert!(
+            benchmark_ids.insert(query.id().to_owned()),
+            "duplicate real case {}",
+            query.id()
+        );
+    }
     let memory_ids = COMPARABLE_OPERATION_IDS
         .iter()
         .map(|id| (*id).to_owned())
@@ -388,6 +396,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         }
         // These active regressions check the distinct outcomes directly.
         let active_witness = match identifier.as_str() {
+            "real-unary" => Some("arccosine_half_angle_avoids_recursion"),
             "rational-unary" => Some("negative_reciprocal_needs_normalization"),
             "path-contained-segment" => {
                 Some("disk_penetration_preserves_distinct_segment_boundary_contacts")
@@ -451,6 +460,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
 
     let expected_divergences = [
         "rational-unary",
+        "real-unary",
         "matrix-determinant",
         "matrix-adjugate-inverse",
         "line-relations-2d",
@@ -522,6 +532,11 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
             "query.hyper_runner()",
         ),
         (
+            "for query in REAL_BENCHMARKS {",
+            "real_benchmark",
+            "query.hyper_runner()",
+        ),
+        (
             "for query in VECTOR_PROJECTIONS {",
             "vector_benchmark",
             "query.hyper_runner()",
@@ -548,6 +563,12 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     benches.push_str(body);
     for symbol in declared {
         let wrappers: &[&str] = match symbol.as_str() {
+            "ec_expr_unary_projection" => &["real::unary_projection"],
+            "ec_expr_binary_projection" => &["real::binary_projection"],
+            "ec_expr_power_projection" => &["real::power_projection"],
+            "ec_expr_constant_projection" => &["real::constant_projection"],
+            "ec_expr_sign_unary" => &["real::sign"],
+            "ec_expr_round" => &["real::round"],
             "ec_rational_binary" => &["rational::binary"],
             "ec_rational_unary" => &["rational::unary"],
             "ec_rational_compare" => &["rational::compare"],
@@ -822,7 +843,14 @@ fn checked_fixtures_replace_the_unchecked_runs() {
     ] {
         assert!(COMPARABLE_OPERATION_IDS.contains(&id));
     }
-    assert_eq!(count, 45);
+    for query in exactcore_hyper_comparison::real_benchmark::REAL_BENCHMARKS {
+        assert!(COMPARABLE_OPERATION_IDS.contains(&query.id()));
+        assert_eq!(
+            query.id().ends_with(".checked"),
+            query.id() != "real.sin_sign"
+        );
+    }
+    assert_eq!(count, 73);
 }
 
 /// Cross-check the August suite rows, historical counterexamples and headline.

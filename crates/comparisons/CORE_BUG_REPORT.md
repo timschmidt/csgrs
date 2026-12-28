@@ -10,7 +10,9 @@ the serial reproducer found 40 failed checks and passed four
 controls. Several checks exercise the same underlying problem.
 A separate allocation probe found a reference count of 1 for two owners.
 Three separate template instantiations failed to compile. Two
-invalid-input probes exited the calling process. The table IDs
+invalid-input probes exited the calling process. Separate probes
+timed out on four arccosines and observed a zero sign with an
+escape warning on a positive logarithm. The table IDs
 match the program output. The counts include the contract questions
 below. All results refer to the pinned revision.
 
@@ -86,6 +88,30 @@ separate probe below exercises just the scalar and exits before
 destruction on failure. A possible fix is to allocate the copy
 first, then decrement the original count and install the new
 pointer. A retry should change only the requesting value.
+
+**E1.** The four direct `acos` calls below did not finish
+construction within two seconds apiece. The same executable
+completed `acos(1/2)`. The branch at `inc/CORE/Expr.h:351–361`
+recurses when |x| ≥ 1/√2. The new argument
+√((1 + √(1 − x²))/2) is at least 1/√2 for every such x.
+Consequently the reduction cannot reach the other branches
+in exact arithmetic. Both endpoints map to 1/√2. Multiplying a
+nonnegative angle by the sign of a negative argument cannot
+produce the principal arccosine in [0, π].
+
+One alternative for this branch is to compute
+t = 2 asin(√((1 − |x|)/2)) and return t for x positive or π − t
+for x negative. The asin argument is smaller than 1/2 throughout
+the branch. Expected values for the four probes are approximately
+0.6435011087932844, 2.498091544796509, π and zero, respectively.
+
+**E2.** On the positive rational 1 + 10⁻⁴⁰⁰⁰, the logarithm is
+strictly positive. The separate sign probe below obtained zero
+with warnings in `Core_Diagnostics` from `inc/CORE/ExprRep.h:517–518`.
+CORE reports that it hit the escape bound and conditions its
+answer on the value being zero. Is there a supported way to
+distinguish this result from a proved zero without reading a log?
+This is a question about the sign interface at a refinement limit.
 
 ## Geometry
 
@@ -164,12 +190,21 @@ g++ "${flags[@]}" core.cpp "${sources[@]}" -lmpfr -lgmp -o core-check
 Run the following commands individually in the same shell.
 The ordinary test returns 1 if any check fails. Run the two
 constructor probes separately because the process exits inside
-CORE. The last three commands should compile on a corrected build.
+CORE. Run the angle and log probes in a scratch directory on Linux.
+The angle loop uses GNU timeout and a 512 MiB address-space limit.
+Exit 124 records a timeout. The timeout and log observations are
+separate from the serial check count. The last three commands should compile on a corrected build.
 
 ```bash
 ./core-check
 ./core-check flat
 ./core-check repeat point
+./core-check acos 1/2
+for x in 4/5 -4/5 -1 1; do
+  (ulimit -v 524288; timeout -k 1 2 ./core-check acos "$x")
+  echo "$x exit $?"
+done
+./core-check log-sign
 g++ "${flags[@]}" -DCHECK_COPY core.cpp "${sources[@]}" -lmpfr -lgmp -o copy-check
 ./copy-check
 g++ "${flags[@]}" -DCHECK_DOT -fsyntax-only core.cpp
@@ -229,7 +264,7 @@ void check(const char* label, const T& actual, int expected) {
               << " got " << actual << " expected " << expected << '\n';
 }
 
-int main(int argc, char**) {
+int main(int argc, char** argv) {
     using R = CORE::BigRat;
     using M = MatrixT<R>;
     using Z = CORE::BigInt;
@@ -245,6 +280,22 @@ int main(int argc, char**) {
     VectorT<CORE::Expr> v(3);
     (void)v.norm();
 #endif
+    if (argc == 3 && std::string(argv[1]) == "acos") {
+        const CORE::Expr x(R{argv[2]});
+        std::cout << "E1 constructing acos " << argv[2] << std::endl;
+        const auto angle = acos(x);
+        std::cout << "E1 constructed" << std::endl;
+        std::cout << angle.doubleValue() << std::endl;
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "log-sign") {
+        const std::string text = "1" + std::string(3999,'0') + "1/1"
+                               + std::string(4000,'0');
+        const CORE::Expr x(R{text});
+        const int sign = CORE::sign(log(x));
+        std::cout << "E2 sign " << sign << " expected 1" << std::endl;
+        return 0;
+    }
     const Point2d o(0,0), x(1,0), y(0,1);
     if (argc > 1) {
         Circle2d invalid(o, x, argc == 2 ? Point2d(2,0) : o);

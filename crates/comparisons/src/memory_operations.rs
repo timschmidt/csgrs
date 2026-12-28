@@ -10,17 +10,16 @@ use std::hint::black_box;
 use crate::complex_benchmark::ComplexBenchmark;
 use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
 use hypermesh::MeshContext;
-use hyperreal::{Rational, Real, RealSign};
+use hyperreal::Real;
 
 use crate::determinant_benchmark as checks;
 use crate::linear_benchmark::LinearProjection;
 use crate::matrix_benchmark::{self as matrices, matrix3, matrix4};
 use crate::vector_benchmark::VectorProjection;
 use crate::{
-    COMPARABLE_OPERATION_IDS, ExprBinary, ExprUnary, cubic_benchmark, curve_benchmark,
-    mesh_benchmark, mesh_benchmark::p3, path_benchmark, planar_benchmark,
-    planar_benchmark::point as p2, polynomial_benchmark as poly,
-    rational_benchmark::RationalBenchmark,
+    COMPARABLE_OPERATION_IDS, cubic_benchmark, curve_benchmark, mesh_benchmark, mesh_benchmark::p3,
+    path_benchmark, planar_benchmark, planar_benchmark::point as p2, polynomial_benchmark as poly,
+    rational_benchmark::RationalBenchmark, real_benchmark::RealBenchmark,
 };
 
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
@@ -48,7 +47,7 @@ impl HyperMemoryOperation {
         }
         let runner = RationalBenchmark::find(id)
             .map(RationalBenchmark::hyper_runner)
-            .or_else(|| real_runner(id))
+            .or_else(|| RealBenchmark::find(id).map(RealBenchmark::hyper_runner))
             .or_else(|| ComplexBenchmark::find(id).map(ComplexBenchmark::hyper_runner))
             .or_else(|| linear_runner(id))
             .or_else(|| relation_runner(id))
@@ -74,120 +73,9 @@ impl HyperMemoryOperation {
     }
 }
 
-/// Parse a fixed fraction exactly and panic if the fixture text is invalid.
-fn rational(text: &str) -> Rational {
-    text.parse().expect("fixed rational fixture")
-}
-
-/// Embed a parsed rational literal in a real expression without binary64 conversion.
-fn real(text: &str) -> Real {
-    Real::new(rational(text))
-}
-
 /// Lift one signed integer coefficient or coordinate exactly.
 fn r(value: i64) -> Real {
     Real::from(value)
-}
-
-/// Retain the rational arguments of symbolic operations. Unary probes use 1/3,
-/// the sign probe refines its sine to −128, and rounding certifies floor or
-/// ceiling of 7/3. Unexpected arithmetic errors in unwrapped calls panic.
-fn real_runner(id: &str) -> Option<Runner> {
-    let unary = match id {
-        "real.negate" => Some(ExprUnary::Negate),
-        "real.absolute" => Some(ExprUnary::Absolute),
-        "real.sqrt" => Some(ExprUnary::Sqrt),
-        "real.cbrt" => Some(ExprUnary::Cbrt),
-        "real.root_n" => Some(ExprUnary::RootN),
-        "real.exp" => Some(ExprUnary::Exp),
-        "real.ln" => Some(ExprUnary::Ln),
-        "real.log2" => Some(ExprUnary::Log2),
-        "real.log10" => Some(ExprUnary::Log10),
-        "real.sin" => Some(ExprUnary::Sin),
-        "real.cos" => Some(ExprUnary::Cos),
-        "real.tan" => Some(ExprUnary::Tan),
-        "real.asin" => Some(ExprUnary::Asin),
-        "real.acos" => Some(ExprUnary::Acos),
-        "real.atan" => Some(ExprUnary::Atan),
-        "real.square" => Some(ExprUnary::Square),
-        "real.exp2" => Some(ExprUnary::Exp2),
-        "real.exp10" => Some(ExprUnary::Exp10),
-        "real.cot" => Some(ExprUnary::Cot),
-        _ => None,
-    };
-    if let Some(operation) = unary {
-        let input = real("1/3");
-        return Some(Box::new(move || match operation {
-            ExprUnary::Negate => drop(black_box(-input.clone())),
-            ExprUnary::Absolute => drop(black_box(input.clone().abs())),
-            ExprUnary::Sqrt => drop(black_box(input.clone().sqrt().unwrap())),
-            ExprUnary::Cbrt => drop(black_box(input.clone().cbrt().unwrap())),
-            ExprUnary::RootN => drop(black_box(input.clone().root_n(5).unwrap())),
-            ExprUnary::Exp => drop(black_box(input.clone().exp().unwrap())),
-            ExprUnary::Ln => drop(black_box(input.clone().ln().unwrap())),
-            ExprUnary::Log2 => drop(black_box(input.clone().log2().unwrap())),
-            ExprUnary::Log10 => drop(black_box(input.clone().log10().unwrap())),
-            ExprUnary::Sin => drop(black_box(input.clone().sin())),
-            ExprUnary::Cos => drop(black_box(input.clone().cos())),
-            ExprUnary::Tan => drop(black_box(input.clone().tan().unwrap())),
-            ExprUnary::Asin => drop(black_box(input.clone().asin().unwrap())),
-            ExprUnary::Acos => drop(black_box(input.clone().acos().unwrap())),
-            ExprUnary::Atan => drop(black_box(input.clone().atan().unwrap())),
-            ExprUnary::Square => drop(black_box(input.clone().powi_i64(2).unwrap())),
-            ExprUnary::Exp2 => drop(black_box(r(2).pow(input.clone()).unwrap())),
-            ExprUnary::Exp10 => drop(black_box(r(10).pow(input.clone()).unwrap())),
-            ExprUnary::Cot => drop(black_box(
-                (input.clone().cos() / input.clone().sin()).unwrap(),
-            )),
-        }));
-    }
-
-    let binary = match id {
-        "real.add" => Some(ExprBinary::Add),
-        "real.subtract" => Some(ExprBinary::Subtract),
-        "real.multiply" => Some(ExprBinary::Multiply),
-        "real.divide" => Some(ExprBinary::Divide),
-        "real.powi" => Some(ExprBinary::IntegerPower),
-        _ => None,
-    };
-    if let Some(operation) = binary {
-        let left = real("7/3");
-        let right = real("5/11");
-        return Some(Box::new(move || match operation {
-            ExprBinary::Add => drop(black_box(left.clone() + right.clone())),
-            ExprBinary::Subtract => drop(black_box(left.clone() - right.clone())),
-            ExprBinary::Multiply => drop(black_box(left.clone() * right.clone())),
-            ExprBinary::Divide => drop(black_box((left.clone() / right.clone()).unwrap())),
-            ExprBinary::IntegerPower => drop(black_box(left.clone().powi_i64(7).unwrap())),
-        }));
-    }
-
-    match id {
-        "real.pi" => Some(Box::new(|| drop(black_box(Real::pi())))),
-        "real.e" => Some(Box::new(|| drop(black_box(Real::e())))),
-        "real.sin_sign" => {
-            let input = real("1/3");
-            Some(Box::new(move || {
-                assert_eq!(
-                    black_box(input.clone().sin().refine_sign_until(-128)),
-                    Some(RealSign::Positive)
-                );
-            }))
-        }
-        "real.floor" => {
-            let input = real("7/3");
-            Some(Box::new(move || {
-                drop(black_box(input.floor_certified().unwrap()));
-            }))
-        }
-        "real.ceil" => {
-            let input = real("7/3");
-            Some(Box::new(move || {
-                drop(black_box(input.ceil_certified().unwrap()));
-            }))
-        }
-        _ => None,
-    }
 }
 
 /// Use the timing closures for every projected vector or matrix result.

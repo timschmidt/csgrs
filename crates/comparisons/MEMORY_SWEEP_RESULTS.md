@@ -1,5 +1,10 @@
 # exactCorelib / Hyper complete memory-sweep results
 
+For the 26 real projection cases, only the one-shot CORE path
+requested a binary64 value. Retained CORE and Hyper could stop at
+expression construction. The [current cases](INTEGRATION.md#real-expressions)
+check the projected value on every call.
+
 The archived rational workloads used a positive reciprocal input
 and omitted the [current exact checks](INTEGRATION.md#rational-arithmetic).
 CORE can give a wrong sign for negative inputs before normalization.

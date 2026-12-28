@@ -18,6 +18,16 @@ export function measurementWarning(operation, tier = "retained") {
   if (/^matrix[34]\.inverse$/.test(operation)) return "historical-mismatch";
   if (/^matrix[34]\.(determinant(_projection)?|inverse_products)$/.test(operation)) return "divergent-family";
 
+  // Only the old one-shot CORE path forced a binary64 approximation.
+  if (operation.startsWith("real.") && [
+    "negate", "absolute", "sqrt", "cbrt", "root_n", "exp", "ln", "log2", "log10",
+    "sin", "cos", "tan", "asin", "acos", "atan", "square", "exp2", "exp10", "cot",
+    "add", "subtract", "multiply", "divide", "powi", "pi", "e",
+  ].includes(operation.slice(5))) {
+    return tier === "adapter" ? "historical-mismatch" : "historical-proxy";
+  }
+  if (operation === "real.acos.checked") return "divergent-family";
+
   // Checked fixtures add result validation and retain all Rust inputs.
   // The family limitations also apply to the archived measurements.
   operation = operation.replace(/\.checked$/, "");

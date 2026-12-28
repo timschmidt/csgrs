@@ -179,7 +179,38 @@ fn input_and_output_refusals_are_recoverable() {
     use exactcore_hyper_comparison::{
         complex, polynomial_eval,
         rational::{self, Binary, Unary},
+        real,
     };
+    check_reservations(
+        "expr_unary_projection",
+        1,
+        || real::unary_projection(real::Unary::Absolute, "-2"),
+        2.,
+    );
+    check_reservations(
+        "expr_binary_projection",
+        2,
+        || real::binary_projection(real::Binary::Add, "2", "3"),
+        5.,
+    );
+    check_reservations(
+        "expr_power_projection",
+        1,
+        || real::power_projection("2", 3),
+        8.,
+    );
+    check_reservations(
+        "expr_sign_unary",
+        1,
+        || real::sign(real::Unary::Negate, "2"),
+        hyperreal::RealSign::Negative,
+    );
+    check_reservations(
+        "expr_round",
+        2,
+        || real::round(real::Rounding::Ceil, "7/3"),
+        "3".into(),
+    );
     check_reservations(
         "polynomial_eval",
         1,

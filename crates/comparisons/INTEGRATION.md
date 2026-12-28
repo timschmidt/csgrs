@@ -77,6 +77,51 @@ contract questions distinct. Record any later successful retest
 beside the affected ID with its revision. Adapter errors and timing
 mismatches belong in the comparison records.
 
+## Real expressions
+
+Use [`real`](src/real.rs) on small rational literals with one native
+test thread. `Unary::Root(n)` carries its degree. Integer powers take
+a base and signed exponent. CORE builds a product with work growing
+with the absolute exponent, which must fit a signed C++ long.
+There is no work limit. Zero to power zero gives one.
+
+The projection calls publish one finite binary64 value on success.
+They reject invalid real domains (−2), malformed input or other
+caught exceptions (−4), caught allocation failure (−5) and nonfinite
+results (−7). Null output or invalid projection and rounding selectors
+give −1. The sign call reserves −1 for a negative answer and returns
+−2 for an invalid selector. Native termination remains possible.
+A fraction as small as 10⁻⁴⁰⁰ projects to zero but retains a nonzero
+sign. The oracle accepts zero signs only with a rational witness.
+It refuses CORE's unwitnessed zero for ln(1 + 10⁻⁴⁰⁰⁰) with −3.
+
+The pinned CORE fails to reduce some arccosine arguments. For
+1/2 < |x| ≤ 1, the oracle computes `u = (1 − |x|)/2` exactly before
+constructing the expression. With `t = 2 asin(sqrt(u))`, the
+principal angle is t for positive x and π − t for negative x.
+The cosine double-angle identity gives cos(t) = |x| and t lies
+in [0, π/3). The exact zero at +1 is handled first. See the
+[bounded regression](tests/scalars.rs) and the independent
+[CORE probes E1 and E2](CORE_BUG_REPORT.md#arithmetic).
+
+The [29 real cases](src/real_benchmark.rs) use unary input 1/3
+(including the fifth root), binary inputs 7/3 and 5/11 and the
+seventh power of 7/3. Constants have no operands. All three paths
+check each of the 26 projections against a 256-bit MPFR reference
+rounded to binary64, allowing absolute error at most
+`2e-12 * max(1, abs(target))`. CORE uses `doubleValue` and Hyper
+uses `to_f64_lossy`. Caching and host shortcuts remain possible.
+This tolerance gives no exactness guarantee. The arccosine case
+at 1/3 passes through CORE directly and retains the family warning.
+
+The other cases require the positive sign of sin(1/3), floor 2 and
+ceiling 3 for 7/3. The one-shot rounding path includes decimal
+transport. Retained loops compare native integers. The sign key
+remains `real.sin_sign`. The other keys now end in `.checked`.
+In archived projection runs only the one-shot CORE path requested
+binary64. The analyzers mark these adapter pairs as historical
+mismatches and retained pairs as construction proxies.
+
 ## Rational arithmetic
 
 [The Rust oracle](src/rational.rs) accepts small GMP base-zero
@@ -576,8 +621,9 @@ The [sign adapter](cpp/exactcore_oracle.cpp) first handles rational
 arguments that give an exact zero. Checking before construction also
 avoids the stall reproduced for acos(1). CORE can assert a conditional zero at
 its refinement limit. The adapter returns −3 for a zero without such a
-witness, and −2 on an invalid selector, invalid root degree or caught
-exception. For example, the pinned library asserted zero for
+witness and −2 on an invalid selector or domain. The [real queries](#real-expressions)
+distinguish caught allocation failures (−5) from other exceptions (−4).
+The pinned library asserted zero for
 ln(1 + 10⁻⁴⁰⁰⁰). Its warning goes to a local diagnostic file, so the
 regression runs in an isolated temporary directory. The API supplies no
 general termination or certainty guarantee for transcendental signs.

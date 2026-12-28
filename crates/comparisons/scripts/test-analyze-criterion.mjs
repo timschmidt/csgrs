@@ -103,6 +103,19 @@ test("polynomial and geometric eligibility survives Criterion report generation"
       "path.circle_point_membership", "path.circle_circle_relation",
     ]) expected[id + suffix] = "adapted";
   }
+  const projections = [
+    "real.negate", "real.absolute", "real.sqrt", "real.cbrt",
+    "real.root_n", "real.exp", "real.ln", "real.log2",
+    "real.log10", "real.sin", "real.cos", "real.tan",
+    "real.asin", "real.acos", "real.atan", "real.square",
+    "real.exp2", "real.exp10", "real.cot", "real.add",
+    "real.subtract", "real.multiply", "real.divide", "real.powi",
+    "real.pi", "real.e",
+  ];
+  for (const id of projections) {
+    expected[id] = "historical-proxy";
+    expected[id + ".checked"] = id === "real.acos" ? "divergent-family" : "matched";
+  }
   const measures = ["vector2.wedge", "geometry2.area", "geometry3.volume"];
   for (const id of measures) expected[id] = "historical-proxy";
   for (const id of [
@@ -142,7 +155,7 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     });
     const { rows } = JSON.parse(output);
     const statuses = Object.fromEntries(rows.map((row) => [row.operation, row.semanticStatus]));
-    for (const id of [...vectors, ...measures, ...arrays]) {
+    for (const id of [...vectors, ...measures, ...arrays, ...projections]) {
       expected[id] = tier === "adapter" ? "historical-mismatch" : "historical-proxy";
     }
     assert.deepEqual(statuses, {
@@ -175,6 +188,7 @@ test("both memory tables qualify archived polynomial and geometry workloads", ()
     check("matrix" + order + ".determinant", "divergent-family");
   }
   for (const id of arrays) check(id, "historical-proxy");
+  check("real.sqrt", "historical-proxy");
   check("rational.reciprocal", "divergent-family");
   check("complex.norm_squared", "adapted");
   check("polynomial.derivative", "historical-proxy");

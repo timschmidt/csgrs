@@ -281,6 +281,11 @@ algorithmic contracts can differ, as detailed in the retained report.
 
 ## Findings captured as regressions
 
+The [real oracle](INTEGRATION.md#real-expressions) distinguishes
+finite approximations, signs and integer bounds. It reduces large
+arccosine arguments before construction and refuses a native zero
+sign without an exact witness.
+
 The [rational oracle](INTEGRATION.md#rational-arithmetic) returns
 canonical decimal text and compares fractions with `Ordering`.
 The raw CORE reciprocal of a negative value can report a positive

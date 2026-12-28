@@ -64814,6 +64814,100 @@ Local evidence branch `rustdoc-rational-arithmetic-20261228` at
 `4fae8f4c344d932128af8a00a286cd64d2ff78f1` retains `docs/evidence/2026-12-28-rational-arithmetic`
 (127 files, 570,721 bytes, digest `f19c56689fc29d7f17221a9f68dc880e9730fc9dc4e6bb1dfd971b5f0b3139e9`).
 
+## Real expression observations (28 December 2026)
+
+Followed [rational arithmetic](#rational-arithmetic-and-ordering-28-december-2026)
+into the comparison harness. Under P6, P28–30 and P35–37 the
+harness owns the query domain, failure signaling and observation
+used to compare implementations. Reviewed small rational literals,
+integer powers, constants, unary signs and directed integer rounding
+on one test thread. These calls have no general work bound.
+
+**Reproduction.** On `8221f5dae` the adapter returned NaN for
+degree zero, malformed input and a zero divisor. Rounding selector
+2 silently returned the ceiling of 7/3. The one-shot CORE workload
+projected its result while the Hyper and retained CORE workloads
+could stop at expression construction. The new family classification
+and historical warnings failed one manifest and two Node tests
+on the parent.
+
+**Upstream record.** Rebuilt the program in
+`crates/comparisons/CORE_BUG_REPORT.md` directly against CORE
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838`, with all 85 input
+digests verified. The main program repeated 40 discrepancies
+including contract questions and four passing controls. Separate
+probes repeated three template compilation failures, two constructor
+exits and an incorrect shared owner count. E1 timed out in construction
+for acos of ±4/5 and ±1, with a two-second limit per process and
+a successful 1/2 control. E2 returned zero for the strictly positive
+ln(1 + 10⁻⁴⁰⁰⁰). The isolated diagnostic records the escape bound
+and conditional zero. E2 asks how callers can observe the distinction.
+
+Reviewed all of `crates/comparisons/src/real.rs` and
+`crates/comparisons/cpp/real_inputs.h`. Checked the FFI declarations,
+status paths and input lifetimes in `crates/comparisons/src/lib.rs`,
+`crates/comparisons/cpp/exactcore_oracle.cpp` and
+`crates/comparisons/cpp/exactcore_oracle.h`. The half-angle reduction
+forms 1 − |x| as a rational before taking the root. The maintained
+child test bounds the call and checks the principal angles, signs,
+threshold and near-one input. The explicit sign query rejects a
+conditional zero. Verified overflow, underflow, degree and exponent
+guards and rounding at ±1 with perturbations of 10⁻¹⁰⁰ in
+`crates/comparisons/tests/scalars.rs`. Checked refusal, untouched
+outputs and retry in `crates/comparisons/tests/native_allocations.cpp`
+and `crates/comparisons/tests/oracle_storage.rs`. Followed the
+constant query into `crates/comparisons/tests/paths.rs` and corrected
+the nonfinite callback description in `crates/comparisons/src/planar_benchmark.rs`.
+
+Reviewed all of `crates/comparisons/src/real_benchmark.rs` including
+its expanded tests. Traced conversion shortcuts and rounding through
+`crates/hyperreal/src/real/convert.rs`,
+`crates/hyperreal/src/real/arithmetic/representation.rs` and
+`crates/hyperreal/src/real/arithmetic/elementary_functions.rs`.
+Checked all 29 selectors, deliberately incorrect targets and repeated
+calls through `crates/comparisons/cpp/exactcore_bench.cpp` and
+`crates/comparisons/cpp/exactcore_bench.h`. The 26 fixed CORE
+projections matched the parent output to 17 significant digits and
+passed the tolerance against separate 256-bit MPFR calculations.
+The [memory records](feature-tradeoffs.md#real-expression-observations-28-december-2026)
+show the additional cost of evaluating the results.
+
+Checked the [migration](../MIGRATIONS.md#real-comparison-queries-2026-12-28)
+through `crates/comparisons/benches/comparable.rs`,
+`crates/comparisons/src/memory_operations.rs`,
+`crates/comparisons/src/operation_catalog.rs` and
+`crates/comparisons/src/bin/memory_sweep.rs`. Matched 57 oracle
+and 11 retained calls against `crates/comparisons/tests/coverage_manifest.rs`,
+`crates/comparisons/coverage/comparable-api.tsv` and
+`crates/comparisons/COMPARISON_REPORT.md`. Verified the historical
+projection warnings in `crates/comparisons/scripts/measurement-status.mjs`
+and `crates/comparisons/scripts/test-analyze-criterion.mjs` against
+both timing tiers and the old and current memory data. The
+[guide](../../crates/comparisons/INTEGRATION.md#real-expressions)
+records the tolerance and its limits.
+
+**Validation.** Serialized comparison tests passed 226 with 18
+ignored under all features and 184 with 13 ignored by default.
+Targeted release tests passed 122 with one ignored. Passed 417
+benchmark smoke cases, 13 paired quick workloads, 20 Node and
+26 Python tests including an optimized repeat, all-target all-feature
+comparison Clippy with warnings denied, formatting, 14 interval
+and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 571 library declarations, 54 fields, 52 private and 41
+public derived methods and links on 383 private and 220 public
+pages. Checked 152 worker declarations, 49 fields, 19 derived
+methods and links on 76 pages. Checked test and benchmark JSON
+and matched 137 test registrations across seven targets. Matched
+115 integration digests and 1,266 documented block locals. Of
+103,564 parsed declarations, 101,752 had literal documentation,
+1,809 used inner module documentation and three included READMEs.
+Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-real-operations-20261228` at
+`6fa2e8fc5e7ee3211c1f272a576b09ca2c8a4e30` retains `docs/evidence/2026-12-28-real-operations`
+(122 files, 647,202 bytes, digest `e8768a8f9e69a162de69723cf61ece7cbb436574eafffd8ff88a61beefb35ad1`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64824,9 +64918,10 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [rational arithmetic](#rational-arithmetic-and-ordering-28-december-2026)
-into real scalar operations, including domain checks, power,
-integer rounding and projected values in `crates/comparisons/src/lib.rs`,
+actually run for each adapter. Follow [real expression observations](#real-expression-observations-28-december-2026)
+into inverse trigonometric projection traffic in
+`crates/hyperreal/src/real/convert.rs` and the polynomial query
+domain and result contracts in `crates/comparisons/src/lib.rs`,
 `crates/comparisons/cpp/exactcore_oracle.cpp` and
 `crates/comparisons/cpp/exactcore_bench.cpp`. Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)

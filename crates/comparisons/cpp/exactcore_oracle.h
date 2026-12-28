@@ -35,16 +35,19 @@ int ec_rational_unary(int operation, const char *value, OracleTextReceiver out);
 int ec_rational_compare(const char *left, const char *right);
 int ec_rational_parts(const char *value, OracleTextReceiver out);
 
-/* Binary64 observations use NaN for invalid text, real domain errors and
- * caught exceptions. Power parses both arguments and requires an absolute
- * exponent representable in long. Keep exponents small for CORE's product. */
-double ec_expr_unary(int operation, const char *value, uint32_t root_degree);
-double ec_expr_binary(int operation, const char *left, const char *right, int64_t integer_parameter);
-double ec_expr_constant(int operation);
-/* Rational input. Return -1, 0 or 1, -2 on invalid input or
-   exception, and -3 for a native zero without an exact zero witness. */
-int ec_expr_sign_unary(int operation, const char *value, uint32_t root_degree);
-int ec_expr_floor_ceil(int operation, const char *value, OracleTextReceiver out);
+/* Publish one finite binary64 approximation on success only. Invalid
+ * selector or null output -1, real domain or signed long range -2,
+ * bad rational or exception -4, allocation -5, nonfinite -7. Keep
+ * exponents small because CORE builds a linear product. */
+int ec_expr_unary_projection(int operation, const char *value, uint32_t degree, double *out);
+int ec_expr_binary_projection(int operation, const char *left, const char *right, double *out);
+int ec_expr_power_projection(const char *base, int64_t exponent, double *out);
+int ec_expr_constant_projection(int operation, double *out);
+/* Sign -1, 0 or 1. Invalid selector or domain -2, unproved zero -3,
+ * parsing or exception -4, allocation -5. */
+int ec_expr_sign_unary(int operation, const char *value, uint32_t degree);
+/* Decimal floor (0) or ceiling (1). Other selectors give -1. */
+int ec_expr_round(int operation, const char *value, OracleTextReceiver out);
 
 /* Read real and imaginary rational components in that order. Binary
  * selectors are add (0), subtract (1), multiply (2) and divide (3).

@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Real comparison queries (2026-12-28)
+
+Use `exactcore_hyper_comparison::real`. Replace `expr_unary` and
+`expr_binary` with `real::unary_projection` and
+`real::binary_projection`. Use `real::Unary::Root(n)` for a general
+root and `real::power_projection(base, exponent)` for an integer
+power. Select π or e with `real::Constant` in
+`real::constant_projection`. Propagate `OracleError` on failure.
+Use `real::sign` for a `RealSign` result and `real::round` with
+`real::Rounding` for integer text.
+
+The four C projection functions in the
+[oracle header](../crates/comparisons/cpp/exactcore_oracle.h) return
+a status and write through a final double pointer on success.
+`ec_expr_sign_unary` distinguishes invalid domain (−2), unproved
+zero (−3), bad input text (−4) and allocation refusal (−5).
+`ec_expr_round` takes 0 for floor or 1 for ceiling. Update filters
+for the [checked workloads](../crates/comparisons/INTEGRATION.md#real-expressions)
+by appending `.checked` to real keys except `real.sin_sign`.
+
 ## Rational comparison queries (2026-12-28)
 
 In the comparison crate, import `exactcore_hyper_comparison::rational`.

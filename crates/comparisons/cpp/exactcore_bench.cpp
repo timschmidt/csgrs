@@ -30,6 +30,7 @@
 #include "linear_inputs.h"
 #include "line2_inputs.h"
 #include "rational_inputs.h"
+#include "real_inputs.h"
 #include "triangle_query.h"
 
 /*
@@ -171,169 +172,12 @@ void observe_fraction(const CORE::BigRat &value, const CORE::BigRat &target) {
   benchmark_observe(value);
 }
 
-struct ExprState {
-  CORE::Expr unary;
-  CORE::Expr left;
-  CORE::Expr right;
-
-  ExprState()
-      : unary(expression(1, 3)), left(expression(7, 3)),
-        right(expression(5, 11)) {}
-};
-
-ec_benchmark_fixture *expr_fixture(const std::string &id) {
-  if (!begins_with(id, "real."))
-    return 0;
-  const std::shared_ptr<ExprState> state(new ExprState());
-
-  if (is(id, "real.negate"))
-    return fixture([state]() {
-      const CORE::Expr result = -state->unary;
-      benchmark_observe(result);
-    });
-  if (is(id, "real.absolute"))
-    return fixture([state]() {
-      const CORE::Expr result = CORE::abs(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.sqrt"))
-    return fixture([state]() {
-      const CORE::Expr result = sqrt(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.cbrt"))
-    return fixture([state]() {
-      const CORE::Expr result = cbrt(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.root_n"))
-    return fixture([state]() {
-      const CORE::Expr result = root(state->unary, 5);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.exp"))
-    return fixture([state]() {
-      const CORE::Expr result = exp(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.ln"))
-    return fixture([state]() {
-      const CORE::Expr result = log(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.log2"))
-    return fixture([state]() {
-      const CORE::Expr result = log2(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.log10"))
-    return fixture([state]() {
-      const CORE::Expr result = log10(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.sin"))
-    return fixture([state]() {
-      const CORE::Expr result = sin(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.cos"))
-    return fixture([state]() {
-      const CORE::Expr result = cos(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.tan"))
-    return fixture([state]() {
-      const CORE::Expr result = tan(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.asin"))
-    return fixture([state]() {
-      const CORE::Expr result = asin(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.acos"))
-    return fixture([state]() {
-      const CORE::Expr result = acos(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.atan"))
-    return fixture([state]() {
-      const CORE::Expr result = atan(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.square"))
-    return fixture([state]() {
-      const CORE::Expr result = state->unary * state->unary;
-      benchmark_observe(result);
-    });
-  if (is(id, "real.exp2"))
-    return fixture([state]() {
-      const CORE::Expr result = exp2(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.exp10"))
-    return fixture([state]() {
-      const CORE::Expr result = exp10(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.cot"))
-    return fixture([state]() {
-      const CORE::Expr result = cot(state->unary);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.add"))
-    return fixture([state]() {
-      const CORE::Expr result = state->left + state->right;
-      benchmark_observe(result);
-    });
-  if (is(id, "real.subtract"))
-    return fixture([state]() {
-      const CORE::Expr result = state->left - state->right;
-      benchmark_observe(result);
-    });
-  if (is(id, "real.multiply"))
-    return fixture([state]() {
-      const CORE::Expr result = state->left * state->right;
-      benchmark_observe(result);
-    });
-  if (is(id, "real.divide"))
-    return fixture([state]() {
-      const CORE::Expr result = state->left / state->right;
-      benchmark_observe(result);
-    });
-  if (is(id, "real.powi"))
-    return fixture([state]() {
-      const CORE::Expr result = pow(state->left, 7L);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.pi"))
-    return fixture([]() {
-      const CORE::Expr result = CORE::pi();
-      benchmark_observe(result);
-    });
-  if (is(id, "real.e"))
-    return fixture([]() {
-      const CORE::Expr result = CORE::e();
-      benchmark_observe(result);
-    });
-  if (is(id, "real.sin_sign"))
-    return fixture([state]() {
-      const int result = CORE::sign(sin(state->unary));
-      if (result != 1)
-        throw std::runtime_error("expected a positive sine");
-      benchmark_observe(result);
-    });
-  if (is(id, "real.floor"))
-    return fixture([state]() {
-      const CORE::BigInt result = CORE::floor(state->left);
-      benchmark_observe(result);
-    });
-  if (is(id, "real.ceil"))
-    return fixture([state]() {
-      const CORE::BigInt result = CORE::ceil(state->left);
-      benchmark_observe(result);
-    });
-  return 0;
+void check_real(const CORE::Expr &result, double expected) {
+  const double observed = result.doubleValue();
+  if (!std::isfinite(observed) ||
+      std::abs(observed - expected) > 2e-12 * std::max(1.0, std::abs(expected)))
+    throw std::runtime_error("wrong real projection");
+  benchmark_observe(observed);
 }
 
 // Each pair is real first. The checked constructor validates arity.
@@ -1220,8 +1064,6 @@ ec_benchmark_fixture *path_fixture(const std::string &id) {
 }
 
 ec_benchmark_fixture *make_fixture(const std::string &id) {
-  if (ec_benchmark_fixture *result = expr_fixture(id))
-    return result;
   if (is(id, "vector2.wedge_projection")) {
     static const std::int64_t wedge[] = {0, 0, 3, -4, 7, 11};
     return determinant2_fixture(wedge, 61);
@@ -1312,6 +1154,47 @@ ec_benchmark_vector_projection_new(std::size_t count, const std::int64_t *left,
     const auto b = comparison_linear::vector(right, n);
     return fixture([a, b, check]() {
       check(comparison_linear::dot_projection(a, b));
+    });
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+extern "C" ec_benchmark_fixture *ec_benchmark_real_new(int op, double expected) {
+  if (op < 0 || op > 28 || !std::isfinite(expected)) return nullptr;
+  try {
+    if (op <= 18) {
+      const auto x = expression(1, 3);
+      return fixture([=]() { check_real(real_input::unary(op, x, 5), expected); });
+    }
+    if (op <= 22) {
+      const auto a = expression(7, 3);
+      const auto b = expression(5, 11);
+      return fixture([=]() { check_real(real_input::binary(op - 19, a, b), expected); });
+    }
+    if (op == 23) {
+      const auto base = expression(7, 3);
+      return fixture([=]() { check_real(pow(base, 7L), expected); });
+    }
+    if (op <= 25)
+      return fixture([=]() { check_real(real_input::constant(op - 24), expected); });
+
+    // Only the fixed sign and integer answers are valid targets.
+    const int target = op == 26 ? 1 : (op == 27 ? 2 : 3);
+    if (expected != target) return nullptr;
+    if (op == 26) {
+      const auto x = expression(1, 3);
+      return fixture([=]() {
+        const int result = CORE::sign(sin(x));
+        if (result != 1) throw std::runtime_error("expected a positive sine");
+        benchmark_observe(result);
+      });
+    }
+    const auto x = expression(7, 3);
+    return fixture([=]() {
+      const CORE::BigInt result = op == 27 ? CORE::floor(x) : CORE::ceil(x);
+      if (result != target) throw std::runtime_error("wrong rounded integer");
+      benchmark_observe(result);
     });
   } catch (...) {
     return nullptr;

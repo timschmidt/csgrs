@@ -44,7 +44,7 @@ require both exact identity products on every iteration.
 
 The same review date includes a [planar segment correction](INTEGRATION.md#planar-line-and-segment-observations).
 A collapsed operand inside another segment exposed a dimension error.
-The headline counts include this divergence and all ten entry points
+The headline counts include this divergence and all eleven entry points
 in the [retained fixture header](cpp/exactcore_bench.h).
 
 The [planar metrics](INTEGRATION.md#planar-metrics) review reproduced
@@ -85,8 +85,8 @@ There is a substantial, useful common kernel. exactCore and Hyper agree througho
 the tested domains for normalized rational text, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 41 match
-directly, 8 match through explicit adapters, 15 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 40 match
+directly, 8 match through explicit adapters, 16 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -116,11 +116,11 @@ The historical counterexample table below identifies later changes in test statu
 | Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
 | Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 41 (63.1% of all rows) |
+| Direct matches | 40 (61.5% of all rows) |
 | Adapted/convention matches | 8 (12.3%) |
-| Known divergences | 15 (23.1%) |
+| Known divergences | 16 (24.6%) |
 | Unsafe blocked family | 1 (1.5%) |
-| Native exactCore C ABI entry points | 66 (56 oracle + 10 benchmark-fixture) |
+| Native exactCore C ABI entry points | 68 (57 oracle + 11 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
 | Ignored counterexample tests | 19 |
 | Paired benchmark cases | 160 (480 Criterion functions across three tiers) |
@@ -204,7 +204,7 @@ correctness results therefore use the serialized command shown below.
 | Rationals | `BigRat`, canonicalization, arithmetic, inverse, shifts, comparison, numerator/denominator/sign/bit queries | Direct overlap with `hyperreal::Rational`; see the [negative reciprocal and text assignment findings](CORE_BUG_REPORT.md#arithmetic) |
 | Arbitrary-precision floats | `BigFloat`, `BigFloat2`, MPFR wrappers and directed/precision-aware operations | Used beneath evaluation and isolation; not treated as a direct replacement for Hyper's lazy `Real` contract |
 | Intervals and filters | `BFInterval`, `IntervalT`, filters, root bounds and approximation policies | Infrastructure for exact decisions/refinement; Hyper expresses related knowledge through `Real` facts and predicate policies |
-| Lazy reals | `Expr`, expression nodes, exact algebraic roots, approximation and certified sign | Directly compared with `hyperreal::Real` for the shared function subset |
+| Lazy reals | `Expr`, expression nodes, exact algebraic roots, approximation and sign with escape limits | Compared with `hyperreal::Real` for the shared function subset |
 | Constants | `pi`, `e` | Match numerically at common tolerance |
 | Arithmetic | `+`, `-`, `*`, `/`, negation, absolute value, integer power | Match on shared domains |
 | Roots | `sqrt`, `cbrt`, `dbrt`, general `root`/`radical`, polynomial `rootOf` | Shared square/cube/nth-root paths match; `rootOf` underpins algebraic values |
@@ -333,8 +333,8 @@ Evidence: [`tests/scalars.rs`](tests/scalars.rs) and the scalar groups in
 | `rational-unary` | divergent | negation, absolute value, inverse | `Rational` negation, magnitude by sign and inverse | The raw reciprocal of −2/3 has a negative denominator and reports a positive sign. The text adapter normalizes it. Both reject zero in the comparison. |
 | `rational-order` | matched | `BigRat` comparison | `Rational::partial_cmp` | Exact trichotomy agrees |
 | `rational-representation` | matched | canonical numerator, denominator, sign, zero/one queries | normalized parts and queries | Reduction, denominator sign and large integer parts agree |
-| `real-unary` | matched | negation, absolute value, roots, exponentials, logarithms, trigonometry and inverse trigonometry | shared `Real` elementary functions | Sampled projections agree. The adapter rejects degree zero. Negative square root, log of zero and out-of-range arcsine errors are checked on Hyperreal only. |
-| `real-binary` | matched | `Expr + - * /`, integer `pow` | `Real` arithmetic, `powi_i64` | Rational inputs and algebraic results agree on the shared domain |
+| `real-unary` | divergent | roots, exponentials, logarithms, trigonometric functions and arithmetic | shared `Real` elementary functions | Native arccosine stalls on ±4/5 and ±1. The [adapter](INTEGRATION.md#real-expressions) reduces the argument and checks domains before construction. |
+| `real-binary` | matched | `Expr + - * /`, integer `pow` | `Real` arithmetic, `powi_i64` | Finite projections agree on the samples. Zero divisors and negative powers of zero are rejected. |
 | `real-constants` | matched | `CORE::pi`, `CORE::e` | `Real::pi`, `Real::e` | Numeric evaluations agree at the suite tolerance |
 | `real-sign` | matched | CORE expression sign and rational zero checks | `Real::refine_sign_until` | Sampled signs agree. The bridge reports an unwitnessed native zero separately. See the [sign and cubic replay notes](INTEGRATION.md#unary-sign-and-cubic-workloads) |
 | `real-integer-rounding` | matched | `floor`, `ceil` | `floor_certified`, `ceil_certified` | Exact integer output agrees, including negative nonintegers and large rationals |
@@ -580,9 +580,14 @@ the observations remain reviewable even though that checkout has no commit ID.
     with Hyper's circular boundary. This is a query-contract mismatch, not evidence
     that either primitive computed its own contract incorrectly.
 
+16. **Arccosine reduction.** CORE's outer branch recursively calls
+    arccosine with another argument in the same branch. Four bounded
+    probes timed out during construction. See [E1](CORE_BUG_REPORT.md#arithmetic)
+    and the active `arccosine_half_angle_avoids_recursion` regression.
+
 ### Unsafe blocked path
 
-16. **Coplanar 3D clipping lifetime — critical.** In
+17. **Coplanar 3D clipping lifetime — critical.** In
     `ext/geom3d/triangle3d.cpp:299-317`, the one-point result of coplanar
     segment/triangle clipping returns `plg2[0]`, a pointer into a local `Polygon3d`.
     `Polygon3d::~Polygon3d()` frees that point as the function returns. The shared
@@ -595,7 +600,7 @@ the observations remain reviewable even though that checkout has no commit ID.
 ### Source-only exactCore hazards outside the differential count
 
 These observations were found while tracing the compared implementations. They
-are not included among the 15 divergent rows because the harness has no safe,
+are not included among the 16 divergent rows because the harness has no safe,
 same-contract pair for them. They have not been repaired in either subject tree.
 
 - **`Circle2d` object lifetime and initialization.** In
@@ -692,13 +697,14 @@ measured with one test worker because parallel exactCore calls are unsafe.
 
 ## Native oracle inventory
 
-All 56 oracle entry points declared in `cpp/exactcore_oracle.h` are mapped to at least one nonblocked manifest
+All 57 oracle entry points declared in `cpp/exactcore_oracle.h` are mapped to at least one nonblocked manifest
 row and are referenced by both test and benchmark source. They are grouped as:
 
 - Rational (4): `ec_rational_binary`, `ec_rational_unary`,
   `ec_rational_compare`, `ec_rational_parts`.
-- `Expr` (5): `ec_expr_unary`, `ec_expr_binary`, `ec_expr_constant`,
-  `ec_expr_sign_unary`, `ec_expr_floor_ceil`.
+- `Expr` (6): `ec_expr_unary_projection`, `ec_expr_binary_projection`,
+  `ec_expr_power_projection`, `ec_expr_constant_projection`,
+  `ec_expr_sign_unary`, `ec_expr_round`.
 - Complex/vector/matrix (10): `ec_complex_binary`,
   `ec_complex_norm_squared`, four vector calls and four matrix calls.
 - 2D geometry (14): orientation, area, betweenness, line relation/witness,
@@ -740,9 +746,10 @@ still account for the following:
 
 - Output value/container construction intrinsic to each native API remains
   timed, and similarly named APIs can return different amounts of evidence.
-- Retained real rows compare lazy expression-graph construction. A numeric
-  throughput comparison must force both sides to the same precision and
-  certification target.
+- Archived retained real projections stopped at expression construction.
+  The [current cases](INTEGRATION.md#real-expressions) check binary64
+  values against common targets. Precision, caching and evaluation
+  algorithms can differ. The tolerance supplies no certification.
 - C++ sources are compiled at `-O3`; Criterion builds Rust in bench/release mode.
   Ordinary `cargo test` debug timings are not comparable.
 - Hyper policy/evidence APIs can return richer diagnostic objects than an integer
