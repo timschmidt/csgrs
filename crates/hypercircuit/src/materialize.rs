@@ -203,7 +203,7 @@ impl MaterializationDecisions {
     }
 
     /// Observe terminal use and retain the reason and stage of a refusal.
-    /// A failed reservation must stop a speculative capsule construction.
+    /// Storage denial stops capsule admission and island area ordering.
     fn compare_with_refinement(
         &self,
         left: &Real,
@@ -336,13 +336,13 @@ pub struct ZoneMaterializationEvidence {
     pub connection: String,
     /// Diagnostic rendering of the clearance. Retain the layout for the exact value.
     pub clearance: String,
-    /// Foreign-net copper features cleared from this zone.
+    /// Foreign-net features considered for clearance, including disjoint ones.
     pub cleared_foreign_features: usize,
     /// Same-net pads/vias receiving isolated or thermal treatment.
     pub treated_same_net_lands: usize,
     /// Thermal lands whose spoke termination used the profile bounding box.
     pub thermal_bounding_box_projections: usize,
-    /// Authored keepouts subtracted from this zone.
+    /// Applicable keepouts, including cutters proved disjoint from the fill.
     pub applied_keepouts: usize,
     /// Islands present after fill, clearance, and connection realization.
     pub initial_islands: usize,
@@ -433,17 +433,59 @@ pub struct MaterializedCopperFeature {
     pub profile: CurveRegion2,
 }
 
+/// Why a layer cannot supply its requested manufacturing image.
+/// A completed empty union is a usable profile. A blocker takes
+/// precedence even if a caller has left a profile in the report.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LayerImageError {
+    /// The signed composition failed during boundary extraction,
+    /// role classification, table allocation or region construction.
+    Composition(
+        /// Original operation or native table failure.
+        Box<CurveOperationError>,
+    ),
+    /// A layer entry has neither a completed union nor a diagnostic.
+    MissingUnion,
+    /// The requested layer is missing, duplicated, disabled or has
+    /// a source count inconsistent with the materialized features.
+    Inventory(
+        /// Affected key and observed inventory discrepancy.
+        String,
+    ),
+}
+
+impl Display for LayerImageError {
+    /// Keep the original cause visible in readiness and measurement reports.
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Composition(error) => Display::fmt(error, f),
+            Self::MissingUnion => f.write_str("missing layer union"),
+            Self::Inventory(detail) => f.write_str(detail),
+        }
+    }
+}
+
+impl std::error::Error for LayerImageError {
+    /// Follow a failed composition to its native or principal operation.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Composition(source) => Some(source.as_ref()),
+            Self::MissingUnion | Self::Inventory(_) => None,
+        }
+    }
+}
+
 /// Unioned copper image for one routing layer.
 #[derive(Clone, Debug)]
 pub struct LayerImage {
     /// Copper routing layer.
     pub layer: TraceLayer,
-    /// Union of every materialized feature when the exact boolean was decided.
+    /// Union of the source profiles under the report policy, possibly empty.
     pub copper: Option<CurveRegion2>,
     /// Number of retained source features represented by this layer image.
     pub source_feature_count: usize,
-    /// Explicit exact-boolean blocker when no unioned image could be certified.
-    pub blocker: Option<String>,
+    /// Failed composition. A populated blocker always prevents use of the image.
+    pub blocker: Option<LayerImageError>,
 }
 
 /// Side-aware non-copper production image role.
@@ -489,17 +531,17 @@ pub struct MaterializedProcessFeature {
     pub profile: CurveRegion2,
 }
 
-/// Certified union image for one side/process combination.
+/// Union or failed composition for one side and process.
 #[derive(Clone, Debug)]
 pub struct ProcessLayerImage {
     /// Side/process role.
     pub role: ProcessLayerRole,
-    /// Union of every source feature when the exact boolean was decided.
+    /// Union of the source profiles under the report policy, possibly empty.
     pub image: Option<CurveRegion2>,
     /// Number of retained source features represented by this image.
     pub source_feature_count: usize,
-    /// Explicit exact-boolean blocker when no image could be certified.
-    pub blocker: Option<String>,
+    /// Failed composition. A populated blocker always prevents use of the image.
+    pub blocker: Option<LayerImageError>,
 }
 
 /// Retained artwork or process intent not materialized into production geometry.
@@ -857,7 +899,7 @@ pub enum Pcb3dAssemblyOmission {
         /// Physical routing ID.
         layer: u16,
         /// Union or aggregate inventory diagnostic.
-        blocker: String,
+        blocker: LayerImageError,
     },
     /// No source features or image were supplied for this conductor.
     EmptyCopperLayer {
@@ -894,7 +936,7 @@ pub enum Pcb3dAssemblyOmission {
         /// Affected physical mask layer.
         layer: String,
         /// Union or aggregate inventory diagnostic.
-        blocker: String,
+        blocker: LayerImageError,
     },
     /// A decided mask-opening image could not be subtracted from its physical layer.
     SolderMaskSubtractionFailed {
@@ -1171,7 +1213,8 @@ pub enum GeometryMaterializationError {
         /// Original boundary construction error.
         BoardBoundaryGeometryError,
     ),
-    /// A profile operation failed while building an individual feature.
+    /// A required profile operation failed during feature construction,
+    /// zone clipping, clearance, composition or island classification.
     /// A blocked operation does not establish that its input was invalid.
     Profile {
         /// Semantic source and, where applicable, the failing construction step.
@@ -1213,16 +1256,22 @@ pub enum GeometryMaterializationError {
         /// Whole cutter and any attempted sector construction or subtraction.
         source: Box<DrillCutError>,
     },
-    /// A profile boolean failed.
-    Boolean(
-        /// Operation and failing source when available.
-        String,
-    ),
-    /// Exact zone-island classification or area comparison was indeterminate.
-    ZoneIsland(
-        /// Component or classification diagnostic.
-        String,
-    ),
+    /// A minimum-area rule needs an integral the retained boundary cannot supply.
+    UnsupportedIslandArea {
+        /// Pour whose threshold requires an exact filled area.
+        zone: String,
+        /// Zero-based material component in the regularized fill.
+        component: usize,
+    },
+    /// A component's exact filled area could not be ordered against the threshold.
+    UndecidedIslandArea {
+        /// Pour whose threshold comparison failed.
+        zone: String,
+        /// Zero-based material component in the regularized fill.
+        component: usize,
+        /// Predicate stage and the proof or resource still needed.
+        refinement: hyperlimit::PredicateRefinement,
+    },
     /// Native bounds could not be established; retain the curve diagnostic.
     Bounds(
         /// Original curve bounds error.
@@ -1280,13 +1329,18 @@ impl Display for GeometryMaterializationError {
                 drill,
                 source,
             } => write!(formatter, "cannot cut {drill} from {feature}: {source}"),
-            Self::Boolean(source) => write!(formatter, "PCB profile boolean failed: {source}"),
-            Self::ZoneIsland(source) => {
-                write!(
-                    formatter,
-                    "PCB zone island policy could not be certified: {source}"
-                )
-            }
+            Self::UnsupportedIslandArea { zone, component } => write!(
+                formatter,
+                "{zone} component {component} has no supported area integral"
+            ),
+            Self::UndecidedIslandArea {
+                zone,
+                component,
+                refinement,
+            } => write!(
+                formatter,
+                "{zone} component {component} area ordering failed ({refinement})"
+            ),
             Self::Bounds(source) => write!(formatter, "PCB geometry bounds failed: {source}"),
             Self::Construction(source) => {
                 write!(formatter, "PCB profile construction failed: {source}")
@@ -1301,6 +1355,7 @@ impl std::error::Error for GeometryMaterializationError {
         match self {
             Self::Projection { source, .. } => Some(source),
             Self::Profile { source, .. } => Some(source),
+            Self::UndecidedIslandArea { refinement, .. } => Some(refinement),
             Self::DrillCut { source, .. } => Some(source.as_ref()),
             Self::StrokeRetry { source, .. } => Some(source.as_ref()),
             Self::PadGeometry(issue) => Some(issue.as_ref()),
@@ -1328,12 +1383,17 @@ impl PcbLayout {
     /// [`GeometryMaterializationError::StrokeRetry`] retains both failures.
     /// For [`GeometryMaterializationError::Profile`], inspect the feature
     /// and follow the error chain to the native or exact curve failure.
-    /// Aggregation is optional. A blocked aggregate can retain a diagnostic
-    /// alongside successful source features. Invalid options, failed feature
+    /// Aggregation is optional. Inspect each requested image for a
+    /// [composition failure](LayerImageError::Composition), even when
+    /// the source features succeeded. Invalid options, failed feature
     /// construction or undecidable required zone operations abort the pass.
     /// A failed thermal via cut retains the zone, drill and kernel error
     /// in [`GeometryMaterializationError::DrillCut`].
     /// Process zones in descending priority, breaking ties by ascending ID.
+    /// A geometric blocker during an optional intersection check keeps
+    /// the cutter for composition. Resource refusals stop the fill.
+    /// Removing disconnected islands needs a filled-area integral
+    /// only when the zone sets a minimum area.
     /// A first layout issue of [dimension](crate::LayoutDimensionError)
     /// or [route geometry](crate::RouteGeometryError)
     /// stops the pass before any chord approximation.
@@ -1574,7 +1634,7 @@ fn materialize_zone(
 ) -> Result<(CurveRegion2, ZoneMaterializationEvidence), GeometryMaterializationError> {
     let source = format!("zone:{}", zone.id.as_str());
     let boundary = polygon_profile(&zone.boundary, &source, decisions)?;
-    let boundary = zone_boolean(
+    let boundary = profile_operation(
         &source,
         "clip to substrate",
         decisions.exact_curve(|| {
@@ -1626,7 +1686,7 @@ fn materialize_zone(
         .filter(|feature| feature.layer == zone.layer)
     {
         if feature.net.as_ref() != Some(&zone.net) {
-            let clearance = zone_offset(
+            let clearance = round_offset(
                 &source,
                 &format!("foreign clearance for {}", feature.source),
                 &feature.profile,
@@ -1646,7 +1706,7 @@ fn materialize_zone(
         match &zone.connection {
             CopperZoneConnection::Solid => {}
             CopperZoneConnection::Isolated => {
-                let clearance = zone_offset(
+                let clearance = round_offset(
                     &source,
                     &format!("same-net isolation for {}", feature.source),
                     &feature.profile,
@@ -1661,7 +1721,7 @@ fn materialize_zone(
                 spoke_width,
                 spoke_count,
             } => {
-                let clearance = zone_offset(
+                let clearance = round_offset(
                     &source,
                     &format!("thermal air gap for {}", feature.source),
                     &feature.profile,
@@ -1677,7 +1737,7 @@ fn materialize_zone(
                     decisions,
                 )?;
                 // The authored boundary alone does not account for substrate cutouts.
-                let mut spokes = zone_boolean(
+                let mut spokes = profile_operation(
                     &source,
                     &format!(
                         "clip thermal spokes to board and zone for {}",
@@ -1729,24 +1789,23 @@ fn materialize_zone(
             decisions,
         )?
     } else {
-        let mut positive_profiles = Vec::with_capacity(1 + positive_additions.len());
-        positive_profiles.push(profile);
-        positive_profiles.append(&mut positive_additions);
-        let mut negative_profiles = thermal_gap_profiles;
-        for positive in &positive_profiles {
-            negative_profiles.extend(
-                hard_negative_profiles
-                    .iter()
-                    .filter(|negative| profiles_may_intersect(positive, negative, decisions))
-                    .cloned(),
-            );
+        // Only solid, non-thermal pours reach this branch. One positive
+        // region contributes depth one, so any retained cut dominates it.
+        let mut cuts = Vec::new();
+        for (index, cutter) in hard_negative_profiles.into_iter().enumerate() {
+            if profiles_may_intersect(&profile, &cutter, decisions).map_err(|error| {
+                profile_error(&format!("{source} hard cut {index} intersection"))(error)
+            })? {
+                cuts.try_reserve(1).map_err(|_| {
+                    profile_error(&source)(hypercurve::CurveError::StorageUnavailable)
+                })?;
+                cuts.push(cutter);
+            }
         }
-        zone_compound(
+        profile_operation(
             &source,
             "compose exact fill",
-            &positive_profiles,
-            &negative_profiles,
-            decisions,
+            exact_compound_composition(std::slice::from_ref(&profile), &cuts, decisions),
         )?
     };
     let (profile, islands) = apply_zone_island_policy(&source, zone, profile, existing, decisions)?;
@@ -1795,7 +1854,9 @@ struct ZoneIslandRealization {
 
 /// Count material loops when retaining everything. For pruning, require
 /// regularized same-net intersection on this layer and discard disconnected
-/// components only below the optional strict area threshold.
+/// components only below the optional strict area threshold. With
+/// a threshold, measure each component before checking connectivity.
+/// Without one, a missing integral cannot prevent a connectivity decision.
 fn apply_zone_island_policy(
     source: &str,
     zone: &CopperZone,
@@ -1805,16 +1866,14 @@ fn apply_zone_island_policy(
 ) -> Result<(CurveRegion2, ZoneIslandRealization), GeometryMaterializationError> {
     let region = &profile;
     if !zone.islands.remove_unconnected && zone.islands.minimum_area.is_none() {
-        let retained = decisions
-            .exact_curve(|| region.loop_roles())
-            .map_err(|error| {
-                GeometryMaterializationError::ZoneIsland(format!(
-                    "{source} retained loop classification: {error}"
-                ))
-            })?
-            .iter()
-            .filter(|role| **role == CurveRegionLoopRole::Material)
-            .count();
+        let retained = profile_operation(
+            source,
+            "retained loop classification",
+            decisions.exact_curve(|| region.loop_roles()),
+        )?
+        .iter()
+        .filter(|role| **role == CurveRegionLoopRole::Material)
+        .count();
         return Ok((
             profile,
             ZoneIslandRealization {
@@ -1826,13 +1885,11 @@ fn apply_zone_island_policy(
     }
     // Normalized components keep their selected boundaries and certified hole
     // ownership; no component is reconstructed or re-intersected here.
-    let components = decisions
-        .exact_curve(|| region.material_components())
-        .map_err(|error| {
-            GeometryMaterializationError::ZoneIsland(format!(
-                "{source} material component extraction: {error}"
-            ))
-        })?;
+    let components = profile_operation(
+        source,
+        "material component extraction",
+        decisions.exact_curve(|| region.material_components()),
+    )?;
     let mut realization = ZoneIslandRealization {
         initial: components.len(),
         ..ZoneIslandRealization::default()
@@ -1840,29 +1897,28 @@ fn apply_zone_island_policy(
 
     let mut retained = None::<CurveRegion2>;
     for (index, region) in components.into_iter().enumerate() {
-        let area = match decisions
-            .exact_curve(|| region.filled_area())
-            .map_err(|error| {
-                GeometryMaterializationError::ZoneIsland(format!(
-                    "{source} component {index} area: {error}"
-                ))
-            })? {
-            Some(area) => area,
-            None => {
-                return Err(GeometryMaterializationError::ZoneIsland(format!(
-                    "{source} component {index} area unsupported"
-                )));
-            }
-        };
-        let below_area = match &zone.islands.minimum_area {
-            Some(minimum) => {
-                decisions.compare_reals(&area, minimum).ok_or_else(|| {
-                    GeometryMaterializationError::ZoneIsland(format!(
-                        "{source} component {index} area ordering"
-                    ))
-                })? == std::cmp::Ordering::Less
-            }
-            None => false,
+        let below_area = if let Some(minimum) = &zone.islands.minimum_area {
+            let area = profile_operation(
+                source,
+                &format!("component {index} area"),
+                decisions.exact_curve(|| region.filled_area()),
+            )?
+            .ok_or_else(|| GeometryMaterializationError::UnsupportedIslandArea {
+                zone: source.into(),
+                component: index,
+            })?;
+            decisions
+                .compare_with_refinement(&area, minimum)
+                .map_err(
+                    |refinement| GeometryMaterializationError::UndecidedIslandArea {
+                        zone: source.into(),
+                        component: index,
+                        refinement,
+                    },
+                )?
+                == Ordering::Less
+        } else {
+            false
         };
         let component_profile = region;
         let connected = if zone.islands.remove_unconnected {
@@ -1870,7 +1926,7 @@ fn apply_zone_island_policy(
             for feature in existing.iter().filter(|feature| {
                 feature.layer == zone.layer && feature.net.as_ref() == Some(&zone.net)
             }) {
-                let intersection = zone_boolean(
+                let intersection = profile_operation(
                     source,
                     &format!("classify island {index} connection to {}", feature.source),
                     decisions.exact_curve(|| {
@@ -1902,7 +1958,7 @@ fn apply_zone_island_policy(
             continue;
         }
         retained = Some(match retained {
-            Some(current) => zone_boolean(
+            Some(current) => profile_operation(
                 source,
                 &format!("merge retained island {index}"),
                 decisions.exact_curve(|| {
@@ -1950,7 +2006,7 @@ fn hatch_zone(
         let stripe = decisions.translated(&stripe, center.x.clone(), center.y.clone())?;
         stripes = Some(match stripes {
             None => stripe,
-            Some(existing) => zone_boolean(
+            Some(existing) => profile_operation(
                 source,
                 "merge hatch stripes",
                 decisions
@@ -1962,7 +2018,7 @@ fn hatch_zone(
     let stripes = stripes.ok_or_else(|| {
         GeometryMaterializationError::InvalidPolygon(format!("{source} hatch produced no stripes"))
     })?;
-    zone_boolean(
+    profile_operation(
         source,
         "clip hatch to boundary",
         decisions
@@ -2023,7 +2079,7 @@ fn thermal_spoke_mask(
             decisions.rotated(&strip, step.clone() * Real::from(index))?
         };
         let placed = decisions.translated(&rotated, center.x.clone(), center.y.clone())?;
-        let clipped = zone_boolean(
+        let clipped = profile_operation(
             "thermal-spokes",
             "clip to clearance bounds",
             decisions
@@ -2031,7 +2087,7 @@ fn thermal_spoke_mask(
         )?;
         spokes = Some(match spokes {
             None => clipped,
-            Some(existing) => zone_boolean(
+            Some(existing) => profile_operation(
                 "thermal-spokes",
                 "merge spoke masks",
                 decisions.exact_curve(|| {
@@ -2089,56 +2145,46 @@ fn zone_center_extent(
     Ok((center, extent))
 }
 
-/// Drop a cutter only after a decided empty regularized intersection.
-/// Keep it for the full composition if the precheck fails.
+/// Drop only cutters proved to have empty regularized intersection.
+/// A geometric blocker keeps the cutter for the signed composition.
+/// Invalid input and resource refusals abort before another attempt.
 fn profiles_may_intersect(
     left: &CurveRegion2,
     right: &CurveRegion2,
     decisions: &MaterializationDecisions,
-) -> bool {
-    decisions
-        .exact_curve(|| left.boolean_region(right, hypercurve::BooleanOp::Intersection))
-        .map(|intersection| !intersection.is_empty())
-        .unwrap_or(true)
+) -> hypercurve::ExactCurveResult<bool> {
+    match decisions.exact_curve(|| left.boolean_region(right, hypercurve::BooleanOp::Intersection))
+    {
+        Ok(intersection) => Ok(!intersection.is_empty()),
+        Err(ExactCurveError::Blocked(b)) if !b.reason().is_resource_failure() => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
-/// Offset a copper feature with round corners and attach zone and operation context to failures.
-fn zone_offset(
+/// Apply the signed round offset used for clearance, mask, paste and artwork.
+/// A successful erosion may leave an empty profile.
+fn round_offset(
     source: &str,
     operation: &str,
     profile: &CurveRegion2,
     distance: &Real,
     decisions: &MaterializationDecisions,
 ) -> Result<CurveRegion2, GeometryMaterializationError> {
-    decisions
-        .exact_curve(|| profile.offset(distance.clone(), &OffsetCornerStyle2::Round))
-        .map_err(|error| {
-            GeometryMaterializationError::Boolean(format!("{source} {operation}: {error}"))
-        })
+    profile_operation(
+        source,
+        operation,
+        decisions.exact_curve(|| profile.offset(distance.clone(), &OffsetCornerStyle2::Round)),
+    )
 }
 
-/// Retain the zone identity and operation when a required Boolean fails.
-fn zone_boolean(
+/// Label a required operation only on failure, keeping the original
+/// curve diagnostic available through the feature's error chain.
+fn profile_operation<T>(
     source: &str,
     operation: &str,
-    result: hypercurve::ExactCurveResult<CurveRegion2>,
-) -> Result<CurveRegion2, GeometryMaterializationError> {
-    result.map_err(|error| {
-        GeometryMaterializationError::Boolean(format!("{source} {operation}: {error:?}"))
-    })
-}
-
-/// Compose signed loop roles for a solid pour and label any aggregate failure.
-fn zone_compound(
-    source: &str,
-    operation: &str,
-    positive: &[CurveRegion2],
-    negative: &[CurveRegion2],
-    decisions: &MaterializationDecisions,
-) -> Result<CurveRegion2, GeometryMaterializationError> {
-    exact_compound_composition(positive, negative, decisions).map_err(|error| {
-        GeometryMaterializationError::Boolean(format!("{source} {operation}: {error}"))
-    })
+    result: Result<T, impl Into<CurveOperationError>>,
+) -> Result<T, GeometryMaterializationError> {
+    result.map_err(|error| profile_error(&format!("{source} {operation}"))(error))
 }
 
 /// Cut thermal gaps, add spokes, then subtract hard exclusions in order.
@@ -2154,7 +2200,7 @@ fn regularized_zone_composition(
     // Preserve authored CSG priority exactly: thermal gaps cut the base,
     // spokes restore selected material, and hard keepouts remain dominant.
     for (index, gap) in thermal_gaps.iter().enumerate() {
-        profile = zone_boolean(
+        profile = profile_operation(
             source,
             &format!("regularize thermal gap {index}"),
             decisions
@@ -2162,7 +2208,7 @@ fn regularized_zone_composition(
         )?;
     }
     for (index, addition) in positive_additions.iter().enumerate() {
-        profile = zone_boolean(
+        profile = profile_operation(
             source,
             &format!("regularize positive addition {index}"),
             decisions
@@ -2170,7 +2216,7 @@ fn regularized_zone_composition(
         )?;
     }
     for (index, cut) in hard_cuts.iter().enumerate() {
-        profile = zone_boolean(
+        profile = profile_operation(
             source,
             &format!("regularize hard cut {index}"),
             decisions
@@ -2187,7 +2233,7 @@ fn image_issues<K: Copy + Ord + std::fmt::Debug>(
     aggregated: bool,
     sources: impl Iterator<Item = K>,
     images: impl Iterator<Item = (K, usize)>,
-) -> BTreeMap<K, String> {
+) -> BTreeMap<K, LayerImageError> {
     let mut counts = BTreeMap::new();
     let mut issues = BTreeMap::new();
     for key in sources {
@@ -2195,7 +2241,10 @@ fn image_issues<K: Copy + Ord + std::fmt::Debug>(
     }
     for (key, count) in images {
         if !aggregated || counts.remove(&key) != Some(count) {
-            issues.insert(key, format!("unexpected image or source count for {key:?}"));
+            issues.insert(
+                key,
+                LayerImageError::Inventory(format!("unexpected image or source count for {key:?}")),
+            );
         }
     }
     for key in counts.into_keys() {
@@ -2204,14 +2253,17 @@ fn image_issues<K: Copy + Ord + std::fmt::Debug>(
         } else {
             "aggregation disabled"
         };
-        issues.insert(key, format!("{reason} for {key:?}"));
+        issues.insert(
+            key,
+            LayerImageError::Inventory(format!("{reason} for {key:?}")),
+        );
     }
     issues
 }
 
 impl PcbMaterializationReport {
     /// Identify missing, repeated or miscounted copper aggregates by routing layer.
-    pub(crate) fn copper_image_issues(&self) -> BTreeMap<TraceLayer, String> {
+    pub(crate) fn copper_image_issues(&self) -> BTreeMap<TraceLayer, LayerImageError> {
         image_issues(
             self.layer_images_aggregated,
             self.copper_features.iter().map(|f| f.layer),
@@ -2222,7 +2274,7 @@ impl PcbMaterializationReport {
     }
 
     /// Identify unavailable or inconsistent process images by side and purpose.
-    pub(crate) fn process_image_issues(&self) -> BTreeMap<ProcessLayerRole, String> {
+    pub(crate) fn process_image_issues(&self) -> BTreeMap<ProcessLayerRole, LayerImageError> {
         image_issues(
             self.layer_images_aggregated,
             self.process_features.iter().map(|f| f.role),
@@ -2365,7 +2417,7 @@ impl PcbMaterializationReport {
                             blocker: image
                                 .blocker
                                 .clone()
-                                .unwrap_or_else(|| "missing copper union".into()),
+                                .unwrap_or(LayerImageError::MissingUnion),
                         });
                         continue;
                     };
@@ -2398,7 +2450,7 @@ impl PcbMaterializationReport {
                                 blocker: image
                                     .blocker
                                     .clone()
-                                    .unwrap_or_else(|| "missing mask union".into()),
+                                    .unwrap_or(LayerImageError::MissingUnion),
                             });
                             continue;
                         };
@@ -3150,15 +3202,13 @@ fn materialize_placements(
                 let mask = if mask_margin.definitely_zero() {
                     local_profile.clone()
                 } else {
-                    decisions
-                        .exact_curve(|| {
-                            local_profile.offset(mask_margin.clone(), &OffsetCornerStyle2::Round)
-                        })
-                        .map_err(|error| {
-                            GeometryMaterializationError::Boolean(format!(
-                                "{source} solder-mask offset: {error}"
-                            ))
-                        })?
+                    round_offset(
+                        &source,
+                        "solder-mask offset",
+                        &local_profile,
+                        mask_margin,
+                        decisions,
+                    )?
                 };
                 if !mask.is_empty() {
                     materialization
@@ -3178,16 +3228,13 @@ fn materialize_placements(
                     let paste = if paste_margin.definitely_zero() {
                         local_profile.clone()
                     } else {
-                        decisions
-                            .exact_curve(|| {
-                                local_profile
-                                    .offset(paste_margin.clone(), &OffsetCornerStyle2::Round)
-                            })
-                            .map_err(|error| {
-                                GeometryMaterializationError::Boolean(format!(
-                                    "{source} paste offset: {error}"
-                                ))
-                            })?
+                        round_offset(
+                            &source,
+                            "paste offset",
+                            &local_profile,
+                            paste_margin,
+                            decisions,
+                        )?
                     };
                     if !paste.is_empty() {
                         materialization
@@ -3396,13 +3443,13 @@ fn graphic_profile(
                 Some(Ordering::Less | Ordering::Equal) => outer,
                 Some(Ordering::Greater) => {
                     let inner = exact_circle_profile(&inner_radius, source, decisions)?;
-                    decisions
-                        .exact_curve(|| {
+                    profile_operation(
+                        source,
+                        "artwork ring",
+                        decisions.exact_curve(|| {
                             outer.boolean_region(&inner, hypercurve::BooleanOp::Difference)
-                        })
-                        .map_err(|error| {
-                            GeometryMaterializationError::Boolean(format!("{source}: {error:?}"))
-                        })?
+                        }),
+                    )?
                 }
                 None => return Err(GeometryMaterializationError::Arithmetic),
             };
@@ -3417,12 +3464,8 @@ fn graphic_profile(
                 let profile = polygon_profile(vertices, source, decisions)?;
                 if let Some(width) = &graphic.stroke_width {
                     let half_width = half(width)?;
-                    decisions
-                        .exact_curve(|| profile.offset(half_width, &OffsetCornerStyle2::Round))
+                    round_offset(source, "artwork stroke", &profile, &half_width, decisions)
                         .map(Some)
-                        .map_err(|error| {
-                            GeometryMaterializationError::Boolean(format!("{source}: {error}"))
-                        })
                 } else {
                     Ok(Some(profile))
                 }
@@ -4307,7 +4350,7 @@ fn union_layer_images(
             let source_feature_count = profiles.len();
             let (copper, blocker) = match exact_compound_composition(&profiles, &[], decisions) {
                 Ok(profile) => (Some(profile), None),
-                Err(error) => (None, Some(error)),
+                Err(error) => (None, Some(LayerImageError::Composition(Box::new(error)))),
             };
             LayerImage {
                 layer,
@@ -4337,7 +4380,7 @@ fn union_process_images(
             let source_feature_count = profiles.len();
             let (image, blocker) = match exact_compound_composition(&profiles, &[], decisions) {
                 Ok(profile) => (Some(profile), None),
-                Err(error) => (None, Some(error)),
+                Err(error) => (None, Some(LayerImageError::Composition(Box::new(error)))),
             };
             ProcessLayerImage {
                 role,
@@ -4352,11 +4395,14 @@ fn union_process_images(
 /// Transfer each profile’s boundary paths and loop roles, reversing material
 /// and hole roles for negative inputs. Require matching counts, then ask
 /// Hypercurve to assemble the signed loops under the selected policy.
+/// Select positive total depth. A single negative does not cancel two
+/// overlapping positives. Empty inputs give an empty region. A failed
+/// table reservation returns a native storage error before publication.
 fn exact_compound_composition(
     positive: &[CurveRegion2],
     negative: &[CurveRegion2],
     decisions: &MaterializationDecisions,
-) -> Result<CurveRegion2, String> {
+) -> Result<CurveRegion2, CurveOperationError> {
     let mut paths = Vec::new();
     let mut roles = Vec::new();
     let mut rules = Vec::new();
@@ -4365,15 +4411,24 @@ fn exact_compound_composition(
         .map(|profile| (profile, false))
         .chain(negative.iter().map(|profile| (profile, true)))
     {
-        let mut profile_paths = decisions
-            .exact_curve(|| region.boundary_paths())
-            .map_err(|error| error.to_string())?;
-        let profile_roles = decisions
-            .exact_curve(|| region.loop_roles())
-            .map_err(|error| error.to_string())?;
-        if profile_paths.len() != profile_roles.len() {
-            return Err("exact aggregate path/role counts differ".to_owned());
+        let mut profile_paths = decisions.exact_curve(|| region.boundary_paths())?;
+        let profile_roles = decisions.exact_curve(|| region.loop_roles())?;
+        let count = profile_paths.len();
+        if count != profile_roles.len() {
+            return Err(hypercurve::CurveError::Topology(
+                "exact aggregate path/role counts differ".into(),
+            )
+            .into());
         }
+        paths
+            .try_reserve(count)
+            .map_err(hypercurve::CurveError::from)?;
+        roles
+            .try_reserve(count)
+            .map_err(hypercurve::CurveError::from)?;
+        rules
+            .try_reserve(count)
+            .map_err(hypercurve::CurveError::from)?;
         let profile_roles = profile_roles.into_iter().map(|role| {
             if invert_roles {
                 match role {
@@ -4386,17 +4441,15 @@ fn exact_compound_composition(
         });
         // Normalized loops are simple, so every per-loop fill rule selects
         // the same interior; the composed winding comes from the roles.
-        let profile_rules = vec![FillRule::NonZero; profile_paths.len()];
         paths.append(&mut profile_paths);
         roles.extend(profile_roles);
-        rules.extend(profile_rules);
+        rules.extend(std::iter::repeat_n(FillRule::NonZero, count));
     }
-    let region = decisions
+    decisions
         .exact_curve(|| {
             CurveRegion2::try_from_boundary_paths_with_loop_semantics(&paths, &roles, &rules)
         })
-        .map_err(|error| error.to_string())?;
-    Ok(region)
+        .map_err(CurveOperationError::Exact)
 }
 
 /// Divide exactly by two and surface a scalar failure as board arithmetic failure.
@@ -4407,7 +4460,7 @@ fn half(value: &Real) -> Result<Real, GeometryMaterializationError> {
 /// Check placement, exact region composition, projection and the certainty consumed while
 /// lowering PCB features.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{
         MaterializationContext, MaterializationDecisions, MaterializationOptions,
         exact_circle_profile, exact_compound_composition, half, line_stroke_profile, pad_profile,
@@ -4432,7 +4485,7 @@ mod tests {
     /// Pythagorean identity `sin(e)^2 + cos(e)^2 - 1 = 0`, which these tests
     /// once used for the purpose, so they use the sine addition identity,
     /// which lies outside its admitted normal form, as Hypermesh's tests do.
-    fn terminally_unresolved_zero() -> Real {
+    pub(crate) fn terminally_unresolved_zero() -> Real {
         let sine = Real::e().sin();
         let cosine = Real::e().cos();
         assert_eq!(
@@ -5871,6 +5924,245 @@ mod tests {
             assert!(xor.is_empty());
             assert_eq!(assembled.boundary_paths().unwrap().len(), 2);
             assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+        }
+    }
+
+    /// Cancellation refuses the precheck and every required operation.
+    /// The outer scope retains the cancellation kind even when the curve
+    /// layer represents the denial as budget exhaustion.
+    #[test]
+    fn zone_operations_refuse_cancellation() {
+        use hypercurve::{CancellationToken, ExactCurveError, WorkBudget, WorkKind};
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let decisions = MaterializationDecisions::new(&context);
+            let board = decisions.rectangle(6.into(), 6.into()).unwrap();
+            let cutter = decisions.rectangle(2.into(), 3.into()).unwrap();
+            let positive = std::slice::from_ref(&board);
+            let negative = std::slice::from_ref(&cutter);
+            let cancel = CancellationToken::new();
+            cancel.cancel();
+            let denied = hypercurve::evaluate_with_cancellable_budget(
+                context.predicate_policy(),
+                WorkBudget::UNLIMITED,
+                &cancel,
+                || {
+                    let raw = decisions
+                        .exact_curve(|| board.boolean_region(&cutter, BooleanOp::Intersection));
+                    let failed = raw.as_ref().unwrap_err().clone();
+                    assert_eq!(
+                        super::profiles_may_intersect(&board, &cutter, &decisions),
+                        Err(failed.clone())
+                    );
+                    let named =
+                        super::profile_operation("zone:foil", "intersection", raw).unwrap_err();
+                    assert_eq!(profile_cause::<ExactCurveError>(&named), &failed);
+                    let offset = super::round_offset(
+                        "zone:foil",
+                        "clearance",
+                        &board,
+                        &Real::one(),
+                        &decisions,
+                    )
+                    .unwrap_err();
+                    let fill = super::profile_operation(
+                        "zone:foil",
+                        "fill",
+                        exact_compound_composition(positive, negative, &decisions),
+                    )
+                    .unwrap_err();
+                    for (error, label) in [(&offset, "clearance"), (&fill, "fill")] {
+                        assert!(error.to_string().contains(&format!("zone:foil {label}")));
+                        assert!(
+                            matches!(profile_cause::<ExactCurveError>(error),ExactCurveError::Blocked(b) if b.reason()==hypercurve::UncertaintyReason::BudgetExhausted)
+                        );
+                    }
+                },
+            );
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::Cancellation);
+            assert_eq!(
+                super::profiles_may_intersect(&board, &cutter, &decisions),
+                Ok(true)
+            );
+        }
+    }
+
+    /// Area is irrelevant when clearing all disconnected components.
+    /// This rational quintic and its closing chord have no implemented area.
+    #[test]
+    fn zone_operations_require_area_only_for_a_threshold() {
+        use crate::{
+            CopperZone, CopperZoneConnection, CopperZoneFill, CopperZoneIslandPolicy, NetId, ZoneId,
+        };
+        let p = |x: i32, y: i32| CurvePoint2::new(x.into(), y.into());
+        let arc = hypercurve::RationalBezier2::try_new(
+            vec![p(0, 0), p(1, 2), p(2, 3), p(3, 3), p(4, 2), p(5, 0)],
+            vec![1.into(), 1.into(), 1.into(), 1.into(), 1.into(), 3.into()],
+        )
+        .unwrap();
+        let chord = LineSeg2::try_new(p(5, 0), p(0, 0)).unwrap();
+        let path = CurvePath2::try_new(vec![Curve2::from(arc), Curve2::from(chord)]).unwrap();
+        let region =
+            CurveRegion2::try_from_boundary_paths(&[path], hypercurve::FillRule::EvenOdd).unwrap();
+        assert!(region.filled_area().unwrap().is_none());
+        let q = |x: i32, y: i32| Point2::new(x.into(), y.into());
+        let mut zone = CopperZone {
+            id: ZoneId::new("foil").unwrap(),
+            net: NetId::new("GND").unwrap(),
+            layer: TraceLayer(0),
+            boundary: vec![q(0, 0), q(5, 0), q(5, 3), q(0, 3)],
+            clearance: Real::zero(),
+            fill: CopperZoneFill::Solid,
+            connection: CopperZoneConnection::Solid,
+            islands: CopperZoneIslandPolicy::remove_unconnected(),
+            stitching: None,
+            priority: 0,
+        };
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let decisions = MaterializationDecisions::new(&context);
+            zone.islands.minimum_area = None;
+            let (remaining, counts) = super::apply_zone_island_policy(
+                "zone:foil",
+                &zone,
+                region.clone(),
+                &[],
+                &decisions,
+            )
+            .unwrap();
+            assert!(remaining.is_empty());
+            assert_eq!(counts.initial, 1);
+            assert_eq!(counts.retained, 0);
+            assert_eq!(counts.pruned_unconnected, 1);
+            assert_eq!(counts.pruned_below_area, 0);
+            assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+            zone.islands.minimum_area = Some(Real::one());
+            assert!(matches!(
+                super::apply_zone_island_policy("zone:foil", &zone, region.clone(), &[], &decisions),
+                Err(super::GeometryMaterializationError::UnsupportedIslandArea{zone,component:0}) if zone == "zone:foil"
+            ));
+        }
+    }
+
+    /// A tangent box has no regularized overlap. An unresolved tangency
+    /// still needs the cutter, and the terminal policy must report its use.
+    #[test]
+    fn zone_operations_precheck_preserves_unresolved_cutters() {
+        let strict = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let board = strict.rectangle(6.into(), 6.into()).unwrap();
+        let other = strict.rectangle(2.into(), 3.into()).unwrap();
+        let tangent = strict.translated(&other, 6.into(), 2.into()).unwrap();
+        let disk = exact_circle_profile(&Real::one(), "via", &strict).unwrap();
+        let disk = strict
+            .translated(&disk, 3.into(), Real::one() + terminally_unresolved_zero())
+            .unwrap();
+        assert!(
+            matches!(strict.exact_curve(||board.boolean_region(&disk,BooleanOp::Intersection)),
+            Err(hypercurve::ExactCurveError::Blocked(b)) if b.reason()==hypercurve::UncertaintyReason::RealSign)
+        );
+        assert_eq!(
+            super::profiles_may_intersect(&board, &tangent, &strict),
+            Ok(false)
+        );
+        assert_eq!(
+            super::profiles_may_intersect(&board, &CurveRegion2::empty(), &strict),
+            Ok(false)
+        );
+        assert_eq!(
+            super::profiles_may_intersect(&board, &disk, &strict),
+            Ok(true)
+        );
+        assert_eq!(strict.certainty(), GeometryCertainty::Certified);
+        let approximate = MaterializationDecisions::new(&MaterializationContext::APPROXIMATE_512);
+        assert_eq!(
+            super::profiles_may_intersect(&board, &disk, &approximate),
+            Ok(true)
+        );
+        assert_eq!(
+            approximate.certainty(),
+            GeometryCertainty::Approximate512Consumed
+        );
+    }
+
+    /// A refused boundary copy must leave a typed blocker on each
+    /// requested layer. Retrying the same sources builds both images.
+    #[test]
+    fn zone_operations_retain_aggregate_blockers() {
+        use super::{
+            LayerImageError, MaterializedCopperFeature, MaterializedCopperIdentity,
+            MaterializedProcessFeature, ProcessFeatureKind, ProcessLayerRole,
+        };
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let profile = decisions.rectangle(6.into(), 6.into()).unwrap();
+        let copper = [MaterializedCopperFeature {
+            source: "zone:foil".into(),
+            net: None,
+            layer: TraceLayer(0),
+            kind: super::CopperFeatureKind::Zone,
+            identity: MaterializedCopperIdentity::Zone(crate::ZoneId::new("foil").unwrap()),
+            anchor: Point2::origin(),
+            profile: profile.clone(),
+        }];
+        let process = [MaterializedProcessFeature {
+            source: "mask:foil".into(),
+            role: ProcessLayerRole::FrontSolderMask,
+            kind: ProcessFeatureKind::Artwork,
+            profile,
+        }];
+        let images = || {
+            (
+                super::union_layer_images(&copper, &decisions),
+                super::union_process_images(&process, &decisions),
+            )
+        };
+        let token = hypercurve::CancellationToken::new();
+        token.cancel();
+        let denied = hypercurve::evaluate_with_cancellable_budget(
+            decisions.predicates,
+            hypercurve::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let (layers, masks) = images();
+                assert_eq!(layers[0].source_feature_count, 1);
+                assert_eq!(masks[0].source_feature_count, 1);
+                assert!(layers[0].copper.is_none() && masks[0].image.is_none());
+                assert_eq!(layers[0].blocker, masks[0].blocker);
+                let Some(LayerImageError::Composition(error)) = &layers[0].blocker else {
+                    panic!("{:?}", layers[0].blocker);
+                };
+                let csgrs::errors::CurveOperationError::Exact(
+                    hypercurve::ExactCurveError::Blocked(blocker),
+                ) = error.as_ref()
+                else {
+                    panic!("{error:?}");
+                };
+                assert_eq!(
+                    blocker.reason(),
+                    hypercurve::UncertaintyReason::BudgetExhausted
+                );
+                assert_eq!(blocker.operation(), hypercurve::CurveOperation2::Evaluation);
+            },
+        );
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            hypercurve::WorkKind::Cancellation
+        );
+        let (layers, masks) = images();
+        assert!(layers[0].blocker.is_none() && masks[0].blocker.is_none());
+        for image in [
+            layers[0].copper.as_ref().unwrap(),
+            masks[0].image.as_ref().unwrap(),
+        ] {
+            assert!(
+                image
+                    .boolean_region(&copper[0].profile, BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
         }
     }
 }

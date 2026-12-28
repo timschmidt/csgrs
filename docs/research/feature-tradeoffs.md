@@ -14,6 +14,61 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Gerber profile arcs (28 December 2026)
+
+**Keep the integer radius and sweep checks.** The
+[profile review](rustdoc-audit.md#zone-operations-layer-images-and-gerber-arcs-28-december-2026)
+reproduced unequal projected radii and a changed sweep. The new
+radius diagnostic retains a signed 128-bit squared difference.
+With owned strings for the new segment labels the fabrication
+error grew from 48 to 64 bytes on x86-64. Boxed string slices
+restored 48 bytes. This excludes heap storage.
+
+Each unoptimized run encoded a quarter circle, a major arc,
+a diameter spanning the ten-digit coordinate range and a full
+circle 500 times. All 163,000 bytes matched the earlier writer.
+The arc probes share the zone and layer changes. Each comparison
+used seven alternating pairs after a warm-up on one CPU.
+
+| Probe | Earlier writer (µs) | Checked writer (µs) | Peak RSS for each (KiB) | Earlier / checked test bytes |
+| --- | ---: | ---: | ---: | ---: |
+| String labels | 42,351 | 44,544 | 12,844 | 58,554,104 / 64,989,480 |
+| Boxed labels | 81,445 | 88,251 | 12,772 | 58,554,104 / 64,996,344 |
+
+The median increased in both comparisons. Concurrent build and
+test loads varied across runs. Compare within each row only.
+The development binaries include new tests and a Gerber reader
+control. Measure optimized package export separately before
+attributing a cost to a shipped binary.
+
+### Zone operations and layer images (28 December 2026)
+
+**Keep the boxed composition error.** On the x86-64 development
+build, storing it inline increased both layer records from 48
+to 64 bytes and the fabrication error from 48 to 56 bytes. A box
+restored their original sizes and kept the assembly omission at
+88 bytes. The failed path owns a heap allocation for the cause.
+The original message string also owned storage. These measurements
+cover the records themselves and exclude heap payloads.
+
+The [zone audit](rustdoc-audit.md#zone-operations-layer-images-and-gerber-arcs-28-december-2026)
+used a six-unit square with two side-two cutters, one interior
+and one disjoint. Each run screened both, composed the fill and
+retrieved both boundaries 20 times per policy. The first result
+under each policy had identical ordered line starts and certified
+receipts across revisions. Each process consumed 320 edges.
+
+| Revision | Median time (µs) | Peak process RSS (KiB) | Test executable (bytes) |
+| --- | ---: | ---: | ---: |
+| `87467dfa9` | 168,959 | 22,204 | 54,064,352 |
+| Typed zone and layer failures | 154,920 | 22,424 | 54,545,496 |
+
+Seven alternating pairs followed a warm-up pair on one CPU.
+RSS covers the whole process. The unoptimized test binary includes
+new regressions. These observations cannot establish a speedup
+or a shipped size change. Recheck larger pours and the cost of
+retaining many failure records separately.
+
 ### Drill subtraction and copper replay (28 December 2026)
 
 **Keep the typed failures and per-layer cut history.** The

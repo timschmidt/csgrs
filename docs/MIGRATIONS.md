@@ -5,6 +5,50 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber profile arc checks (2026-12-28)
+
+Re-export board profiles with circular edges. Previously a valid
+source arc could produce a command with unequal radii or change
+between minor, half and major turns. Inspect these additional
+`FabricationPackageError` variants before accepting a package.
+
+- `ArcRadiusMismatch` gives the squared end radius minus the squared
+  start radius in square grid units. One step is 0.000001 mm.
+- `ArcSweepChanged` gives the original and encoded radial cross
+  signs. The interpolation direction stays fixed.
+- `UndecidedArcSweep` retains the strict predicate refinement needed
+  to certify the original sign.
+
+Each identifies the contour and zero-based segment. Check the
+source dimensions and unit declaration. No repair, snapping or
+substitution of chords is performed. Passing these checks does
+not bound clearances or certify the projected topology.
+
+## Zone operations and layer images (2026-12-28)
+
+Match `GeometryMaterializationError::Profile { feature, source }`
+for required profile operations, including zone clipping, offsets,
+signed composition, island extraction and artwork. This replaces
+`Boolean(String)` and the curve failures in `ZoneIsland(String)`.
+Inspect `CurveOperationError` for the original diagnostic. A
+resource refusal during cutter screening now stops the fill.
+A geometric blocker still sends the cutter to full composition.
+
+For an island threshold, match `UnsupportedIslandArea` when a
+boundary lacks a supported integral and `UndecidedIslandArea`
+when the comparison needs refinement. Both identify the zone and
+zero-based component. Removing all unconnected islands no longer
+requires area integration.
+
+The `blocker` fields of `LayerImage` and `ProcessLayerImage` now
+hold `Option<LayerImageError>`. Use `as_ref()` and match the cause.
+The corresponding 3D, DRC and fabrication diagnostics also carry
+`LayerImageError`. Inspect `Composition` for the boxed curve error.
+Consumers distinguish a missing union from an inconsistent source
+inventory. Fabrication checks inventory before reading the images
+and reports structural mismatches as `LayerInventory`. Treat an
+explicit blocker as authoritative even if a report retains geometry.
+
 ## Drill subtraction and copper replay (2026-12-28)
 
 For a failed thermal via cut, match

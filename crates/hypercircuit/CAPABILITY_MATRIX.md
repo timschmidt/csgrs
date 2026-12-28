@@ -210,6 +210,18 @@ dense BGA workloads remain open.
   `Pcb3dAssemblyOmission::ComponentBodyProfileFailed`. A missing
   cutter appears as `DrillProfileFailed`. Review layers may still
   contain material where that opening was intended.
+- **Zone realization.** For solid pours without thermals or pruning,
+  drop a cutter only after a decided empty regularized intersection.
+  A geometric blocker leaves it in the signed fill. A resource
+  refusal stops the operation. Disconnected-island removal needs
+  a same-net intersection test when candidate copper is present.
+  With a minimum area, each component needs a supported integral
+  and a decided comparison. Equality retains the component.
+- **Layer images.** A requested copper or process union can fail
+  independently of its source features. Inspect `LayerImageError`
+  on the image and in 3D, DRC or fabrication diagnostics. A missing
+  profile or a populated blocker prevents use of the union. An
+  empty profile with no blocker is a completed result.
 - **Drill subtraction.** Thermal vias and 3D review use the same
   planar difference. A blocked round cutter can retry as four quarter
   disks. A routed slot uses the complete cutter. Work or storage
@@ -248,9 +260,12 @@ dense BGA workloads remain open.
   manifest records contour, segment, requested distance and leaf
   count. Export checks that each line and generated chord moves on
   the metric 4.6 grid. Arcs must retain their full-turn status and
-  both radial vectors must be nonzero relative to the encoded center.
-  These checks cannot establish equal rounded radii or rule out
-  new intersections. Inspect independent parse results, assembly reconciliation,
+  both radial vectors must have the same nonzero squared length
+  relative to the encoded center. For partial turns, the strict
+  radial cross sign must agree with the integer grid, preserving
+  minor, half and major sweeps. The radius and angle can still
+  change and new intersections remain possible. Inspect independent
+  parse results, assembly reconciliation,
   DRC dispositions and omissions before release. Clean evidence under
   one profile cannot certify a factory process.
 - **Review.** LCEDA uses stable identities against the baseline. 3D model

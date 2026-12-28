@@ -412,7 +412,7 @@ pub use manufacturing_release::{
 #[cfg(feature = "geometry")]
 pub use materialize::{
     CopperFeatureKind, DrillCutError, DrillHit, GeometryMaterializationError, LayerImage,
-    MaterializationContext, MaterializationOptions, MaterializationProjection,
+    LayerImageError, MaterializationContext, MaterializationOptions, MaterializationProjection,
     MaterializedCopperFeature, MaterializedCopperIdentity, MaterializedProcessFeature,
     Pcb3dAssemblyOmission, Pcb3dAssemblyReport, Pcb3dComponentBody, Pcb3dComponentBodyMetadata,
     Pcb3dComponentModel, Pcb3dComponentModelMetadata, Pcb3dCoordinateEncoding, Pcb3dGltfError,

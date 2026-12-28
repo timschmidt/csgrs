@@ -908,6 +908,14 @@ fn conductor_names_cannot_overwrite_other_files() {
     }
 }
 
+/// Supply an explicit table allocation failure, including in inconsistent
+/// reports that still contain a profile. No consumer may publish it.
+fn refused_image() -> hypercircuit::LayerImageError {
+    hypercircuit::LayerImageError::Composition(Box::new(
+        hypercurve::CurveError::StorageUnavailable.into(),
+    ))
+}
+
 /// Removing an image must invalidate its source count even when aggregation was requested.
 #[test]
 fn every_source_needs_its_layer_image() {
@@ -919,21 +927,21 @@ fn every_source_needs_its_layer_image() {
             1 => broken.process_layers.clear(),
             2 => broken.copper_layers.push(report.copper_layers[0].clone()),
             3 => broken.process_layers[0].source_feature_count += 1,
-            4 => broken.copper_layers[0].blocker = Some("undecided".into()),
-            _ => broken.process_layers[0].blocker = Some("undecided".into()),
+            4 => broken.copper_layers[0].blocker = Some(refused_image()),
+            _ => broken.process_layers[0].blocker = Some(refused_image()),
         }
         let error = FabricationPackage::from_materialization(&layout, &broken).unwrap_err();
         match change {
             4 => assert!(matches!(
                 error,
                 FabricationPackageError::BlockedCopperLayer { layer: 0, blocker }
-                    if blocker == "undecided"
+                    if blocker == refused_image()
             )),
             5 => assert!(matches!(
                 error,
                 FabricationPackageError::BlockedProcessLayer {
                     role: ProcessLayerRole::FrontSolderMask, blocker
-                } if blocker == "undecided"
+                } if blocker == refused_image()
             )),
             _ => assert!(
                 matches!(error, FabricationPackageError::LayerInventory(_)),
@@ -1271,8 +1279,8 @@ fn missing_images_do_not_imply_bare_copper_or_unbroken_mask() {
                 changed.process_layers[0].image = None;
             }
             _ => {
-                changed.copper_layers[0].blocker = Some("unresolved".into());
-                changed.process_layers[0].blocker = Some("unresolved".into());
+                changed.copper_layers[0].blocker = Some(refused_image());
+                changed.process_layers[0].blocker = Some(refused_image());
             }
         }
         changed.predicate_certainty = csgrs::GeometryCertainty::Approximate512Consumed;
@@ -1525,12 +1533,12 @@ mod readiness {
                 "missing" => report.process_layers.clear(),
                 "blocked" => {
                     report.process_layers[0].image = None;
-                    report.process_layers[0].blocker = Some("refused".into());
+                    report.process_layers[0].blocker = Some(refused_image());
                 }
                 "absent" => report.process_layers[0].image = None,
                 "count" => report.process_layers[0].source_feature_count += 1,
                 "duplicate" => report.process_layers.push(valid.process_layers[0].clone()),
-                _ => report.process_layers[0].blocker = Some("refused".into()),
+                _ => report.process_layers[0].blocker = Some(refused_image()),
             }
             let outcome = run(&report);
             assert!(!outcome.is_release_clean(), "{fault}");
@@ -1593,7 +1601,7 @@ mod readiness {
                     let duplicate = front.clone();
                     report.copper_layers.push(duplicate);
                 }
-                _ => front.blocker = Some("refused".into()),
+                _ => front.blocker = Some(refused_image()),
             }
             let result = HyperDrcHandoff::from_materialization(&layout, &report)
                 .run_readiness_selected(
@@ -2155,5 +2163,157 @@ fn drill_cut_replay_skips_omitted_tools() {
         let scene = assembly.to_gltf("copper").unwrap();
         assert_eq!(scene.assembly_omissions, assembly.omissions);
         assert_eq!(scene.gltf, control.to_gltf("copper").unwrap().gltf);
+    }
+}
+
+/// Preserve the exact comparison request on a threshold equal to the
+/// component area. Equality itself retains the disconnected square.
+#[test]
+fn zone_operations_area_threshold_keeps_the_predicate_receipt() {
+    use hypercircuit::{
+        CopperZone, CopperZoneConnection, CopperZoneFill, CopperZoneIslandPolicy,
+        GeometryMaterializationError, MaterializationContext, ZoneId,
+    };
+    let (circuit, mut layout, _) = via_board();
+    layout.vias.clear();
+    layout.zones.push(CopperZone {
+        id: ZoneId::new("foil").unwrap(),
+        net: NetId::new("SIGNAL").unwrap(),
+        layer: TraceLayer(0),
+        boundary: vec![p(1, 1), p(3, 1), p(3, 3), p(1, 3)],
+        clearance: Real::zero(),
+        fill: CopperZoneFill::Solid,
+        connection: CopperZoneConnection::Solid,
+        islands: CopperZoneIslandPolicy::remove_unconnected()
+            .with_minimum_area(Real::from(4) + symbolic::symbolic_zero()),
+        stitching: None,
+        priority: 0,
+    });
+    let lower = |layout: &PcbLayout, context| {
+        layout.materialize(&circuit, &context, MaterializationOptions::default())
+    };
+    let error = lower(&layout, MaterializationContext::STRICT).unwrap_err();
+    let GeometryMaterializationError::UndecidedIslandArea {
+        zone,
+        component,
+        refinement,
+    } = &error
+    else {
+        panic!("{error:?}")
+    };
+    assert_eq!(zone, "zone:foil");
+    assert_eq!(*component, 0);
+    assert_eq!(
+        refinement.needed,
+        hyperlimit::RefinementNeed::RealRefinement
+    );
+    assert_eq!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .downcast_ref::<hyperlimit::PredicateRefinement>(),
+        Some(refinement)
+    );
+    let approximate = lower(&layout, MaterializationContext::APPROXIMATE_512).unwrap();
+    assert_eq!(
+        approximate.predicate_certainty,
+        csgrs::GeometryCertainty::Approximate512Consumed
+    );
+    layout.zones[0].islands.minimum_area = Some(4.into());
+    let equal = lower(&layout, MaterializationContext::STRICT).unwrap();
+    assert_eq!(
+        equal.predicate_certainty,
+        csgrs::GeometryCertainty::Certified
+    );
+    for report in [&approximate, &equal] {
+        assert_eq!(report.zone_realizations[0].retained_islands, 1);
+        assert_eq!(report.zone_realizations[0].pruned_below_area_islands, 0);
+        assert_eq!(
+            csgrs::curve::contains_xy(report.copper_layers[0].copper.as_ref().unwrap(), 2, 2)
+                .unwrap(),
+            Some(true)
+        );
+    }
+    layout.zones[0].islands.minimum_area = Some(5.into());
+    let pruned = lower(&layout, MaterializationContext::STRICT).unwrap();
+    assert_eq!(pruned.zone_realizations[0].pruned_below_area_islands, 1);
+    assert!(pruned.copper_layers[0].copper.as_ref().unwrap().is_empty());
+    assert!(pruned.copper_layers[0].blocker.is_none());
+}
+
+/// All consumers must reject a populated profile carrying a storage
+/// refusal. A missing union without a diagnostic remains distinguishable.
+#[test]
+fn zone_operations_layer_failure_reaches_consumers() {
+    use hypercircuit::{LayerImageError, Pcb3dAssemblyOmission};
+    use std::error::Error;
+    for reason in [refused_image(), LayerImageError::MissingUnion] {
+        let (layout, mut report) = review_stack();
+        let missing = reason == LayerImageError::MissingUnion;
+        if missing {
+            report.copper_layers[0].copper = None;
+            report.process_layers[0].image = None;
+        } else {
+            report.copper_layers[0].blocker = Some(reason.clone());
+            report.process_layers[0].blocker = Some(reason.clone());
+        }
+        let review = report.stackup_3d(&layout);
+        assert!(
+            review
+                .omissions
+                .contains(&Pcb3dAssemblyOmission::BlockedCopperLayer {
+                    layer: 0,
+                    blocker: reason.clone()
+                })
+        );
+        assert!(
+            review
+                .omissions
+                .contains(&Pcb3dAssemblyOmission::SolderMaskImageBlocked {
+                    layer: "F.Mask".into(),
+                    blocker: reason.clone()
+                })
+        );
+        #[cfg(feature = "drc")]
+        {
+            use hypercircuit::{DrcHandoffOmission, HyperDrcHandoff};
+            let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
+            assert!(
+                handoff
+                    .omissions
+                    .contains(&DrcHandoffOmission::BlockedLayerUnion {
+                        layer: 0,
+                        blocker: reason.clone()
+                    })
+            );
+            assert!(
+                handoff
+                    .omissions
+                    .contains(&DrcHandoffOmission::BlockedProcessLayer {
+                        role: ProcessLayerRole::FrontSolderMask,
+                        blocker: reason.clone()
+                    })
+            );
+        }
+        let error = FabricationPackage::from_materialization(&layout, &report).unwrap_err();
+        assert_eq!(
+            error.source().unwrap().downcast_ref::<LayerImageError>(),
+            Some(&reason)
+        );
+        if missing {
+            assert!(reason.source().is_none());
+        } else {
+            let cause = error.source().unwrap().source().unwrap().source().unwrap();
+            assert_eq!(
+                cause.downcast_ref::<hypercurve::CurveError>(),
+                Some(&hypercurve::CurveError::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            error,
+            FabricationPackageError::BlockedCopperLayer {
+                layer: 0,
+                blocker: reason
+            }
+        );
     }
 }

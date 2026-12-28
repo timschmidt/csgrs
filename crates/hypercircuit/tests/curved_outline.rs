@@ -926,3 +926,75 @@ fn profile_grid_rejects_a_collapsed_line_after_unit_conversion() {
         if detail.contains("board.exterior[0]") && detail.contains("line"))
     );
 }
+
+/// An admitted exact sector still needs a representable circular command.
+/// Changing the selected length unit changes the projected lattice.
+#[cfg(feature = "geometry")]
+#[test]
+fn profile_grid_checks_the_encoded_circle_after_scaling() {
+    let mut layout = layout(false);
+    let circuit = circuit();
+    let point = |x: &str, y: &str| Point2::new(x.parse().unwrap(), y.parse().unwrap());
+    let center = p(0, 0);
+    let start = point("1.000001", "0");
+    let end = point("0.6000006", "0.8000008");
+    layout.outline.exterior = BoardContour::from_segments(vec![
+        LinePathSegment::new(center.clone(), start.clone(), PredicatePolicy::STRICT)
+            .unwrap()
+            .into(),
+        ExplicitCircularArc::new(
+            center.clone(),
+            "1.000001".parse().unwrap(),
+            start,
+            end.clone(),
+            ArcDirection::Ccw,
+            PredicatePolicy::STRICT,
+        )
+        .unwrap()
+        .into(),
+        LinePathSegment::new(end, center, PredicatePolicy::STRICT)
+            .unwrap()
+            .into(),
+    ]);
+    let materialized = layout
+        .materialize(
+            &circuit,
+            &hypercircuit::MaterializationContext::STRICT,
+            MaterializationOptions::default(),
+        )
+        .unwrap();
+    let result = FabricationPackage::from_materialization(&layout, &materialized);
+    assert_eq!(
+        result.unwrap_err(),
+        hypercircuit::FabricationPackageError::ArcRadiusMismatch {
+            field: "board.exterior[1]".into(),
+            squared_delta: 800001
+        }
+    );
+    let converted = FabricationPackage::from_materialization_with_options(
+        &layout,
+        &materialized,
+        FabricationExportOptions {
+            source_length_unit: hypercircuit::FabricationLengthUnit::Inch,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(converted.verify_integrity().is_empty());
+    let profile = converted
+        .files
+        .iter()
+        .find(|file| file.name.ends_with("-Profile.gbr"))
+        .unwrap();
+    // The encoded endpoint is exactly (3/5,4/5) times the grid radius.
+    assert!(
+        std::str::from_utf8(&profile.bytes)
+            .unwrap()
+            .contains("G03*X0015240015Y0020320020I-0025400025J0000000000D01*")
+    );
+    #[cfg(feature = "drc")]
+    {
+        let audit = converted.audit_cam_round_trip();
+        assert!(audit.is_release_clean(), "{:?}", audit.issues);
+    }
+}

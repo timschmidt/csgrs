@@ -1547,7 +1547,10 @@ fn completed_board_images(
                 return Err(format!(
                     "copper {:?}: {}",
                     layer.layer,
-                    layer.blocker.as_deref().unwrap_or("missing image")
+                    layer
+                        .blocker
+                        .as_ref()
+                        .unwrap_or(&hypercircuit::LayerImageError::MissingUnion)
                 ));
             }
         }
@@ -1556,7 +1559,10 @@ fn completed_board_images(
                 return Err(format!(
                     "process {:?}: {}",
                     layer.role,
-                    layer.blocker.as_deref().unwrap_or("missing image")
+                    layer
+                        .blocker
+                        .as_ref()
+                        .unwrap_or(&hypercircuit::LayerImageError::MissingUnion)
                 ));
             }
         }
@@ -1893,7 +1899,9 @@ mod tests {
         assert_eq!(result.copper_features.len(), 6);
         let mut result = completed_board_images(result, true).unwrap();
         result.copper_layers[0].copper = None;
-        result.copper_layers[0].blocker = Some("fixture union unresolved".into());
+        result.copper_layers[0].blocker = Some(hypercircuit::LayerImageError::Inventory(
+            "fixture union unresolved".into(),
+        ));
         assert!(
             completed_board_images(result, true)
                 .unwrap_err()

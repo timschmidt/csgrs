@@ -190,14 +190,14 @@ pub enum DrcHandoffOmission {
         /// Routing layer number, independent of the conductor’s stackup position.
         layer: u16,
         /// Union failure or inventory diagnostic.
-        blocker: String,
+        blocker: crate::LayerImageError,
     },
     /// A requested mask, paste or legend union is unavailable or inconsistent.
     BlockedProcessLayer {
         /// Side and process lacking a complete, source-backed image.
         role: ProcessLayerRole,
         /// Union failure or inventory diagnostic.
-        blocker: String,
+        blocker: crate::LayerImageError,
     },
     /// Authored keepout could not become a certified profile.
     InvalidKeepoutGeometry(
@@ -533,9 +533,15 @@ impl HyperDrcReadinessReport {
 fn handoff_images<'a, K: Copy + Ord>(
     aggregated: bool,
     no_sources: bool,
-    inventory: impl FnOnce() -> BTreeMap<K, String>,
-    images: impl Iterator<Item = (K, Option<&'a CurveRegion2>, Option<&'a str>)> + Clone,
-    mut omit: impl FnMut(K, String),
+    inventory: impl FnOnce() -> BTreeMap<K, crate::LayerImageError>,
+    images: impl Iterator<
+        Item = (
+            K,
+            Option<&'a CurveRegion2>,
+            Option<&'a crate::LayerImageError>,
+        ),
+    > + Clone,
+    mut omit: impl FnMut(K, crate::LayerImageError),
 ) -> impl Iterator<Item = (K, &'a CurveRegion2)> {
     let mut issues = if aggregated || images.clone().next().is_some() {
         inventory()
@@ -549,7 +555,7 @@ fn handoff_images<'a, K: Copy + Ord>(
         } else if profile.is_none() {
             issues
                 .entry(key)
-                .or_insert_with(|| "missing layer union".into());
+                .or_insert(crate::LayerImageError::MissingUnion);
         }
         if no_sources {
             standalone
@@ -670,7 +676,7 @@ impl HyperDrcHandoff {
             materialized
                 .copper_layers
                 .iter()
-                .map(|i| (i.layer, i.copper.as_ref(), i.blocker.as_deref())),
+                .map(|i| (i.layer, i.copper.as_ref(), i.blocker.as_ref())),
             |layer, blocker| {
                 omissions.push(DrcHandoffOmission::BlockedLayerUnion {
                     layer: layer.0,
@@ -736,7 +742,7 @@ impl HyperDrcHandoff {
             materialized
                 .process_layers
                 .iter()
-                .map(|i| (i.role, i.image.as_ref(), i.blocker.as_deref())),
+                .map(|i| (i.role, i.image.as_ref(), i.blocker.as_ref())),
             |role, blocker| {
                 omissions.push(DrcHandoffOmission::BlockedProcessLayer { role, blocker })
             },
@@ -3227,7 +3233,9 @@ mod tests {
             "B.Cu"
         );
         report.copper_layers[1].copper = None;
-        report.copper_layers[1].blocker = Some("refused".into());
+        report.copper_layers[1].blocker = Some(crate::LayerImageError::Composition(Box::new(
+            hypercurve::CurveError::StorageUnavailable.into(),
+        )));
         report.process_layers.push(crate::ProcessLayerImage {
             role: ProcessLayerRole::FrontPaste,
             image: Some(curve::square(Real::one()).unwrap()),

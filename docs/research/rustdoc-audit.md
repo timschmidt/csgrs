@@ -65556,6 +65556,114 @@ Local evidence branch `rustdoc-drill-replay-20261228` at
 `b8addae10d2284678860d44ae5a9541a2bce07f4` retains `docs/evidence/2026-12-28-drill-replay`
 (81 files, 240,732 bytes, digest `05a0d9aa6b98e66352ae70b04626f018860915ab3b9ea81a78d4c43f2f03ce71`).
 
+## Zone operations, layer images and Gerber arcs (28 December 2026)
+
+Followed [drill subtraction](#drill-subtraction-and-copper-replay-28-december-2026)
+through cutter selection, signed fill, island classification and
+image aggregation in `crates/hypercircuit/src/materialize.rs`.
+Read the zone policy and its validation in
+`crates/hypercircuit/src/layout.rs`, the signed loop constructor,
+roles, boundary copies and filled-area query in
+`crates/hypercurve/src/bezier_region.rs` and rational integral
+dispatch in `crates/hypercurve/src/bezier_moment.rs`. These are
+partial file reviews under P6, P8–9, P19, P27, P29–30 and P35–37.
+
+**Zone operations.** On `87467dfa9` the intersection precheck
+kept a cutter despite cancellation. The Boolean, offset and fill
+stages reduced the kernel errors to text. Both policies reproduced
+the budget blocker and enclosing cancellation. A separate tangent
+disk with its ordinate shifted by a symbolic zero produced a
+strict line and rational quadratic sign blocker. Keep that cutter
+for composition. Under the terminal policy the precheck consumed
+an approximate decision. An exactly tangent rectangle and an empty
+operand both give a decided empty regularized intersection.
+
+A solid pour without thermals or pruning contributes one positive
+region. A surviving negative covering any point of that region
+cancels its unit depth. Invalidity and resource refusals now stop
+the precheck. The signed constructor reserves space for paths, roles
+and fill rules before appending each profile. A refused reservation
+reports a native storage failure. This does not bound all temporary
+or retained memory. The tests use real cancellation and simulated
+storage diagnostics, without forcing a system allocator failure.
+
+The other failing regression closed a rational quintic with a
+chord. Its weights give a positive denominator `1 + 2t^5`.
+A missing integral used to prevent removing a disconnected
+component even with no threshold. Both policies now return a
+certified empty region in that case. A threshold still requires
+area, with separate unsupported-integral and undecided-order
+errors. The public square case checks the refinement request,
+terminal consumption, exact equality and pruning below a larger
+threshold. An empty copper result has no blocker.
+
+**Consumers.** Traced the public exports, failed profiles, layer
+image omissions, error chains, readiness and release in
+`crates/hypercircuit/src/lib.rs`, `crates/hypercircuit/src/drc.rs`,
+`crates/hypercircuit/src/fabrication.rs` and
+`crates/hypercircuit/src/workflow.rs`. A refused aggregate leaves
+the sources available. A later successful build has empty symmetric
+difference with its single source. A blocker on a populated profile
+prevents use of that profile. Reviewed the assertions and diagnostic
+formatting in `crates/hypercircuit/tests/fabrication.rs`,
+`crates/hypercircuit/tests/release_workflow.rs`,
+`crates/hypercircuit/examples/perf_atlas.rs` and
+`crates/hypercircuit/benches/easyduino_full_pipeline.rs`.
+See the [image migration](../MIGRATIONS.md#zone-operations-and-layer-images-2026-12-28)
+and [paired fill and record measurements](feature-tradeoffs.md#zone-operations-and-layer-images-28-december-2026).
+
+**Gerber grid.** With those changes in place, the original
+profile writer emitted a radius of 1,000,001 steps with an end
+radius vector (600001,800001). The reader in `src/io/gerber.rs`
+rejected the command. The end squared radius exceeds the start
+by 800,001 square steps. A different partial sweep rounded to a
+half turn. Two unit cases and a public sector export failed.
+Reviewed the signed offsets and traversal against the original
+facts in `crates/hyperpath/src/arc.rs`, the strict sign decision
+in `crates/hypercircuit/src/predicate.rs` and the public fixture
+in `crates/hypercircuit/tests/curved_outline.rs`.
+
+For displacement D and center offset I, the difference of squared
+radii is D·(D−2I). Widen before products. Check equal nonzero
+radii and full-turn status, then compare the strict source and
+grid radial cross signs on partial turns. Covered both directions,
+algebraic endpoints, the signed grid extremes, an unresolved zero
+during projection and the same unresolved sweep after translation.
+The axis control reimports. The sector authored in inches emits
+a consistent scaled command and passes integrity and CAM audit.
+These local tests cannot certify global topology, minimum clearance
+or every binary64 importer. See the
+[arc migration](../MIGRATIONS.md#gerber-profile-arc-checks-2026-12-28)
+and [slower command timings](feature-tradeoffs.md#gerber-profile-arcs-28-december-2026).
+All 163,000 command bytes matched for the admitted control batch.
+
+**Validation.** The zone stage passed 127 geometry tests, 373
+selected all-feature tests and seven atlas tests. All 12 Easyduino
+tests passed with DRC and interchange at test optimization level
+two, including six readiness snapshots. The Nano test in
+`crates/hypercircuit/tests/easyduino.rs` checked certified results
+under both policies and empty copper XOR on four conductors.
+After the Gerber edits 130 geometry and 269 selected all-feature
+tests passed, including the doctest. These sets overlap. Full CI
+waived. All-feature all-target Hypercircuit Clippy with warnings
+denied, workspace formatting, 14 interval and 15 Rustdoc tool
+tests passed.
+
+Checked the export requirement in `scripts/test-hypercircuit-rustdoc.py`,
+777 root re-exports, 9,791 declarations, 4,775 fields, 3,171 private
+and 2,986 public derived methods, links on 1,713 private and 865
+public pages, isolated geometry and DRC views and 54 rendered
+item checks. Matched 242 test registrations across five final
+targets and inspected their private JSON. All 115 integration
+digests and 1,265 block locals matched. Of 103,794 parsed
+declarations, 101,977 had literal documentation, 1,814 used
+inner module docs and three included READMEs. Repository-wide
+semantic review remains open. No new upstream CORE finding.
+
+Local evidence branch `rustdoc-zone-operations-20261228` at
+`a42cc3d8ececf3e8d0ac5fb23f98206a964306b2` retains `docs/evidence/2026-12-28-zone-operations`
+(142 files, 574,744 bytes, digest `40ff956ffcb225b3401dd99b880c9226e3d64a1f73776c7e111c019804b1458f`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65575,14 +65683,14 @@ Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
 current with independently reproduced upstream findings. Keep
 adapter failures separate.
-Follow [drill subtraction](#drill-subtraction-and-copper-replay-28-december-2026)
-into `profiles_may_intersect` in `crates/hypercircuit/src/materialize.rs`.
-Check whether its conservative fallback masks cancellation or
-storage failures. Trace diagnostics from `zone_offset`,
-`zone_boolean`, `zone_compound` and `exact_compound_composition`
-through layer images into DRC and release. Check projection
-receipts and trace CAM arc sweep and radius consistency into
-`src/io/gerber.rs`.
+Follow [zone and profile outputs](#zone-operations-layer-images-and-gerber-arcs-28-december-2026)
+through the curved route projection receipts in
+`crates/hypercircuit/src/materialize.rs` and their downstream
+consumers. Compare the encoded direction and the exact source
+when large coordinates shorten the projected radial vector.
+Check typed failures for the mask subtraction and extrusion
+omissions, the Gerber layer export boundary and the finite
+reader's pen state after region arcs in `src/io/gerber.rs`.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

@@ -10,9 +10,11 @@
 //! binary64 coordinates to millionths. Hypercircuit writes profile, component,
 //! drill and test-point coordinates directly, rounding to six decimal places
 //! with ties to even. On the profile grid, reject collapsed line and cubic
-//! chords, partial arcs that become full turns and zero endpoint radii.
-//! These local checks do not establish equal projected radii, preserved
-//! clearances or topology. Copper and profile grids can differ. Gerber Job
+//! chords and arcs with zero or unequal endpoint radii. Require the
+//! encoded start, end and relative center to preserve the full, major,
+//! half or minor turn of the source. These are local checks. The radius
+//! and angle can change and new intersections can occur. Copper and
+//! profile grids can differ. Gerber Job
 //! dimensions round independently to positive finite binary64 millimetres
 //! with ties to even. The total uses the exact sum. Only curved exteriors
 //! omit Size. CAM replay checks whether these projections can agree.
@@ -817,25 +819,50 @@ pub enum FabricationPackageError {
         /// Last comparison stage reached under the circuit policy.
         stage: hyperlimit::Escalation,
     },
+    /// The rounded endpoint and signed center offset no longer define
+    /// a single circle from the current pen position.
+    ArcRadiusMismatch {
+        /// Board contour and zero-based segment index.
+        field: Box<str>,
+        /// End radius squared minus start radius squared in square
+        /// grid units. One grid step is one millionth of a millimetre.
+        squared_delta: i128,
+    },
+    /// A partial arc changed between minor, half and major turns on the grid.
+    ArcSweepChanged {
+        /// Board contour and zero-based segment index.
+        field: Box<str>,
+        /// Strict sign of the cross product of source start and end radii.
+        original: hyperlimit::Sign,
+        /// Corresponding sign computed on the integer grid.
+        encoded: hyperlimit::Sign,
+    },
+    /// The strict radial comparison could not certify the source sweep.
+    UndecidedArcSweep {
+        /// Board contour and zero-based segment index.
+        field: Box<str>,
+        /// Missing proof or resource and the last predicate stage reached.
+        refinement: hyperlimit::PredicateRefinement,
+    },
     /// A coordinate exceeds the 4.6 field, a slot or profile edge collapses,
     /// or a radius, tool or Job dimension is nonpositive after projection.
     InvalidDimension(
         /// Affected feature and failed dimension.
         String,
     ),
-    /// A layer image has an unresolved exact boolean.
+    /// A copper image is absent or blocked despite a matching inventory.
     BlockedCopperLayer {
         /// Routing layer index in the layout.
         layer: u16,
-        /// Retained failure detail or `unknown` for a missing explanation.
-        blocker: String,
+        /// Original composition failure or [missing union](crate::LayerImageError::MissingUnion).
+        blocker: crate::LayerImageError,
     },
-    /// A mask, paste, or legend image has an unresolved exact boolean.
+    /// A mask, paste or legend union is unavailable.
     BlockedProcessLayer {
         /// Side and manufacturing operation of the affected image.
         role: ProcessLayerRole,
-        /// Retained failure detail or `unknown` for a missing explanation.
-        blocker: String,
+        /// Original composition failure or [missing union](crate::LayerImageError::MissingUnion).
+        blocker: crate::LayerImageError,
     },
     /// csgrs could not project or serialize a certified layer image.
     Gerber(
@@ -887,19 +914,40 @@ impl Display for FabricationPackageError {
                     "cannot order {field} at vertex {vertex} after {stage:?}: {needed:?}"
                 )
             }
+            Self::ArcRadiusMismatch {
+                field,
+                squared_delta,
+            } => write!(
+                formatter,
+                "{field} arc squared radii differ by {squared_delta} square grid units (end minus start)"
+            ),
+            Self::ArcSweepChanged {
+                field,
+                original,
+                encoded,
+            } => write!(
+                formatter,
+                "{field} arc radial cross sign changed from {original:?} to {encoded:?}"
+            ),
+            Self::UndecidedArcSweep { field, refinement } => {
+                write!(formatter, "{field} arc sweep needs {refinement}")
+            }
             Self::InvalidDimension(field) => {
                 write!(formatter, "unrepresentable CAM dimension: {field}")
             }
             Self::LayerImagesNotAggregated => {
                 formatter.write_str("materialization did not aggregate fabrication layer images")
             }
-            Self::BlockedCopperLayer { layer, .. } => {
-                write!(formatter, "copper layer {layer} has an unresolved union")
-            }
-            Self::BlockedProcessLayer { role, .. } => {
+            Self::BlockedCopperLayer { layer, blocker } => {
                 write!(
                     formatter,
-                    "{role:?} has an unresolved production-image union"
+                    "copper layer {layer} has an unresolved union: {blocker}"
+                )
+            }
+            Self::BlockedProcessLayer { role, blocker } => {
+                write!(
+                    formatter,
+                    "{role:?} has an unresolved production-image union: {blocker}"
                 )
             }
             Self::Construction(error) => {
@@ -929,10 +977,13 @@ impl Display for FabricationPackageError {
 }
 
 impl std::error::Error for FabricationPackageError {
-    /// Expose the original transform, contour or scalar failure for downcasting.
+    /// Expose layer, transform, contour and scalar failures for downcasting.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::BlockedCopperLayer { blocker, .. }
+            | Self::BlockedProcessLayer { blocker, .. } => Some(blocker),
             Self::Construction(error) => Some(error),
+            Self::UndecidedArcSweep { refinement, .. } => Some(refinement),
             Self::ContourProjection(error) => Some(error.as_ref()),
             Self::Projection { source, .. } => Some(source),
             _ => None,
@@ -957,7 +1008,10 @@ impl FabricationPackage {
     ///
     /// Reject missing or blocked images, ambiguous file paths, unspecified
     /// plating, unencodable fields and failed projections. Unconnected pads
-    /// and vias are listed as omissions. Keep the input report to interpret
+    /// and vias are listed as omissions. For arcs, check both radii on the
+    /// metric grid and require a strict radial cross sign for a partial
+    /// turn. An unrepresentable arc stops export before any package is
+    /// returned. Keep the input report to interpret
     /// certainty and check the [projection limits](crate::fabrication).
     pub fn from_materialization_with_options(
         layout: &PcbLayout,
@@ -999,7 +1053,7 @@ impl FabricationPackage {
             .next()
             .or_else(|| materialized.process_image_issues().into_values().next())
         {
-            return Err(FabricationPackageError::LayerInventory(detail));
+            return Err(FabricationPackageError::LayerInventory(detail.to_string()));
         }
         for (position, (layer, name)) in conductor_layers.iter().enumerate() {
             let Some(image) = materialized
@@ -1012,7 +1066,10 @@ impl FabricationPackage {
             let (Some(profile), None) = (&image.copper, &image.blocker) else {
                 return Err(FabricationPackageError::BlockedCopperLayer {
                     layer: layer.0,
-                    blocker: image.blocker.clone().unwrap_or_else(|| "unknown".into()),
+                    blocker: image
+                        .blocker
+                        .clone()
+                        .unwrap_or(crate::LayerImageError::MissingUnion),
                 });
             };
             let profile = scale_profile(profile, &millimeter_factor)?;
@@ -1036,7 +1093,10 @@ impl FabricationPackage {
             let (Some(profile), None) = (&image.image, &image.blocker) else {
                 return Err(FabricationPackageError::BlockedProcessLayer {
                     role: image.role,
-                    blocker: image.blocker.clone().unwrap_or_else(|| "unknown".into()),
+                    blocker: image
+                        .blocker
+                        .clone()
+                        .unwrap_or(crate::LayerImageError::MissingUnion),
                 });
             };
             let profile = scale_profile(profile, &millimeter_factor)?;
@@ -1965,12 +2025,81 @@ fn profile_gerber(
     Ok((output.into_bytes(), projections))
 }
 
+/// Check the actual 4.6 command. Relative to the encoded center, the
+/// radii are `(-i, -j)` and `(dx - i, dy - j)`. Equal nonzero lengths
+/// and distinct endpoints make a zero cross product a half turn.
+/// With traversal unchanged, preserving its sign keeps the sweep
+/// on the same side of a half turn. Coincident ends require the
+/// original full-circle decision instead.
+///
+/// Each coordinate and center offset has at most ten decimal digits.
+/// Differences of coordinates fit in i64. Products and their sums
+/// require widening before multiplication and fit in i128.
+fn check_profile_arc(
+    arc: &hyperpath::ExplicitCircularArc,
+    offset: [i64; 2],
+    displacement: [i64; 2],
+    source: &str,
+    index: usize,
+) -> Result<(), FabricationPackageError> {
+    let field = || format!("{source}[{index}]").into_boxed_str();
+    if offset == [0, 0] || displacement == offset {
+        return Err(FabricationPackageError::InvalidDimension(format!(
+            "{} collapsed arc radius",
+            field()
+        )));
+    }
+    let full = displacement == [0, 0];
+    if full != arc.facts().known_full_circle {
+        return Err(FabricationPackageError::InvalidDimension(format!(
+            "{} arc endpoints changed full-turn status",
+            field()
+        )));
+    }
+    if full {
+        return Ok(());
+    }
+    let [i, j] = offset.map(i128::from);
+    let [dx, dy] = displacement.map(i128::from);
+    let squared_delta = dx * (dx - 2 * i) + dy * (dy - 2 * j);
+    if squared_delta != 0 {
+        return Err(FabricationPackageError::ArcRadiusMismatch {
+            field: field(),
+            squared_delta,
+        });
+    }
+    let original = crate::predicate::required_sign(&arc.facts().radial_cross).map_err(|why| {
+        FabricationPackageError::UndecidedArcSweep {
+            field: field(),
+            refinement: hyperlimit::PredicateRefinement {
+                needed: why.needed,
+                stage: why.stage,
+            },
+        }
+    })?;
+    let encoded = match (j * dx - i * dy).cmp(&0) {
+        std::cmp::Ordering::Less => hyperlimit::Sign::Negative,
+        std::cmp::Ordering::Equal => hyperlimit::Sign::Zero,
+        std::cmp::Ordering::Greater => hyperlimit::Sign::Positive,
+    };
+    if original != encoded {
+        return Err(FabricationPackageError::ArcSweepChanged {
+            field: field(),
+            original,
+            encoded,
+        });
+    }
+    Ok(())
+}
+
 /// Move to the first point and emit lines and circular arcs with signed center
 /// offsets. Reject empty contours and require opt-in subdivision for cubic edges.
 /// Compare each encoded endpoint to the current pen position after unit
 /// conversion and rounding. Equal endpoints are valid only for a full
 /// circle with nonzero radius. Check both radial vectors against the
 /// encoded center, which is relative to the current pen position.
+/// Require a common radius and preserve the directed sweep class
+/// before emitting the interpolation command.
 /// Record the leaf count only after encoding every chord. The caller
 /// discards the partial buffer on failure.
 fn write_profile_contour(
@@ -2022,16 +2151,7 @@ fn write_profile_contour(
                     grid(&next[0]) - grid(&pen[0]),
                     grid(&next[1]) - grid(&pen[1]),
                 ];
-                if offset == [0, 0] || displacement == offset {
-                    return Err(FabricationPackageError::InvalidDimension(format!(
-                        "{source}[{index}] collapsed arc radius"
-                    )));
-                }
-                if (pen == next) != arc.facts().known_full_circle {
-                    return Err(FabricationPackageError::InvalidDimension(format!(
-                        "{source}[{index}] arc endpoints changed full-turn status"
-                    )));
-                }
+                check_profile_arc(arc, offset, displacement, source, index)?;
                 let mode = if arc.direction() == hyperpath::ArcDirection::Cw {
                     "G02"
                 } else {
@@ -2359,6 +2479,157 @@ mod tests {
         assert!(
             matches!(error, super::FabricationPackageError::InvalidDimension(detail)
             if detail.contains("board.cutout[1][0]") && detail.contains("radius"))
+        );
+    }
+
+    /// A 3-4-5 direction rounds from (600000.6, 800000.8) to
+    /// (600001, 800001). Its radius no longer equals 1000001.
+    #[test]
+    fn profile_grid_refuses_mismatched_radii() {
+        let edge = profile_arc(
+            metric("0", "0"),
+            "1.000001",
+            metric("1.000001", "0"),
+            metric("0.6000006", "0.8000008"),
+        );
+        assert_eq!(
+            encode_edge(edge).unwrap_err(),
+            super::FabricationPackageError::ArcRadiusMismatch {
+                field: "board.cutout[1][0]".into(),
+                squared_delta: 800001
+            }
+        );
+    }
+
+    /// Both radii survive as one grid unit, but unequal rays on either
+    /// side of the negative x axis both encode a semicircle.
+    #[test]
+    fn profile_grid_preserves_the_directed_sweep() {
+        use hyperlimit::Sign;
+        for (y, original) in [("2.8e-7", Sign::Positive), ("-2.8e-7", Sign::Negative)] {
+            let edge = profile_arc(
+                metric("0", "0"),
+                "1e-6",
+                metric("1e-6", "0"),
+                metric("-9.6e-7", y),
+            );
+            assert_eq!(
+                encode_edge(edge).unwrap_err(),
+                super::FabricationPackageError::ArcSweepChanged {
+                    field: "board.cutout[1][0]".into(),
+                    original,
+                    encoded: Sign::Zero
+                }
+            );
+        }
+    }
+
+    /// Products of ten-digit coordinates exceed i64. Each half turn
+    /// has a signed displacement spanning both sides of the origin.
+    #[test]
+    fn profile_grid_widens_before_multiplying() {
+        let edge = profile_arc(
+            metric("0", "0"),
+            "9999.999999",
+            metric("9999.999999", "0"),
+            metric("-9999.999999", "0"),
+        );
+        assert_eq!(
+            encode_edge(edge).unwrap(),
+            "X9999999999Y0000000000D02*\nG03*X-9999999999Y0000000000I-9999999999J0000000000D01*\n"
+        );
+        let quarter = profile_arc(
+            metric("0", "0"),
+            "9999.999999",
+            metric("9999.999999", "0"),
+            metric("0", "9999.999999"),
+        );
+        assert!(
+            encode_edge(quarter)
+                .unwrap()
+                .contains("G03*X0000000000Y9999999999")
+        );
+    }
+
+    /// Swapping the algebraic coordinates leaves the same squared
+    /// radius on the grid. The source sign selects the same rays for
+    /// both the short clockwise and long counterclockwise traversal.
+    #[test]
+    fn profile_grid_resolves_an_algebraic_sweep() {
+        use hyperpath::{ArcDirection, ExplicitCircularArc};
+        let x = "0.4".parse::<hyperreal::Real>().unwrap().sqrt().unwrap();
+        let y = "0.6".parse::<hyperreal::Real>().unwrap().sqrt().unwrap();
+        for (direction, mode) in [(ArcDirection::Cw, "G02"), (ArcDirection::Ccw, "G03")] {
+            let arc = ExplicitCircularArc::new(
+                metric("0", "0"),
+                hyperreal::Real::one(),
+                hyperlattice::Point2::new(x.clone(), y.clone()),
+                hyperlattice::Point2::new(y.clone(), x.clone()),
+                direction,
+                hyperlimit::PredicatePolicy::STRICT,
+            )
+            .unwrap();
+            let command = encode_edge(arc.into()).unwrap();
+            assert_eq!(
+                command,
+                format!(
+                    "X0000632456Y0000774597D02*\n{mode}*X0000774597Y0000632456I-0000632456J-0000774597D01*\n"
+                )
+            );
+        }
+    }
+
+    /// The same projection grid accepts an axis-aligned quarter of the
+    /// circle whose 3-4-5 direction was rejected. Exercise the reader
+    /// independently of the manufacturing package's inventory audit.
+    #[test]
+    fn profile_grid_round_trips_equal_radii() {
+        let edge = profile_arc(
+            metric("0", "0"),
+            "1.000001",
+            metric("1.000001", "0"),
+            metric("0", "1.000001"),
+        );
+        let command = encode_edge(edge).unwrap();
+        let file = format!(
+            "%MOMM*%\n%FSLAX46Y46*%\n%LPD*%\n%ADD10C,0.010000*%\nD10*\nG75*\nG01*\n{command}M02*\n"
+        );
+        let (stroke, _, _) = csgrs::io::gerber::import_gerber(file.as_bytes()).unwrap();
+        assert!(!stroke.is_empty());
+    }
+
+    /// A strict incidence proof on the unit circle can coexist with an
+    /// unresolved radial sign. An antipodal grid cannot settle that sign.
+    #[test]
+    fn profile_grid_keeps_an_unresolved_sweep() {
+        let zero = crate::materialize::tests::terminally_unresolved_zero();
+        let end = hyperlattice::Point2::new(-zero.clone().cos(), zero.sin());
+        let edge = profile_arc(metric("0", "0"), "1", metric("1", "0"), end.clone());
+        assert!(matches!(
+            encode_edge(edge),
+            Err(super::FabricationPackageError::Projection {
+                source: hyperreal::Problem::UnknownZero,
+                ..
+            })
+        ));
+        // Translating above the axis lets the coordinate round without
+        // needing to determine the sign of a vanishing ordinate.
+        let end = hyperlattice::Point2::new(end.x, hyperreal::Real::from(2) + end.y);
+        let edge = profile_arc(metric("0", "2"), "1", metric("1", "2"), end);
+        let error = encode_edge(edge).unwrap_err();
+        let super::FabricationPackageError::UndecidedArcSweep { field, refinement } = &error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(field.as_ref(), "board.cutout[1][0]");
+        assert_eq!(
+            refinement.needed,
+            hyperlimit::RefinementNeed::RealRefinement
+        );
+        assert_eq!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<hyperlimit::PredicateRefinement>(),
+            Some(refinement)
         );
     }
 }

@@ -527,7 +527,7 @@ fn representative_board_spans_authoring_review_verification_and_release_outputs(
             materialized
                 .process_layers
                 .iter()
-                .map(|image| (image.role, image.image.is_some(), image.blocker.as_deref()))
+                .map(|image| (image.role, image.image.is_some(), image.blocker.as_ref()))
                 .collect::<Vec<_>>()
         );
     }
