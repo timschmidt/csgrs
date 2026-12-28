@@ -5,6 +5,32 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber pen coordinates and arc directions (2026-12-28)
+
+Reimport drawings that use incremental coordinates, inches, image
+rotation or circular interpolation. Refresh derived boundaries and
+checksums. The reader resolves the pen on the parser's grid in
+tenths of a nanometer before converting to binary64 millimeters.
+Two moves of 0.1 and 0.2 now reach the same grid point as one of
+0.3. Quarter turns of the image exchange and negate axes exactly.
+
+Check import failures before treating a layer as empty.
+
+- `IoError::UnrepresentableCoordinate` identifies merged command
+  endpoints, a collapsed or nonfinite image radius, a lost minor
+  or major sweep, or a flattened sampled region arc or stroke
+  boundary. Check the field and image transform.
+- `IoError::MalformedInput` covers singular or nonfinite circular
+  scales, zero source radius and a command ending at the center
+  or at a different point along the same ray.
+- `IoError::Unsupported` still reports nonsingular anisotropic
+  scaling of circular commands.
+
+The angular checks preserve the directed sweep class. The projected
+radius allowance and sampled boundaries still give no analytic
+fidelity guarantee. See the
+[reader audit](research/rustdoc-audit.md#gerber-pen-coordinates-and-arc-directions-28-december-2026).
+
 ## Gerber region arc endpoints (2026-12-28)
 
 Reimport Gerber artwork containing circular interpolation inside

@@ -65735,6 +65735,86 @@ Local evidence branch `rustdoc-gerber-pen-20261228` at
 `2cc3b3167399c703f125bdd7c93c948060fbd320` retains `docs/evidence/2026-12-28-gerber-pen`
 (68 files, 231,645 bytes, digest `21a305926403307f382f6ea3562bcdeb269072fec710a0dd18e8a60efc413a4b`).
 
+## Gerber pen coordinates and arc directions (28 December 2026)
+
+Followed [region arc endpoints](#gerber-region-arc-endpoints-28-december-2026)
+through coordinate and offset parsing in the locked Gerber crates.
+Reviewed the modal state, interpolation dispatch, image transforms,
+stroke and region samples, finite promotion and hull turns in
+`src/io/gerber.rs`. The adapter owns source coordinate identity,
+sweep selection and explicit projection failures under P6, P19,
+P25–27, P30 and P35–37. Checked both import entry points, the
+fabrication audit and the HyperDRC file consumer.
+
+**Reproduction.** On `80ab0a61d` all six existing Gerber cases
+in `tests/geometry_context.rs` and `tests/rounded_rectangle_fidelity.rs`
+passed. A translation by 100 billion mm merged endpoints two grid
+steps apart. The short arc became a 48-edge circle inside G36/G37
+and a 96-edge aperture exposure outside. Scaling and translating
+a different pair put both radial directions on one ray, producing
+successful empty material. Distinct points on the same source ray
+and a command ending at its center produced 49-edge profiles at
+small scales. Reflection at scale 10⁻¹⁷⁰ selected the wrong side.
+Scale 10¹⁶⁰ overflowed the determinant. Quarter turns moved axis
+vertices and incremental sums displaced a full circle.
+
+After fixing endpoint identity, angular classification and image
+transforms, three further probes still produced empty material.
+The translated circle, semicircle and circular exposure had
+collinear samples. A nonzero linear interpolation could flash the
+aperture when its ends merged. Both cases now fail before admission.
+A genuine zero-length stroke still flashes.
+
+**Correction.** The new pen uses tenths of a nanometer. Recover
+each integer millionth by checking its candidate against the parsed
+number. Each validated component contributes fewer than 2⁴⁸ ticks
+even in inches, so i128 holds the sum and displacement over a
+64-bit command slice. The source grid fixes full turns and the
+strict Hyperlimit orientation selects the other sweep classes.
+Axis permutation, mirroring and scale signs determine orientation
+without forming the scale product. The sampled boundary check
+requires a noncollinear triple. See the
+[migration](../MIGRATIONS.md#gerber-pen-coordinates-and-arc-directions-2026-12-28)
+and [matched control](feature-tradeoffs.md#gerber-pen-coordinates-and-arc-directions-28-december-2026).
+
+This establishes neither exact decimal radii nor analytic
+interchange. The projected radius allowance, parser restrictions,
+ignored quadrant codes and unbounded total interpretation work
+remain. A noncollinear sample does not establish boundary
+simplicity, fidelity or preservation of all features. Inspect
+the original file before relying on an exported approximation.
+
+**Validation.** The first parent replay reused build output
+from the changed checkout. Excluded it, cleaned the package in
+the disposable target and rebuilt each revision separately.
+Nine of ten new cases failed on the parent. The complementary
+sector control passed. All ten passed on the change under both
+policies, including the singular and anisotropic scale checks.
+The root suites passed 41 default tests and 16 Gerber cases with
+only `gerber-io`. Hypercircuit passed 218 library, outline and
+fabrication tests. HyperDRC passed 77 Gerber library tests and
+seven integration cases with one repeated. Its CLI accepted
+the mixed-radius chain and rejected both the mismatched radius
+and merged endpoints. Targeted Clippy with warnings denied,
+formatting, 15 Rustdoc tool and 14 interval tests passed. Full
+CI waived.
+
+Checked 1,664 library declarations, 184 named re-exports, 102
+implementation members and 494 fields. Verified 451 private
+and 255 public derived methods, links across 913 private and
+529 public pages and 679 Gerber-only private pages. Checked
+the changed rendered prose. Seven test declarations and all
+23 expanded registrations were documented. The 115 integration
+digests matched. All 1,265 block locals had literal documentation.
+Of 103,813 parsed declarations, 101,996 had literal documentation,
+1,814 used inner docs and three included READMEs. Repository-wide
+semantic review remains open. The CORE reproducer and build block
+matched the previous archive. No upstream change or new CORE run.
+
+Local evidence branch `rustdoc-gerber-sweep-20261228` at
+`b6c6336b174d9027a70c8161b858eac1434f20ac` retains `docs/evidence/2026-12-28-gerber-sweep`
+(100 files, 324,818 bytes, digest `70f20e5c419bda82c53ce3d0db21df86925953d1cb25ebc74cf628dc7991cfd3`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65761,10 +65841,10 @@ consumers. Compare the encoded direction and the exact source
 when large coordinates shorten the projected radial vector.
 Check typed failures for the mask subtraction and extrusion
 omissions and the Gerber layer export boundary. Follow
-[region arc endpoints](#gerber-region-arc-endpoints-28-december-2026)
-into angular collapse and image-space coordinate loss on the
-reader side, including distinct commands that project to the
-same point or direction.
+[Gerber pen coordinates](#gerber-pen-coordinates-and-arc-directions-28-december-2026)
+into circular stroke caps and hole subtraction after projection.
+Check the parsed grid against input field widths and the writer's
+millionth-unit conversion before claiming replay.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

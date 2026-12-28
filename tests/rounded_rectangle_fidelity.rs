@@ -407,3 +407,272 @@ fn gerber_region_arc_uses_the_commanded_start_for_the_next_radius() {
         ));
     }
 }
+
+/// Translate a short arc until its two distinct Y values round to one.
+/// The aperture and region paths must both refuse a spurious full turn.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_sweep_rejects_coincident_images_of_distinct_endpoints() {
+    use csgrs::io::{IoError, gerber};
+    for (open, close) in [("G36*\n", "G37*\n"), ("%ADD10C,2*%\nD10*\n", "")] {
+        let drawing = format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n%OFB100000000000*%\nG75*\n{open}X0Y0D02*\n\
+             G03*\nX0Y2I-1000000J1D01*\n{close}M02*\n"
+        );
+        for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            assert!(matches!(
+                gerber::import_gerber_with_context(drawing.as_bytes(), policy),
+                Err(IoError::UnrepresentableCoordinate {
+                    format: "Gerber",
+                    field: "circular interpolation endpoints",
+                    target: "f64",
+                })
+            ));
+        }
+    }
+}
+
+/// Scaling must not turn distinct points on the same ray into a full
+/// circle or admit a command that ends at its own center.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_sweep_rejects_radial_motion_even_below_the_radius_allowance() {
+    use csgrs::io::{IoError, gerber};
+    for (start, end) in [(1000000, 1000001), (1, 0)] {
+        let drawing = format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n%SFA0.000000001B0.000000001*%\nG75*\n\
+             G36*\nX{start}Y0D02*\nG03*\nX{end}Y0I-{start}J0D01*\nG37*\nM02*\n"
+        );
+        for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            assert!(matches!(
+                gerber::import_gerber_with_context(drawing.as_bytes(), policy),
+                Err(IoError::MalformedInput(detail)) if detail.contains("radius")
+            ));
+        }
+    }
+}
+
+/// The three nonidentity image rotations map the two cardinal ends
+/// of the quarter circle to signed axes, with no transverse displacement.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_sweep_quadrant_rotations_keep_cardinal_vertices() {
+    use csgrs::io::gerber;
+    for (degrees, a, b) in [
+        (90, [0, 1], [-1, 0]),
+        (180, [-1, 0], [0, -1]),
+        (270, [0, -1], [1, 0]),
+    ] {
+        let drawing = format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n%IR{degrees}*%\nG75*\nG36*\nX1000000Y0D02*\n\
+             G03*\nX0Y1000000I-1000000J0D01*\nG01*\nX0Y0D01*\nX1000000Y0D01*\nG37*\nM02*\n"
+        );
+        for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            let imported =
+                gerber::import_gerber_with_context(drawing.as_bytes(), policy).unwrap();
+            assert_eq!(imported.certainty, GeometryCertainty::Certified);
+            let ring = vertices(&imported.value.0);
+            for endpoint in [a, b] {
+                assert!(ring.contains(&endpoint.map(Real::from)));
+            }
+        }
+    }
+}
+
+/// The reflected quarter disk stays in the upper left quadrant, even
+/// when squaring its image scale would overflow or underflow binary64.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_sweep_reflection_survives_extreme_image_scales() {
+    use csgrs::io::gerber;
+    use hypercurve::{Point2, RegionPointLocation};
+    for scale in [
+        format!("0.{}1", "0".repeat(169)),
+        format!("1{}", "0".repeat(160)),
+    ] {
+        let drawing = format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n%MIA1B0*%\n%SFA{scale}B{scale}*%\nG75*\nG36*\n\
+             X1000000Y0D02*\nG03*\nX0Y1000000I-1000000J0D01*\nG01*\n\
+             X0Y0D01*\nX1000000Y0D01*\nG37*\nM02*\n"
+        );
+        let half = Real::try_from(scale.parse::<f64>().unwrap() * 0.5).unwrap();
+        for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            let imported =
+                gerber::import_gerber_with_context(drawing.as_bytes(), policy).unwrap();
+            assert_eq!(imported.certainty, GeometryCertainty::Certified);
+            let region = &imported.value.0;
+            for (x, expected) in [
+                (-&half, RegionPointLocation::Inside),
+                (half.clone(), RegionPointLocation::Outside),
+            ] {
+                assert_eq!(
+                    region
+                        .classify_point(&Point2::from_values(x, half.clone()).into())
+                        .unwrap(),
+                    expected
+                );
+            }
+        }
+    }
+}
+
+/// Two incremental moves of 0.1 and 0.2 reach the same source grid point
+/// as a single move of 0.3 before a full circle with zero displacement.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_sweep_resolves_incremental_motion_before_projection() {
+    use csgrs::io::gerber;
+    for (unit, end) in [("MM", 0.3), ("IN", 7.62)] {
+        let drawing = format!(
+            "%FSLIX46Y46*%\n%MO{unit}*%\nG75*\nX100000Y0D02*\nX200000Y0D02*\n\
+             G36*\nX0Y0D02*\nG03*\nX0Y0I-300000J0D01*\nG37*\nM02*\n"
+        );
+        for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            let imported =
+                gerber::import_gerber_with_context(drawing.as_bytes(), policy).unwrap();
+            assert_eq!(imported.certainty, GeometryCertainty::Certified);
+            let ring = vertices(&imported.value.0);
+            assert_eq!(ring.len(), 48);
+            assert!(ring.contains(&[Real::try_from(end).unwrap(), Real::zero()]));
+        }
+    }
+}
+
+/// The source radial vectors (1, -3) and (3, -1) have equal squared
+/// length and positive cross product. Translation drops Y in the image,
+/// leaving distinct endpoints with the same polar angle about the center.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_sweep_rejects_a_partial_arc_projected_onto_one_ray() {
+    use csgrs::io::{IoError, gerber};
+    let drawing = b"%FSLAX46Y46*%\n%MOMM*%\n%SFA0.000000001B0.000000001*%\n\
+                    %OFB1000*%\nG75*\nG36*\nX0Y0D02*\nG03*\nX2Y2I-1J3D01*\nG37*\nM02*\n";
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        assert!(matches!(
+            gerber::import_gerber_with_context(drawing, policy),
+            Err(IoError::UnrepresentableCoordinate {
+                format: "Gerber",
+                field: "circular interpolation sweep",
+                target: "f64",
+            })
+        ));
+    }
+}
+
+/// All sampled Y coordinates round to the translated center. Neither
+/// a whole circle nor a semicircle may vanish into empty material.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_sweep_rejects_flattened_circle_samples() {
+    use csgrs::io::{IoError, gerber};
+    for (open, arc, close) in [
+        ("G36*\n", "X1Y0I-1J0D01*\n", "G37*\n"),
+        ("G36*\n", "X-1Y0I-1J0D01*\nG01*\nX1Y0D01*\n", "G37*\n"),
+        ("%ADD10C,0.000002*%\nD10*\n", "X1Y0I-1J0D01*\n", ""),
+    ] {
+        let drawing = format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n%OFB100000000000*%\nG75*\n{open}X1Y0D02*\n\
+             G03*\n{arc}{close}M02*\n"
+        );
+        for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            assert!(matches!(
+                gerber::import_gerber_with_context(drawing.as_bytes(), policy),
+                Err(IoError::UnrepresentableCoordinate {
+                    format: "Gerber",
+                    field: "sampled boundary",
+                    target: "f64",
+                })
+            ));
+        }
+    }
+}
+
+/// A real zero-length interpolation flashes the selected aperture.
+/// A nonzero stroke whose two image coordinates coincide must fail.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_sweep_distinguishes_a_collapsed_line_from_a_flash() {
+    use csgrs::io::{IoError, gerber};
+    let drawing = |y| {
+        format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n%OFB100000000000*%\n%ADD10C,2*%\nD10*\n\
+         X0Y0D02*\nG01*\nX0Y{y}D01*\nM02*\n"
+        )
+    };
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let flash = gerber::import_gerber_with_context(drawing(0).as_bytes(), policy).unwrap();
+        assert_eq!(flash.certainty, GeometryCertainty::Certified);
+        assert_eq!(vertices(&flash.value.0).len(), 64);
+        assert!(matches!(
+            gerber::import_gerber_with_context(drawing(2).as_bytes(), policy),
+            Err(IoError::UnrepresentableCoordinate {
+                format: "Gerber",
+                field: "linear interpolation endpoints",
+                target: "f64",
+            })
+        ));
+    }
+}
+
+/// The same source endpoints select complementary sectors. A swap,
+/// negative scale or mirror changes the image orientation by its parity.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_sweep_preserves_minor_and_major_sectors() {
+    use csgrs::io::gerber;
+    use hypercurve::{Point2, RegionPointLocation};
+    for (setup, x, y) in [
+        ("", 1, 1),
+        ("%ASAYBX*%\n", 1, 1),
+        ("%SFA-1B1*%\n", -1, 1),
+        ("%ASAYBX*%\n%MIA0B1*%\n", 1, -1),
+        ("%MIA1B1*%\n", -1, -1),
+    ] {
+        for (mode, inside) in [("G03", true), ("G02", false)] {
+            let drawing = format!(
+                "%FSLAX46Y46*%\n%MOMM*%\n{setup}G75*\nG36*\nX1000000Y0D02*\n\
+                 {mode}*\nX0Y1000000I-1000000J0D01*\nG01*\nX0Y0D01*\nX1000000Y0D01*\nG37*\nM02*\n"
+            );
+            for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+                let imported =
+                    gerber::import_gerber_with_context(drawing.as_bytes(), policy).unwrap();
+                assert_eq!(imported.certainty, GeometryCertainty::Certified);
+                for (sign, contained) in [(1, inside), (-1, !inside)] {
+                    let point = Point2::from_values(q(sign * x, 2), q(sign * y, 2));
+                    assert_eq!(
+                        imported.value.0.classify_point(&point.into()).unwrap(),
+                        if contained {
+                            RegionPointLocation::Inside
+                        } else {
+                            RegionPointLocation::Outside
+                        }
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A singular scale cannot define circular interpolation. A nonsingular
+/// anisotropic scale has a well-defined image outside the circular subset.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_sweep_distinguishes_singular_from_anisotropic_images() {
+    use csgrs::io::{IoError, gerber};
+    let drawing = |scale| {
+        format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n%SF{scale}*%\nG75*\nG36*\nX1000000Y0D02*\n\
+         G03*\nX1000000Y0I-1000000J0D01*\nG37*\nM02*\n"
+        )
+    };
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        assert!(matches!(
+            gerber::import_gerber_with_context(drawing("A0B0").as_bytes(),policy),
+            Err(IoError::MalformedInput(detail)) if detail.contains("image scales")
+        ));
+        assert!(matches!(
+            gerber::import_gerber_with_context(drawing("A1B2").as_bytes(),policy),
+            Err(IoError::Unsupported { format:"Gerber", detail }) if detail.contains("non-uniform")
+        ));
+    }
+}

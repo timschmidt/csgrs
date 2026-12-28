@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Gerber pen coordinates and arc directions (28 December 2026)
+
+**Keep the grid pen and projection checks.** The
+[reader review](rustdoc-audit.md#gerber-pen-coordinates-and-arc-directions-28-december-2026)
+reproduced a false full circle, reflected material on the wrong side
+and unintended empty regions. Two i128 components replace two f64
+components for the source pen. Orientation uses the shared strict
+predicate on source coordinates. Checking sampled boundaries can
+visit all their points if they are collinear.
+
+The x86-64 development probe grew from 60,033,552 to 60,045,448
+bytes. It imported a clockwise quarter sector, materialized all
+34 vertices, formatted the ordered dyadic coordinates and exported
+the region under each import policy. Both decisions were certified
+and all 26,570 bytes of records and exports matched. Seven fresh
+process pairs alternated after warm-up on one CPU. Median time
+went from 53,016 to 52,361 µs and maximum RSS from 23,516 to
+23,672 KiB. Concurrent builds and unoptimized code limit this
+comparison to a control. Recheck on workloads with many incremental
+commands, tiny arcs and multiple image transforms.
+
 ### Gerber region arc endpoints (28 December 2026)
 
 **Keep the resolved vertex and pen position together.** The

@@ -2,17 +2,18 @@
 //!
 //! The implementation uses `gerber-types` for code generation and `gerber_parser`
 //! for parsing. Region contours and supported aperture exposures become filled
-//! Hypercurve regions; line/path return channels are currently empty. Coordinates
-//! and image transforms pass through binary64, and curved boundaries use sampled
-//! polygons. Predicate certification concerns those constructed regions, not exact
-//! analytic Gerber artwork or fidelity through export quantization.
+//! Hypercurve regions. Both stroke channels stay empty. The reader resolves
+//! modal positions and sweep classes on the parsed grid before projecting
+//! coordinates to binary64 and sampling curved boundaries. Predicate
+//! certification concerns the constructed regions. It cannot establish
+//! fidelity to analytic artwork or preservation through export quantization.
 
 use crate::curve;
 use crate::{GeometryContext, GeometryOutcome, context::GeometryDecisions};
 use gerber_types::{
     Aperture, ApertureDefinition, AxisSelect, Circle, Command, CommentContent,
-    CoordinateFormat, CoordinateMode, CoordinateNumber, CoordinateOffset, Coordinates, DCode,
-    ExtendedCode, FunctionCode, GCode, GerberCode, ImageMirroring, ImageOffset, ImagePolarity,
+    CoordinateFormat, CoordinateMode, CoordinateNumber, Coordinates, DCode, ExtendedCode,
+    FunctionCode, GCode, GerberCode, ImageMirroring, ImageOffset, ImagePolarity,
     ImageRotation, ImageScaling, InterpolationMode, MCode, Mirroring, Operation, Polarity,
     Rectangular, Rotation, Scaling, StepAndRepeat, Unit, ZeroOmission,
 };
@@ -21,7 +22,6 @@ use hypercurve::{
     FiniteRegionProfile2,
 };
 use hyperlattice::Real;
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::convert::TryFrom;
 use std::fmt::Debug;
@@ -34,15 +34,12 @@ use super::IoError;
 /// The generic container does not enforce finiteness; consumers validate values
 /// before native promotion. It carries no independent topology or source evidence.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct GerberCoord<T> {
+struct Coord<T> {
     /// Horizontal component in the consumer's current coordinate frame/units.
     x: T,
     /// Vertical component in the consumer's current coordinate frame/units.
     y: T,
 }
-
-/// Short local spelling for the format-boundary coordinate record.
-type Coord<T> = GerberCoord<T>;
 
 /// Promotes a finite binary64 value exactly, erasing conversion failure to `None`.
 fn real(value: f64) -> Option<Real> {
@@ -125,8 +122,20 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 
 /// Parses Gerber with the selected policy through region construction and composition.
 ///
-/// Requires declared units and a parser-clean document. Source coordinates,
-/// image transforms and interpolation geometry use binary64 in millimeters.
+/// Requires declared units and a parser-clean document. The modal pen uses
+/// integer tenths of a nanometer, preserving both millimeter and inch inputs
+/// at the parser's millionth-unit precision. Image transforms and interpolation
+/// geometry use binary64 millimeters. Accumulated positions may round here.
+///
+/// Circular commands use source endpoint identity and strict orientation to
+/// distinguish minor, half, major and full turns. Image quarter turns permute
+/// signed axes. Interpolation fails with [`IoError::UnrepresentableCoordinate`]
+/// if distinct endpoints merge, a radius collapses, a minor or major sweep
+/// loses its class, or a sampled region arc or stroke boundary is collinear.
+/// The projected radius check allows 32 binary64 epsilons times the larger
+/// radius in millimeters, with a minimum scale of one. It does not prove
+/// equal source radii. These checks do not certify topology preservation.
+///
 /// Circular flashes use 64-sided sampled polygons; obround flashes use sixteen
 /// chords per quarter corner. Region arcs retain the transformed command
 /// endpoints and sample the interior at equal angular steps (at least 32 chords,
@@ -143,10 +152,10 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 /// and partial circular strokes reaching the interpolation center fail explicitly.
 /// Quadrant-mode commands are ignored; offsets use the direct signed-center rule.
 /// Image transforms act on positions/arc offsets, not the complete aperture shape;
-/// non-uniform image scaling is rejected for circular interpolation.
+/// circular interpolation requires finite nonzero scales of equal magnitude.
 ///
-/// Native composition uses the selected policy; finite hull/orientation helpers
-/// use the crate's strict policy. Empty accumulated material can succeed. Both
+/// Native composition uses the selected policy. Grid and finite orientation
+/// checks use the crate's strict policy. Empty accumulated material can succeed. Both
 /// stroke-carrier vectors are empty. Counts/allocations and parser work have no
 /// total resource bound; only parser unwinding, not every downstream panic, is caught.
 pub fn import_gerber_with_context(
@@ -311,12 +320,12 @@ struct ImportState<'a> {
     curve: CurveRegion2,
     /// Consecutive dark exposure regions awaiting balanced union.
     pending_dark: Vec<CurveRegion2>,
-    /// Binary64 conversion from current file units to millimeters.
-    unit_scale: f64,
+    /// File unit used for newly supplied coordinates, dimensions and offsets.
+    unit: Unit,
     /// Absolute versus incremental interpretation of supplied coordinates.
     coordinate_mode: CoordinateMode,
-    /// Modal point in millimeters before the image transform.
-    source_current: Coord<f64>,
+    /// Modal point in tenths of a nanometer before projection or image transformation.
+    source_current: Coord<i128>,
     /// Resolved image-space pen position at the last move, interpolation or flash.
     current: Coord<f64>,
     /// Selected D-code, resolved against the parser's aperture table when used.
@@ -342,9 +351,9 @@ impl<'a> ImportState<'a> {
             decisions,
             curve: CurveRegion2::empty(),
             pending_dark: Vec::new(),
-            unit_scale: unit_scale(unit),
+            unit,
             coordinate_mode: CoordinateMode::Absolute,
-            source_current: Coord { x: 0.0, y: 0.0 },
+            source_current: Coord { x: 0, y: 0 },
             current: Coord { x: 0.0, y: 0.0 },
             selected_aperture: None,
             interpolation_mode: InterpolationMode::Linear,
@@ -387,7 +396,7 @@ impl<'a> ImportState<'a> {
                 self.coordinate_mode = format.coordinate_mode;
             },
             Command::ExtendedCode(ExtendedCode::Unit(unit)) => {
-                self.unit_scale = unit_scale(*unit);
+                self.unit = *unit;
             },
             Command::FunctionCode(FunctionCode::GCode(GCode::InterpolationMode(mode))) => {
                 self.interpolation_mode = *mode;
@@ -471,7 +480,7 @@ impl<'a> ImportState<'a> {
                 self.apply_operation(operation, apertures)?;
             },
             Command::FunctionCode(FunctionCode::GCode(GCode::Unit(unit))) => {
-                self.unit_scale = unit_scale(*unit);
+                self.unit = *unit;
             },
             Command::FunctionCode(FunctionCode::GCode(GCode::CoordinateMode(mode))) => {
                 self.coordinate_mode = *mode;
@@ -500,8 +509,8 @@ impl<'a> ImportState<'a> {
                         "Gerber step-repeat was opened while already active".into(),
                     ));
                 }
-                let distance_x = distance_x * self.unit_scale;
-                let distance_y = distance_y * self.unit_scale;
+                let distance_x = distance_x * unit_scale(self.unit);
+                let distance_y = distance_y * unit_scale(self.unit);
                 if repeat_x == 0
                     || repeat_y == 0
                     || !distance_x.is_finite()
@@ -606,12 +615,43 @@ impl<'a> ImportState<'a> {
         Ok(())
     }
 
+    /// Resolves the source grid point before projecting it to image millimeters.
+    /// Omitted absolute axes retain their values and omitted increments are zero.
+    /// An absent coordinate record keeps both pen positions unchanged.
+    fn resolve_coordinates(
+        &self,
+        coords: Option<&Coordinates>,
+    ) -> Result<(Coord<i128>, Coord<f64>), IoError> {
+        let Some(coords) = coords else {
+            return Ok((self.source_current, self.current));
+        };
+        let axis = |value: Option<CoordinateNumber>, current| {
+            let Some(value) = value else {
+                return Ok(current);
+            };
+            let ticks = source_ticks(value, self.unit)?;
+            Ok::<_, IoError>(match self.coordinate_mode {
+                CoordinateMode::Absolute => ticks,
+                CoordinateMode::Incremental => current + ticks,
+            })
+        };
+        let source = Coord {
+            x: axis(coords.x, self.source_current.x)?,
+            y: axis(coords.y, self.source_current.y)?,
+        };
+        let image = self
+            .image_transform
+            .apply_point(source.millimeters(), unit_scale(self.unit));
+        Ok((source, image))
+    }
+
     /// Executes a move, interpolation or flash using current coordinate/image/aperture modes.
     /// Missing circular offsets fall back to a line. Region interpolation keeps
     /// the resolved endpoint as both contour vertex and pen position, with no
     /// aperture required. Outside regions, strokes require a selected aperture
     /// with a definition. Flashes also apply inside regions, independently of
-    /// the contour accumulator. Errors abort the import before publication.
+    /// the contour accumulator. Rejects merged endpoints before a line can
+    /// become a flash. Errors abort the import before publication.
     fn apply_operation(
         &mut self,
         operation: &Operation,
@@ -619,67 +659,54 @@ impl<'a> ImportState<'a> {
     ) -> Result<(), IoError> {
         match operation {
             Operation::Move(coords) => {
-                if let Some(coords) = coords {
-                    (self.source_current, self.current) = resolve_coordinates(
-                        coords,
-                        self.source_current,
-                        self.unit_scale,
-                        self.coordinate_mode,
-                        self.image_transform,
-                    );
-                }
+                (self.source_current, self.current) =
+                    self.resolve_coordinates(coords.as_ref())?;
                 if let Some(region) = &mut self.region {
                     region.move_to(self.current)?;
                 }
             },
             Operation::Interpolate(coords, offset) => {
-                let (source_target, target) = coords
-                    .as_ref()
-                    .map(|coords| {
-                        resolve_coordinates(
-                            coords,
-                            self.source_current,
-                            self.unit_scale,
-                            self.coordinate_mode,
-                            self.image_transform,
-                        )
-                    })
-                    .unwrap_or((self.source_current, self.current));
-
+                let (source_target, target) = self.resolve_coordinates(coords.as_ref())?;
                 let arc = match (self.interpolation_mode, offset) {
-                    (InterpolationMode::Linear, _) | (_, None) => None,
+                    (InterpolationMode::Linear, _) | (_, None) => {
+                        if self.source_current != source_target && self.current == target {
+                            return Err(IoError::UnrepresentableCoordinate {
+                                format: "Gerber",
+                                field: "linear interpolation endpoints",
+                                target: "f64",
+                            });
+                        }
+                        None
+                    },
                     (
                         InterpolationMode::ClockwiseCircular
                         | InterpolationMode::CounterclockwiseCircular,
                         Some(offset),
                     ) => {
-                        if !self.image_transform.preserves_circles() {
-                            return Err(IoError::Unsupported {
-                                format: "Gerber",
-                                detail:
-                                    "circular interpolation under non-uniform image scaling"
-                                        .into(),
-                            });
-                        }
-                        let orientation_reversed = self
-                            .image_transform
-                            .reverses_orientation()
-                            .ok_or_else(|| IoError::Geometry {
-                                format: "Gerber",
-                                detail: "image-transform orientation is indeterminate".into(),
-                            })?;
+                        let reversed = self.image_transform.circular_orientation_reversed()?;
+                        let axis = |value: Option<CoordinateNumber>| {
+                            value.map_or(Ok(0), |n| source_ticks(n, self.unit))
+                        };
+                        let offset = Coord {
+                            x: axis(offset.x)?,
+                            y: axis(offset.y)?,
+                        };
+                        let clockwise =
+                            self.interpolation_mode == InterpolationMode::ClockwiseCircular;
+                        let extent =
+                            arc_extent(self.source_current, source_target, offset, clockwise)?;
                         Some(circular_interpolation(
                             self.current,
                             target,
-                            resolve_offset(offset, self.unit_scale, self.image_transform),
-                            self.interpolation_mode,
-                            orientation_reversed,
+                            self.image_transform.apply_vector(offset.millimeters()),
+                            clockwise ^ reversed,
+                            extent,
                         )?)
                     },
                 };
 
                 if let Some(region) = &mut self.region {
-                    region.interpolate(self.current, target, arc.as_ref());
+                    region.interpolate(self.current, target, arc.as_ref())?;
                 } else {
                     let Some(code) = self.selected_aperture else {
                         return Err(IoError::MalformedInput(
@@ -696,7 +723,7 @@ impl<'a> ImportState<'a> {
                         Some(arc) => trace_arc_to_curve(
                             aperture,
                             arc,
-                            self.unit_scale,
+                            unit_scale(self.unit),
                             self.aperture_transform,
                             self.decisions,
                         )?,
@@ -704,7 +731,7 @@ impl<'a> ImportState<'a> {
                             aperture,
                             self.current,
                             target,
-                            self.unit_scale,
+                            unit_scale(self.unit),
                             self.aperture_transform,
                             self.decisions,
                         )?,
@@ -714,15 +741,8 @@ impl<'a> ImportState<'a> {
                 (self.source_current, self.current) = (source_target, target);
             },
             Operation::Flash(coords) => {
-                if let Some(coords) = coords {
-                    (self.source_current, self.current) = resolve_coordinates(
-                        coords,
-                        self.source_current,
-                        self.unit_scale,
-                        self.coordinate_mode,
-                        self.image_transform,
-                    );
-                }
+                (self.source_current, self.current) =
+                    self.resolve_coordinates(coords.as_ref())?;
 
                 let Some(code) = self.selected_aperture else {
                     return Err(IoError::MalformedInput(
@@ -737,7 +757,7 @@ impl<'a> ImportState<'a> {
                 let curve = flash_to_curve(
                     aperture,
                     self.current,
-                    self.unit_scale,
+                    unit_scale(self.unit),
                     self.aperture_transform,
                     self.decisions,
                 )?;
@@ -803,7 +823,7 @@ struct ImageTransform {
     offset: ImageOffset,
     /// Independent image-axis scale factors.
     scaling: ImageScaling,
-    /// Discrete counterclockwise image rotation, evaluated through binary64 trigonometry.
+    /// Counterclockwise image rotation by a whole number of quarter turns.
     rotation: ImageRotation,
 }
 
@@ -818,7 +838,7 @@ struct CircularInterpolation {
     start_angle: f64,
     /// Signed radian travel after mode and image-orientation handling.
     sweep: f64,
-    /// Whether start/end binary64 coordinates compare exactly equal.
+    /// Whether the parsed source pen returns to its initial grid position.
     full_circle: bool,
 }
 
@@ -854,15 +874,17 @@ impl RegionBuilder {
     /// Seeds an empty ring from the pen and appends one line or sampled arc.
     /// Only interior vertices use trigonometry. Keeping the resolved end closes
     /// full turns at their start and preserves the joint with the next command.
+    /// A flattened arc aborts the import before the ring can be admitted.
     fn interpolate(
         &mut self,
         start: Coord<f64>,
         end: Coord<f64>,
         arc: Option<&CircularInterpolation>,
-    ) {
+    ) -> Result<(), IoError> {
         if self.current_ring.is_empty() {
             self.current_ring.push(point_from_coord(start));
         }
+        let first = self.current_ring.len() - 1;
         if let Some(arc) = arc {
             let samples = arc_samples(arc.center, arc.radius, arc.start_angle, arc.sweep, 32);
             let interior = samples.len() - 2;
@@ -870,6 +892,10 @@ impl RegionBuilder {
                 .extend(samples.skip(1).take(interior).map(point_from_coord));
         }
         self.current_ring.push(point_from_coord(end));
+        if arc.is_some() {
+            require_planar_span(&self.current_ring[first..])?;
+        }
+        Ok(())
     }
 
     /// Moves a nonempty ring to completed storage after requiring three stored entries.
@@ -1032,127 +1058,91 @@ fn export_coordinate_number(
     Ok(CoordinateNumber::try_from(value)?.validate(&options.coordinate_format)?)
 }
 
-/// Resolves modal coordinates to source and image-transformed millimeter positions.
-/// Missing absolute axes retain their source value; missing incremental axes
-/// contribute zero. Binary64 unit conversion and arithmetic are not validated here.
-fn resolve_coordinates(
-    coords: &Coordinates,
-    source_current: Coord<f64>,
-    unit_scale: f64,
-    coordinate_mode: CoordinateMode,
-    image_transform: ImageTransform,
-) -> (Coord<f64>, Coord<f64>) {
-    let supplied = Coord {
-        x: coords.x.map(|x| f64::from(x) * unit_scale).unwrap_or(0.0),
-        y: coords.y.map(|y| f64::from(y) * unit_scale).unwrap_or(0.0),
-    };
-    let source = match coordinate_mode {
-        CoordinateMode::Absolute => Coord {
-            x: coords.x.map_or(source_current.x, |_| supplied.x),
-            y: coords.y.map_or(source_current.y, |_| supplied.y),
-        },
-        CoordinateMode::Incremental => Coord {
-            x: source_current.x + supplied.x,
-            y: source_current.y + supplied.y,
-        },
-    };
-    (source, image_transform.apply_point(source, unit_scale))
+/// Recovers the parser's integer millionths and converts them to 0.1 nm ticks.
+/// Validated grid coordinates have at most six digits on each side of the point. Verify the
+/// candidate against the original number since its integer field is private.
+/// Each increment is below 2^48 ticks. Even a 64-bit slice of commands cannot
+/// overflow an i128 pen position or the difference of two such positions.
+fn source_ticks(value: CoordinateNumber, unit: Unit) -> Result<i128, IoError> {
+    let millionths = (f64::from(value) * 1_000_000.0).round() as i64;
+    if CoordinateNumber::new(millionths) != value {
+        return Err(IoError::UnrepresentableCoordinate {
+            format: "Gerber",
+            field: "source grid coordinate",
+            target: "f64",
+        });
+    }
+    Ok(i128::from(millionths)
+        * match unit {
+            Unit::Millimeters => 10,
+            Unit::Inches => 254,
+        })
 }
 
-/// Resolves I/J offsets, defaulting missing axes to zero, then transforms the vector.
-/// Unit scaling precedes image scaling/mirroring/rotation; translation is excluded.
-fn resolve_offset(
-    offset: &CoordinateOffset,
-    unit_scale: f64,
-    image_transform: ImageTransform,
-) -> Coord<f64> {
-    let coord = Coord {
-        x: offset.x.map(|x| f64::from(x) * unit_scale).unwrap_or(0.0),
-        y: offset.y.map(|y| f64::from(y) * unit_scale).unwrap_or(0.0),
-    };
-    image_transform.apply_vector(coord)
+impl Coord<i128> {
+    /// Projects the accumulated grid coordinates to binary64 millimeters.
+    /// Large sums may round in both the cast and the division.
+    fn millimeters(self) -> Coord<f64> {
+        Coord {
+            x: self.x as f64 / 10_000_000.0,
+            y: self.y as f64 / 10_000_000.0,
+        }
+    }
 }
 
 impl ImageTransform {
-    /// Tests equality of finite absolute scale factors using the crate's strict policy.
-    /// Zero scales also compare equal: this is not a nonsingularity certificate.
-    fn preserves_circles(self) -> bool {
-        let (Ok(a), Ok(b)) = (
-            Real::try_from(self.scaling.a.abs()),
-            Real::try_from(self.scaling.b.abs()),
-        ) else {
-            return false;
-        };
-        hyperlimit::compare_reals(&a, &b, crate::PREDICATE_POLICY).value()
-            == Some(Ordering::Equal)
-    }
-
-    /// Classifies the binary64 determinant of transformed unit axes with strict decisions.
-    /// Returns `None` for failed promotion/decision and false for zero determinant.
-    /// The promoted determinant does not recover exact pre-rounding transform data.
-    fn reverses_orientation(self) -> Option<bool> {
-        let x = self.apply_vector(Coord { x: 1.0, y: 0.0 });
-        let y = self.apply_vector(Coord { x: 0.0, y: 1.0 });
-        let determinant = Real::try_from(x.x * y.y - x.y * y.x).ok()?;
-        hyperlimit::classify_real_sign(&determinant, crate::PREDICATE_POLICY)
-            .value()
-            .map(|sign| sign == hyperlimit::Sign::Negative)
-    }
-
-    /// Applies axis exchange, scale, mirror, rotation, then unit-scaled translation.
-    /// Arithmetic is binary64; finiteness is checked by downstream consumers.
-    fn apply_point(self, point: Coord<f64>, unit_scale: f64) -> Coord<f64> {
-        let mut point = match self.axis_select {
-            AxisSelect::AXBY => point,
-            AxisSelect::AYBX => Coord {
-                x: point.y,
-                y: point.x,
-            },
-        };
-
-        point.x *= self.scaling.a;
-        point.y *= self.scaling.b;
-
-        match self.mirroring {
-            ImageMirroring::None => {},
-            ImageMirroring::A => point.x = -point.x,
-            ImageMirroring::B => point.y = -point.y,
-            ImageMirroring::AB => {
-                point.x = -point.x;
-                point.y = -point.y;
-            },
+    /// Requires finite nonzero scales of equal magnitude. Axis exchange and
+    /// each individual sign flip reverse orientation. Quadrant rotations
+    /// preserve it. No product of the scales needs to fit in binary64.
+    fn circular_orientation_reversed(self) -> Result<bool, IoError> {
+        let ImageScaling { a, b } = self.scaling;
+        if !a.is_finite() || !b.is_finite() || a == 0.0 || b == 0.0 {
+            return Err(IoError::MalformedInput(
+                "Gerber circular interpolation requires finite nonzero image scales".into(),
+            ));
         }
+        if a.abs() != b.abs() {
+            return Err(IoError::Unsupported {
+                format: "Gerber",
+                detail: "circular interpolation under non-uniform image scaling".into(),
+            });
+        }
+        Ok(matches!(self.axis_select, AxisSelect::AYBX)
+            ^ a.is_sign_negative()
+            ^ b.is_sign_negative()
+            ^ matches!(self.mirroring, ImageMirroring::A | ImageMirroring::B))
+    }
 
-        point = rotate_coord(point, image_rotation_degrees(self.rotation));
+    /// Applies the same linear map as I/J, then adds the unit-scaled image
+    /// translation. Binary64 addition can erase a small displacement.
+    fn apply_point(self, point: Coord<f64>, unit_scale: f64) -> Coord<f64> {
+        let mut point = self.apply_vector(point);
         point.x += self.offset.a * unit_scale;
         point.y += self.offset.b * unit_scale;
         point
     }
 
-    /// Applies the image's linear part in binary64, excluding its translation.
+    /// Exchanges axes, scales and mirrors in image coordinates, then applies
+    /// the specified quarter turns by signed permutation. Translation is excluded.
     fn apply_vector(self, vector: Coord<f64>) -> Coord<f64> {
-        let mut vector = match self.axis_select {
-            AxisSelect::AXBY => vector,
-            AxisSelect::AYBX => Coord {
-                x: vector.y,
-                y: vector.x,
-            },
+        let (mut x, mut y) = match self.axis_select {
+            AxisSelect::AXBY => (vector.x, vector.y),
+            AxisSelect::AYBX => (vector.y, vector.x),
         };
-
-        vector.x *= self.scaling.a;
-        vector.y *= self.scaling.b;
-
-        match self.mirroring {
-            ImageMirroring::None => {},
-            ImageMirroring::A => vector.x = -vector.x,
-            ImageMirroring::B => vector.y = -vector.y,
-            ImageMirroring::AB => {
-                vector.x = -vector.x;
-                vector.y = -vector.y;
-            },
+        x *= self.scaling.a;
+        y *= self.scaling.b;
+        if matches!(self.mirroring, ImageMirroring::A | ImageMirroring::AB) {
+            x = -x;
         }
-
-        rotate_coord(vector, image_rotation_degrees(self.rotation))
+        if matches!(self.mirroring, ImageMirroring::B | ImageMirroring::AB) {
+            y = -y;
+        }
+        match self.rotation {
+            ImageRotation::None => Coord { x, y },
+            ImageRotation::CCW_90 => Coord { x: -y, y: x },
+            ImageRotation::CCW_180 => Coord { x: -x, y: -y },
+            ImageRotation::CCW_270 => Coord { x: y, y: -x },
+        }
     }
 }
 
@@ -1416,7 +1406,7 @@ fn trace_to_curve(
     aperture_transform: ApertureTransform,
     decisions: &GeometryDecisions,
 ) -> Result<CurveRegion2, IoError> {
-    if nearly_same(start, end) {
+    if start == end {
         return flash_to_curve(aperture, start, unit_scale, aperture_transform, decisions);
     }
 
@@ -1656,61 +1646,127 @@ fn aperture_outline_points(
         .collect())
 }
 
-/// Resolves the center, start radius and directed sweep of a signed-center command.
-/// Requires positive finite start radius and finite end radius within a scaled
-/// binary64 allowance. Exact coordinate equality selects a full turn; direction
-/// combines the command mode and image orientation. The radial allowance
-/// does not certify that the original decimal points share a circle.
+/// Directed sweep class determined on the source grid before image rounding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArcExtent {
+    /// Nonzero sweep shorter than a half turn.
+    Minor,
+    /// Opposite nonzero radial directions.
+    Half,
+    /// Sweep longer than a half turn and shorter than a full turn.
+    Major,
+    /// Identical endpoints at a nonzero radius.
+    Full,
+}
+
+/// Classifies the directed arc from exact grid displacements. The strict
+/// orientation uses the center, start and end translated by minus the start.
+/// Collinear endpoints must lie on opposite rays unless they coincide.
+/// This check is independent of the later finite radius allowance.
+fn arc_extent(
+    start: Coord<i128>,
+    end: Coord<i128>,
+    offset: Coord<i128>,
+    clockwise: bool,
+) -> Result<ArcExtent, IoError> {
+    if offset.x == 0 && offset.y == 0 {
+        return Err(IoError::MalformedInput(
+            "Gerber circular interpolation requires a finite non-zero center offset".into(),
+        ));
+    }
+    if start == end {
+        return Ok(ArcExtent::Full);
+    }
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let sign = hyperlimit::orient2(
+        &hyperlimit::Point2::new(offset.x.into(), offset.y.into()),
+        &hyperlimit::Point2::new(Real::zero(), Real::zero()),
+        &hyperlimit::Point2::new(dx.into(), dy.into()),
+        crate::PREDICATE_POLICY,
+    )
+    .value()
+    .ok_or_else(|| IoError::Geometry {
+        format: "Gerber",
+        detail: "source arc orientation is indeterminate".into(),
+    })?;
+    if sign == hyperlimit::Sign::Zero {
+        if (dx - offset.x).signum() != offset.x.signum()
+            || (dy - offset.y).signum() != offset.y.signum()
+        {
+            return Err(IoError::MalformedInput(
+                "Gerber circular interpolation endpoints do not share one center radius"
+                    .into(),
+            ));
+        }
+        return Ok(ArcExtent::Half);
+    }
+    Ok(if (sign == hyperlimit::Sign::Negative) == clockwise {
+        ArcExtent::Minor
+    } else {
+        ArcExtent::Major
+    })
+}
+
+/// Checks the projected radii against the binary64 allowance and resolves
+/// image-space angular travel. Refuses collapsed radii or a change of sweep
+/// class. The allowance cannot certify that decimal points share a circle.
 fn circular_interpolation(
     start: Coord<f64>,
     end: Coord<f64>,
     offset: Coord<f64>,
-    mode: InterpolationMode,
-    orientation_reversed: bool,
+    clockwise: bool,
+    extent: ArcExtent,
 ) -> Result<CircularInterpolation, IoError> {
+    let projection_error = |field| IoError::UnrepresentableCoordinate {
+        format: "Gerber",
+        field,
+        target: "f64",
+    };
+    let full_circle = extent == ArcExtent::Full;
+    if full_circle != (start == end) {
+        return Err(projection_error("circular interpolation endpoints"));
+    }
     let center = Coord {
         x: start.x + offset.x,
         y: start.y + offset.y,
     };
     let radius = (start.x - center.x).hypot(start.y - center.y);
-    if !radius.is_finite() || radius <= 0.0 {
-        return Err(IoError::MalformedInput(
-            "Gerber circular interpolation requires a finite non-zero center offset".into(),
-        ));
-    }
     let end_radius = (end.x - center.x).hypot(end.y - center.y);
-    let full_circle = nearly_same(start, end);
+    if !radius.is_finite() || radius <= 0.0 || !end_radius.is_finite() || end_radius <= 0.0 {
+        return Err(projection_error("circular interpolation radius"));
+    }
     let radius_scale = radius.max(end_radius).max(1.0);
     // Finite-coordinate admission allowance, scaled to the observed radii.
     // This heuristic does not prove that the original decimal endpoints share
     // a circle, nor is it retained as a source-fidelity or topology certificate.
     let radius_roundoff_bound = 32.0 * f64::EPSILON * radius_scale;
-    if !end_radius.is_finite()
-        || (!full_circle && (end_radius - radius).abs() > radius_roundoff_bound)
-    {
+    if (end_radius - radius).abs() > radius_roundoff_bound {
         return Err(IoError::MalformedInput(
             "Gerber circular interpolation endpoints do not share one center radius".into(),
         ));
     }
 
     let start_angle = (start.y - center.y).atan2(start.x - center.x);
-    let mut end_angle = (end.y - center.y).atan2(end.x - center.x);
-    let clockwise = (mode == InterpolationMode::ClockwiseCircular) ^ orientation_reversed;
-
-    if full_circle {
-        end_angle = if clockwise {
-            start_angle - std::f64::consts::TAU
-        } else {
-            start_angle + std::f64::consts::TAU
-        };
-    }
-
-    let mut sweep = end_angle - start_angle;
-    if clockwise && sweep >= 0.0 {
-        sweep -= std::f64::consts::TAU;
-    } else if !clockwise && sweep <= 0.0 {
-        sweep += std::f64::consts::TAU;
-    }
+    let direction = if clockwise { -1.0 } else { 1.0 };
+    let sweep = match extent {
+        ArcExtent::Full => direction * std::f64::consts::TAU,
+        ArcExtent::Half => direction * std::f64::consts::PI,
+        ArcExtent::Minor | ArcExtent::Major => {
+            let end_angle = (end.y - center.y).atan2(end.x - center.x);
+            let sweep = directed_sweep(start_angle, end_angle, clockwise);
+            let magnitude = sweep.abs();
+            let preserved = if extent == ArcExtent::Minor {
+                magnitude > 0.0 && magnitude < std::f64::consts::PI
+            } else {
+                magnitude > std::f64::consts::PI && magnitude < std::f64::consts::TAU
+            };
+            if !preserved {
+                return Err(projection_error("circular interpolation sweep"));
+            }
+            sweep
+        },
+    };
     Ok(CircularInterpolation {
         center,
         radius,
@@ -1718,6 +1774,18 @@ fn circular_interpolation(
         sweep,
         full_circle,
     })
+}
+
+/// Adjusts a difference of polar angles by one turn to follow the requested
+/// direction. Equal angles yield a full turn, which a partial command must reject.
+fn directed_sweep(start_angle: f64, end_angle: f64, clockwise: bool) -> f64 {
+    let mut sweep = end_angle - start_angle;
+    if clockwise && sweep >= 0.0 {
+        sweep -= std::f64::consts::TAU;
+    } else if !clockwise && sweep <= 0.0 {
+        sweep += std::f64::consts::TAU;
+    }
+    sweep
 }
 
 /// Samples a directed arc, including both trigonometrically evaluated endpoints.
@@ -1733,13 +1801,7 @@ fn arc_points(
     clockwise: bool,
     min_segments: usize,
 ) -> Vec<Coord<f64>> {
-    let mut sweep = end_angle - start_angle;
-    if clockwise && sweep >= 0.0 {
-        sweep -= std::f64::consts::TAU;
-    } else if !clockwise && sweep <= 0.0 {
-        sweep += std::f64::consts::TAU;
-    }
-
+    let sweep = directed_sweep(start_angle, end_angle, clockwise);
     arc_samples(center, radius, start_angle, sweep, min_segments).collect()
 }
 
@@ -1840,20 +1902,13 @@ fn rounded_rect_points(
         .collect()
 }
 
-/// Closes at least three coordinate entries and admits their finite material contour.
-/// Native contour/region construction owns validation and topology; entry count
-/// alone does not prove distinct vertices. Certainty is consumed for the promoted
-/// polygon, while geometry failures are converted to format-specific diagnostics.
+/// Closes the stroke polygon and requires three noncollinear samples before
+/// native contour and topology validation. Certainty covers decisions on
+/// the promoted polygon. Native failures retain only diagnostic text.
 fn polygon_from_coords(
     mut points: Vec<Coord<f64>>,
     decisions: &GeometryDecisions,
 ) -> Result<CurveRegion2, IoError> {
-    if points.len() < 3 {
-        return Err(IoError::Geometry {
-            format: "Gerber",
-            detail: "contour has fewer than three points".into(),
-        });
-    }
     if points.first() != points.last() {
         points.push(points[0]);
     }
@@ -1861,6 +1916,7 @@ fn polygon_from_coords(
         .into_iter()
         .map(|coord| [coord.x, coord.y])
         .collect::<Vec<_>>();
+    require_planar_span(&points)?;
     let contour = Contour2::from_finite_ring(&points).map_err(|error| IoError::Geometry {
         format: "Gerber",
         detail: format!("invalid finite contour: {error}"),
@@ -2002,16 +2058,6 @@ fn rotate_coord(point: Coord<f64>, degrees: f64) -> Coord<f64> {
     Coord { x, y }
 }
 
-/// Maps the format's four discrete image rotations to counterclockwise degrees.
-const fn image_rotation_degrees(rotation: ImageRotation) -> f64 {
-    match rotation {
-        ImageRotation::None => 0.0,
-        ImageRotation::CCW_90 => 90.0,
-        ImageRotation::CCW_180 => 180.0,
-        ImageRotation::CCW_270 => 270.0,
-    }
-}
-
 /// Builds an Andrew monotone-chain hull with exact promotion of finite turn inputs.
 /// Sorts lexicographically, removes exact duplicate coordinates and discards
 /// non-left turns, including collinear interiors. At most three distinct inputs
@@ -2024,7 +2070,7 @@ fn convex_hull(mut points: Vec<Coord<f64>>) -> Result<Vec<Coord<f64>>, IoError> 
     // 1979, and Yap, "Towards Exact Geometric Computation," Computational
     // Geometry 7(1-2), 1997 (<https://doi.org/10.1016/0925-7721(95)00040-2>).
     points.sort_by(|a, b| a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y)));
-    points.dedup_by(|a, b| nearly_same(*a, *b));
+    points.dedup();
 
     if points.len() <= 3 {
         return Ok(points);
@@ -2056,48 +2102,60 @@ fn convex_hull(mut points: Vec<Coord<f64>>) -> Result<Vec<Coord<f64>>, IoError> 
     Ok(lower)
 }
 
-/// Requires a strictly positive native orientation under the crate's strict policy.
-/// Finite binary coordinates are promoted exactly; zero/negative returns false,
-/// conversion failure or an undecided sign returns an error rather than a guessed turn.
+/// Keeps only strictly positive turns in the aperture hull.
 fn is_left_turn(origin: Coord<f64>, a: Coord<f64>, b: Coord<f64>) -> Result<bool, IoError> {
-    let origin = real(origin.x)
-        .zip(real(origin.y))
-        .map(|(x, y)| hyperlimit::Point2::new(x, y))
-        .ok_or(IoError::UnrepresentableCoordinate {
-            format: "Gerber",
-            field: "hull origin",
-            target: "Real",
-        })?;
-    let a = real(a.x)
-        .zip(real(a.y))
-        .map(|(x, y)| hyperlimit::Point2::new(x, y))
-        .ok_or(IoError::UnrepresentableCoordinate {
-            format: "Gerber",
-            field: "hull point",
-            target: "Real",
-        })?;
-    let b = real(b.x)
-        .zip(real(b.y))
-        .map(|(x, y)| hyperlimit::Point2::new(x, y))
-        .ok_or(IoError::UnrepresentableCoordinate {
-            format: "Gerber",
-            field: "hull point",
-            target: "Real",
-        })?;
-    match hyperlimit::orient2(&origin, &a, &b, crate::PREDICATE_POLICY).value() {
-        Some(hyperlimit::Sign::Positive) => Ok(true),
-        Some(hyperlimit::Sign::Zero | hyperlimit::Sign::Negative) => Ok(false),
-        None => Err(IoError::Geometry {
-            format: "Gerber",
-            detail: "convex-hull orientation is indeterminate".into(),
-        }),
-    }
+    Ok(finite_turn(
+        point_from_coord(origin),
+        point_from_coord(a),
+        point_from_coord(b),
+    )? == hyperlimit::Sign::Positive)
 }
 
-/// Tests componentwise binary64 equality despite the historical name; uses no tolerance.
-/// Signed zeros compare equal and NaNs do not compare equal.
-fn nearly_same(a: Coord<f64>, b: Coord<f64>) -> bool {
-    a.x == b.x && a.y == b.y
+/// Classifies three finite samples under the strict policy after exact dyadic
+/// promotion. Failed projection or an undecided sign aborts the import.
+fn finite_turn(
+    origin: [f64; 2],
+    a: [f64; 2],
+    b: [f64; 2],
+) -> Result<hyperlimit::Sign, IoError> {
+    let point = |[x, y]: [f64; 2]| {
+        Ok::<_, IoError>(hyperlimit::Point2::new(
+            required_real(x, "boundary x")?,
+            required_real(y, "boundary y")?,
+        ))
+    };
+    hyperlimit::orient2(
+        &point(origin)?,
+        &point(a)?,
+        &point(b)?,
+        crate::PREDICATE_POLICY,
+    )
+    .value()
+    .ok_or_else(|| IoError::Geometry {
+        format: "Gerber",
+        detail: "boundary orientation is indeterminate".into(),
+    })
+}
+
+/// Rejects a sampled arc or aperture sweep reduced to a point or a line.
+/// Tests against the first distinct pair until a noncollinear point appears.
+/// A successful test gives no area, winding or topology guarantee.
+fn require_planar_span(points: &[[f64; 2]]) -> Result<(), IoError> {
+    let mut points = points.iter().copied();
+    if let Some(origin) = points.next()
+        && let Some(a) = points.find(|p| *p != origin)
+    {
+        for b in points {
+            if finite_turn(origin, a, b)? != hyperlimit::Sign::Zero {
+                return Ok(());
+            }
+        }
+    }
+    Err(IoError::UnrepresentableCoordinate {
+        format: "Gerber",
+        field: "sampled boundary",
+        target: "f64",
+    })
 }
 
 /// Returns the binary64 millimeter conversion factor (one or the literal `25.4`).
