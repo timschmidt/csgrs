@@ -65396,6 +65396,88 @@ Local evidence branch `rustdoc-polygon-admission-20261228` at
 `66ff1cdfcfd153664eee48a184b645be4014d324` retains `docs/evidence/2026-12-28-polygon-admission`
 (99 files, 272,908 bytes, digest `3e1b24735755acbab58033401d0f6abd203236a7b109f72e6634f6890e759326`).
 
+## Straight PCB strokes and drill review (28 December 2026)
+
+Followed [profile admission failures](#profile-admission-failures-28-december-2026)
+through line-only routes, straight artwork edges, polygon stroke
+unions, thermal drill profiles, slot cutters and partial assembly
+in `crates/hypercircuit/src/materialize.rs`. Read the directed line,
+path admission, stroke dispatch and native line construction in
+`crates/hypercurve/src/segment.rs`, `crates/hypercurve/src/curve.rs`,
+`crates/hypercurve/src/bezier_region.rs` and
+`crates/hypercurve/src/bezier_region/linear_stroke.rs`.
+These are partial file reviews.
+
+**P6, P8–9, P19, P27, P29–30 and P35–37.** On `b998f8f0b`,
+four unit regressions and a review regression failed. The
+adapter formatted a repeated endpoint, invalid offset options
+and cancellation during path admission as strings. An unresolved
+sine addition identity as width replaced the strict offset sign
+blocker with a construction blocker from the capsule. A collapsed
+slot lost the cause of its omission.
+
+All callers supplied two endpoints and requested an open stroke.
+The segment helper now takes those endpoints directly, admits
+the path under the operation policy and preserves native and
+exact failures. Check the blocker before any retry. Work and
+storage refusals stop the attempt. A capsule requires positive
+radius and squared length. A failed reservation during either
+check retains the predicate stage. The offset blocker survives
+alongside a failed capsule. Storage denial was reviewed in code
+without forcing allocator failure.
+
+Cancelled the path construction and separately cancelled the
+offset after admission. Replaying the latter blocker outside the
+cancelled scope still refused a retry. With a fresh token the
+width-two stroke from (0,0) to (4,0) admitted both semicircles
+on zero work budget under each policy. Checked the six boundary
+contacts and tips. Injected a geometric blocker into the retry
+decision, checked both failures on cancellation and verified
+the capsule's axial limits, interior and exterior after recovery.
+See the [paired observations](feature-tradeoffs.md#straight-pcb-strokes-and-drill-review-28-december-2026).
+
+**Callers.** Reviewed the changes in
+`crates/hypercircuit/tests/fabrication.rs`,
+`crates/hypercircuit/tests/materialize.rs` and
+`crates/hypercircuit/tests/workflow.rs`. A collapsed cutter keeps
+its typed cause through glTF and has no subtraction receipt.
+The manufacturing error chain now exercises a zero arc tolerance.
+The retired preview setting rejected seven and yielded identical
+glTF scenes for eight and maximum usize on the via and slot probe.
+No geometry used the count. Checked the revised options in
+`crates/hypercircuit/tests/easyduino.rs`,
+`crates/hypercircuit/examples/easyduino_fixture_generator.rs`,
+`crates/hypercircuit/examples/easyduino_native/mod.rs` and
+`crates/hypercircuit/examples/perf_atlas.rs`. See the
+[migration](../MIGRATIONS.md#straight-pcb-strokes-and-drill-review-2026-12-28)
+for the option, report and equality changes. No upstream CORE
+defect was established.
+
+**Validation.** Passed 117 geometry and 381 all-feature tests
+including seven atlas tests and all six Easyduino readiness
+snapshots. Stopped the broad debug run with only the full Nano
+aggregate test still running in the Easyduino binary. The 11
+completed Easyduino tests are counted individually. Ran the
+remaining downstream targets and doctest separately. Full CI
+waived. Passed all-target all-feature Hypercircuit Clippy with
+warnings denied, workspace formatting, 14 interval and 15
+Rustdoc tool tests.
+
+Checked 775 root re-exports, 9,750 declarations, 4,750 local
+fields, 3,165 private and 2,980 public derived methods, links
+on 1,708 private and 863 public pages, isolated geometry and
+DRC documentation and 28 rendered items. Checked private JSON
+for eight examples and five test targets. Matched 222 compiled
+test registrations across six targets. All 115 integration
+digests and 1,265 block locals matched. Of 103,731 parsed
+declarations, 101,914 had literal documentation, 1,814 used
+inner module docs and three included READMEs. Repository-wide
+semantic review remains open.
+
+Local evidence branch `rustdoc-line-stroke-20261228` at
+`6beab38ffa2aa56dac8f6aca34fa6bf8430c6731` retains `docs/evidence/2026-12-28-line-stroke`
+(79 files, 244,808 bytes, digest `59f6068e3c7efe91b3dee81d3b02197031cf14bd92891f4134b409f11bbf826b`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65415,15 +65497,17 @@ Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
 current with independently reproduced upstream findings. Keep
 adapter failures separate.
-Follow [profile admission failures](#profile-admission-failures-28-december-2026)
-into `stroked_path_profile` and `exact_line_stroke_profile` in
-`crates/hypercircuit/src/materialize.rs`. A single open segment
-can retry any blocker as a transformed capsule. Check storage,
-budget and cancellation before retry. Trace formatted errors
-through zone offsets and Booleans, compound composition, round
-drill sectors and subtraction into review, DRC and release.
-Check projection receipts and trace CAM arc sweep and radius
-consistency into `src/io/gerber.rs`.
+Follow [straight PCB strokes](#straight-pcb-strokes-and-drill-review-28-december-2026)
+through `subtract_drill_exact` and `exact_round_drill_sectors`
+in `crates/hypercircuit/src/materialize.rs`. Any whole round
+cutter failure can select four sectors. Check cancellation and
+storage before sector or per-feature replay, retain both causes
+and follow thermal subtraction and review omissions. Verify
+that replay of earlier failed drills cannot leave a successful
+cut without a receipt or an obsolete omission. Trace
+`profiles_may_intersect`, zone offsets, Booleans and compound
+composition into DRC and release. Check projection receipts and
+trace CAM arc sweep and radius consistency into `src/io/gerber.rs`.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

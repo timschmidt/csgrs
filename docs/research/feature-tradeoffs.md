@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Straight PCB strokes and drill review (28 December 2026)
+
+The [stroke audit](rustdoc-audit.md#straight-pcb-strokes-and-drill-review-28-december-2026)
+keeps both attempts on a failed capsule retry. A development
+probe on x86-64 built 40 width-two segments from (0,0) to (4,0)
+per policy and consumed all 480 boundary pieces per run. The
+first boundary under each policy had the same ordered line and
+rational quadratic families, vertices and certified receipt in
+both builds.
+
+| Revision | Median time (µs) | Peak process RSS (KiB) | Test executable (bytes) |
+| --- | ---: | ---: | ---: |
+| `b998f8f0b` | 207,273 | 22,764 | 53,873,872 |
+| Typed stroke failures | 206,922 | 22,900 | 53,946,232 |
+
+Seven alternating pairs followed one warm-up pair on a single CPU.
+RSS includes the harness and executable size includes new tests.
+These observations cannot establish a speedup or a shipped size
+change. Measure longer routes and failed retry chains separately.
+
 ### Profile admission failures (28 December 2026)
 
 **Keep the typed cause.** The [profile audit](rustdoc-audit.md#profile-admission-failures-28-december-2026)

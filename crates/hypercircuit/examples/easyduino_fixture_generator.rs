@@ -66,7 +66,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             &document.circuit,
             &hypercircuit::MaterializationContext::STRICT,
             MaterializationOptions {
-                circular_segments: 8,
                 aggregate_layer_images: false,
                 ..MaterializationOptions::default()
             },

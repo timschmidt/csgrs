@@ -199,6 +199,16 @@ impl MaterializationDecisions {
 
     /// Record a consumed terminal and return the selected order, or None for an undecided comparison.
     fn compare_reals(&self, left: &Real, right: &Real) -> Option<Ordering> {
+        self.compare_with_refinement(left, right).ok()
+    }
+
+    /// Observe terminal use and retain the reason and stage of a refusal.
+    /// A failed reservation must stop a speculative capsule construction.
+    fn compare_with_refinement(
+        &self,
+        left: &Real,
+        right: &Real,
+    ) -> Result<Ordering, hyperlimit::PredicateRefinement> {
         match hyperlimit::compare_reals(left, right, self.predicates) {
             PredicateOutcome::Decided {
                 value, certainty, ..
@@ -207,9 +217,11 @@ impl MaterializationDecisions {
                     self.certainty
                         .set(GeometryCertainty::Approximate512Consumed);
                 }
-                Some(value)
+                Ok(value)
             }
-            PredicateOutcome::Unknown { .. } => None,
+            PredicateOutcome::Unknown { needed, stage } => {
+                Err(hyperlimit::PredicateRefinement { needed, stage })
+            }
         }
     }
 }
@@ -217,9 +229,6 @@ impl MaterializationDecisions {
 /// Source-unit process margins, layer aggregation, font selection and route projection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaterializationOptions {
-    /// Preview setting, validated as at least eight and retained in the report.
-    /// Exact circular lands and drill cutters use arcs regardless of this value.
-    pub circular_segments: usize,
     /// Build boolean-unioned copper and process-layer images.
     ///
     /// DRC consumers that inspect source-addressable features can disable this
@@ -245,7 +254,6 @@ impl Default for MaterializationOptions {
     /// units for curved routes and retain text without selecting a font.
     fn default() -> Self {
         Self {
-            circular_segments: 64,
             aggregate_layer_images: true,
             default_solder_mask_margin: Real::zero(),
             default_paste_margin: Real::zero(),
@@ -582,8 +590,6 @@ pub struct PcbMaterializationReport {
     pub stitching_realizations: Vec<crate::ZoneStitchingEvidence>,
     /// Drill and routed-slot handoff records.
     pub drills: Vec<DrillHit>,
-    /// Finite segment policy retained for circular review-tool realization.
-    pub preview_circular_segments: usize,
     /// Number of keepouts retained for downstream realization/DRC.
     pub retained_keepout_count: usize,
 }
@@ -754,7 +760,7 @@ pub struct Pcb3dSubtractionEvidence {
 }
 
 /// Unmodeled detail or failed construction in a partial stackup review.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Pcb3dAssemblyOmission {
     /// The supplied layout no longer contains a placed pattern.
     MissingLandPattern {
@@ -775,12 +781,13 @@ pub enum Pcb3dAssemblyOmission {
         /// Bare physical routing ID.
         layer: u16,
     },
-    /// A retained drill/slot could not produce a certified planar cutter.
-    InvalidDrillGeometry {
+    /// A drill or slot could not produce a cutter. Review layers omit
+    /// this cut and may show material at the intended opening.
+    DrillProfileFailed {
         /// Drill source identity.
         source: String,
-        /// Reason no cutter could be built.
-        detail: String,
+        /// Original profile failure, including any failed capsule retry.
+        cause: Box<GeometryMaterializationError>,
     },
     /// A valid drill/slot cutter could not be subtracted from one physical layer.
     DrillSubtractionFailed {
@@ -986,7 +993,7 @@ pub enum Pcb3dCoordinateEncoding {
 }
 
 /// One complete named glTF scene plus semantic object and omission evidence.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pcb3dGltfReport {
     /// Predicate policy inherited from the source assembly.
     pub predicate_policy: PredicatePolicy,
@@ -1084,6 +1091,16 @@ pub enum GeometryMaterializationError {
         /// Native or exact operation failure with the original cause.
         source: CurveOperationError,
     },
+    /// A geometric blocker allowed a capsule retry. Its preconditions
+    /// or construction failed. Inspect both attempts before retrying.
+    StrokeRetry {
+        /// Artwork edge, slot or route segment that needs the stroke.
+        feature: String,
+        /// Offset or topology decision that prevented a direct stroke.
+        blocker: hypercurve::ExactCurveBlocker,
+        /// Failure while constructing or positioning the capsule.
+        source: Box<GeometryMaterializationError>,
+    },
     /// Missing local geometry or an inapplicable polygon construction.
     InvalidPolygon(
         /// Source label or invalid contour description.
@@ -1094,7 +1111,7 @@ pub enum GeometryMaterializationError {
         /// Route or stroked primitive whose centerline is invalid.
         String,
     ),
-    /// Route or contour projection, subdivision or stroke construction failed.
+    /// A projected route could not be sampled or outlined.
     RouteOutline(
         /// Stroke, subdivision or coordinate projection diagnostic.
         String,
@@ -1146,6 +1163,16 @@ impl Display for GeometryMaterializationError {
             Self::Profile { feature, source } => {
                 write!(formatter, "PCB profile {feature}: {source}")
             }
+            Self::StrokeRetry {
+                feature,
+                blocker,
+                source,
+            } => {
+                write!(
+                    formatter,
+                    "line stroke {feature} blocked ({blocker}), capsule failed: {source}"
+                )
+            }
             Self::InvalidPolygon(source) => write!(formatter, "invalid PCB polygon: {source}"),
             Self::InvalidRoute(source) => write!(formatter, "invalid PCB route: {source}"),
             Self::RouteOutline(source) => {
@@ -1172,6 +1199,7 @@ impl std::error::Error for GeometryMaterializationError {
         match self {
             Self::Projection { source, .. } => Some(source),
             Self::Profile { source, .. } => Some(source),
+            Self::StrokeRetry { source, .. } => Some(source.as_ref()),
             Self::PadGeometry(issue) => Some(issue.as_ref()),
             Self::Dimension(issue) => Some(issue),
             Self::RouteGeometry(issue) => Some(issue),
@@ -1191,6 +1219,10 @@ impl PcbLayout {
     /// [`GeometryMaterializationError::InvalidSourceModel`].
     ///
     /// Inspect the report for projection, omission and certainty records.
+    /// Line-only routes use exact strokes with round caps. Work or
+    /// storage refusal stops the stroke. Other blockers can permit a
+    /// transformed capsule after positive radius and length checks.
+    /// [`GeometryMaterializationError::StrokeRetry`] retains both failures.
     /// For [`GeometryMaterializationError::Profile`], inspect the feature
     /// and follow the error chain to the native or exact curve failure.
     /// Aggregation is optional. A blocked aggregate can retain a diagnostic
@@ -1200,8 +1232,8 @@ impl PcbLayout {
     /// A first layout issue of [dimension](crate::LayoutDimensionError)
     /// or [route geometry](crate::RouteGeometryError)
     /// stops the pass before any chord approximation.
-    /// Line-only routes use exact strokes. A curved segment selects the
-    /// finite stroke for the entire route, including adjacent lines.
+    /// A curved segment selects the finite stroke for the entire route,
+    /// including adjacent lines.
     pub fn materialize(
         &self,
         circuit: &Circuit,
@@ -1226,8 +1258,7 @@ impl PcbLayout {
                 ),
             });
         }
-        if options.circular_segments < 8
-            || !options.route_arc_chord_error.is_finite()
+        if !options.route_arc_chord_error.is_finite()
             || options.route_arc_chord_error <= 0.0
             || !options.route_bezier_chord_error.is_finite()
             || options.route_bezier_chord_error <= 0.0
@@ -1421,7 +1452,6 @@ impl PcbLayout {
             zone_realizations,
             stitching_realizations: stitching.evidence,
             drills,
-            preview_circular_segments: options.circular_segments,
             retained_keepout_count: self.keepouts.len(),
         })
     }
@@ -1567,7 +1597,7 @@ fn materialize_zone(
                         },
                         plating: via.plating,
                     };
-                    let cutter = preview_drill_profile(&drill, 4, decisions)?;
+                    let cutter = drill_profile(&drill, decisions)?;
                     spokes = subtract_drill_exact(&spokes, &drill, &cutter, decisions).map_err(
                         |error| {
                             GeometryMaterializationError::Boolean(format!(
@@ -2175,11 +2205,11 @@ impl PcbMaterializationReport {
             .rposition(|layer| matches!(layer.kind, crate::StackupLayerKind::Conductor(_)));
         let mut drill_profiles = Vec::new();
         for drill in &self.drills {
-            match preview_drill_profile(drill, self.preview_circular_segments, &decisions) {
+            match drill_profile(drill, &decisions) {
                 Ok(profile) => drill_profiles.push((drill, profile)),
-                Err(error) => omissions.push(Pcb3dAssemblyOmission::InvalidDrillGeometry {
+                Err(error) => omissions.push(Pcb3dAssemblyOmission::DrillProfileFailed {
                     source: drill.source.clone(),
-                    detail: error.to_string(),
+                    cause: Box::new(error),
                 }),
             }
         }
@@ -2802,10 +2832,11 @@ impl Pcb3dAssemblyReport {
     }
 }
 
-/// Construct a centered circular cutter or round-ended swept slot from board coordinates.
-fn preview_drill_profile(
+/// Construct the board-space cutter shared by thermal relief and review.
+/// Translate a circular profile to the drill center. A slot uses its own
+/// endpoints and full width. Neither case samples the circular boundary.
+fn drill_profile(
     drill: &DrillHit,
-    circular_segments: usize,
     decisions: &MaterializationDecisions,
 ) -> Result<CurveRegion2, GeometryMaterializationError> {
     match &drill.shape {
@@ -2819,14 +2850,9 @@ fn preview_drill_profile(
             )?;
             decisions.translated(&profile, drill.center.x.clone(), drill.center.y.clone())
         }
-        DrillShape::Slot { start, end, width } => stroked_path_profile(
-            &[start.clone(), end.clone()],
-            false,
-            width,
-            circular_segments,
-            &drill.source,
-            decisions,
-        ),
+        DrillShape::Slot { start, end, width } => {
+            line_stroke_profile(start, end, width, &drill.source, decisions)
+        }
     }
 }
 
@@ -3260,15 +3286,7 @@ fn graphic_profile(
                 });
                 return Ok(None);
             };
-            stroked_path_profile(
-                &[start.clone(), end.clone()],
-                false,
-                width,
-                options.circular_segments,
-                source,
-                decisions,
-            )
-            .map(Some)
+            line_stroke_profile(start, end, width, source, decisions).map(Some)
         }
         LandPatternGraphicPrimitive::Circle { center, radius } => {
             let Some(width) = &graphic.stroke_width else {
@@ -3322,14 +3340,7 @@ fn graphic_profile(
                     });
                     return Ok(None);
                 };
-                stroked_polygon_profile(
-                    vertices,
-                    width,
-                    options.circular_segments,
-                    source,
-                    decisions,
-                )
-                .map(Some)
+                stroked_polygon_profile(vertices, width, source, decisions).map(Some)
             }
         }
         LandPatternGraphicPrimitive::Text {
@@ -3374,125 +3385,117 @@ fn graphic_profile(
     }
 }
 
-/// Build an optional closed line chain and request a round-cap, round-join stroke.
-/// Only a blocked single open segment may retry as a transformed capsule.
-fn stroked_path_profile(
-    points: &[Point2],
-    closed: bool,
-    width: &Real,
-    _circular_segments: usize,
-    source: &str,
-    decisions: &MaterializationDecisions,
-) -> Result<CurveRegion2, GeometryMaterializationError> {
-    let mut curves = points
-        .windows(2)
-        .map(|pair| {
-            LineSeg2::try_new(curve_point(&pair[0]), curve_point(&pair[1])).map(Curve2::from)
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| {
-            GeometryMaterializationError::InvalidRoute(format!("{source}: {error}"))
-        })?;
-    if closed {
-        let first = points
-            .first()
-            .ok_or_else(|| GeometryMaterializationError::InvalidPolygon(source.to_owned()))?;
-        let last = points
-            .last()
-            .ok_or_else(|| GeometryMaterializationError::InvalidPolygon(source.to_owned()))?;
-        curves.push(
-            LineSeg2::try_new(curve_point(last), curve_point(first))
-                .map(Curve2::from)
-                .map_err(|error| {
-                    GeometryMaterializationError::InvalidRoute(format!("{source}: {error}"))
-                })?,
-        );
-    }
-    let centerline = CurvePath2::try_new(curves).map_err(|error| {
-        GeometryMaterializationError::InvalidRoute(format!("{source}: {error}"))
-    })?;
-    let half_width = half(width)?;
-    if !closed && let [start, end] = points {
-        match decisions.exact_curve(|| {
-            CurveRegion2::stroke_path(
-                &centerline,
-                half_width.clone(),
-                &OffsetCornerStyle2::Round,
-                OffsetCap::Round,
-            )
-        }) {
-            Ok(region) => return Ok(region),
-            Err(ExactCurveError::Blocked(_)) => {
-                return exact_line_stroke_profile(start, end, width, source, decisions);
-            }
-            Err(error) => {
-                return Err(GeometryMaterializationError::RouteOutline(format!(
-                    "{source}: {error}"
-                )));
-            }
-        }
-    }
-    decisions
-        .exact_curve(|| {
-            CurveRegion2::stroke_path(
-                &centerline,
-                half_width.clone(),
-                &OffsetCornerStyle2::Round,
-                OffsetCap::Round,
-            )
-        })
-        .map_err(|error| GeometryMaterializationError::RouteOutline(format!("{source}: {error}")))
-}
-
-/// Align a centered capsule to a segment with an exact unit direction and midpoint.
-/// Require a proved positive squared length under the operation policy.
-fn exact_line_stroke_profile(
+/// Sweep a disk of radius half the full width along one directed line.
+/// Preserve native endpoint errors, path admission failures and exact
+/// offset diagnostics separately. A slot, an artwork edge and a straight
+/// route segment all use the same round caps.
+fn line_stroke_profile(
     start: &Point2,
     end: &Point2,
     width: &Real,
     source: &str,
     decisions: &MaterializationDecisions,
 ) -> Result<CurveRegion2, GeometryMaterializationError> {
+    let line =
+        LineSeg2::try_new(curve_point(start), curve_point(end)).map_err(profile_error(source))?;
+    let centerline = decisions
+        .exact_curve(|| CurvePath2::try_new(vec![line.into()]))
+        .map_err(profile_error(source))?;
+    let half_width = (width / Real::from(2_u8))
+        .map_err(|error| profile_error(source)(hypercurve::CurveError::Scalar(error)))?;
+    match decisions.exact_curve(|| {
+        CurveRegion2::stroke_path(
+            &centerline,
+            half_width.clone(),
+            &OffsetCornerStyle2::Round,
+            OffsetCap::Round,
+        )
+    }) {
+        Ok(region) => Ok(region),
+        Err(ExactCurveError::Blocked(blocker)) => {
+            retry_line_stroke(start, end, width, half_width, source, decisions, blocker)
+        }
+        Err(error) => Err(profile_error(source)(error)),
+    }
+}
+
+/// Never try another construction after work or storage refusal. A
+/// geometric blocker may have occurred before the width sign was known.
+/// Require a positive radius and squared length under the same policy
+/// before building a capsule. If either proof is absent, keep the
+/// original blocker. A failed storage reservation during those checks
+/// retains the predicate stage too. The work scope distinguishes cancellation
+/// from other budget refusals.
+fn retry_line_stroke(
+    start: &Point2,
+    end: &Point2,
+    width: &Real,
+    half_width: Real,
+    source: &str,
+    decisions: &MaterializationDecisions,
+    blocker: hypercurve::ExactCurveBlocker,
+) -> Result<CurveRegion2, GeometryMaterializationError> {
+    let refused = || profile_error(source)(ExactCurveError::Blocked(blocker));
+    if blocker.reason().is_resource_failure() {
+        return Err(refused());
+    }
+    let failed = |cause| GeometryMaterializationError::StrokeRetry {
+        feature: source.into(),
+        blocker,
+        source: Box::new(cause),
+    };
+    let require_positive = |value: &Real, predicate: &'static str| match decisions
+        .compare_with_refinement(value, &Real::zero())
+    {
+        Ok(Ordering::Greater) => Ok(()),
+        Err(refinement) if refinement.needed == hyperlimit::RefinementNeed::StorageUnavailable => {
+            Err(failed(GeometryMaterializationError::Construction(
+                csgrs::errors::ValidationError::PredicateStorageUnavailable {
+                    predicate,
+                    policy: decisions.predicates,
+                    source: refinement,
+                },
+            )))
+        }
+        Ok(_) | Err(_) => Err(refused()),
+    };
+    require_positive(&half_width, "stroke radius")?;
     let dx = &end.x - &start.x;
     let dy = &end.y - &start.y;
     let length_squared = &dx * &dx + &dy * &dy;
-    if decisions.compare_reals(&length_squared, &Real::zero()) != Some(Ordering::Greater) {
-        return Err(GeometryMaterializationError::InvalidRoute(
-            source.to_owned(),
-        ));
-    }
-    let length = length_squared
-        .sqrt()
-        .map_err(|_| GeometryMaterializationError::Arithmetic)?;
-    let half_width = half(width)?;
-    let capsule_width = &length + width;
-    let capsule =
-        exact_rounded_rectangle_profile(&capsule_width, width, &half_width, source, decisions)?;
-    let direction_x = (dx / &length).map_err(|_| GeometryMaterializationError::Arithmetic)?;
-    let direction_y = (dy / &length).map_err(|_| GeometryMaterializationError::Arithmetic)?;
-    let midpoint_x = ((&start.x + &end.x) / Real::from(2_u8))
-        .map_err(|_| GeometryMaterializationError::Arithmetic)?;
-    let midpoint_y = ((&start.y + &end.y) / Real::from(2_u8))
-        .map_err(|_| GeometryMaterializationError::Arithmetic)?;
-    decisions
-        .exact_curve(|| {
-            capsule.transform_affine(
-                &direction_x,
-                &(-direction_y.clone()),
-                &direction_y,
-                &direction_x,
-                &midpoint_x,
-                &midpoint_y,
-            )
-        })
-        .map_err(|error| GeometryMaterializationError::RouteOutline(format!("{source}: {error}")))
+    require_positive(&length_squared, "squared stroke length")?;
+    // Rotate the horizontal capsule by the unit chord direction and
+    // translate its center to the midpoint of the original segment.
+    let scalar = |error| profile_error(source)(hypercurve::CurveError::Scalar(error));
+    let capsule = || {
+        let length = length_squared.sqrt().map_err(scalar)?;
+        let capsule_width = &length + width;
+        let capsule =
+            exact_rounded_rectangle_profile(&capsule_width, width, &half_width, source, decisions)?;
+        let direction_x = (dx / &length).map_err(scalar)?;
+        let direction_y = (dy / &length).map_err(scalar)?;
+        let midpoint_x = ((&start.x + &end.x) / Real::from(2_u8)).map_err(scalar)?;
+        let midpoint_y = ((&start.y + &end.y) / Real::from(2_u8)).map_err(scalar)?;
+        decisions
+            .exact_curve(|| {
+                capsule.transform_affine(
+                    &direction_x,
+                    &(-direction_y.clone()),
+                    &direction_y,
+                    &direction_x,
+                    &midpoint_x,
+                    &midpoint_y,
+                )
+            })
+            .map_err(profile_error(source))
+    };
+    capsule().map_err(failed)
 }
 
 /// Union the round-ended strokes of all edges, including the closing edge.
 fn stroked_polygon_profile(
     points: &[Point2],
     width: &Real,
-    circular_segments: usize,
     source: &str,
     decisions: &MaterializationDecisions,
 ) -> Result<CurveRegion2, GeometryMaterializationError> {
@@ -3503,23 +3506,17 @@ fn stroked_polygon_profile(
     }
     let mut outline: Option<CurveRegion2> = None;
     for index in 0..points.len() {
-        let edge = stroked_path_profile(
-            &[
-                points[index].clone(),
-                points[(index + 1) % points.len()].clone(),
-            ],
-            false,
+        let edge = line_stroke_profile(
+            &points[index],
+            &points[(index + 1) % points.len()],
             width,
-            circular_segments,
             source,
             decisions,
         )?;
         outline = Some(match outline {
             Some(existing) => decisions
                 .exact_curve(|| existing.boolean_region(&edge, hypercurve::BooleanOp::Union))
-                .map_err(|error| {
-                    GeometryMaterializationError::Boolean(format!("{source}: {error:?}"))
-                })?,
+                .map_err(profile_error(source))?,
             None => edge,
         });
     }
@@ -3824,11 +3821,10 @@ fn route_profile(
             let crate::PcbRouteSegment::Line(line) = segment else {
                 unreachable!("curve-free routes contain only line segments");
             };
-            let swept = stroked_path_profile(
-                &[line.start().clone(), line.end().clone()],
-                false,
+            let swept = line_stroke_profile(
+                line.start(),
+                line.end(),
                 &route.width,
-                options.circular_segments,
                 &format!("{source} segment {index}"),
                 decisions,
             )?;
@@ -3836,9 +3832,7 @@ fn route_profile(
                 Some(existing) => decisions
                     .exact_curve(|| existing.boolean_region(&swept, hypercurve::BooleanOp::Union))
                     .map_err(|error| {
-                        GeometryMaterializationError::Boolean(format!(
-                            "{source} merge segment {index}: {error:?}"
-                        ))
+                        profile_error(&format!("{source} merge segment {index}"))(error)
                     })?,
                 None => swept,
             });
@@ -4323,9 +4317,9 @@ fn half(value: &Real) -> Result<Real, GeometryMaterializationError> {
 mod tests {
     use super::{
         MaterializationContext, MaterializationDecisions, MaterializationOptions,
-        exact_circle_profile, exact_compound_composition, half, pad_profile,
-        projection::project_cubic_bezier, stroked_path_profile, thermal_spoke_mask,
-        transform_drill, transform_pad_profile,
+        exact_circle_profile, exact_compound_composition, half, line_stroke_profile, pad_profile,
+        projection::project_cubic_bezier, thermal_spoke_mask, transform_drill,
+        transform_pad_profile,
     };
     use crate::{
         BoardSide, CircuitInstanceId, DrillShape, LandPatternId, LandPatternPad, PadId, PadShape,
@@ -4541,14 +4535,10 @@ mod tests {
         let end_x = (Real::from(2511) / Real::from(20)).unwrap();
         let y = (Real::from(1957) / Real::from(20)).unwrap();
         let width = (Real::one() / Real::from(2)).unwrap();
-        let profile = stroked_path_profile(
-            &[
-                Point2::new(start_x.clone(), y.clone()),
-                Point2::new(end_x.clone(), y.clone()),
-            ],
-            false,
+        let profile = line_stroke_profile(
+            &Point2::new(start_x.clone(), y.clone()),
+            &Point2::new(end_x.clone(), y.clone()),
             &width,
-            8,
             "short-rational-route",
             &decisions,
         )
@@ -5378,5 +5368,272 @@ mod tests {
             blocker.reason(),
             hypercurve::UncertaintyReason::BudgetExhausted
         );
+    }
+
+    /// A collapsed slot fails at the primitive before any offset or cap.
+    #[test]
+    fn line_stroke_rejects_repeated_endpoints() {
+        let point = Point2::new(Real::one(), Real::zero());
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let error =
+            line_stroke_profile(&point, &point, &Real::one(), "slot", &decisions).unwrap_err();
+        assert!(error.to_string().contains("slot"));
+        assert_eq!(
+            profile_cause::<hypercurve::CurveError>(&error),
+            &hypercurve::CurveError::ZeroLengthLine
+        );
+    }
+
+    /// Zero and negative widths are invalid offset options for either policy.
+    #[test]
+    fn line_stroke_keeps_invalid_offset() {
+        use hypercurve::{CurveError, CurveOperation2, ExactCurveError};
+        let start = Point2::new(Real::zero(), Real::zero());
+        let end = Point2::new(Real::from(4), Real::zero());
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let decisions = MaterializationDecisions::new(&context);
+            for width in [Real::zero(), -Real::one()] {
+                let error =
+                    line_stroke_profile(&start, &end, &width, "track", &decisions).unwrap_err();
+                assert_eq!(
+                    profile_cause::<ExactCurveError>(&error),
+                    &ExactCurveError::Invalid {
+                        operation: CurveOperation2::Offset,
+                        family: Some(CurveFamily2::Line),
+                        cause: CurveError::InvalidOffsetOptions
+                    }
+                );
+                assert_eq!(
+                    profile_cause::<CurveError>(&error),
+                    &CurveError::InvalidOffsetOptions
+                );
+            }
+        }
+    }
+
+    /// Strict policy cannot prove this width positive. Preserve the offset
+    /// decision instead of trying to build circular ends of unknown radius.
+    #[test]
+    fn line_stroke_needs_positive_width_before_retry() {
+        use hypercurve::{CurveOperation2, ExactCurveError, UncertaintyReason};
+        let start = Point2::new(Real::zero(), Real::zero());
+        let end = Point2::new(Real::from(4), Real::zero());
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let width = terminally_unresolved_zero();
+        let error = line_stroke_profile(&start, &end, &width, "track", &decisions).unwrap_err();
+        let ExactCurveError::Blocked(blocker) = profile_cause::<ExactCurveError>(&error) else {
+            panic!("{error:?}")
+        };
+        assert_eq!(blocker.operation(), CurveOperation2::Offset);
+        assert_eq!(blocker.family(), Some(CurveFamily2::Line));
+        assert_eq!(blocker.reason(), UncertaintyReason::RealSign);
+        assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+    }
+
+    /// Early cancellation stops path admission. A fresh token admits the
+    /// same stroke even on zero work budget. Both semicircles must survive.
+    #[test]
+    fn line_stroke_cancellation_and_retry() {
+        use hypercurve::{
+            CancellationToken, CurveOperation2, ExactCurveError, UncertaintyReason, WorkBudget,
+            WorkKind,
+        };
+        let start = Point2::new(Real::zero(), Real::zero());
+        let end = Point2::new(Real::from(4), Real::zero());
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let decisions = MaterializationDecisions::new(&context);
+            let token = CancellationToken::new();
+            token.cancel();
+            let width = Real::from(2);
+            let stroke = || line_stroke_profile(&start, &end, &width, "track", &decisions);
+            let mut failure = None;
+            let attempt = hypercurve::evaluate_with_cancellable_budget(
+                context.predicate_policy(),
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    failure = Some(stroke().unwrap_err());
+                },
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let error = failure.unwrap();
+            let ExactCurveError::Blocked(blocker) = profile_cause::<ExactCurveError>(&error) else {
+                panic!("{error:?}")
+            };
+            assert_eq!(blocker.operation(), CurveOperation2::Construction);
+            assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+            let retry = hypercurve::evaluate_with_cancellable_budget(
+                context.predicate_policy(),
+                WorkBudget::ZERO,
+                &CancellationToken::new(),
+                stroke,
+            );
+            let profile = retry.result.unwrap().certified().unwrap().unwrap();
+            let paths = profile.boundary_paths().unwrap();
+            assert_eq!(paths.len(), 1);
+            let curves = paths[0].curves();
+            assert_eq!(curves.len(), 6);
+            for (curve, (x, y)) in
+                curves
+                    .iter()
+                    .zip([(0, -1), (4, -1), (5, 0), (4, 1), (0, 1), (-1, 0)])
+            {
+                assert_eq!(
+                    curve.start().coordinates().unwrap(),
+                    &CurvePoint2::new(Real::from(x), Real::from(y))
+                );
+            }
+            assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+        }
+    }
+
+    /// Cancel after admitting a centerline. Replay its actual offset blocker
+    /// outside the scope, where an accidental retry would succeed.
+    #[test]
+    fn line_stroke_never_retries_a_refused_offset() {
+        use hypercurve::{
+            CancellationToken, CurveOperation2, ExactCurveError, UncertaintyReason, WorkBudget,
+            WorkKind,
+        };
+        let start = Point2::new(Real::zero(), Real::zero());
+        let end = Point2::new(Real::from(4), Real::zero());
+        let line = LineSeg2::try_new(super::curve_point(&start), super::curve_point(&end)).unwrap();
+        let path = CurvePath2::try_new(vec![line.into()]).unwrap();
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let token = CancellationToken::new();
+            token.cancel();
+            let mut failure = None;
+            let attempt = hypercurve::evaluate_with_cancellable_budget(
+                context.predicate_policy(),
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    failure = Some(
+                        CurveRegion2::stroke_path(
+                            &path,
+                            Real::one(),
+                            &OffsetCornerStyle2::Round,
+                            OffsetCap::Round,
+                        )
+                        .unwrap_err(),
+                    );
+                },
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let ExactCurveError::Blocked(blocker) = failure.unwrap() else {
+                panic!("expected an offset blocker")
+            };
+            assert_eq!(blocker.operation(), CurveOperation2::Offset);
+            assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+            let decisions = MaterializationDecisions::new(&context);
+            let error = super::retry_line_stroke(
+                &start,
+                &end,
+                &Real::from(2),
+                Real::one(),
+                "track",
+                &decisions,
+                blocker,
+            )
+            .unwrap_err();
+            assert_eq!(
+                profile_cause::<ExactCurveError>(&error),
+                &ExactCurveError::Blocked(blocker)
+            );
+        }
+    }
+
+    /// Inject a genuine sign blocker into the retry decision for a
+    /// positive-width segment. A cancelled capsule must retain both
+    /// attempts. After cancellation, check both axial limits and the
+    /// interior against the known unit radius.
+    #[test]
+    fn line_stroke_keeps_both_attempts() {
+        use hypercurve::{CancellationToken, ExactCurveError, WorkBudget, WorkKind};
+        let start = Point2::new(Real::zero(), Real::zero());
+        let end = Point2::new(Real::from(4), Real::zero());
+        let context = MaterializationContext::STRICT;
+        let decisions = MaterializationDecisions::new(&context);
+        let error = line_stroke_profile(
+            &start,
+            &end,
+            &terminally_unresolved_zero(),
+            "track",
+            &decisions,
+        )
+        .unwrap_err();
+        let ExactCurveError::Blocked(first) = *profile_cause::<ExactCurveError>(&error) else {
+            panic!("{error:?}")
+        };
+        let retry = || {
+            super::retry_line_stroke(
+                &start,
+                &end,
+                &Real::from(2),
+                Real::one(),
+                "track",
+                &decisions,
+                first,
+            )
+        };
+        let token = CancellationToken::new();
+        token.cancel();
+        let mut failure = None;
+        let attempt = hypercurve::evaluate_with_cancellable_budget(
+            context.predicate_policy(),
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                failure = Some(retry().unwrap_err());
+            },
+        );
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let error = failure.unwrap();
+        assert!(
+            matches!(
+                &error,
+                super::GeometryMaterializationError::StrokeRetry { feature, blocker, .. }
+                    if feature == "track" && blocker == &first
+            ),
+            "{error:?}"
+        );
+        let ExactCurveError::Blocked(second) = profile_cause::<ExactCurveError>(&error) else {
+            panic!("{error:?}");
+        };
+        assert_eq!(
+            second.reason(),
+            hypercurve::UncertaintyReason::BudgetExhausted
+        );
+        assert_eq!(
+            second.operation(),
+            hypercurve::CurveOperation2::Construction
+        );
+        let capsule = retry().unwrap();
+        use hypercurve::RegionPointLocation::{Boundary, Inside, Outside};
+        for (x, expected) in [
+            (-2, Outside),
+            (-1, Boundary),
+            (2, Inside),
+            (5, Boundary),
+            (6, Outside),
+        ] {
+            let point = CurvePoint2::new(Real::from(x), Real::zero()).into();
+            assert_eq!(
+                decisions
+                    .exact_curve(|| capsule.classify_point(&point))
+                    .unwrap(),
+                expected
+            );
+        }
+        assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
     }
 }

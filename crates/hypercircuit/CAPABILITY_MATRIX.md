@@ -59,7 +59,7 @@ Use the Hypercircuit column and supporting tests for this checkout.
 | Routing reproducibility and exact pad certification | Pipeline diagnostics | Out of scope | Implemented | Reports retain policy, grid counts, pass and connection limits, total and peak expansions and typed exhaustion. The 19-net corpus checks work ceilings, reruns, JSON connections and applied layouts. Benchmark timings have no acceptance threshold. |
 | Routing iteration visualization | Pipeline visualization state | Out of scope | Implemented | `NegotiatedRouteReport::iteration_svg` renders a selected pass and layers. `replay_html` embeds frames, navigation, conflict and failure metrics, status and finite projection evidence. Retained nodes and typed conflicts remain authoritative. |
 | Automatic tuning-intent synthesis | Manual tuning declarations | Out of scope | Implemented | `PcbLayout::synthesize_phase_tuning` tries bounded excursions on both sides of selected spans. It publishes intent only after checking the candidate group. Inspect considered work, obstacles, skew, pair translation and candidate limits before applying intent or copper. |
-| `csgrs` materialization | Internal render IR | Out of scope | Partial | Materialization retains source owners for mixed contours, pads, routes, vias, pours, artwork and process layers. Line-only routes use exact round strokes. A blocked single open line can retry as a transformed capsule. A curved segment selects a binary64 stroke for the whole route. Inspect projections separately from predicate certainty. |
+| `csgrs` materialization | Internal render IR | Out of scope | Partial | Materialization retains source owners for mixed contours, pads, routes, vias, pours, artwork and process layers. Line-only routes use exact round strokes. A geometric blocker can permit a transformed capsule after radius and length checks. A curved segment selects a binary64 stroke for the whole route. Inspect projections separately from predicate certainty. |
 | Source-addressable DRC handoff | Internal checks | External KiCad | Partial | Review authored keepouts, slots, component envelopes and process layers alongside board rules. Unsupported impedance estimates and out-of-tolerance results have source-addressable evidence and an advisory or blocking policy. Unresolved offsets can yield `geometry-uncertainty`. |
 | Checked release workflow | Yes | Validation/export | Implemented | `CheckedDesign::release_report` and `CheckedProject::release_report` combine resolved placement, ERC, materialization, DRC, fabrication integrity, CAM replay and assembly reconciliation. Inspect `ReleaseReport::release_blockers` on success. Construction failures return typed stage errors. |
 | Project CLI | Dev/render/export commands | Manifest providers, `check` / `snapshot` / `bom` / exports / `release` | Implemented | `hypercircuit.toml` selects named designs, providers and optional material declarations. Direct JSON inputs have no implicit material catalog. Inspect check and release status separately from emitted artifacts. See the [command guide](README.md#useful-api). |
@@ -193,12 +193,23 @@ dense BGA workloads remain open.
   Neither the targets nor `MaterializationContext::STRICT`
   certify the final copper outline against the original route. Input
   rounding, midpoint arithmetic, joins and caps can change the result.
-- **Profile failures.** For a failed polygon or rounded pad, inspect
-  `GeometryMaterializationError::Profile` for the feature and follow
-  its source chain. A native edge failure and an exact construction
+- **Straight strokes.** Line-only routes, straight artwork edges and
+  routed slots use a disk sweep with radius half the full width.
+  If the direct stroke is blocked, a transformed capsule requires a
+  positive radius and nonzero chord under the selected policy.
+  Work and storage refusals stop that attempt. Inspect the outer
+  work receipt for cancellation. If the capsule also fails, inspect
+  `GeometryMaterializationError::StrokeRetry` for the first blocker
+  and follow the source chain for the second failure.
+- **Profile failures.** For a failed polygon, straight stroke or
+  rounded pad, inspect `GeometryMaterializationError::Profile` for the
+  feature and follow its source chain.
+  A native edge failure and an exact construction
   blocker require different remedies. A 3D review can omit an
   individual body and keep its instance and profile error in
-  `Pcb3dAssemblyOmission::ComponentBodyProfileFailed`.
+  `Pcb3dAssemblyOmission::ComponentBodyProfileFailed`. A missing
+  cutter appears as `DrillProfileFailed`. Review layers may still
+  contain material where that opening was intended.
 - **KiCad PCB.** Copper lines and directed arcs, placements,
   vias, zones, stackup and model references have subset round trips.
   Inspect decimal projections on dimensions, positions, rotations and

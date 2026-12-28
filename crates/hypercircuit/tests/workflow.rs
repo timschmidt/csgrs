@@ -1185,7 +1185,7 @@ fn manufacturing_release_preserves_typed_stage_errors() {
         .unwrap();
     for options in [
         MaterializationOptions {
-            circular_segments: 7,
+            route_arc_chord_error: 0.0,
             ..Default::default()
         },
         MaterializationOptions {
@@ -1193,7 +1193,7 @@ fn manufacturing_release_preserves_typed_stage_errors() {
             ..Default::default()
         },
     ] {
-        let invalid_segments = options.circular_segments == 7;
+        let invalid_tolerance = options.route_arc_chord_error == 0.0;
         let error = document
             .build_manufacturing_release(
                 ManufacturingReleaseOptions::for_document(&document),
@@ -1209,7 +1209,7 @@ fn manufacturing_release_preserves_typed_stage_errors() {
             .downcast_ref::<ReleaseError>()
             .unwrap();
         let stage = release.source().unwrap();
-        if invalid_segments {
+        if invalid_tolerance {
             assert_eq!(
                 stage.downcast_ref(),
                 Some(&GeometryMaterializationError::InvalidSourceModel)

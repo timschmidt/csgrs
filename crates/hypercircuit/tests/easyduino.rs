@@ -399,7 +399,6 @@ fn run_fast_hyperdrc(slug: &str) {
             &document.circuit,
             &hypercircuit::MaterializationContext::STRICT,
             MaterializationOptions {
-                circular_segments: 8,
                 aggregate_layer_images: false,
                 ..MaterializationOptions::default()
             },

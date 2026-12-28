@@ -1964,3 +1964,46 @@ fn profile_diagnostic_survives_zone_materialization() {
         );
     }
 }
+
+/// A zero-length slot omits just its cutter and preserves the native
+/// reason for review instead of classifying the board as invalid.
+#[test]
+fn line_stroke_slot_review() {
+    let (layout, mut report) = review_stack();
+    report.drills.push(DrillHit {
+        source: "collapsed".into(),
+        center: p(2, 2),
+        shape: DrillShape::Slot {
+            start: p(2, 2),
+            end: p(2, 2),
+            width: Real::one(),
+        },
+        plating: Plating::NonPlated,
+    });
+    let assembly = report.stackup_3d(&layout);
+    let failure = assembly.omissions.iter().find_map(|issue| match issue {
+        hypercircuit::Pcb3dAssemblyOmission::DrillProfileFailed { source, cause }
+            if source == "collapsed" =>
+        {
+            Some(cause.as_ref())
+        }
+        _ => None,
+    });
+    assert_eq!(
+        failure,
+        Some(&hypercircuit::GeometryMaterializationError::Profile {
+            feature: "collapsed".into(),
+            source: csgrs::errors::CurveOperationError::Native(
+                hypercurve::CurveError::ZeroLengthLine
+            ),
+        })
+    );
+    assert!(!assembly.subtractions.iter().any(|cut| matches!(
+        &cut.kind,
+        hypercircuit::Pcb3dSubtractionKind::Drill { source, .. } if source == "collapsed"
+    )));
+    assert_eq!(
+        assembly.to_gltf("partial").unwrap().assembly_omissions,
+        assembly.omissions
+    );
+}

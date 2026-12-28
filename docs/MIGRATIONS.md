@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Straight PCB strokes and drill review (2026-12-28)
+
+Remove `MaterializationOptions::circular_segments` and reads of
+`PcbMaterializationReport::preview_circular_segments`. These fields
+did not control any geometry. Exact circular lands, slots and round
+drills need no segment count. Use the route chord error settings
+only for mixed or curved centerlines.
+
+Handle `GeometryMaterializationError::Profile` for straight edge,
+path, stroke and segment union failures. For `StrokeRetry`, retain
+the feature and original blocker alongside the capsule error.
+A denied work or storage request stops the direct construction.
+Check the enclosing work result before consuming callback output.
+
+Replace `Pcb3dAssemblyOmission::InvalidDrillGeometry { source, detail }`
+with `DrillProfileFailed { source, cause }`. The source identifies the
+tool. Inspect the boxed materialization error for its cause. Use
+`PartialEq` for omissions and `Pcb3dGltfReport` since the full
+materialization diagnostic supports partial equality.
+
 ## Profile admission failures (2026-12-28)
 
 Use `csgrs::errors::CurveOperationError` in place of

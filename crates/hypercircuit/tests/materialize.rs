@@ -327,7 +327,7 @@ fn declarative_board_materializes_source_addressable_copper_and_drills() {
     );
     assert!(!assembly.omissions.iter().any(|omission| matches!(
         omission,
-        hypercircuit::Pcb3dAssemblyOmission::InvalidDrillGeometry { .. }
+        hypercircuit::Pcb3dAssemblyOmission::DrillProfileFailed { .. }
             | hypercircuit::Pcb3dAssemblyOmission::DrillSubtractionFailed { .. }
     )));
     let gltf = assembly.to_gltf("materialized-board").unwrap();
@@ -369,7 +369,7 @@ fn declarative_board_materializes_source_addressable_copper_and_drills() {
     );
     assert!(!slotted_assembly.omissions.iter().any(|omission| matches!(
         omission,
-        hypercircuit::Pcb3dAssemblyOmission::InvalidDrillGeometry { source, .. }
+        hypercircuit::Pcb3dAssemblyOmission::DrillProfileFailed { source, .. }
             | hypercircuit::Pcb3dAssemblyOmission::DrillSubtractionFailed { source, .. }
             if source == "connector-slot"
     )));

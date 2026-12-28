@@ -1752,7 +1752,6 @@ fn layout_ops(atlas: &mut Atlas) {
                         &MaterializationContext::STRICT,
                         MaterializationOptions {
                             aggregate_layer_images: aggregate,
-                            circular_segments: 16,
                             ..MaterializationOptions::default()
                         },
                     ))
