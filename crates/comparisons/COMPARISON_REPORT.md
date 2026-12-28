@@ -457,7 +457,7 @@ Enabled by feature `mesh`. Evidence: [`tests/meshes.rs`](tests/meshes.rs) and
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
 | `mesh-planes` | matched | `Plane3d` construction, expression, sidedness and inversion | `hypermesh::Plane` | Plane support orientation, inversion and point classification agree outside the known plane/plane defect |
-| `mesh-convex-triangles` | divergent | `Triangle3d` containment and pairwise relation | `ConvexPolygon`, `intersect_polygons` | Ordinary point/contact cases agree; off-plane, infinite-edge-support and boolean `-1` counterexamples do not |
+| `mesh-convex-triangles` | divergent | `Triangle3d` containment and pairwise relation | `ConvexPolygon`, `intersect_polygons` | Off-plane and beyond-edge points can pass. Coplanar pairs are refused before clipping. |
 | `mesh-coplanar-clipping` | blocked | coplanar `Triangle3d` clipping through temporary `Polygon3d` objects | coplanar polygon intersection | No exactCore test or benchmark is executed because the legacy clipping path contains a dangling-pointer lifetime defect and has produced process crashes |
 
 ### Higher-level path surface (3 families)
@@ -514,7 +514,9 @@ the observations remain reviewable even though that checkout has no commit ID.
    triangle plane, and its `s1*s2*s3 == 0` branch accepts points aligned with an
    infinite supporting edge even when outside the finite edge. `inside()` does
    assert coplanarity, but `contains()`—the method consumed by intersection
-   construction—does not.
+   construction—does not. The [translation regression](INTEGRATION.md#spatial-triangle-observations)
+   shows both queries admitting an exterior coplanar point when the
+   normal used as a viewpoint lies in the triangle's plane.
 
 7. **Nonconstant resultant magnitude.** For x³+2 and x² the oracle
    returns magnitude 2. The zero of x² has multiplicity two and x³+2
@@ -638,7 +640,7 @@ test covers the repeated-root discrepancy in item 7 above.
 | `tests/curves.rs` | `degenerate_line_segment_constructor_contracts_match` | Zero-length segment contract |
 | `tests/meshes.rs` | `off_plane_triangle_point_containment_matches` | Missing coplanarity requirement |
 | `tests/meshes.rs` | `outside_point_on_edge_support_line_is_not_contained` | Infinite edge-support false containment |
-| `tests/meshes.rs` | `disjoint_triangle_boolean_intersection_matches` | High-level boolean false positive |
+| `tests/meshes.rs` | `disjoint_triangle_boolean_intersection_matches` | Historical false positive. The current adapter refuses the unsafe coplanar pair. |
 | `tests/paths.rs` | `contained_segment_boundary_intersection_contracts_match` | Signed metric vs. boundary-hit contract. Superseded on 2026-12-13 by the active `disk_penetration_preserves_distinct_segment_boundary_contacts` regression, which retains the contained segment and checks one and two hits at the same metric sign. |
 
 Several manifest rows correspond to more than one ignored test because the same

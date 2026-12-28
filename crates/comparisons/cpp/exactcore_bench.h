@@ -29,12 +29,12 @@ ec_benchmark_fixture *ec_benchmark_relation_new(int family, int operation,
                                                 const int64_t *coordinates,
                                                 size_t count, int expected);
 
-/* Copy 18 integers (A through F) for the named spatial triangle cases.
- * The operation numbers match ec_triangle3_relation. Each iteration must
- * produce the expected Boolean, or the run returns a failure status. */
+/* Copy the same 12, 15 or 18 integers as ec_triangle3_relation.
+ * The same support and clipping checks apply. Invalid input or failure
+ * returns null. Each iteration must produce the expected Boolean. */
 ec_benchmark_fixture *ec_benchmark_triangle_new(int operation,
                                                 const int64_t *coordinates,
-                                                int expected);
+                                                size_t count, int expected);
 
 /* Run the retained native operation `iterations` times. Zero iterations
  * perform no checks. Return 0 on completion, -1 for a null fixture or -2 on

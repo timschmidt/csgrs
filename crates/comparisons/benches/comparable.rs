@@ -30,7 +30,7 @@ use exactcore_hyper_comparison::{
     polynomial_gcd_degree, polynomial_resultant, polynomial_root_count,
     polynomial_root_count_interval, polynomial_root_interval_projections,
     polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
-    rational_unary, triangle3_relation, volume3,
+    rational_unary, volume3,
 };
 use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4};
 use hyperlimit::{
@@ -682,15 +682,10 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
         "geometry3.triangle_intersects_triangle",
     ] {
         let query = TriangleBenchmark::from_id(id).expect("registered triangle workload");
-        let coordinates = query.coordinates();
         pair(
             criterion,
             id,
-            || {
-                let status = triangle3_relation(query as i32, &coordinates);
-                assert_eq!(status, i32::from(query.expected()), "{id}");
-                status
-            },
+            query.oracle_runner(),
             query.hyper_runner(POLICY),
         );
     }

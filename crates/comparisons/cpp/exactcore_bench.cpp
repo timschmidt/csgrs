@@ -26,7 +26,7 @@
 #include "exactcore_bench.h"
 #include "linear_inputs.h"
 #include "line2_inputs.h"
-#include "spatial_inputs.h"
+#include "triangle_query.h"
 
 /*
  * This file is deliberately benchmark-specific. The correctness oracle keeps
@@ -1073,71 +1073,27 @@ ec_benchmark_fixture *plane3_relation_fixture(int operation,
   });
 }
 
-struct Triangle3State {
-  ::Point3d a;
-  ::Point3d b;
-  ::Point3d c;
-  ::Point3d d;
-  ::Point3d e;
-  ::Point3d f;
-  ::Triangle3d first;
-  ::Segment3d segment;
-  ::Line3d line;
-  ::Triangle3d second;
+struct RetainTriangle {
+  ec_benchmark_fixture *&result;
+  int expected;
 
-  explicit Triangle3State(const std::int64_t *coordinates)
-      : a(point3(coordinates[0], coordinates[1], coordinates[2])),
-        b(point3(coordinates[3], coordinates[4], coordinates[5])),
-        c(point3(coordinates[6], coordinates[7], coordinates[8])),
-        d(point3(coordinates[9], coordinates[10], coordinates[11])),
-        e(point3(coordinates[12], coordinates[13], coordinates[14])),
-        f(point3(coordinates[15], coordinates[16], coordinates[17])),
-        first(a, b, c), segment(d, e), line(d, e), second(d, e, f) {}
+  template <typename Predicate>
+  int operator()(const Predicate &predicate) const {
+    const int answer = expected;
+    result = fixture([predicate, answer]() {
+      observe_relation(predicate(), answer);
+    });
+    return 0;
+  }
 };
 
 ec_benchmark_fixture *
 triangle3_relation_fixture(int operation, const std::int64_t *coordinates,
-                           int expected) {
-  const std::shared_ptr<Triangle3State> state(new Triangle3State(coordinates));
-  switch (operation) {
-  case 0:
-    return fixture([state, expected]() {
-      const bool result = state->first.isCoplanar(state->d);
-      observe_relation(result, expected);
-    });
-  case 1:
-    return fixture([state, expected]() {
-      const bool result = state->first.contains(state->d);
-      observe_relation(result, expected);
-    });
-  case 2:
-    return fixture([state, expected]() {
-      const bool result = state->first.isOnEdge(state->d);
-      observe_relation(result, expected);
-    });
-  case 3:
-    return fixture([state, expected]() {
-      const bool result = state->first.inside(state->d);
-      observe_relation(result, expected);
-    });
-  case 4:
-    return fixture([state, expected]() {
-      const bool result = state->first.do_intersect(state->segment);
-      observe_relation(result, expected);
-    });
-  case 5:
-    return fixture([state, expected]() {
-      const bool result = state->first.do_intersect(state->line);
-      observe_relation(result, expected);
-    });
-  case 6:
-    return fixture([state, expected]() {
-      const bool result = state->first.do_intersect(state->second);
-      observe_relation(result, expected);
-    });
-  default:
-    return 0;
-  }
+                           std::size_t count, int expected) {
+  ec_benchmark_fixture *result = nullptr;
+  comparison_spatial::triangle_query(operation, count, coordinates, point3,
+                                     RetainTriangle{result, expected});
+  return result;
 }
 
 ec_benchmark_fixture *point3_distance_fixture(const std::int64_t *coordinates) {
@@ -1430,9 +1386,9 @@ ec_benchmark_fixture *curve_fixture(const std::string &id) {
 
 ec_benchmark_fixture *mesh_fixture(const std::string &id) {
   static const std::int64_t point[] = {0, 0, 0, 13, 2, 0, 3, 17, 0,
-                                       4, 4, 0, 0, 0, 0, 0, 0, 1};
+                                       4, 4, 0};
   static const std::int64_t boundary[] = {0,  0, 0, 13, 2, 0, 3, 17, 0,
-                                          13, 2, 0, 0, 0, 0, 0, 0, 1};
+                                          13, 2, 0};
   static const std::int64_t intersection[] = {0, 0, 0,  13, 2, 0, 3, 17, 0,
                                               4, 4, -7, 4,  4, 7, 9, 4,  0};
 
@@ -1440,16 +1396,16 @@ ec_benchmark_fixture *mesh_fixture(const std::string &id) {
     return plane3_relation_fixture(1, point, 0);
   }
   if (is(id, "mesh.triangle_contains_point.checked")) {
-    return triangle3_relation_fixture(1, point, 1);
+    return triangle3_relation_fixture(1, point, 12, 1);
   }
   if (is(id, "mesh.triangle_contains_point_strictly.checked")) {
-    return triangle3_relation_fixture(3, point, 1);
+    return triangle3_relation_fixture(3, point, 12, 1);
   }
   if (is(id, "mesh.triangle_boundary_point.checked")) {
-    return triangle3_relation_fixture(2, boundary, 1);
+    return triangle3_relation_fixture(2, boundary, 12, 1);
   }
   if (is(id, "mesh.triangle_triangle_intersection.checked")) {
-    return triangle3_relation_fixture(6, intersection, 1);
+    return triangle3_relation_fixture(6, intersection, 18, 1);
   }
   return 0;
 }
@@ -1561,11 +1517,11 @@ ec_benchmark_relation_new(int family, int operation,
 
 extern "C" ec_benchmark_fixture *
 ec_benchmark_triangle_new(int operation, const std::int64_t *coordinates,
-                          int expected) {
+                          std::size_t count, int expected) {
   if (coordinates == 0 || (expected != 0 && expected != 1))
     return 0;
   try {
-    return triangle3_relation_fixture(operation, coordinates, expected);
+    return triangle3_relation_fixture(operation, coordinates, count, expected);
   } catch (...) {
     return 0;
   }

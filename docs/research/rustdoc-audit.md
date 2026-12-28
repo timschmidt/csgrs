@@ -64232,6 +64232,81 @@ Local evidence branch `rustdoc-spatial-oracle-20261228` at
 `3fe8e8b7f60b9b9108c4fccbfdb1f30d8af6daac` retains `docs/evidence/2026-12-28-spatial-oracle`
 (78 files, 238,323 bytes, digest `1008f6bc6c3ecf944b8a79a38d90bcbd1438c5d56c331701a9738188734c779f`).
 
+## Spatial triangle observations (28 December 2026)
+
+Followed [spatial comparison queries](#spatial-comparison-queries-28-december-2026)
+from `b4d6af833` into the standalone comparison harness. P6, P28,
+P30 and P35–37 govern this boundary. Its native Booleans are
+differential observations with no modeling authority.
+
+**Reproduction.** The parent admitted collinear ABC, reported a hit
+for a zero-direction line and admitted off-plane strict interior.
+An exterior query (2,2,0) on the unit right triangle's plane changed
+to a native closed and strict hit when both inputs moved up by one.
+The normal then points to a vertex and the three viewpoint tests
+vanish. Hyperlimit reports outside at both heights. The parent also
+constructed a fixture with an edge in the second triangle's plane.
+Source review traced this input to the unsafe temporary polygon
+path. The parent probe stopped before running that fixture.
+
+Read `crates/comparisons/src/triangles.rs` and
+`crates/comparisons/src/triangle_benchmark.rs`. Followed the
+affected calls in `crates/comparisons/src/lib.rs`,
+`crates/comparisons/cpp/exactcore_oracle.h`,
+`crates/comparisons/cpp/exactcore_oracle.cpp`,
+`crates/comparisons/cpp/exactcore_bench.h` and
+`crates/comparisons/cpp/exactcore_bench.cpp`. Both paths use
+`crates/comparisons/cpp/triangle_query.h` to validate the exact
+count and construct only the selected operands. A missing normal,
+missing line direction or failed strict precondition gives −3.
+An edge of ABC in the plane of DEF gives −9 even on transverse
+planes. The retained constructor returns null on refusal.
+See the [named API](../MIGRATIONS.md#spatial-triangle-observations-2026-12-28).
+
+Checked the distinct scaling dimension operation and coplanar point
+domain in `crates/comparisons/cpp/exactcore_memory.h`,
+`crates/comparisons/cpp/exactcore_memory.cpp` and
+`crates/comparisons/src/bin/memory_sweep.rs`. Ran 38 isolated
+measurements. The [tradeoff record](feature-tradeoffs.md#spatial-triangle-observations-28-december-2026)
+covers smaller retained inputs, additional validation traffic and
+unchanged leaks in the native Boolean pair operation. Eight direct
+calls left 101,440 tracked payload bytes live after cleanup. Eight
+retained iterations left 62,840. The external implementation remains
+unchanged. No total resource or latency claim follows.
+
+Reviewed affected callers in `crates/comparisons/tests/geometry_3d.rs`,
+`crates/comparisons/tests/meshes.rs`,
+`crates/comparisons/tests/coverage_manifest.rs`,
+`crates/comparisons/benches/comparable.rs` and
+`crates/comparisons/benches/meshes.rs`. Tested allocation refusal
+and retry in `crates/comparisons/tests/native_allocations.cpp`.
+Updated `crates/comparisons/coverage/comparable-api.tsv`,
+`crates/comparisons/COMPARISON_REPORT.md` and
+`crates/comparisons/INTEGRATION.md`. Four isolated ignored tests
+still exposed false positives. The fifth expected a disjoint
+coplanar pair and now reaches the explicit clipping refusal.
+Separate active tests cover the refusal and Hypermesh disjointness.
+
+**Validation.** Serialized tests passed 199 with 18 ignored under all
+features and 157 with 13 ignored by default. The targeted release run
+passed 90 with seven ignored. Passed 432 benchmark smoke cases, 26
+comparison tool tests including an optimized repeat, all-target
+all-feature comparison Clippy with warnings denied, formatting,
+14 interval tests and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 414 library declarations and 24 fields, 37 private and 30
+public derived methods and links on 314 private and 172 public pages.
+Checked 152 worker declarations, 49 fields, 19 derived methods and
+links on 76 pages. Checked test and benchmark JSON and matched 105
+registrations across five targets. Matched 115 integration digests
+and 1,265 documented block locals. Of 103,375 parsed declarations
+101,574 used literal documentation, 1,798 used inner module
+documentation and three included READMEs. Semantic review remains open.
+
+Local evidence branch `rustdoc-triangle-oracle-20261228` at
+`c96983be75fb2630ad404b2c43f7bf2ae2e77cc1` retains `docs/evidence/2026-12-28-triangle-oracle`
+(87 files, 289,339 bytes, digest `e17147f8b08e859dcca82584a568f480c4a90e5cba5df647330668199ca4a280`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64242,10 +64317,12 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [spatial comparison queries](#spatial-comparison-queries-28-december-2026)
-into triangle incidence, operand degeneracy and native failures in
-`crates/comparisons/src/lib.rs`. Revisit the unequal outputs of the two
-inverse workloads before drawing timing comparisons.
+actually run for each adapter. Follow [spatial triangle observations](#spatial-triangle-observations-28-december-2026)
+into the one-shot and retained comparison paths for the two matrix
+inverse workloads in `crates/comparisons/src/linear.rs`,
+`crates/comparisons/src/memory_operations.rs` and
+`crates/comparisons/benches/comparable.rs`. Reconcile their unequal
+outputs before drawing timing comparisons.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

@@ -3,7 +3,7 @@
 //! avoid the external oracle's known domain failures and cannot establish
 //! equivalence on arbitrary triangles.
 
-use crate::certified;
+use crate::{certified, triangles};
 use hyperlimit::{
     Point3, PredicatePolicy, RayTriangleIntersection, SegmentTriangleIntersection, Sign,
     Triangle3Location, classify_point_triangle3, classify_ray_triangle3_intersection,
@@ -11,7 +11,7 @@ use hyperlimit::{
 };
 
 /// A single fixed comparison. Discriminants are the operation numbers of
-/// [`crate::triangle3_relation`] and its retained C++ counterpart.
+/// the direct and retained C++ triangle queries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum TriangleBenchmark {
@@ -59,6 +59,36 @@ impl TriangleBenchmark {
             Self::Coplanar | Self::Segment | Self::Triangle => [3, 4, -2],
         };
         [0, 0, 0, 13, 0, 0, 0, 17, 0, x, y, z, 3, 4, 19, 19, 19, 3]
+    }
+
+    /// Number of scalars the native predicate consumes from the shared
+    /// six-point fixture. Unused points must never be passed to CORE.
+    pub(super) const fn coordinate_count(self) -> usize {
+        match self {
+            Self::Coplanar | Self::Contains | Self::OnEdge | Self::Inside => 12,
+            Self::Segment | Self::Line => 15,
+            Self::Triangle => 18,
+        }
+    }
+
+    /// Prepare integer inputs once for the direct adapter. Each invocation
+    /// checks the expected native Boolean and panics on error or mismatch.
+    pub fn oracle_runner(self) -> impl Fn() -> bool {
+        let c = self.coordinates();
+        move || {
+            let observed = match self {
+                Self::Coplanar => triangles::coplanar(c[..12].try_into().unwrap()),
+                Self::Contains => triangles::reports_containment(c[..12].try_into().unwrap()),
+                Self::OnEdge => triangles::on_edge(c[..12].try_into().unwrap()),
+                Self::Inside => triangles::reports_interior(c[..12].try_into().unwrap()),
+                Self::Segment => triangles::reports_segment_hit(c[..15].try_into().unwrap()),
+                Self::Line => triangles::reports_line_hit(c[..15].try_into().unwrap()),
+                Self::Triangle => triangles::reports_triangle_hit(c),
+            }
+            .unwrap();
+            assert_eq!(observed, self.expected(), "{self:?}");
+            observed
+        }
     }
 
     /// Independent Boolean implied by the authored integer coordinates.

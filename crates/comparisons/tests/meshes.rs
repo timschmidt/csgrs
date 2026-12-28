@@ -1,7 +1,7 @@
 //! Strict Hypermesh triangle and plane comparisons against integer geometry
 //! and the exactCorelib C++ adapter. Ignored cases retain known oracle differences.
 
-use exactcore_hyper_comparison::{spatial, triangle3_relation};
+use exactcore_hyper_comparison::{spatial, triangles};
 use hyperlattice::HomogeneousPoint3;
 use hypermesh::{
     Classification, ConvexPolygon, MeshCertainty, MeshContext, PairwiseIntersection, Plane, Point3,
@@ -168,22 +168,22 @@ fn convex_triangle_structure_and_point_topology_match() {
                 .into_value(),
             expected_inside
         );
-        let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, x, y, z, 0, 0, 0, 0, 0, 0];
-        assert_eq!(triangle3_relation(0, &coordinates), i32::from(z == 0));
+        let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, x, y, z];
+        assert_eq!(triangles::coplanar(coordinates).unwrap(), z == 0);
         if z == 0 {
             assert_eq!(
-                triangle3_relation(1, &coordinates),
-                i32::from(expected_contains),
+                triangles::reports_containment(coordinates).unwrap(),
+                expected_contains,
                 "CORE contains at ({x}, {y}, {z})"
             );
             assert_eq!(
-                triangle3_relation(2, &coordinates),
-                i32::from(expected_edge),
+                triangles::on_edge(coordinates).unwrap(),
+                expected_edge,
                 "CORE edge at ({x}, {y}, {z})"
             );
             assert_eq!(
-                triangle3_relation(3, &coordinates),
-                i32::from(expected_inside),
+                triangles::reports_interior(coordinates).unwrap(),
+                expected_inside,
                 "CORE inside at ({x}, {y}, {z})"
             );
         }
@@ -244,9 +244,9 @@ fn pairwise_triangle_intersection_topology_matches_for_contacts() {
         assert_eq!(segment.other_polygon_idx, 1);
         let (a, b) = (p(1, 1, 0), p(4, 1, 0));
         assert!((segment.v0 == a && segment.v1 == b) || (segment.v0 == b && segment.v1 == a));
-        assert_eq!(
-            triangle3_relation(6, &core_triangle_coordinates(base_points, other_points)),
-            1,
+        assert!(
+            triangles::reports_triangle_hit(core_triangle_coordinates(base_points, other_points))
+                .unwrap(),
             "{context}"
         );
     }
@@ -281,6 +281,14 @@ fn supporting_line_does_not_extend_the_triangle() {
 /// operand order needs the external coplanar clipping routine.
 #[test]
 fn coplanar_triangles_with_a_separating_axis_are_disjoint() {
+    let pair = core_triangle_coordinates(
+        [[0, 0, 0], [6, 0, 0], [0, 6, 0]],
+        [[10, 10, 0], [14, 10, 0], [10, 14, 0]],
+    );
+    assert_eq!(
+        triangles::reports_triangle_hit(pair).unwrap_err().status,
+        -9
+    );
     let a = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
     let b = triangle(p(10, 10, 0), p(14, 10, 0), p(10, 14, 0), 1);
     for (left, right, index) in [(&a, &b, 1), (&b, &a, 0)] {
@@ -313,15 +321,15 @@ proptest! {
         let negative = HomogeneousPoint3::new(r(-3*x),r(-3*y),r(-3*z),r(-3));
         prop_assert_eq!(polygon.contains_point(&CONTEXT,&negative).unwrap().value, closed);
         prop_assert_eq!(polygon.contains_point_strictly(&CONTEXT,&negative).unwrap().value, interior);
-        let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, x, y, z, 0, 0, 0, 0, 0, 0];
-        prop_assert_eq!(triangle3_relation(0, &coordinates), i32::from(z == 0));
+        let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, x, y, z];
+        prop_assert_eq!(triangles::coplanar(coordinates).unwrap(), z == 0);
         if z == 0 {
             // CORE treats any point on an edge's infinite supporting line as
             // contained, even beyond the finite edge endpoints.
             if hyper_contains || (x != 0 && y != 0 && x + y != 6) {
-                prop_assert_eq!(triangle3_relation(1, &coordinates), i32::from(hyper_contains));
+                prop_assert_eq!(triangles::reports_containment(coordinates).unwrap(), hyper_contains);
             }
-            prop_assert_eq!(triangle3_relation(3, &coordinates), i32::from(hyper_inside));
+            prop_assert_eq!(triangles::reports_interior(coordinates).unwrap(), hyper_inside);
         }
     }
 }
@@ -338,10 +346,7 @@ fn off_plane_triangle_point_containment_matches() {
             .unwrap()
             .into_value()
     );
-    assert_eq!(
-        triangle3_relation(1, &[0, 0, 0, 6, 0, 0, 0, 6, 0, 1, 1, 2, 0, 0, 0, 0, 0, 0]),
-        0
-    );
+    assert!(!triangles::reports_containment([0, 0, 0, 6, 0, 0, 0, 6, 0, 1, 1, 2]).unwrap());
 }
 
 #[test]
@@ -356,15 +361,13 @@ fn outside_point_on_edge_support_line_is_not_contained() {
             .unwrap()
             .into_value()
     );
-    assert_eq!(
-        triangle3_relation(1, &[0, 0, 0, 6, 0, 0, 0, 6, 0, -3, 9, 0, 0, 0, 0, 0, 0, 0]),
-        0
-    );
+    assert!(!triangles::reports_containment([0, 0, 0, 6, 0, 0, 0, 6, 0, -3, 9, 0]).unwrap());
 }
 
 #[test]
 #[ignore = "known exactCorelib Triangle3d do_intersect converts disjoint dimension -1 to true"]
-/// Retain disjoint coplanar triangles whose reported intersection dimension is negative.
+/// Preserve the original geometric expectation. The adapter now refuses
+/// this unsafe coplanar path before entering the native clipper.
 fn disjoint_triangle_boolean_intersection_matches() {
     let base_points = [[0, 0, 0], [6, 0, 0], [0, 6, 0]];
     let other_points = [[10, 10, 0], [14, 10, 0], [10, 14, 0]];
@@ -376,8 +379,8 @@ fn disjoint_triangle_boolean_intersection_matches() {
             .into_value(),
         PairwiseIntersection::Disjoint
     ));
-    assert_eq!(
-        triangle3_relation(6, &core_triangle_coordinates(base_points, other_points)),
-        0
+    assert!(
+        !triangles::reports_triangle_hit(core_triangle_coordinates(base_points, other_points))
+            .unwrap()
     );
 }

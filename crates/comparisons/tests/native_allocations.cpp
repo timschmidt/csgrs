@@ -125,4 +125,8 @@ int main() {
     assert(ec_plane3_point_distance_projection(12, plane, &scalar) == -5);
     assert(remaining == -1 && scalar == 5);
     assert(ec_plane3_point_distance_projection(12, plane, &scalar) == 0 && scalar == 7);
+    remaining = 0;
+    assert(ec_triangle3_relation(0, 12, plane) == -5);
+    assert(remaining == -1);
+    assert(ec_triangle3_relation(0, 12, plane) == 0);
 }

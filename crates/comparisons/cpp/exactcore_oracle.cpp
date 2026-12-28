@@ -29,7 +29,7 @@
 #include "exactcore_oracle.h"
 #include "linear_inputs.h"
 #include "line2_inputs.h"
-#include "spatial_inputs.h"
+#include "triangle_query.h"
 
 namespace {
 
@@ -894,25 +894,21 @@ extern "C" int ec_plane3_point_distance_projection(
     });
 }
 
-extern "C" int ec_triangle3_relation(int operation, const std::int64_t *coordinates) {
-    try {
-        const ::Triangle3d triangle(point3(coordinates), point3(coordinates + 3), point3(coordinates + 6));
-        const ::Point3d fourth = point3(coordinates + 9);
-        switch (operation) {
-            case 0: return triangle.isCoplanar(fourth) ? 1 : 0;
-            case 1: return triangle.contains(fourth) ? 1 : 0;
-            case 2: return triangle.isOnEdge(fourth) ? 1 : 0;
-            case 3: return triangle.inside(fourth) ? 1 : 0;
-            case 4: return triangle.do_intersect(::Segment3d(fourth, point3(coordinates + 12))) ? 1 : 0;
-            case 5: return triangle.do_intersect(::Line3d(fourth, point3(coordinates + 12))) ? 1 : 0;
-            case 6:
-                return triangle.do_intersect(::Triangle3d(
-                    fourth, point3(coordinates + 12), point3(coordinates + 15))) ? 1 : 0;
-            default: return -3;
-        }
-    } catch (...) {
-        return -2;
+namespace {
+struct RunTriangle {
+    template <typename Predicate>
+    int operator()(const Predicate &predicate) const {
+        return predicate() ? 1 : 0;
     }
+};
+} // namespace
+
+extern "C" int ec_triangle3_relation(int operation, std::size_t count,
+                                      const std::int64_t *coordinates) {
+    return checked_query([&]() {
+        return comparison_spatial::triangle_query(
+            operation, count, coordinates, point3, RunTriangle{});
+    });
 }
 
 extern "C" int ec_polynomial_eval(

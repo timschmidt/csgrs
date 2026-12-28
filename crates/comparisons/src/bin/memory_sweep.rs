@@ -355,7 +355,9 @@ unsafe extern "C" {
     /// Release the MPFR cache after native fixtures have been destroyed.
     fn ec_memory_release_caches();
     /// Copy packed records with 6, 12 or 18 coordinates per case for selectors 0, 1 or 2. The
-    /// caller guarantees the readable extent. Null signals failure.
+    /// caller guarantees the readable extent. Triangle point records must
+    /// be coplanar and triangle pairs must have distinct support planes.
+    /// A missing normal or other construction failure returns null.
     fn ec_memory_fixture_new(
         workload: c_int,
         coordinates: *const i64,
@@ -1837,6 +1839,24 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    /// Refuse unsafe native clipping and invalid normals before either
+    /// output mode can run. Also check a bad second record.
+    #[test]
+    fn scaling_triangle_inputs_respect_the_native_domain() {
+        let _guard = NATIVE.lock().unwrap();
+        // SAFETY: serialized initialization precedes native calls.
+        assert_eq!(unsafe { ec_memory_tracking_init() }, 0);
+        let mut points = generate_coordinates(Workload::TrianglePoint, 2).unwrap();
+        points[23] += 1;
+        assert!(NativeFixture::new(Workload::TrianglePoint, &points, 2).is_err());
+        assert!(NativeFixture::new(Workload::TrianglePoint, &[0; 12], 1).is_err());
+        let mut pair = generate_coordinates(Workload::TrianglePair, 1).unwrap();
+        pair.copy_within(..9, 9);
+        assert!(NativeFixture::new(Workload::TrianglePair, &pair, 1).is_err());
+        pair[9..].fill(0);
+        assert!(NativeFixture::new(Workload::TrianglePair, &pair, 1).is_err());
     }
 
     /// Cover every phase of each geometry cycle, including the last partial

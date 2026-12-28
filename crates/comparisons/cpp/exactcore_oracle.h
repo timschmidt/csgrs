@@ -141,7 +141,15 @@ int ec_point3_distance_projection(size_t count, const int64_t *coordinates, doub
 int ec_line3_point_distance_projection(size_t count, const int64_t *coordinates, double *out);
 int ec_segment3_point_distance_projection(size_t count, const int64_t *coordinates, double *out);
 int ec_plane3_point_distance_projection(size_t count, const int64_t *coordinates, double *out);
-int ec_triangle3_relation(int operation, const int64_t *coordinates);
+/* Triangle ABC requires a nonzero normal. Pass exactly 12 integers with D
+ * for coplanarity (0), native containment (1), finite edge (2) or strict
+ * interior (3, coplanar D only). Pass 15 with segment DE (4) or line DE
+ * (5, distinct endpoints), 18 with proper triangle DEF (6).
+ * Returns native 0/1 or -2 for malformed input, -3 for invalid geometry,
+ * -4 for exception, -5 for allocation failure, -9 if an edge of ABC lies
+ * in the plane of DEF (unsafe native clipping). CORE can report false
+ * hits and leaks intersection objects during some triangle pair queries. */
+int ec_triangle3_relation(int operation, size_t count, const int64_t *coordinates);
 
 int ec_polynomial_eval(const int64_t *coefficients, size_t coefficient_count, int64_t x, OracleTextReceiver out);
 /* Selector 3 uses CORE's reduction scale. Reject a zero divisor with -3. */

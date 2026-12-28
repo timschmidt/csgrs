@@ -435,6 +435,8 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     let mut benches = source_tree(&root.join("benches"));
     assert!(benches.contains("query.oracle()"));
     benches.push_str(&fs::read_to_string(root.join("src/relation_benchmark.rs")).unwrap());
+    assert!(benches.contains("query.oracle_runner(),"));
+    benches.push_str(&fs::read_to_string(root.join("src/triangle_benchmark.rs")).unwrap());
     assert!(benches.contains("planar_benchmark::native_delaunay,"));
     let planar = fs::read_to_string(root.join("src/planar_benchmark.rs")).unwrap();
     let (_, native) = planar.split_once("pub fn native_delaunay()").unwrap();
@@ -444,6 +446,15 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     for symbol in declared {
         let wrappers: &[&str] = match symbol.as_str() {
             "ec_bivariate_resultant" => &["bivariate_resultant_eval"],
+            "ec_triangle3_relation" => &[
+                "triangles::coplanar",
+                "triangles::reports_containment",
+                "triangles::on_edge",
+                "triangles::reports_interior",
+                "triangles::reports_segment_hit",
+                "triangles::reports_line_hit",
+                "triangles::reports_triangle_hit",
+            ],
             "ec_line3_relation" => &[
                 "line3_contains",
                 "line3_parallel",

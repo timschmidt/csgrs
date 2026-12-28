@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Spatial triangle observations (28 December 2026)
+
+**Keep exact support checks and the clipping guard.** The
+[comparison review](rustdoc-audit.md#spatial-triangle-observations-28-december-2026)
+found invalid native hits and a path to temporary polygon storage.
+Against `b4d6af833`, retained setup for each of the seven Boolean
+queries used 4,856–7,280 live payload bytes, down from 8,048.
+The eight-iteration retained runs requested 1,560–13,664 more bytes
+including setup. Direct calls requested 5,664–14,432 more bytes per
+query. One and eight iterations reproduced the same native pair
+residuals on both revisions. The other six operations left zero
+tracked live bytes after teardown and MPFR cache release.
+
+The development oracle, retained benchmark and memory worker objects
+grew by 2,046, 3,687 and 579 text bytes respectively on x86-64.
+Benchmark object data fell by 80 bytes. The measurements cover
+C++ and GMP requests and unlinked optimized objects. They establish
+no latency or shipped binary claim. Revisit the guards if the pinned
+native predicates or their ownership rules change.
+
 ### Spatial comparison queries (28 December 2026)
 
 **Keep support checks before native construction and division.** The

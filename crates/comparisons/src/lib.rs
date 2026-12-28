@@ -24,6 +24,8 @@
 //! and vector observations. [`lines`] and [`spatial`] separate native
 //! relation failures from signed observations. [`metrics`] checks distance
 //! domains and keeps metric signs separate from projections.
+//! [`triangles`] preserves known native discrepancies while blocking
+//! unsafe clipping and invalid supports.
 //! Integer powers require an exponent magnitude
 //! that fits C++ long.
 //!
@@ -62,6 +64,7 @@ mod relation_benchmark;
 pub mod spatial;
 /// Shared spatial triangle inputs and checked Boolean projections.
 mod triangle_benchmark;
+pub mod triangles;
 
 /// All concrete Criterion IDs, including feature-specific suites.
 pub use operation_catalog::COMPARABLE_OPERATION_IDS;
@@ -116,10 +119,11 @@ unsafe extern "C" {
         count: usize,
         expected: c_int,
     ) -> *mut NativeBenchmarkFixture;
-    /// Copy six input triples and retain the checked triangle operation, or return null.
+    /// Copy the selected XYZ triples or return null on invalid or unsafe input.
     fn ec_benchmark_triangle_new(
         operation: c_int,
         coordinates: *const i64,
+        count: usize,
         expected: c_int,
     ) -> *mut NativeBenchmarkFixture;
     /// Run the fixture synchronously, returning zero on success or a negative status.
@@ -180,8 +184,6 @@ unsafe extern "C" {
     fn ec_orientation3(coordinates: *const i64) -> c_int;
     /// Multiply the tetrahedral volume determinant magnitude by its orientation.
     fn ec_volume3(coordinates: *const i64) -> c_double;
-    /// Read up to six XYZ triples and return a Boolean or a negative adapter status.
-    fn ec_triangle3_relation(operation: c_int, coordinates: *const i64) -> c_int;
     /// Write the integer value of an ascending coefficient array at x.
     fn ec_polynomial_eval(
         coefficients: *const i64,
@@ -300,11 +302,12 @@ impl PreparedBenchmark {
     pub fn new(operation_id: &str) -> Result<Self, OracleError> {
         let (native, constructor) = if let Some(query) = TriangleBenchmark::from_id(operation_id) {
             let coordinates = query.coordinates();
-            // SAFETY: the native constructor copies all 18 integers before returning.
+            // SAFETY: the fixture copies the selected prefix of the 18 live integers.
             let native = unsafe {
                 ec_benchmark_triangle_new(
                     query as i32,
                     coordinates.as_ptr(),
+                    query.coordinate_count(),
                     i32::from(query.expected()),
                 )
             };
@@ -680,20 +683,6 @@ pub fn orientation3(coordinates: [i64; 12]) -> i32 {
 pub fn volume3(coordinates: [i64; 12]) -> f64 {
     // SAFETY: the C++ adapter reads twelve elements.
     unsafe { ec_volume3(coordinates.as_ptr()) }
-}
-
-/// Invokes a CORE 3D triangle relation on six packed XYZ triples. Panics for
-/// fewer than 18 coordinates. ABC defines the triangle. Operations 0–3 test
-/// coplanarity, containment, edge membership and strict interior for D.
-/// Use a coplanar D for containment and interior. Operations 4–6 intersect
-/// the segment DE, infinite line DE or triangle DEF, respectively.
-///
-/// Returns 0 or 1, −2 for a caught exception or −3 for an unknown operation.
-/// This preserves the oracle's known edge-extension and disjointness errors.
-pub fn triangle3_relation(operation: i32, coordinates: &[i64]) -> i32 {
-    assert!(coordinates.len() >= 18);
-    // SAFETY: operation-specific input has at least eighteen elements.
-    unsafe { ec_triangle3_relation(operation, coordinates.as_ptr()) }
 }
 
 /// Evaluates an ascending-coefficient integer polynomial in CORE.
@@ -1211,7 +1200,14 @@ mod smoke_tests {
         let query = TriangleBenchmark::Line;
         let coordinates = query.coordinates();
         // SAFETY: the adapter copies the live array before returning a unique fixture.
-        let native = unsafe { ec_benchmark_triangle_new(query as i32, coordinates.as_ptr(), 0) };
+        let native = unsafe {
+            ec_benchmark_triangle_new(
+                query as i32,
+                coordinates.as_ptr(),
+                query.coordinate_count(),
+                0,
+            )
+        };
         let mut fixture = PreparedBenchmark {
             native: NonNull::new(native).unwrap(),
             _not_send_or_sync: PhantomData,

@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Spatial triangle observations (2026-12-28)
+
+Replace `triangle3_relation(selector, &coordinates)` in the comparison
+harness with a function from `exactcore_hyper_comparison::triangles`.
+Supply just the XYZ triples listed below as a flat array by value.
+Handle `Result<bool, OracleError>` before comparing the native report.
+
+| Former selector | Function | Points |
+| --- | --- | --- |
+| 0 | `coplanar` | ABCD |
+| 1 | `reports_containment` | ABCD |
+| 2 | `on_edge` | ABCD |
+| 3 | `reports_interior` | ABCD |
+| 4 | `reports_segment_hit` | ABCDE |
+| 5 | `reports_line_hit` | ABCDE |
+| 6 | `reports_triangle_hit` | ABCDEF |
+
+For C, use `ec_triangle3_relation(op, count, coordinates)` and
+`ec_benchmark_triangle_new(op, coordinates, count, expected)`.
+The exact count is 12, 15 or 18 integers. Remove unused triples.
+Invalid supports and off-plane strict queries return −3.
+An edge of ABC in the plane of DEF gives −9 for unsafe clipping.
+Retained constructors return null on refusal. Scaling fixtures need
+proper triangles, coplanar point queries and distinct pair planes.
+Review [native limitations](../crates/comparisons/INTEGRATION.md#spatial-triangle-observations)
+before interpreting a successful report.
+
 ## Spatial comparison queries (2026-12-28)
 
 Replace the comparison harness's numeric Rust selectors with named

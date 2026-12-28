@@ -338,7 +338,10 @@ struct TrianglePointCase {
   explicit TrianglePointCase(const std::int64_t *coordinates)
       : triangle(point3(coordinates), point3(coordinates + 3),
                  point3(coordinates + 6)),
-        query(point3(coordinates + 9)) {}
+        query(point3(coordinates + 9)) {
+    if (triangle.normal().isZero() || !triangle.isCoplanar(query))
+      throw std::invalid_argument("expected a proper triangle and coplanar query");
+  }
 };
 
 class TrianglePointFixture : public ec_memory_fixture {
@@ -400,7 +403,13 @@ struct TrianglePairCase {
       : left(point3(coordinates), point3(coordinates + 3),
              point3(coordinates + 6)),
         right(point3(coordinates + 9), point3(coordinates + 12),
-              point3(coordinates + 15)) {}
+              point3(coordinates + 15)) {
+    // Unlike the Boolean workload this calls the dimension overload,
+    // which clips polygons when both triangle planes coincide.
+    if (left.normal().isZero() || right.normal().isZero() ||
+        left.isCoplanar(right))
+      throw std::invalid_argument("expected proper noncoplanar triangles");
+  }
 };
 
 class TrianglePairFixture : public ec_memory_fixture {

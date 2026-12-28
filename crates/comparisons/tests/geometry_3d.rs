@@ -6,7 +6,7 @@
 
 use std::cmp::Ordering;
 
-use exactcore_hyper_comparison::{metrics, orientation3, spatial, triangle3_relation, volume3};
+use exactcore_hyper_comparison::{metrics, orientation3, spatial, triangles, volume3};
 use hyperlattice::{Matrix3, Point3, Real};
 use hyperlimit::{
     Plane3, PlaneSegmentRelation, PlaneSide, PointSegmentLocation, PredicatePolicy,
@@ -449,9 +449,9 @@ fn point_line_segment_and_plane_distances_match_with_predicates() {
 /// Both endpoints lie above the plane. Even the forward ray from D misses.
 #[test]
 fn triangle_line_hit_behind_the_segment_is_a_distinct_workload() {
-    let coordinates = [0, 0, 0, 13, 0, 0, 0, 17, 0, 3, 4, 2, 3, 4, 19, 19, 19, 3];
-    assert_eq!(triangle3_relation(4, &coordinates), 0);
-    assert_eq!(triangle3_relation(5, &coordinates), 1);
+    let coordinates = [0, 0, 0, 13, 0, 0, 0, 17, 0, 3, 4, 2, 3, 4, 19];
+    assert!(!triangles::reports_segment_hit(coordinates).unwrap());
+    assert!(triangles::reports_line_hit(coordinates).unwrap());
 }
 
 /// Pin the C operation numbers, point domains and expected Booleans independently
@@ -477,10 +477,7 @@ fn triangle_catalog_preserves_domains_across_measurement_paths() {
         assert_eq!(query as usize, operation);
         assert_eq!(query.coordinates(), coordinates);
         assert_eq!(query.expected(), expected);
-        assert_eq!(
-            triangle3_relation(operation as i32, &coordinates),
-            i32::from(expected)
-        );
+        assert_eq!(query.oracle_runner()(), expected);
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             assert_eq!(query.hyper_runner(policy)(), expected);
         }
@@ -521,30 +518,30 @@ fn triangle3_point_and_noncoplanar_intersections_match() {
         assert_eq!(hyper, expected);
         let coordinates = [
             base[0], base[1], base[2], base[3], base[4], base[5], base[6], base[7], base[8],
-            query[0], query[1], query[2], 0, 0, 0, 0, 0, 0,
+            query[0], query[1], query[2],
         ];
         assert_eq!(
-            triangle3_relation(0, &coordinates),
-            i32::from(hyper != Triangle3Location::OffPlane)
+            triangles::coplanar(coordinates).unwrap(),
+            hyper != Triangle3Location::OffPlane
         );
         if hyper != Triangle3Location::OffPlane {
             assert_eq!(
-                triangle3_relation(1, &coordinates),
-                i32::from(!matches!(
+                triangles::reports_containment(coordinates).unwrap(),
+                !matches!(
                     hyper,
                     Triangle3Location::Outside | Triangle3Location::Degenerate
-                )),
+                ),
             );
             assert_eq!(
-                triangle3_relation(2, &coordinates),
-                i32::from(matches!(
+                triangles::on_edge(coordinates).unwrap(),
+                matches!(
                     hyper,
                     Triangle3Location::OnEdge | Triangle3Location::OnVertex
-                )),
+                ),
             );
             assert_eq!(
-                triangle3_relation(3, &coordinates),
-                i32::from(hyper == Triangle3Location::Inside)
+                triangles::reports_interior(coordinates).unwrap(),
+                hyper == Triangle3Location::Inside
             );
         }
     }
@@ -576,12 +573,15 @@ fn triangle3_point_and_noncoplanar_intersections_match() {
         assert_eq!(hyper, expected);
         let coordinates = [
             0, 0, 0, 6, 0, 0, 0, 6, 0, segment[0], segment[1], segment[2], segment[3], segment[4],
-            segment[5], 0, 0, 0,
+            segment[5],
         ];
-        assert_eq!(triangle3_relation(4, &coordinates), i32::from(intersects));
         assert_eq!(
-            triangle3_relation(5, &coordinates),
-            i32::from(intersects),
+            triangles::reports_segment_hit(coordinates).unwrap(),
+            intersects
+        );
+        assert_eq!(
+            triangles::reports_line_hit(coordinates).unwrap(),
+            intersects,
             "for these noncoplanar cases the spanning segment contains the line/triangle event",
         );
     }
@@ -599,7 +599,7 @@ fn triangle3_point_and_noncoplanar_intersections_match() {
         .value()
         .unwrap();
     assert!(hyper.relation.intersects());
-    assert_eq!(triangle3_relation(6, &coordinates), 1);
+    assert!(triangles::reports_triangle_hit(coordinates).unwrap());
 }
 
 proptest! {
@@ -638,8 +638,8 @@ fn exactcore_transverse_origin_planes_report_wrong_dimension() {
 #[ignore = "known exactCorelib coplanar Triangle3d intersection treats -1 as true"]
 /// Require an empty intersection for a coplanar segment wholly outside the triangle.
 fn exactcore_disjoint_coplanar_triangle_and_segment_report_intersection() {
-    let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, 8, 8, 0, 9, 8, 0, 0, 0, 0];
-    assert_eq!(triangle3_relation(4, &coordinates), 0);
+    let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, 8, 8, 0, 9, 8, 0];
+    assert!(!triangles::reports_segment_hit(coordinates).unwrap());
 }
 
 #[test]
@@ -647,7 +647,7 @@ fn exactcore_disjoint_coplanar_triangle_and_segment_report_intersection() {
 /// Require two disjoint triangles in parallel planes to have empty intersection.
 fn exactcore_disjoint_triangles_report_intersection() {
     let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, 10, 10, 3, 16, 10, 3, 10, 16, 3];
-    assert_eq!(triangle3_relation(6, &coordinates), 0);
+    assert!(!triangles::reports_triangle_hit(coordinates).unwrap());
 }
 
 /// DE lies above z = 0 but its extension hits the plane. DEF is x = 4,
@@ -815,4 +815,85 @@ fn native_plane_dimensions_reverse_origin_coincidence() {
     assert_eq!(spatial::plane3_reported_dimension(same), Ok(-1));
     assert_eq!(spatial::plane3_parallel(crossing), Ok(false));
     assert_eq!(spatial::plane3_reported_dimension(crossing), Ok(2));
+}
+
+/// CORE accepted a collinear triangle, a line with no direction and
+/// an off-plane interior query with native assertions disabled.
+#[test]
+fn invalid_spatial_triangle_inputs_are_not_boolean_reports() {
+    let collapsed = [0, 0, 0, 1, 2, 3, 2, 4, 6, 1, 1, 2];
+    assert_eq!(triangles::coplanar(collapsed).unwrap_err().status, -3);
+    assert_eq!(
+        triangles::reports_containment(collapsed)
+            .unwrap_err()
+            .status,
+        -3
+    );
+    let bad = [0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 2, 1, 2, 2, 1, 3, 1, 2];
+    let linear = bad[..15].try_into().unwrap();
+    assert_eq!(triangles::reports_line_hit(linear).unwrap_err().status, -3);
+    assert_eq!(triangles::reports_segment_hit(linear), Ok(false));
+    assert_eq!(triangles::reports_triangle_hit(bad).unwrap_err().status, -3);
+    let above = [0, 0, 0, 6, 0, 0, 0, 6, 0, 1, 1, 2];
+    assert_eq!(triangles::coplanar(above), Ok(false));
+    assert_eq!(triangles::reports_interior(above).unwrap_err().status, -3);
+    assert_eq!(triangles::reports_containment(above), Ok(true));
+    assert_eq!(triangles::on_edge(above), Ok(false));
+}
+
+/// Translating the unit right triangle to z = 1 puts CORE's viewpoint
+/// on its first vertex. The query stays outside since 2 + 2 > 1.
+#[test]
+fn native_interior_depends_on_plane_translation() {
+    for z in [0, 1] {
+        let coordinates = [0, 0, z, 1, 0, z, 0, 1, z, 2, 2, z];
+        let [a, b, c, d] = points4(coordinates);
+        assert_eq!(
+            classify_point_triangle3(&a, &b, &c, &d, POLICY)
+                .value()
+                .unwrap(),
+            Triangle3Location::Outside
+        );
+        assert_eq!(triangles::coplanar(coordinates), Ok(true));
+        assert_eq!(triangles::on_edge(coordinates), Ok(false));
+        assert_eq!(triangles::reports_containment(coordinates), Ok(z == 1));
+        assert_eq!(triangles::reports_interior(coordinates), Ok(z == 1));
+    }
+}
+
+/// The line and segment meet z = 0 at (−3,9,0) outside the finite
+/// diagonal. A native orientation zero also accepts the extension.
+#[test]
+fn native_triangle_probes_accept_the_edge_extension() {
+    let [a, b, c] = [p(0, 0, 0), p(6, 0, 0), p(0, 6, 0)];
+    let d = p(-3, 9, -1);
+    let e = p(-3, 9, 1);
+    assert_eq!(
+        classify_segment_triangle3_intersection(&d, &e, &a, &b, &c, POLICY)
+            .value()
+            .unwrap(),
+        SegmentTriangleIntersection::Disjoint
+    );
+    let point = [0, 0, 0, 6, 0, 0, 0, 6, 0, -3, 9, 0];
+    let probe = [0, 0, 0, 6, 0, 0, 0, 6, 0, -3, 9, -1, -3, 9, 1];
+    assert_eq!(triangles::reports_containment(point), Ok(true));
+    assert_eq!(triangles::on_edge(point), Ok(false));
+    assert_eq!(triangles::reports_line_hit(probe), Ok(true));
+    assert_eq!(triangles::reports_segment_hit(probe), Ok(true));
+}
+
+/// CORE treats the integer dimension −1 as true. One witness lies
+/// beyond x = 6 and the other is separated by parallel support planes.
+#[test]
+fn native_disjoint_dimensions_are_truthy() {
+    assert_eq!(
+        triangles::reports_segment_hit([0, 0, 0, 6, 0, 0, 0, 6, 0, 8, 8, 0, 9, 8, 0]),
+        Ok(true)
+    );
+    assert_eq!(
+        triangles::reports_triangle_hit([
+            0, 0, 0, 6, 0, 0, 0, 6, 0, 10, 10, 3, 16, 10, 3, 10, 16, 3
+        ]),
+        Ok(true)
+    );
 }

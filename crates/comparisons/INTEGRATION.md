@@ -498,6 +498,49 @@ including the reversed CORE line-side convention, and still carry the
 known family limitations for planar lines and spatial planes. Use separate
 output directories for the two generations of measurements.
 
+## Spatial triangle observations
+
+The [Rust queries](src/triangles.rs) preserve CORE's Booleans as
+observations. Supply integer XYZ triples in A through F order. A
+triangle needs a nonzero exact normal. The strict interior call
+requires coplanar D even in builds that disable native assertions.
+The containment call exposes CORE's response to an off-plane query.
+A line needs two different points. A closed segment may be a singleton.
+
+The [direct and retained calls](cpp/triangle_query.h) now prepare
+only the requested operands. The direct path repeats validation
+each time. The retained path validates once at construction.
+Malformed arguments give −2. Invalid supports and off-plane strict
+queries give −3. An exception gives −4 and caught allocation failure
+gives −5. Retained constructors return null on failure.
+
+**Unsafe clipping.** For triangle pairs, CORE tests edges of ABC
+against DEF. Two vertices of ABC in the plane of DEF suffice to
+enter the unsafe polygon clipper, even when the third vertex lies
+outside that plane. The adapter checks all three edge possibilities
+and returns −9 before the native call. This directional check follows
+the native operand order. The memory sweep's separate dimension
+operation clips coplanar triangles and refuses coincident support
+planes during setup. A refusal says nothing about intersection.
+
+**Known false hits.** Translate the unit right triangle with legs on
+the positive X and Y axes from z = 0 to z = 1. Translate (2,2,0)
+with it. The point stays outside since 2 + 2 > 1. CORE takes the
+triangle normal (0,0,1) as a viewpoint in absolute coordinates.
+After translation all three orientation tests vanish. Both closed
+and strict queries then report a hit. The [tests](tests/geometry_3d.rs)
+also cover an edge extension, disjoint dimension −1 interpreted as
+true and off-plane containment.
+
+Run small comparisons serially. Both native triangle-pair overloads
+can lose allocated intersection objects. On the named Boolean pair,
+eight direct calls left 101,440 tracked payload bytes live after
+cache release. Eight retained iterations left 62,840 bytes after
+fixture teardown and cache release. The parent produced the same
+residuals. The [scaling report](MEMORY_BENCHMARK_REPORT.md) measures
+the distinct dimension operation. Use isolated workers to bound the
+lifetime of leaked native state.
+
 ## Spatial triangle workloads
 
 The August 2026 latency and memory campaigns used the numbered IDs
