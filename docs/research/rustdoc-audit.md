@@ -65664,6 +65664,77 @@ Local evidence branch `rustdoc-zone-operations-20261228` at
 `a42cc3d8ececf3e8d0ac5fb23f98206a964306b2` retains `docs/evidence/2026-12-28-zone-operations`
 (142 files, 574,744 bytes, digest `40ff956ffcb225b3401dd99b880c9226e3d64a1f73776c7e111c019804b1458f`).
 
+## Gerber region arc endpoints (28 December 2026)
+
+Followed the [writer checks](#zone-operations-layer-images-and-gerber-arcs-28-december-2026)
+through the public reader in `src/io/gerber.rs`. Under P6, P19,
+P25–27, P30 and P35–37 the adapter owns the endpoint of a
+signed-center circular command inside G36/G37. Reviewed import,
+modal coordinates, image transforms, stroke and region dispatch,
+sampling, contour admission and continuation into the next command.
+Checked the strict consumers in `crates/hyperdrc/src/lib.rs` and
+`crates/hypercircuit/src/fabrication.rs`.
+
+**Reproduction.** On `5abc510f4` all three existing Gerber tests
+in `tests/geometry_context.rs` and `tests/rounded_rectangle_fidelity.rs`
+passed. Three added tests failed. A quarter turn ending at (0, 2)
+lost that vertex. A full turn from (1, 0) had a 49th closing edge.
+A 1000 mm quarter turn lost its junction with a 1 mm quarter turn.
+With a 1 mm semicircle instead, the reader rejected the second
+radius. The first arc's last trigonometric sample had displaced the
+image pen while the source pen retained the commanded position.
+
+**Correction.** The region builder consumes only interior angular
+samples and appends the transformed command endpoint. Completed
+interpolations advance both pen coordinates together. Strokes
+still use their own aperture boundary. The
+[migration](../MIGRATIONS.md#gerber-region-arc-endpoints-2026-12-28)
+describes the affected contours. The
+[paired probe](feature-tradeoffs.md#gerber-region-arc-endpoints-28-december-2026)
+covers one unchanged clockwise control.
+
+Both policies certified the finite fixtures. The new assertions
+cover the straight edge midpoint with and without image reflection,
+closure in both directions, the two small arc continuations and
+rejection after a one-step radial change. These are observations
+about sampled polygons. The binary64 radius allowance, ignored
+quadrant mode, signed-center rule, text-only native contour errors
+and lack of total work bounds remain. The reader can still lose
+distinct source coordinates in the image transform.
+
+**Validation.** Passed 31 default tests in the two root suites
+and six Gerber cases with only `gerber-io`. Passed 218 Hypercircuit
+all-feature library, curved outline and fabrication tests.
+HyperDRC passed 77 Gerber library tests including the package
+smoke test and seven copper, stencil and layer integration tests.
+One integration case also ran under the Gerber filter. CLI
+layer sanity accepted the 1000 mm to 1 mm semicircle chain with
+zero findings and rejected the one-step radius change.
+Targeted Clippy with warnings denied, formatting, 15 Rustdoc tool
+tests and 14 interval tests passed. Full CI waived.
+
+Default Rustdoc checked 1,658 declarations, 184 named re-exports,
+102 implementation members and 494 fields. Checked 448 private
+and 255 public derived methods and links across 912 private and
+529 public pages. A Gerber-only private build checked links across
+678 pages. Checked the changed prose on both private builds and
+the default public pages. The test JSON covered seven declarations.
+The expanded harness matched 13 documented registrations.
+All 115 integration digests and 1,265 block locals matched. Of
+103,797 parsed declarations, 101,980 had literal docs, 1,814 used
+inner module docs and three included READMEs. Repository-wide
+semantic review remains open.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+program and build block matched the
+[archived upstream run](#retained-polynomial-inputs-28-december-2026)
+byte for byte. Recounted 40 failures and four controls in that log.
+No new CORE run or finding. The Gerber failures belong to CSGRS.
+
+Local evidence branch `rustdoc-gerber-pen-20261228` at
+`2cc3b3167399c703f125bdd7c93c948060fbd320` retains `docs/evidence/2026-12-28-gerber-pen`
+(68 files, 231,645 bytes, digest `21a305926403307f382f6ea3562bcdeb269072fec710a0dd18e8a60efc413a4b`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65689,8 +65760,11 @@ through the curved route projection receipts in
 consumers. Compare the encoded direction and the exact source
 when large coordinates shorten the projected radial vector.
 Check typed failures for the mask subtraction and extrusion
-omissions, the Gerber layer export boundary and the finite
-reader's pen state after region arcs in `src/io/gerber.rs`.
+omissions and the Gerber layer export boundary. Follow
+[region arc endpoints](#gerber-region-arc-endpoints-28-december-2026)
+into angular collapse and image-space coordinate loss on the
+reader side, including distinct commands that project to the
+same point or direction.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

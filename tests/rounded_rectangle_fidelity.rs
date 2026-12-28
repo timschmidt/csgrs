@@ -1,7 +1,8 @@
 //! Sampling fidelity is separate from a certified topology decision.
 //! These witnesses check selected polygonal rounded rectangles through exact area,
 //! tangent vertices, composition, policy transitions and optional format boundaries.
-//! They do not establish analytic circular-boundary fidelity for arbitrary sampling.
+//! Gerber region fixtures follow sampled arcs into subsequent lines and arcs.
+//! These checks do not establish analytic circular-boundary fidelity for arbitrary sampling.
 #![cfg(feature = "curve")]
 /// Shared unresolved-expression fixtures for testing certainty and strict retries.
 #[path = "support/uncertainty.rs"]
@@ -321,5 +322,88 @@ fn public_gerber_obrounds_retain_straight_sides_through_format_roundtrip() {
                 );
             }
         }
+    }
+}
+
+/// A quarter turn followed by a vertical edge must retain both the commanded
+/// vertex and the whole axis-aligned side, including after image reflection.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_region_arc_meets_the_commanded_straight_side() {
+    use csgrs::io::gerber;
+    use hypercurve::{Point2, RegionPointLocation};
+    for (mirror, y) in [("", 2), ("%MIA0B1*%\n", -2)] {
+        let source = format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n{mirror}G75*\nG36*\nX2000000Y0D02*\n\
+             G03*\nX0Y2000000I-2000000J0D01*\nG01*\nY0D01*\nX2000000D01*\nG37*\nM02*\n"
+        );
+        for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            let imported =
+                gerber::import_gerber_with_context(source.as_bytes(), context).unwrap();
+            assert_eq!(imported.certainty, GeometryCertainty::Certified);
+            let region = &imported.value.0;
+            assert!(vertices(region).contains(&[0.into(), y.into()]));
+            assert_eq!(
+                region
+                    .classify_point(&Point2::from_values(0, y / 2).into())
+                    .unwrap(),
+                RegionPointLocation::Boundary
+            );
+        }
+    }
+}
+
+/// A full turn from the positive X axis takes 48 steps. Closing its contour
+/// must not introduce a 49th edge between two representations of the start.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_region_arc_full_turn_closes_at_the_move() {
+    use csgrs::io::gerber;
+    for mode in ["G02", "G03"] {
+        let source = format!(
+            "%FSLAX46Y46*%\n%MOMM*%\nG75*\nG36*\nX1000000Y0D02*\n\
+             {mode}*\nX1000000Y0I-1000000J0D01*\nG37*\nM02*\n"
+        );
+        for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            let imported =
+                gerber::import_gerber_with_context(source.as_bytes(), context).unwrap();
+            assert_eq!(imported.certainty, GeometryCertainty::Certified);
+            let ring = vertices(&imported.value.0);
+            assert_eq!(ring.len(), 48);
+            assert!(ring.contains(&[1.into(), 0.into()]));
+        }
+    }
+}
+
+/// A 1 mm arc after a 1000 mm quarter turn uses the commanded start for
+/// its center and radius. A one-grid-step radial mismatch must still fail.
+#[cfg(feature = "gerber-io")]
+#[test]
+fn gerber_region_arc_uses_the_commanded_start_for_the_next_radius() {
+    use csgrs::io::{IoError, gerber};
+    let drawing = |second_arc: &str| {
+        format!(
+            "%FSLAX46Y46*%\n%MOMM*%\nG75*\nG36*\nX1000000000Y0D02*\n\
+             G03*\nX0Y1000000000I-1000000000J0D01*\n{second_arc}\n\
+             X-2000000Y0D01*\nX1000000000Y0D01*\nG37*\nM02*\n"
+        )
+    };
+    let quarter =
+        drawing("X-1000000Y1001000000I-1000000J0D01*\nG01*\nX-2000000Y1001000000D01*");
+    let semicircle = drawing("X-2000000Y1000000000I-1000000J0D01*\nG01*");
+    let invalid = drawing("X-2000001Y1000000000I-1000000J0D01*\nG01*");
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        for (data, x, y) in [(&semicircle, -2, 1000), (&quarter, -1, 1001)] {
+            let imported =
+                gerber::import_gerber_with_context(data.as_bytes(), context).unwrap();
+            assert_eq!(imported.certainty, GeometryCertainty::Certified);
+            let ring = vertices(&imported.value.0);
+            assert!(ring.contains(&[0.into(), 1000.into()]));
+            assert!(ring.contains(&[x.into(), y.into()]));
+        }
+        assert!(matches!(
+            gerber::import_gerber_with_context(invalid.as_bytes(), context),
+            Err(IoError::MalformedInput(detail)) if detail.contains("center radius")
+        ));
     }
 }

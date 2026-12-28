@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber region arc endpoints (2026-12-28)
+
+Reimport Gerber artwork containing circular interpolation inside
+G36/G37 regions and regenerate any derived contours or checksums.
+Both import entry points now end each arc at the resolved command
+position in binary64 millimeters. Previously the final angular
+sample could move a following edge, add a tiny closing segment
+or cause a valid next arc to fail the radius check.
+
+Interior samples, aperture stroke construction and the radius
+allowance are unchanged. A certified result still describes
+decisions on the constructed polygon. It gives no bound on the
+distance to the analytic arc. See the
+[regression cases](research/rustdoc-audit.md#gerber-region-arc-endpoints-28-december-2026).
+
 ## Gerber profile arc checks (2026-12-28)
 
 Re-export board profiles with circular edges. Previously a valid

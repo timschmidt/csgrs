@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Gerber region arc endpoints (28 December 2026)
+
+**Keep the resolved vertex and pen position together.** The
+[reader review](rustdoc-audit.md#gerber-region-arc-endpoints-28-december-2026)
+found a displaced edge, an extra closing segment and a false
+radius failure. The interpreter now streams interior samples into
+the ring and stores the command endpoint once. Aperture strokes
+no longer allocate or clone the unused region samples.
+
+For a clockwise quarter turn ending at (2, 0) mm, both readers
+produced the same 34 edges and certified the decisions under both
+policies. The ordered vertex records and exports matched byte for
+byte (26,570 bytes combined). Each fresh process imported both
+ways, extracted and formatted the boundary and exported it.
+Seven alternating pairs followed warm-up on one x86-64 CPU.
+Median time went from 30,324 to 29,956 µs and maximum RSS from
+23,648 to 23,640 KiB. The development probe grew from 60,033,376
+to 60,033,552 bytes. Concurrent builds and the unoptimized
+profile limit interpretation. These measurements cover one
+unchanged drawing. Revisit when the sampling rule changes.
+
 ### Gerber profile arcs (28 December 2026)
 
 **Keep the integer radius and sweep checks.** The

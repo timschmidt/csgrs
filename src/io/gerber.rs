@@ -128,9 +128,12 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 /// Requires declared units and a parser-clean document. Source coordinates,
 /// image transforms and interpolation geometry use binary64 in millimeters.
 /// Circular flashes use 64-sided sampled polygons; obround flashes use sixteen
-/// chords per quarter corner. Region arcs and circular strokes use finite
-/// angular samples. Certification covers native decisions on these constructed
-/// polygons, not an analytic-source error bound or a complete fidelity receipt.
+/// chords per quarter corner. Region arcs retain the transformed command
+/// endpoints and sample the interior at equal angular steps (at least 32 chords,
+/// nominally at most π/24 radians each). The next command starts at the
+/// resolved endpoint. Circular strokes sample the aperture sweep separately.
+/// Certification covers native decisions on these constructed polygons.
+/// It gives no analytic error bound or complete source fidelity receipt.
 ///
 /// Supports region contours with EvenOdd fill, standard flashes, straight
 /// standard-aperture strokes, circular-aperture arc strokes, polarity and
@@ -314,7 +317,7 @@ struct ImportState<'a> {
     coordinate_mode: CoordinateMode,
     /// Modal point in millimeters before the image transform.
     source_current: Coord<f64>,
-    /// Current image-space point, including intermediate sampled region-arc points.
+    /// Resolved image-space pen position at the last move, interpolation or flash.
     current: Coord<f64>,
     /// Selected D-code, resolved against the parser's aperture table when used.
     selected_aperture: Option<i32>,
@@ -604,11 +607,11 @@ impl<'a> ImportState<'a> {
     }
 
     /// Executes a move, interpolation or flash using current coordinate/image/aperture modes.
-    /// Missing circular offsets fall back to a line. Region interpolation appends
-    /// sampled arc points without requiring an aperture; outside regions, strokes
-    /// require a selected defined aperture. Flashes also apply while region mode
-    /// is open, independently of its contour accumulator. Errors abort the import
-    /// rather than publishing partially accumulated material.
+    /// Missing circular offsets fall back to a line. Region interpolation keeps
+    /// the resolved endpoint as both contour vertex and pen position, with no
+    /// aperture required. Outside regions, strokes require a selected aperture
+    /// with a definition. Flashes also apply inside regions, independently of
+    /// the contour accumulator. Errors abort the import before publication.
     fn apply_operation(
         &mut self,
         operation: &Operation,
@@ -674,59 +677,41 @@ impl<'a> ImportState<'a> {
                         )?)
                     },
                 };
-                let points = arc
-                    .as_ref()
-                    .map_or_else(|| vec![target], |arc| arc.points.clone());
 
                 if let Some(region) = &mut self.region {
-                    for point in &points {
-                        region.line_to(self.current, *point);
-                        self.current = *point;
-                    }
-                    self.source_current = source_target;
-                    return Ok(());
-                }
+                    region.interpolate(self.current, target, arc.as_ref());
+                } else {
+                    let Some(code) = self.selected_aperture else {
+                        return Err(IoError::MalformedInput(
+                            "Gerber interpolation has no selected aperture".into(),
+                        ));
+                    };
+                    let Some(aperture) = apertures.get(&code) else {
+                        return Err(IoError::MalformedInput(format!(
+                            "Gerber interpolation references unknown aperture D{code}"
+                        )));
+                    };
 
-                let Some(code) = self.selected_aperture else {
-                    return Err(IoError::MalformedInput(
-                        "Gerber interpolation has no selected aperture".into(),
-                    ));
-                };
-                let Some(aperture) = apertures.get(&code) else {
-                    return Err(IoError::MalformedInput(format!(
-                        "Gerber interpolation references unknown aperture D{code}"
-                    )));
-                };
-
-                if let Some(arc) = &arc {
-                    let curve = trace_arc_to_curve(
-                        aperture,
-                        arc,
-                        self.unit_scale,
-                        self.aperture_transform,
-                        self.decisions,
-                    )?;
+                    let curve = match &arc {
+                        Some(arc) => trace_arc_to_curve(
+                            aperture,
+                            arc,
+                            self.unit_scale,
+                            self.aperture_transform,
+                            self.decisions,
+                        )?,
+                        None => trace_to_curve(
+                            aperture,
+                            self.current,
+                            target,
+                            self.unit_scale,
+                            self.aperture_transform,
+                            self.decisions,
+                        )?,
+                    };
                     self.apply_polarity(curve)?;
-                    self.source_current = source_target;
-                    self.current = target;
-                    return Ok(());
                 }
-
-                let mut start = self.current;
-                for point in points {
-                    let curve = trace_to_curve(
-                        aperture,
-                        start,
-                        point,
-                        self.unit_scale,
-                        self.aperture_transform,
-                        self.decisions,
-                    )?;
-                    self.apply_polarity(curve)?;
-                    start = point;
-                }
-                self.source_current = source_target;
-                self.current = start;
+                (self.source_current, self.current) = (source_target, target);
             },
             Operation::Flash(coords) => {
                 if let Some(coords) = coords {
@@ -835,8 +820,6 @@ struct CircularInterpolation {
     sweep: f64,
     /// Whether start/end binary64 coordinates compare exactly equal.
     full_circle: bool,
-    /// Angular samples excluding the start, with a recomputed finite end sample.
-    points: Vec<Coord<f64>>,
 }
 
 impl Default for ImageTransform {
@@ -868,10 +851,23 @@ impl RegionBuilder {
         Ok(())
     }
 
-    /// Seeds an empty ring with the modal start, then appends the end without deduplication.
-    fn line_to(&mut self, start: Coord<f64>, end: Coord<f64>) {
+    /// Seeds an empty ring from the pen and appends one line or sampled arc.
+    /// Only interior vertices use trigonometry. Keeping the resolved end closes
+    /// full turns at their start and preserves the joint with the next command.
+    fn interpolate(
+        &mut self,
+        start: Coord<f64>,
+        end: Coord<f64>,
+        arc: Option<&CircularInterpolation>,
+    ) {
         if self.current_ring.is_empty() {
             self.current_ring.push(point_from_coord(start));
+        }
+        if let Some(arc) = arc {
+            let samples = arc_samples(arc.center, arc.radius, arc.start_angle, arc.sweep, 32);
+            let interior = samples.len() - 2;
+            self.current_ring
+                .extend(samples.skip(1).take(interior).map(point_from_coord));
         }
         self.current_ring.push(point_from_coord(end));
     }
@@ -1660,12 +1656,11 @@ fn aperture_outline_points(
         .collect())
 }
 
-/// Interprets a signed-center circular command and samples its directed boundary.
+/// Resolves the center, start radius and directed sweep of a signed-center command.
 /// Requires positive finite start radius and finite end radius within a scaled
 /// binary64 allowance. Exact coordinate equality selects a full turn; direction
-/// combines the command mode and image orientation. Samples omit the start and
-/// recompute the endpoint trigonometrically, so it can differ from the literal end.
-/// Neither the radial allowance nor angular sampling certifies source fidelity.
+/// combines the command mode and image orientation. The radial allowance
+/// does not certify that the original decimal points share a circle.
 fn circular_interpolation(
     start: Coord<f64>,
     end: Coord<f64>,
@@ -1716,17 +1711,12 @@ fn circular_interpolation(
     } else if !clockwise && sweep <= 0.0 {
         sweep += std::f64::consts::TAU;
     }
-    let points = arc_points(center, radius, start_angle, end_angle, clockwise, 32)
-        .into_iter()
-        .skip(1)
-        .collect();
     Ok(CircularInterpolation {
         center,
         radius,
         start_angle,
         sweep,
         full_circle,
-        points,
     })
 }
 
@@ -1750,14 +1740,26 @@ fn arc_points(
         sweep += std::f64::consts::TAU;
     }
 
+    arc_samples(center, radius, start_angle, sweep, min_segments).collect()
+}
+
+/// Yields both endpoints and equally spaced angular samples for a signed sweep.
+/// Callers supply a finite arc and a positive minimum chord count. The nominal
+/// π/24 step limits angular spacing only. Region contours discard both computed
+/// endpoints while aperture boundaries can consume them.
+fn arc_samples(
+    center: Coord<f64>,
+    radius: f64,
+    start_angle: f64,
+    sweep: f64,
+    min_segments: usize,
+) -> impl ExactSizeIterator<Item = Coord<f64>> {
     let segments =
         ((sweep.abs() / (std::f64::consts::PI / 24.0)).ceil() as usize).max(min_segments);
-    (0..=segments)
-        .map(|i| {
-            let angle = start_angle + sweep * (i as f64) / (segments as f64);
-            coord_on_circle(center, radius, angle)
-        })
-        .collect()
+    (0..segments + 1).map(move |i| {
+        let angle = start_angle + sweep * (i as f64) / (segments as f64);
+        coord_on_circle(center, radius, angle)
+    })
 }
 
 /// Returns an unclosed binary64 circle sample with `segments` equally spaced angles.
