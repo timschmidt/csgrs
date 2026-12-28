@@ -25,20 +25,20 @@ use exactcore_hyper_comparison::metrics::{
 use exactcore_hyper_comparison::vector_benchmark::{self as vectors, VECTOR_PROJECTIONS};
 use exactcore_hyper_comparison::{
     ComplexBinary, ExprBinary, ExprUnary, RELATION_BENCHMARKS, RationalBinary, RationalUnary,
-    RealRootCount, TriangleBenchmark, area2, bivariate_eval, bivariate_resultant_eval,
-    complex_binary, complex_norm_squared, cubic_benchmark, expr_binary, expr_constant,
-    expr_floor_ceil, expr_sign_unary, expr_unary, incircle2, orientation2, orientation3,
+    RealRootCount, TriangleBenchmark, bivariate_eval, bivariate_resultant_eval, complex_binary,
+    complex_norm_squared, cubic_benchmark, determinant_benchmark as checks,
+    determinants::{
+        determinant2_projection, determinant3_projection, incircle2, orientation2, orientation3,
+    },
+    expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary,
     polynomial_binary_eval, polynomial_derivative_eval, polynomial_discriminant, polynomial_eval,
     polynomial_gcd_degree, polynomial_resultant, polynomial_root_count,
     polynomial_root_count_interval, polynomial_root_interval_projections,
     polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
-    rational_unary, volume3,
+    rational_unary,
 };
-use hyperlattice::{Complex, Matrix3, Point3, Vector2, Vector3, Vector4};
-use hyperlimit::{
-    Plane3, PredicatePolicy, incircle2 as hyper_incircle2, orient2, orient2d_value, orient3,
-    point_plane_value,
-};
+use hyperlattice::{Complex, Point3, Vector2, Vector3, Vector4};
+use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
 use hyperreal::{Rational, Real, RealSign};
 
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
@@ -300,9 +300,12 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     );
     pair(
         criterion,
-        "vector2.wedge",
-        || area2([0, 0, left2[0], left2[1], right2[0], right2[1]]),
-        || a2.wedge(&b2),
+        "vector2.wedge_projection",
+        checked(
+            || determinant2_projection([0, 0, left2[0], left2[1], right2[0], right2[1]]).unwrap(),
+            61.,
+        ),
+        checks::wedge(),
     );
 
     let left3 = vectors::LEFT3;
@@ -445,21 +448,21 @@ fn relation_benchmarks(criterion: &mut Criterion) {
 
 /// Measure orientation, line construction, circle relations and planar distances.
 fn geometry_2d_benchmarks(criterion: &mut Criterion) {
-    let triangle = [0, 0, 13, 2, 3, 17];
+    let triangle = checks::TRIANGLE;
     let a = p2(0, 0);
     let b = p2(13, 2);
     let query = p2(3, 17);
     pair(
         criterion,
-        "geometry2.orientation",
-        || orientation2(triangle),
-        || orient2(&a, &b, &query, POLICY),
+        "geometry2.orientation.checked",
+        checked(|| orientation2(triangle).unwrap(), 1),
+        checks::turn(POLICY),
     );
     pair(
         criterion,
-        "geometry2.area",
-        || area2(triangle),
-        || orient2d_value(&a, &b, &query),
+        "geometry2.determinant_projection",
+        checked(|| determinant2_projection(triangle).unwrap(), 215.),
+        checks::area(),
     );
     let lines = [0, 0, 13, 2, 3, 17, 19, -7];
     pair(
@@ -473,9 +476,9 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     );
     pair(
         criterion,
-        "geometry2.incircle",
-        || incircle2([0, 0, 13, 2, 3, 17, 4, 4]),
-        || hyper_incircle2(&a, &b, &query, &p2(4, 4), POLICY),
+        "geometry2.incircle.checked",
+        checked(|| incircle2(checks::CIRCLE_QUERY).unwrap(), 1),
+        checks::incircle(POLICY),
     );
     pair(
         criterion,
@@ -555,29 +558,21 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
 /// Measure orientation, signed tetrahedral determinant, spatial distances
 /// and checked triangle contacts.
 fn geometry_3d_benchmarks(criterion: &mut Criterion) {
-    let tetrahedron = [0, 0, 0, 13, 2, 1, 3, 17, -2, 4, 5, 19];
+    let tetrahedron = checks::TETRAHEDRON;
     let a = p3(0, 0, 0);
     let b = p3(13, 2, 1);
     let c = p3(3, 17, -2);
-    let d = p3(4, 5, 19);
     pair(
         criterion,
-        "geometry3.orientation",
-        || orientation3(tetrahedron),
-        || orient3(&a, &b, &c, &d, POLICY),
+        "geometry3.orientation.checked",
+        checked(|| orientation3(tetrahedron).unwrap(), -1),
+        checks::orientation(POLICY),
     );
     pair(
         criterion,
-        "geometry3.volume",
-        || volume3(tetrahedron),
-        || {
-            let rows = [
-                [&a.x - &d.x, &a.y - &d.y, &a.z - &d.z],
-                [&b.x - &d.x, &b.y - &d.y, &b.z - &d.z],
-                [&c.x - &d.x, &c.y - &d.y, &c.z - &d.z],
-            ];
-            Matrix3::new(rows).determinant()
-        },
+        "geometry3.determinant_projection",
+        checked(|| determinant3_projection(tetrahedron).unwrap(), -4146.),
+        checks::volume(),
     );
 
     let plane = Plane3 {

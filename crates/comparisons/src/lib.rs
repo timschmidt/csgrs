@@ -24,6 +24,8 @@
 //! and vector observations. [`lines`] and [`spatial`] separate native
 //! relation failures from signed observations. [`metrics`] checks distance
 //! domains and keeps metric signs separate from projections.
+//! [`determinants`] separates orientation signs from rounded values
+//! and rejects degenerate circles before native construction.
 //! [`triangles`] preserves known native discrepancies while blocking
 //! unsafe clipping and invalid supports.
 //! Integer powers require an exponent magnitude
@@ -48,6 +50,8 @@ use text::{TextReceiver, c_string, text_output, text_pair};
 pub mod cubic_benchmark;
 #[cfg(feature = "curve")]
 pub mod curve_benchmark;
+pub mod determinant_benchmark;
+pub mod determinants;
 pub mod linear;
 pub mod lines;
 pub mod matrix_benchmark;
@@ -187,16 +191,6 @@ unsafe extern "C" {
         imag: *const c_char,
         out: TextReceiver,
     ) -> c_int;
-    /// Read three XY pairs and return the signed turn or −2 on exception.
-    fn ec_orientation2(coordinates: *const i64) -> c_int;
-    /// Convert the signed doubled area of three XY pairs to binary64.
-    fn ec_area2(coordinates: *const i64) -> c_double;
-    /// Test the fourth XY pair against the oriented circle of the first three.
-    fn ec_incircle2(coordinates: *const i64) -> c_int;
-    /// Read four XYZ triples and return orientation or −2 on exception.
-    fn ec_orientation3(coordinates: *const i64) -> c_int;
-    /// Multiply the tetrahedral volume determinant magnitude by its orientation.
-    fn ec_volume3(coordinates: *const i64) -> c_double;
     /// Write the integer value of an ascending coefficient array at x.
     fn ec_polynomial_eval(
         coefficients: *const i64,
@@ -672,36 +666,6 @@ pub fn complex_norm_squared(real: &str, imag: &str) -> Result<String, OracleErro
         // SAFETY: all terminated inputs live through the synchronous call.
         unsafe { ec_complex_norm_squared(real.as_ptr(), imag.as_ptr(), out) }
     })
-}
-
-/// Sign of twice the signed area of three integer points, or −2 on exception.
-pub fn orientation2(coordinates: [i64; 6]) -> i32 {
-    // SAFETY: the C++ adapter reads six elements.
-    unsafe { ec_orientation2(coordinates.as_ptr()) }
-}
-
-/// Twice the signed area of three 2D integer points.
-pub fn area2(coordinates: [i64; 6]) -> f64 {
-    // SAFETY: the C++ adapter reads six elements.
-    unsafe { ec_area2(coordinates.as_ptr()) }
-}
-
-/// Returns CORE's orientation-dependent in-circle determinant sign.
-pub fn incircle2(coordinates: [i64; 8]) -> i32 {
-    // SAFETY: the C++ adapter reads eight elements.
-    unsafe { ec_incircle2(coordinates.as_ptr()) }
-}
-
-/// Orientation sign of four 3D integer points.
-pub fn orientation3(coordinates: [i64; 12]) -> i32 {
-    // SAFETY: the C++ adapter reads twelve elements.
-    unsafe { ec_orientation3(coordinates.as_ptr()) }
-}
-
-/// CORE signed tetrahedral determinant (six times signed volume).
-pub fn volume3(coordinates: [i64; 12]) -> f64 {
-    // SAFETY: the C++ adapter reads twelve elements.
-    unsafe { ec_volume3(coordinates.as_ptr()) }
 }
 
 /// Evaluates an ascending-coefficient integer polynomial in CORE.
@@ -1288,7 +1252,7 @@ mod smoke_tests {
             rational_binary(RationalBinary::Add, "1/3", "1/6").unwrap(),
             "1/2"
         );
-        assert_eq!(orientation2([0, 0, 1, 0, 0, 1]), 1);
+        assert_eq!(determinants::orientation2([0, 0, 1, 0, 0, 1]), Ok(1));
         assert_eq!(
             polynomial_root_count(&[-2, 0, 1]),
             Ok(RealRootCount::Finite(2))

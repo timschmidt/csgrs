@@ -4,7 +4,8 @@
 export function measurementWarning(operation, tier = "retained") {
   // Only the archived one-shot CORE call projected a scalar. Both
   // retained loops stopped at their native result objects.
-  if (/^vector[234]\.(dot|norm)$/.test(operation)) {
+  if (/^vector[234]\.(dot|norm)$/.test(operation) ||
+      ["vector2.wedge", "geometry2.area", "geometry3.volume"].includes(operation)) {
     return tier === "adapter" ? "historical-mismatch" : "historical-proxy";
   }
   // The native vector templates fail to instantiate. Both adapter tiers

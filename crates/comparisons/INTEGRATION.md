@@ -86,6 +86,54 @@ determinant still fails on this same input. For the singular square
 [[1, 2], [2, 4]], the zero block also differs from the true adjugate
 [[4, −2], [−2, 1]].
 
+## Signed measures and circle queries
+
+The [determinant adapter](src/determinants.rs) accepts three XY
+points or four XYZ points in order. For the circle test, append the
+query XY pair to the defining triangle. CORE lifts each integer
+before subtraction. Sign queries return −1, 0 or +1 on success.
+`determinant2_projection` observes det(B−A, C−A), twice the signed
+area. `determinant3_projection` observes det(A−D, B−D, C−D), six
+times signed volume. Both convert the final expression to binary64.
+Use the orientation queries for signs.
+
+A positive planar turn places an inside point on the positive side
+of the oriented circle. Reversing the defining points negates the
+answer. A cocircular query returns zero. If the first three points
+are collinear, including a repeated point, planar orientation returns
+zero and the circle query fails with −3. The native three-point
+constructor exits the process on this input. The adapter checks the
+same orientation before construction. Both failures and valid
+retries are covered by the [planar tests](tests/geometry_2d.rs).
+
+The [C interface](cpp/exactcore_oracle.h) needs six, eight or twelve
+signed coordinates as appropriate. Null pointers or a wrong count
+give −2. Caught exceptions give −4, caught allocation failures −5
+and nonfinite projections −7. Only status zero publishes a projected
+value. These checks supply no general allocator or process isolation.
+
+| Archived ID | Current ID | Required observation |
+| --- | --- | ---: |
+| `vector2.wedge` | `vector2.wedge_projection` | 61 |
+| `geometry2.orientation` | `geometry2.orientation.checked` | +1 |
+| `geometry2.area` | `geometry2.determinant_projection` | 215 |
+| `geometry2.incircle` | `geometry2.incircle.checked` | +1 |
+| `geometry3.orientation` | `geometry3.orientation.checked` | −1 |
+| `geometry3.volume` | `geometry3.determinant_projection` | −4146 |
+
+Every iteration checks its result. The [Rust fixtures](src/determinant_benchmark.rs)
+require exact or filtered certainty on the three signs. Both native
+tiers use the planar determinant with A at the origin for the wedge.
+The retained circle fixture keeps the points and constructs the circle
+in each iteration. Its defining triple is checked at setup. The one-shot
+guard runs on every call. Both spatial paths use the signed determinant
+directly. The three binary64 targets are exactly representable.
+
+The archived wedge, area and volume runs projected only the one-shot
+CORE result. Retained measurements stopped at native objects. The old
+retained circle fixture also constructed its circle before timing.
+Keep the archived measurements separate when comparing results.
+
 ## Vector scalar projections
 
 The pinned CORE header declares two competing `dotProduct` templates.

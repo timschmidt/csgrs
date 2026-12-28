@@ -64461,6 +64461,84 @@ Local evidence branch `rustdoc-vector-comparison-20261228` at
 `8a342188e6f5344ebec706afcb966997701d94fd` retains `docs/evidence/2026-12-28-vector-comparison`
 (110 files, 404,465 bytes, digest `c4260a0e7dd35be6b81a451beec7512cc5366c97dec2f097cb558473087d4fe0`).
 
+## Signed measures and circle queries (28 December 2026)
+
+Followed the planar wedge from [vector scalar projections](#vector-scalar-projections-28-december-2026)
+through the integer comparison harness under P6, P28–30 and P35–37.
+The harness owns its input checks, result interpretation and timing
+contracts. This review covers signed measures and circle side only.
+
+**Reproduction.** On `8c3371664`, two separate processes exited with
+code 1 for collinear and repeated defining points. The pinned
+`ext/geom2d/circle2d.cpp` constructor terminates on zero orientation.
+A catch handler cannot recover from that exit. Refusing the first
+allocation separately gave NaN for both determinant projections and
+−2 on all three sign queries. Checked 85 pinned input hashes.
+
+Read the affected calls in `crates/comparisons/cpp/exactcore_oracle.h`,
+`crates/comparisons/cpp/exactcore_oracle.cpp`,
+`crates/comparisons/src/lib.rs` and
+`crates/comparisons/src/determinants.rs`. Checked CORE's point and
+circle definitions against the ordered fixtures. Orientation now
+guards construction. A zero turn is a valid sign and disqualifies
+the defining triangle. Signed volume already gives the ordered
+determinant, so one call suffices. Both projections publish only
+on success. See the [API migration](../MIGRATIONS.md#signed-measures-and-circle-queries-2026-12-28).
+
+Checked the original failures, coincident input and valid retry in
+`crates/comparisons/tests/geometry_2d.rs`. Read the translated unit
+determinant cases there and in `crates/comparisons/tests/geometry_3d.rs`
+and the wedge consumer in `crates/comparisons/tests/linear_algebra.rs`.
+Checked malformed C calls and unchanged output sentinels. Reviewed
+allocation refusal and retry in `crates/comparisons/tests/native_allocations.cpp`.
+These tests cover caught failures. They cannot guarantee recovery
+from arbitrary native aborts.
+
+Reviewed `crates/comparisons/src/determinant_benchmark.rs` and its
+consumers in `crates/comparisons/benches/comparable.rs` and
+`crates/comparisons/src/memory_operations.rs`. Checked Hyperlimit
+orientation and circle winding against the fixed signs. Both
+policies require certified signs here. Reviewed retained calls in
+`crates/comparisons/cpp/exactcore_bench.cpp`. Each circle iteration
+constructs the circle. Both timings and the memory loop check the
+three projected integers 61, 215 and −4146. These observations
+establish neither general rounding guarantees nor exact equality
+after projection. See the [cost record](feature-tradeoffs.md#signed-measures-and-circle-queries-28-december-2026).
+
+Checked registration in `crates/comparisons/src/operation_catalog.rs`,
+`crates/comparisons/tests/coverage_manifest.rs` and
+`crates/comparisons/coverage/comparable-api.tsv`. Two new report
+checks failed on the old labels. Reviewed
+`crates/comparisons/scripts/test-analyze-criterion.mjs` and
+`crates/comparisons/scripts/measurement-status.mjs` through both
+Criterion tiers and memory reports. Qualified the historical runs
+in `crates/comparisons/COMPARISON_REPORT.md` and the archived report
+summaries. See the [measurement boundaries](../../crates/comparisons/INTEGRATION.md#signed-measures-and-circle-queries).
+
+**Validation.** Serialized comparison tests passed 210 with 18
+ignored under all features and 168 with 13 ignored by default.
+Targeted release tests passed 124 with eight ignored. Ran the
+ignored line member orientation case separately and reproduced
+the existing discrepancy of −1 against +1. Passed 417 benchmark
+smoke cases, 20 Node tests, 26 Python tests including an optimized
+repeat, all-target all-feature comparison Clippy with warnings
+denied, formatting, 14 interval and 15 Rustdoc tool tests.
+Full CI waived.
+
+Checked 467 library declarations, 30 fields, 41 private and 34
+public derived methods and links on 349 private and 202 public
+pages. Checked 152 worker declarations, 49 fields, 19 derived
+methods and links on 76 pages. Checked test and benchmark JSON
+and matched 146 registrations across seven targets. Matched
+115 integration digests and 1,265 documented block locals.
+Of 103,438 parsed declarations, 101,633 had literal documentation,
+1,802 used inner module documentation and three included READMEs.
+Semantic review remains open.
+
+Local evidence branch `rustdoc-signed-measures-20261228` at
+`6213e08bc5b8d5f710ab4809ce55e10343cff87d` retains `docs/evidence/2026-12-28-signed-measures`
+(101 files, 402,823 bytes, digest `d12de1a3d02193606127da6fdbb656d354c614a63073d508ea45c4f68098ddb0`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64471,10 +64549,10 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [vector scalar projections](#vector-scalar-projections-28-december-2026)
-into binary vector and matrix projections, including the planar wedge
-through signed area. Check input conversion and result materialization
-in `crates/comparisons/src/linear.rs` and
+actually run for each adapter. Follow [signed measures](#signed-measures-and-circle-queries-28-december-2026)
+into vector addition, subtraction and cross products, then matrix
+addition, subtraction, multiplication and transpose. Check inputs
+and output buffers in `crates/comparisons/src/linear.rs` and
 `crates/comparisons/cpp/exactcore_bench.cpp`.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values

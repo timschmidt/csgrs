@@ -611,6 +611,12 @@ fn exhaustive_report_mentions_every_manifest_row_and_crate() {
 fn checked_workloads_replace_archived_ids() {
     for (archive, current) in [
         ("real.sign", "real.sin_sign"),
+        ("vector2.wedge", "vector2.wedge_projection"),
+        ("geometry2.orientation", "geometry2.orientation.checked"),
+        ("geometry2.area", "geometry2.determinant_projection"),
+        ("geometry2.incircle", "geometry2.incircle.checked"),
+        ("geometry3.orientation", "geometry3.orientation.checked"),
+        ("geometry3.volume", "geometry3.determinant_projection"),
         ("vector2.dot", "vector2.dot_projection"),
         ("vector2.norm", "vector2.norm_projection"),
         ("vector3.dot", "vector3.dot_projection"),
@@ -679,7 +685,14 @@ fn checked_geometry_fixtures_replace_the_unchecked_runs() {
         }
     }
     assert!(COMPARABLE_OPERATION_IDS.contains(&"triangulation.delaunay_complex.checked"));
-    assert_eq!(count, 28);
+    for id in [
+        "geometry2.orientation.checked",
+        "geometry2.incircle.checked",
+        "geometry3.orientation.checked",
+    ] {
+        assert!(COMPARABLE_OPERATION_IDS.contains(&id));
+    }
+    assert_eq!(count, 31);
 }
 
 /// Cross-check the August suite rows, historical counterexamples and headline.
@@ -737,14 +750,18 @@ fn august_suite_inventory_reconciles_with_the_headline() {
 }
 
 /// A call in another suite cannot justify credit for a particular file.
-/// Each metric has one direct Rust wrapper named after the C
+/// Each metric and determinant has one direct Rust wrapper named after the C
 /// entry point. Check those calls in every listed test and benchmark
 /// source. This textual check does not establish runtime correctness.
 #[test]
-fn metrics_are_called_in_each_credited_source() {
+fn metrics_and_determinants_are_called_in_each_credited_source() {
     let root = project_root();
-    let metrics = c_oracle_symbols(&fs::read_to_string(root.join("src/metrics.rs")).unwrap());
+    let mut metrics = c_oracle_symbols(&fs::read_to_string(root.join("src/metrics.rs")).unwrap());
     assert!(!metrics.is_empty());
+    let determinants =
+        c_oracle_symbols(&fs::read_to_string(root.join("src/determinants.rs")).unwrap());
+    assert_eq!(determinants.len(), 5);
+    metrics.extend(determinants);
     let rows = read_tsv(
         &root.join("coverage/comparable-api.tsv"),
         &COMPARISON_HEADER,

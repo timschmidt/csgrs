@@ -1,5 +1,10 @@
 # exactCorelib / Hyper benchmark comparison
 
+Archived wedge, area and volume measurements projected only the
+one-shot CORE result. The retained circle query used a prebuilt circle.
+The [current determinant fixtures](INTEGRATION.md#signed-measures-and-circle-queries)
+check all six results. Original aggregates retain the old workloads.
+
 The archived vector dot and norm runs projected a scalar only in
 the one-shot CORE adapter. Original aggregates include those runs.
 The [current workloads](INTEGRATION.md#vector-scalar-projections)
@@ -368,7 +373,7 @@ above. Rows are sorted by operation name.
 | `curve.line_side` | matched | 2.47 µs [2.46 µs, 2.51 µs] | 223.82 ns [222.26 ns, 232.81 ns] | Hyper 11.03× | hyper |
 | `curve.segment_dispatch` | matched | 23.14 µs [22.40 µs, 25.53 µs] | 1.35 µs [1.35 µs, 1.36 µs] | Hyper 17.09× | hyper |
 | `curve.supporting_line_circle` | adapted | 5.67 µs [5.65 µs, 5.71 µs] | 1.17 µs [1.11 µs, 1.86 µs] | Hyper 4.86× | hyper |
-| `geometry2.area` | matched | 9.05 µs [6.84 µs, 9.26 µs] | 695.22 ns [665.68 ns, 727.25 ns] | Hyper 13.02× | hyper |
+| `geometry2.area` | historical-mismatch | 9.05 µs [6.84 µs, 9.26 µs] | 695.22 ns [665.68 ns, 727.25 ns] | Hyper 13.02× | hyper |
 | `geometry2.between` | matched | 4.35 µs [3.02 µs, 4.68 µs] | 120.44 ns [119.73 ns, 121.19 ns] | Hyper 36.12× | hyper |
 | `geometry2.circle_circle_distance` | adapted | 13.85 µs [9.41 µs, 17.59 µs] | 3.34 µs [2.46 µs, 4.45 µs] | Hyper 4.15× | hyper |
 | `geometry2.circle_line` | divergent-family | 6.06 µs [5.64 µs, 10.16 µs] | 889.27 ns [878.01 ns, 926.82 ns] | Hyper 6.81× | hyper |
@@ -420,7 +425,7 @@ above. Rows are sorted by operation name.
 | `geometry3.triangle_relation_4` | divergent-family | 14.48 µs [14.36 µs, 14.92 µs] | 5.73 µs [5.69 µs, 5.81 µs] | Hyper 2.53× | hyper |
 | `geometry3.triangle_relation_5` | divergent-family | 13.23 µs [12.66 µs, 16.57 µs] | 5.65 µs [5.64 µs, 5.68 µs] | Hyper 2.34× | hyper |
 | `geometry3.triangle_relation_6` | divergent-family | 33.03 µs [32.05 µs, 34.22 µs] | 34.24 µs [34.11 µs, 34.71 µs] | exactCore 1.04× | overlap |
-| `geometry3.volume` | matched | 16.52 µs [15.59 µs, 18.39 µs] | 1.21 µs [1.19 µs, 1.25 µs] | Hyper 13.63× | hyper |
+| `geometry3.volume` | historical-mismatch | 16.52 µs [15.59 µs, 18.39 µs] | 1.21 µs [1.19 µs, 1.25 µs] | Hyper 13.63× | hyper |
 | `matrix3.add` | matched | 6.09 µs [5.81 µs, 6.48 µs] | 763.66 ns [757.37 ns, 785.11 ns] | Hyper 7.97× | hyper |
 | `matrix3.determinant` | divergent-family | 6.23 µs [5.86 µs, 6.67 µs] | 384.26 ns [382.34 ns, 400.02 ns] | Hyper 16.21× | hyper |
 | `matrix3.inverse` | historical-mismatch | 30.65 µs [30.61 µs, 30.68 µs] | 1.78 µs [1.78 µs, 1.79 µs] | Hyper 17.21× | hyper |
@@ -502,7 +507,7 @@ above. Rows are sorted by operation name.
 | `vector2.dot` | historical-mismatch | 1.36 µs [1.32 µs, 1.42 µs] | 109.07 ns [108.23 ns, 110.64 ns] | Hyper 12.47× | hyper |
 | `vector2.norm` | historical-mismatch | 2.71 µs [2.70 µs, 2.76 µs] | 168.35 ns [167.57 ns, 170.21 ns] | Hyper 16.12× | hyper |
 | `vector2.subtract` | matched | 2.46 µs [2.38 µs, 2.58 µs] | 101.44 ns [100.36 ns, 103.13 ns] | Hyper 24.27× | hyper |
-| `vector2.wedge` | matched | 4.41 µs [4.39 µs, 4.44 µs] | 151.43 ns [140.11 ns, 179.65 ns] | Hyper 29.11× | hyper |
+| `vector2.wedge` | historical-mismatch | 4.41 µs [4.39 µs, 4.44 µs] | 151.43 ns [140.11 ns, 179.65 ns] | Hyper 29.11× | hyper |
 | `vector3.add` | matched | 1.91 µs [1.88 µs, 1.95 µs] | 151.02 ns [149.14 ns, 236.83 ns] | Hyper 12.63× | hyper |
 | `vector3.cross` | matched | 3.02 µs [3.02 µs, 3.05 µs] | 359.86 ns [358.44 ns, 362.86 ns] | Hyper 8.40× | hyper |
 | `vector3.dot` | historical-mismatch | 2.08 µs [2.06 µs, 2.17 µs] | 172.44 ns [167.72 ns, 176.65 ns] | Hyper 12.05× | hyper |

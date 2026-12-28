@@ -478,12 +478,6 @@ ec_benchmark_fixture *vector_fixture(const std::string &id) {
       const VectorT<CORE::BigRat> result = state->left.cross(state->right);
       benchmark_observe(result);
     });
-  if (suffix == "wedge" && dimension == 2)
-    return fixture([state]() {
-      const CORE::BigRat result =
-          state->left[0] * state->right[1] - state->left[1] * state->right[0];
-      benchmark_observe(result);
-    });
   return 0;
 }
 
@@ -557,19 +551,18 @@ struct ThreePoints2 {
         c(point2(coordinates[4], coordinates[5])) {}
 };
 
-ec_benchmark_fixture *orientation2_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<ThreePoints2> state(new ThreePoints2(coordinates));
-  return fixture([state]() {
-    const int result = ::orientation2d(state->a, state->b, state->c);
-    benchmark_observe(result);
-  });
+// Each determinant fixture has an exactly representable integer result.
+void observe_determinant(const CORE::Expr &value, double expected) {
+  const double result = value.doubleValue();
+  benchmark_observe(result);
+  if (result != expected)
+    throw std::runtime_error("unexpected determinant projection");
 }
 
-ec_benchmark_fixture *area2_fixture(const std::int64_t *coordinates) {
+ec_benchmark_fixture *determinant2_fixture(const std::int64_t *coordinates, double expected) {
   const std::shared_ptr<ThreePoints2> state(new ThreePoints2(coordinates));
-  return fixture([state]() {
-    const CORE::Expr result = ::area(state->a, state->b, state->c);
-    benchmark_observe(result);
+  return fixture([state, expected]() {
+    observe_determinant(::area(state->a, state->b, state->c), expected);
   });
 }
 
@@ -713,25 +706,14 @@ segment2_relation_fixture(int operation, const std::int64_t *coordinates,
   }
 }
 
-struct Incircle2State {
-  ::Point2d a;
-  ::Point2d b;
-  ::Point2d c;
-  ::Point2d query;
-  ::Circle2d circle;
-
-  explicit Incircle2State(const std::int64_t *coordinates)
-      : a(point2(coordinates[0], coordinates[1])),
-        b(point2(coordinates[2], coordinates[3])),
-        c(point2(coordinates[4], coordinates[5])),
-        query(point2(coordinates[6], coordinates[7])), circle(a, b, c) {}
-};
-
 ec_benchmark_fixture *incircle2_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<Incircle2State> state(new Incircle2State(coordinates));
-  return fixture([state]() {
-    const int result = state->circle.side_of(state->query);
-    benchmark_observe(result);
+  const auto state = std::make_shared<ThreePoints2>(coordinates);
+  if (::orientation2d(state->a, state->b, state->c) == 0)
+    return nullptr;
+  const auto query = point2(coordinates[6], coordinates[7]);
+  return fixture([state, query]() {
+    const ::Circle2d circle(state->a, state->b, state->c);
+    observe_relation(circle.side_of(query), 1);
   });
 }
 
@@ -868,13 +850,17 @@ ec_benchmark_fixture *geometry2_fixture(const std::string &id) {
   static const std::int64_t points[] = {0, 0, 3, 4};
   static const std::int64_t point_distance[] = {0, 0, 13, 2, 3, 17, 0, 0};
 
-  if (is(id, "geometry2.orientation"))
-    return orientation2_fixture(triangle);
-  if (is(id, "geometry2.area"))
-    return area2_fixture(triangle);
+  if (is(id, "geometry2.orientation.checked")) {
+    const auto state = std::make_shared<ThreePoints2>(triangle);
+    return fixture([state]() {
+      observe_relation(::orientation2d(state->a, state->b, state->c), 1);
+    });
+  }
+  if (is(id, "geometry2.determinant_projection"))
+    return determinant2_fixture(triangle, 215);
   if (is(id, "geometry2.line_intersection.checked"))
     return line2_intersection_fixture(lines);
-  if (is(id, "geometry2.incircle"))
+  if (is(id, "geometry2.incircle.checked"))
     return incircle2_fixture(incircle);
   if (is(id, "geometry2.circle_line.checked"))
     return circle_line2_fixture(5, circle_line, 1);
@@ -909,24 +895,6 @@ struct FourPoints3 {
         c(point3(coordinates[6], coordinates[7], coordinates[8])),
         d(point3(coordinates[9], coordinates[10], coordinates[11])) {}
 };
-
-ec_benchmark_fixture *orientation3_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<FourPoints3> state(new FourPoints3(coordinates));
-  return fixture([state]() {
-    const int result = ::orientation3d(state->a, state->b, state->c, state->d);
-    benchmark_observe(result);
-  });
-}
-
-ec_benchmark_fixture *volume3_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<FourPoints3> state(new FourPoints3(coordinates));
-  return fixture([state]() {
-    const CORE::Expr result =
-        CORE::Expr(::orientation3d(state->a, state->b, state->c, state->d)) *
-        ::volume(state->a, state->b, state->c, state->d);
-    benchmark_observe(result);
-  });
-}
 
 // Spatial fixtures capture only the operands consumed by the selector.
 // The callers validate the integer count before entering these constructors.
@@ -1095,10 +1063,18 @@ ec_benchmark_fixture *geometry3_fixture(const std::string &id) {
   static const std::int64_t plane_distance[] = {0, 0, 0,  13, 0, 0, 0, 17, 0,
                                                 3, 4, 12};
 
-  if (is(id, "geometry3.orientation"))
-    return orientation3_fixture(tetrahedron);
-  if (is(id, "geometry3.volume"))
-    return volume3_fixture(tetrahedron);
+  if (is(id, "geometry3.orientation.checked")) {
+    const auto state = std::make_shared<FourPoints3>(tetrahedron);
+    return fixture([state]() {
+      observe_relation(::orientation3d(state->a, state->b, state->c, state->d), -1);
+    });
+  }
+  if (is(id, "geometry3.determinant_projection")) {
+    const auto state = std::make_shared<FourPoints3>(tetrahedron);
+    return fixture([state]() {
+      observe_determinant(signed_volume(state->a, state->b, state->c, state->d), -4146);
+    });
+  }
   if (is(id, "geometry3.point_distance"))
     return point3_distance_fixture(points);
   if (is(id, "geometry3.line_point_distance")) {
@@ -1417,6 +1393,10 @@ ec_benchmark_fixture *make_fixture(const std::string &id) {
     return result;
   if (ec_benchmark_fixture *result = complex_fixture(id))
     return result;
+  if (is(id, "vector2.wedge_projection")) {
+    static const std::int64_t wedge[] = {0, 0, 3, -4, 7, 11};
+    return determinant2_fixture(wedge, 61);
+  }
   if (ec_benchmark_fixture *result = vector_fixture(id))
     return result;
   if (ec_benchmark_fixture *result = matrix_fixture(id))

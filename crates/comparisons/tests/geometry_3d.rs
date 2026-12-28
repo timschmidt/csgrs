@@ -6,7 +6,10 @@
 
 use std::cmp::Ordering;
 
-use exactcore_hyper_comparison::{metrics, orientation3, spatial, triangles, volume3};
+use exactcore_hyper_comparison::{
+    determinants::{determinant3_projection, orientation3},
+    metrics, spatial, triangles,
+};
 use hyperlattice::{Matrix3, Point3, Real};
 use hyperlimit::{
     Plane3, PlaneSegmentRelation, PlaneSide, PointSegmentLocation, PredicatePolicy,
@@ -138,7 +141,7 @@ fn orientation_and_signed_tetrahedral_volume_match() {
     for coordinates in cases {
         let [a, b, c, d] = points4(coordinates);
         let hyper_sign = orient3(&a, &b, &c, &d, POLICY).value().unwrap();
-        assert_eq!(orientation3(coordinates), sign_number(hyper_sign));
+        assert_eq!(orientation3(coordinates).unwrap(), sign_number(hyper_sign));
 
         let rows = [
             [&a.x - &d.x, &a.y - &d.y, &a.z - &d.z],
@@ -147,7 +150,7 @@ fn orientation_and_signed_tetrahedral_volume_match() {
         ];
         let hyper_volume = Matrix3::new(rows).determinant().to_f64_lossy().unwrap();
         assert_close(
-            volume3(coordinates),
+            determinant3_projection(coordinates).unwrap(),
             hyper_volume,
             "signed tetrahedral determinant",
         );
@@ -313,7 +316,7 @@ fn plane_point_line_segment_and_plane_relations_match() {
         .value()
         .unwrap();
         assert_eq!(
-            orientation3(coordinates[..12].try_into().unwrap()),
+            orientation3(coordinates[..12].try_into().unwrap()).unwrap(),
             plane_side_number(oriented)
         );
     }
@@ -610,7 +613,7 @@ proptest! {
     fn integer_orientation3_properties_match(coordinates in prop::array::uniform12(-1_000_i64..=1_000)) {
         let [a, b, c, d] = points4(coordinates);
         let hyper = orient3(&a, &b, &c, &d, POLICY).value().unwrap();
-        prop_assert_eq!(orientation3(coordinates), sign_number(hyper));
+        prop_assert_eq!(orientation3(coordinates).unwrap(), sign_number(hyper));
     }
 }
 
@@ -896,4 +899,23 @@ fn native_disjoint_dimensions_are_truthy() {
         ]),
         Ok(true)
     );
+}
+
+/// With D at the origin and C on the positive Z axis, the determinant
+/// reduces to a planar minor of −1. Swapping A and B reverses its sign.
+#[test]
+fn translated_spatial_determinant_retains_unit_after_cancellation() {
+    let m = i64::MAX;
+    for (a, b, expected) in [
+        ([m, m - 1], [m - 1, m - 2], -1),
+        ([m - 1, m - 2], [m, m - 1], 1),
+        ([m, m - 1], [m, m - 1], 0),
+    ] {
+        let coordinates = [a[0], a[1], 0, b[0], b[1], 0, 0, 0, 1, 0, 0, 0];
+        assert_eq!(orientation3(coordinates), Ok(expected));
+        assert_eq!(
+            determinant3_projection(coordinates),
+            Ok(f64::from(expected))
+        );
+    }
 }

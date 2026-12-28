@@ -85,6 +85,12 @@ test("polynomial and geometric eligibility survives Criterion report generation"
       "path.circle_point_membership", "path.circle_circle_relation",
     ]) expected[id + suffix] = "adapted";
   }
+  const measures = ["vector2.wedge", "geometry2.area", "geometry3.volume"];
+  for (const id of measures) expected[id] = "historical-proxy";
+  for (const id of [
+    "vector2.wedge_projection", "geometry2.determinant_projection", "geometry3.determinant_projection",
+    "geometry2.orientation.checked", "geometry3.orientation.checked", "geometry2.incircle.checked",
+  ]) expected[id] = "matched";
   const vectors = [2, 3, 4].flatMap((n) => ["vector" + n + ".norm", "vector" + n + ".dot"]);
   for (const id of vectors) {
     expected[id] = "historical-proxy";
@@ -114,7 +120,7 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     });
     const { rows } = JSON.parse(output);
     const statuses = Object.fromEntries(rows.map((row) => [row.operation, row.semanticStatus]));
-    for (const id of vectors) {
+    for (const id of [...vectors, ...measures]) {
       expected[id] = tier === "adapter" ? "historical-mismatch" : "historical-proxy";
     }
     assert.deepEqual(statuses, {
@@ -161,6 +167,9 @@ test("both memory tables qualify archived polynomial and geometry workloads", ()
   check("path.line_axis_classification", "adapted");
   check("path.circle_segment_intersection", "divergent-family");
   check("triangulation.delaunay_complex", "adapted");
+  for (const id of ["vector2.wedge", "geometry2.area", "geometry3.volume"]) {
+    check(id, "historical-proxy");
+  }
   check("geometry2.between", "historical-mismatch");
   for (const [prefix, count] of [
     ["geometry2.line", 7], ["geometry2.segment", 4], ["geometry3.line", 5],

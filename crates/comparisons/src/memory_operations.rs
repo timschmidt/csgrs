@@ -7,13 +7,12 @@
 use std::cmp::Ordering;
 use std::hint::black_box;
 
-use hyperlattice::{Complex, Matrix3, Vector2, Vector3, Vector4};
-use hyperlimit::{
-    Plane3, PredicatePolicy, incircle2, orient2, orient2d_value, orient3, point_plane_value,
-};
+use hyperlattice::{Complex, Vector2, Vector3, Vector4};
+use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
 use hypermesh::MeshContext;
 use hyperreal::{Rational, Real, RealSign};
 
+use crate::determinant_benchmark as checks;
 use crate::matrix_benchmark::{self as matrices, matrix3, matrix4};
 use crate::vector_benchmark::{self as vectors, VectorProjection};
 use crate::{
@@ -282,6 +281,9 @@ fn complex_runner(id: &str) -> Option<Runner> {
 /// Select a fixed integer vector pair by dimension. The validated operation
 /// selects arithmetic, dot product, norm, planar wedge or spatial cross product.
 fn vector_runner(id: &str) -> Option<Runner> {
+    if id == "vector2.wedge_projection" {
+        return Some(measured(checks::wedge()));
+    }
     if let Some(query) = VectorProjection::find(id) {
         let run = query.hyper_runner();
         return Some(Box::new(move || {
@@ -297,7 +299,6 @@ fn vector_runner(id: &str) -> Option<Runner> {
             Some(Box::new(move || match operation.as_str() {
                 "add" => drop(black_box(&left + &right)),
                 "subtract" => drop(black_box(&left - &right)),
-                "wedge" => drop(black_box(left.wedge(&right))),
                 _ => unreachable!(),
             }))
         }
@@ -381,35 +382,9 @@ fn relation_runner(id: &str) -> Option<Runner> {
 /// Segment distance uses projection bounds to select the closest feature.
 fn geometry2_runner(id: &str) -> Option<Runner> {
     match id {
-        "geometry2.orientation" => {
-            let a = p2(0, 0);
-            let b = p2(13, 2);
-            let query = p2(3, 17);
-            return Some(Box::new(move || {
-                black_box(orient2(&a, &b, &query, POLICY));
-            }));
-        }
-        "geometry2.area" => {
-            let a = p2(0, 0);
-            let b = p2(13, 2);
-            let query = p2(3, 17);
-            return Some(Box::new(move || {
-                drop(black_box(orient2d_value(&a, &b, &query)));
-            }));
-        }
-        _ => {}
-    }
-
-    match id {
-        "geometry2.incircle" => {
-            let a = p2(0, 0);
-            let b = p2(13, 2);
-            let c = p2(3, 17);
-            let query = p2(4, 4);
-            Some(Box::new(move || {
-                black_box(incircle2(&a, &b, &c, &query, POLICY));
-            }))
-        }
+        "geometry2.orientation.checked" => Some(measured(checks::turn(POLICY))),
+        "geometry2.determinant_projection" => Some(measured(checks::area())),
+        "geometry2.incircle.checked" => Some(measured(checks::incircle(POLICY))),
         "geometry2.line_intersection.checked" => Some(measured(planar_benchmark::intersection())),
         "geometry2.circle_line.checked" => Some(measured(planar_benchmark::circle_line(POLICY))),
         "geometry2.circle_segment.checked" => {
@@ -467,29 +442,8 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
 /// distances. Named triangle cases check a certified Boolean on each invocation.
 fn geometry3_runner(id: &str) -> Option<Runner> {
     match id {
-        "geometry3.orientation" => {
-            let a = p3(0, 0, 0);
-            let b = p3(13, 2, 1);
-            let c = p3(3, 17, -2);
-            let d = p3(4, 5, 19);
-            return Some(Box::new(move || {
-                black_box(orient3(&a, &b, &c, &d, POLICY));
-            }));
-        }
-        "geometry3.volume" => {
-            let a = p3(0, 0, 0);
-            let b = p3(13, 2, 1);
-            let c = p3(3, 17, -2);
-            let d = p3(4, 5, 19);
-            return Some(Box::new(move || {
-                let rows = [
-                    [&a.x - &d.x, &a.y - &d.y, &a.z - &d.z],
-                    [&b.x - &d.x, &b.y - &d.y, &b.z - &d.z],
-                    [&c.x - &d.x, &c.y - &d.y, &c.z - &d.z],
-                ];
-                drop(black_box(Matrix3::new(rows).determinant()));
-            }));
-        }
+        "geometry3.orientation.checked" => return Some(measured(checks::orientation(POLICY))),
+        "geometry3.determinant_projection" => return Some(measured(checks::volume())),
         _ => {}
     }
 

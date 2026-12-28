@@ -1,5 +1,10 @@
 # exactCorelib / Hyper complete memory-sweep results
 
+Archived wedge, area and volume measurements projected only the
+one-shot CORE result. The retained circle query used a prebuilt circle.
+The [current determinant fixtures](INTEGRATION.md#signed-measures-and-circle-queries)
+check all six results. Original aggregates retain the old workloads.
+
 The archived vector dot and norm runs projected a scalar only in
 the one-shot CORE adapter. Original aggregates include those runs.
 The [current workloads](INTEGRATION.md#vector-scalar-projections)

@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Signed measures and circle queries (28 December 2026)
+
+**Keep the defining-triple guard and complete projections.** The
+[comparison review](rustdoc-audit.md#signed-measures-and-circle-queries-28-december-2026)
+reproduced two process exits. Checking orientation before constructing
+the native circle makes both inputs recoverable. The retained fixture
+now builds that circle each iteration. Wedge and both determinant
+fixtures now evaluate the native expression through binary64 conversion.
+The wedge also uses the same planar determinant as the one-shot call.
+
+Isolated debug workers measured these CORE payload bytes at
+`8c3371664` and after the change. Traffic includes reallocation
+requests over eight repetitions. All native rows had zero residual.
+
+| Operation | Fixture live | Loop traffic | Peak growth |
+| --- | ---: | ---: | ---: |
+| Planar wedge | 352 → 2,480 | 1,920 → 19,264 | 216 → 2,408 |
+| Planar determinant | 2,472 → 2,480 | 6,272 → 19,264 | 784 → 2,408 |
+| Circle side | 3,384 → 3,272 | 31,872 → 37,248 | 3,584 → 3,584 |
+| Spatial determinant | 4,880 → 4,872 | 54,720 → 63,488 | 5,592 → 7,920 |
+
+The two native orientation fixtures each saved eight bytes with
+unchanged loop traffic and peak growth. Hyper fixture changes ranged
+from −29 to +8 bytes. Hyper traffic, peak growth and residuals
+were unchanged across all six cases. Residuals ranged from 520 to
+2,928 bytes. The oracle and retained object text sections grew by
+626 and 88 bytes. Retained data shrank by 64 bytes. These are
+development artifacts. The change in completed work precludes a
+speed comparison with the archived runs.
+
 ### Vector scalar projections (28 December 2026)
 
 **Keep the rational accumulator and checked projections.** The

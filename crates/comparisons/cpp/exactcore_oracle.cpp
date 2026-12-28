@@ -580,20 +580,20 @@ extern "C" int ec_bareiss_inverse_projection(
     });
 }
 
-extern "C" int ec_orientation2(const std::int64_t *coordinates) {
-    try {
+extern "C" int ec_orientation2(std::size_t count, const std::int64_t *coordinates) {
+    if (!coordinates || count != 6) return -2;
+    return checked_query([&]() -> int {
         return ::orientation2d(point2(coordinates), point2(coordinates + 2), point2(coordinates + 4));
-    } catch (...) {
-        return -2;
-    }
+    });
 }
 
-extern "C" double ec_area2(const std::int64_t *coordinates) {
-    try {
-        return numeric(::area(point2(coordinates), point2(coordinates + 2), point2(coordinates + 4)));
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_determinant2_projection(
+    std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 6 || !out) return -2;
+    return checked_query([&]() -> int {
+        const auto value = ::area(point2(coordinates), point2(coordinates + 2), point2(coordinates + 4));
+        return project(numeric(value), out);
+    });
 }
 
 extern "C" int ec_between2(std::size_t count, const std::int64_t *coordinates) {
@@ -666,17 +666,16 @@ extern "C" int ec_segment2_relation(int operation, std::size_t count,
     });
 }
 
-extern "C" int ec_incircle2(const std::int64_t *coordinates) {
-    try {
+extern "C" int ec_incircle2(std::size_t count, const std::int64_t *coordinates) {
+    if (!coordinates || count != 8) return -2;
+    return checked_query([&]() -> int {
         const ::Point2d a = point2(coordinates);
         const ::Point2d b = point2(coordinates + 2);
         const ::Point2d c = point2(coordinates + 4);
-        const ::Point2d query = point2(coordinates + 6);
-        const ::Circle2d circle(a, b, c);
-        return circle.side_of(query);
-    } catch (...) {
-        return -2;
-    }
+        // The pinned constructor exits the process on zero orientation.
+        if (::orientation2d(a, b, c) == 0) return -3;
+        return ::Circle2d(a, b, c).side_of(point2(coordinates + 6));
+    });
 }
 
 namespace {
@@ -776,25 +775,23 @@ extern "C" int ec_segment2_point_distance_projection(
     });
 }
 
-extern "C" int ec_orientation3(const std::int64_t *coordinates) {
-    try {
+extern "C" int ec_orientation3(std::size_t count, const std::int64_t *coordinates) {
+    if (!coordinates || count != 12) return -2;
+    return checked_query([&]() -> int {
         return ::orientation3d(
             point3(coordinates), point3(coordinates + 3), point3(coordinates + 6), point3(coordinates + 9));
-    } catch (...) {
-        return -2;
-    }
+    });
 }
 
-extern "C" double ec_volume3(const std::int64_t *coordinates) {
-    try {
-        const ::Point3d a = point3(coordinates);
-        const ::Point3d b = point3(coordinates + 3);
-        const ::Point3d c = point3(coordinates + 6);
-        const ::Point3d d = point3(coordinates + 9);
-        return numeric(CORE::Expr(::orientation3d(a, b, c, d)) * ::volume(a, b, c, d));
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_determinant3_projection(
+    std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 12 || !out) return -2;
+    return checked_query([&]() -> int {
+        // The friend signed_volume gives the signed determinant directly.
+        const auto value = signed_volume(point3(coordinates), point3(coordinates + 3),
+                                         point3(coordinates + 6), point3(coordinates + 9));
+        return project(numeric(value), out);
+    });
 }
 
 extern "C" int ec_line3_relation(int operation, std::size_t count, const std::int64_t *coordinates) {

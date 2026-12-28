@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Signed measures and circle queries (2026-12-28)
+
+In the comparison crate, import the five functions below from
+`exactcore_hyper_comparison::determinants`. Handle `Result` before
+reading any sign or projected value. An orientation of −1 is a valid
+answer. Degenerate defining triples for the circle return an error
+with status −3.
+
+| Former root function | Current function | Successful result |
+| --- | --- | --- |
+| `orientation2` | `orientation2` | Planar orientation sign |
+| `area2` | `determinant2_projection` | Binary64 view of twice the signed area |
+| `incircle2` | `incircle2` | Winding-dependent circle side |
+| `orientation3` | `orientation3` | Spatial orientation sign |
+| `volume3` | `determinant3_projection` | Binary64 view of six times signed volume |
+
+C callers pass the number of coordinates before the pointer.
+Replace `ec_area2` and `ec_volume3` with `ec_determinant2_projection`
+and `ec_determinant3_projection`. Both require a final writable
+`double *` and publish a value only on status zero. Update both
+measurement catalogs using the [six new IDs](../crates/comparisons/INTEGRATION.md#signed-measures-and-circle-queries).
+
 ## Vector scalar projections (2026-12-28)
 
 In comparison timing and memory runs, replace the `dot` and `norm`

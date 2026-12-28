@@ -256,6 +256,9 @@ compared.
 
 The oracle and Hyper calls run in the same process with the same integer or
 rational input. Decimal queries compare exact fractions as text.
+[Orientation and circle queries](INTEGRATION.md#signed-measures-and-circle-queries)
+report signs separately from failures. The area and volume observations
+project signed determinants to binary64.
 [Vector and matrix queries](INTEGRATION.md#linear-projections) observe
 binary64 projections, even for rational results. The [scalar vector
 benchmarks](INTEGRATION.md#vector-scalar-projections) check the

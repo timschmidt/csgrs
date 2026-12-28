@@ -76,8 +76,15 @@ int ec_bareiss_inverse_projection(size_t order, const int64_t *values,
                                   double *reported_determinant, double *block,
                                   int *inverse_check);
 
-int ec_orientation2(const int64_t *coordinates);
-double ec_area2(const int64_t *coordinates);
+/* Supply exactly six integers for ABC in XY, twelve for ABCD in XYZ
+ * or eight for the oriented circle ABC and query D in XY. Orientation
+ * and incircle return signs (-1, 0, 1). Incircle rejects collinear ABC
+ * with -3. Determinants project twice the signed area or six times the
+ * signed volume into a separate double only on success (status 0).
+ * Failures are malformed arguments (-2), native exception (-4), caught
+ * allocation failure (-5) or nonfinite projection (-7). */
+int ec_orientation2(size_t count, const int64_t *coordinates);
+int ec_determinant2_projection(size_t count, const int64_t *coordinates, double *out);
 /* Six coordinates A, B, C. Strict betweenness returns a Boolean,
  * with the same argument and exception failures as the relations below. */
 int ec_between2(size_t count, const int64_t *coordinates);
@@ -100,7 +107,7 @@ int ec_segment2_relation(int operation, size_t count, const int64_t *coordinates
  * Distinct parallels (1) and coincident lines (2) leave it untouched.
  * An unresolved coordinate interval spanning zero returns -8. */
 int ec_line2_intersection_projection(size_t count, const int64_t *coordinates, double *output);
-int ec_incircle2(const int64_t *coordinates);
+int ec_incircle2(size_t count, const int64_t *coordinates);
 /* Planar metrics take consecutive XY pairs. Counts are numbers of
  * coordinates. Supply four for two points, center and point or two
  * centers. Supply six for center then endpoints, or endpoints then
@@ -122,8 +129,10 @@ int ec_point2_distance_projection(size_t count, const int64_t *coordinates, doub
 int ec_line2_point_distance_projection(size_t count, const int64_t *coordinates, double *out);
 int ec_segment2_point_distance_projection(size_t count, const int64_t *coordinates, double *out);
 
-int ec_orientation3(const int64_t *coordinates);
-double ec_volume3(const int64_t *coordinates);
+/* See the orientation and determinant contract above. The three rows
+ * of the determinant are A-D, B-D and C-D, in that order. */
+int ec_orientation3(size_t count, const int64_t *coordinates);
+int ec_determinant3_projection(size_t count, const int64_t *coordinates, double *out);
 /* Consecutive XYZ triples. Count is the exact number of integers.
  * Line AB with C (9) tests membership (0). With CD (12) test
  * parallelism (1), skew (2), dimension (3) or coincidence (4).

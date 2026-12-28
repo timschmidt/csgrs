@@ -372,12 +372,12 @@ checks in the feature suites.
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
 | `orientation-2d` | matched | free `orientation2d(a,b,c)` | `orient2` | Both windings, collinearity and 256 randomized integer triples agree |
-| `signed-area-2d` | matched | `area`/`area2` | `orient2d_value` | Both use doubled signed triangle area and agree exactly |
+| `signed-area-2d` | matched | `area` | `orient2d_value` and planar wedge | The projected doubled area agrees on the fixtures, including a wedge of −1 after cancellation. |
 | `between-2d` | matched | strict `between(a,b,c)` | `classify_point_segment` | The middle point must lie in the open segment. The current fixture distinguishes the argument order. |
 | `line-relations-2d` | divergent | member orientation, incidence, parallel/coincident and axis predicates | point/line and vector classifiers | Incidence and ordinary relations agree; exactCore member orientation is reversed and coincident lines report disjoint intersection dimension |
 | `line-intersection-2d` | matched | `Line2d::intersection` | `intersect_supporting_lines2` | Projected points agree on the fixtures. The returned native line object distinguishes coincidence from distinct parallels. |
 | `segment-relations-2d` | divergent | containment, parallel/coincident and line/segment intersections | point/segment and segment/segment classifiers | Nonzero cases agree. [The singleton test](INTEGRATION.md#planar-line-and-segment-observations) gives native dimension one for a single common point. |
-| `incircle-2d` | matched | `incircle` | `incircle2` | Inside/outside/boundary signs agree for both triangle windings |
+| `incircle-2d` | matched | `Circle2d::side_of` | `incircle2` | Winding-dependent signs agree for valid circles. The [adapter](INTEGRATION.md#signed-measures-and-circle-queries) rejects collinear defining points before the native process exit. |
 | `circle-line-segment-2d` | divergent | circle/line distance and segment-boundary relation | `classify_circle_line2`, `classify_circle_segment2` | The native line metric merges secancy and tangency. An ignored regression records the clamping. Segment penetration alone gives no boundary count. |
 | `circle-point-distance` | matched | center distance minus radius | Hyper center norm minus radius / supporting-circle APIs | Signed values agree for the tested points. The bridge now preserves integer radii above 2⁵³ through subtraction. |
 | `circle-pair-distance` | adapted | nonnegative clamped circle separation | circle relation plus explicitly clamped supporting distance | Results agree under clamping; exactCore cannot distinguish tangent from secant/overlapping circles by distance alone |
@@ -399,7 +399,7 @@ checks in [`tests/meshes.rs`](tests/meshes.rs).
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
 | `orientation-3d` | matched | `orientation3d` | `orient3` | Both windings, coplanarity and 256 randomized integer tetrahedra agree |
-| `signed-volume-3d` | matched | `volume3` | determinant of tetrahedron offsets | Signed six-times-volume convention agrees |
+| `signed-volume-3d` | matched | `signed_volume` | determinant of tetrahedron offsets | Projected signed determinants agree on the fixtures, including unit results under both windings. |
 | `line-relations-3d` | matched | incidence, parallel, coplanar, skew and intersection dimension | cross products and `orient3` | The extension point is on the supporting line and outside its finite segment |
 | `segment-relations-3d` | divergent | containment, coincidence, coplanarity and intersections | `classify_point_segment3`, segment intersection classifier | [A singleton within a segment](INTEGRATION.md#spatial-comparison-queries) produces dimension one instead of zero. |
 | `plane-relations-3d` | divergent | point/line/segment/plane side, containment and intersection | `Plane3` predicates and `hypermesh::Plane` | CORE misclassifies equal and transverse planes and reports dimension one for a contained singleton. |

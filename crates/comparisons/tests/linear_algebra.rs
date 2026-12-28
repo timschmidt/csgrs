@@ -9,7 +9,9 @@ use exactcore_hyper_comparison::linear::{
     vector_norm_projection,
 };
 use exactcore_hyper_comparison::matrix_benchmark::{self as matrices, matrix3, matrix4};
-use exactcore_hyper_comparison::{ComplexBinary, area2, complex_binary, complex_norm_squared};
+use exactcore_hyper_comparison::{
+    ComplexBinary, complex_binary, complex_norm_squared, determinants::determinant2_projection,
+};
 use hyperlattice::{Complex, Matrix3, Matrix4, Rational, Real, Vector2, Vector3, Vector4};
 use proptest::prelude::*;
 
@@ -128,7 +130,7 @@ fn vector_arithmetic_dot_norm_wedge_and_cross_match() {
         "vector2 norm",
     );
     assert_close(
-        area2([0, 0, left2[0], left2[1], right2[0], right2[1]]),
+        determinant2_projection([0, 0, left2[0], left2[1], right2[0], right2[1]]).unwrap(),
         a2.wedge(&b2).to_f64_lossy().unwrap(),
         "vector2 wedge",
     );

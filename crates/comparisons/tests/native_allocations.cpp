@@ -103,6 +103,27 @@ int main() {
     assert(ec_bareiss_inverse_projection(2, a, &scalar, result, &check) == 0 && scalar == -2 && check == 2);
     assert(result[0] == 4 && result[1] == -2 && result[2] == -3 && result[3] == 1);
 
+    // Refused input lifts fail separately from valid negative signs.
+    const int64_t triangle[] = {0,0, 13,2, 3,17, 4,4};
+    const int64_t tetrahedron[] = {0,0,0, 13,2,1, 3,17,-2, 4,5,19};
+    remaining = 0;
+    assert(ec_orientation2(6, triangle) == -5 && remaining == -1);
+    assert(ec_orientation2(6, triangle) == 1);
+    remaining = 0;
+    assert(ec_orientation3(12, tetrahedron) == -5 && remaining == -1);
+    assert(ec_orientation3(12, tetrahedron) == -1);
+    remaining = 0;
+    assert(ec_incircle2(8, triangle) == -5 && remaining == -1);
+    assert(ec_incircle2(8, triangle) == 1);
+    remaining = 0;
+    assert(ec_determinant2_projection(6, triangle, &scalar) == -5 && scalar == -2);
+    assert(remaining == -1);
+    assert(ec_determinant2_projection(6, triangle, &scalar) == 0 && scalar == 215);
+    remaining = 0;
+    assert(ec_determinant3_projection(12, tetrahedron, &scalar) == -5 && scalar == 215);
+    assert(remaining == -1);
+    assert(ec_determinant3_projection(12, tetrahedron, &scalar) == 0 && scalar == -4146);
+
     // Failed point construction must leave both coordinates unchanged.
     const int64_t cross[] = {0, 0, 4, 4, 0, 4, 4, 0};
     remaining = 0;

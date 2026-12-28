@@ -5,6 +5,7 @@
 
 use std::cmp::Ordering;
 
+use exactcore_hyper_comparison::determinants::{determinant2_projection, incircle2, orientation2};
 use exactcore_hyper_comparison::lines::{
     Line2IntersectionProjection, between2, line2_coincident, line2_contains, line2_horizontal,
     line2_intersection_projection, line2_orientation, line2_parallel, line2_reported_dimension,
@@ -16,7 +17,6 @@ use exactcore_hyper_comparison::metrics::{
     disk2_line_gap_sign, line2_point_distance_projection, point2_distance_projection,
     segment2_point_distance_projection,
 };
-use exactcore_hyper_comparison::{area2, incircle2, orientation2};
 use hyperlimit::{
     CircleLineRelation, CircleSegmentRelation, LineSide, Point2, PointSegmentLocation,
     PredicatePolicy, SegmentIntersection, Sign, classify_circle_line2, classify_circle_segment2,
@@ -130,7 +130,7 @@ fn orientation_area_line_side_and_collinearity_match() {
             p(coordinates[4], coordinates[5]),
         ];
         let hyper_sign = orient2(&a, &b, &query, POLICY).value().unwrap();
-        assert_eq!(orientation2(coordinates), sign_number(hyper_sign));
+        assert_eq!(orientation2(coordinates).unwrap(), sign_number(hyper_sign));
         assert_eq!(
             line2_orientation(coordinates).unwrap(),
             exactcore_line_side_number(
@@ -139,7 +139,11 @@ fn orientation_area_line_side_and_collinearity_match() {
         );
 
         let hyper_area = orient2d_value(&a, &b, &query).to_f64_lossy().unwrap();
-        assert_close(area2(coordinates), hyper_area, "twice signed area");
+        assert_close(
+            determinant2_projection(coordinates).unwrap(),
+            hyper_area,
+            "twice signed area",
+        );
         assert_eq!(
             line2_contains(coordinates).unwrap(),
             hyper_sign == Sign::Zero,
@@ -344,7 +348,7 @@ fn incircle_sign_matches_for_both_windings_and_boundary() {
     for coordinates in cases {
         let [a, b, c, query] = points(coordinates);
         let hyper = hyper_incircle2(&a, &b, &c, &query, POLICY).value().unwrap();
-        assert_eq!(incircle2(coordinates), sign_number(hyper));
+        assert_eq!(incircle2(coordinates).unwrap(), sign_number(hyper));
     }
 }
 
@@ -479,7 +483,7 @@ proptest! {
         let b = p(coordinates[2], coordinates[3]);
         let c = p(coordinates[4], coordinates[5]);
         let hyper = orient2(&a, &b, &c, POLICY).value().unwrap();
-        prop_assert_eq!(orientation2(coordinates), sign_number(hyper));
+        prop_assert_eq!(orientation2(coordinates).unwrap(), sign_number(hyper));
     }
 
     #[test]
@@ -512,7 +516,7 @@ fn exactcore_line_member_orientation_does_not_match_free_orientation2d() {
 
     assert_eq!(
         line2_orientation(coordinates).unwrap(),
-        orientation2(coordinates)
+        orientation2(coordinates).unwrap()
     );
 }
 
@@ -737,5 +741,43 @@ fn planar_projection_rounds_integer_ties_in_both_directions() {
             segment2_point_distance_projection([0, 0, 0, 1, x, 0]),
             Ok(rounded as f64)
         );
+    }
+}
+
+/// The native constructor exits on zero orientation. Preserve both the
+/// collinear and repeated-point failures and verify the next query works.
+#[test]
+fn degenerate_circle_refuses_construction_without_exiting() {
+    for flat in [
+        [0, 0, 1, 1, 2, 2, 0, 1],
+        [0, 0, 1, 1, 0, 0, 0, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+    ] {
+        let abc = flat[..6].try_into().unwrap();
+        assert_eq!(orientation2(abc), Ok(0));
+        assert_eq!(determinant2_projection(abc), Ok(0.));
+        assert_eq!(
+            incircle2(flat),
+            Err(exactcore_hyper_comparison::OracleError {
+                operation: "incircle2",
+                status: -3
+            })
+        );
+        assert_eq!(incircle2([0, 0, 4, 0, 0, 4, 1, 1]), Ok(1));
+    }
+}
+
+/// The two products in the wedge differ by one. Rounding the inputs
+/// would collapse the turn and the translated circle's defining triangle.
+#[test]
+fn large_planar_coordinates_are_lifted_before_subtraction() {
+    let m = i64::MAX;
+    let triangle = [0, 0, m, m - 1, m - 1, m - 2];
+    assert_eq!(orientation2(triangle), Ok(-1));
+    assert_eq!(determinant2_projection(triangle), Ok(-1.));
+    let x = m - 2;
+    for (q, expected) in [(m - 1, 1), (m, 0), (m - 3, -1)] {
+        assert_eq!(incircle2([x, x, m, x, x, m, q, q]), Ok(expected));
+        assert_eq!(incircle2([x, x, x, m, m, x, q, q]), Ok(-expected));
     }
 }
