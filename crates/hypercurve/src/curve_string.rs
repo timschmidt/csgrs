@@ -155,12 +155,14 @@ impl CurveString2 {
     /// Join consecutive vertices using each starting vertex's bulge. Require
     /// at least two vertices. There is no automatic closing segment, and
     /// invalid segment geometry or connectivity propagates as an error.
+    /// A refused segment buffer returns [`CurveError::StorageUnavailable`].
     pub fn from_bulge_vertices(vertices: &[BulgeVertex2]) -> CurveResult<Self> {
         if vertices.len() < 2 {
             return Err(CurveError::InsufficientVertices);
         }
 
-        let mut segments = Vec::with_capacity(vertices.len() - 1);
+        let mut segments =
+            crate::storage::require_slots(crate::storage::workspace(vertices.len() - 1))?;
         for adjacent in vertices.windows(2) {
             segments.push(adjacent[0].segment_to(&adjacent[1])?);
         }

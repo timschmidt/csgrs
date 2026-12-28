@@ -1,6 +1,13 @@
-//! Polyline-to-curve reconstruction.
+//! Exact straight-edge import and approximate polyline reconstruction.
 //!
-//! The routines in this module are intentionally lossy import helpers. They
+//! Direct line and ring constructors retain native coordinates or embed
+//! finite binary64 values exactly. No curve fitting takes place there.
+//! A refused row, sample, span, vertex or segment buffer returns
+//! [`CurveError::StorageUnavailable`]. Region recovery reports that reason
+//! as a construction blocker. These checks do not bound allocations in
+//! scalar operations, contour caches or caller-supplied iterators.
+//!
+//! The fitting routines are intentionally lossy import helpers. They
 //! live at the IO boundary: sampled points are inspected through finite `f64`
 //! approximations, then promoted back into native line and circular-arc
 //! segments once a run has been classified. The retained endpoints keep their
@@ -14,6 +21,7 @@
 
 use std::f64::consts::PI;
 
+use crate::storage::{self, require_slots, workspace};
 use hyperreal::Real;
 
 use crate::{
@@ -133,18 +141,31 @@ impl BulgeVertex2 {
     }
 }
 
+/// Collect coordinate rows in order. Reserve the lower size hint and
+/// check later growth as well, including for iterators without a bound.
+fn coordinate_rows<T>(points: impl IntoIterator<Item = [T; 2]>) -> CurveResult<Vec<[T; 2]>> {
+    let iter = points.into_iter();
+    let mut rows = require_slots(workspace(iter.size_hint().0))?;
+    for row in iter {
+        require_slots(storage::push(&mut rows, row))?;
+    }
+    Ok(rows)
+}
+
 impl CurveString2 {
     /// Constructs an open line-segment curve string from hyperreal points.
     ///
     /// This is the native counterpart to [`CurveString2::from_finite_line_string`].
     /// It keeps already-promoted coordinates in `Real` form and builds exact-aware
-    /// line segments directly.
+    /// line segments directly. Supply at least two points. A known zero
+    /// chord fails instead of being skipped. A refused segment list returns
+    /// [`CurveError::StorageUnavailable`].
     pub fn from_real_line_string(points: &[[Real; 2]]) -> CurveResult<Self> {
         if points.len() < 2 {
             return Err(CurveError::InsufficientVertices);
         }
 
-        let mut segments = Vec::with_capacity(points.len() - 1);
+        let mut segments = require_slots(workspace(points.len() - 1))?;
         for edge in points.windows(2) {
             let start = point_from_real_xy(&edge[0]);
             let end = point_from_real_xy(&edge[1]);
@@ -155,12 +176,14 @@ impl CurveString2 {
     }
 
     /// Constructs an open line-segment curve string from an iterator of
-    /// hyperreal points.
+    /// hyperreal points. Collect the rows before applying
+    /// [`Self::from_real_line_string`]. A refused reservation stops
+    /// iteration and returns [`CurveError::StorageUnavailable`].
     pub fn from_real_point_iter<I>(points: I) -> CurveResult<Self>
     where
         I: IntoIterator<Item = [Real; 2]>,
     {
-        let points = points.into_iter().collect::<Vec<_>>();
+        let points = coordinate_rows(points)?;
         Self::from_real_line_string(&points)
     }
 
@@ -172,13 +195,14 @@ impl CurveString2 {
     /// exact-computation discipline. Adjacent equal finite points contribute no edge.
     /// An all-duplicate sequence of at least two points returns `EmptyCurveString`.
     /// Unlike [`CurveString2::reconstruct_from_polyline`], this constructor
-    /// makes no attempt to infer arcs from samples.
+    /// makes no attempt to infer arcs from samples. A refused segment
+    /// list returns [`CurveError::StorageUnavailable`].
     pub fn from_finite_line_string(points: &[[f64; 2]]) -> CurveResult<Self> {
         if points.len() < 2 {
             return Err(CurveError::InsufficientVertices);
         }
 
-        let mut segments = Vec::with_capacity(points.len() - 1);
+        let mut segments = require_slots(workspace(points.len() - 1))?;
         for edge in points.windows(2) {
             let start = point_from_finite_xy(edge[0])?;
             let end = point_from_finite_xy(edge[1])?;
@@ -196,12 +220,13 @@ impl CurveString2 {
     /// [`CurveString2::from_finite_line_string`] for callers that generate
     /// finite boundary samples lazily. The samples are still a boundary import:
     /// they are collected, promoted to [`Real`], and stored as native line
-    /// geometry before topology-sensitive work proceeds. This follows exact-computation discipline.
+    /// geometry before topology-sensitive work proceeds. A refused row buffer stops
+    /// iteration with [`CurveError::StorageUnavailable`].
     pub fn from_finite_point_iter<I>(points: I) -> CurveResult<Self>
     where
         I: IntoIterator<Item = [f64; 2]>,
     {
-        let points = points.into_iter().collect::<Vec<_>>();
+        let points = coordinate_rows(points)?;
         Self::from_finite_line_string(&points)
     }
 
@@ -232,6 +257,9 @@ impl Contour2 {
     /// A repeated final point equal to the first point is accepted and removed
     /// before native contour construction. Unlike [`Contour2::from_finite_ring`],
     /// this constructor does not cross a primitive-float boundary.
+    /// The closing copy is recognized by representation equality. At least
+    /// three rows must remain. Other known zero-length edges are errors.
+    /// Refused vertex and segment buffers return [`CurveError::StorageUnavailable`].
     pub fn from_real_ring(points: &[[Real; 2]]) -> CurveResult<Self> {
         Self::from_real_ring_with_fill_rule(points, FillRule::NonZero)
     }
@@ -256,11 +284,12 @@ impl Contour2 {
             return Err(CurveError::InsufficientVertices);
         }
 
-        let vertices = points
-            .iter()
-            .take(end)
-            .map(|point| BulgeVertex2::new(point_from_real_xy(point), Real::zero()))
-            .collect::<Vec<_>>();
+        let mut vertices = require_slots(workspace(end))?;
+        vertices.extend(
+            points[..end]
+                .iter()
+                .map(|point| BulgeVertex2::new(point_from_real_xy(point), Real::zero())),
+        );
         Self::from_bulge_vertices_with_fill_rule(&vertices, fill_rule)
     }
 
@@ -270,6 +299,9 @@ impl Contour2 {
     /// before native contour construction. This is the closed-ring counterpart
     /// to [`CurveString2::from_finite_line_string`]; it imports finite boundary
     /// coordinates as exact-aware line topology without fitting arcs.
+    /// Adjacent duplicate points collapse, including across the seam.
+    /// At least three rows must remain. Nonfinite coordinates are rejected.
+    /// A refused point or segment list returns [`CurveError::StorageUnavailable`].
     pub fn from_finite_ring(points: &[[f64; 2]]) -> CurveResult<Self> {
         Self::from_finite_ring_with_fill_rule(points, FillRule::NonZero)
     }
@@ -284,8 +316,8 @@ impl Contour2 {
             return Err(CurveError::InsufficientVertices);
         }
 
-        let (retained_points, _) = finite_ring_points(points)?;
-        let mut segments = Vec::with_capacity(retained_points.len());
+        let retained_points = finite_ring_points(points)?;
+        let mut segments = require_slots(workspace(retained_points.len()))?;
         for index in 0..retained_points.len() {
             let start = retained_points[index].clone();
             let end = retained_points[(index + 1) % retained_points.len()].clone();
@@ -308,6 +340,8 @@ impl Contour2 {
     ///
     /// The input may include or omit a repeated final point equal to the first
     /// point. Reconstruction is performed on the explicit closed sample chain.
+    /// At least three samples must survive duplicate removal. Failure to
+    /// reserve closure or fitting storage returns [`CurveError::StorageUnavailable`].
     pub fn reconstruct_from_closed_polyline(
         points: &[Point2],
         options: PolylineReconstructionOptions,
@@ -334,10 +368,10 @@ impl Contour2 {
             return Err(CurveError::InsufficientVertices);
         }
 
-        let mut closed_samples = samples.clone();
-        closed_samples.push(samples[0].clone());
-        let spans = reconstruct_spans(&closed_samples, options)?;
-        let vertices = bulge_vertices_from_reconstruction_spans(&closed_samples, &spans)?;
+        require_slots(storage::reserve_for_append(&mut samples, 1))?;
+        samples.push(samples[0].clone());
+        let spans = reconstruct_spans(&samples, options)?;
+        let vertices = bulge_vertices_from_reconstruction_spans(&samples, &spans)?;
         let curve = CurveString2::from_bulge_vertices(&vertices)?;
         Self::try_new_with_fill_rule(curve.into_segments(), fill_rule)
     }
@@ -353,6 +387,9 @@ impl CurveRegion2 {
     /// Invalid reconstruction options also fail for an empty profile list.
     /// Reconstruction is lossy relative to the original source curves; the
     /// resulting exact set is defined by the reconstructed line/arc contours.
+    /// A refused profile or fitting buffer blocks construction with
+    /// [`crate::UncertaintyReason::StorageUnavailable`]. No partial profile
+    /// escapes if a hole fails after its exterior succeeds.
     pub fn recover_from_finite_profiles(
         profiles: &[FiniteRegionProfile2],
         options: PolylineReconstructionOptions,
@@ -372,9 +409,16 @@ impl CurveRegion2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
         let options = options.validate().map_err(curve_region_recovery_error)?;
-        let mut material_contours = Vec::with_capacity(profiles.len());
-        let hole_count = profiles.iter().map(|profile| profile.holes().len()).sum();
-        let mut hole_contours = Vec::with_capacity(hole_count);
+        let mut material_contours =
+            require_slots(workspace(profiles.len())).map_err(curve_region_recovery_error)?;
+        let hole_count = profiles
+            .iter()
+            .try_fold(0usize, |total, profile| {
+                total.checked_add(profile.holes().len())
+            })
+            .ok_or_else(|| curve_region_recovery_error(CurveError::StorageUnavailable))?;
+        let mut hole_contours =
+            require_slots(workspace(hole_count)).map_err(curve_region_recovery_error)?;
 
         for profile in profiles {
             material_contours.push(recover_finite_ring(profile.material(), options)?);
@@ -398,13 +442,7 @@ fn recover_finite_ring(
             "curve-region recovery requires explicitly closed finite rings".into(),
         )));
     }
-    let points = ring
-        .points()
-        .iter()
-        .copied()
-        .map(point_from_finite_xy)
-        .collect::<CurveResult<Vec<_>>>()
-        .map_err(curve_region_recovery_error)?;
+    let points = promote_finite_points(ring.points()).map_err(curve_region_recovery_error)?;
     Contour2::reconstruct_from_closed_polyline(&points, options)
         .map_err(curve_region_recovery_error)
 }
@@ -414,48 +452,31 @@ fn curve_region_recovery_error(cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(CurveOperation2::Construction, CurveFamily2::Line, cause)
 }
 
-/// Validate all coordinates, count cyclic duplicate edges and promote the surviving vertices. A ring needs at least three positions after deduplication.
-fn finite_ring_points(points: &[[f64; 2]]) -> CurveResult<(Vec<Point2>, usize)> {
-    if points
-        .iter()
-        .flatten()
-        .any(|coordinate| !coordinate.is_finite())
-    {
-        return Err(CurveError::NonFiniteReconstructionPoint);
-    }
+/// Promote every finite coordinate pair in order without fitting or
+/// removing duplicates. A rejected coordinate discards the entire prefix.
+fn promote_finite_points(points: &[[f64; 2]]) -> CurveResult<Vec<Point2>> {
+    require_slots(storage::collect_exact(
+        points.iter().copied().map(point_from_finite_xy),
+    )?)
+}
 
-    let same_point = |left: &[f64; 2], right: &[f64; 2]| left[0] == right[0] && left[1] == right[1];
-    let discarded_duplicate_count = points
-        .iter()
-        .zip(points.iter().cycle().skip(1))
-        .take(points.len())
-        .filter(|(start, end)| same_point(start, end))
-        .count();
-
-    let mut unique_points = Vec::with_capacity(points.len());
-    for point in points {
-        if unique_points
-            .last()
-            .is_some_and(|previous| same_point(previous, point))
-        {
-            continue;
-        }
-        unique_points.push(*point);
-    }
-    if unique_points.len() > 1
-        && same_point(&unique_points[0], &unique_points[unique_points.len() - 1])
-    {
-        unique_points.pop();
-    }
-    if unique_points.len() < 3 {
+/// Collapse cyclic and adjacent duplicates before exact promotion. Use
+/// the projection normalizer but report nonfinite input as an import error.
+fn finite_ring_points(points: &[[f64; 2]]) -> CurveResult<Vec<Point2>> {
+    let vertices =
+        crate::finite_projection::normalize_finite_ring_vertices(points).map_err(|cause| {
+            match cause {
+                CurveError::NonFiniteProjectionPoint => CurveError::NonFiniteReconstructionPoint,
+                CurveError::UncertainFiniteCurveProjection { reason } => {
+                    storage::proof_error(reason)
+                }
+                other => other,
+            }
+        })?;
+    if vertices.len() < 3 {
         return Err(CurveError::InsufficientVertices);
     }
-
-    let points = unique_points
-        .into_iter()
-        .map(point_from_finite_xy)
-        .collect::<CurveResult<Vec<_>>>()?;
-    Ok((points, discarded_duplicate_count))
+    promote_finite_points(&vertices)
 }
 
 /// Copy retained span starts and finite fitted bulges, then append the final endpoint with zero outgoing bulge.
@@ -463,7 +484,11 @@ fn bulge_vertices_from_reconstruction_spans(
     samples: &[SamplePoint],
     spans: &[Span],
 ) -> CurveResult<Vec<BulgeVertex2>> {
-    let mut vertices = Vec::with_capacity(spans.len() + 1);
+    let count = spans
+        .len()
+        .checked_add(1)
+        .ok_or(CurveError::StorageUnavailable)?;
+    let mut vertices = require_slots(workspace(count))?;
     for span in spans {
         vertices.push(BulgeVertex2::new(
             samples[span.start].point.clone(),
@@ -526,7 +551,7 @@ fn sample_open_points(
     points: &[Point2],
     options: PolylineReconstructionOptions,
 ) -> CurveResult<Vec<SamplePoint>> {
-    let mut samples = Vec::with_capacity(points.len());
+    let mut samples = require_slots(workspace(points.len()))?;
     for point in points {
         let sample = sample_point(point)?;
         if samples.last().is_some_and(|previous| {
@@ -620,7 +645,7 @@ fn reconstruct_spans(
             ));
         }
         start = span.end;
-        spans.push(span);
+        require_slots(storage::push(&mut spans, span))?;
     }
 
     Ok(spans)
@@ -834,4 +859,143 @@ fn distance_to_center(point: &SamplePoint, circle: &Circle) -> f64 {
 /// Return the signed double area of the ordered sample triangle in binary64.
 fn signed_area2(a: &SamplePoint, b: &SamplePoint, c: &SamplePoint) -> f64 {
     (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+/// Interruption and retry at the boundary between coordinate import,
+/// finite fitting and native region admission.
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use crate::storage::{interrupt_growth, interrupt_workspace_for, refuse_workspace_for};
+    use crate::test_support::{certified, point};
+    use crate::{FiniteProjectionOptions, UncertaintyReason};
+
+    /// The closing row repeats the first vertex. Exact import keeps all
+    /// four sides and the chosen winding rule after either buffer fails.
+    #[test]
+    fn real_ring_storage_preserves_closure() {
+        let rows = [[0, 0], [4, 0], [4, 2], [0, 2], [0, 0]].map(|p| p.map(Real::from));
+        let ring = || Contour2::from_real_ring_with_fill_rule(&rows, FillRule::EvenOdd);
+        for failure in [
+            refuse_workspace_for::<BulgeVertex2, _>(4, ring),
+            refuse_workspace_for::<Segment2, _>(4, ring),
+        ] {
+            assert_eq!(failure.unwrap_err(), CurveError::StorageUnavailable);
+        }
+        let contour = ring().unwrap();
+        assert_eq!(contour.fill_rule(), FillRule::EvenOdd);
+        assert_eq!(contour.segments().len(), 4);
+        assert_eq!(contour.signed_area().unwrap(), Some(Real::from(8)));
+    }
+
+    /// Both cyclic and adjacent duplicate rows disappear before promotion.
+    /// A refused buffer must not masquerade as an insufficient point count.
+    #[test]
+    fn finite_ring_storage_preserves_dyadic_vertices() {
+        let rows = [[0., 0.], [0.5, 0.], [0.5, 0.], [0., 4.], [0., 0.]];
+        let ring = || Contour2::from_finite_ring(&rows);
+        for failure in [
+            refuse_workspace_for::<[f64; 2], _>(4, ring),
+            refuse_workspace_for::<Point2, _>(3, ring),
+            refuse_workspace_for::<Segment2, _>(3, ring),
+        ] {
+            assert_eq!(failure.unwrap_err(), CurveError::StorageUnavailable);
+        }
+        let contour = ring().unwrap();
+        assert_eq!(contour.segments().len(), 3);
+        assert_eq!(contour.signed_area().unwrap(), Some(Real::one()));
+    }
+
+    /// Refuse the iterator rows and the final open string separately.
+    /// Neither stage may turn a rejected edge into a shorter success.
+    #[test]
+    fn line_string_storage_preserves_both_edges() {
+        let rows = [[0, 0], [2, 0], [2, 1]];
+        let native = || CurveString2::from_real_point_iter(rows.map(|p| p.map(Real::from)));
+        let finite = || CurveString2::from_finite_point_iter(rows.map(|p| p.map(f64::from)));
+        for failure in [
+            refuse_workspace_for::<[Real; 2], _>(3, native),
+            refuse_workspace_for::<[f64; 2], _>(3, finite),
+            refuse_workspace_for::<Segment2, _>(2, native),
+            refuse_workspace_for::<Segment2, _>(2, finite),
+            interrupt_growth::<[Real; 2], _>(0, None, || {
+                CurveString2::from_real_point_iter(
+                    rows.map(|p| p.map(Real::from)).into_iter().filter(|_| true),
+                )
+            }),
+        ] {
+            assert_eq!(failure.unwrap_err(), CurveError::StorageUnavailable);
+        }
+        let path = native().unwrap();
+        assert_eq!(path.len(), 2);
+        assert_eq!(path, finite().unwrap());
+    }
+
+    /// The extra closing sample, span list, bulges and final segments
+    /// are separate allocations. Retry must recover all four sides.
+    #[test]
+    fn closed_fit_storage_preserves_the_last_side() {
+        let rows = [point(0, 0), point(4, 0), point(4, 2), point(0, 2)];
+        let fit = || {
+            Contour2::reconstruct_from_closed_polyline(
+                &rows,
+                PolylineReconstructionOptions::DEFAULT,
+            )
+        };
+        for failure in [
+            refuse_workspace_for::<SamplePoint, _>(4, fit),
+            interrupt_growth::<SamplePoint, _>(0, None, fit),
+            interrupt_growth::<Span, _>(0, None, fit),
+            refuse_workspace_for::<BulgeVertex2, _>(5, fit),
+            refuse_workspace_for::<Segment2, _>(4, fit),
+        ] {
+            assert_eq!(failure.unwrap_err(), CurveError::StorageUnavailable);
+        }
+        let contour = fit().unwrap();
+        assert_eq!(contour.segments().len(), 4);
+        assert_eq!(contour.signed_area().unwrap(), Some(Real::from(8)));
+    }
+
+    /// Failure while fitting a hole must block the whole construction.
+    /// The same projected rings recover area 24 − 2 under either policy.
+    #[test]
+    fn profile_storage_preserves_the_hole_and_receipt() {
+        let rectangle = |rows: [[i32; 2]; 4]| {
+            Contour2::from_real_ring(&rows.map(|p| p.map(Real::from))).unwrap()
+        };
+        let region = CurveRegion2::try_from_native_contours(
+            vec![rectangle([[0, 0], [6, 0], [6, 4], [0, 4]])],
+            vec![rectangle([[1, 1], [1, 2], [3, 2], [3, 1]])],
+        )
+        .unwrap();
+        let profiles = region
+            .project_to_finite_profiles(&FiniteProjectionOptions::try_new(0.01).unwrap())
+            .unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].holes().len(), 1);
+        let count = profiles[0].holes()[0].points().len();
+        assert_eq!(profiles[0].material().points().len(), count);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let recover = || {
+                CurveRegion2::recover_from_finite_profiles_with_policy(
+                    &profiles,
+                    PolylineReconstructionOptions::DEFAULT,
+                    &policy,
+                )
+            };
+            for refusal in [
+                refuse_workspace_for::<Contour2, _>(1, recover),
+                interrupt_workspace_for::<Contour2, _>(1, 1, None, recover),
+                interrupt_workspace_for::<Point2, _>(count, 1, None, recover),
+            ] {
+                assert!(matches!(refusal, Err(ExactCurveError::Blocked(b))
+                    if b.operation() == CurveOperation2::Construction
+                    && b.family() == Some(CurveFamily2::Line)
+                    && b.reason() == UncertaintyReason::StorageUnavailable));
+            }
+            let restored = certified(recover().unwrap());
+            assert_eq!(restored.filled_area().unwrap(), Some(Real::from(22)));
+            assert_eq!(restored.boundary_profiles().unwrap()[0].holes().len(), 1);
+        }
+    }
 }

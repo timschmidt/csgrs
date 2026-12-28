@@ -2381,18 +2381,47 @@ fn curve_path_from_native_contour(
     contour.validate_connections(policy).map_err(|cause| {
         ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
     })?;
-    let curves = contour
-        .segments()
-        .iter()
-        .map(|segment| match segment {
-            Segment2::Line(line) => crate::Curve2::from(line.clone()),
-            Segment2::Arc(arc) => crate::Curve2::from(arc.clone()),
-        })
-        .collect();
-    Ok(CurvePath2::from_certified_closed_curves(
-        curves,
+    promote_closed_segments(contour.segments().iter().cloned(), policy)
+}
+
+/// Reserve one path per contour and preserve input order. A failed
+/// promotion drops all earlier paths before fill or nesting decisions.
+fn promote_native_contours(
+    contours: &[Contour2],
+    policy: &CurveContext,
+) -> ExactCurveResult<Vec<CurvePath2>> {
+    ExactCurveError::decided(
+        CurveOperation2::Construction,
+        storage::collect_exact(
+            contours
+                .iter()
+                .map(|contour| curve_path_from_native_contour(contour, policy)),
+        )?,
+    )
+}
+
+/// Preserve the certified joins and traversal of one nonempty ring.
+/// A refused span owner identifies its family. The curve list and
+/// completed path owner belong to the whole loop.
+fn promote_closed_segments(
+    segments: impl ExactSizeIterator<Item = Segment2>,
+    policy: &CurveContext,
+) -> ExactCurveResult<CurvePath2> {
+    let op = CurveOperation2::Construction;
+    let curves = storage::collect_exact(segments.map(|segment| {
+        let geometry = match segment {
+            Segment2::Line(line) => CurveGeometry2::Line(line),
+            Segment2::Arc(arc) => CurveGeometry2::CircularArc(arc),
+        };
+        let family = geometry.family();
+        Curve2::promote_native(geometry)
+            .map_err(|cause| ExactCurveError::invalid(op, family, cause))
+    }))?;
+    CurvePath2::from_certified_closed_curves(
+        ExactCurveError::decided(op, curves)?,
         policy.retained_object_policy(),
-    ))
+    )
+    .map_err(|cause| ExactCurveError::invalid_unattributed(op, cause))
 }
 
 /// Group paths by role when each has a native line or arc view. A full-circle segment or
@@ -2466,20 +2495,14 @@ fn arrange_unordered_native_segments_raw(
         };
         ExactCurveError::blocked(CurveOperation2::Construction, family, reason)
     })?;
-    let paths = rings
-        .into_iter()
-        .map(|ring| {
-            CurvePath2::from_certified_closed_curves(
-                ring.into_iter()
-                    .map(|segment| match segment {
-                        Segment2::Line(line) => Curve2::from(line),
-                        Segment2::Arc(arc) => Curve2::from(arc),
-                    })
-                    .collect(),
-                policy.retained_object_policy(),
-            )
-        })
-        .collect::<Vec<_>>();
+    let paths = ExactCurveError::decided(
+        CurveOperation2::Construction,
+        storage::collect_exact(
+            rings
+                .into_iter()
+                .map(|ring| promote_closed_segments(ring.into_iter(), policy)),
+        )?,
+    )?;
     let mut raw = CurveRegion2::try_from_boundary_paths_raw(&paths, policy)?;
     if !raw.is_empty() {
         raw.data_mut_for_construction()
@@ -2580,7 +2603,9 @@ impl CurveRegion2 {
     /// material on the left. In general the result can have different loops
     /// and junctions from the supplied contours. An undecided merge leaves
     /// the contour intact. Storage refusal or exhausted work during
-    /// compaction blocks admission, including for a hole.
+    /// compaction blocks admission, including for a hole. During promotion
+    /// a refused parameter root or curve owner names the affected family.
+    /// Refusing the path buffer or shared path owner blocks the whole loop.
     pub fn try_from_native_contours(
         material_contours: Vec<Contour2>,
         hole_contours: Vec<Contour2>,
@@ -2789,10 +2814,7 @@ impl CurveRegion2 {
             CurveOperation2::Construction,
             crate::policy::decided_after_work(()),
         )?;
-        let paths = contours
-            .iter()
-            .map(|contour| curve_path_from_native_contour(contour, policy))
-            .collect::<ExactCurveResult<Vec<_>>>()?;
+        let paths = promote_native_contours(contours, policy)?;
         Self::try_from_boundary_paths_with_policy(&paths, fill_rule, policy)
     }
 
@@ -2806,10 +2828,7 @@ impl CurveRegion2 {
         contours: &[Contour2],
         policy: &CurveContext,
     ) -> ExactCurveResult<Classification<NativeLoopNesting2>> {
-        let paths = contours
-            .iter()
-            .map(|contour| curve_path_from_native_contour(contour, policy))
-            .collect::<ExactCurveResult<Vec<_>>>()?;
+        let paths = promote_native_contours(contours, policy)?;
         let region = Self::try_from_boundary_paths_raw(&paths, policy)?;
         region
             .native_loop_nesting_raw(policy)
@@ -4763,17 +4782,23 @@ impl CurveRegion2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<Classification<Vec<CurvePath2>>> {
         self.validate_regularized_topology_replay(operation, policy)?;
-        let mut paths = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut paths = ExactCurveError::decided(
+            operation,
+            storage::workspace(self.data.boundary_loops.len()),
+        )?;
         for boundary_loop in &self.data.boundary_loops {
-            let curves = boundary_loop.curves().to_vec();
+            let curves =
+                ExactCurveError::decided(operation, storage::copy(boundary_loop.curves()))?;
             let retained_policy = boundary_loop
                 .connectivity_policy
                 .or(self.data.normalized_policy())
                 .filter(|retained| policy.accepts_retained_policy(*retained));
             let path = if let Some(retained) = retained_policy {
                 CurvePath2::from_certified_closed_curves(curves, retained)
+                    .map_err(|cause| ExactCurveError::invalid_unattributed(operation, cause))?
             } else if self.data.strict_materialized_connectivity_certified {
                 CurvePath2::from_structurally_closed_curves(curves)
+                    .map_err(|cause| ExactCurveError::invalid_unattributed(operation, cause))?
             } else {
                 CurvePath2::try_new_raw(curves, policy)
                     .map_err(|error| error.with_operation(operation))?

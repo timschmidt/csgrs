@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Ring import and reconstruction storage (2026-12-28)
+
+Keep the original coordinates when handling a failed polygon import.
+Retry with more available storage. A failed material or hole cannot
+be treated as empty. Callers can distinguish these outcomes without
+parsing a diagnostic string.
+
+- Direct Hypercurve ring, string and fitting buffers report
+  `CurveError::StorageUnavailable`.
+- Profile recovery and native curve promotion carry storage refusal
+  as an `ExactCurveError::Blocked` with the operation and, where
+  applicable, the family. Refusal of a path owner during reversal
+  or similarity transport identifies that operation.
+- CSGRS retains native causes. Its own material slot, strict ring
+  key and cache entry reservations can return
+  `ValidationError::AllocationFailed`. The category for these
+  refusals is `ValidationErrorKind::ResourceUnavailable`.
+
+No signature or file format changes. These cases cover specific
+buffers and shared owners. Scalar internals, other curve constructors
+and arbitrary iterators can still allocate independently. The
+[ring audit](research/rustdoc-audit.md#ring-import-and-reconstruction-storage-28-december-2026)
+records the tested paths and limits.
+
 ## Gerber straight strokes and circular cap joints (2026-12-28)
 
 Regenerate derived layers and checksums for nonzero D01 draws,

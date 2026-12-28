@@ -23,8 +23,8 @@ use std::cmp::Ordering;
 thread_local! {
     /// Up to 64 successful strict ring constructions, oldest insertion first.
     ///
-    /// Keys own the exact coordinate rows and are compared with `Real` equality,
-    /// without a policy-directed geometric equivalence query. Hits do not refresh
+    /// Keys own the exact coordinate rows and are compared with `Real` equality
+    /// by representation. A failed match leaves geometric equality open. Hits do not refresh
     /// insertion order. This bounds entry count, not retained bytes or proof work.
     static REGION_RING_CACHE: RefCell<Vec<(Vec<[Real; 2]>, CurveRegion2)>> =
         const { RefCell::new(Vec::new()) };
@@ -78,6 +78,9 @@ fn compare_with(
 /// decision scope. Only successful strict requests insert entries; approximate
 /// requests may reuse those entries but cannot populate the cache. The native
 /// constructors own ring validity and filled-region semantics.
+/// Reserve the material slot, owned key and cache growth before publishing
+/// each result. Failure leaves the FIFO unchanged, even at eviction.
+/// This covers vector storage only. Scalar clones may allocate separately.
 fn ring_with(
     points: &[[Real; 2]],
     decisions: &GeometryDecisions,
@@ -93,20 +96,25 @@ fn ring_with(
     }
     let region = decisions.exact_curve(|| -> Result<_, ValidationError> {
         let contour = Contour2::from_real_ring(points)?;
-        Ok(CurveRegion2::try_from_native_material_contours(vec![
-            contour,
-        ])?)
+        let mut material = solid::reserved(1)?;
+        material.push(contour);
+        Ok(CurveRegion2::try_from_native_material_contours(material)?)
     })?;
     // Only successful strict proofs enter this thread-local, 64-entry FIFO.
     // Owned exact coordinate keys and cloned regions preserve input identity.
     // Approximate requests may reuse a strict proof, but never populate it.
     if decisions.predicate_policy() == hyperlimit::PredicatePolicy::STRICT {
-        REGION_RING_CACHE.with_borrow_mut(|entries| {
+        let mut key = solid::reserved(points.len())?;
+        key.extend_from_slice(points);
+        REGION_RING_CACHE.with_borrow_mut(|entries| -> Result<(), ValidationError> {
             if entries.len() == 64 {
                 entries.remove(0);
+            } else {
+                solid::reserve_additional(entries, 1)?;
             }
-            entries.push((points.to_vec(), region.clone()));
-        });
+            entries.push((key, region.clone()));
+            Ok(())
+        })?;
     }
     Ok(region)
 }
@@ -487,7 +495,11 @@ pub fn polygon(points: &[[Real; 2]]) -> Result<CurveRegion2, ValidationError> {
 /// Publishes a filled ring with the selected policy and aggregate certainty.
 ///
 /// Native contour and region admission validate the coordinate rows; invalid
-/// or empty rings remain errors. A successful strict cache entry may be reused.
+/// or empty rings remain errors. Both policies can reuse a successful strict
+/// result for the same coordinate representations in the same order.
+/// Only strict requests populate the cache. Failure to reserve the material
+/// slot, cache key or entry returns [`ValidationError::AllocationFailed`].
+/// Native contour failures keep their original cause.
 pub fn polygon_with_context(
     points: &[[Real; 2]],
     context: GeometryContext,

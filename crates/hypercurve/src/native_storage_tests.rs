@@ -321,3 +321,95 @@ fn quadratic_promotion_storage() {
         Point2::new(Real::one(), ratio(2, 3))
     );
 }
+
+/// Promote a diameter followed by the upper semicircle. Refusals on the
+/// second segment must retain its circular family and drop the first
+/// segment's private lineage. A path-level refusal has no single family.
+#[test]
+fn native_ring_owner_retry() {
+    use crate::storage::{interrupt_owner, refuse_workspace_for};
+    use crate::{Contour2, CurveRegion2, RegionPointLocation, Segment2, UncertaintyReason};
+
+    let contour = Contour2::try_new(vec![
+        Segment2::Line(LineSeg2::try_new(p(-2, 0), p(2, 0)).unwrap()),
+        Segment2::Arc(CircularArc2::try_from_center(p(2, 0), p(-2, 0), p(0, 0), false).unwrap()),
+    ])
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let admit = || {
+            CurveRegion2::try_from_native_material_contours_with_policy(
+                vec![contour.clone()],
+                &policy,
+            )
+        };
+        for (failure, family) in [
+            (
+                interrupt_owner::<CurveParameterLineageRoot2, _>(0, None, admit),
+                Some(CurveFamily2::Line),
+            ),
+            (
+                interrupt_owner::<CurveParameterLineageRoot2, _>(1, None, admit),
+                Some(CurveFamily2::CircularArc),
+            ),
+            (
+                interrupt_owner::<CurveData2, _>(1, None, admit),
+                Some(CurveFamily2::CircularArc),
+            ),
+            (interrupt_owner::<CurvePathData2, _>(0, None, admit), None),
+            (refuse_workspace_for::<Curve2, _>(2, admit), None),
+        ] {
+            assert!(matches!(failure, Err(ExactCurveError::Blocked(b))
+                if b.operation() == CurveOperation2::Construction
+                && b.family() == family
+                && b.reason() == UncertaintyReason::StorageUnavailable));
+        }
+        let region = certified(admit().unwrap());
+        for (y, location) in [
+            (-1, RegionPointLocation::Outside),
+            (0, RegionPointLocation::Boundary),
+            (1, RegionPointLocation::Inside),
+            (2, RegionPointLocation::Boundary),
+        ] {
+            assert_eq!(region.classify_point(&p(0, y).into()).unwrap(), location);
+        }
+    }
+}
+
+/// Five source edges promote before the two candidate pair operands.
+/// Each additional materialized line needs its own parameter chart and
+/// curve owner. A failed attempt must not seed a partial regularization.
+#[test]
+fn native_pair_operand_storage_retry() {
+    use crate::{Contour2, CurveRegion2, UncertaintyReason, storage::interrupt_owner};
+    let rows = [[0, 0], [4, 0], [4, 1], [2, 3], [0, 1]].map(|p| p.map(Real::from));
+    let contour = Contour2::from_real_ring(&rows).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let admit = || {
+            CurveRegion2::try_from_native_material_contours_with_policy(
+                vec![contour.clone()],
+                &policy,
+            )
+        };
+        let blocked = ExactCurveError::blocked(
+            CurveOperation2::Construction,
+            CurveFamily2::Line,
+            UncertaintyReason::StorageUnavailable,
+        );
+        for skip in [5, 6] {
+            assert_eq!(
+                interrupt_owner::<CurveParameterLineageRoot2, _>(skip, None, admit).unwrap_err(),
+                blocked
+            );
+            assert_eq!(
+                interrupt_owner::<CurveData2, _>(skip, None, admit).unwrap_err(),
+                blocked
+            );
+        }
+        let region = certified(admit().unwrap());
+        let profiles = region.boundary_profiles().unwrap();
+        assert_eq!(profiles.len(), 1);
+        let (outer, holes) = profiles[0].linear_contours().unwrap().unwrap();
+        assert!(holes.is_empty());
+        assert_eq!(outer.segments(), contour.segments());
+    }
+}

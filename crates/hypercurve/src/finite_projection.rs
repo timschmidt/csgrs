@@ -968,9 +968,11 @@ fn project_curve_region_loop_to_curve_path(
             let BezierSplitFragment2::Materialized { curve, .. } = fragment else {
                 unreachable!("the materialized fast path checked every fragment");
             };
-            curves.push(Curve2::from(curve.clone()));
+            curves.push(Curve2::promote_native(crate::CurveGeometry2::from_bezier(
+                curve.clone(),
+            ))?);
         }
-        return Ok(Some(CurvePath2::from_structurally_closed_curves(curves)));
+        return CurvePath2::from_structurally_closed_curves(curves).map(Some);
     }
     if fully_materialized {
         for (left, right) in fragments.iter().zip(fragments.iter().cycle().skip(1)) {

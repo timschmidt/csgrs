@@ -106,14 +106,14 @@ fn native_span_publication_preserves_geometry_and_parameter_lineage() {
                 let mut published = Vec::new();
                 for (span, prepared) in spans.value.iter().cloned().zip(prepared.iter()) {
                     let prepared_curve = prepared.curve();
-                    assert!(Arc::ptr_eq(
+                    assert!(Shared::ptr_eq(
                         &prepared_curve.data.lineage.as_ref().unwrap().root,
                         &source_lineage.root,
                     ));
                     let (start, end) = span.parameter_range();
                     let (start, end) = (start.clone(), end.clone());
                     let curve = span.into_curve();
-                    assert!(Arc::ptr_eq(
+                    assert!(Shared::ptr_eq(
                         &curve.data.lineage.as_ref().unwrap().root,
                         &source_lineage.root
                     ));
@@ -147,7 +147,7 @@ fn native_span_publication_preserves_geometry_and_parameter_lineage() {
                         .subcurve_with_policy(q(1, 4).into(), q(3, 4).into(), &policy)
                         .unwrap()
                         .value;
-                    assert!(Arc::ptr_eq(
+                    assert!(Shared::ptr_eq(
                         &middle.data.lineage.as_ref().unwrap().root,
                         &source_lineage.root
                     ));

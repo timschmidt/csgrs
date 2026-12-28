@@ -2642,3 +2642,143 @@ fn wide_area_and_earcut_do_not_retain_a_product_table() {
         assert_eq!(result.unwrap(), expected);
     }
 }
+
+/// Native segment construction, the single material slot and the
+/// strict cache key each have their own reservation. Rejecting any
+/// one must leave the caller free to retry the identical pentagon.
+#[cfg(feature = "curve")]
+#[test]
+fn ring_admission_storage_preserves_the_retry() {
+    use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
+    use hypercurve::{BulgeVertex2, Contour2, Segment2};
+    use std::alloc::Layout;
+
+    let pentagon = |w| [[0, 0], [w, 0], [w, 1], [2, 3], [0, 1]].map(|p| p.map(Real::from));
+    let rows = pentagon(4);
+    let run = || curve::polygon_with_context(&rows, GeometryContext::STRICT);
+    let key = Layout::array::<[Real; 2]>(rows.len()).unwrap();
+    for (layout, expected) in [
+        (
+            Layout::array::<BulgeVertex2>(rows.len()).unwrap(),
+            ValidationError::Curve(CurveError::StorageUnavailable),
+        ),
+        (
+            Layout::array::<Segment2>(rows.len()).unwrap(),
+            ValidationError::Curve(CurveError::StorageUnavailable),
+        ),
+        (
+            Layout::new::<Contour2>(),
+            ValidationError::AllocationFailed { elements: 1 },
+        ),
+        (
+            key,
+            ValidationError::AllocationFailed {
+                elements: rows.len(),
+            },
+        ),
+    ] {
+        let error = refuse(Some(layout), 0, run).unwrap_err();
+        assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert_eq!(error, expected);
+    }
+    let result = run().unwrap();
+    assert_eq!(result.certainty, GeometryCertainty::Certified);
+    assert_eq!(result.value.filled_area().unwrap(), Some(Real::from(8)));
+    // Fill the remaining slots. A refused key must not remove the
+    // oldest proof. The next successful insertion must evict it.
+    for width in 5..68 {
+        let shape = curve::polygon(&pentagon(width)).unwrap();
+        assert_eq!(shape.filled_area().unwrap(), Some(Real::from(2 * width)));
+    }
+    let next = pentagon(68);
+    let insert = || curve::polygon(&next);
+    let failed_key = ValidationError::AllocationFailed {
+        elements: rows.len(),
+    };
+    assert_eq!(refuse(Some(key), 0, insert).unwrap_err(), failed_key);
+    let (hit, denied) = test_allocation::try_refuse(Some(key), 0, run);
+    assert!(denied.is_none());
+    assert_eq!(hit.unwrap(), result);
+    assert_eq!(
+        insert().unwrap().filled_area().unwrap(),
+        Some(Real::from(136))
+    );
+    assert_eq!(refuse(Some(key), 0, run).unwrap_err(), failed_key);
+}
+
+/// Keep the decision counts on the same cold pentagon through direct
+/// import, finite export and fitted profile recovery. Approximate goes
+/// first so neither construction can reuse a strict ring cache entry.
+#[cfg(all(feature = "curve", feature = "dispatch-trace"))]
+#[test]
+fn ring_recovery_dispatch() {
+    use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
+    use hypercurve::{
+        Contour2, CurveCertainty, CurveRegion2, CurveString2, FiniteProjectionOptions, Point2,
+        PolylineReconstructionOptions, PredicatePolicy, evaluate_under,
+    };
+    use hyperreal::dispatch_trace as trace;
+
+    let coords = [[0, 0], [4, 0], [4, 1], [2, 3], [0, 1]];
+    let rows = coords.map(|p| p.map(Real::from));
+    let check = |limit| {
+        let counts = trace::take_trace();
+        assert_eq!(counts.layer_count("hypercurve"), 14);
+        assert_eq!(counts.layer_count("hyperlimit"), limit);
+        assert_eq!(counts.operation_count("hyperlimit", "orient2d"), 17);
+        assert_eq!(
+            counts.path_count("hypercurve", "regularization-successor", "forced-bijection"),
+            5
+        );
+    };
+    for (policy, context) in [
+        (
+            PredicatePolicy::APPROXIMATE_512,
+            GeometryContext::APPROXIMATE_512,
+        ),
+        (PredicatePolicy::STRICT, GeometryContext::STRICT),
+    ] {
+        trace::reset();
+        let result =
+            trace::with_recording(|| curve::polygon_with_context(&rows, context)).unwrap();
+        check(23);
+        assert_eq!(result.certainty, GeometryCertainty::Certified);
+        assert_eq!(result.value.filled_area().unwrap(), Some(Real::from(8)));
+        trace::reset();
+        let replay = trace::with_recording(|| {
+            evaluate_under(policy, || {
+                let finite = coords.map(|p| p.map(f64::from));
+                let path = CurveString2::from_finite_point_iter(finite).unwrap();
+                assert_eq!(
+                    path,
+                    CurveString2::from_real_point_iter(rows.clone()).unwrap()
+                );
+                let ring = Contour2::from_finite_ring(&finite).unwrap();
+                assert_eq!(ring, Contour2::from_real_ring(&rows).unwrap());
+                let points = coords.map(|[x, y]| Point2::from_values(x, y));
+                let fit = PolylineReconstructionOptions::DEFAULT;
+                assert_eq!(
+                    Contour2::reconstruct_from_closed_polyline(&points, fit).unwrap(),
+                    ring
+                );
+                let profiles = result
+                    .value
+                    .project_to_finite_profiles(
+                        &FiniteProjectionOptions::try_new(0.01).unwrap(),
+                    )
+                    .unwrap();
+                let region =
+                    CurveRegion2::recover_from_finite_profiles(&profiles, fit).unwrap();
+                assert_eq!(region.filled_area().unwrap(), Some(Real::from(8)));
+                let boundaries = region.boundary_profiles().unwrap();
+                assert_eq!(boundaries.len(), 1);
+                let (contour, holes) = boundaries[0].linear_contours().unwrap().unwrap();
+                assert!(holes.is_empty());
+                assert_eq!(contour.segments().len(), 5);
+                assert_eq!(contour.segments(), ring.segments());
+            })
+        });
+        assert_eq!(replay.certainty(), CurveCertainty::Certified);
+        check(24);
+    }
+}

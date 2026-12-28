@@ -373,7 +373,7 @@ impl Curve2 {
             .as_mut()
             .expect("primitive parallel output has a native chart");
         let root =
-            Arc::get_mut(&mut lineage.root).expect("new construction owns its parameter root");
+            Shared::get_mut(&mut lineage.root).expect("new construction owns its parameter root");
         root.parallel_fidelity = Some(Arc::new(receipt));
         self
     }
@@ -478,7 +478,7 @@ impl Curve2 {
         let source = self.data.lineage.as_ref().expect("native affine source");
         let data = Shared::get_mut(&mut result.data).expect("fresh affine result");
         let lineage = data.lineage.as_mut().expect("native affine result");
-        let root = Arc::get_mut(&mut lineage.root).expect("fresh affine lineage");
+        let root = Shared::get_mut(&mut lineage.root).expect("fresh affine lineage");
         root.domain = source.root.domain.clone();
         root.parallel_fidelity = source.root.parallel_fidelity.clone();
         lineage.range = source.range.clone();

@@ -580,7 +580,7 @@ impl PartialEq for CurveRestrictedCarrier2 {
 #[derive(Clone, Debug)]
 struct CurveParameterLineage2 {
     /// Shared original domain and reusable proofs about its image.
-    root: Arc<CurveParameterLineageRoot2>,
+    root: Shared<CurveParameterLineageRoot2>,
     /// Images of the current native domain's endpoints in the root chart, in traversal order.
     range: ParamRange,
     /// One composed image map; sharing a parameter source alone does not
@@ -601,16 +601,23 @@ struct CurveParameterLineageRoot2 {
     parallel_fidelity: Option<Arc<ParallelFidelityReceipt2>>,
 }
 
+impl CurveParameterLineageRoot2 {
+    /// Start a native chart at the support's own parameter interval.
+    fn for_geometry(geometry: &CurveGeometry2) -> Self {
+        Self {
+            domain: geometry_parameter_range(geometry),
+            image_is_injective: OnceLock::new(),
+            parallel_fidelity: None,
+        }
+    }
+}
+
 impl CurveParameterLineage2 {
     /// Start with the identity chart and empty proof and replay state.
-    fn new(range: ParamRange) -> Self {
+    fn new(root: Shared<CurveParameterLineageRoot2>) -> Self {
         Self {
-            root: Arc::new(CurveParameterLineageRoot2 {
-                domain: range.clone(),
-                image_is_injective: OnceLock::new(),
-                parallel_fidelity: None,
-            }),
-            range,
+            range: root.domain.clone(),
+            root,
             image_transform: None,
             fidelity_replay: None,
         }
@@ -619,7 +626,7 @@ impl CurveParameterLineage2 {
     /// Swap root endpoints and append a reversal when the source carries a fidelity receipt.
     fn reversed(&self) -> Self {
         Self {
-            root: Arc::clone(&self.root),
+            root: Shared::clone(&self.root),
             range: ParamRange::new(self.range.end().clone(), self.range.start().clone()),
             image_transform: self.image_transform.clone(),
             fidelity_replay: self.record_fidelity_edit(|| ParallelFidelityEdit2::Reversal),
@@ -629,7 +636,7 @@ impl CurveParameterLineage2 {
     /// Compose the image similarity while retaining the same root parameter interval.
     fn transformed(&self, transform: &Similarity2) -> Self {
         Self {
-            root: Arc::clone(&self.root),
+            root: Shared::clone(&self.root),
             range: self.range.clone(),
             fidelity_replay: self
                 .record_fidelity_edit(|| ParallelFidelityEdit2::Similarity(transform.clone())),
@@ -669,8 +676,8 @@ carrier_traits!(Curve2 { data });
 #[derive(Clone, Debug)]
 pub struct CurvePath2 {
     /// Share the ordered curves, junction proofs and policy-sensitive path calculations
-    /// across clones.
-    data: Arc<CurvePathData2>,
+    /// across clones. No weak references are needed.
+    data: Shared<CurvePathData2>,
 }
 
 /// Orientation of a certified simple closed planar path.
@@ -755,6 +762,40 @@ impl CurveGeometry2 {
         }
     }
 
+    /// Recover the native chart for a materialized boundary piece.
+    /// Both published curves and temporary pair operands must preserve
+    /// any retained tangent contacts and the exact endpoint representations.
+    pub(crate) fn from_materialized(curve: BezierSubcurve2) -> Self {
+        // Region topology carries straight pieces as degree-elevated
+        // quadratics. With a midpoint control the quadratic chart is the
+        // line's own chart, so the line is the faithful public curve.
+        // Parallel-tangency evidence lives on the quadratic; keep it there.
+        if let crate::BezierSubcurve2::Quadratic(quadratic) = &curve
+            && quadratic.retained_parallel_line_tangent_contacts().is_empty()
+            && quadratic.retained_exact_line_image().is_some()
+            && [
+                Real::from(2_i8) * quadratic.control().x()
+                    - quadratic.start().x()
+                    - quadratic.end().x(),
+                Real::from(2_i8) * quadratic.control().y()
+                    - quadratic.start().y()
+                    - quadratic.end().y(),
+            ]
+            .iter()
+            .all(|offset| offset.zero_status() == hyperreal::ZeroKnowledge::Zero)
+            // The fragment's own endpoints are the loop's shared vertex
+            // representations; a cached image may hold equal copies.
+            && let Some(image) = quadratic.retained_exact_line_image()
+            && let Ok(line) = image.with_endpoint_representations(
+                quadratic.start().clone(),
+                quadratic.end().clone(),
+            )
+        {
+            return Self::Line(line);
+        }
+        Self::from_bezier(curve)
+    }
+
     /// Returns this geometry's curve family.
     pub const fn family(&self) -> CurveFamily2 {
         match self {
@@ -801,8 +842,22 @@ impl CurveGeometry2 {
 impl Curve2 {
     /// Wraps exact geometry in a clone-shared carrier.
     pub fn new(geometry: CurveGeometry2) -> Self {
-        let lineage = CurveParameterLineage2::new(geometry_parameter_range(&geometry));
-        Self::from_geometry_with_lineage(geometry, lineage)
+        let root = Shared::new(CurveParameterLineageRoot2::for_geometry(&geometry));
+        Self::from_geometry_with_lineage(geometry, CurveParameterLineage2::new(root))
+    }
+
+    /// Promote one native span inside a fallible import. Reserve the
+    /// original chart and immutable carrier separately so a refused
+    /// owner cannot leave a curve without its parameter evidence.
+    pub(crate) fn promote_native(geometry: CurveGeometry2) -> crate::CurveResult<Self> {
+        let root = crate::storage::share(CurveParameterLineageRoot2::for_geometry(&geometry))?;
+        let data = CurveData2::new(
+            CurveCarrier2::Native(geometry),
+            Some(CurveParameterLineage2::new(root)),
+        );
+        Ok(Self {
+            data: crate::storage::share(data)?,
+        })
     }
 
     /// Construct the finite segment traversed from `start` to `end`. The chord
@@ -1136,34 +1191,7 @@ impl Curve2 {
             };
         }
         if let crate::BezierSplitFragment2::Materialized { curve, .. } = fragment {
-            // Region topology carries straight pieces as degree-elevated
-            // quadratics. With a midpoint control the quadratic chart is the
-            // line's own chart, so the line is the faithful public curve.
-            // Parallel-tangency evidence lives on the quadratic; keep it there.
-            if let crate::BezierSubcurve2::Quadratic(quadratic) = &curve
-                && quadratic.retained_parallel_line_tangent_contacts().is_empty()
-                && quadratic.retained_exact_line_image().is_some()
-                && [
-                    Real::from(2_i8) * quadratic.control().x()
-                        - quadratic.start().x()
-                        - quadratic.end().x(),
-                    Real::from(2_i8) * quadratic.control().y()
-                        - quadratic.start().y()
-                        - quadratic.end().y(),
-                ]
-                .iter()
-                .all(|offset| offset.zero_status() == hyperreal::ZeroKnowledge::Zero)
-                // The fragment's own endpoints are the loop's shared vertex
-                // representations; a cached image may hold equal copies.
-                && let Some(image) = quadratic.retained_exact_line_image()
-                && let Ok(line) = image.with_endpoint_representations(
-                    quadratic.start().clone(),
-                    quadratic.end().clone(),
-                )
-            {
-                return Self::from(line);
-            }
-            return Self::from(curve);
+            return Self::new(CurveGeometry2::from_materialized(curve));
         }
         Self::from_shared_retained_fragment(Arc::new(fragment))
     }
@@ -1779,7 +1807,7 @@ impl Curve2 {
         end: &Real,
     ) -> ExactCurveResult<CurveParameterLineage2> {
         Ok(CurveParameterLineage2 {
-            root: Arc::clone(&self.data.lineage.as_ref().expect("native lineage").root),
+            root: Shared::clone(&self.data.lineage.as_ref().expect("native lineage").root),
             range: ParamRange::new(
                 self.lineage_parameter_at(start)?,
                 self.lineage_parameter_at(end)?,
@@ -1892,7 +1920,7 @@ impl Curve2 {
     pub(crate) fn shares_certified_parameter_lineage(&self, other: &Self) -> bool {
         match (&self.data.lineage, &other.data.lineage) {
             (Some(first), Some(second)) => {
-                Arc::ptr_eq(&first.root, &second.root)
+                Shared::ptr_eq(&first.root, &second.root)
                     && first.image_transform == second.image_transform
                     && first.root.image_is_injective.get() == Some(&true)
             }
@@ -2780,33 +2808,37 @@ impl CurvePath2 {
 
     /// Store the ordered edges with the supplied endpoint proof contexts. Start fresh
     /// caches for promoted spans, bounds and the derived boundary loop.
+    /// Refusing the shared owner drops the curve list before publication.
     fn from_connected_curves(
         curves: Vec<Curve2>,
         connectivity_policy: Option<CurveContext>,
         closure_policy: Option<CurveContext>,
-    ) -> Self {
-        Self {
-            data: Arc::new(CurvePathData2 {
+    ) -> crate::CurveResult<Self> {
+        Ok(Self {
+            data: crate::storage::share(CurvePathData2 {
                 curves,
                 connectivity_policy,
                 closure_policy,
                 native_bezier_fragments: PolicyEvaluationCache::new(),
                 boundary_loop: PolicyEvaluationCache::new(),
                 bounds: PolicyEvaluationCache::new(),
-            }),
-        }
+            })?,
+        })
     }
 
     /// Reassemble a nonempty loop whose adjacent endpoints and closing seam the
     /// caller has already certified under the supplied context.
-    pub(crate) fn from_certified_closed_curves(curves: Vec<Curve2>, policy: CurveContext) -> Self {
+    pub(crate) fn from_certified_closed_curves(
+        curves: Vec<Curve2>,
+        policy: CurveContext,
+    ) -> crate::CurveResult<Self> {
         debug_assert!(!curves.is_empty());
         Self::from_connected_curves(curves, Some(policy), Some(policy))
     }
 
     /// Reassemble a nonempty loop whose consecutive endpoint objects compare equal,
     /// including the closing seam. Debug builds check this caller precondition.
-    pub(crate) fn from_structurally_closed_curves(curves: Vec<Curve2>) -> Self {
+    pub(crate) fn from_structurally_closed_curves(curves: Vec<Curve2>) -> crate::CurveResult<Self> {
         debug_assert!(!curves.is_empty());
         debug_assert!(
             curves
@@ -2823,6 +2855,8 @@ impl CurvePath2 {
     }
 
     /// Constructs a nonempty ordered path with exactly connected endpoints.
+    /// A refused shared path owner blocks construction with
+    /// [`crate::UncertaintyReason::StorageUnavailable`] after checking the joins.
     pub fn try_new(curves: Vec<Curve2>) -> ExactCurveResult<Self> {
         Self::try_new_with_policy(curves, &crate::policy::principal_context())
             .map(CurveOutcome::into_value)
@@ -2888,7 +2922,7 @@ impl CurvePath2 {
             CurveOperation2::Construction,
             crate::policy::decided_after_work(()),
         )?;
-        Ok(Self::from_connected_curves(
+        Self::from_connected_curves(
             curves,
             Some(if strict_connectivity_certified {
                 policy.strict_counterpart()
@@ -2896,7 +2930,10 @@ impl CurvePath2 {
                 policy.retained_object_policy()
             }),
             strict_closure_certified.then_some(CurveContext::STRICT),
-        ))
+        )
+        .map_err(|cause| {
+            ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
+        })
     }
 
     /// Returns curves in traversal order.
@@ -2954,17 +2991,21 @@ impl CurvePath2 {
     /// each individual traversal.
     pub(crate) fn reversed_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         self.require_transport_connectivity(CurveOperation2::Reversal, policy)?;
-        let curves = self
-            .curves()
-            .iter()
-            .rev()
-            .map(|curve| curve.reversed_raw(policy))
-            .collect::<ExactCurveResult<Vec<_>>>()?;
-        Ok(Self::from_connected_curves(
+        let curves = ExactCurveError::decided(
+            CurveOperation2::Reversal,
+            crate::storage::collect_exact(
+                self.curves()
+                    .iter()
+                    .rev()
+                    .map(|curve| curve.reversed_raw(policy)),
+            )?,
+        )?;
+        Self::from_connected_curves(
             curves,
             self.data.connectivity_policy,
             self.data.closure_policy,
-        ))
+        )
+        .map_err(|cause| ExactCurveError::invalid_unattributed(CurveOperation2::Reversal, cause))
     }
 
     /// Applies an exact planar similarity to every curve in the connected path.
@@ -2995,16 +3036,22 @@ impl CurvePath2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
         self.require_transport_connectivity(CurveOperation2::Transformation, policy)?;
-        let curves = self
-            .curves()
-            .iter()
-            .map(|curve| curve.transform_similarity_raw(transform, policy))
-            .collect::<ExactCurveResult<Vec<_>>>()?;
-        Ok(Self::from_connected_curves(
+        let curves = ExactCurveError::decided(
+            CurveOperation2::Transformation,
+            crate::storage::collect_exact(
+                self.curves()
+                    .iter()
+                    .map(|curve| curve.transform_similarity_raw(transform, policy)),
+            )?,
+        )?;
+        Self::from_connected_curves(
             curves,
             self.data.connectivity_policy,
             self.data.closure_policy,
-        ))
+        )
+        .map_err(|cause| {
+            ExactCurveError::invalid_unattributed(CurveOperation2::Transformation, cause)
+        })
     }
 
     /// Solves and applies an exact chord-setback chamfer at one path vertex.
@@ -6469,6 +6516,65 @@ mod tests {
             4.into(),
         )
         .unwrap()
+    }
+
+    /// A path and its transformed copies have distinct shared owners.
+    /// Reserve the output before traversal and keep the original path
+    /// usable after either refusal.
+    #[test]
+    fn path_publication_storage_retry() {
+        use crate::storage::{interrupt_owner, refuse_workspace_for};
+        use crate::test_support::{certified, point as p};
+
+        let points = [p(0, 0), p(2, 0), p(2, 1)];
+        let edges: Vec<Curve2> = points
+            .windows(2)
+            .map(|w| {
+                LineSeg2::try_new(w[0].clone(), w[1].clone())
+                    .unwrap()
+                    .into()
+            })
+            .collect();
+        let transform = translation();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let build = || CurvePath2::try_new_with_policy(edges.clone(), &policy);
+            let blocked = |op| {
+                ExactCurveError::blocked_unattributed(
+                    op,
+                    crate::UncertaintyReason::StorageUnavailable,
+                )
+            };
+            assert_eq!(
+                interrupt_owner::<CurvePathData2, _>(0, None, build).unwrap_err(),
+                blocked(CurveOperation2::Construction)
+            );
+            let path = certified(build().unwrap());
+            let reverse = || path.reversed_with_policy(&policy);
+            let shift = || path.transform_similarity_with_policy(&transform, &policy);
+            for failure in [
+                interrupt_owner::<CurvePathData2, _>(0, None, reverse),
+                refuse_workspace_for::<Curve2, _>(2, reverse),
+            ] {
+                assert_eq!(failure.unwrap_err(), blocked(CurveOperation2::Reversal));
+            }
+            for failure in [
+                interrupt_owner::<CurvePathData2, _>(0, None, shift),
+                refuse_workspace_for::<Curve2, _>(2, shift),
+            ] {
+                assert_eq!(
+                    failure.unwrap_err(),
+                    blocked(CurveOperation2::Transformation)
+                );
+            }
+            let reversed = certified(reverse().unwrap());
+            assert_eq!(reversed.start(), path.end());
+            assert_eq!(reversed.end(), path.start());
+            let shifted = certified(shift().unwrap());
+            assert_eq!(shifted.start().coordinates(), Some(&p(3, 4)));
+            assert_eq!(shifted.end().coordinates(), Some(&p(5, 5)));
+            assert_eq!(shifted.curves().len(), 2);
+            assert_eq!(path.curves(), edges);
+        }
     }
 
     /// Reversal and similarity transport every internal join. They must

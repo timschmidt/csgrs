@@ -4687,7 +4687,9 @@ fn region_carrier_count(region: &CurveRegion2) -> usize {
 
 /// Prepares pair operands in their original support charts. A native unit
 /// carrier stays native; retained ranges keep endpoint images and admission
-/// evidence for the common finite-domain intersection kernel.
+/// evidence for the common finite-domain intersection kernel. A refused
+/// chart or carrier owner for a materialized span blocks the pair before
+/// the operand enters its reusable slot.
 fn prepare_carrier_curve(
     carrier: &RegionCarrier,
     policy: &CurveContext,
@@ -4704,8 +4706,18 @@ fn prepare_carrier_curve(
             false,
             policy,
         )
-        .map(Curve2::from_retained_fragment)
         .map_err(|error| error.with_operation(CurveOperation2::Boolean))
+        .and_then(|fragment| {
+            if let BezierSplitFragment2::Materialized { curve, .. } = fragment {
+                let geometry = crate::CurveGeometry2::from_materialized(curve);
+                let family = geometry.family();
+                Curve2::promote_native(geometry).map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Boolean, family, cause)
+                })
+            } else {
+                Ok(Curve2::from_retained_fragment(fragment))
+            }
+        })
 }
 
 /// Allocates one reusable operand slot per carrier. Bézier restrictions with
@@ -4720,7 +4732,7 @@ fn prepare_bezier_carrier_curves(
     let mut curves = boolean_workspace(carriers.len())?;
     for carrier in carriers {
         let eager = matches!(carrier.geometry, CurveSupport2::Bezier(_))
-            && !carrier_preparation_is_infallible(carrier);
+            && !has_plain_bezier_range(carrier);
         curves.push(
             eager
                 .then(|| prepare_carrier_curve(carrier, policy))
@@ -4730,10 +4742,9 @@ fn prepare_bezier_carrier_curves(
     Ok(curves)
 }
 
-/// For a Bezier support without selected endpoint images and with Bezier
-/// range parameters, `restrict_certified` and `from_retained_fragment` have
-/// no failure path.
-fn carrier_preparation_is_infallible(carrier: &RegionCarrier) -> bool {
+/// An ordinary Bézier range without selected endpoint images needs no
+/// eager endpoint decision. Storage can still fail on first use.
+fn has_plain_bezier_range(carrier: &RegionCarrier) -> bool {
     carrier.selected_fiber_endpoint_points.is_none()
         && carrier.start.as_bezier_parameter().is_some()
         && carrier.end.as_bezier_parameter().is_some()

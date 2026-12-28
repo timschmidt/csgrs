@@ -66464,6 +66464,118 @@ Local evidence branch `rustdoc-gerber-strokes-20261228` at
 `164d73f7e6b527a741918d568211aa5dcce2a1ec` retains `docs/evidence/2026-12-28-gerber-strokes`
 (203 files, 819,560 bytes, digest `74815eece1df1f59649e2d0e48360dd5157b7d03dac12074d5ee84278c248cd6`).
 
+## Ring import and reconstruction storage (28 December 2026)
+
+Followed [stroke admission](#gerber-strokes-and-certified-line-merging-28-december-2026)
+through `src/curve/native.rs` and `tests/storage_failures.rs`.
+CSGRS owns material slots, strict cache retention and public
+diagnostics (P6, P19, P25–P27, P30, P35–P37). Hypercurve owns
+the exact and finite ring constructors, profile fitting, shared
+curve and path data and the lineage of Boolean operands (P6,
+P8–P10, P12–P20, P35–P37). See the
+[migration](../MIGRATIONS.md#ring-import-and-reconstruction-storage-2026-12-28)
+and [measurements](feature-tradeoffs.md#ring-import-and-reconstruction-storage-28-december-2026).
+
+**Reproduction.** On `bee0e55a26685f11bb9786830c0714d37b5fb147`
+all 70 Gerber import tests passed. Refusing a single allocation
+in a fresh process importing (0,0), (4,0), (4,1), (2,3), (0,1)
+aborted on each of five selected layouts. Five new reconstruction
+tests also missed their intended reservations. After checking
+the vectors, seven separate refusals of 128 bytes still aborted.
+Backtraces identified five parameter roots for the ring and
+two for materialized pair operands. The new strong owner moved
+those requests to 120 bytes. Retargeting the allocator exposed
+the two remaining pair failures. Kept the original probes and
+the failing intermediate revisions in the evidence.
+
+**Changes and witnesses.** Reviewed the affected paths under
+`crates/hypercurve/src/` and their consumers. Added eight kernel
+and two modeling tests.
+
+- `reconstruct.rs`, `curve_string.rs` and `contour.rs` check
+  row collection, growth beyond the lower size hint, cyclic
+  normalization, promotion, fitting and final segment buffers.
+  Reused the normalizer in `finite_projection.rs` with the
+  reconstruction error for nonfinite input. A refused hole
+  blocks the entire profile. Retry recovered area 24 − 2.
+- `curve.rs`, `curve_fidelity.rs` and `bezier_region.rs` use
+  the existing strong owner for parameter roots and path data.
+  Checked span and loop publication for ordered and assembled
+  segments. Kept endpoint evidence, traversal, policy and root
+  sharing. Updated identity checks in `curve_subdivision/tests.rs`.
+  Covered refusal on reversal and similarity transport.
+- In `curve_region_boolean.rs` materialized pair operands use
+  the same fallible promotion. Kept the midpoint chart test,
+  tangent evidence and exact endpoint representations. Deferred
+  ranges still defer. See `native_storage_tests.rs`. All ten
+  120-byte and three 128-byte refusal positions returned typed
+  errors in the final probe. The size is specific to this build.
+- Strict insertion reserves the key and any required growth
+  before eviction. Refused insertion into a full 64-entry FIFO
+  retained the oldest hit. Successful retry evicted that entry.
+  The pentagon kept area 8, five directed sides, certification
+  and identical dispatch rows under both policies, including
+  projection and reconstruction. Scalar copies, arbitrary input
+  iterators, retained fragments and other constructors still
+  have independent allocation paths.
+
+**Checks.** Full workflow checks waived by the owner. Passed
+workspace formatting and targeted Clippy with warnings denied,
+including all-feature Hypercurve library and test targets.
+
+- Independently checked 274,514 finite ring inputs per revision.
+  Enumerated lengths zero through six over seven rows with
+  repetitions, signed zero, dyadics, NaN and infinity under
+  both fill rules. Checked all 34,752 successes by ordered
+  endpoints and fill. Both runs rejected 235,400 nonfinite
+  cases and 4,362 insufficient rings, including short inputs
+  where the length guard precedes finiteness.
+- CSGRS passed 182 default and 175 Gerber-only checks. Reran
+  the strengthened storage test in suites of 47 default, 46
+  Gerber-only and 49 with dispatch tracing. Checked 1,280
+  certified hulls and 32 tiny-direction probes.
+- Hypercurve passed 22 selected unit tests, 21 doctests and
+  366 integration tests across 12 all-feature release targets.
+  The final debug runs passed 296 distinct integrations on ten
+  overlapping targets. Compared each test name against release
+  before interrupting two promotion binaries (including one
+  earlier build) and one region replay binary. Both policies for
+  `trim_or_extend_analytic_parallel_support_corners_retain_algebraic_fillet_extensions`
+  and `replayed_chamfered_ellipse_keeps_its_retained_arc_range`
+  finished only in release. Fit and offset (54) and SVG parallel
+  replay (13) were selected only for release.
+- Passed 25 HyperBREP, 507 Hyperpath, 244 Hypercircuit and
+  84 distinct HyperDRC cases (85 executions). Checked four
+  clean CLI reports and 19 expected failures, plus 36 X2/X3
+  diagnostic probes on incomplete CAM packages.
+- CSGRS Rustdoc checked 511 fields, 449 private and 255 public
+  derived methods, 932 private and 529 public pages. Hypercurve
+  checked 3,465 fields, 2,320 private and 671 public derived
+  methods, 4,136 private and 604 public pages. No link errors.
+  Inspected rendered contracts, test JSON and expansions. Matched
+  3,527/3,527 kernel registrations and 47/47 default and 49/49
+  traced storage tests.
+- Literal docs covered 1,265/1,265 block locals and 102,157 of
+  103,975 declarations. Resolved 1,815 inner comments and three
+  README inclusions. Matched 115 integration digests. Passed
+  15 registration and 14 interval tests. Reapplied all eleven
+  stage patches independently to the parent and matched the
+  final 16-file tree before the audit and evidence references.
+  Semantic review continues.
+- Of 175 parent CPU samples, 132 included regularization and
+  65 included unary pair building. These counts overlap. Kept
+  the arrangement checks. The earlier cold circular-tool cost
+  remains open. The quieter seven-pair development run gave
+  622 to 625 ms for two round trips. No speed claim.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived source, commands, serial and quotient counts
+and leak sizes. No fresh CORE execution or new upstream finding.
+
+Local evidence branch `rustdoc-gerber-round-20261228` at
+`d9f75ce51cc3b440b4b098e4973adbfefe15cb8d` retains `docs/evidence/2026-12-28-gerber-round`
+(230 files, 1,122,160 bytes, digest `9301fe1ca33e1def7201f519b87abedf986934a448d643ea58e53f40353fab8d`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66493,7 +66605,8 @@ omissions. Follow
 [Gerber pen coordinates](#gerber-pen-coordinates-and-arc-directions-28-december-2026)
 into circular stroke caps and hole subtraction after projection.
 Follow [stroke admission](#gerber-strokes-and-certified-line-merging-28-december-2026)
-into cold circular-tool cost, reuse of certified convex rings,
+into cold circular-tool cost in `build_unary_carrier_pairs`,
+reuse of certified convex rings,
 subnormal contacts and lost joints on translated arcs. Check
 repeated ownership queries after certified transformations with
 multiple exteriors. Follow the
@@ -67058,8 +67171,12 @@ scratch beyond point interning.
 Extend [mechanical profile receipts](#mechanical-profile-receipts-26-december-2026)
 to the remaining constructor pairs, starting with circle, ellipse
 and regular polygon counts and the roles of strict session callers.
-Review ring cache key copies and the one-element material list
-in `ring_with` in `src/curve/native.rs`. Follow
+Follow [ring import](#ring-import-and-reconstruction-storage-28-december-2026)
+into retained fragments, contour caches and the other paths
+publishing materialized curves. Check the callers of the
+unchecked projected area and vertex mean functions against
+the fallible operations in `crates/hypercurve/src/finite_projection.rs`.
+Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention
 in `src/parts/blueprint.rs` and `src/parts/occlude.rs`.

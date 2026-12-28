@@ -303,6 +303,7 @@ impl Contour2 {
     }
 
     /// Constructs a closed contour from exact bulge vertices and a fill rule.
+    /// A refused segment buffer returns [`CurveError::StorageUnavailable`].
     pub fn from_bulge_vertices_with_fill_rule(
         vertices: &[BulgeVertex2],
         fill_rule: FillRule,
@@ -311,7 +312,8 @@ impl Contour2 {
             return Err(CurveError::InsufficientVertices);
         }
 
-        let mut segments = Vec::with_capacity(vertices.len());
+        let mut segments =
+            crate::storage::require_slots(crate::storage::workspace(vertices.len()))?;
         for adjacent in vertices.windows(2) {
             segments.push(adjacent[0].segment_to(&adjacent[1])?);
         }

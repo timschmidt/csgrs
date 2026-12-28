@@ -14,6 +14,51 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Ring import and reconstruction storage (28 December 2026)
+
+Kept checked reservations and fallible publication for native
+ring promotion and materialized pair operands. Failure now stops
+before returning a partial profile or evicting a valid cache key.
+Reused the finite ring normalizer and closed the retained samples
+in place. Parameter roots and path data have only strong owners.
+
+Compared `bee0e55a2` with the candidate on the same development
+host. A counting allocator recorded cumulative requested bytes
+including the full new size on reallocation. Each policy started
+in a fresh process. Each trial included Gerber export.
+
+| Certified workload | Parent bytes | Candidate bytes | Allocation calls |
+| --- | ---: | ---: | ---: |
+| Pentagon, projection and recovery, strict cold | 134,864 | 134,328 | 1,106 → 1,103 |
+| Same, strict first repeat | 70,966 | 70,494 | 592 → 589 |
+| Same, approximate policy cold | 134,256 | 133,720 | 1,104 → 1,101 |
+| Same, approximate policy first repeat | 128,144 | 127,608 | 1,010 → 1,007 |
+| Circular tool, strict cold | 27,330,012 | 27,327,932 | 493,158 |
+| Same, strict first repeat | 1,363,314 | 1,363,314 | 22,952 |
+| Same, approximate policy cold | 27,317,404 | 27,315,324 | 493,155 |
+| Same, approximate policy first repeat | 25,532,243 | 25,530,163 | 485,663 |
+
+Strict requests can populate the ring cache. Approximate requests
+can read a strict entry, even though they cannot insert one.
+The pentagon kept all five directed edges, area 8 and the same
+dispatch rows. Export bytes matched for both shapes. Requested
+bytes do not establish peak live memory.
+
+In seven paired unoptimized trials after warm-up on CPU 3 with
+other builds running, the median for two circular-tool round
+trips changed from 1,203 to 1,160 ms and the maximum process RSS
+from 25,708 to 25,480 KiB. For 50 diagonal rectangular draws
+the corresponding observations were 85 to 84 ms and 24,112 to
+24,100 KiB. Repeating after compiler load fell gave 622 to 625 ms
+for the circular tool and 48 to 47 ms for the rectangle. The sign
+of the circular timing difference changed between runs.
+
+The timing probe grew from 59,654,688 to 59,664,528
+bytes. The allocation probe shrank from 60,010,584 to 60,010,360.
+No shipped-size or speed claim. The earlier cold circular-tool
+regression remains open. See the
+[ring audit](rustdoc-audit.md#ring-import-and-reconstruction-storage-28-december-2026).
+
 ### Gerber strokes and certified line merging (28 December 2026)
 
 Straight D01 draws select supports on the native convex aperture
