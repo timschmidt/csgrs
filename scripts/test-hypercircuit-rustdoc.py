@@ -150,7 +150,7 @@ def check(inventory, root):
     if "materialize" in modules:
         files.add(str(source.with_name("materialize.rs")))
         required.update({
-            "CopperFeatureKind", "DrillHit", "GeometryMaterializationError", "LayerImage",
+            "CopperFeatureKind", "DrillCutError", "DrillHit", "GeometryMaterializationError", "LayerImage",
             "MaterializationContext", "MaterializationOptions", "MaterializationProjection",
             "MaterializedCopperFeature", "MaterializedCopperIdentity",
             "MaterializedProcessFeature", "Pcb3dAssemblyOmission", "Pcb3dAssemblyReport",

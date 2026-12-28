@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Drill subtraction and copper replay (2026-12-28)
+
+For a failed thermal via cut, match
+`GeometryMaterializationError::DrillCut { feature, drill, source }`
+instead of parsing a Boolean error string. Inspect the boxed
+`DrillCutError` for the whole cutter, sector construction or
+individual sector difference. The sector cases retain the first
+blocker. Sector indices start at zero and run counterclockwise
+from the sector facing north.
+
+In `Pcb3dAssemblyOmission::DrillSubtractionFailed`, replace
+`detail` with `cause` and optional `replay`. Keep the outer
+layer and tool identity. The replay error may refer to a different
+tool that succeeded earlier on the aggregate. Regenerate review
+scenes where one failed drill preceded another blocked cut.
+Rebuilding copper now excludes earlier omissions. Check the
+extrusion result separately from the planar subtraction receipts.
+
 ## Straight PCB strokes and drill review (2026-12-28)
 
 Remove `MaterializationOptions::circular_segments` and reads of

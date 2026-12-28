@@ -210,6 +210,16 @@ dense BGA workloads remain open.
   `Pcb3dAssemblyOmission::ComponentBodyProfileFailed`. A missing
   cutter appears as `DrillProfileFailed`. Review layers may still
   contain material where that opening was intended.
+- **Drill subtraction.** Thermal vias and 3D review use the same
+  planar difference. A blocked round cutter can retry as four quarter
+  disks. A routed slot uses the complete cutter. Work or storage
+  refusal stops the affected cut. Inspect the enclosing work receipt
+  for cancellation. A failed thermal cut aborts materialization.
+  A failed review cut leaves an omission on its layer. If a later
+  tool requires rebuilding copper from individual features, replay
+  only the successful earlier cuts and the new tool. The report
+  records planar success even if the cut removes no material,
+  empties the profile or leaves a shape that fails extrusion.
 - **KiCad PCB.** Copper lines and directed arcs, placements,
   vias, zones, stackup and model references have subset round trips.
   Inspect decimal projections on dimensions, positions, rotations and

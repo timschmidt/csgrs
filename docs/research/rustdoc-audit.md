@@ -65478,6 +65478,84 @@ Local evidence branch `rustdoc-line-stroke-20261228` at
 `6beab38ffa2aa56dac8f6aca34fa6bf8430c6731` retains `docs/evidence/2026-12-28-line-stroke`
 (79 files, 244,808 bytes, digest `59f6068e3c7efe91b3dee81d3b02197031cf14bd92891f4134b409f11bbf826b`).
 
+## Drill subtraction and copper replay (28 December 2026)
+
+Followed [straight PCB strokes](#straight-pcb-strokes-and-drill-review-28-december-2026)
+through thermal via subtraction, layer drilling, extrusion and
+glTF review in `crates/hypercircuit/src/materialize.rs`. Traced
+the Boolean entry, work checks and blocker mapping in
+`crates/hypercurve/src/curve_region_boolean.rs`,
+`crates/hypercurve/src/curve.rs` and
+`crates/hypercurve/src/error.rs`. Reviewed the new export in
+`crates/hypercircuit/src/lib.rs`, its requirement in
+`scripts/test-hypercircuit-rustdoc.py` and the public regression
+in `crates/hypercircuit/tests/fabrication.rs`. These are partial
+reviews. No new upstream CORE defect was established.
+
+**P6, P8, P19, P27, P29–30 and P35–37.** On `41f477b71`,
+a cancelled Boolean returned a budget blocker and the enclosing
+scope recorded cancellation. The adapter tried sector construction
+anyway and flattened both failures to text. A zero-diameter
+sector probe lost the native zero-length radial line error.
+Both unit regressions failed on that revision.
+
+`DrillCutError` retains the whole cutter failure and any failed
+partition or indexed sector difference. Retry only a geometric
+blocker. Slots have no partition. Check the last failure before
+replaying copper. Work and storage refusals stop the cut. Checked
+the thermal error mapping and source chain on cancellation.
+Storage denial was reviewed without forcing allocator failure.
+Under both policies a fresh token allowed a certified round cut
+on zero work budget for the axis-aligned fixture. Separately
+checked the four sector rays and two resulting boundaries.
+The exact symmetric difference between the sequential cuts and
+a single disk cut was empty under both policies.
+
+**Copper replay.** The public regression failed on the parent
+without injection. The sole feature was a 20 by 10 rectangle.
+The aggregate had the same width expressed using a sine addition
+identity. Adding the same symbolic zero to the left tool's
+y coordinate blocked a radius-one cut tangent to the bottom
+edge. The whole cutter and south sector both reported a line
+and rational quadratic sign blocker. A later opening at (20,5)
+succeeded alone. Repeating the omitted tool on the source
+feature lost the later opening and its receipt.
+
+A separate two-slot probe forced the first three attempts to
+fail. The parent then cut both holes while reporting the left
+one omitted. Each prepared cutter now tracks whether it succeeded
+on the current layer. Rebuild each source feature using only the
+successful prefix in order and the new tool. Stop on the first
+failure, discard partial work and retain the original omission.
+A successful rebuild records the new tool once. The slot probe
+now retains the material at the left center.
+
+The public test checks the direct and replay diagnostics, exact
+solid membership and glTF against a control with and without
+an earlier opening at (10,5). A tangent cut at (19,5) preserves
+planar success even when extrusion fails. See the
+[migration](../MIGRATIONS.md#drill-subtraction-and-copper-replay-2026-12-28)
+and [whole-cutter measurements](feature-tradeoffs.md#drill-subtraction-and-copper-replay-28-december-2026).
+
+**Validation.** Passed 121 geometry tests and 367 selected
+all-feature tests including the doctest, Hypercircuit all-target
+all-feature Clippy with warnings denied, workspace formatting,
+14 interval and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 776 root re-exports, 9,772 declarations, 4,763 local
+fields, 3,168 private and 2,983 public derived methods, links
+on 1,712 private and 864 public pages, isolated geometry and
+DRC documentation and 35 rendered items. Checked private JSON
+and matched 216 compiled test registrations across five targets.
+All 115 integration digests and 1,265 block locals matched.
+Of 103,759 parsed declarations, 101,942 had literal documentation,
+1,814 used inner module docs and three included READMEs.
+Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-drill-replay-20261228` at
+`b8addae10d2284678860d44ae5a9541a2bce07f4` retains `docs/evidence/2026-12-28-drill-replay`
+(81 files, 240,732 bytes, digest `05a0d9aa6b98e66352ae70b04626f018860915ab3b9ea81a78d4c43f2f03ce71`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65497,17 +65575,14 @@ Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
 current with independently reproduced upstream findings. Keep
 adapter failures separate.
-Follow [straight PCB strokes](#straight-pcb-strokes-and-drill-review-28-december-2026)
-through `subtract_drill_exact` and `exact_round_drill_sectors`
-in `crates/hypercircuit/src/materialize.rs`. Any whole round
-cutter failure can select four sectors. Check cancellation and
-storage before sector or per-feature replay, retain both causes
-and follow thermal subtraction and review omissions. Verify
-that replay of earlier failed drills cannot leave a successful
-cut without a receipt or an obsolete omission. Trace
-`profiles_may_intersect`, zone offsets, Booleans and compound
-composition into DRC and release. Check projection receipts and
-trace CAM arc sweep and radius consistency into `src/io/gerber.rs`.
+Follow [drill subtraction](#drill-subtraction-and-copper-replay-28-december-2026)
+into `profiles_may_intersect` in `crates/hypercircuit/src/materialize.rs`.
+Check whether its conservative fallback masks cancellation or
+storage failures. Trace diagnostics from `zone_offset`,
+`zone_boolean`, `zone_compound` and `exact_compound_composition`
+through layer images into DRC and release. Check projection
+receipts and trace CAM arc sweep and radius consistency into
+`src/io/gerber.rs`.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

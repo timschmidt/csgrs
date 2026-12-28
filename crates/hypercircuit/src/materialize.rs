@@ -731,6 +731,89 @@ pub struct Pcb3dModelResolutionEvidence {
     pub ignored_degenerate_triangle_count: usize,
 }
 
+/// Failure to subtract one admitted drill or slot. A round tool can
+/// retry a blocked difference as four quarter disks. The first blocker
+/// remains available if that retry fails. No partial cut is returned.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DrillCutError {
+    /// The whole cutter failed without a sector retry. Inspect the cause
+    /// and the enclosing work result before deciding to retry.
+    Whole(
+        /// Original Boolean diagnostic.
+        ExactCurveError,
+    ),
+    /// A round cutter could not be partitioned into four exact sectors.
+    SectorConstruction {
+        /// Geometric blocker from the whole cutter.
+        whole: hypercurve::ExactCurveBlocker,
+        /// Failed scalar, radial edge, arc, path or region construction.
+        source: CurveOperationError,
+    },
+    /// The sector differences stopped before all four cuts completed.
+    SectorDifference {
+        /// Geometric blocker from the whole cutter.
+        whole: hypercurve::ExactCurveBlocker,
+        /// Zero-based sector in counterclockwise order starting at the
+        /// northeast radius. Sector zero contains the north radial ray.
+        index: usize,
+        /// Boolean diagnostic for this sector.
+        source: ExactCurveError,
+    },
+}
+
+impl DrillCutError {
+    /// Only a geometric blocker permits replay against individual
+    /// copper features. A whole cut on a simpler feature can succeed
+    /// even when the partition was blocked. Invalid input and resource
+    /// refusals stop the cut.
+    fn allows_copper_replay(&self) -> bool {
+        match self {
+            Self::Whole(error)
+            | Self::SectorDifference { source: error, .. }
+            | Self::SectorConstruction {
+                source: CurveOperationError::Exact(error),
+                ..
+            } => {
+                matches!(error, ExactCurveError::Blocked(b) if !b.reason().is_resource_failure())
+            }
+            Self::SectorConstruction {
+                source: CurveOperationError::Native(_),
+                ..
+            } => false,
+        }
+    }
+}
+
+impl Display for DrillCutError {
+    /// Describe both attempts when a partition was needed.
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Whole(error) => write!(f, "whole cutter: {error}"),
+            Self::SectorConstruction { whole, source } => {
+                write!(f, "whole cutter: {whole}, sector construction: {source}")
+            }
+            Self::SectorDifference {
+                whole,
+                index,
+                source,
+            } => {
+                write!(f, "whole cutter: {whole}, sector {index}: {source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DrillCutError {
+    /// Follow the last attempted operation. A sector error retains the
+    /// whole-tool blocker separately in its `whole` field.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Whole(source) | Self::SectorDifference { source, .. } => Some(source),
+            Self::SectorConstruction { source, .. } => Some(source),
+        }
+    }
+}
+
 /// Successfully applied semantic subtraction in one 3D preview layer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Pcb3dSubtractionKind {
@@ -795,8 +878,11 @@ pub enum Pcb3dAssemblyOmission {
         source: String,
         /// Affected physical layer.
         layer: String,
-        /// Aggregate and any per-feature replay failure.
-        detail: String,
+        /// Failure of the cut against the current layer profile.
+        cause: Box<DrillCutError>,
+        /// First failure during per-feature copper replay, if attempted.
+        /// Earlier successful cuts remain applied and recorded.
+        replay: Option<Box<GeometryMaterializationError>>,
     },
     /// An ordered solder-mask layer was not outside the conductor stack.
     SolderMaskSideIndeterminate(
@@ -936,7 +1022,9 @@ pub struct Pcb3dAssemblyReport {
     pub model_resolutions: Vec<Pcb3dModelResolutionEvidence>,
     /// Exact total stackup thickness.
     pub total_thickness: Real,
-    /// Every successful drill or process-image subtraction by physical layer.
+    /// Successful planar subtractions in layer and tool order. A cut
+    /// can succeed without removing any material. A successful replay
+    /// records only the new cut. Prior omissions remain excluded.
     pub subtractions: Vec<Pcb3dSubtractionEvidence>,
     /// Details not represented by the preview solids.
     pub omissions: Vec<Pcb3dAssemblyOmission>,
@@ -1116,6 +1204,15 @@ pub enum GeometryMaterializationError {
         /// Stroke, subdivision or coordinate projection diagnostic.
         String,
     ),
+    /// A thermal spoke or individual copper feature could not be drilled.
+    DrillCut {
+        /// Zone or source copper feature receiving the cut.
+        feature: String,
+        /// Drill or slot whose subtraction failed.
+        drill: String,
+        /// Whole cutter and any attempted sector construction or subtraction.
+        source: Box<DrillCutError>,
+    },
     /// A profile boolean failed.
     Boolean(
         /// Operation and failing source when available.
@@ -1178,6 +1275,11 @@ impl Display for GeometryMaterializationError {
             Self::RouteOutline(source) => {
                 write!(formatter, "PCB outline construction failed: {source}")
             }
+            Self::DrillCut {
+                feature,
+                drill,
+                source,
+            } => write!(formatter, "cannot cut {drill} from {feature}: {source}"),
             Self::Boolean(source) => write!(formatter, "PCB profile boolean failed: {source}"),
             Self::ZoneIsland(source) => {
                 write!(
@@ -1199,6 +1301,7 @@ impl std::error::Error for GeometryMaterializationError {
         match self {
             Self::Projection { source, .. } => Some(source),
             Self::Profile { source, .. } => Some(source),
+            Self::DrillCut { source, .. } => Some(source.as_ref()),
             Self::StrokeRetry { source, .. } => Some(source.as_ref()),
             Self::PadGeometry(issue) => Some(issue.as_ref()),
             Self::Dimension(issue) => Some(issue),
@@ -1228,6 +1331,8 @@ impl PcbLayout {
     /// Aggregation is optional. A blocked aggregate can retain a diagnostic
     /// alongside successful source features. Invalid options, failed feature
     /// construction or undecidable required zone operations abort the pass.
+    /// A failed thermal via cut retains the zone, drill and kernel error
+    /// in [`GeometryMaterializationError::DrillCut`].
     /// Process zones in descending priority, breaking ties by ascending ID.
     /// A first layout issue of [dimension](crate::LayoutDimensionError)
     /// or [route geometry](crate::RouteGeometryError)
@@ -1598,14 +1703,8 @@ fn materialize_zone(
                         plating: via.plating,
                     };
                     let cutter = drill_profile(&drill, decisions)?;
-                    spokes = subtract_drill_exact(&spokes, &drill, &cutter, decisions).map_err(
-                        |error| {
-                            GeometryMaterializationError::Boolean(format!(
-                                "{source} exact thermal spoke drill for {}: {error}",
-                                feature.source
-                            ))
-                        },
-                    )?;
+                    spokes = subtract_drill_exact(&spokes, &drill, &cutter, decisions)
+                        .map_err(|error| drill_cut_error(&source, &drill, error))?;
                 }
                 positive_additions.push(spokes);
                 treated_same_net_lands += 1;
@@ -2137,7 +2236,11 @@ impl PcbMaterializationReport {
     /// Stack order runs from the front at total thickness to the back at
     /// zero. Omitted layers still contribute thickness. A failed opening
     /// union or subtraction suppresses the affected mask solid. A failed
-    /// drill can leave a layer visible with an omission.
+    /// drill can leave a layer visible with an omission. A later copper
+    /// rebuild replays only the cuts recorded for that layer. Inspect
+    /// [`Pcb3dAssemblyOmission::DrillSubtractionFailed`] for the original
+    /// cut and any failed replay. A cut receipt applies to the planar
+    /// profile even if extrusion later fails or the profile is empty.
     ///
     /// Layer solids remain separate so metadata and unresolved copper never
     /// disappear into a boolean assembly. Retained drills, routed slots, and
@@ -2206,7 +2309,11 @@ impl PcbMaterializationReport {
         let mut drill_profiles = Vec::new();
         for drill in &self.drills {
             match drill_profile(drill, &decisions) {
-                Ok(profile) => drill_profiles.push((drill, profile)),
+                Ok(cutter) => drill_profiles.push(PreparedDrill {
+                    drill,
+                    cutter,
+                    applied: false,
+                }),
                 Err(error) => omissions.push(Pcb3dAssemblyOmission::DrillProfileFailed {
                     source: drill.source.clone(),
                     cause: Box::new(error),
@@ -2325,100 +2432,54 @@ impl PcbMaterializationReport {
                 }
                 Pcb3dLayerKind::Dielectric | Pcb3dLayerKind::Custom(_) => self.substrate.clone(),
             };
-            for (drill_index, (drill, cutter)) in drill_profiles.iter().enumerate() {
-                match subtract_drill_exact(&profile, drill, cutter, &decisions) {
-                    Ok(realized) => {
-                        profile = realized;
-                        subtractions.push(Pcb3dSubtractionEvidence {
-                            layer: layer.name.clone(),
-                            kind: Pcb3dSubtractionKind::Drill {
-                                source: drill.source.clone(),
-                                plating: drill.plating,
-                            },
-                        });
-                    }
-                    Err(error) => {
-                        // Aggregated copper retains exact signed loop
-                        // composition so large layers need not be
-                        // regularized eagerly. If a later drill encounters
-                        // coincident aggregate carriers, rebuild just this
-                        // layer by distributing the reached drill cuts
-                        // over its source features and unioning the exact
-                        // results. This is the set identity
-                        // `(A ∪ B) \ D = (A \ D) ∪ (B \ D)`; no projection
-                        // or approximation is introduced.
-                        let rebuilt = match kind {
-                            Pcb3dLayerKind::Copper { routing_layer } => {
-                                let features = self
-                                    .copper_features
-                                    .iter()
-                                    .filter(|feature| feature.layer == routing_layer);
-                                let mut rebuilt = Ok(None::<CurveRegion2>);
-                                for feature in features {
-                                    let mut drilled = Ok(feature.profile.clone());
-                                    for (replay_drill, replay_cutter) in
-                                        drill_profiles.iter().take(drill_index + 1)
-                                    {
-                                        drilled =
-                                            drilled.and_then(|current| {
-                                                subtract_drill_exact(
-                                                    &current,
-                                                    replay_drill,
-                                                    replay_cutter,
-                                                    &decisions,
-                                                )
-                                                .map_err(|error| {
-                                                    format!("feature {}: {error}", feature.source)
-                                                })
-                                            });
-                                    }
-                                    rebuilt = rebuilt.and_then(|aggregate| {
-                                        drilled.and_then(|drilled| match aggregate {
-                                            Some(aggregate) => decisions
-                                                .exact_curve(|| {
-                                                    aggregate.boolean_region(
-                                                        &drilled,
-                                                        hypercurve::BooleanOp::Union,
-                                                    )
-                                                })
-                                                .map(Some)
-                                                .map_err(|error| format!("{error:?}")),
-                                            None => Ok(Some(drilled)),
-                                        })
-                                    });
-                                }
-                                match rebuilt {
-                                    Ok(Some(rebuilt)) => Ok(rebuilt),
-                                    Ok(None) => Err(error.clone()),
-                                    Err(error) => Err(error),
-                                }
+            for index in 0..drill_profiles.len() {
+                // Only the prefix has been attempted on this layer. Overwrite
+                // each bit before it can be read by a later tool on this layer.
+                let (prior, remaining) = drill_profiles.split_at_mut(index);
+                let current = &mut remaining[0];
+                let drill = current.drill;
+                current.applied = false;
+                let result = subtract_drill_exact(&profile, drill, &current.cutter, &decisions);
+                profile = match result {
+                    Ok(realized) => realized,
+                    Err(cause) => {
+                        let replay = match kind {
+                            Pcb3dLayerKind::Copper { routing_layer }
+                                if cause.allows_copper_replay() =>
+                            {
+                                replay_copper_drills(
+                                    self.copper_features
+                                        .iter()
+                                        .filter(|f| f.layer == routing_layer),
+                                    prior,
+                                    current,
+                                    &decisions,
+                                )
                             }
-                            _ => Err(error.clone()),
+                            _ => Ok(None),
                         };
-                        match rebuilt {
-                            Ok(realized) => {
-                                profile = realized;
-                                subtractions.push(Pcb3dSubtractionEvidence {
-                                    layer: layer.name.clone(),
-                                    kind: Pcb3dSubtractionKind::Drill {
-                                        source: drill.source.clone(),
-                                        plating: drill.plating,
-                                    },
-                                });
-                            }
-                            Err(rebuild_error) => {
+                        match replay {
+                            Ok(Some(rebuilt)) => rebuilt,
+                            failed => {
                                 omissions.push(Pcb3dAssemblyOmission::DrillSubtractionFailed {
                                     source: drill.source.clone(),
                                     layer: layer.name.clone(),
-                                    detail: format!(
-                                        "aggregate: {error}; exact layer replay: \
-                                             {rebuild_error}"
-                                    ),
-                                })
+                                    cause: Box::new(cause),
+                                    replay: failed.err().map(Box::new),
+                                });
+                                continue;
                             }
                         }
                     }
-                }
+                };
+                current.applied = true;
+                subtractions.push(Pcb3dSubtractionEvidence {
+                    layer: layer.name.clone(),
+                    kind: Pcb3dSubtractionKind::Drill {
+                        source: drill.source.clone(),
+                        plating: drill.plating,
+                    },
+                });
             }
             if profile.is_empty() {
                 continue;
@@ -2856,110 +2917,142 @@ fn drill_profile(
     }
 }
 
-/// Try the complete cutter first. On round-hole failure retry from the
-/// original region with four exact sectors and return only a complete cut.
+/// Reuse one admitted cutter across physical layers. Its application
+/// status belongs only to the prefix already visited on the current layer.
+struct PreparedDrill<'a> {
+    /// Semantic tool, including its plating intent and board-space dimensions.
+    drill: &'a DrillHit,
+    /// Exact planar cutter used by both aggregate and per-feature passes.
+    cutter: CurveRegion2,
+    /// Whether the last attempt on this tool produced a subtraction receipt.
+    applied: bool,
+}
+
+/// Distribute difference over the union of a conductor's source features.
+/// Each feature receives the successful prefix in order, then the current
+/// cutter. Earlier omissions must remain uncut even if a fresh attempt
+/// would now succeed. Stop on the first failure and discard partial work.
+/// No source features means no replacement for the aggregate.
+fn replay_copper_drills<'a>(
+    features: impl Iterator<Item = &'a MaterializedCopperFeature>,
+    prior: &[PreparedDrill<'_>],
+    current: &PreparedDrill<'_>,
+    decisions: &MaterializationDecisions,
+) -> Result<Option<CurveRegion2>, GeometryMaterializationError> {
+    let mut rebuilt = None::<CurveRegion2>;
+    for feature in features {
+        let mut drilled = feature.profile.clone();
+        for tool in prior
+            .iter()
+            .filter(|tool| tool.applied)
+            .chain(std::iter::once(current))
+        {
+            drilled = subtract_drill_exact(&drilled, tool.drill, &tool.cutter, decisions)
+                .map_err(|error| drill_cut_error(&feature.source, tool.drill, error))?;
+        }
+        rebuilt = Some(match rebuilt {
+            None => drilled,
+            Some(aggregate) => decisions
+                .exact_curve(|| aggregate.boolean_region(&drilled, hypercurve::BooleanOp::Union))
+                .map_err(profile_error(&feature.source))?,
+        });
+    }
+    Ok(rebuilt)
+}
+
+/// Preserve the receiving zone or copper feature separately from the
+/// drill that failed, which can be a prior tool during layer replay.
+fn drill_cut_error(
+    feature: &str,
+    drill: &DrillHit,
+    source: DrillCutError,
+) -> GeometryMaterializationError {
+    GeometryMaterializationError::DrillCut {
+        feature: feature.into(),
+        drill: drill.source.clone(),
+        source: Box::new(source),
+    }
+}
+
+/// Subtract a complete board-space cutter. Only a geometric blocker on
+/// a round tool allows a second attempt from the original profile. Slots,
+/// rejected inputs and resource failures retain the original diagnostic.
+/// A successful difference may be empty.
 fn subtract_drill_exact(
     profile: &CurveRegion2,
     drill: &DrillHit,
     cutter: &CurveRegion2,
     decisions: &MaterializationDecisions,
-) -> Result<CurveRegion2, String> {
-    match decisions
+) -> Result<CurveRegion2, DrillCutError> {
+    let whole = match decisions
         .exact_curve(|| profile.boolean_region(cutter, hypercurve::BooleanOp::Difference))
     {
-        Ok(realized) => Ok(realized),
-        Err(whole_error) if matches!(drill.shape, DrillShape::Round { .. }) => {
-            let sectors = exact_round_drill_sectors(drill, decisions).map_err(|sector_error| {
-                format!("whole cutter: {whole_error:?}; exact sector construction: {sector_error}")
-            })?;
-            let mut realized = profile.clone();
-            for (index, sector) in sectors.iter().enumerate() {
-                realized = decisions
-                    .exact_curve(|| {
-                        realized.boolean_region(sector, hypercurve::BooleanOp::Difference)
-                    })
-                    .map_err(|sector_error| {
-                        format!(
-                            "whole cutter: {whole_error:?}; exact sector {index}: {sector_error:?}"
-                        )
-                    })?;
-            }
-            Ok(realized)
+        Ok(realized) => return Ok(realized),
+        Err(ExactCurveError::Blocked(blocker)) if !blocker.reason().is_resource_failure() => {
+            blocker
         }
-        Err(error) => Err(format!("{error:?}")),
+        Err(error) => return Err(DrillCutError::Whole(error)),
+    };
+    let DrillShape::Round { diameter } = &drill.shape else {
+        return Err(DrillCutError::Whole(ExactCurveError::Blocked(whole)));
+    };
+    let sectors = exact_round_drill_sectors(&drill.center, diameter, decisions)
+        .map_err(|source| DrillCutError::SectorConstruction { whole, source })?;
+    let mut realized = profile.clone();
+    for (index, sector) in sectors.iter().enumerate() {
+        realized = decisions
+            .exact_curve(|| realized.boolean_region(sector, hypercurve::BooleanOp::Difference))
+            .map_err(|source| DrillCutError::SectorDifference {
+                whole,
+                index,
+                source,
+            })?;
     }
+    Ok(realized)
 }
 
-/// Partition a round drill at diagonal radii into four quarter disks.
-/// Reject a slot or any failed radial, arc or region construction.
+/// Split an admitted positive-diameter disk at diagonal radii. Each
+/// diagonal coordinate differs from the center by radius divided by
+/// the square root of two. Build all four closed sectors before cutting.
+/// Their interiors are disjoint and their union is the original disk.
+/// Stop at the first failed edge, arc, path or region admission.
 fn exact_round_drill_sectors(
-    drill: &DrillHit,
+    origin: &Point2,
+    diameter: &Real,
     decisions: &MaterializationDecisions,
-) -> Result<Vec<CurveRegion2>, GeometryMaterializationError> {
-    let DrillShape::Round { diameter } = &drill.shape else {
-        return Err(GeometryMaterializationError::InvalidPolygon(
-            drill.source.clone(),
-        ));
-    };
-    let radius = half(diameter)?;
-    let center = curve_point(&drill.center);
+) -> Result<[CurveRegion2; 4], CurveOperationError> {
+    let radius = (diameter / Real::from(2)).map_err(hypercurve::CurveError::Scalar)?;
+    let center = curve_point(origin);
     let diagonal = (radius
         / Real::from(2)
             .sqrt()
-            .map_err(|_| GeometryMaterializationError::InvalidPolygon(drill.source.clone()))?)
-    .map_err(|_| GeometryMaterializationError::Arithmetic)?;
-    let north_east = CurvePoint2::new(&drill.center.x + &diagonal, &drill.center.y + &diagonal);
-    let north_west = CurvePoint2::new(&drill.center.x - &diagonal, &drill.center.y + &diagonal);
-    let south_west = CurvePoint2::new(&drill.center.x - &diagonal, &drill.center.y - &diagonal);
-    let south_east = CurvePoint2::new(&drill.center.x + &diagonal, &drill.center.y - &diagonal);
-    let cardinals = [north_east, north_west, south_west, south_east];
-    (0..4)
-        .map(|index| {
-            let start = cardinals[index].clone();
-            let end = cardinals[(index + 1) % 4].clone();
-            let path = CurvePath2::try_new(vec![
-                Curve2::from(LineSeg2::try_new(center.clone(), start.clone()).map_err(
-                    |error| {
-                        GeometryMaterializationError::InvalidRoute(format!(
-                            "{} drill sector: {error}",
-                            drill.source
-                        ))
-                    },
-                )?),
-                Curve2::from(
-                    CircularArc2::try_from_center(start, end.clone(), center.clone(), false)
-                        .map_err(|error| {
-                            GeometryMaterializationError::InvalidRoute(format!(
-                                "{} drill sector: {error}",
-                                drill.source
-                            ))
-                        })?,
-                ),
-                Curve2::from(LineSeg2::try_new(end, center.clone()).map_err(|error| {
-                    GeometryMaterializationError::InvalidRoute(format!(
-                        "{} drill sector: {error}",
-                        drill.source
-                    ))
-                })?),
-            ])
-            .map_err(|error| {
-                GeometryMaterializationError::InvalidRoute(format!(
-                    "{} drill sector: {error}",
-                    drill.source
-                ))
-            })?;
-            decisions
-                .exact_curve(|| {
-                    CurveRegion2::try_from_boundary_paths(&[path], hypercurve::FillRule::EvenOdd)
-                })
-                .map_err(|error| {
-                    GeometryMaterializationError::InvalidRoute(format!(
-                        "{} drill sector: {error}",
-                        drill.source
-                    ))
-                })
-        })
-        .collect()
+            .map_err(hypercurve::CurveError::Scalar)?)
+    .map_err(hypercurve::CurveError::Scalar)?;
+    let corners = [
+        CurvePoint2::new(&origin.x + &diagonal, &origin.y + &diagonal),
+        CurvePoint2::new(&origin.x - &diagonal, &origin.y + &diagonal),
+        CurvePoint2::new(&origin.x - &diagonal, &origin.y - &diagonal),
+        CurvePoint2::new(&origin.x + &diagonal, &origin.y - &diagonal),
+    ];
+    let sector = |index: usize| -> Result<CurveRegion2, CurveOperationError> {
+        let start = corners[index].clone();
+        let end = corners[(index + 1) % 4].clone();
+        let curves = vec![
+            Curve2::from(LineSeg2::try_new(center.clone(), start.clone())?),
+            Curve2::from(CircularArc2::try_from_center(
+                start,
+                end.clone(),
+                center.clone(),
+                false,
+            )?),
+            Curve2::from(LineSeg2::try_new(end, center.clone())?),
+        ];
+        let path = decisions.exact_curve(|| CurvePath2::try_new(curves))?;
+        decisions
+            .exact_curve(|| CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd))
+            .map_err(CurveOperationError::Exact)
+    };
+    Ok([sector(0)?, sector(1)?, sector(2)?, sector(3)?])
 }
 
 /// Borrow one operation's decision context and feature buffers while placing patterns.
@@ -5635,5 +5728,149 @@ mod tests {
             );
         }
         assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+    }
+
+    /// Keep the whole-tool blocker when a cancelled difference cannot run.
+    /// A fresh scope admits this axis-aligned cutter even on zero budget.
+    #[test]
+    fn drill_cut_cancellation() {
+        use hypercurve::{CancellationToken, WorkBudget, WorkKind};
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let decisions = MaterializationDecisions::new(&context);
+            let board = decisions.rectangle(6.into(), 6.into()).unwrap();
+            let drill = super::DrillHit {
+                source: "via".into(),
+                center: Point2::new(3.into(), 3.into()),
+                shape: DrillShape::Round { diameter: 2.into() },
+                plating: Plating::Plated,
+            };
+            let cutter = super::drill_profile(&drill, &decisions).unwrap();
+            let cut = || super::subtract_drill_exact(&board, &drill, &cutter, &decisions);
+            let token = CancellationToken::new();
+            token.cancel();
+            let mut failure = None;
+            let denied = hypercurve::evaluate_with_cancellable_budget(
+                context.predicate_policy(),
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    failure = Some(cut().unwrap_err());
+                },
+            );
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let error = failure.unwrap();
+            assert!(!error.allows_copper_replay());
+            let super::DrillCutError::Whole(hypercurve::ExactCurveError::Blocked(blocker)) = &error
+            else {
+                panic!("{error:?}")
+            };
+            assert_eq!(blocker.operation(), hypercurve::CurveOperation2::Boolean);
+            assert_eq!(
+                blocker.reason(),
+                hypercurve::UncertaintyReason::BudgetExhausted
+            );
+            // A denial during either phase of the secondary attempt must
+            // also stop feature replay. Exercise both error carriers.
+            let denied = hypercurve::ExactCurveError::Blocked(*blocker);
+            assert!(
+                !super::DrillCutError::SectorConstruction {
+                    whole: *blocker,
+                    source: denied.clone().into(),
+                }
+                .allows_copper_replay()
+            );
+            assert!(
+                !super::DrillCutError::SectorDifference {
+                    whole: *blocker,
+                    index: 2,
+                    source: denied,
+                }
+                .allows_copper_replay()
+            );
+            let thermal = super::drill_cut_error("zone:top", &drill, error);
+            assert!(matches!(
+                &thermal,
+                super::GeometryMaterializationError::DrillCut { feature, drill, .. }
+                    if feature == "zone:top" && drill == "via"
+            ));
+            assert!(matches!(
+                profile_cause::<hypercurve::ExactCurveError>(&thermal),
+                hypercurve::ExactCurveError::Blocked(b) if b.reason() == hypercurve::UncertaintyReason::BudgetExhausted
+            ));
+            let retry = hypercurve::evaluate_with_cancellable_budget(
+                context.predicate_policy(),
+                WorkBudget::ZERO,
+                &CancellationToken::new(),
+                cut,
+            );
+            let result = retry.result.unwrap().certified().unwrap().unwrap();
+            assert_eq!(curve::contains_xy(&result, 3, 3).unwrap(), Some(false));
+            assert_eq!(curve::contains_xy(&result, 1, 3).unwrap(), Some(true));
+            assert_eq!(result.boundary_paths().unwrap().len(), 2);
+            assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+        }
+    }
+
+    /// A radial segment with coincident endpoints must preserve its
+    /// native cause before any attempt to construct a quarter arc.
+    #[test]
+    fn drill_cut_sector_degeneracy() {
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let center = Point2::new(3.into(), 3.into());
+        let error =
+            super::exact_round_drill_sectors(&center, &Real::zero(), &decisions).unwrap_err();
+        assert_eq!(
+            error,
+            csgrs::errors::CurveOperationError::Native(hypercurve::CurveError::ZeroLengthLine)
+        );
+        assert!(matches!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<hypercurve::CurveError>(),
+            Some(hypercurve::CurveError::ZeroLengthLine)
+        ));
+    }
+
+    /// The diagonal partition runs north, west, south, east. Reuse the
+    /// four sectors in order and require exactly the same filled difference
+    /// as a complete circular cut under each predicate policy.
+    #[test]
+    fn drill_cut_sector_composition() {
+        let center = Point2::new(3.into(), 3.into());
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let decisions = MaterializationDecisions::new(&context);
+            let sectors =
+                super::exact_round_drill_sectors(&center, &Real::from(4), &decisions).unwrap();
+            let board = decisions.rectangle(6.into(), 6.into()).unwrap();
+            let mut assembled = board.clone();
+            for (index, sector) in sectors.iter().enumerate() {
+                for (ray, (x, y)) in [(3, 4), (2, 3), (3, 2), (4, 3)].into_iter().enumerate() {
+                    assert_eq!(
+                        curve::contains_xy(sector, x, y).unwrap(),
+                        Some(index == ray)
+                    );
+                }
+                assembled = decisions
+                    .exact_curve(|| assembled.boolean_region(sector, BooleanOp::Difference))
+                    .unwrap();
+            }
+            let disk = exact_circle_profile(&Real::from(2), "drill", &decisions).unwrap();
+            let disk = decisions.translated(&disk, 3.into(), 3.into()).unwrap();
+            let whole = decisions
+                .exact_curve(|| board.boolean_region(&disk, BooleanOp::Difference))
+                .unwrap();
+            let xor = decisions
+                .exact_curve(|| assembled.boolean_region(&whole, BooleanOp::Xor))
+                .unwrap();
+            assert!(xor.is_empty());
+            assert_eq!(assembled.boundary_paths().unwrap().len(), 2);
+            assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+        }
     }
 }

@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Drill subtraction and copper replay (28 December 2026)
+
+**Keep the typed failures and per-layer cut history.** The
+[drill audit](rustdoc-audit.md#drill-subtraction-and-copper-replay-28-december-2026)
+covers a later cut lost during replay. A separate development probe
+on x86-64 measured the successful whole-cutter path. Each run built
+a six-unit square and a diameter-two drill at (3,3) once per policy,
+then subtracted it ten times from the original square per policy.
+Timing includes setup and retrieval of all 160 boundary pieces.
+For the first result under each policy, the ordered line and rational
+quadratic families, start coordinates and certified receipt matched
+across revisions.
+
+| Revision | Median time (µs) | Peak process RSS (KiB) | Test executable (bytes) |
+| --- | ---: | ---: | ---: |
+| `41f477b71` | 59,001 | 23,224 | 54,000,912 |
+| Typed drill failures | 58,375 | 23,724 | 54,054,656 |
+
+Seven alternating pairs followed one warm-up pair on a single CPU.
+The unoptimized executable includes new tests and RSS covers the
+whole harness. These measurements establish neither a speedup nor
+a shipped size change. Measure replay costs separately on boards
+with many features and multiple failed drills.
+
 ### Straight PCB strokes and drill review (28 December 2026)
 
 The [stroke audit](rustdoc-audit.md#straight-pcb-strokes-and-drill-review-28-december-2026)

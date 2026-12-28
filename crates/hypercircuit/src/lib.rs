@@ -411,12 +411,12 @@ pub use manufacturing_release::{
 /// omissions.
 #[cfg(feature = "geometry")]
 pub use materialize::{
-    CopperFeatureKind, DrillHit, GeometryMaterializationError, LayerImage, MaterializationContext,
-    MaterializationOptions, MaterializationProjection, MaterializedCopperFeature,
-    MaterializedCopperIdentity, MaterializedProcessFeature, Pcb3dAssemblyOmission,
-    Pcb3dAssemblyReport, Pcb3dComponentBody, Pcb3dComponentBodyMetadata, Pcb3dComponentModel,
-    Pcb3dComponentModelMetadata, Pcb3dCoordinateEncoding, Pcb3dGltfError, Pcb3dGltfReport,
-    Pcb3dLayer, Pcb3dLayerKind, Pcb3dLayerMetadata, Pcb3dModelResolutionEvidence,
+    CopperFeatureKind, DrillCutError, DrillHit, GeometryMaterializationError, LayerImage,
+    MaterializationContext, MaterializationOptions, MaterializationProjection,
+    MaterializedCopperFeature, MaterializedCopperIdentity, MaterializedProcessFeature,
+    Pcb3dAssemblyOmission, Pcb3dAssemblyReport, Pcb3dComponentBody, Pcb3dComponentBodyMetadata,
+    Pcb3dComponentModel, Pcb3dComponentModelMetadata, Pcb3dCoordinateEncoding, Pcb3dGltfError,
+    Pcb3dGltfReport, Pcb3dLayer, Pcb3dLayerKind, Pcb3dLayerMetadata, Pcb3dModelResolutionEvidence,
     Pcb3dModelResolver, Pcb3dSceneObject, Pcb3dSceneObjectKind, Pcb3dSubtractionEvidence,
     Pcb3dSubtractionKind, PcbMaterializationReport, ProcessFeatureKind, ProcessLayerImage,
     ProcessLayerRole, ProcessMaterializationOmission, ProductionTextEvidence, ProductionTextPolicy,

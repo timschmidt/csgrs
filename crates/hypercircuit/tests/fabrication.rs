@@ -2007,3 +2007,153 @@ fn line_stroke_slot_review() {
         assembly.omissions
     );
 }
+
+/// The layer aggregate and its single source both cover `[0,20] × [0,10]`.
+/// Only the aggregate writes its right edge as 20 plus a symbolic zero.
+/// A left tangent hole remains unresolved even on the simple source.
+/// It must not poison a later replay at the right edge, nor reappear as
+/// an unrecorded cut. Include a previously successful center cut and
+/// compare planar receipts independently of extrusion.
+#[test]
+fn drill_cut_replay_skips_omitted_tools() {
+    use hypercircuit::{Pcb3dAssemblyOmission, Pcb3dSubtractionKind};
+    let (_, mut layout, mut report) = via_board();
+    layout.stackup.layers.truncate(1);
+    report.copper_features.retain(|f| f.layer == TraceLayer(0));
+    report.copper_layers.retain(|f| f.layer == TraceLayer(0));
+    assert_eq!(report.copper_features.len(), 1);
+    report.copper_features[0].profile = report.substrate.clone();
+    let zero = symbolic::symbolic_zero();
+    report.copper_layers[0].copper =
+        Some(csgrs::curve::rectangle(Real::from(20) + zero.clone(), Real::from(10)).unwrap());
+    let left = DrillHit {
+        source: "left".into(),
+        center: Point2::new(4.into(), Real::one() + zero),
+        shape: DrillShape::Round { diameter: 2.into() },
+        plating: Plating::NonPlated,
+    };
+    for (x, with_center) in [(20, false), (19, false), (20, true)] {
+        let right = DrillHit {
+            source: "right".into(),
+            center: p(x, 5),
+            shape: DrillShape::Round { diameter: 2.into() },
+            plating: Plating::NonPlated,
+        };
+        report.drills = vec![right];
+        if with_center {
+            report.drills.insert(
+                0,
+                DrillHit {
+                    source: "middle".into(),
+                    center: p(10, 5),
+                    shape: DrillShape::Round { diameter: 2.into() },
+                    plating: Plating::NonPlated,
+                },
+            );
+        }
+        let control = report.stackup_3d(&layout);
+        let prior = usize::from(with_center);
+        assert_eq!(control.subtractions.len(), prior + 1);
+        if with_center {
+            assert!(matches!(
+                &control.subtractions[0].kind,
+                Pcb3dSubtractionKind::Drill { source, .. } if source == "middle"
+            ));
+        }
+        assert!(matches!(
+            &control.subtractions[prior].kind,
+            Pcb3dSubtractionKind::Drill { source, .. } if source == "right"
+        ));
+        report.drills.insert(prior, left.clone());
+        let assembly = report.stackup_3d(&layout);
+        assert_eq!(
+            assembly.subtractions, control.subtractions,
+            "{:?}",
+            assembly.omissions
+        );
+        assert_eq!(
+            assembly
+                .omissions
+                .iter()
+                .filter(|issue| matches!(
+                    issue,
+                    Pcb3dAssemblyOmission::DrillSubtractionFailed { .. }
+                ))
+                .count(),
+            1
+        );
+        let Pcb3dAssemblyOmission::DrillSubtractionFailed {
+            source,
+            layer,
+            cause,
+            replay: Some(replay),
+        } = &assembly.omissions[0]
+        else {
+            panic!("{:?}", assembly.omissions)
+        };
+        assert_eq!(source, "left");
+        assert_eq!(layer, "F.Cu");
+        let hypercircuit::DrillCutError::SectorDifference {
+            whole,
+            index,
+            source: hypercurve::ExactCurveError::Blocked(second),
+        } = cause.as_ref()
+        else {
+            panic!("{cause:?}")
+        };
+        assert_eq!(*index, 2);
+        for blocker in [whole, second] {
+            assert_eq!(blocker.operation(), hypercurve::CurveOperation2::Boolean);
+            assert_eq!(blocker.family(), Some(hypercurve::CurveFamily2::Line));
+            assert_eq!(
+                blocker.counterpart_family(),
+                Some(hypercurve::CurveFamily2::RationalQuadraticBezier)
+            );
+            assert_eq!(blocker.reason(), hypercurve::UncertaintyReason::RealSign);
+        }
+        let hypercircuit::GeometryMaterializationError::DrillCut {
+            feature,
+            drill,
+            source: replayed,
+        } = replay.as_ref()
+        else {
+            panic!("{replay:?}")
+        };
+        assert_eq!(feature, "via:V1");
+        assert_eq!(drill, source);
+        assert_eq!(replayed, cause);
+        assert!(
+            std::error::Error::source(cause.as_ref())
+                .unwrap()
+                .is::<hypercurve::ExactCurveError>()
+        );
+        if x == 19 {
+            // A tangent opening yields a nonmanifold extrusion. Keep the
+            // successful planar receipt and report the extrusion separately.
+            assert!(assembly.layers.is_empty());
+            assert!(assembly.omissions.iter().any(|issue| matches!(
+                issue,
+                Pcb3dAssemblyOmission::LayerExtrusionFailed { layer, .. } if layer == "F.Cu"
+            )));
+            continue;
+        }
+        assert_eq!(assembly.layers.len(), 1);
+        let mesh = assembly.layers[0].solid.geometry();
+        let half = (Real::one() / Real::from(2)).unwrap();
+        for (x, y, expected) in [
+            (Real::from(4), 1, true),
+            (Real::from(10), 5, !with_center),
+            (Real::from(18), 5, true),
+            (Real::from(19) + &half, 5, false),
+        ] {
+            let query = hyperlattice::Point3::new(x, Real::from(y), half.clone());
+            assert_eq!(
+                csgrs::solid::contains_point(mesh, &query).unwrap(),
+                expected
+            );
+        }
+        let scene = assembly.to_gltf("copper").unwrap();
+        assert_eq!(scene.assembly_omissions, assembly.omissions);
+        assert_eq!(scene.gltf, control.to_gltf("copper").unwrap().gltf);
+    }
+}
