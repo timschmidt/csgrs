@@ -292,3 +292,30 @@ fn source_union_embedding_refusal_preserves_the_proof_obligation() {
     assert!(support::decided(foreign()).is_some());
     assert_eq!(policy.policy.observed.get(), 0);
 }
+
+/// Refusing the retained square's coefficient row stops speed selection.
+/// A fresh call selects the nonnegative value on the same tuple.
+#[test]
+fn foreign_speed_integrity_retries_after_a_refused_square_copy() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    let unit = support::constant(1, Real::one());
+    let base = support::decided(RecursiveQuadraticField::base(
+        vec![support::cbrt2()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
+    let square = support::tensor(&[2], vec![Real::zero(), Real::one()]);
+    let policy = Context::new(support::Mode::Strict, support::Authority::Defer, false);
+    let select = || base.speed_root(&square, None, &policy).unwrap();
+    assert_eq!(
+        support::uncertain(refuse_row::<Real, _>(2, select)),
+        UncertaintyReason::StorageUnavailable
+    );
+    let (field, root) = support::decided(select()).unwrap();
+    assert!(field.lift(root.value()).is_some());
+    assert_eq!(
+        support::decided(root.value().sign(&policy).unwrap()),
+        RealSign::Positive
+    );
+}

@@ -14,6 +14,56 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Positive generator proofs and speed reuse (28 December 2026)
+
+At `766c562a1` a caller could change a generator correspondence or
+supply a speed with a different defining square. Rechecking stored
+coefficients also rejected a proved equality across independent bases
+when one formula contained 2√2 − √8. Keep the defining data together
+and check the two chains of parent handles on direct prefix transport.
+
+Nine optimized pairs on shared CPU 3 alternated order. Each case used
+eight warmups per process. The first harness prepared a base with unit
+speeds and successive positive square roots of seven. It moved a base
+constant or the last generator along an existing map to an independently
+allocated equivalent tower and dropped the result. Before timing it
+checked the receiving field and recovered seven by repeated squaring of
+the generator. Times are median batch microseconds. Requested allocation
+totals and extra live peaks are bytes per call.
+
+| Depth and coefficient | Calls | Total before → after | Peak before → after | µs before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 1, base | 512 | 2,672 → 1,200 | 1,472 → 1,200 | 1,767 → 646 |
+| 1, generator | 512 | 2,672 → 1,200 | 1,472 → 1,200 | 1,756 → 696 |
+| 2, base | 256 | 6,832 → 2,208 | 3,232 → 2,208 | 1,969 → 510 |
+| 2, generator | 256 | 7,296 → 2,672 | 3,232 → 2,672 | 2,137 → 701 |
+| 4, base | 64 | 28,560 → 5,040 | 12,640 → 5,040 | 1,901 → 258 |
+| 4, generator | 64 | 35,024 → 11,504 | 12,640 → 11,504 | 2,374 → 737 |
+| 6, base | 16 | 105,584 → 8,960 | 48,608 → 8,960 | 1,755 → 108 |
+| 6, generator | 16 | 143,456 → 46,832 | 48,608 → 46,832 | 2,456 → 766 |
+
+All eight traces changed. Reusing the proof removes the subtraction
+and zero tests for every defining square. The depth-six generator
+went from 566 recorded dispatches to zero. Its coefficients still
+require storage. The depth-six base lift retained 12 zero constructors.
+
+The second harness constructed and dropped 64 foreign embeddings per
+batch, including the new speed selection and map. For c = ∛2 the prior
+case selected √c and 3√c and the sheet case selected c − 1 for
+(1 − c)². The constant case embedded speeds √2 and √3 into a base
+with speeds √8 and √3. No approximate terminal was consumed.
+
+| Case | Total before → after | Peak before → after | STRICT µs | APPROXIMATE_512 µs |
+| --- | ---: | ---: | ---: | ---: |
+| Prior | 4,520 → 4,416 | 3,536 → 3,432 | 546 → 541 | 545 → 541 |
+| Sheet | 4,088 → 3,936 | 1,864 → 1,712 | 684 → 684 | 683 → 682 |
+| Constant | 2,536 → 2,488 | 1,688 → 1,688 | 293 → 312 | 295 → 313 |
+
+The constant case became slower. Keeping an individual speed proof
+alive retains its reduced tensor. The first development executable
+shrank by 1,704 bytes and the second grew by 2,272. No general speed,
+stack, allocator overhead or shipped binary bound follows.
+
 ### Checked field embeddings (28 December 2026)
 
 At `4529d80dc`, a base-only rebase checked index bounds and trusted

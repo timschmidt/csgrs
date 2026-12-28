@@ -311,19 +311,6 @@ fn require_native<T, E>(value: Classification<Option<T>>) -> Result<T, SelectedP
     }
 }
 
-/// Walk native parent links looking for shared authority with the requested ancestor.
-fn recursive_ancestor(field: &RecursiveQuadraticField, ancestor: &RecursiveQuadraticField) -> bool {
-    if field.same_field(ancestor) {
-        return true;
-    }
-    match field {
-        RecursiveQuadraticField::Base(_) => false,
-        RecursiveQuadraticField::Extension(extension) => {
-            recursive_ancestor(&extension.parent, ancestor)
-        }
-    }
-}
-
 impl SelectedPolynomialField {
     /// Retains an existing admitted native coefficient field without projection.
     /// Its existing selected-root and positive-radical preconditions still apply.
@@ -387,7 +374,7 @@ impl SelectedPolynomialField {
     ) -> ArithmeticResult<SelectedPolynomialValue> {
         match self.0.as_ref() {
             FieldData::Recursive(field) => {
-                if !recursive_ancestor(field, &value.field()) {
+                if !field.contains_field(&value.field()) {
                     return Err(SelectedPolynomialArithmeticError::IncompatibleField);
                 }
                 self.recursive_value(
@@ -409,7 +396,7 @@ impl SelectedPolynomialField {
         }
         match (self.0.as_ref(), &value.0.coordinates) {
             (FieldData::Recursive(field), Coordinates::Recursive(scalar)) => {
-                if !recursive_ancestor(field, &scalar.numerator.field()) {
+                if !field.contains_field(&scalar.numerator.field()) {
                     return Err(SelectedPolynomialArithmeticError::IncompatibleField);
                 }
                 self.recursive_value(

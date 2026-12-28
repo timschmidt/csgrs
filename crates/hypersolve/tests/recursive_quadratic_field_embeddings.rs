@@ -157,7 +157,7 @@ fn foreign_embeddings_reuse_an_existing_equal_generator() {
     };
     assert!(joined.same_field(&existing));
     assert!(Arc::ptr_eq(
-        &embedding.extensions()[0].target,
+        embedding.extensions()[0].target(),
         &extension_arc(&existing)
     ));
     let image = embedding.value(&generator(&source), &joined).unwrap();
@@ -207,7 +207,7 @@ fn foreign_embeddings_prove_equal_generators_stored_differently() {
     };
     assert!(joined.same_field(&existing));
     assert!(Arc::ptr_eq(
-        &embedding.extensions()[0].target,
+        embedding.extensions()[0].target(),
         &extension_arc(&existing)
     ));
 }
@@ -377,43 +377,29 @@ fn foreign_base_roots_scale_prior_generators() {
     let target = cube_field(&[real(1), real(0), real(1)], &[real(0), real(0), real(1)]);
     let base = base_arc(&target);
     let prior_polynomial = axis_tensor(&[real(0), real(1)]);
-    let Classification::Decided(Some((field, prior))) = recursive_foreign_base_root(
-        prior_polynomial.clone(),
-        &base,
-        target.clone(),
-        None,
-        &policy,
+    let (field, prior) =
+        decided(target.speed_root(&prior_polynomial, None, &policy).unwrap()).unwrap();
+    let (same, root) = decided(
+        field
+            .speed_root(&axis_tensor(&[real(0), real(9)]), Some(&prior), &policy)
+            .unwrap(),
     )
-    .unwrap() else {
-        panic!("sqrt(c) is selected");
-    };
-    let Classification::Decided(Some((same, root))) = recursive_foreign_base_root(
-        axis_tensor(&[real(0), real(9)]),
-        &base,
-        field.clone(),
-        Some((&prior_polynomial, &prior)),
-        &policy,
-    )
-    .unwrap() else {
-        panic!("sqrt(9c) reuses the prior root");
-    };
+    .unwrap();
     assert!(same.same_field(&field));
     assert!(
-        root.subtract(&prior.scale(&real(3)).unwrap())
+        root.value()
+            .subtract(&prior.value().scale(&real(3)).unwrap())
             .unwrap()
             .is_structurally_zero()
     );
     // A constant multiple of a target speed reuses that base generator.
-    let Classification::Decided(Some((_, scaled))) = recursive_foreign_base_root(
-        axis_tensor(&[real(4), real(0), real(4)]),
-        &base,
-        target.clone(),
-        None,
-        &policy,
+    let (_, scaled) = decided(
+        target
+            .speed_root(&axis_tensor(&[real(4), real(0), real(4)]), None, &policy)
+            .unwrap(),
     )
-    .unwrap() else {
-        panic!("sqrt(4 (1 + c^2)) is 2 sqrt(1 + c^2)");
-    };
+    .unwrap();
+    let scaled = scaled.value();
     let generator = recursive_quadratic_base_generator(&base, true).unwrap();
     assert!(
         scaled
@@ -980,16 +966,8 @@ fn foreign_base_roots_select_the_positive_polynomial_sheet() {
     let target = cube_field(&[real(1), real(0), real(1)], &[real(0), real(0), real(1)]);
     // (1 - c)^2 has the polynomial root 1 - c < 0; the positive root is c - 1.
     let speed = axis_tensor(&[real(1), real(-2), real(1)]);
-    let Classification::Decided(Some((field, root))) = recursive_foreign_base_root(
-        speed.clone(),
-        &base_arc(&target),
-        target.clone(),
-        None,
-        &policy,
-    )
-    .unwrap() else {
-        panic!("a polynomial square root is selected");
-    };
+    let (field, proof) = decided(target.speed_root(&speed, None, &policy).unwrap()).unwrap();
+    let root = proof.value();
     assert!(field.same_field(&target));
     let square = recursive_quadratic_rational_value(&base_arc(&target), speed).unwrap();
     assert!(
@@ -1031,7 +1009,7 @@ fn joins_in_a_bounded_pass_certify_hidden_generator_equality() {
         match joined {
             Classification::Decided(Some((joined, embeddings))) => {
                 assert!(joined.same_field(&first));
-                assert!(Arc::ptr_eq(&embeddings[0].target, &extension_arc(&first)));
+                assert!(Arc::ptr_eq(embeddings[0].target(), &extension_arc(&first)));
             }
             Classification::Decided(None) => panic!("equal generators must join"),
             // Only a bounded pass may decline; it never adjoins a second
@@ -1207,7 +1185,16 @@ fn map_integrity_cancelled_maps_remain_retryable() {
         recursive_embed_foreign_field(&source, vec![0], target.clone(), &TestContext::strict())
             .unwrap()
     };
+    let speed = || {
+        target
+            .speed_root(&constant_tensor(1, real(2)), None, &TestContext::strict())
+            .unwrap()
+    };
     let stopped = with_cancellable_budget(WorkBudget::ZERO, &token, || {
+        assert!(matches!(
+            speed(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        ));
         assert!(matches!(
             rebase(),
             Classification::Uncertain(UncertaintyReason::BudgetExhausted)
@@ -1220,4 +1207,73 @@ fn map_integrity_cancelled_maps_remain_retryable() {
     assert!(stopped.result.is_err());
     assert!(decided(rebase()).is_some());
     assert!(decided(foreign()).is_some());
+    assert!(decided(speed()).is_some());
+}
+
+/// A speed selected on one cubic tuple cannot stand in for a root
+/// on an independently allocated tuple. A descendant of the original
+/// field can reuse its positive root even after another generator.
+#[test]
+fn foreign_speed_integrity_requires_the_positive_prior() {
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        let target = cube_field(&[real(1)], &[real(1)]);
+        let speed = axis_tensor(&[real(0), real(1)]);
+        let (tower, root) = decided(target.speed_root(&speed, None, &policy).unwrap()).unwrap();
+        let negative = root.value().scale(&real(-1)).unwrap();
+        assert_sign(negative.sign(&policy), RealSign::Negative);
+        let other = cube_field(&[real(1)], &[real(1)]);
+        let nine = axis_tensor(&[real(0), real(9)]);
+        for incompatible in [&target, &other] {
+            assert!(
+                decided(
+                    incompatible
+                        .speed_root(&nine, Some(&root), &policy)
+                        .unwrap()
+                )
+                .is_none()
+            );
+        }
+        let deep = tower.extension(tower.constant(real(3)).unwrap()).unwrap();
+        let (same, image) = decided(deep.speed_root(&nine, Some(&root), &policy).unwrap()).unwrap();
+        assert!(same.same_field(&deep));
+        let image = image.value();
+        assert!(same.lift(image).is_some());
+        assert!(
+            image
+                .subtract(&root.value().scale(&real(3)).unwrap())
+                .unwrap()
+                .is_structurally_zero()
+        );
+        assert!(
+            image
+                .add(&negative.scale(&real(3)).unwrap())
+                .unwrap()
+                .is_structurally_zero()
+        );
+        assert_sign(image.sign(&policy), RealSign::Positive);
+        assert_eq!(policy.approximations(), 0);
+    }
+}
+
+/// A base-speed image belongs to the requesting tower even when
+/// another live base stores identical selections and both speeds.
+#[test]
+fn foreign_speed_integrity_keeps_the_target_base() {
+    let target = sqrt_two_base();
+    let other = sqrt_two_base();
+    let policy = TestContext::strict();
+    let square = constant_tensor(1, real(2));
+    let (field, root) = decided(target.speed_root(&square, None, &policy).unwrap()).unwrap();
+    assert!(field.same_field(&target));
+    assert!(other.lift(root.value()).is_none());
+    assert_value(&field.lift(root.value()).unwrap(), &root_of(2));
+    assert!(decided(other.speed_root(&square, Some(&root), &policy).unwrap()).is_none());
+    assert!(
+        decided(
+            field
+                .speed_root(&constant_tensor(0, real(2)), None, &policy)
+                .unwrap()
+        )
+        .is_none()
+    );
 }

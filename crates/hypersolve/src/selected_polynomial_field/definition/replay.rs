@@ -282,8 +282,8 @@ impl Reader<'_> {
                 let retained = self.native_value(*retained)?;
                 let radical = self.native_value(*radical)?;
                 self.coordinates(
-                    field.parent.same_field(&retained.field())
-                        && field.parent.same_field(&radical.field()),
+                    field.parent().same_field(&retained.field())
+                        && field.parent().same_field(&radical.field()),
                 )?;
                 Admitted::NativeValue(unavailable(RecursiveQuadraticValue::from_extension(
                     field, retained, radical,

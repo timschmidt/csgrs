@@ -447,6 +447,11 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   bases differ, `recursive_embed_foreign_field` can express the original
   radicals in the target tower or extend it. Both paths require the
   same source labels and a proof of the selected coordinate at each index.
+- Generator pairs retain proved positive-root equalities. Use
+  `embed_value` to move a coefficient through the returned pairs
+  and lift it to the target level. `speed_root` selects a nonnegative
+  root and retains the reduced square for later proportional speeds.
+  Its optional prior must belong to the same tower or an ancestor.
 - `compare_algebraic_root_representations`, affine/Möbius/binary transforms,
   polynomial images, rational images, and arithmetic reports operate without
   first lowering roots to primitive floats.

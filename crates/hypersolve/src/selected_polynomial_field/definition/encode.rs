@@ -103,8 +103,8 @@ impl Input {
             },
             Self::NativeField(RecursiveQuadraticField::Base(_)) => None,
             Self::NativeField(RecursiveQuadraticField::Extension(v)) => match index {
-                0 => Some(Self::NativeField(v.parent.clone())),
-                1 => Some(Self::NativeValue(v.radicand.clone())),
+                0 => Some(Self::NativeField(v.parent().clone())),
+                1 => Some(Self::NativeValue(v.radicand().clone())),
                 _ => None,
             },
             Self::NativeValue(v) => match (v.data.as_ref(), index) {
@@ -200,8 +200,8 @@ impl Input {
                 }
             }
             Self::NativeField(RecursiveQuadraticField::Extension(v)) => Node::NativeExtension {
-                parent: id(Self::NativeField(v.parent.clone())),
-                radicand: id(Self::NativeValue(v.radicand.clone())),
+                parent: id(Self::NativeField(v.parent().clone())),
+                radicand: id(Self::NativeValue(v.radicand().clone())),
             },
             Self::NativeValue(v) => {
                 let field = id(Self::NativeField(v.field()));

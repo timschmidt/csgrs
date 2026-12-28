@@ -80,7 +80,7 @@ impl NativeEmbedding {
     /// Map an admitted native value into the target, returning None for an unrelated source or
     /// unavailable arithmetic.
     fn value(&self, value: &RecursiveQuadraticValue) -> Option<RecursiveQuadraticValue> {
-        if !recursive_ancestor(&self.source, &value.field()) {
+        if !self.source.contains_field(&value.field()) {
             return None;
         }
         match &self.map {
@@ -211,7 +211,7 @@ impl SelectedPolynomialField {
         }
         match (self.0.as_ref(), source.0.as_ref()) {
             (FieldData::Recursive(target), FieldData::Recursive(source)) => {
-                recursive_ancestor(target, source)
+                target.contains_field(source)
             }
             (FieldData::Extension { parent, .. }, _) => parent.contains_field(source),
             _ => false,
@@ -316,7 +316,7 @@ impl SelectedPolynomialJoin {
                 FieldData::Extension { parent, .. } => field = parent,
             }
         };
-        if recursive_ancestor(target, &value.field()) {
+        if target.contains_field(&value.field()) {
             return unavailable(target.lift(value));
         }
         unavailable(self.native_embedding(value)?.value(value))
@@ -329,7 +329,7 @@ impl SelectedPolynomialJoin {
     ) -> ArithmeticResult<&NativeEmbedding> {
         self.native
             .iter()
-            .find(|map| recursive_ancestor(&map.source, &value.field()))
+            .find(|map| map.source.contains_field(&value.field()))
             .ok_or(SelectedPolynomialArithmeticError::IncompatibleField)
     }
 

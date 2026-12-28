@@ -24761,7 +24761,6 @@ fn recursive_field_embeddings_do_not_consume_approximate_generator_equalities() 
                 .unwrap(),
         )
         .unwrap();
-    let target_base = base_field.base_and_extension_path().0;
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         assert!(
             matches!(
@@ -24779,15 +24778,14 @@ fn recursive_field_embeddings_do_not_consume_approximate_generator_equalities() 
         );
         assert!(
             matches!(
-                recursive_foreign_base_root(
-                    DenseTensorPolynomial::try_new(vec![], vec![unresolved_positive.clone()],)
-                        .unwrap(),
-                    &target_base,
-                    base_field.clone(),
-                    None,
-                    &policy,
-                )
-                .unwrap(),
+                base_field
+                    .speed_root(
+                        &DenseTensorPolynomial::try_new(vec![], vec![unresolved_positive.clone()],)
+                            .unwrap(),
+                        None,
+                        &policy,
+                    )
+                    .unwrap(),
                 Classification::Uncertain(_)
             ),
             "{policy:?}: an unresolved positive radicand cannot become the exact zero root"

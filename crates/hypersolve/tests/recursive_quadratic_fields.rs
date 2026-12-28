@@ -718,14 +718,17 @@ fn rebasing_replays_every_generator_over_an_equivalent_base() {
     assert_eq!(embeddings.len(), 2);
     assert!(Arc::ptr_eq(&base_arc(&rebased), &base_arc(&target)));
     assert!(Arc::ptr_eq(
-        &embeddings[0].source,
+        embeddings[0].source(),
         &extension_arc(&tower.first)
     ));
     assert!(Arc::ptr_eq(
-        &embeddings[1].source,
+        embeddings[1].source(),
         &extension_arc(&tower.second)
     ));
-    assert!(Arc::ptr_eq(&embeddings[1].target, &extension_arc(&rebased)));
+    assert!(Arc::ptr_eq(
+        embeddings[1].target(),
+        &extension_arc(&rebased)
+    ));
 
     let value = tower
         .second
@@ -778,7 +781,7 @@ fn embeddings_into_an_existing_equivalent_tower_require_equal_radicands() {
     assert!(Arc::ptr_eq(&base, &base_arc(&replay.base)));
     assert_eq!(embeddings.len(), 1);
     assert!(Arc::ptr_eq(
-        &embeddings[0].target,
+        embeddings[0].target(),
         &extension_arc(&replay.first)
     ));
     // The rebased generator names the target's authored root and lifts
@@ -980,7 +983,7 @@ fn joins_prove_equal_generators_whose_stored_radicands_differ() {
     };
     assert!(joined.same_field(&first));
     assert_eq!(embeddings.len(), 1);
-    assert!(Arc::ptr_eq(&embeddings[0].target, &extension_arc(&first)));
+    assert!(Arc::ptr_eq(embeddings[0].target(), &extension_arc(&first)));
 }
 
 /// Evaluate w²+2xw−3xy+y² in the tower and reject a degree below two or a foreign denominator coordinate.
@@ -1601,7 +1604,11 @@ fn direct_embedding_consumes_rebased_tower_correspondences() {
     reversed.reverse();
     assert!(target.embed_value(&value, &reversed).is_none());
     reversed.reverse();
-    reversed[1].target = extension_arc(&Tower::new().second);
+    let (_, mut alternate) = source
+        .second
+        .extension_embeddings_to_equivalent_tower(&Tower::new().second)
+        .unwrap();
+    reversed[1] = alternate.pop().unwrap();
     assert!(target.embed_value(&value, &reversed).is_none());
     assert!(
         target
@@ -1643,12 +1650,14 @@ fn direct_embedding_checks_the_equivalent_prefix_before_lifting() {
         .base
         .extension(int_value(&target.base, [2, 1, 0, 0]))
         .unwrap();
-    let invalid = [RecursiveQuadraticExtensionEmbedding {
-        source: extension_arc(&source.first),
-        target: extension_arc(&different),
-    }];
-    assert!(different.embed_value(&root, &invalid).is_none());
-    assert!(different.embed_value(&base_value, &invalid).is_none());
+    assert!(
+        source
+            .first
+            .extension_embeddings_to_equivalent_tower(&different)
+            .is_none()
+    );
+    assert!(different.embed_value(&root, &map).is_none());
+    assert!(different.embed_value(&base_value, &map).is_none());
     assert!(target.second.embed_value(&root, &map).is_some());
 }
 
@@ -1675,13 +1684,14 @@ fn direct_embedding_preserves_the_selected_cubic_under_a_generator() {
     let other = foreign
         .extension(decided(foreign.retained_root_value(&cube_root_three())).unwrap())
         .unwrap();
-    let changed = [RecursiveQuadraticExtensionEmbedding {
-        source: extension_arc(&source),
-        target: extension_arc(&other),
-    }];
+    assert!(
+        source
+            .extension_embeddings_to_equivalent_tower(&other)
+            .is_none()
+    );
     let root = generator(&source);
-    assert!(other.embed_value(&root, &changed).is_none());
-    assert!(other.embed_value(&c, &changed).is_none());
+    assert!(other.embed_value(&root, &map).is_none());
+    assert!(other.embed_value(&c, &map).is_none());
     let moved = target.embed_value(&root, &map).unwrap();
     assert!(moved.exact_real_value_with_retained_witnesses().is_none());
     let axis = target.embed_value(&c, &map).unwrap();
@@ -1915,5 +1925,139 @@ fn source_union_keeps_unresolved_point_validation_distinct_from_refutation() {
     assert_eq!(
         recursive_quadratic_source_union(&[], &[point]),
         Classification::Uncertain(UncertaintyReason::Predicate)
+    );
+}
+
+/// An isolated positive generator squaring to two cannot name √3
+/// through either direct transport method, even on a shared base.
+#[test]
+fn direct_generator_identity_rejects_forged_pairs() {
+    let base = quadratic_base(1, 1);
+    let two = base.extension(base.constant(real(2)).unwrap()).unwrap();
+    let three = base.extension(base.constant(real(3)).unwrap()).unwrap();
+    let root = generator(&two);
+    assert!(
+        root.square()
+            .unwrap()
+            .subtract(&two.constant(real(2)).unwrap())
+            .unwrap()
+            .is_structurally_zero()
+    );
+    assert!(
+        two.extension_embeddings_to_equivalent_tower(&three)
+            .is_none()
+    );
+    let (_, pair) = three
+        .extension_embeddings_to_equivalent_tower(&three)
+        .unwrap();
+    assert!(three.embed_value(&root, &pair).is_none());
+    assert!(
+        root.rebased_to_equivalent_base(base_arc(&three), &pair)
+            .is_none()
+    );
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        let (joined, map) = decided(three.joined_with(&two, &policy).unwrap()).unwrap();
+        assert_eq!(joined.base_and_extension_path().1.len(), 2);
+        assert!(three.embed_value(&root, &map).is_none());
+        let image = joined.embed_value(&root, &map).unwrap();
+        assert_value(&image, &root_of(2));
+        assert_value(&image.square().unwrap(), &real(2));
+        assert_eq!(policy.approximations(), 0);
+    }
+}
+
+/// Reusing the proof of 2√2 = √8 must not require coordinate equality.
+/// The target's generator still squares to four on its selected sheet.
+#[test]
+fn direct_generator_identity_reuses_a_proof_between_equivalent_bases() {
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        let a = quadratic_base(2, 8);
+        let b = quadratic_base(2, 8);
+        let source = a.extension(a.constant(real(4)).unwrap()).unwrap();
+        let target = b.extension(int_value(&b, [4, 2, -1, 0])).unwrap();
+        assert!(
+            source
+                .extension_embeddings_to_equivalent_tower(&target)
+                .is_none()
+        );
+        let (joined, proof) = decided(
+            recursive_embed_foreign_field(&source, vec![], target.clone(), &policy).unwrap(),
+        )
+        .unwrap();
+        assert!(joined.same_field(&target));
+        let root = generator(&source);
+        let image = target
+            .embed_value(&root, proof.extensions())
+            .expect("the certified pair transports its generator");
+        assert!(
+            image
+                .subtract(&generator(&target))
+                .unwrap()
+                .is_structurally_zero()
+        );
+        assert_value(&image, &real(2));
+        assert_value(&image.square().unwrap(), &real(4));
+        assert_eq!(policy.approximations(), 0);
+    }
+}
+
+/// A valid final correspondence cannot authorize a prefix drawn from
+/// another source or another branch of the target. The unchanged upper
+/// pair still names the requested destination in both splices.
+#[test]
+fn direct_generator_identity_checks_both_parent_chains() {
+    let source = Tower::new();
+    let target = Tower::new();
+    let root = generator(&source.first);
+    let (_, mut pairs) = source
+        .second
+        .extension_embeddings_to_equivalent_tower(&target.second)
+        .unwrap();
+    let (_, mut other_source) = Tower::new()
+        .second
+        .extension_embeddings_to_equivalent_tower(&target.second)
+        .unwrap();
+    let (_, mut other_target) = source
+        .second
+        .extension_embeddings_to_equivalent_tower(&Tower::over(target.base.clone()).second)
+        .unwrap();
+    for alternate in [&mut other_source, &mut other_target] {
+        std::mem::swap(&mut pairs[0], &mut alternate[0]);
+        assert!(target.second.embed_value(&root, &pairs).is_none());
+        assert!(
+            target
+                .second
+                .embed_value(&source.base.constant(real(7)).unwrap(), &pairs)
+                .is_none()
+        );
+        std::mem::swap(&mut pairs[0], &mut alternate[0]);
+        let image = target.second.embed_value(&root, &pairs).unwrap();
+        assert_value(&image, &Tower::first_closed_form());
+    }
+}
+
+/// A replayed chain already carries its generator equalities. Copying
+/// the top generator to its target requires no new scalar decisions.
+#[test]
+#[cfg(feature = "dispatch-trace")]
+fn direct_generator_identity_replay_avoids_new_predicates() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+    let source = Tower::new();
+    let target = Tower::new();
+    let (_, pairs) = source
+        .second
+        .extension_embeddings_to_equivalent_tower(&target.second)
+        .unwrap();
+    let root = generator(&source.second);
+    dispatch_trace::reset();
+    let image = with_budget(WorkBudget::ZERO, || {
+        dispatch_trace::with_recording(|| target.second.embed_value(&root, &pairs))
+    });
+    let trace = dispatch_trace::take_trace();
+    assert_eq!(trace.dispatch.len(), 0, "{trace:?}");
+    assert_value(
+        &image.result.unwrap().unwrap(),
+        &Tower::second_closed_form(),
     );
 }

@@ -565,8 +565,8 @@ pub fn generator(field: &RecursiveQuadraticField) -> RecursiveQuadraticValue {
     let extension = extension_arc(field);
     field
         .element(
-            extension.parent.constant(Real::zero()).expect("zero"),
-            extension.parent.constant(Real::one()).expect("one"),
+            extension.parent().constant(Real::zero()).expect("zero"),
+            extension.parent().constant(Real::one()).expect("one"),
         )
         .expect("generator")
 }

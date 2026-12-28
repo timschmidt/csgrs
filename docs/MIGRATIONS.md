@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Positive generators and selected speeds (2026-12-28)
+
+Construct a level with `parent.extension(radicand)` after proving
+strict positivity. The constructor checks that the parent owns the
+radicand. Inspect the definition through `parent()` and `radicand()`.
+
+Obtain generator pairs through `joined_with`, a rebase, or
+`extension_embeddings_to_equivalent_tower`. Use `source()` and
+`target()` to inspect a pair. Keep the ordered sequence together.
+`embed_value` checks the two parent chains for an independent base
+and reuses the proved equalities. For a base change with different
+speed radicals or reordered coordinates, use the full map's
+`value` method.
+
+Replace `recursive_foreign_base_root` with
+`field.speed_root(&square, prior, &policy)`. The receiver determines
+the base. Start with `None`. Given `Decided(Some((tower, first)))`,
+use `first.value()` for the selected coefficient and
+`tower.speed_root(&next_square, Some(&first), &policy)` to reuse
+its proof. A prior from an unrelated field gives decided absence.
+A returned coefficient can live at an earlier level. Use
+`tower.lift(first.value())` for arithmetic at the returned level.
+
 ## Checked recursive field embeddings (2026-12-28)
 
 Replace `recursive_rebase_field_preserving_base` with

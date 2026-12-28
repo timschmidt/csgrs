@@ -144,24 +144,79 @@ impl std::fmt::Debug for RecursiveQuadraticSourceRefinement {
     }
 }
 
-/// A selected square root and the field containing its defining radicand.
+/// A positive generator and its defining element of the parent field.
+/// Construct through [`RecursiveQuadraticField::extension`], which checks
+/// parent ownership. The caller must establish strict positivity.
+///
+/// ```compile_fail,E0616
+/// use hypersolve::recursive_quadratic_field::{RecursiveQuadraticExtension, RecursiveQuadraticValue};
+/// fn change_equation(extension: &mut RecursiveQuadraticExtension, other: RecursiveQuadraticValue) {
+///     extension.radicand = other;
+/// }
+/// ```
 #[derive(Debug)]
 pub struct RecursiveQuadraticExtension {
-    /// Both coefficients of an element of this extension belong to this parent.
-    pub parent: RecursiveQuadraticField,
-    /// Strictly positive at the retained parent-field tuple.
-    pub radicand: RecursiveQuadraticValue,
+    /// Field of the radicand and both coefficients of an extension value.
+    parent: RecursiveQuadraticField,
+    /// Defining square on the selected parent tuple.
+    radicand: RecursiveQuadraticValue,
 }
 
-/// One exact embedding of a source quadratic generator into a transient
-/// common tower. The target generator has the source radicand embedded in its
-/// own parent, so both name the same positive square root.
+impl RecursiveQuadraticExtension {
+    /// Borrow the shared parent that owns the defining coefficients.
+    pub fn parent(&self) -> &RecursiveQuadraticField {
+        &self.parent
+    }
+
+    /// The original parent-field value whose positive square root was adjoined.
+    pub fn radicand(&self) -> &RecursiveQuadraticValue {
+        &self.radicand
+    }
+}
+
+/// A proved correspondence between two positive generators. Tower
+/// construction either transports the defining square or proves equality
+/// on the selected sheet. The stored coefficients can differ.
+///
+/// Obtain pairs from a field join or rebase. A common parent alone
+/// cannot authorize a substitution such as √2 for √3.
+///
+/// ```compile_fail,E0451
+/// use hypersolve::recursive_quadratic_field::{
+///     RecursiveQuadraticExtensionEmbedding as Pair, RecursiveQuadraticField as Field,
+/// };
+/// fn substitute(base: &Field) {
+///     let two = base.extension(base.constant(2.into()).unwrap()).unwrap();
+///     let three = base.extension(base.constant(3.into()).unwrap()).unwrap();
+///     let (Field::Extension(source), Field::Extension(target)) = (two, three) else { return };
+///     let _ = Pair { source, target };
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use hypersolve::recursive_quadratic_field::RecursiveQuadraticExtensionEmbedding as Pair;
+/// fn redirect(pair: &mut Pair, other: &Pair) {
+///     pair.target = other.target().clone();
+/// }
+/// ```
 #[derive(Debug)]
 pub struct RecursiveQuadraticExtensionEmbedding {
     /// Original extension whose positive generator is being transported.
-    pub source: Arc<RecursiveQuadraticExtension>,
+    source: Arc<RecursiveQuadraticExtension>,
     /// Extension representing its image in the common tower.
-    pub target: Arc<RecursiveQuadraticExtension>,
+    target: Arc<RecursiveQuadraticExtension>,
+}
+
+impl RecursiveQuadraticExtensionEmbedding {
+    /// The original generator, identified by its shared extension handle.
+    pub fn source(&self) -> &Arc<RecursiveQuadraticExtension> {
+        &self.source
+    }
+
+    /// The corresponding positive generator in the receiving tower.
+    pub fn target(&self) -> &Arc<RecursiveQuadraticExtension> {
+        &self.target
+    }
 }
 
 /// One normalized value in a retained recursive quadratic field.  Extension
@@ -379,6 +434,19 @@ impl RecursiveQuadraticField {
         }
     }
 
+    /// Follow shared parent handles up this tower, including the current
+    /// level. An independently allocated equivalent field needs an embedding.
+    pub(crate) fn contains_field(&self, ancestor: &Self) -> bool {
+        let mut field = self;
+        while !field.same_field(ancestor) {
+            let Self::Extension(extension) = field else {
+                return false;
+            };
+            field = &extension.parent;
+        }
+        true
+    }
+
     /// Borrow the dense tuple without allocating the path of positive
     /// generators. Source refinement and admission only need the base.
     pub(crate) fn retained_base(&self) -> &Arc<RecursiveQuadraticBaseField> {
@@ -485,10 +553,12 @@ impl RecursiveQuadraticField {
     /// For a shared base, supply the generator pairs proved by
     /// [`Self::joined_with`]. For separately allocated equivalent bases,
     /// supply the nonempty ordered map from [`Self::rebased_to_equivalent_base`]
-    /// or [`Self::extension_embeddings_to_equivalent_tower`]. This path
-    /// rechecks the entire prefix, including its radicands, before moving
-    /// the coordinates. Missing correspondences, incompatible bases or
-    /// unavailable coefficient operations give `None`.
+    /// or [`Self::extension_embeddings_to_equivalent_tower`]. Pairs from
+    /// [`RecursiveQuadraticForeignBaseEmbedding::extensions`] also work
+    /// when they cover corresponding prefixes of equivalent bases. Check
+    /// both chains and the destination before reusing the proved generator
+    /// equalities. Missing correspondences, incompatible bases or unavailable
+    /// coefficient operations give `None`.
     ///
     /// An empty map cannot identify a foreign base. To move between two
     /// bases without extensions, explicitly select the target with
@@ -506,14 +576,16 @@ impl RecursiveQuadraticField {
                 (&first.source.parent, &first.target.parent)
             && !Arc::ptr_eq(source, target)
         {
-            // Public generator pairs carry no independent proof. Reconstruct
-            // the prefix from the two towers before using the foreign base.
-            let tower = Self::Extension(embeddings.last()?.source.clone());
-            let (base, checked) = tower.extension_embeddings_to_equivalent_tower(self)?;
-            if checked.len() != embeddings.len()
-                || !checked.iter().zip(embeddings).all(|(actual, supplied)| {
-                    Arc::ptr_eq(&actual.source, &supplied.source)
-                        && Arc::ptr_eq(&actual.target, &supplied.target)
+            // Each pair already proves equality. A slice can still splice
+            // unrelated towers or end at a different target extension.
+            let last = embeddings.last()?;
+            if !recursive_quadratic_bases_equivalent(source, target)
+                || !self.contains_field(&Self::Extension(last.target.clone()))
+                || !embeddings.windows(2).all(|pair| {
+                    matches!((&pair[1].source.parent, &pair[1].target.parent),
+                        (Self::Extension(left), Self::Extension(right))
+                            if Arc::ptr_eq(left, &pair[0].source)
+                                && Arc::ptr_eq(right, &pair[0].target))
                 })
             {
                 return None;
@@ -523,7 +595,7 @@ impl RecursiveQuadraticField {
             {
                 return None;
             }
-            return self.lift(&value.rebased_to_equivalent_base(base, &checked)?);
+            return self.lift(&value.rebased_to_equivalent_base(target.clone(), embeddings)?);
         }
         let RecursiveQuadraticValueData::Extension {
             field,
@@ -1055,8 +1127,11 @@ impl RecursiveQuadraticValue {
         equivalent
     }
 
-    /// Rebuild coordinates on a structurally equivalent base. Each extension level
-    /// needs a correspondence from its original generator to the target generator.
+    /// Rebuild coordinates on a structurally equivalent base. Each occupied
+    /// level needs a proved generator pair and its coefficients must map
+    /// into the target generator's parent. Missing pairs, a different base
+    /// or incompatible parent handles give `None`. The returned value stays
+    /// at its mapped level, without lifting to any later generator.
     pub fn rebased_to_equivalent_base(
         &self,
         target_base: Arc<RecursiveQuadraticBaseField>,
@@ -2996,47 +3071,31 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
         return Ok(Classification::Decided(None));
     }
     let (source_base, source_path) = source.base_and_extension_path();
-    let embed_polynomial = |polynomial: &DenseTensorPolynomial| {
-        dense_tensor_embed_axes(polynomial, target_base.sources.len(), &axes)
+    let (first_root, second_root) = {
+        let embed_speed = |field: &RecursiveQuadraticField, polynomial, prior| {
+            let Some(image) = dense_tensor_embed_axes(polynomial, target_base.sources.len(), &axes)
+            else {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            };
+            field.speed_root(&image, prior, policy)
+        };
+        let Some((next, first)) = crate::decided!(
+            embed_speed(&field, &source_base.first_speed_squared, None)?,
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
+        };
+        let Some((next, second)) = crate::decided!(
+            embed_speed(&next, &source_base.second_speed_squared, Some(&first))?,
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
+        };
+        field = next;
+        (first.value, second.value)
     };
-    let Some(first_polynomial) = embed_polynomial(&source_base.first_speed_squared) else {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::StorageUnavailable,
-        ));
-    };
-    let (next, first_root) = match recursive_foreign_base_root(
-        first_polynomial.clone(),
-        &target_base,
-        field,
-        None,
-        policy,
-    )? {
-        Classification::Decided(Some(root)) => root,
-        Classification::Decided(None) => return Ok(Classification::Decided(None)),
-        Classification::Uncertain(reason) => {
-            return Ok(Classification::Uncertain(reason));
-        }
-    };
-    field = next;
-    let Some(second_polynomial) = embed_polynomial(&source_base.second_speed_squared) else {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::StorageUnavailable,
-        ));
-    };
-    let (next, second_root) = match recursive_foreign_base_root(
-        second_polynomial,
-        &target_base,
-        field,
-        Some((&first_polynomial, &first_root)),
-        policy,
-    )? {
-        Classification::Decided(Some(root)) => root,
-        Classification::Decided(None) => return Ok(Classification::Decided(None)),
-        Classification::Uncertain(reason) => {
-            return Ok(Classification::Uncertain(reason));
-        }
-    };
-    field = next;
     let mut embedding = RecursiveQuadraticForeignBaseEmbedding {
         source_base,
         target_base,
@@ -3105,41 +3164,110 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
     Ok(Classification::Decided(Some((field, embedding))))
 }
 
-/// Returns a tower and the selected nonnegative square root of the mapped speed
-/// polynomial. Existing speed, prior and polynomial-square witnesses can avoid
-/// extending the tower. A zero radicand yields zero. The general sign path
-/// propagates uncertainty and reports a negative radicand as a field error.
-pub fn recursive_foreign_base_root<C: SelectedAlgebraContext>(
-    polynomial: DenseTensorPolynomial,
-    target_base: &Arc<RecursiveQuadraticBaseField>,
-    field: RecursiveQuadraticField,
-    prior: Option<(&DenseTensorPolynomial, &RecursiveQuadraticValue)>,
+/// A nonnegative speed and its reduced square on the same selected tuple.
+/// Only [`RecursiveQuadraticField::speed_root`] can create this evidence.
+/// Copying the value and changing its sign cannot change the retained sheet.
+///
+/// ```compile_fail,E0616
+/// use hypersolve::recursive_quadratic_field::RecursiveQuadraticSpeedRoot;
+/// fn change_sheet(root: &mut RecursiveQuadraticSpeedRoot) {
+///     root.value = root.value().scale(&(-1).into()).unwrap();
+/// }
+/// ```
+#[derive(Debug)]
+pub struct RecursiveQuadraticSpeedRoot {
+    /// Squared speed after reduction by the defining source equations.
+    square: DenseTensorPolynomial,
+    /// Selected nonnegative root in the returned tower or an ancestor.
+    value: RecursiveQuadraticValue,
+}
+
+impl RecursiveQuadraticSpeedRoot {
+    /// Borrow the root at its defining level. Lift it before combining
+    /// it with coefficients in a deeper tower.
+    pub fn value(&self) -> &RecursiveQuadraticValue {
+        &self.value
+    }
+}
+
+impl RecursiveQuadraticField {
+    /// Select the nonnegative square root of a squared speed on this
+    /// field's base tuple. Return the original tower or a tower with
+    /// one new positive generator, together with the selected root.
+    ///
+    /// Supply an earlier result to reuse a positive multiple of its root.
+    /// Its value must already belong to this tower or an ancestor. A rank
+    /// mismatch, unrelated prior or unavailable arithmetic gives decided
+    /// absence. A proved negative speed square gives a field error. A zero
+    /// square selects zero. Refused equation copies, unresolved final signs
+    /// and stopped work propagate as uncertainty. The retained proof owns
+    /// the reduced tensor and shares the root's field.
+    pub fn speed_root<C: SelectedAlgebraContext>(
+        &self,
+        polynomial: &DenseTensorPolynomial,
+        prior: Option<&RecursiveQuadraticSpeedRoot>,
+        policy: &C,
+    ) -> Result<Classification<Option<(Self, RecursiveQuadraticSpeedRoot)>>, C::Error> {
+        if crate::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
+        let base = self.retained_base();
+        if polynomial.dimensions().len() != base.sources.len()
+            || prior.is_some_and(|root| !self.contains_field(&root.value.field()))
+        {
+            return Ok(Classification::Decided(None));
+        }
+        let Some(copy) = try_clone_dense_tensor(polynomial) else {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        };
+        let square = match reduce_source_axes(copy, &base.sources, 0) {
+            Ok(square) => square,
+            Err(reason) => return Ok(Classification::Uncertain(reason)),
+        };
+        let result = select_speed_root(self, polynomial, &square, prior, policy)?;
+        if crate::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
+        Ok(result.map(|image| {
+            image.map(|(field, value)| (field, RecursiveQuadraticSpeedRoot { square, value }))
+        }))
+    }
+}
+
+/// Try proportional speed images before recognizing a univariate square
+/// in the original polynomial. Only the remaining case needs a sign on
+/// the reduced tuple and possibly a new positive generator.
+fn select_speed_root<C: SelectedAlgebraContext>(
+    field: &RecursiveQuadraticField,
+    polynomial: &DenseTensorPolynomial,
+    reduced: &DenseTensorPolynomial,
+    prior: Option<&RecursiveQuadraticSpeedRoot>,
     policy: &C,
 ) -> Result<Classification<Option<(RecursiveQuadraticField, RecursiveQuadraticValue)>>, C::Error> {
-    let Some(reduced) =
-        dense_reduce_selected_tuple_relations(polynomial.clone(), &target_base.sources)
-    else {
-        return Ok(Classification::Decided(None));
-    };
+    let target_base = field.retained_base();
     for (reference, first) in [
         (&target_base.first_speed_squared, true),
         (&target_base.second_speed_squared, false),
     ] {
-        if let Some(scale) = dense_positive_square_root_scale(&reduced, reference) {
+        if let Some(scale) = dense_positive_square_root_scale(reduced, reference) {
             return Ok(Classification::Decided(
                 recursive_quadratic_base_generator(target_base, first)
                     .and_then(|root| root.scale(&scale))
-                    .map(|root| (field, root)),
+                    .map(|root| (field.clone(), root)),
             ));
         }
     }
-    if let Some((prior_polynomial, prior_root)) = prior
-        && let Some(prior_polynomial) =
-            dense_reduce_selected_tuple_relations(prior_polynomial.clone(), &target_base.sources)
-        && let Some(scale) = dense_positive_square_root_scale(&reduced, &prior_polynomial)
+    if let Some(prior) = prior
+        && let Some(scale) = dense_positive_square_root_scale(reduced, &prior.square)
     {
         return Ok(Classification::Decided(
-            prior_root.scale(&scale).map(|root| (field, root)),
+            prior.value.scale(&scale).map(|root| (field.clone(), root)),
         ));
     }
     // A positive generator can already be a polynomial in one retained
@@ -3188,10 +3316,15 @@ pub fn recursive_foreign_base_root<C: SelectedAlgebraContext>(
                 "recursive-field-generator",
                 "retained-polynomial-square-root",
             );
-            return Ok(Classification::Decided(Some((field, root))));
+            return Ok(Classification::Decided(Some((field.clone(), root))));
         }
     }
-    let Some(radicand) = recursive_quadratic_rational_value(target_base, reduced) else {
+    let Some(copy) = try_clone_dense_tensor(reduced) else {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
+    };
+    let Some(radicand) = recursive_quadratic_rational_value(target_base, copy) else {
         return Ok(Classification::Decided(None));
     };
     let Some(radicand) = field.lift(&radicand) else {
@@ -3204,7 +3337,7 @@ pub fn recursive_foreign_base_root<C: SelectedAlgebraContext>(
             // Adjoining a second copy of an authored square root would build
             // a reducible tower whose coefficients grow at every level.
             if let Some(root) = field.retained_positive_square_root(&radicand) {
-                return Ok(Classification::Decided(Some((field, root))));
+                return Ok(Classification::Decided(Some((field.clone(), root))));
             }
             let Some(extension) = field.extension(radicand) else {
                 return Ok(Classification::Decided(None));
@@ -3222,7 +3355,9 @@ pub fn recursive_foreign_base_root<C: SelectedAlgebraContext>(
             Ok(Classification::Decided(Some((extension, root))))
         }
         Classification::Decided(RealSign::Zero) => Ok(Classification::Decided(
-            field.constant(Real::zero()).map(|root| (field, root)),
+            field
+                .constant(Real::zero())
+                .map(|root| (field.clone(), root)),
         )),
         Classification::Decided(RealSign::Negative) => Err(FieldInvariantError(
             "a recursive base retained a negative positive-root radicand".into(),

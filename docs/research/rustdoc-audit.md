@@ -65773,6 +65773,69 @@ Local evidence branch `rustdoc-embedding-20261228` at
 `c77742af80894f9f63cafbbaa50d8def32e11d2f` retains `docs/evidence/2026-12-28-embedding`
 (114 files, 455,404 bytes, digest `8e2d310bed98157ae50d23d5cf8a5eed1e396343830486af280797561c700cfe`).
 
+## Generator correspondence and speed proofs (28 December 2026)
+
+Reviewed the changed Hypersolve generator and speed constructors,
+direct embeddings, shared and independent joins, ancestry checks and
+their tests, plus the affected Hypercurve strict comparison consumer.
+Rechecked `crates/hypersolve/src/selected_polynomial_field/definition/encode.rs`
+and `crates/hypersolve/src/selected_polynomial_field/definition/replay.rs`
+throughout. Export follows the parent and radicand handles. Replay
+reads typed earlier records, checks ownership and strictly positive
+radicands, verifies denominators and re-establishes joins. Live pairs
+are never imported as proofs. The other reviews in this entry are
+partial. P3, P4, P6, P8–P11, P19, P30 and P35–P37 apply to selected
+positive generators and nonnegative speeds on admitted tuples.
+
+Reproduced the [open direct case](#checked-recursive-field-embeddings-28-december-2026)
+at `766c562a1`. The unmodified APIs mapped √2 to a value squaring
+to three through both routes. The first patch also demonstrated that
+a valid strict proof of 4 = 4 + 2√2 − √8 was lost on direct replay
+between independent bases. The original hand-built pair now fails to
+compile with E0451. A pair retains the original generator and its
+proved image. The independent prefix path checks both parent chains,
+the bases and the receiving tower without doing the algebra again.
+
+The intermediate generator patch still accepted an unrelated constant
+as the prior root of ∛2 and could return a root owned by another
+base. The [new speed API](../MIGRATIONS.md#positive-generators-and-selected-speeds-2026-12-28)
+takes its base from the tower. Its prior binds a reduced square to
+the selected nonnegative value. A descendant can reuse the value.
+General extension construction still relies on caller-proved positivity
+and base construction requires admitted selections and speed domains.
+
+Added seven runtime regressions and four compile-fail cases. Checked
+rejection, spliced chains, equal radicands with different coordinates,
+both policies, root products, ancestor reuse, cancellation, checked
+copy failure and retry. All 73 focused tests passed, as did the same
+45 Hypercurve tests before and after. The [paired measurements](feature-tradeoffs.md#positive-generator-proofs-and-speed-reuse-28-december-2026)
+compare eight transfers and three speed cases under both policies
+for the latter. Selected the instrumented Hyperreal archive from Cargo
+metadata after detecting multiple builds in the parent directory.
+All eight transfer traces changed. Replaying the generator avoided
+new scalar dispatch. Constant speed mapping had slower medians.
+
+Passed 1,431 debug tests with tracing and proposal support, 457
+optimized checks, 1,897 selected all-feature checks including
+fresh-process replay, 11 guide and residual tests, 23 certification
+benchmark cases and dispatch tracing. Counts overlap. Passed formatting,
+four-crate Clippy, fuzz checks, expanded inventories and public and
+private docs for Hypersolve, Hypercurve and Hyperphysics. Matched
+1,795 documented tests across 35 harnesses and checked two examples
+and both benches. Counted 102,425 literal comments on 104,246 parsed
+declarations, all 1,265 block-local items included in their separate
+scan. Resolved 1,818 inner comments and three README inclusions.
+Updated interval candidates and matched all 115 integration digests.
+Repository-wide semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-generator-20261228` at
+`74ceadb130699a6901e0a10683fa3e186383a588` retains `docs/evidence/2026-12-28-generator`
+(128 files, 504,375 bytes, digest `6e8ca40285d607e9eee92e77ab71bcdaae3a5edffef8b13f23a0aadee35fee1a`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66514,12 +66577,12 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [checked field embeddings](#checked-recursive-field-embeddings-28-december-2026),
-promote the direct generator case above to regressions and close both
-routes in `crates/hypersolve/src/recursive_quadratic_field.rs`. Retain
-proofs for strictly equal generators with different representations.
-Check independently supplied extension parents and radicands. Investigate
-avoiding a duplicate speed reduction when constructing joined bases.
+After [generator proofs](#generator-correspondence-and-speed-proofs-28-december-2026),
+review the bounded polynomial-square and retained-generator paths in
+`crates/hypersolve/src/recursive_quadratic_field.rs`. Check whether
+a refused sign or coefficient row can disappear during fallback,
+including `polynomial_square_root` and `dense_exact_positive_scale`.
+Investigate avoiding duplicate speed reduction when building joint bases.
 Continue reconciling partial reviews
 with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain
