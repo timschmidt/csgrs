@@ -596,7 +596,13 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   Affine Krawczyk reports likewise use only certified comparisons for pivot
   selection, elimination and containment. [Affected comparisons and examples](../../docs/research/interval-box-proof-scope.md#krawczyk-containment-contraction-and-elimination)
 - The affine and multivariate quadratic box reports share
-  `KrawczykSystemError`. Only `Singular` proves a deficient center matrix.
+  `BoxError(IntervalBoxError)` for missing centers, missing radii and
+  failed radius sign checks. Supply a radius for every variable.
+  `UndecidedContainment` preserves the unresolved comparison. The
+  multivariate solver can also return `UndecidedContraction` after
+  containment succeeds for that coordinate.
+- Both square solvers use `KrawczykSystemError` for work denial and
+  elimination failures. Only `Singular` proves a deficient center matrix.
   `UndecidedPivot` retains the first unresolved comparison in that column.
   `DivisionFailed` preserves the scalar cause. A cancelled or exhausted
   work scope yields `WorkDenied` with no proof payloads. A singular

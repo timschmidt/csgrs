@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Square proofs and multivariate Taylor bounds (28 December 2026)
+
+Keep the borrowed radii and ordered gradient. An initial deterministic
+replay used hash lookups in dependency order. Its eight-variable median
+rose from 25,288 to 26,306 µs. A sorted vector reduces allocation and
+fixes expression grouping. A trial skipped adding the initial zero for a
+quadratic contribution. The retained implementation restores that addition
+and its dispatch counts. Canceled variables can leave more source symbols
+than term occurrences. In that case the vector uses only retained symbols.
+
+Nine alternating optimized pairs on shared CPU 3 compared `92fb4fab5`
+with this change. Centers were zero with radii 1/4. Under strict policy
+the square systems used xᵢ = 0 and xᵢ² + xᵢ = 0. Interval replay used
+3 + xᵢ + xᵢx₀ ≥ 0. Each call used a prepared problem and radius slice,
+checked the verdict and payload lengths, then dropped the report.
+
+| Workload | Variables | Calls per batch | Requested bytes per call | Peak extra bytes | Median µs per batch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Affine system | 1 | 14,000 | 644 → 484 | 492 → 332 | 16,056 → 15,591 |
+| Quadratic system | 1 | 14,000 | 1,308 → 1,148 | 900 → 740 | 49,536 → 48,126 |
+| Interval replay | 1 | 14,000 | 667 → 479 | 423 → 423 | 24,333 → 22,981 |
+| Affine system | 8 | 1,100 | 9,388 → 8,268 | 5,048 → 4,320 | 31,637 → 31,158 |
+| Quadratic system | 8 | 300 | 30,572 → 29,452 | 12,192 → 11,552 | 29,453 → 29,452 |
+| Interval replay | 8 | 1,750 | 4,068 → 2,956 | 1,656 → 1,656 | 25,365 → 24,643 |
+
+The ranges overlap. The tests exclude analysis, stack and allocator
+overhead. The timing binary grew 9,184 bytes and the diagnostic binary
+shrank 2,568 bytes. Both are development probes. Recheck dense and
+highly canceled rows before extrapolating.
+[Checks and evidence](rustdoc-audit.md#square-box-diagnostics-and-gradient-order-28-december-2026)
+
 ### Whole-box replay and radius storage (28 December 2026)
 
 Keep the typed interval failures and read-only report. The report takes

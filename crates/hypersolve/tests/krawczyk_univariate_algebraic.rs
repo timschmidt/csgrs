@@ -13,11 +13,7 @@ use std::cmp::Ordering;
 
 include!("support/hidden_positive.rs");
 
-/// Certified comparison of a masked dyadic can require further real refinement.
-const OPEN: hyperlimit::PredicateRefinement = hyperlimit::PredicateRefinement {
-    needed: hyperlimit::RefinementNeed::RealRefinement,
-    stage: hyperlimit::Escalation::Undecided,
-};
+include!("support/unresolved_comparison.rs");
 
 /// Check translated radical roots under sign changes, scaling, and both sides of the strict contraction boundary.
 #[test]

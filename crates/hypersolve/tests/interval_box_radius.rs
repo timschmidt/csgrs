@@ -10,11 +10,7 @@ use hypersolve::{
     context_from_problem,
 };
 
-/// Both masked signs stop at the certified refinement boundary.
-const OPEN: hyperlimit::PredicateRefinement = hyperlimit::PredicateRefinement {
-    needed: hyperlimit::RefinementNeed::RealRefinement,
-    stage: hyperlimit::Escalation::Undecided,
-};
+include!("support/unresolved_comparison.rs");
 
 /// Subtract 2⁻²⁰⁴⁸ from the exact zero given by the sine addition identity at e and one.
 fn hidden_negative() -> Real {
@@ -139,12 +135,20 @@ fn krawczyk_packages_validate_the_box_before_using_a_radius() {
         assert_eq!(
             (linear.status, univariate.unwrap_err(), multivariate.status),
             (
-                AffineKrawczykStatus::UnknownVariableRadiusSign { symbol },
+                AffineKrawczykStatus::BoxError(IntervalBoxError::UnknownVariableRadiusSign {
+                    symbol,
+                    reason: OPEN
+                }),
                 IntervalBoxError::UnknownVariableRadiusSign {
                     symbol,
                     reason: OPEN
                 },
-                MultivariateQuadraticKrawczykStatus::UnknownVariableRadiusSign { symbol }
+                MultivariateQuadraticKrawczykStatus::BoxError(
+                    IntervalBoxError::UnknownVariableRadiusSign {
+                        symbol,
+                        reason: OPEN
+                    }
+                )
             )
         );
     }
@@ -373,6 +377,92 @@ fn box_attempt_preserves_certified_comparison_counts() {
                     assert!(counts.is_empty());
                 }
             }
+        }
+    }
+}
+
+/// A missing radius differs from a point box. Every supplied radius must
+/// be valid even if the symbol is unused or a later entry replaces it.
+#[test]
+fn square_proofs_preserve_box_inputs_and_validation_order() {
+    use hypersolve::{
+        AffineKrawczykStatus as A, EvaluationContext, MultivariateQuadraticKrawczykStatus as Q,
+        certify_affine_krawczyk_box, certify_multivariate_quadratic_krawczyk_box,
+    };
+    let mut affine = Problem::default();
+    let symbol = SymbolId::from(affine.add_variable("x", Real::zero()));
+    let x = Expr::anonymous_symbol(symbol);
+    affine.add_constraint(Constraint::equality("x", x.clone()));
+    let mut quadratic = affine.clone();
+    quadratic.constraints[0].residual = x.powi(2) + Expr::anonymous_symbol(symbol);
+    let a = affine.analyze();
+    let q = quadratic.analyze();
+    let context = context_from_problem(&affine);
+    let absent = EvaluationContext::default();
+    let unused = SymbolId(7);
+    let point = VariableBall {
+        symbol,
+        radius: Real::zero(),
+    };
+    let wide = VariableBall {
+        symbol,
+        radius: Real::one(),
+    };
+    let negative = VariableBall {
+        symbol,
+        radius: -Real::one(),
+    };
+    let masked = VariableBall {
+        symbol: unused,
+        radius: hidden_positive(),
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let check = |ctx: &EvaluationContext, bounds: &[VariableBall], error: IntervalBoxError| {
+            let linear = certify_affine_krawczyk_box(&a, ctx, bounds, policy);
+            let coupled = certify_multivariate_quadratic_krawczyk_box(&q, ctx, bounds, policy);
+            assert_eq!(linear.status, A::BoxError(error));
+            assert_eq!(coupled.status, Q::BoxError(error));
+            assert!(linear.steps.is_empty());
+            assert!(coupled.variables.is_empty() && coupled.residuals.is_empty());
+        };
+        check(
+            &context,
+            &[],
+            IntervalBoxError::MissingVariableRadius { symbol },
+        );
+        check(
+            &absent,
+            std::slice::from_ref(&point),
+            IntervalBoxError::UnboundCandidateSymbol { symbol },
+        );
+        check(
+            &context,
+            &[negative.clone(), point.clone(), masked.clone()],
+            IntervalBoxError::NegativeVariableRadius { symbol },
+        );
+        check(
+            &context,
+            &[masked.clone(), negative.clone()],
+            IntervalBoxError::UnknownVariableRadiusSign {
+                symbol: unused,
+                reason: OPEN,
+            },
+        );
+        // For x²+x the derivative variation is 2r. Only the final radius
+        // determines whether this coordinate passes strict contraction.
+        for (bounds, expected) in [
+            (
+                [point.clone(), wide.clone()],
+                Q::NonContractiveDerivative { symbol },
+            ),
+            ([wide.clone(), point.clone()], Q::CertifiedUniqueRoot),
+        ] {
+            let linear = certify_affine_krawczyk_box(&a, &context, &bounds, policy);
+            assert_eq!(linear.status, A::CertifiedUniqueRoot);
+            assert_eq!(linear.steps[0].radius, bounds[1].radius);
+            let coupled =
+                certify_multivariate_quadratic_krawczyk_box(&q, &context, &bounds, policy);
+            assert_eq!(coupled.status, expected);
         }
     }
 }

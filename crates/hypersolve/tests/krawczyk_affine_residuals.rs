@@ -73,6 +73,8 @@ fn pivot_order_preserves_all_three_original_equations() {
 
 include!("support/hidden_positive.rs");
 
+include!("support/unresolved_comparison.rs");
+
 /// Retain a factor with undecided sign through elimination and distinguish the two box widths.
 #[test]
 fn unresolved_elimination_factor_survives_row_swaps_and_box_faces() {
@@ -91,7 +93,10 @@ fn unresolved_elimination_factor_survives_row_swaps_and_box_faces() {
         for (radius, expected) in [
             (
                 Real::zero(),
-                AffineKrawczykStatus::UndecidedContainment { symbol: y },
+                AffineKrawczykStatus::UndecidedContainment {
+                    reason: OPEN,
+                    symbol: y,
+                },
             ),
             (Real::one(), AffineKrawczykStatus::CertifiedUniqueRoot),
         ] {
@@ -139,7 +144,10 @@ fn point_box_requires_certified_equality_at_the_only_point() {
         ),
         (
             hidden_positive(),
-            AffineKrawczykStatus::UndecidedContainment { symbol },
+            AffineKrawczykStatus::UndecidedContainment {
+                reason: OPEN,
+                symbol,
+            },
         ),
     ] {
         let mut problem = Problem::default();
@@ -209,10 +217,7 @@ fn a_point_solving_both_rows_does_not_establish_unique_rank() {
             hypersolve::KrawczykSystemError::UndecidedPivot {
                 pivot: 1,
                 row: 1,
-                reason: hyperlimit::PredicateRefinement {
-                    needed: hyperlimit::RefinementNeed::RealRefinement,
-                    stage: hyperlimit::Escalation::Undecided,
-                },
+                reason: OPEN,
             },
         ),
     ] {

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Square Krawczyk box diagnostics (2026-12-28)
+
+For `AffineKrawczykStatus` and `MultivariateQuadraticKrawczykStatus`,
+match missing centers, missing radii and rejected radius signs through
+`BoxError(IntervalBoxError)`. `UnknownVariableRadiusSign` preserves the
+refinement request. The square solvers require a radius for every
+variable. Use zero for a point. Scope denial still uses
+`SystemError(KrawczykSystemError::WorkDenied(receipt))`.
+
+Read `reason` on `UndecidedContainment` for both solvers. Replace the
+multivariate `Undecided` match with separate `UndecidedContainment`
+and `UndecidedContraction` arms. Only the latter means the coordinate
+already passed the closed image test.
+
 ## Whole-box replay and interval errors (2026-12-28)
 
 Move a `Vec<VariableBall>` into `certify_interval_box_candidate`. Access

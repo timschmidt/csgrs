@@ -65381,6 +65381,80 @@ Local evidence branch `rustdoc-box-reports-20261228` at
 `9a28d0d26d06c827296dd6b5b55254588b0e8c5c` retains `docs/evidence/2026-12-28-box-reports`
 (105 files, 433,244 bytes, digest `5d5bd06f68f7c102bbf2d555809d061e65448f909aa4effe245de57a0a11f5db`).
 
+## Square box diagnostics and gradient order (28 December 2026)
+
+Followed [whole-box replay](#whole-box-replay-and-radius-diagnostics-28-december-2026)
+at `92fb4fab5` through both square proof entry points, their validation
+order, Taylor bounds, containment, contraction, work polls and report
+construction in `crates/hypersolve/src/interval.rs`. Checked the ordered
+source dependencies in analysis and the retained polynomial terms.
+Reviewed the changed assertions for both square systems, scalar rows
+and radius validation. The shared expectation in
+`crates/hypersolve/tests/support/unresolved_comparison.rs` describes the
+masked dyadic tests under both policies (P4, P6, P8, P9, P11, P30,
+P35–P37).
+
+On the parent both square APIs dropped the predicate request for a
+masked positive radius. For x² + x + c centered at zero with c exactly
+2⁻²⁰⁴⁸ hidden by the sine addition identity, the point box left image
+containment unresolved. With c = 0 and radius ½ − 2⁻²⁰⁴⁸ masked the
+same way, the image fit and strict contraction remained unresolved.
+The regression asking for distinct statuses failed. Both gave
+`Undecided` on symbol 0 under both policies.
+
+The [new diagnostics](../MIGRATIONS.md#square-krawczyk-box-diagnostics-2026-12-28)
+share the borrowed radius validator with univariate Krawczyk. Each
+supplied sign needs certification and the last occurrence applies.
+Every solved coordinate needs an explicit radius. Affine assembly
+precedes validation. The quadratic system validates signs before
+assembly. Tests cover missing bindings and radii, unused and repeated
+symbols, both open comparisons and valid retries. Denial still has a
+system receipt and discards partial output. Polls between radii impose
+no bound on individual scalar operations.
+
+The multivariate interval replay used a randomized iteration order.
+An instrumented parent observed 2, 6 and 24 structurally distinct
+gradient sums for two, three and four varying symbols. The inputs used
+prefixes of π, e, √2, √3 and a fixed square. Both revisions certified
+the same positive sign on all 288 equality replays with lower endpoint
+2⁻²⁰⁴⁸. No differing verdict was observed. An extracted helper retaining
+the old order failed the structural regression. The final code visits
+symbols in increasing ID order, then appends the retained remainder
+terms. An independent bound of 10 for 2x + xy + x² checks both storage
+paths as source variables cancel. A first vector trial omitted an
+addition of zero. Restoring it matched all eight mixed replay traces.
+All 28 square proof snapshots matched as well.
+
+[Paired measurements](feature-tradeoffs.md#square-proofs-and-multivariate-taylor-bounds-28-december-2026)
+include two discarded trials. The six retained workloads requested
+fewer bytes. The measured ranges overlap. The development timing
+binary grew and the diagnostic binary shrank.
+
+Focused runs passed 107 debug and 127 optimized cases. The wider
+solver run passed 849, the default guide and residual runs 11, and
+the all-feature and downstream runs 1,306 including doctests and
+the example. Counts overlap. Nine Criterion cases, dispatch trace,
+the conic fuzz build, formatting and all-target Clippy for Hypersolve,
+Hyperphysics and Hyperpath passed. Full CI waived.
+
+Public and private Rustdoc, fields, derived methods and links passed
+for default, dispatch-trace and all features of Hypersolve and default
+and all features of Hyperphysics. The solver union contained 9,433
+source keys in 124 files. All 1,213 tests in the selected 21 expanded
+harnesses had documentation. The source scan found literal comments
+on 102,342 of 104,163 declarations and all 1,265 block-local items.
+The remaining 1,821 resolved to 1,818 inner comments and three README
+inclusions. All 115 integration digests matched. Refreshed affected
+interval candidates. Repository-wide semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-square-radii-20261228` at
+`82ac56fd2880ec4d3d37904da549f4500d709c54` retains `docs/evidence/2026-12-28-square-radii`
+(118 files, 592,043 bytes, digest `c5a33ff768b559cabebc33903dac1af4ee82f9f6e8c73330a85cf6238cbcc275`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66122,11 +66196,10 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Follow [whole-box replay](#whole-box-replay-and-radius-diagnostics-28-december-2026)
-into the square Krawczyk radius checks in `crates/hypersolve/src/interval.rs`.
-Check retention of predicate requests, then test whether iteration of the
-gradient hash table changes symbolic multivariate enclosures or downstream
-decisions. Review alpha classification diagnostics and the
+Follow [square box diagnostics](#square-box-diagnostics-and-gradient-order-28-december-2026)
+into the mutable square report payloads and their certification queries.
+Check empty systems, coordinate evidence and the status after editing
+a returned report. Review alpha classification diagnostics and the
 remaining cost of tall augmented rank searches. Check selected source
 identity in recursive field axis merging and retention of optional
 point witnesses across retries. Continue reconciling partial reviews

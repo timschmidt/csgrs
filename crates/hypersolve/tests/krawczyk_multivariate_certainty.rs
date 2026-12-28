@@ -11,6 +11,8 @@ use std::cmp::Ordering;
 
 include!("support/hidden_positive.rs");
 
+include!("support/unresolved_comparison.rs");
+
 /// Replay x² + x + c on a ball centered at zero through the coupled quadratic solver.
 fn certify(c: Real, radius: Real, policy: PredicatePolicy) -> MultivariateQuadraticKrawczykReport {
     let mut problem = Problem::default();
@@ -46,7 +48,8 @@ fn point_box_requires_a_proof_of_containment() {
         let report = certify(c.clone(), Real::zero(), policy);
         assert_eq!(
             report.status,
-            Status::Undecided {
+            Status::UndecidedContainment {
+                reason: OPEN,
                 symbol: SymbolId(0)
             }
         );
@@ -74,7 +77,8 @@ fn strict_contraction_uses_the_exact_side_of_one() {
             ),
             (
                 half.clone() - hidden_positive(),
-                Status::Undecided {
+                Status::UndecidedContraction {
+                    reason: OPEN,
                     symbol: SymbolId(0),
                 },
             ),
@@ -120,7 +124,10 @@ fn coupled_quadratic_rows_keep_the_inverse_relation() {
         assert_eq!(
             certify_multivariate_quadratic_krawczyk_box(&analysis, &context, &bounds, policy)
                 .status,
-            Status::Undecided { symbol: sy }
+            Status::UndecidedContainment {
+                reason: OPEN,
+                symbol: sy
+            }
         );
     }
 }
@@ -167,5 +174,22 @@ fn taylor_image_reaches_a_closed_face_with_strict_contraction() {
         assert_eq!(variable.step, step);
         assert_eq!(variable.image_radius, quarter);
         assert_eq!(variable.contraction_bound, &quarter + &quarter);
+    }
+}
+
+/// The same coordinate can lack either inclusion at a singleton or strict
+/// contraction on a larger box. A caller needs to know which proof to retry.
+#[test]
+fn square_boundaries_keep_containment_and_contraction_distinct() {
+    let half = Real::from(2).powi_i64(-1).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let point = certify(hidden_positive(), Real::zero(), policy);
+        let wide = certify(Real::zero(), &half - hidden_positive(), policy);
+        assert_ne!(point.status, wide.status);
+        for report in [point, wide] {
+            assert_eq!(report.residuals.len(), 1);
+            assert!(report.variables.is_empty());
+            assert!(!report.certified_unique_root());
+        }
     }
 }
