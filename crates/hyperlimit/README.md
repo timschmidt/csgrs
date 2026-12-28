@@ -193,11 +193,12 @@ separately, even when strict replay succeeds.
 | Circle relations | `classify_circle_line2`, `classify_circle_segment2` |
 | Sphere relations | `classify_point_sphere3`, `classify_sphere3_intersection`, `classify_aabb3_sphere_intersection` |
 
-For 2D boxes, `Touching` includes a point or segment strictly inside another
-box. Only positive-area intersection gives `Overlapping`. The compatibility
-entry point `classify_aabb2_intersection_with_facts` skips the structural
-scans and ignores the supplied snapshots. Both paths use the current corners
-and preserve any approximate qualification.
+For 2D boxes, pass the four current corners and a policy to
+`classify_aabb2_intersection`. Either corner order works. The classifier
+orders x first and stops at the first separation or unresolved comparison.
+A point or segment strictly inside another box counts as `Touching`. Only
+a certified `Overlapping` result proves positive intersection area.
+Use `aabb2_facts` separately to inspect the structural extent of one box.
 
 ### Planes and exact constructions
 

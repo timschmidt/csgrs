@@ -62649,6 +62649,86 @@ Local evidence branch `rustdoc-drc-inputs-20261227` at
 `67e58d994cad8e03a5f451d337b0b4a50afc93ed` retains `docs/evidence/2026-12-27-drc-inputs`
 (89 files, 434,332 bytes, digest `3664bf0703ad8ba0173bdae9613de0d0fc911eae03720aec9c7b81dfacd9f77d`).
 
+## Planar box intersection inputs (27 December 2026)
+
+**Contract.** On `fb1016a80` revisited the
+[box dimension review](#hyperlimit-box-dimension-and-retained-facts-21-december-2026)
+for P1, P3, P4, P6, P8–P11, P19 and P35–P37. Traced
+`crates/hyperlimit/src/predicates/aabb.rs` through the interval
+normalization, structural displacement queries, public re-exports,
+inclusive mapping, tests and `crates/hyperlimit/benches/predicates.rs`.
+The first 34 focused tests passed. A new early-separation regression
+on an unresolved symbolic y extent observed four structural events
+where classification alone needs none.
+
+**API migration.** Kept the corner-only decision body of the former
+snapshot overload. The sole `classify_aabb2_intersection` takes four
+points and a policy. Removed the ignored arguments and the ordinary
+entry point's discarded structural queries. This intentionally changes
+the work of a direct or inclusive call. Endpoint comparison order,
+first unresolved or disjoint axis, zero extents and receipt reduction
+are unchanged. A contained point or segment gives contact. Only
+certified overlap establishes positive area. Callers that need facts
+can still request them explicitly, as Hyperpath does for segment bounds.
+Checked the README, retained-fact note, changelog and
+[migration guide](../MIGRATIONS.md#planar-box-intersection-2026-12-27).
+Preserved the historical timing table after the first filtered run
+regenerated it. Subsequent runs disabled report writes.
+
+**Regression and comparison.** Tested actual resizing in both
+directions with earlier point and area snapshots retained. Checked
+the inclusive receipt on approximate contact, later separation and
+strict retry, plus all 6,561 ordered corner combinations per policy.
+Retained exact counts of three or eight endpoint comparisons. The
+classifier alone records zero box or displacement scans. Inspecting
+both boxes then classifying records two of each and four subtractions.
+The tests fix those counts under both policies.
+
+Compared 432 release probe rows over 12 configurations, including
+both corner orders, both starting policies and retries. The matched
+workloads with or without explicit extent inspection gave byte-identical
+outcomes and full dispatch records. Omitting the unused work also
+preserved all 396 decisions and 36 unknown receipts. The 288 direct
+and inclusive rows each lost exactly two box scans, two displacement
+scans and four `sub-ref` events at the Hyperlimit layer. The former
+snapshot route matched all 144 traces in fresh processes per fixture
+and mode. In the interleaved run one later symbolic query gained a
+rational `arithmetic-reuse/first-observation` event. Trace reset clears
+counters while arithmetic owners retain reuse history. The difference
+disappeared in isolation. No universal cache equivalence is inferred.
+
+Alternating local Criterion runs on the prebuilt planar segment and
+rectangle gave 98.571 and 97.355 ns before, 94.761 and 95.114 ns
+after. The earlier timing excluded snapshot preparation and passed
+two extra black-boxed values. The benchmark executable's text section
+went from 7,671,619 to 7,670,911 bytes. These observations cover one
+fixture and a development target. No stack-wide performance claim.
+
+**Validation.** Passed 291 all-feature library tests, 33 focused
+no-default-feature cases, 58 integration cases, four doctests,
+nine Hypercurve box and two Hyperpath segment tests. Passed workspace
+formatting, Hyperlimit all-target all-feature Clippy with warnings denied
+and workspace all-target all-feature checking. The two root manifest
+warnings concern `cfg(doc)` dependencies. Full CI was waived.
+
+Warning-denied nightly Rustdoc with all features and without defaults
+passed. The root lost only the redundant export. Reviewed the rendered
+public and private signatures. Checked 632 and 608 public pages, 1,026
+and 1,001 private pages, 317 and 311 public derived methods, 654 and
+642 private derived methods. The two private JSON inventories and
+all-feature test view had prose on every non-derived item and all
+260 fields. Matched expanded documentation to 291 and 273 registered
+tests. Across the repository 101,339 of 103,134 declarations had
+literal docs. Resolved the rest to 1,792 inner descriptions and three
+README inclusions. All 1,257 block-local declarations had literal docs.
+Rechecked 115 integration digests. Refreshed 50 interval entries.
+Passed 14 interval, 15 registrar and 104 repository tests. These
+inventories establish presence separately from semantic review.
+
+Local evidence branch `rustdoc-aabb-inputs-20261227` at
+`86e50fd6c46555e3186fd7cc4d2b53046a7318ab` retains `docs/evidence/2026-12-27-aabb-inputs`
+(105 files, 339,768 bytes, digest `20ca6faf110e7d02135ff24efa83f8140521138921e2265ba701703c382ab4a6`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -62658,9 +62738,6 @@ Follow [native DRC inputs](#native-drc-check-inputs-27-december-2026)
 into `crates/hyperdrc/src/kicad/model.rs`. Distinguish the fallible
 binary64 report projections from compatibility names. Trace ownership
 and allocation failures in `covers_by_size` and both handoff feature lists.
-In Hyperlimit review the ignored facts in
-`classify_aabb2_intersection_with_facts` alongside the direct classifier,
-the 3/8 comparison counts, the 0/2 structural scans and the benchmark.
 Check the historical Hypercircuit release command and report ID aliases
 separately from policy compatibility and external format obligations.
 

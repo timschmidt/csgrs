@@ -16,9 +16,9 @@
 
 - Planar box intersections now retain zero extents decided while ordering
   corners. A contained point or segment counts as `Touching` even when
-  structural checks were inconclusive. The facts overload ignores snapshot
-  values so stale facts cannot change the result. Approximate decisions
-  retain their qualification.
+  structural checks were inconclusive. Use `classify_aabb2_intersection`
+  with the corners and policy. Removed the unused snapshot arguments and
+  the separate extent scans. Approximate decisions retain their qualification.
 
 - Planar triangle and tetrahedron classifiers can decide exterior from the
   base orientation and one opposing side even if another sign is unresolved.

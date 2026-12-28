@@ -33,13 +33,13 @@ use dispatch_trace::{begin_dispatch_trace_run, trace_dispatch_cases, write_dispa
 use hyperlimit::{
     CoplanarProjection, CoplanarTriangleRelation, LineSide, Plane3, PlaneSide, Point2, Point3,
     PredicateOutcome, Segment3Intersection, SegmentPlaneRelation, Sign, SupportDopRelation,
-    TriangleDegeneracy, TriangleTriangleIntersection, aabb2_facts, affine_independent_d,
-    certified_ball_sign, classify_aabb2_intersection_with_facts, classify_aabb3_intersection,
-    classify_aabb3_sphere_intersection, classify_circle_line2, classify_circle_segment2,
-    classify_coplanar_triangles, classify_halfspace_feasibility3, classify_homogeneous_point_plane,
-    classify_plane_aabb3_report, classify_plane_segment, classify_plane_triangle,
-    classify_point_aabb3, classify_point_convex_planes3, classify_point_convex_polygon2,
-    classify_point_line, classify_point_line_with_orientation, classify_point_oriented_plane,
+    TriangleDegeneracy, TriangleTriangleIntersection, affine_independent_d, certified_ball_sign,
+    classify_aabb2_intersection, classify_aabb3_intersection, classify_aabb3_sphere_intersection,
+    classify_circle_line2, classify_circle_segment2, classify_coplanar_triangles,
+    classify_halfspace_feasibility3, classify_homogeneous_point_plane, classify_plane_aabb3_report,
+    classify_plane_segment, classify_plane_triangle, classify_point_aabb3,
+    classify_point_convex_planes3, classify_point_convex_polygon2, classify_point_line,
+    classify_point_line_with_orientation, classify_point_oriented_plane,
     classify_point_oriented_plane_with_evidence, classify_point_plane,
     classify_point_plane_with_evidence, classify_point_ring_even_odd_report,
     classify_point_segment_with_facts, classify_point_segment3, classify_point_sphere3,
@@ -445,15 +445,14 @@ fn bench_explicit_sphere_immediate(c: &mut Criterion) {
 ///
 /// Planar rows use the zero-height box `[0,8]×{0}`, an overlapping rectangle, and an
 /// on-segment query. Spatial rows use `[0,4]^3`, a face-touching box, a contained box,
-/// and an interior query. Planar facts are prepared outside timing; ordered variants
-/// receive already ordered coordinates. Outcomes are not checked.
+/// and an interior query. The planar intersection classifier orders its corners
+/// during timing. Ordered variants receive already ordered coordinates.
+/// Outcomes are not checked.
 fn bench_aabb_immediate(c: &mut Criterion) {
     let first_2d_min = rational_point2(0, 1, 0, 1);
     let first_2d_max = rational_point2(8, 1, 0, 1);
     let second_2d_min = rational_point2(2, 1, -1, 1);
     let second_2d_max = rational_point2(6, 1, 1, 1);
-    let first_2d_facts = aabb2_facts(&first_2d_min, &first_2d_max);
-    let second_2d_facts = aabb2_facts(&second_2d_min, &second_2d_max);
     let first_3d_min = rational_point3(0, 1, 0, 1, 0, 1);
     let first_3d_max = rational_point3(4, 1, 4, 1, 4, 1);
     let second_3d_min = rational_point3(4, 1, 1, 1, 1, 1);
@@ -464,15 +463,13 @@ fn bench_aabb_immediate(c: &mut Criterion) {
     let query_2d = rational_point2(4, 1, 0, 1);
 
     let mut group = c.benchmark_group("aabb_immediate");
-    group.bench_function("2d/intersection_with_facts", |bench| {
+    group.bench_function("2d/intersection", |bench| {
         bench.iter(|| {
-            classify_aabb2_intersection_with_facts(
+            classify_aabb2_intersection(
                 black_box(&first_2d_min),
                 black_box(&first_2d_max),
                 black_box(&second_2d_min),
                 black_box(&second_2d_max),
-                black_box(first_2d_facts),
-                black_box(second_2d_facts),
                 APPROX,
             )
         })

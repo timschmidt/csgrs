@@ -535,12 +535,9 @@ pub use predicates::aabb::aabb2s_intersect_with_policy as aabb2s_intersect;
 /// Includes touching boxes and collapsed axes while retaining uncertainty.
 ///
 pub use predicates::aabb::aabb3s_intersect_with_policy as aabb3s_intersect;
-/// Compares rectangle extents after collecting structural facts for both inputs.
+/// Distinguishes separation, zero-area contact and overlap from the current corners.
 ///
 pub use predicates::aabb::classify_aabb2_intersection_with_policy as classify_aabb2_intersection;
-/// Skips structural scans and decides dimension from the corners, ignoring snapshot values.
-///
-pub use predicates::aabb::classify_aabb2_intersection_with_policy_and_facts as classify_aabb2_intersection_with_facts;
 /// Orders spatial box corners per axis and includes lower-dimensional contact.
 ///
 pub use predicates::aabb::classify_aabb3_intersection_with_policy as classify_aabb3_intersection;

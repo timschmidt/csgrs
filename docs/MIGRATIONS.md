@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Planar box intersection (2026-12-27)
+
+Replace `hyperlimit::classify_aabb2_intersection_with_facts(a, b, c, d, first, second, policy)`
+with `hyperlimit::classify_aabb2_intersection(a, b, c, d, policy)`.
+Remove the two `aabb2_facts` calls if they only supplied those arguments.
+The classifier and `aabb2s_intersect` now skip the separate structural
+scans. Keep explicit calls for consumers that inspect the snapshots.
+Recompute them if the corners change. Continue to check the returned
+certainty before using a relation as proof.
+
 ## Native HyperDRC check inputs (2026-12-27)
 
 For the following functions in `hyperdrc::checks`, drop the

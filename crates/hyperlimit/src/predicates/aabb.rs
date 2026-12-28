@@ -21,7 +21,7 @@ use crate::classify::{
     Aabb2Intersection, Aabb2PointLocation, Aabb3Intersection, Aabb3PointLocation,
     ClosedIntervalIntersection, RealIntervalLocation,
 };
-use crate::geometry::{Aabb2Facts, Point2, Point3};
+use crate::geometry::{Point2, Point3};
 use crate::predicate::PredicatePolicy;
 use crate::predicate::{Certainty, Escalation, PredicateOutcome};
 use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
@@ -470,46 +470,20 @@ pub fn point_in_aabb3_with_policy(
 
 /// Classify two closed 2D boxes with either ordering of each pair of endpoints.
 ///
-/// Both structural extent scans run before testing x, preserving the order of
-/// scalar queries even on early separation. The endpoint comparisons decide
-/// dimension. A contained point or segment counts as Touching. The first
-/// separation or Unknown stops the query. Approximation remains qualified.
+/// Order the current endpoints on x, then y. Stop at the first separation
+/// or unresolved comparison. Ordering also detects zero width or height,
+/// so no separate displacement or structural area query is needed.
+///
+/// If both axes meet, endpoint contact or a collapsed axis gives
+/// [`Touching`](Aabb2Intersection::Touching), even for a point or segment
+/// strictly inside the other box. Otherwise the intersection has positive
+/// area. A decision retains the weakest certainty and highest-ranked stage
+/// consumed. Only certified overlap proves positive area.
 pub fn classify_aabb2_intersection_with_policy(
     first_min: &Point2,
     first_max: &Point2,
     second_min: &Point2,
     second_max: &Point2,
-    policy: PredicatePolicy,
-) -> PredicateOutcome<Aabb2Intersection> {
-    classify_aabb2_intersection_with_policy_and_facts(
-        first_min,
-        first_max,
-        second_min,
-        second_max,
-        crate::geometry::aabb2_facts(first_min, first_max),
-        crate::geometry::aabb2_facts(second_min, second_max),
-        policy,
-    )
-}
-
-/// Classify two closed 2D boxes without scanning their structural facts again.
-///
-/// The fact arguments remain for compatibility. They carry no corner identity
-/// and can be incomplete or stale, so their values are ignored. Ordering the
-/// endpoints already decides whether either box collapses on each tested axis.
-///
-/// Test x then y, returning the first Disjoint or Unknown. Once both axes
-/// intersect, endpoint contact or zero extent on either axis gives Touching.
-/// Otherwise return Overlapping. Each decision retains the weakest certainty
-/// and highest-ranked stage consumed. Only a certified Overlapping decision
-/// proves positive area.
-pub fn classify_aabb2_intersection_with_policy_and_facts(
-    first_min: &Point2,
-    first_max: &Point2,
-    second_min: &Point2,
-    second_max: &Point2,
-    _first_facts: Aabb2Facts,
-    _second_facts: Aabb2Facts,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<Aabb2Intersection> {
     let mut trace = DecisionTrace::default();
@@ -1330,7 +1304,7 @@ mod tests {
     /// The computed facts are inspected here but not passed into either point predicate;
     /// this fixture does not demonstrate caller-cache consumption by those predicates.
     #[test]
-    fn immediate_aabb_predicates_accept_cached_extent_facts() {
+    fn collapsed_box_facts_and_point_queries_agree_on_a_segment() {
         let min = p2(0, 0);
         let max = p2(5, 0);
         let facts = crate::geometry::aabb2_facts(&min, &max);
@@ -1362,7 +1336,7 @@ mod tests {
                 let (c, d) = (p2(-2, -2), p2(2, 2));
                 let segment = crate::aabb2_facts(&a, &b);
                 assert_eq!(segment.known_zero_area(), None);
-                let area = crate::aabb2_facts(&c, &d);
+                assert_eq!(crate::aabb2_facts(&c, &d).known_positive_area(), Some(true));
                 let result = crate::classify_aabb2_intersection(&a, &b, &c, &d, policy);
                 assert!(
                     matches!(
@@ -1376,9 +1350,7 @@ mod tests {
                     "{result:?}"
                 );
                 assert_eq!(
-                    crate::classify_aabb2_intersection_with_facts(
-                        &c, &d, &a, &b, area, segment, policy
-                    ),
+                    crate::classify_aabb2_intersection(&c, &d, &a, &b, policy),
                     result
                 );
                 assert_eq!(
@@ -1394,20 +1366,26 @@ mod tests {
     fn aabb2_stale_extent_facts_cannot_change_dimension() {
         let (a, b) = (p2(0, 0), p2(1, 1));
         let (c, d) = (p2(-2, -2), p2(2, 2));
-        let point = crate::aabb2_facts(&a, &a);
-        let area = crate::aabb2_facts(&a, &b);
         let outer = crate::aabb2_facts(&c, &d);
+        assert_eq!(outer.known_positive_area(), Some(true));
         for policy in [PredicatePolicy::STRICT, APPROX] {
+            let mut end = a.clone();
+            let point = crate::aabb2_facts(&a, &end);
+            end = b.clone();
+            assert!(point.known_point());
             assert_eq!(
-                crate::classify_aabb2_intersection_with_facts(&a, &b, &c, &d, point, outer, policy),
+                crate::classify_aabb2_intersection(&a, &end, &c, &d, policy),
                 PredicateOutcome::decided(
                     Aabb2Intersection::Overlapping,
                     Certainty::Exact,
                     Escalation::Exact
                 )
             );
+            let area = crate::aabb2_facts(&a, &end);
+            end = a.clone();
+            assert_eq!(area.known_positive_area(), Some(true));
             assert_eq!(
-                crate::classify_aabb2_intersection_with_facts(&c, &d, &a, &a, outer, area, policy),
+                crate::classify_aabb2_intersection(&c, &d, &a, &end, policy),
                 PredicateOutcome::decided(
                     Aabb2Intersection::Touching,
                     Certainty::Exact,
@@ -1426,7 +1404,9 @@ mod tests {
         let classify =
             |policy| crate::classify_aabb2_intersection(&a, &b, &p2(-2, -2), &p2(2, 2), policy);
         let strict = classify(PredicatePolicy::STRICT);
-        assert!(matches!(strict, PredicateOutcome::Unknown { .. }));
+        let PredicateOutcome::Unknown { needed, stage } = strict else {
+            panic!("strict normalization unexpectedly decided {strict:?}");
+        };
         assert_eq!(
             classify(APPROX),
             PredicateOutcome::decided(
@@ -1443,6 +1423,18 @@ mod tests {
                 Escalation::Refined
             )
         );
+        for (lower, upper, meets) in [(-2, 2, true), (2, 3, false)] {
+            let intersects =
+                |policy| crate::aabb2s_intersect(&a, &b, &p2(-2, lower), &p2(2, upper), policy);
+            assert_eq!(
+                intersects(APPROX),
+                PredicateOutcome::decided(meets, Certainty::Approximate, Escalation::Refined)
+            );
+            assert_eq!(
+                intersects(PredicatePolicy::STRICT),
+                PredicateOutcome::unknown(needed, stage)
+            );
+        }
         assert_eq!(classify(PredicatePolicy::STRICT), strict);
     }
 
@@ -1485,42 +1477,72 @@ mod tests {
         }
     }
 
-    /// Retaining each normalization result costs no extra comparisons. The
-    /// facts overload skips both structural scans even on early x separation.
+    /// Disjoint x intervals decide the inclusive query before the symbolic
+    /// y extent needs either a structural scan or a policy decision.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn aabb2_x_separation_skips_symbolic_y_extent() {
+        use hyperreal::dispatch_trace;
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let a = p2(0, 0);
+            let b = Point2::new(real(1), crate::test_support::terminally_unresolved_zero());
+            let (c, d) = (p2(2, -1), p2(3, 1));
+            dispatch_trace::reset();
+            let result =
+                dispatch_trace::with_recording(|| crate::aabb2s_intersect(&a, &b, &c, &d, policy));
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                result,
+                PredicateOutcome::decided(false, Certainty::Exact, Escalation::Exact)
+            );
+            assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), 3);
+            assert_eq!(trace.operation_count("hyperlimit", "geometry_facts"), 0);
+            assert_eq!(trace.path_count("hyperlimit", "real_op", "sub-ref"), 0);
+        }
+    }
+
+    /// Classifying alone performs no extent scans. Asking for both snapshots
+    /// as well costs exactly two scans and changes no comparison or receipt.
     #[cfg(feature = "dispatch-trace")]
     #[test]
     fn aabb2_dimension_reuses_endpoint_comparisons() {
         use hyperreal::dispatch_trace;
         let (a, b) = (p2(0, 0), p2(0, 1));
-        let first = crate::aabb2_facts(&a, &b);
         for (left, relation, comparisons) in [
             (2, Aabb2Intersection::Disjoint, 3),
             (-2, Aabb2Intersection::Touching, 8),
         ] {
             let (c, d) = (p2(left, -2), p2(3, 2));
-            let second = crate::aabb2_facts(&c, &d);
             for policy in [PredicatePolicy::STRICT, APPROX] {
-                for supplied in [false, true] {
+                for inspect_extents in [false, true] {
                     dispatch_trace::reset();
                     let result = dispatch_trace::with_recording(|| {
-                        if supplied {
-                            crate::classify_aabb2_intersection_with_facts(
-                                &a, &b, &c, &d, first, second, policy,
-                            )
-                        } else {
-                            crate::classify_aabb2_intersection(&a, &b, &c, &d, policy)
+                        if inspect_extents {
+                            assert!(crate::aabb2_facts(&a, &b).known_segment());
+                            assert_eq!(
+                                crate::aabb2_facts(&c, &d).known_positive_area(),
+                                Some(true)
+                            );
                         }
+                        crate::classify_aabb2_intersection(&a, &b, &c, &d, policy)
                     });
                     let trace = dispatch_trace::take_trace();
-                    assert_eq!(result.value(), Some(relation));
+                    assert_eq!(
+                        result,
+                        PredicateOutcome::decided(relation, Certainty::Exact, Escalation::Exact)
+                    );
                     assert_eq!(
                         trace.operation_count("hyperlimit", "compare_reals"),
                         comparisons
                     );
+                    assert_eq!(
+                        trace.path_count("hyperlimit", "real_op", "sub-ref"),
+                        if inspect_extents { 4 } else { 0 }
+                    );
                     for path in ["aabb2", "point2-displacement"] {
                         assert_eq!(
                             trace.path_count("hyperlimit", "geometry_facts", path),
-                            if supplied { 0 } else { 2 }
+                            if inspect_extents { 2 } else { 0 }
                         );
                     }
                 }
@@ -1544,27 +1566,24 @@ mod tests {
 
         assert!(point_facts.known_point());
         assert!(segment_facts.known_segment());
+        assert_eq!(area_facts.known_positive_area(), Some(true));
         assert_eq!(
-            crate::classify_aabb2_intersection_with_facts(
+            crate::classify_aabb2_intersection(
                 &point_min,
                 &point_max,
                 &segment_min,
                 &segment_max,
-                point_facts,
-                segment_facts,
                 APPROX
             )
             .value(),
             Some(Aabb2Intersection::Touching)
         );
         assert_eq!(
-            crate::classify_aabb2_intersection_with_facts(
+            crate::classify_aabb2_intersection(
                 &segment_min,
                 &segment_max,
                 &area_min,
                 &area_max,
-                segment_facts,
-                area_facts,
                 APPROX
             )
             .value(),

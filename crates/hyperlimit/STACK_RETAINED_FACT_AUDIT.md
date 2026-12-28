@@ -28,9 +28,16 @@ One current exception to the scheduling description below concerns
 and can lack a structural proof of zero area. The [2D intersection
 classifier](src/predicates/aabb.rs) retains the zero extents decided while
 ordering endpoints. Even a segment strictly inside a rectangle gives
-`Touching`. The facts overload skips the initial scans and ignores snapshot
-values. The normal entry point retains both scans in their original order.
-Neither path promotes a terminal approximation to certified contact.
+`Touching`.
+
+## Planar box update on 2026-12-27
+
+The classifier and its inclusive Boolean wrapper now inspect the corners
+directly. Both preserve approximate qualification and stop at the first
+separation or unresolved comparison. A caller that needs a structural
+snapshot can still ask for one independently. For example,
+[Hyperpath](../hyperpath/src/segment.rs) retains the extent of the bounds
+in its line segment facts.
 
 ## Scope and method
 
