@@ -92,8 +92,9 @@ fn circle_report(
 ///
 /// Return `None` for coincident endpoints, nonpositive width or nonfinite
 /// input. A native construction failure stays on the returned polygon.
-/// Check [`Polygon::try_exact_region`] before use. Report vertices can
-/// coincide or be unavailable even when the native area is positive.
+/// Check [`Polygon::try_exact_region`] before use. The report ring is
+/// unavailable if two corners round together or a coordinate fails
+/// checked projection, even when the native area is positive.
 pub fn line_polygon(start: [f64; 2], end: [f64; 2], width: f64) -> Option<Polygon> {
     if !all_finite(start) || !all_finite(end) || !width.is_finite() || width <= 0. || start == end {
         return None;
@@ -129,41 +130,53 @@ pub(crate) fn stroke_polygon(
         )
         .map_err(|e| crate::operations::failure(op, None, e))
     });
-    let report = native.as_ref().ok().and_then(stroke_report).ok_or_else(|| {
-        crate::operations::failure("report-projection", None, "unavailable line stroke corners")
-    });
+    let report = match &native {
+        Ok(region) => stroke_report(region),
+        Err(error) => Err(error.clone()),
+    };
     Polygon::from_sampled_region(native, report)
 }
 
-/// Walk the native butt stroke from the left start in the historical
-/// drawing order. Hypercurve emits the right side first, followed by
-/// the end cap, reversed left side and start cap.
-fn stroke_report(native: &hypercurve::CurveRegion2) -> Option<LineString> {
-    let view = native.native_contours_fast_path().ok()??;
+/// Round each native corner once in drawing order, starting on the
+/// left at the start cap. Hypercurve lists the right side first.
+/// Refuse a missing contour or coincident displayed corners. Distinct
+/// finite corners alone give no topology or containment guarantee.
+fn stroke_report(
+    native: &hypercurve::CurveRegion2,
+) -> Result<LineString, crate::PcbGeometryUncertainty> {
+    let op = "report-projection";
+    let missing = || crate::operations::failure(op, None, "unavailable line stroke corners");
+    let view = native
+        .native_contours_fast_path()
+        .map_err(|error| crate::operations::failure(op, None, error))?
+        .ok_or_else(missing)?;
     let [ring] = view.material_contours() else {
-        return None;
+        return Err(missing());
     };
     let [right, _, left, _] = ring.segments() else {
-        return None;
+        return Err(missing());
     };
-    let mut points = Vec::with_capacity(5);
+    let mut points = crate::operations::buffer(5, op, None)?;
     for p in [left.end(), left.start(), right.end(), right.start()] {
-        let x = p.x().to_f64_lossy().filter(|v| v.is_finite())?;
-        let y = p.y().to_f64_lossy().filter(|v| v.is_finite())?;
-        points.push(Coord { x, y });
+        let [x, y] = crate::projection::report_point(&[p.x().clone(), p.y().clone()])?;
+        let corner = Coord { x, y };
+        if points.contains(&corner) {
+            return Err(crate::operations::failure(
+                op,
+                None,
+                "distinct stroke corners coincide in the report",
+            ));
+        }
+        points.push(corner);
     }
     points.push(points[0]);
-    Some(LineString(points))
+    Ok(LineString(points))
 }
 
-/// Project a finite positive-width stroke for a sampled drawing or
-/// KiCad import range check. Decline a zero computed length, a nonfinite
-/// corner or a collapsed edge. KiCad copper uses the exact source stroke.
-pub(crate) fn projected_stroke_corners(
-    start: [f64; 2],
-    end: [f64; 2],
-    width: f64,
-) -> Option<[[f64; 2]; 4]> {
+/// Form a strip for an already sampled chord. Decline a zero computed
+/// length, nonfinite corners or a collapsed edge so the caller can try
+/// the native strip on the two finite samples.
+fn projected_stroke_corners(start: [f64; 2], end: [f64; 2], width: f64) -> Option<[[f64; 2]; 4]> {
     let dx = end[0] - start[0];
     let dy = end[1] - start[1];
     let length = (dx * dx + dy * dy).sqrt();
@@ -317,7 +330,9 @@ pub(crate) fn place_polygon(
 /// on the sampled endpoints. Exactness is relative to the finite ring
 /// or, for the fallback, to the chord and width.
 /// Use at least four steps. Nonfinite arguments yield no polygons.
-/// Zero or negative widths and collapsed chords contribute no strokes.
+/// Zero radius, zero sweep and nonpositive widths yield no strokes.
+/// Skip individual coincident samples. If every chord collapses for a
+/// nonzero arc, return a failed polygon.
 /// The separate rectangles can overlap or leave gaps. Neither a radial
 /// error bound nor preservation of circular topology is certified.
 /// Reserve one possible polygon per step. A failed reservation returns
@@ -344,15 +359,21 @@ pub fn arc_line_polygons(
 
     let segments = segments.max(4);
     let start_vector = [start[0] - center[0], start[1] - center[1]];
-    sample_strokes(1, segments, width, |_, index| {
-        let theta = angle_degrees.to_radians() * (index as f64) / (segments as f64);
-        let cos = theta.cos();
-        let sin = theta.sin();
-        [
-            center[0] + start_vector[0] * cos - start_vector[1] * sin,
-            center[1] + start_vector[0] * sin + start_vector[1] * cos,
-        ]
-    })
+    sample_strokes(
+        1,
+        segments,
+        width,
+        |_| false,
+        |_, index| {
+            let theta = angle_degrees.to_radians() * (index as f64) / (segments as f64);
+            let cos = theta.cos();
+            let sin = theta.sin();
+            [
+                center[0] + start_vector[0] * cos - start_vector[1] * sin,
+                center[1] + start_vector[0] * sin + start_vector[1] * cos,
+            ]
+        },
+    )
 }
 
 /// Approximate cubic Bezier curves as stroked line polygons.
@@ -368,8 +389,9 @@ pub fn arc_line_polygons(
 ///
 /// Use at least four intervals per span. Ignore an incomplete final
 /// span. Nonfinite inputs and nonpositive widths return no polygons.
-/// Skip coincident sample pairs. Reserve one
-/// possible polygon per step per complete span. Count overflow or a
+/// Skip coincident sample pairs. A constant cubic contributes no stroke.
+/// If all samples of a nonconstant cubic coincide, fail the whole path.
+/// Reserve one possible polygon per step per span. Count overflow or a
 /// refused reservation returns one failed polygon as for [`arc_line_polygons`].
 /// A nonfinite sample invalidates the entire path, including earlier spans.
 /// The strokes certify no error or topology bound.
@@ -387,25 +409,36 @@ pub fn bezier_line_polygons(points: &[[f64; 2]], width: f64, segments: usize) ->
     }
 
     let segments = segments.max(4);
-    sample_strokes((points.len() - 1) / 3, segments, width, |span, step| {
+    let controls = |span: usize| {
         let index = 3 * span;
-        let control = [
+        [
             points[index],
             points[index + 1],
             points[index + 2],
             points[index + 3],
-        ];
-        cubic_bezier_point(control, step as f64 / segments as f64)
-    })
+        ]
+    };
+    sample_strokes(
+        (points.len() - 1) / 3,
+        segments,
+        width,
+        |span| {
+            let [a, b, c, d] = controls(span);
+            a == b && a == c && a == d
+        },
+        |span, step| cubic_bezier_point(controls(span), step as f64 / segments as f64),
+    )
 }
 
 /// Stream chords in source order. Each span starts from its own
 /// evaluated endpoint, so rounding cannot bridge two different spans.
-/// A failed reservation must propagate through the polygon-based API.
+/// If no stroke survived, only a source proof of constancy permits an
+/// empty span. Failure discards earlier strokes, as for a failed reservation.
 fn sample_strokes(
     spans: usize,
     segments: usize,
     width: f64,
+    is_constant: impl Fn(usize) -> bool,
     sample: impl Fn(usize, usize) -> [f64; 2],
 ) -> Vec<Polygon> {
     let mut polygons = match sample_buffer(spans.checked_mul(segments), "stroke-sampling") {
@@ -413,6 +446,7 @@ fn sample_strokes(
         Err(error) => return failed_stroke(error),
     };
     for span in 0..spans {
+        let before = polygons.len();
         let mut start = sample(span, 0);
         for step in 1..=segments {
             let end = sample(span, step);
@@ -427,6 +461,13 @@ fn sample_strokes(
                 polygons.push(stroke);
             }
             start = end;
+        }
+        if polygons.len() == before && !is_constant(span) {
+            return failed_stroke(crate::operations::failure(
+                "stroke-sampling",
+                None,
+                format!("all samples of nonconstant span {span} coincide"),
+            ));
         }
     }
     polygons

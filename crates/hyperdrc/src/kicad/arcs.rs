@@ -7,7 +7,6 @@
 use hyperlimit::{Point2, Sign, orient2};
 
 use crate::PREDICATE_POLICY;
-#[cfg(test)]
 use crate::geometry::{RuleGeometryProvenance, SourceGridFacts, SourceUnit};
 
 use super::ParsedPoint2;
@@ -21,35 +20,41 @@ pub(super) fn arc_center_start_angle(
     start: [f64; 2],
     mid: [f64; 2],
     end: [f64; 2],
-) -> Option<([f64; 2], [f64; 2], f64)> {
+) -> Option<ProjectedArc> {
     if !all_finite(start) || !all_finite(mid) || !all_finite(end) {
         return None;
     }
     arc_center_start_angle_checked(start, mid, end, exact_arc_orientation(start, mid, end)?)
 }
 
-/// Use the retained KiCad coordinates to test collinearity, then construct
-/// the center, original start and signed sweep in degrees for the polygon
-/// stroker using the projected binary coordinates. The sweep through the
-/// midpoint can exceed 180 degrees in either direction. An unresolved or zero
-/// orientation, non-finite input, or unusable projected circle returns `None`.
+/// Binary64 center, start and signed sweep in degrees for the chord sampler.
+type ProjectedArc = ([f64; 2], [f64; 2], f64);
+
+/// Require a strict turn on the original triple before projecting for
+/// the chord sampler. The signed sweep can exceed 180 degrees. Reject
+/// projection collapse, orientation reversal and missing finite coordinates.
+/// Only proved source collinearity yields `Ok(None)`.
+/// This gives no bound on radius error or deviation from the source.
 pub(super) fn arc_center_start_angle_source(
     start: &ParsedPoint2,
     mid: &ParsedPoint2,
     end: &ParsedPoint2,
-) -> Option<([f64; 2], [f64; 2], f64)> {
-    if !all_finite(start.approximate)
-        || !all_finite(mid.approximate)
-        || !all_finite(end.approximate)
-    {
-        return None;
+) -> Result<Option<ProjectedArc>, crate::PcbGeometryUncertainty> {
+    let invalid = |detail| crate::operations::failure("kicad-arc", None, detail);
+    let orientation = exact_arc_orientation_source(start, mid, end)
+        .ok_or_else(|| invalid("undecided source orientation"))?;
+    if orientation == Sign::Zero {
+        return Ok(None);
     }
-    arc_center_start_angle_checked(
-        start.approximate,
-        mid.approximate,
-        end.approximate,
-        exact_arc_orientation_source(start, mid, end)?,
-    )
+    let a = crate::projection::report_point(&start.exact)?;
+    let b = crate::projection::report_point(&mid.exact)?;
+    let c = crate::projection::report_point(&end.exact)?;
+    if exact_arc_orientation(a, b, c) != Some(orientation) {
+        return Err(invalid("projected triple lost its source orientation"));
+    }
+    arc_center_start_angle_checked(a, b, c, orientation)
+        .map(Some)
+        .ok_or_else(|| invalid("cannot preserve the source turn in the projected arc"))
 }
 
 /// Reject a proved zero orientation and reconstruct the circumcircle in binary
@@ -60,7 +65,7 @@ fn arc_center_start_angle_checked(
     mid: [f64; 2],
     end: [f64; 2],
     orientation: Sign,
-) -> Option<([f64; 2], [f64; 2], f64)> {
+) -> Option<ProjectedArc> {
     if orientation == Sign::Zero {
         return None;
     }
@@ -69,7 +74,7 @@ fn arc_center_start_angle_checked(
         * (start[0] * (mid[1] - end[1])
             + mid[0] * (end[1] - start[1])
             + end[0] * (start[1] - mid[1]));
-    if !d.is_finite() {
+    if !d.is_finite() || d == 0.0 || (d > 0.) != (orientation == Sign::Positive) {
         return None;
     }
 
@@ -86,7 +91,7 @@ fn arc_center_start_angle_checked(
             + end_sq * (mid[0] - start[0]))
             / d,
     ];
-    if !all_finite(center) {
+    if !all_finite(center) || center == start || center == mid || center == end {
         return None;
     }
 
@@ -95,13 +100,20 @@ fn arc_center_start_angle_checked(
     let end_angle = (end[1] - center[1]).atan2(end[0] - center[0]);
     let ccw_delta = positive_angle_delta(start_angle, end_angle);
     let mid_delta = positive_angle_delta(start_angle, mid_angle);
-    let angle = if mid_delta <= ccw_delta {
+    if ccw_delta == 0. || mid_delta == 0. || mid_delta == ccw_delta {
+        return None;
+    }
+    let angle = if mid_delta < ccw_delta {
         ccw_delta.to_degrees()
     } else {
         -(std::f64::consts::TAU - ccw_delta).to_degrees()
     };
 
-    angle.is_finite().then_some((center, start, angle))
+    (angle.is_finite()
+        && angle != 0.0
+        && angle.abs() < 360.0
+        && (angle > 0.0) == (orientation == Sign::Positive))
+        .then_some((center, start, angle))
 }
 
 /// Wrap the difference of two finite `atan2` angles into one counterclockwise turn in radians.
@@ -122,7 +134,6 @@ fn all_finite(point: [f64; 2]) -> bool {
 }
 
 /// Decide orientation after lifting each finite binary coordinate with its primitive provenance.
-#[cfg(test)]
 fn exact_arc_orientation(start: [f64; 2], mid: [f64; 2], end: [f64; 2]) -> Option<Sign> {
     let provenance = RuleGeometryProvenance::new(
         "kicad-arc-orientation",
@@ -152,7 +163,6 @@ fn exact_point(point: &ParsedPoint2) -> Point2 {
 }
 
 /// Lift both binary coordinates through the geometry provenance, propagating a failed conversion.
-#[cfg(test)]
 fn lift_point(point: [f64; 2], provenance: RuleGeometryProvenance) -> Option<Point2> {
     Some(Point2::new(
         provenance.lift_f64(point[0])?,
@@ -185,6 +195,7 @@ mod tests {
         let end = xy_from_child_source(&parsed, "end").unwrap();
 
         let arc = arc_center_start_angle_source(&start, &mid, &end)
+            .unwrap()
             .expect("exact source-token orientation should keep a tiny nonzero arc");
 
         assert!(arc.0[0].is_finite());
@@ -201,11 +212,11 @@ mod tests {
         let end = xy_from_child_source(&parsed, "end").unwrap();
         assert_eq!(
             arc_center_start_angle_source(&start, &mid, &end),
-            Some(([0.0, 0.0], [1.0, 0.0], 270.0))
+            Ok(Some(([0.0, 0.0], [1.0, 0.0], 270.0)))
         );
         assert_eq!(
             arc_center_start_angle_source(&end, &mid, &start),
-            Some(([0.0, 0.0], [0.0, -1.0], -270.0))
+            Ok(Some(([0.0, 0.0], [0.0, -1.0], -270.0)))
         );
     }
 
@@ -221,6 +232,24 @@ mod tests {
             super::exact_arc_orientation_source(&start, &mid, &end),
             Some(super::Sign::Negative)
         );
-        assert_eq!(arc_center_start_angle_source(&start, &mid, &end), None);
+        assert!(arc_center_start_angle_source(&start, &mid, &end).is_err());
+    }
+
+    /// The source turn is negative. Nearest-even rounds the first two
+    /// heights to the diagonal and the third above it.
+    #[test]
+    fn projected_triple_cannot_reverse_the_source_turn() {
+        let triple=sexp::parse("(gr_arc (start 1 1.00000000000000010) (mid 2 2.00000000000000021) (end 3 3.00000000000000023))").unwrap();
+        let [a, b, c] =
+            ["start", "mid", "end"].map(|key| xy_from_child_source(&triple, key).unwrap());
+        assert_eq!(
+            super::exact_arc_orientation_source(&a, &b, &c),
+            Some(super::Sign::Negative)
+        );
+        assert_eq!(
+            super::exact_arc_orientation([1., 1.], [2., 2.], [3., 3f64.next_up()]),
+            Some(super::Sign::Positive)
+        );
+        assert!(arc_center_start_angle_source(&a, &b, &c).is_err());
     }
 }

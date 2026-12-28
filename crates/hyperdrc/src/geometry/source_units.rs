@@ -10,7 +10,7 @@ use hyperreal::{Rational, Real};
 ///
 /// The value is advisory scheduling metadata. It lets repeated DRC predicates
 /// distinguish KiCad millimeter grids, Gerber coordinate grids, Excellon drill
-/// coordinates, and primitive-float compatibility inputs without exposing a
+/// coordinates, and binary floating-point inputs without exposing a
 /// topology decision. Source structure is preserved so an exact arithmetic
 /// package can be selected later.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,7 +23,7 @@ pub enum SourceUnit {
     Gerber,
     /// Excellon drill/rout coordinate units.
     Excellon,
-    /// A primitive floating-point compatibility boundary.
+    /// Input supplied as a primitive binary floating-point value.
     PrimitiveFloat,
 }
 
@@ -70,14 +70,14 @@ impl SourceGridFacts {
         lift_kind: ExactLiftKind::Unknown,
     };
 
-    /// Primitive-float compatibility input lifted as finite IEEE-754 dyadics.
+    /// Primitive floating-point input lifted as finite IEEE-754 dyadics.
     pub const PRIMITIVE_FLOAT_EDGE: Self = Self {
         unit: SourceUnit::PrimitiveFloat,
         denominator_per_unit: None,
         lift_kind: ExactLiftKind::FinitePrimitiveDyadic,
     };
 
-    /// Primitive-float compatibility input with a known source unit family.
+    /// Primitive floating-point input with a known source unit family.
     pub const fn primitive_float_edge(unit: SourceUnit) -> Self {
         Self {
             unit,
@@ -145,7 +145,7 @@ impl SourceGridFacts {
         }
     }
 
-    /// Lift a finite compatibility `f64` into the hyperreal stack.
+    /// Lift a finite `f64` into the hyperreal stack.
     ///
     /// Import the exact binary value independently of grid metadata.
     /// Nonfinite values give `None`. In particular `0.1_f64` differs from
@@ -185,14 +185,6 @@ impl SourceScalar {
                 ..SourceGridFacts::UNKNOWN
             });
         Some(Self { value, grid })
-    }
-
-    /// Request a binary64 approximation, which can underflow or be
-    /// unavailable. Consumers requiring finite values must check the result.
-    ///
-    /// New internal decision models must retain [`Self::value`] instead.
-    pub(crate) fn to_f64_compatibility(&self) -> Option<f64> {
-        self.value.to_f64_lossy()
     }
 }
 
@@ -364,7 +356,7 @@ mod tests {
         );
     }
 
-    /// A compatibility edge can retain its unit without claiming a grid.
+    /// A primitive edge can retain its unit without claiming a grid.
     #[test]
     fn primitive_float_edges_can_retain_source_unit_family() {
         let facts = SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter);

@@ -717,3 +717,109 @@ fn text_anchor_invalid_fields_block_selected_copper() {
         assert!(pad.all_copper().is_err(), "{at}");
     }
 }
+
+/// Rounding the first control before placement moves the anchor.
+#[test]
+fn sampled_cubic_keeps_the_exact_footprint_anchor() {
+    let model = board(
+        "(footprint X (at 2 3) (fp_curve (pts (xy 0.1 0) (xy 1 0) (xy 2 0) (xy 3 0)) (layer F.Cu)))",
+    );
+    assert_eq!(model.copper.len(), 16);
+    for feature in model.copper {
+        assert_eq!(feature.location, [scalar("2.1"), scalar("3")]);
+    }
+}
+
+/// A malformed, unprojectable or truncated curve must not turn into
+/// a different path, disappear from a layer or restore the pad rectangle.
+#[test]
+fn sampled_curves_cannot_drop_defining_points() {
+    for primitive in [
+        "curve (pts (xy 0 0) bogus (xy 1 1) (xy 2 1) (xy 3 0))",
+        "curve (pts (xy 0 0) (xy 1 1 2) (xy 2 1) (xy 3 0))",
+        "curve (pts (xy 0 0) (xy 1 bad) (xy 1 1) (xy 2 1) (xy 3 0))",
+        "curve (pts (xy 0 0) (xy 1e400 1) (xy 2 1) (xy 3 0))",
+        "curve (pts (xy 0 0) (xy 1 1) (xy 2 1))",
+        "curve (pts (xy 0 0) (xy 1 1) (xy 2 1) (xy 3 0) (xy 4 0))",
+        "arc (start 0 0) (mid 1e400 1) (end 2 0)",
+        "arc (start 1 1) (mid 2 2.0000000000000000001) (end 3 3)",
+        "arc (start 0 0) (mid bad 1) (end 2 0)",
+        "arc (start 0 0) (mid 1 1) (mid 1 -1) (end 2 0)",
+        "arc (start 0 0) (mid 1 1 3) (end 2 0)",
+    ] {
+        let panel = board(&format!(
+            "(gr_rect (start 3 3) (end 4 4) (layer Panel)) (gr_{primitive} (layer Panel))"
+        ));
+        assert!(
+            panel.panel_features.unwrap().try_area().is_err(),
+            "{primitive}"
+        );
+        let pad = board(&format!(
+            "(footprint X (pad 1 smd custom (size 9 9) (layers F.Cu) (primitives (gr_{primitive}))))"
+        ));
+        assert!(pad.all_copper().is_err(), "{primitive}");
+        let art = |layer: &str| format!("(footprint X (fp_{primitive} (layer {layer})))");
+        assert!(board(&art("F.SilkS")).copper.is_empty());
+        let error = load(&art("F.Cu")).expect_err(primitive);
+        assert!(error.to_string().contains("graphic.kicad_pcb"));
+        assert!(
+            error
+                .downcast_ref::<crate::PcbGeometryUncertainty>()
+                .is_some()
+        );
+    }
+}
+
+/// Each control of a nonconstant second span rounds to its first
+/// point. The first span must not escape as a complete drawing.
+#[test]
+fn sampled_cubic_cannot_lose_a_whole_span() {
+    let error = load(
+        "(footprint X (fp_curve (layer F.Cu) (pts
+        (xy 0 0) (xy 1 0) (xy 2 0) (xy 3 0)
+        (xy 3.0000000000000000001 0) (xy 3 0) (xy 3 0))))",
+    )
+    .unwrap_err();
+    let failure = error
+        .downcast_ref::<crate::PcbGeometryUncertainty>()
+        .unwrap();
+    assert!(failure.detail.contains("span 2 collapsed"));
+}
+
+/// Source coordinates and finite range are independent. Parsing
+/// must retain the unit and grid even when no finite point is available.
+#[test]
+fn arc_source_retains_large_decimal_grid() {
+    let node = crate::sexp::parse("(gr_arc (start 1e400 0.010))").unwrap();
+    let p = super::xy_from_child_source(&node, "start").unwrap();
+    assert_eq!(p.exact, [scalar("1e400"), scalar("0.01")]);
+    assert_eq!(
+        p.grid,
+        crate::geometry::SourceGridFacts::source_grid(
+            crate::geometry::SourceUnit::KiCadMillimeter,
+            1000
+        )
+    );
+    assert!(crate::projection::report_point(&p.exact).is_err());
+}
+
+/// The board screen omits a proved degenerate triple, while a selected
+/// copper arc needs a circle. Neither may substitute a pad rectangle.
+#[test]
+fn collinear_copper_arc_blocks_substitution() {
+    let arc = "(start 0 0) (mid 1 0) (end 2 0)";
+    assert!(
+        board(&format!("(gr_arc {arc} (layer Panel))"))
+            .panel_features
+            .is_none()
+    );
+    let error = load(&format!("(footprint X (fp_arc {arc} (layer F.Cu)))")).unwrap_err();
+    let failure = error
+        .downcast_ref::<crate::PcbGeometryUncertainty>()
+        .unwrap();
+    assert!(failure.detail.contains("collinear copper arc"));
+    let model = board(&format!(
+        "(footprint X (pad 1 smd custom (size 9 9) (layers F.Cu) (primitives (gr_arc {arc}))))"
+    ));
+    assert!(model.all_copper().is_err());
+}

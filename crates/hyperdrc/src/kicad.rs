@@ -70,8 +70,11 @@ use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 /// declares a different format. Custom-pad text uses local angles.
 /// A malformed insertion on an estimated custom-pad box fails the pad.
 /// Mirror and automatic upright adjustments are ignored.
-/// Arcs, cubics, text sizes and some tracks pass
-/// through finite geometry. Loading alone cannot certify source fidelity.
+/// Arc and cubic strokes use sampled finite chords. Missing or unusable
+/// defining points leave a failed board or custom-pad profile and
+/// block loading selected footprint copper graphics. Board graphics
+/// omit arcs with proved collinear source points. Sampling
+/// and text estimation have no certified source-fidelity bound.
 ///
 /// Missing layers can suppress pads, malformed positions can suppress vias
 /// and failed pad or via construction can leave a region carrying an error.
@@ -81,7 +84,7 @@ use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 ///
 /// File and S-expression errors carry the source path. A malformed
 /// placement needed by footprint copper or an invalid defining point
-/// on a selected footprint line, rectangle or circle returns a
+/// on a selected footprint line, rectangle, circle, arc or cubic returns a
 /// [`PcbGeometryUncertainty`] with path context.
 /// Straight tracks require one `start` and `end` pair and one nonnegative
 /// `width`. Malformed fields, unresolved signs, exhausted shared work budgets,
@@ -91,8 +94,9 @@ use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 ///
 /// Coincident exact endpoints produce a native disk with radius `width / 2`.
 /// Distinct endpoints give a rectangle with perpendicular ends constructed
-/// from the source coordinates and width. The importer still requires a
-/// finite projection with noncollapsed edges. It does not add round caps.
+/// from the exact source coordinates and width, without round caps.
+/// A required drawing fails independently if distinct native corners
+/// round together or a coordinate cannot be projected.
 /// Other KiCad object families retain their existing validation contracts.
 /// No total source-size, parsing-work, memory, or cancellation bound is added.
 pub fn load_kicad_pcb(path: &Path) -> Result<BoardModel> {
@@ -452,31 +456,14 @@ fn parse_zones(root: &Sexp, nets: &HashMap<i32, String>, copper: &mut Vec<Copper
     }
 }
 
-/// Project the retained source vertices into binary64 in encounter order.
-pub(super) fn points_from_pts(parent: &Sexp) -> Vec<[f64; 2]> {
-    points_from_pts_source(parent)
-        .into_iter()
-        .map(|point| point.approximate)
-        .collect()
-}
-
-/// Concatenate the `xy` children of all `pts` lists, skipping unreadable pairs.
-pub(super) fn points_from_pts_source(parent: &Sexp) -> Vec<ParsedPoint2> {
-    parent
-        .named_children("pts")
-        .flat_map(|pts| pts.named_children("xy"))
-        .filter_map(parsed_xy)
-        .collect()
-}
-
-/// Parse a KiCad two-coordinate child while retaining source-token exactness.
-///
-/// Return `None` if the first matching child is absent, either token is
-/// invalid or the compatibility projection fails. Successful reads retain
-/// both [`Real`] values and the combined source-grid facts.
-pub(super) fn xy_from_child_source(parent: &Sexp, child_name: &str) -> Option<ParsedPoint2> {
-    let child = parent.named_child(child_name)?;
-    parsed_xy(child)
+/// Read exact millimetre values and combine their grid facts. A missing
+/// child or invalid pair gives `None`. Projection can fail independently.
+fn xy_from_child_source(parent: &Sexp, child_name: &str) -> Option<ParsedPoint2> {
+    let [x, y] = source_xy(parent.named_child(child_name)?)?;
+    Some(ParsedPoint2 {
+        grid: x.grid.combine(y.grid),
+        exact: [x.value, y.value],
+    })
 }
 
 /// Copy immediate atoms after the list head. A missing list returns `None`
@@ -494,13 +481,11 @@ fn atom_values(list: Option<&Sexp>) -> Option<Vec<String>> {
 
 /// KiCad point parsed from decimal millimeter source tokens.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct ParsedPoint2 {
-    /// Finite coordinates retained for parser diagnostics and reports.
-    pub approximate: [f64; 2],
+struct ParsedPoint2 {
     /// Exact source-token coordinates.
-    pub exact: [Real; 2],
+    exact: [Real; 2],
     /// Combined source-grid facts for both coordinates.
-    pub grid: SourceGridFacts,
+    grid: SourceGridFacts,
 }
 
 /// Read the first two millimeter tokens after the list head. Missing or
@@ -517,20 +502,6 @@ fn source_xy(node: &Sexp) -> Option<[SourceScalar; 2]> {
 /// An absent child or malformed pair gives `None`. No rounding is needed.
 fn exact_xy_from_child(parent: &Sexp, child_name: &str) -> Option<[Scalar; 2]> {
     Some(source_xy(parent.named_child(child_name)?)?.map(|coordinate| coordinate.value))
-}
-
-/// Combine source grids and require both compatibility projections for
-/// consumers that still use finite coordinates alongside the exact point.
-fn parsed_xy(node: &Sexp) -> Option<ParsedPoint2> {
-    let [x, y] = source_xy(node)?;
-    let grid = x.grid.combine(y.grid);
-    let approximate = [x.to_f64_compatibility()?, y.to_f64_compatibility()?];
-    let exact = [x.value, y.value];
-    Some(ParsedPoint2 {
-        approximate,
-        exact,
-        grid,
-    })
 }
 
 /// Resolve a numeric net through the table, then its inline label. Use a
@@ -1719,7 +1690,10 @@ mod tests {
         let parsed = sexp::parse("(gr_line (start -1.25 2.500) (end 0 0))").unwrap();
         let point = xy_from_child_source(&parsed, "start").unwrap();
 
-        assert_eq!(point.approximate, [-1.25, 2.5]);
+        assert_eq!(
+            crate::projection::report_point(&point.exact).unwrap(),
+            [-1.25, 2.5]
+        );
         assert_eq!(
             point.grid,
             SourceGridFacts::source_grid(SourceUnit::KiCadMillimeter, 1_000)

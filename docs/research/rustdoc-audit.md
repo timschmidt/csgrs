@@ -63138,17 +63138,106 @@ Local evidence branch `rustdoc-drc-locations-20261227` at
 `6bcfcac36fef5328f9a5153db08fc5ad918fe195` retains `docs/evidence/2026-12-27-drc-locations`
 (111 files, 482,403 bytes, digest `c196db917541bce53ed198d7ae277823e0f4d363f00986aa1700309e9e29891a`).
 
+## KiCad track range and sampled graphics (27 December 2026)
+
+Reviewed the HyperDRC paths listed in the evidence file `paths.txt`
+against `307f73701`, following the [copper feature review](#hyperdrc-report-coordinates-and-copper-features-27-december-2026).
+This entry covers the changed declarations and their callers within
+those 19 Rust files. P6, P8, P14, P18–20, P25–27, P29–30 and P35–37
+apply to source interpretation, projection, material, failures,
+migration and resource handling.
+
+**Track admission.** The old range gate rejected exact positive strokes
+when its binary64 calculation overflowed, underflowed or merged endpoints.
+Removed `SourceScalar::to_f64_compatibility` and routed all callers
+through exact source values or checked report conversion. Track import
+uses the validated width once. Positive coincident endpoints keep a
+disk. A nonzero span keeps the exact butt-ended rectangle. Validated
+zero width contributes no material. Drawing the strip rounds the four
+native corners to nearest even and fails if a corner cannot be shown
+or two corners coincide.
+
+The [version 24 migration](../MIGRATIONS.md#kicad-track-range-and-sampled-graphics-2026-12-27)
+replaces the finite-adapter rejection test. The six original literals
+and a ratio now exercise midpoint, area, extrema, corners and membership
+through source, whole-board and layer material under strict, 512-bit
+approximation policy and strict again. A length of `1e-200` and the
+span from `-1e308` to `1e308` draw successfully. Four other cases
+require explicit drawing failures with source and axis evidence.
+The CLI keeps the tiny track's finding at (1, 0), reports uncertainty
+without a location for the out-of-range marker and exits 1 without
+a report for the malformed selected footprint curve.
+
+**Graphics.** The failing controls exposed skipped cubic points, a
+rounded footprint anchor and loss of a complete nonconstant span.
+Require connected cubic chains of 3n + 1 controls, keep the exact
+first control through placement and check both control projection and
+sampled chords. An arc requires agreement between source and projected
+turn. A proved collinear board graphic remains skippable. Copper needs
+a unique circle. Selected footprint control errors retain the path and
+cause. Failed profile pieces block use of a valid prefix or pad fallback.
+The shared sampler rejects wholly vanished nonconstant spans, including
+a nonzero angle that rounds to zero radians. Constant cubics and zero
+sweeps remain distinct controls. Board graphics request 24 chords per
+span and footprint and custom copper request 16. Neither error nor
+topology is certified for these approximations.
+
+**Aggregation.** Denying bulk storage reproduced process aborts at
+1,088 bytes for report occurrences and then 544 bytes for layer
+grouping. Reserve feature groups, layer results, native owner lists
+and flattened report leaves fallibly. Sort the borrowed layer keys
+before evaluating geometry and preserve source order within each
+layer. Share the reserved vector without a second bulk conversion.
+Retries keep area 16 and all three occurrences through both aggregate
+paths. The three-layer retry checks lexical order and multiplicities
+1, 2, 1. The guard covers selected allocations. Native internals, name
+and metadata clones, shared headers and later views still allocate.
+
+**Evidence.** All-feature HyperDRC passed 2,423 library tests, 162
+integration tests, five example tests and five doctests. Repeated
+the 26 reservation, native aggregation and retention tests. Excluded
+three complex-project timing tests. Eleven board controls with 21,276
+copper features matched on counts, native emptiness and report
+availability. This does not establish equal geometry. The
+[tradeoff ledger](feature-tradeoffs.md#kicad-tracks-and-copper-reports-27-december-2026)
+records the slower synthetic workload and retained report bytes.
+
+Hypercircuit release tests passed for 12 EasyDuino, 15 workflow and
+15 manufacturing library cases. After the last edits reran 11, 15 and
+40 affected cases including DRC. The independent full-fidelity Nano
+test ran on the earlier pass. Checked all 1,920 snapshot version fields,
+160 archived version fields and dependent hashes across the 22-member
+release ZIP. The ordinary six-board release pipeline and full CI were
+outside this session's selected checks.
+
+Formatting, HyperDRC Clippy with warnings denied, workspace all-target
+all-feature checking and nightly public and private docs passed.
+The root manifest still warns about unused `csgrs-wasm-docs` and
+`doc-image-embed`. Checked 4,353 library declarations and 1,496 fields,
+777 private and 592 public derived methods, and links on 2,012 private
+and 655 public pages. Checked test configuration JSON, expanded tests
+and registrations for 2,426 library, 41 track and two reservation tests.
+The 15 Rustdoc and 14 interval tooling tests passed. The lexical scan
+found 1,263 documented local items and 101,396 direct comments among
+103,191 declarations. Inner docs and README inclusions accounted for
+the rest. These inventories measure documentation presence. Semantic
+review across the stack remains open.
+
+Local evidence branch `rustdoc-drc-kicad-20261227` at
+`e07b968d92c7f61c43be33fa7b9a5149dff078a7` retains `docs/evidence/2026-12-27-drc-kicad`
+(142 files, 743,834 bytes, digest `8ce2651243d777a2e75656d19c0682cb59d9366fafdaf230e119aea8fff3236f`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
 [retained extrema review](#retained-extrema-and-box-containment-27-december-2026)
 located unannotated compatibility inputs. See `callers.txt` in its archive.
-Follow [copper features](#hyperdrc-report-coordinates-and-copper-features-27-december-2026)
-into `crates/hyperdrc/src/geometry/region.rs`, aggregate leaf storage
-in `PcbRegion::new_aggregate`, spatial index construction and residual
-shape collection. Exercise denial and retry before claiming wider bounds.
-Trace `SourceScalar::to_f64_compatibility` in the KiCad point and track
-importers. Check which source units and endpoint evidence survive.
+Follow [KiCad track range](#kicad-track-range-and-sampled-graphics-27-december-2026)
+into the remaining allocation boundaries in HyperDRC
+`src/geometry/region.rs` and `src/region/projection.rs`. Check the
+spatial index in `src/checks/spatial/envelope.rs` and residual shapes
+in `src/checks/layer/coverage.rs`. Exercise denial and retry before
+claiming wider bounds. Trace sampled normals and profile views.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

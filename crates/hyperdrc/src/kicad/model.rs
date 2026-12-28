@@ -3,7 +3,7 @@
 //! Required markers use checked nearest-even binary64 rounding. Rounded
 //! coordinates can coincide and cannot decide native distance or contact.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use crate::geometry::regions_to_profile;
 use crate::{LayerMetadata, PcbGeometryUncertainty, PcbRegion, Scalar};
@@ -103,35 +103,55 @@ impl BoardModel {
     /// The native union can reuse a covering feature or a repeated owner.
     /// Every selected input must have admissible topology, including empty
     /// material. Reports retain repeated occurrences even when covered.
+    /// A failed reservation for a feature, layer or report-source list
+    /// blocks the entire result. Names and native geometry allocate separately.
     pub fn copper_layers(
         &self,
         selected_layers: &[String],
     ) -> Result<Vec<(String, PcbRegion)>, PcbGeometryUncertainty> {
         crate::operations::evaluate("copper-layers", Some(&self.source), || {
-            let mut by_layer: BTreeMap<String, Vec<&PcbRegion>> = BTreeMap::new();
+            let mut by_layer: HashMap<&str, Vec<&PcbRegion>> = HashMap::new();
 
             for feature in &self.copper {
                 if !selected_layers.is_empty() && !selected_layers.contains(&feature.layer) {
                     continue;
                 }
-                by_layer
-                    .entry(feature.layer.clone())
-                    .or_default()
-                    .push(&feature.region);
+                let refused = |error| {
+                    crate::operations::reservation_failure(
+                        "copper-layers",
+                        Some(&feature.layer),
+                        1,
+                        error,
+                    )
+                };
+                let inputs = if let Some(inputs) = by_layer.get_mut(feature.layer.as_str()) {
+                    inputs
+                } else {
+                    by_layer.try_reserve(1).map_err(refused)?;
+                    by_layer.entry(&feature.layer).or_default()
+                };
+                inputs.try_reserve(1).map_err(refused)?;
+                inputs.push(&feature.region);
             }
 
-            by_layer
-                .into_iter()
-                .map(|(layer, regions)| {
-                    let region = regions_to_profile(
-                        &regions,
-                        Some(LayerMetadata {
-                            name: format!("KiCad {layer}"),
-                        }),
-                    )?;
-                    Ok((layer, region))
-                })
-                .collect()
+            // Restore lexical order before evaluating any geometry, including
+            // the first source failure. Each key occurs exactly once.
+            let mut ordered =
+                crate::operations::buffer(by_layer.len(), "copper-layers", Some(&self.source))?;
+            ordered.extend(by_layer);
+            ordered.sort_unstable_by_key(|(name, _)| *name);
+            let mut layers =
+                crate::operations::buffer(ordered.len(), "copper-layers", Some(&self.source))?;
+            for (layer, regions) in ordered {
+                let region = regions_to_profile(
+                    &regions,
+                    Some(LayerMetadata {
+                        name: format!("KiCad {layer}"),
+                    }),
+                )?;
+                layers.push((layer.to_owned(), region));
+            }
+            Ok(layers)
         })
     }
 
@@ -139,14 +159,13 @@ impl BoardModel {
     /// No copper yields an empty region. Validate all sources before
     /// applying identity or containment proofs. Inherited approximate
     /// topology and failed native queries needed for the union propagate
-    /// as uncertainty. Report projection remains a separate operation.
+    /// as uncertainty. Failed reservations for input and report-source
+    /// lists also block publication. Report projection remains separate.
     pub fn all_copper(&self) -> Result<PcbRegion, PcbGeometryUncertainty> {
         crate::operations::evaluate("all-copper", Some(&self.source), || {
-            let regions = self
-                .copper
-                .iter()
-                .map(|feature| &feature.region)
-                .collect::<Vec<_>>();
+            let mut regions =
+                crate::operations::buffer(self.copper.len(), "all-copper", Some(&self.source))?;
+            regions.extend(self.copper.iter().map(|feature| &feature.region));
             regions_to_profile(
                 &regions,
                 Some(LayerMetadata {

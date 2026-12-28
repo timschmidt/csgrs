@@ -5,7 +5,9 @@
 //! so those parser paths do not drift apart.
 
 use super::exact_xy_from_child;
-use crate::geometry::{Polygon, arc_line_polygons, place_polygon, source_circle, stroke_polygon};
+use crate::geometry::{
+    Polygon, arc_line_polygons, bezier_line_polygons, place_polygon, source_circle, stroke_polygon,
+};
 use crate::sexp::Sexp;
 use crate::{PcbGeometryUncertainty, Scalar};
 
@@ -76,13 +78,123 @@ impl Stroke {
         Ok(width)
     }
 
-    /// Project only at the chord sampler. A nonzero width that overflows
-    /// or rounds to zero must leave a failed source in the profile.
-    pub(super) fn sample(
+    /// Board profiles and pad primitives need no footprint marker.
+    /// Keep failures in the polygon list so aggregation cannot drop
+    /// the graphic or substitute the pad rectangle.
+    pub(super) fn curve_polygons(&self, item: &Sexp) -> Vec<Polygon> {
+        match self.sample_curve(item) {
+            Ok((_, strokes)) => strokes,
+            Err(error) => vec![failed(error)],
+        }
+    }
+
+    /// Sample a three-point arc or a chain of connected cubics. Board
+    /// graphics request 24 chords per span, copper requests 16. A broken
+    /// span invalidates the whole graphic. Board graphics omit proved
+    /// collinear arcs. Copper arcs require a unique circumcircle.
+    /// Return the exact chord midpoint or first control for placement.
+    /// Chords have no certified error or topology guarantee.
+    pub(super) fn sample_curve(
         &self,
         item: &Sexp,
-        draw: impl FnOnce(f64) -> Vec<Polygon>,
-    ) -> Vec<Polygon> {
+    ) -> Result<([Scalar; 2], Vec<Polygon>), PcbGeometryUncertainty> {
+        let segments = match self {
+            Self::Board => 24,
+            Self::Copper => 16,
+        };
+        let invalid = |detail| crate::operations::failure("kicad-curve", item.list_name(), detail);
+        if matches!(item.list_name(), Some("fp_arc" | "gr_arc")) {
+            let point = |name| {
+                let mut fields = item.named_children(name);
+                if fields
+                    .next()
+                    .is_none_or(|field| field.children().len() != 3)
+                    || fields.next().is_some()
+                {
+                    return Err(invalid(format!("expected one {name} pair")));
+                }
+                super::xy_from_child_source(item, name)
+                    .ok_or_else(|| invalid(format!("missing or invalid {name} point")))
+            };
+            let first = if matches!(self, Self::Board) && item.named_child("start").is_none() {
+                "center"
+            } else {
+                "start"
+            };
+            let start = point(first)?;
+            let mid = point("mid")?;
+            let end = point("end")?;
+            let anchor = super::midpoint_scalar(&start.exact, &end.exact);
+            let Some((center, from, sweep)) =
+                super::arcs::arc_center_start_angle_source(&start, &mid, &end)?
+            else {
+                return match self {
+                    Self::Board => Ok((anchor, vec![])),
+                    Self::Copper => Err(invalid("collinear copper arc".to_string())),
+                };
+            };
+            return Ok((
+                anchor,
+                self.sample(item, |width| {
+                    arc_line_polygons(center, from, sweep, width, segments)
+                }),
+            ));
+        }
+        self.sample_cubics(item, segments)
+    }
+
+    /// Require 3n+1 controls for n connected spans. Reject malformed
+    /// pairs before collecting vertices. A nonconstant span whose four
+    /// controls coincide after rounding cannot supply a drawing.
+    fn sample_cubics(
+        &self,
+        item: &Sexp,
+        segments: usize,
+    ) -> Result<([Scalar; 2], Vec<Polygon>), PcbGeometryUncertainty> {
+        let invalid = |detail| crate::operations::failure("kicad-curve", item.list_name(), detail);
+        for list in item.named_children("pts") {
+            if list
+                .children()
+                .iter()
+                .skip(1)
+                .any(|xy| xy.list_name() != Some("xy") || xy.children().len() != 3)
+            {
+                return Err(invalid(
+                    "expected cubic controls with two coordinates".to_string(),
+                ));
+            }
+        }
+        let controls = vertices(item).map_err(|e| invalid(e.detail))?;
+        if controls.len() < 4 || controls.len() % 3 != 1 {
+            return Err(invalid(format!(
+                "incomplete cubic chain with {} controls",
+                controls.len()
+            )));
+        }
+        let mut projected =
+            crate::operations::buffer(controls.len(), "kicad-curve", item.list_name())?;
+        for point in &controls {
+            projected.push(crate::projection::report_point(point)?);
+        }
+        for i in (0..controls.len() - 1).step_by(3) {
+            if projected[i..=i + 3].iter().all(|p| *p == projected[i])
+                && controls[i..=i + 3].iter().any(|p| *p != controls[i])
+            {
+                return Err(invalid(format!(
+                    "cubic span {} collapsed in projection",
+                    i / 3 + 1
+                )));
+            }
+        }
+        let strokes = self.sample(item, |width| {
+            bezier_line_polygons(&projected, width, segments)
+        });
+        Ok((controls[0].clone(), strokes))
+    }
+
+    /// Project only at the chord sampler. A nonzero width that overflows
+    /// or rounds to zero must leave a failed source in the profile.
+    fn sample(&self, item: &Sexp, draw: impl FnOnce(f64) -> Vec<Polygon>) -> Vec<Polygon> {
         let width = match self.width(item) {
             Ok(width) => width,
             Err(error) => return vec![failed(error)],

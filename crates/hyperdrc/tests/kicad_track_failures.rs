@@ -1,4 +1,5 @@
-//! Malformed track source cannot be published as a successful board.
+//! Require complete source validation and native straight-track geometry.
+//! An unavailable report must leave every exact rectangle consumable.
 use hypercurve::RegionPointLocation;
 use hyperdrc::Scalar;
 use hyperdrc::kicad::{BoardModel, TrackLoadError, TrackLoadFailure, load_kicad_pcb};
@@ -404,38 +405,6 @@ fn exhausted_source_load_cannot_escape_as_a_board_and_later_load_recovers() {
     );
 }
 
-/// Positive widths and distinct endpoints that collapse or overflow must block the board load.
-#[test]
-fn positive_source_that_the_finite_adapter_cannot_construct_is_an_error() {
-    for fields in [
-        "(start 0 0) (end 2 0) (width 1e-400)",
-        "(start 0 0) (end 1e-200 0) (width 2)",
-        "(start 1e400 0) (end 1e400 2) (width 2)",
-        "(start -1e308 0) (end 1e308 0) (width 2)",
-        "(start 0 0) (end 2 0) (width 1e400)",
-        "(start 100000000000000000000 0) (end 100000000000000000001 0) (width 2)",
-    ] {
-        for policy in [
-            hyperlimit::PredicatePolicy::STRICT,
-            hyperlimit::PredicatePolicy::APPROXIMATE_512,
-            hyperlimit::PredicatePolicy::STRICT,
-        ] {
-            let result = hypercurve::evaluate_under(policy, || board(fields)).into_unverified();
-            let error = result.expect_err("positive source must not disappear as empty geometry");
-            let track = error
-                .downcast_ref::<TrackLoadError>()
-                .expect("typed adapter failure");
-            assert!(
-                matches!(
-                    track.failure,
-                    TrackLoadFailure::UnsupportedGeometry { .. } | TrackLoadFailure::Geometry(_)
-                ),
-                "{track:?}"
-            );
-        }
-    }
-}
-
 /// Attribute a missing width to segment index one and discard the valid prefix.
 #[test]
 fn second_segment_failure_does_not_publish_the_valid_prefix() {
@@ -640,5 +609,150 @@ fn diagonal_track_keeps_irrational_normal_displacement() {
             }
         });
         assert!(outcome.certified().is_some());
+    }
+}
+
+/// Require the exact rectangle even when squaring, subtracting, or
+/// rounding source values in binary64 would lose the strip. A finite
+/// drawing depends only on the four final corners.
+#[test]
+fn track_range_is_independent_of_drawing_range() {
+    use hyperdrc::PcbRegionExt;
+    use hyperlimit::PredicatePolicy;
+    /// Expected report outcome independent of the native checks.
+    #[derive(Clone, Copy)]
+    enum Drawing {
+        /// All four displayed corners must survive.
+        Rectangle,
+        /// A pair of corners rounds to the same position.
+        Collapse,
+        /// A coordinate cannot round to finite binary64.
+        Overflow(
+            /// Failing coordinate, X first.
+            usize,
+        ),
+    }
+    let large = "1e400".parse::<Scalar>().unwrap();
+    for (fields, bounds, area, drawing) in [
+        (
+            "(start 0 0) (end 2 0) (width 1e-400)",
+            ["0", "-5e-401", "2", "5e-401"],
+            "2e-400",
+            Drawing::Collapse,
+        ),
+        (
+            "(start 0 0) (end 1e-200 0) (width 2)",
+            ["0", "-1", "1e-200", "1"],
+            "2e-200",
+            Drawing::Rectangle,
+        ),
+        (
+            "(start 1e400 0) (end 1e400 2) (width 2)",
+            ["1e400-1", "0", "1e400+1", "2"],
+            "4",
+            Drawing::Overflow(0),
+        ),
+        (
+            "(start -1e308 0) (end 1e308 0) (width 2)",
+            ["-1e308", "-1", "1e308", "1"],
+            "4e308",
+            Drawing::Rectangle,
+        ),
+        (
+            "(start 0 0) (end 2 0) (width 1e400)",
+            ["0", "-5e399", "2", "5e399"],
+            "2e400",
+            Drawing::Overflow(1),
+        ),
+        (
+            "(start 100000000000000000000 0) (end 100000000000000000001 0) (width 2)",
+            ["1e20", "-1", "100000000000000000001", "1"],
+            "2",
+            Drawing::Collapse,
+        ),
+        (
+            "(start 0 0) (end 2 0) (width 1/2)",
+            ["0", "-0.25", "2", "0.25"],
+            "1",
+            Drawing::Rectangle,
+        ),
+    ] {
+        let bounds = bounds.map(|s| match s {
+            "1e400-1" => &large - Scalar::one(),
+            "1e400+1" => &large + Scalar::one(),
+            _ => s.parse::<Scalar>().unwrap(),
+        });
+        let [x0, y0, x1, y1] = &bounds;
+        let middle = [x0 + x1, y0 + y1].map(|sum| (sum / Scalar::from(2)).unwrap());
+        for policy in [
+            PredicatePolicy::STRICT,
+            PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::STRICT,
+        ] {
+            let result = hypercurve::evaluate_under(policy, || {
+                let model = board(fields).unwrap_or_else(|e| panic!("{fields}: {e:#}"));
+                assert_eq!(model.copper.len(), 1);
+                let feature = &model.copper[0];
+                assert_eq!(feature.location, middle);
+                for (region, source) in [
+                    (&feature.region, "KiCad segment"),
+                    (&model.all_copper().unwrap(), "KiCad copper"),
+                    (&model.copper_layers(&[]).unwrap()[0].1, "KiCad F.Cu"),
+                ] {
+                    assert_eq!(region.try_area().unwrap(), area.parse::<Scalar>().unwrap());
+                    let native = region.clone().try_into_native().unwrap();
+                    let b = native.bounds().unwrap().unwrap();
+                    assert_eq!(
+                        [b.min_x(), b.min_y(), b.max_x(), b.max_y()],
+                        bounds.each_ref()
+                    );
+                    for x in [x0, x1] {
+                        for y in [y0, y1] {
+                            assert_eq!(
+                                region.classify_xy(x.clone(), y.clone()),
+                                Ok(RegionPointLocation::Boundary)
+                            );
+                        }
+                    }
+                    assert_eq!(
+                        region.classify_xy(middle[0].clone(), middle[1].clone()),
+                        Ok(RegionPointLocation::Inside)
+                    );
+                    assert_eq!(
+                        region.classify_xy(x1 + Scalar::one(), middle[1].clone()),
+                        Ok(RegionPointLocation::Outside)
+                    );
+                    let report = region.try_to_multipolygon();
+                    if let Drawing::Rectangle = drawing {
+                        let report = report.unwrap();
+                        assert_eq!(report.0.len(), 1);
+                        let ring = &report.0[0].exterior().0;
+                        assert_eq!(ring.len(), 5);
+                        assert_eq!(ring[0], ring[4]);
+                        for x in [x0, x1] {
+                            for y in [y0, y1] {
+                                let expected = [x, y].map(|v| v.to_f64_rounded(-4096).unwrap());
+                                assert!(
+                                    ring[..4].iter().any(|p| [p.x, p.y] == expected),
+                                    "{fields}"
+                                );
+                            }
+                        }
+                    } else {
+                        let error = report.unwrap_err();
+                        assert_eq!(error.source.as_deref(), Some(source));
+                        if let Drawing::Overflow(axis) = drawing {
+                            assert!(
+                                matches!(error.cause, Some(hyperdrc::PcbGeometryCause::ReportCoordinate { axis: i, .. }) if i == axis)
+                            );
+                        } else {
+                            assert!(error.detail.contains("coincide"), "{error}");
+                        }
+                    }
+                    assert_eq!(region.try_is_empty(), Ok(false));
+                }
+            });
+            assert!(result.certified().is_some(), "{fields}");
+        }
     }
 }

@@ -27,9 +27,12 @@ deltas follow KiCad's half-delta convention; excessive deltas remain failures.
 `line_polygon` constructs a native strip between two finite points.
 The side offsets use the exact half-width and unit normal, including
 irrational components. The strip ends at the perpendicular through
-each point. Distinct endpoints and positive width can still look
-coincident in the drawing. Check `try_exact_region` for construction
-failure and `try_area` for the native area.
+each point. Check `try_exact_region` for construction failure and
+`try_area` for the native area. The drawing walks the four native
+corners starting at the left side of the start cap. Each coordinate
+rounds to nearest binary64 with ties to even. A failed projection
+or a repeated corner leaves the drawing unavailable. Successful
+rounding alone gives no topology guarantee.
 
 Footprint and custom-pad lines retain decimal endpoints and widths.
 Filled circles use the source center and the distance to the specified
@@ -39,9 +42,9 @@ text boxes, still start with finite coordinates.
 
 The [KiCad track loader](../kicad/tracks.rs) validates the endpoints
 and width before omitting a zero-width segment. A positive width at
-coincident endpoints gives a disk. For distinct endpoints the finite
-projection must still have four finite corners and no collapsed edge.
-The native butt stroke uses the decimal endpoints and width directly.
+coincident endpoints gives a disk. For distinct endpoints, the native
+butt stroke consumes the parsed endpoints and width directly, even when
+the distance or half-width cannot be represented in binary64.
 Its perpendicular ends omit any round cap beyond the endpoints.
 
 ## Decimal outlines and source grids
@@ -80,7 +83,9 @@ corners coincide, distinct samples use a native straight strip.
 Size overflow, a refused reservation or a nonfinite sample returns
 one failed polygon. Assemble the result
 with `polygons_to_profile` and check `try_into_native` before using it.
-An empty vector remains possible for invalid inputs or collapsed chords.
+Individual collapsed chords add no stroke. A nonconstant span whose
+samples all coincide fails the whole request. A constant cubic, a
+zero-radius or zero-sweep arc, and invalid inputs can give an empty vector.
 These adapters provide no certified bound on the difference between
 the strokes and the original curve.
 

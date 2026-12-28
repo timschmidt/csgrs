@@ -11,6 +11,11 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Preserve source order and multiplicity when aggregating KiCad layers.
+  Report buffer reservation failures before publishing the aggregate.
+- Admit exact straight tracks independently of report range. Preserve
+  exact footprint anchors and reject unusable curve controls. See the
+  [version 24 migration](../../docs/MIGRATIONS.md#kicad-track-range-and-sampled-graphics-2026-12-27).
 - Required native point markers use checked nearest-even binary64
   rounding. Projection and reservation errors retain typed causes.
   The paste and mask feature checks accept borrowed region iterators.

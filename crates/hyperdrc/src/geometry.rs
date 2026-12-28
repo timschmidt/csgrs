@@ -33,8 +33,6 @@ pub(crate) use circle::circle_region;
 pub use pad::{chamfered_rect_polygon, rounded_rect_polygon, trapezoid_polygon};
 /// Keep exact dimensions and corner selections at the pad import boundary.
 pub(crate) use pad::{rounded_chamfered_rect_region, trapezoid_region};
-/// Share the finite corner calculation between track and sampling adapters.
-pub(crate) use primitives::projected_stroke_corners;
 /// Create disks, perpendicular strips, sampled paths and rigidly placed polygons.
 pub use primitives::{
     arc_line_polygons, bezier_line_polygons, circle_polygon, line_polygon, polygon_from_points,

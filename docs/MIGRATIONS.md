@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## KiCad track range and sampled graphics (2026-12-27)
+
+Recompute HyperDRC readiness reports and waivers for check version 24.
+Update exhaustive matches on `TrackLoadFailure`. Remove the finite
+adapter case `UnsupportedGeometry`. Handle `EmptyMaterial` if a positive
+width unexpectedly produces no native material. Straight tracks whose
+width or endpoints round together can now load. Request drawings via
+`PcbRegionExt::try_to_multipolygon` and handle its error separately.
+This also applies to native line strips whose corners coincide after
+rounding. Native geometry retains its exact endpoints and width.
+
+Check `arc_line_polygons` and `bezier_line_polygons` results before use.
+If all chords of a nonconstant span vanish during sampling, the entire
+request now returns one failed polygon. A constant cubic still contributes
+no strokes.
+
+For KiCad graphics, fix invalid arc triples and incomplete cubic chains.
+Selected footprint curves can now return a path-qualified geometry error
+from the loader. Check board and custom-pad profiles before use. The
+first exact cubic control anchors the footprint feature, which can move
+a finding near a threshold. See the [sampling limits](../crates/hyperdrc/src/kicad/README.md#sampled-graphics).
+
 ## HyperDRC report coordinates and copper features (2026-12-27)
 
 Pass an iterator of `&PcbRegion` to `paste_overhang_from_features` and

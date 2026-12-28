@@ -236,13 +236,10 @@ impl PcbRegion {
         let label = self.metadata().as_ref().map(|m| m.name.as_str());
         evaluate("native-profiles", label, || {
             let mut profiles = Vec::new();
-            let sources = if let Some(sources) = self.finite_projection_sources.as_deref() {
+            if self.finite_projection_sources.is_some() {
                 self.ensure_exact_geometry("native-profiles")?;
-                sources
-            } else {
-                std::slice::from_ref(self)
-            };
-            for source in sources {
+            }
+            for source in self.report_sources() {
                 if let Some(polygons) = source.views.finite_projection.get() {
                     source.ensure_exact_geometry("native-profiles")?;
                     for polygon in &polygons.0 {

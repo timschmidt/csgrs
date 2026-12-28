@@ -4,19 +4,14 @@
 //! approximations have no certified error or containment guarantee.
 //! The pad loader applies native board placement after collection.
 
-use crate::geometry::{
-    Polygon, arc_line_polygons, bezier_line_polygons, place_polygon, transform_polygon,
-};
+use crate::geometry::{Polygon, place_polygon, transform_polygon};
 use crate::sexp::Sexp;
 
 use super::graphic_primitives::{
     Stroke, circle_polygons as circle_graphic_polygons, fill_enabled,
     polygon_polygons as polygon_graphic_polygons, rect_polygons as rect_graphic_polygons,
 };
-use super::{
-    arcs::arc_center_start_angle_source, points_from_pts, text::text_bbox_polygon,
-    xy_from_child_source,
-};
+use super::text::text_bbox_polygon;
 
 /// Read the first primitives list using a default stroke width of
 /// 0.01 mm. Closed figures default to filled. Unfilled circles request
@@ -27,8 +22,8 @@ use super::{
 ///
 /// A malformed line, rectangle, circle, polygon vertex or text placement
 /// blocks the pad. A consumed invalid width or a failed width projection also blocks
-/// the pad. Unrecognized primitives, unusable arcs and skipped curve
-/// points can omit or alter geometry. The caller uses the pad size as
+/// the pad, as do invalid arcs and incomplete cubic chains.
+/// Unrecognized primitives can omit geometry. The caller uses the pad size as
 /// a rectangular fallback for an empty list. A failed polygon in a
 /// nonempty list reaches checked aggregation and can block the pad.
 pub(super) fn custom_pad_polygons(
@@ -77,42 +72,6 @@ pub(super) fn custom_pad_polygons(
                         .map(|polygon| transform_polygon(&polygon, location, angle_degrees)),
                 );
             }
-            Some("gr_arc") => {
-                let Some(start) = xy_from_child_source(primitive, "start") else {
-                    continue;
-                };
-                let Some(mid) = xy_from_child_source(primitive, "mid") else {
-                    continue;
-                };
-                let Some(end) = xy_from_child_source(primitive, "end") else {
-                    continue;
-                };
-
-                // Custom-pad arc polygons remain a compatibility approximation
-                // for finite report consumers, but the arc degeneracy
-                // predicate now consumes retained decimal-token `Real`
-                // coordinates before sampling, separating certified topology
-                // decisions from approximation edges.
-                let Some((arc_center, arc_start, angle)) =
-                    arc_center_start_angle_source(&start, &mid, &end)
-                else {
-                    continue;
-                };
-                let arc_polygons = Stroke::Copper.sample(primitive, |width| {
-                    arc_line_polygons(arc_center, arc_start, angle, width, 16)
-                });
-                log::trace!(
-                    "parsed KiCad custom-pad arc primitive: location=({:.3},{:.3}) segments={}",
-                    location[0],
-                    location[1],
-                    arc_polygons.len()
-                );
-                polygons.extend(
-                    arc_polygons
-                        .into_iter()
-                        .map(|polygon| transform_polygon(&polygon, location, angle_degrees)),
-                );
-            }
             Some("gr_poly") => {
                 let filled = fill_enabled(primitive, true);
                 let poly_polygons = match super::graphic_primitives::vertices(primitive) {
@@ -125,22 +84,12 @@ pub(super) fn custom_pad_polygons(
                         .map(|polygon| transform_polygon(&polygon, location, angle_degrees)),
                 );
             }
-            Some("bezier" | "fp_curve" | "gr_curve") => {
-                let points = points_from_pts(primitive);
-
-                let curve_polygons = Stroke::Copper
-                    .sample(primitive, |width| bezier_line_polygons(&points, width, 16));
-                log::trace!(
-                    "parsed KiCad custom-pad Bezier primitive: location=({:.3},{:.3}) control_points={} segments={}",
-                    location[0],
-                    location[1],
-                    points.len(),
-                    curve_polygons.len()
-                );
+            Some("gr_arc" | "bezier" | "fp_curve" | "gr_curve") => {
+                let strokes = Stroke::Copper.curve_polygons(primitive);
                 polygons.extend(
-                    curve_polygons
+                    strokes
                         .into_iter()
-                        .map(|polygon| transform_polygon(&polygon, location, angle_degrees)),
+                        .map(|p| transform_polygon(&p, location, angle_degrees)),
                 );
             }
             Some("gr_text" | "fp_text") => {

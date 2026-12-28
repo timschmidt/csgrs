@@ -92,6 +92,10 @@ straight-track bodies in KiCad imports. The EasyDuino runs use native
 HyperCircuit boards. Only the 160 check versions per board in each
 plan changed. All six boards still have release blockers.
 
+The 2026-12-27 check version 24 update changes the same 160 fields
+per board and plan for KiCad track range and sampled graphics.
+The native inputs and recorded finding counts are unchanged.
+
 An unfiltered full-pipeline run compares ordinary `release_report` coverage,
 finding counts, typed blockers, and independent round-trip dispositions against
 `ordinary-release.json`. Regenerate it only after reviewing an intentional

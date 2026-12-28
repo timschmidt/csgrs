@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### KiCad tracks and copper reports (27 December 2026)
+
+**Keep native track construction and checked report reservations.**
+The [KiCad audit](rustdoc-audit.md#kicad-track-range-and-sampled-graphics-27-december-2026)
+retains all six range cases and reproduces two allocation aborts.
+Reconsider the cost of projecting four native corners when a cheaper
+method can prove the same nearest-even coordinates and failures.
+
+Against `307f73701`, six alternating release runs on 768 horizontal,
+3–4–5 and diagonal tracks took a median 184.57 → 192.40 ms under
+`STRICT` and 168.91 → 176.62 ms under `APPROXIMATE_512`. Each run
+loaded the board, certified every area and required a closed five-point
+drawing per track. Parsing alone took 144.59 → 151.93 and
+128.99 → 136.67 ms respectively. The development probe's text section
+changed from 18,859,976 to 18,855,084 bytes. These measurements cover
+the combined change on one host. They do not isolate a cause or measure
+shipped size.
+
+In the repeated aggregate fixture, requested bytes retained for reports
+changed from 13,108 to 12,996 at 16 inputs and 33,460 to 32,964 at 64.
+This excludes transient allocations. Check the archive's `allBoards`
+and `retained` logs when revisiting the choice.
+
 ### Trigonometric residuals (27 December 2026)
 
 **Keep direct coarse rounding and uninterrupted construction probes.**

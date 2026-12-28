@@ -60,23 +60,23 @@ pub fn polygons_to_profile(
 
 /// Combine checked PCB owners without requiring a finite report projection.
 /// All selected sources are validated before empty or singleton identities.
+/// Native owner and flattened report lists reject reservation failures.
+/// The underlying arrangement still performs its own allocations.
 pub(crate) fn regions_to_profile(
     regions: &[&PcbRegion],
     metadata: Option<LayerMetadata>,
 ) -> Result<PcbRegion, PcbGeometryUncertainty> {
     let source = metadata.as_ref().map(|m| m.name.as_str());
     let native = crate::operations::evaluate("profile-aggregation", source, || {
-        let regions = regions
-            .iter()
-            .map(|region| {
-                region.ensure_exact_geometry("profile-aggregation")?;
-                Ok(region.region.clone())
-            })
-            .collect::<Result<Vec<_>, PcbGeometryUncertainty>>()?;
-        aggregate_native_regions(&regions)
+        let mut owners = crate::operations::buffer(regions.len(), "profile-aggregation", source)?;
+        for region in regions {
+            region.ensure_exact_geometry("profile-aggregation")?;
+            owners.push(region.region.clone());
+        }
+        aggregate_native_regions(&owners)
             .map_err(|detail| crate::operations::failure("profile-aggregation", source, detail))
     })?;
-    Ok(PcbRegion::new_aggregate(native, metadata, regions))
+    PcbRegion::new_aggregate(native, metadata, regions)
 }
 
 /// Validate every polygon before using empty or identity laws. A native

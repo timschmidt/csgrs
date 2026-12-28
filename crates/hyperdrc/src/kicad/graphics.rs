@@ -4,12 +4,10 @@
 //! not electrical copper. Keeping them separate makes the main loader easier to
 //! scan and keeps arc/outline reconstruction in one place.
 
-use super::{
-    arcs::arc_center_start_angle_source,
-    graphic_primitives::{Stroke, failed, polygon_polygons, rect_polygons, source_pair, vertices},
-    points_from_pts, xy_from_child_source,
+use super::graphic_primitives::{
+    Stroke, failed, polygon_polygons, rect_polygons, source_pair, vertices,
 };
-use crate::geometry::{Polygon, arc_line_polygons, bezier_line_polygons, stroke_polygon};
+use crate::geometry::{Polygon, stroke_polygon};
 use crate::sexp::Sexp;
 use crate::{PcbGeometryUncertainty, Scalar};
 use hyperreal::Rational;
@@ -36,8 +34,9 @@ fn destination<'a>(
 /// Panel lines and sampled curves use at least 0.01 mm after width
 /// validation. Invalid widths leave a failed profile. Lines, disks, rectangles and
 /// polygons retain source coordinates. Arcs and cubic spans request
-/// 24 chords. Missing data, unrecognized layers and failed arc
-/// reconstruction can omit graphics.
+/// 24 chords. Omit exactly collinear arcs. A missing point, failed
+/// projection or incomplete cubic chain leaves a failed profile.
+/// Unrecognized layers do not contribute geometry.
 pub(super) fn parse_graphics(
     root: &Sexp,
     edge_polygons: &mut Vec<Polygon<f64>>,
@@ -111,54 +110,10 @@ pub(super) fn parse_graphics(
         }
     }
 
-    for arc in root.named_children("gr_arc") {
-        let Some(center) =
-            xy_from_child_source(arc, "start").or_else(|| xy_from_child_source(arc, "center"))
-        else {
-            continue;
-        };
-        let Some(mid) = xy_from_child_source(arc, "mid") else {
-            continue;
-        };
-        let Some(end) = xy_from_child_source(arc, "end") else {
-            continue;
-        };
-        let Some((arc_center, start, angle)) = arc_center_start_angle_source(&center, &mid, &end)
-        else {
-            continue;
-        };
-        let polygons = Stroke::Board.sample(arc, |width| {
-            arc_line_polygons(arc_center, start, angle, width, 24)
-        });
-        if is_edge_cuts(arc) {
-            edge_polygons.extend(polygons);
-        } else if is_panel_layer(arc) {
-            panel_polygons.extend(polygons);
-        }
-    }
-
-    for curve_name in ["bezier", "gr_curve"] {
-        for curve in root.named_children(curve_name) {
-            let points = points_from_pts(curve);
-            let polygons =
-                Stroke::Board.sample(curve, |width| bezier_line_polygons(&points, width, 24));
-            if polygons.is_empty() {
-                continue;
-            }
-            if is_edge_cuts(curve) {
-                log::trace!(
-                    "parsed KiCad Edge.Cuts Bezier graphics: control_points={} segments={}",
-                    points.len(),
-                    polygons.len()
-                );
-                edge_polygons.extend(polygons);
-            } else if is_panel_layer(curve) {
-                log::trace!(
-                    "parsed KiCad panel Bezier graphics: control_points={} segments={}",
-                    points.len(),
-                    polygons.len()
-                );
-                panel_polygons.extend(polygons);
+    for name in ["gr_arc", "bezier", "gr_curve"] {
+        for item in root.named_children(name) {
+            if let Some(output) = destination(item, edge_polygons, panel_polygons) {
+                output.extend(Stroke::Board.curve_polygons(item));
             }
         }
     }

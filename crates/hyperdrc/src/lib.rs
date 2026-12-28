@@ -168,7 +168,9 @@ pub struct PcbRegion {
     /// Per-input views shared by clones until the authoritative region changes.
     views: Arc<RegionViews>,
     /// Flattened authored leaves for reports. These profiles may overlap.
-    finite_projection_sources: Option<Arc<[PcbRegion]>>,
+    /// Share the reserved vector directly. Converting to an Arc slice
+    /// would allocate the entire variable-length payload a second time.
+    finite_projection_sources: Option<Arc<Vec<PcbRegion>>>,
 }
 
 /// Successful views of one immutable input. Component-derived polygons
@@ -263,40 +265,47 @@ impl PcbRegion {
         }
     }
 
-    /// Attach already-validated source owners to their native aggregate.
-    /// For one source, clone it and replace its metadata, ignoring the supplied
-    /// aggregate geometry. Otherwise retain authored leaves in report order.
+    /// Return the authored occurrences that a parent aggregate must retain.
+    /// A leaf contributes itself even if another owner has identical material.
+    fn report_sources(&self) -> &[Self] {
+        self.finite_projection_sources
+            .as_deref()
+            .map_or_else(|| std::slice::from_ref(self), Vec::as_slice)
+    }
+
+    /// Attach validated owners to their native aggregate. A singleton
+    /// reuses its native material and caches under the new label.
+    /// Otherwise reserve the flattened source list before copying leaves.
+    /// Metadata clones and the fixed-size shared owner allocate separately.
     pub(crate) fn new_aggregate(
         region: Arc<CurveRegion2>,
         metadata: Option<LayerMetadata>,
         sources: &[&Self],
-    ) -> Self {
+    ) -> Result<Self, PcbGeometryUncertainty> {
         if let [source] = sources {
             let mut result = Self::clone(source);
             result.metadata = metadata;
-            return result;
+            return Ok(result);
         }
         let mut result = Self::new_shared(region, metadata);
-        result.had_non_finite_input = sources.iter().any(|source| source.had_non_finite_input);
         if !sources.is_empty() {
-            // Keep only authored leaves: retaining aggregate owners would fill
-            // every ancestor's report cache and retain all intermediate prefixes.
-            result.finite_projection_sources = Some(
-                sources
-                    .iter()
-                    .flat_map(|source| {
-                        source
-                            .finite_projection_sources
-                            .as_deref()
-                            .unwrap_or_else(|| std::slice::from_ref(*source))
-                            .iter()
+            let op = "aggregate-sources";
+            let label = result.metadata.as_ref().map(|layer| layer.name.as_str());
+            let count = sources.iter().try_fold(0usize, |count, source| {
+                count
+                    .checked_add(source.report_sources().len())
+                    .ok_or_else(|| {
+                        operations::failure(op, label, "source occurrence count overflow")
                     })
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .into(),
-            );
+            })?;
+            let mut leaves = operations::buffer(count, op, label)?;
+            for source in sources {
+                result.had_non_finite_input |= source.had_non_finite_input;
+                leaves.extend_from_slice(source.report_sources());
+            }
+            result.finite_projection_sources = Some(Arc::new(leaves));
         }
-        result
+        Ok(result)
     }
 
     /// Retain optional exact bounds and source profiles independently of drawing validity.

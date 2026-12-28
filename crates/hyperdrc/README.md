@@ -292,16 +292,17 @@ Validated zero width retains the existing empty-set behavior.
 `load_kicad_pcb` keeps its `anyhow::Result<BoardModel>` signature. A caller can
 downcast the error to `kicad::TrackLoadError` and inspect its zero-based segment
 index and `TrackLoadFailure`: invalid fields, an undecided width sign, shared
-budget exhaustion, unsupported finite geometry, or native geometry failure.
+budget exhaustion, unexpected empty material, or native geometry failure.
 No partial board is returned. The CLI reports the source path and diagnosis
 with exit status 1, including with `--allow-findings`.
 
 Coincident endpoints give a disk of radius half the width. Distinct
 endpoints give a rectangle with perpendicular ends. Its sides follow
-the exact source coordinates and width. The importer still requires a
-finite projection without collapsed edges. Round caps on distinct
-endpoints and extreme source ranges remain open work.
-Other KiCad object families retain their existing contracts. Shared refinement
+the exact source coordinates and width. The loader accepts a positive
+native strip even when its drawing fails. For example, a width of
+`1e-400` mm can round both sides to the same line. Check
+`try_to_multipolygon` separately if you need a drawing. Round caps
+on distinct endpoints remain outside this model. Shared refinement
 budgets do not bound source parsing, total work, heap bytes, or cancellation.
 
 ## Useful API
@@ -394,7 +395,11 @@ evidence can name the exact policy it used.
   layer metadata;
 - `PcbRegionExt::try_to_multipolygon` returns an exact-backed report view or a
   `PcbGeometryUncertainty`; `BoardModel::copper_layers` and `all_copper` also
-  return `Result` so callers retain geometry failures;
+  return `Result` so callers retain geometry failures. Copper aggregation
+  reports reservation failures for selected feature lists, layer tables,
+  native owner lists and flattened report sources. Name copies, native
+  construction, shared allocations and report materialization can still
+  allocate separately.
 - `exact_path_rules::certify_annular_ring` and
   `classify_via_drill_policy` delegate via geometry to Hyperpath while keeping
   DRC policy labels in HyperDRC;
@@ -730,8 +735,7 @@ It defines the exactness, certainty, boundary, cache, validation, and evidence
 requirements shared by the Hyper crates.
 
 Native copper aggregation keeps checked source geometry and diagnostics
-independent of report coordinates. Readiness implementation version 23
-includes the straight-track correction. Recompute older board reports
-and review changed findings and waivers. Finite report projection
-remains fallible. Version 22 reports describe
-the earlier implementation and must be recomputed to claim the new behavior.
+independent of report coordinates. Readiness implementation version 24
+covers exact straight-track admission and sampled KiCad curve validation.
+Recompute older reports and review changed findings and waivers. See the
+[caller migration](../../docs/MIGRATIONS.md#kicad-track-range-and-sampled-graphics-2026-12-27).

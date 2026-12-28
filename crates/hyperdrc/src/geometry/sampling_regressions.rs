@@ -363,3 +363,34 @@ fn retained_report_cause_for_source_ring() {
         })
     );
 }
+
+/// A single-ulp excursion of the fifth control gives a nonconstant
+/// second cubic, even though all its evaluated chords have zero length.
+#[test]
+fn collapsed_samples_reject_an_incomplete_cubic_drawing() {
+    let mut points = [
+        [0., 0.],
+        [1., 0.],
+        [2., 0.],
+        [3., 0.],
+        [3., 0.],
+        [3., 0.],
+        [3., 0.],
+    ];
+    assert_eq!(bezier_line_polygons(&points, 0.25, 16).len(), 16);
+    points[4][0] = 3_f64.next_up();
+    rejected(bezier_line_polygons(&points, 0.25, 16));
+}
+
+/// The smallest nonzero sweep in degrees rounds to zero in radians.
+/// This is distinct from requesting a zero sweep or supplying zero radius.
+#[test]
+fn collapsed_samples_reject_a_nonzero_arc() {
+    rejected(arc_line_polygons(
+        [0., 0.],
+        [1., 0.],
+        f64::from_bits(1),
+        1.,
+        16,
+    ));
+}

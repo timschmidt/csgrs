@@ -132,6 +132,28 @@ kind, region, and location. This keeps board-level checks simple: they can
 filter by layer, compare nets, aggregate copper by layer, and report point
 locations without returning to raw KiCad syntax.
 
+## Sampled graphics
+
+Board curves request 24 chords per span. Custom pads and footprint
+copper request 16. These finite strokes can overlap or leave gaps.
+There is no certified chord error or topology guarantee.
+
+A cubic chain needs four controls followed by three more for each
+additional span. Every control must project. A nonconstant span with
+four identical projected controls fails the chain. Footprint placement
+uses the first source control as the anchor before rounding.
+
+An arc uses the three exact source points to decide the turn. Board
+graphics omit a proved collinear triple. Copper needs a unique circle.
+A nonzero turn must survive projection and agree with the signed sweep
+of the reconstructed circle. The footprint anchor bisects the exact
+endpoint chord.
+
+Invalid defining points or failed reconstruction on selected footprint
+copper block loading with a path and `PcbGeometryUncertainty`. Board and
+custom-pad curves retain a failed profile so a pad cannot silently use
+its size rectangle. Invalid stroke widths also retain failed profiles.
+
 ## Current Limits
 
 The parser is not a lossless KiCad implementation. It focuses on readiness data
@@ -140,11 +162,11 @@ subtractive custom pad primitive semantics, glyph-accurate text rendering,
 remaining non-copper KiCad graphical variants, full material stackup/rule
 parsing beyond copper-layer wildcard expansion, and schematic/PCB parity.
 Footprint graphics and custom pads use their parsed placement frames.
-Arcs and cubic curves still use finite samples and can skip or default
-incomplete records. Straight tracks with distinct endpoints keep the
-exact source rectangle, including algebraic corners on oblique tracks.
-The finite adapter still limits admission. Round end caps remain outside
-this model. Malformed drill fields can still be skipped or defaulted.
+Straight tracks with distinct endpoints keep the exact source rectangle,
+including algebraic corners on oblique tracks. Their native area, bounds
+and membership remain available when the report cannot show all four
+corners. Round end caps remain outside this model. Malformed drill fields
+can still be skipped or defaulted.
 A failed pad placement retains failed copper geometry and does
 not emit a drill with a fabricated center. Complete source diagnostics and
 exact routed-slot geometry remain open.
