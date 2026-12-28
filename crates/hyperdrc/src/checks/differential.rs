@@ -584,7 +584,7 @@ mod tests {
                 let mut sink = Vec::new();
                 let coverage = ReadinessRunner::new([check])
                     .run(&mut sink, |_, output| {
-                        output.append(&mut findings);
+                        output.extend(findings.drain(..));
                         Ok::<_, std::convert::Infallible>(CheckRunDisposition::Executed)
                     })
                     .unwrap();

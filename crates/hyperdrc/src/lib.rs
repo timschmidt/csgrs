@@ -115,7 +115,7 @@ pub use cli::{Check, Cli, OutputFormat};
 /// Record which requested checks ran and why others could not conclude.
 /// Review coverage alongside findings before treating a run as clean.
 pub use readiness::{
-    CheckCoverage, CheckExecutionRecord, CheckExecutionStatus, CheckRunDisposition,
+    CheckCoverage, CheckExecutionRecord, CheckExecutionStatus, CheckRunDisposition, FindingSink,
     ReadinessContext, ReadinessRunner, default_checks,
 };
 /// Associate findings with their input locations and evidence for report sinks.

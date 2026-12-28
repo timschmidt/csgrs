@@ -7,6 +7,7 @@
 //! uncertainty, which the shared runner detects in the appended findings.
 
 use super::{Check, CheckRunDisposition, Cli, Violation, kicad};
+use crate::FindingSink;
 
 /// Unassigned artwork and gaps in automatic role selection. An explicit
 /// pair list defines its own scope even if other layers are present.
@@ -95,31 +96,23 @@ pub(super) fn missing_copper_input(
 }
 
 /// Borrow the runner's append-only output for one selection.
-pub(super) struct FileCheck<'a> {
-    /// Shared output, including any findings from earlier selections.
-    pub(super) findings: &'a mut Vec<Violation>,
+pub(super) struct FileCheck<'a, 'output> {
+    /// Direct diagnostics and kernel batches for this selection.
+    pub(super) findings: &'a mut FindingSink<'output>,
     /// At least one target reached the check, even if it produced no findings.
     evaluated: bool,
-    /// Exclude findings from previous selections when detecting direct diagnostics.
-    start: usize,
     /// A required partner missing for at least one target in this selection.
     pub(super) missing_input: Option<&'static str>,
 }
 
-impl<'a> FileCheck<'a> {
+impl<'a, 'output> FileCheck<'a, 'output> {
     /// Start a fresh selection without disturbing earlier findings.
-    pub(super) fn new(findings: &'a mut Vec<Violation>) -> Self {
+    pub(super) fn new(findings: &'a mut FindingSink<'output>) -> Self {
         Self {
-            start: findings.len(),
             findings,
             evaluated: false,
             missing_input: None,
         }
-    }
-
-    /// Count only additions during this selection, including direct diagnostics.
-    pub(super) fn finding_count(&self) -> usize {
-        self.findings.len() - self.start
     }
 
     /// Record the result of inspecting a concrete target.
@@ -162,7 +155,7 @@ impl<'a> FileCheck<'a> {
         {
             return Uncertain("Gerber copper clearance requires an outline".into());
         }
-        if self.evaluated || self.finding_count() > 0 || check == Check::WaiverGovernance {
+        if self.evaluated || self.findings.finding_count() > 0 || check == Check::WaiverGovernance {
             return Executed;
         }
         match check {

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC readiness callbacks (2026-12-28)
+
+Keep passing `&mut Vec<Violation>` to `ReadinessRunner::run`. Change
+an explicitly typed callback's second argument to `&mut FindingSink<'_>`.
+Import `hyperdrc::FindingSink` or let Rust infer the type. Existing calls
+to `push` and `extend` work directly. Move owned batches with
+`sink.extend(batch)` or use `sink.extend(batch.drain(..))` to reuse
+the source vector.
+
+Keep adapter state in the closure. Previously, replacing or clearing earlier
+findings could invalidate coverage or panic. Callbacks now have append-only
+access. An adapter error still stops the plan without coverage and leaves
+all additions in the destination, including those from the interrupted check.
+
 ## HyperDRC finding access (2026-12-28)
 
 Read `Violation` through methods with the former field names. For

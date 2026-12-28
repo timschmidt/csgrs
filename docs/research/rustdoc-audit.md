@@ -66926,6 +66926,78 @@ Local evidence branch `rustdoc-finding-ownership-20261228` at
 `c3351678255534b4f92a59bf3307f4997bc0213a` retains `docs/evidence/2026-12-28-finding-ownership`
 (104 files, 492,440 bytes, digest `661454e910ce55069154d8a04c8d5c3239a648f89f154b3a457461993d3fee8b`).
 
+## HyperDRC readiness callbacks (28 December 2026)
+
+Followed [finding ownership](#hyperdrc-finding-ownership-28-december-2026)
+through ordered selections on prefilled output (P6, P26–27, P30,
+P35–37). On `346561e52`, 37 tests passed but a second copper
+check replaced a geometry uncertainty with a warning and passed.
+The first record still reported uncertainty. Clearing a seeded
+vector panicked at the suffix slice. Both callbacks violated the
+documented precondition using ordinary safe operations.
+
+Reviewed `readiness.rs`, the root export, file adapter accounting,
+geometry refusal emission, differential and report fixtures, and
+the native callback. Each selection borrows a fresh `FindingSink`
+over the original vector. Push and extend preserve order and
+multiplicity. The file adapter counts its direct and batch findings
+from that same start. The runner uses only the new slice for counts
+and uncertainty. No check algorithm, policy, version or fixture
+changed. The caller still owns the vector after execution.
+
+The original source now fails with E0608 and E0599. Added two
+compile-fail cases and a partial-error regression checking the
+prefix, duplicate batch, early exit and retry. Eight plans matched
+parent decisions across all four dispositions and the first
+uncertainty with and without a message. Report bytes matched across
+six formats (177,819 bytes). For one and 64 active rows plus a
+waiver, requested traffic and additional peak matched at 81,682
+and 39,078 bytes, and 3,078,287 and 1,544,003 bytes. Nine alternating
+development samples gave medians of 102,498 and 102,974 µs for
+100 small batches and 167,168 and 168,693 µs for five large
+batches, with concurrent builds. The development probe grew
+from 12,815,968 to 12,816,824 bytes. No speed or shipped size claim.
+
+Passed 68 focused debug cases, 2,458 release library cases,
+25 integration cases and ten doctests. Stopped a stale downstream
+EasyDuino binary during full Nano aggregation after observing that
+Cargo reused the parent target. Removed both packages from a copy,
+confirmed both compiled from the edited checkout and passed the
+66 affected HyperCircuit release cases including all six fast
+boards. Excluded independent Nano aggregation from the rebuild.
+Both crates passed all-feature all-target Clippy. Workspace format,
+15 Rustdoc helper cases and 14 interval cases passed. Full CI and
+the ordinary six-board release pipeline were outside this run.
+
+Checked public and private HyperDRC pages for the callback and
+sink, including the crate-only count. The field guard detected
+all 13 simulated public writes. Nightly inventories checked 1,502
+library and 1,508 test fields, 780 private and 592 public derived
+methods, 2,025 private and 656 public pages. Matched all 2,458
+expanded library tests to documented registrations. Verified 115
+integration digests, all 1,265 block-local declarations and
+102,220 literal descriptions in 104,038 parsed declarations.
+The other modules use 1,815 inner descriptions and three README
+inclusions. Semantic and configuration review continue.
+
+Open report assembly issue. The archived `followup.rs` starts
+with one active and one waived warning, promotes the active row
+and restores the waived one. Direct edits after assembly leave
+JSON, JSON Lines and SARIF reporting one active despite two rows.
+SARIF, HTML and JUnit still count zero errors and GenCAD counts
+one active finding. Rebuilding counts and summary restored the
+expected values. Both revisions agreed. This concerns the public
+report fields after the runner has returned. It does not establish
+that an unedited CLI report is wrong.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived probes, commands, counts and leak records. No
+new upstream execution or finding.
+
+Local evidence branch `rustdoc-readiness-sinks-20261228` at
+`bb111a534bc1b514e5d53a61f786a4b36c2b02f6` retains `docs/evidence/2026-12-28-readiness-sinks`
+(81 files, 259,736 bytes, digest `42c23c325ccf46be0e0420a3d780d3c70cbc72c235c04fe671d81bc8156fef72`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67526,10 +67598,9 @@ into retained fragments, contour caches and the other paths
 publishing materialized curves. Follow
 [display ownership](#projected-measurements-and-display-ownership-28-december-2026)
 through touching or crossing sampled loops in SVG export.
-Follow [finding ownership](#hyperdrc-finding-ownership-28-december-2026)
-into the append-only contract of `ReadinessRunner::run` and
-counts after report assembly. Check prior-row replacement, truncation,
-partial errors, uncertainty and waiver partitioning. Review which
+Follow [readiness callbacks](#hyperdrc-readiness-callbacks-28-december-2026)
+into the stale totals in `followup.rs`. Check waiver partitioning and
+repeated governance requests that share a single audit. Review which
 streaming and text sinks trust aggregates. Revisit cold allocation
 traffic on large sampled drawings and repeated collections.
 Follow

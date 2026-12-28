@@ -3010,7 +3010,7 @@ fn run_checks(
             );
         }
         let elapsed = check_started.elapsed();
-        let added_count = results.finding_count();
+        let added_count = results.findings.finding_count();
         match check_result {
             Ok(()) if check == Check::WaiverGovernance => {
                 eprintln!("hyperdrc: deferring check {check_name} until after waiver matching");
@@ -3599,7 +3599,7 @@ fn load_file_artifacts(files: &[PathBuf]) -> Result<Vec<checks::FileArtifact>> {
 /// Check other selected Gerbers against the Gerber outline, then each board’s copper
 /// against its own Edge.Cuts. Preserve copper construction failures for the runner.
 fn run_board_edge_clearance(
-    results: &mut FileCheck<'_>,
+    results: &mut FileCheck<'_, '_>,
     rules: &EffectiveRules,
     kicad_copper_layers: &[String],
     cli: &Cli,
@@ -3653,7 +3653,7 @@ fn run_board_edge_clearance(
 /// Use the retained regions directly. Skip the outline itself in the
 /// Gerber selection and report any failed KiCad layer aggregation.
 fn run_board_outline_cutout_clearance(
-    results: &mut FileCheck<'_>,
+    results: &mut FileCheck<'_, '_>,
     rules: &EffectiveRules,
     kicad_copper_layers: &[String],
     cli: &Cli,

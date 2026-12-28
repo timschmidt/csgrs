@@ -171,6 +171,37 @@ impl CheckCoverage {
     }
 }
 
+/// Append findings for one selection in a [`ReadinessRunner`] plan.
+///
+/// Use [`push`](Self::push) for a single diagnostic or [`extend`](Extend::extend)
+/// for a batch. Both write directly to the caller's vector in arrival order.
+/// The callback cannot inspect, replace or withdraw earlier findings.
+pub struct FindingSink<'a> {
+    /// Shared destination, including the caller's original findings.
+    findings: &'a mut Vec<Violation>,
+    /// First index attributed to this selection, even for repeated checks.
+    start: usize,
+}
+
+impl FindingSink<'_> {
+    /// Attribute one more finding to the current selection.
+    pub fn push(&mut self, finding: Violation) {
+        self.findings.push(finding);
+    }
+
+    /// Count this selection's diagnostics when deciding file applicability.
+    pub(crate) fn finding_count(&self) -> usize {
+        self.findings.len() - self.start
+    }
+}
+
+impl Extend<Violation> for FindingSink<'_> {
+    /// Append the entire batch in iteration order, retaining duplicates.
+    fn extend<T: IntoIterator<Item = Violation>>(&mut self, findings: T) {
+        self.findings.extend(findings);
+    }
+}
+
 /// Deterministic plan over registered checks.
 #[derive(Clone, Debug)]
 pub struct ReadinessRunner {
@@ -200,7 +231,8 @@ impl ReadinessRunner {
 
     /// Executes every planned check against one shared finding sink.
     ///
-    /// The callback must append findings without modifying earlier entries.
+    /// Each callback receives a fresh [`FindingSink`]. Only its additions
+    /// count toward this selection, even when `violations` was nonempty.
     /// For an executed check the new finding count determines pass or failure.
     /// A new `geometry-uncertainty` finding overrides any callback disposition.
     /// Its first message supplies the reason, with a fallback if absent.
@@ -208,24 +240,43 @@ impl ReadinessRunner {
     /// An adapter error stops the plan, returns the error without coverage and
     /// leaves all findings already appended in the sink. No rollback occurs.
     ///
-    /// # Panics
+    /// A later selection cannot erase the caller's existing evidence.
     ///
-    /// Returning success with a shorter sink violates the append-only contract
-    /// and panics when the runner inspects the new entries.
+    /// ```compile_fail,E0599
+    /// use hyperdrc::{Check, CheckRunDisposition, ReadinessRunner};
+    /// let _ = ReadinessRunner::new([Check::CopperOverlap]).run(&mut vec![], |_, sink| {
+    ///     sink.clear();
+    ///     Ok::<_, ()>(CheckRunDisposition::Executed)
+    /// });
+    /// ```
+    ///
+    /// The callback cannot edit an earlier finding in place either.
+    ///
+    /// ```compile_fail,E0608
+    /// use hyperdrc::{Check, CheckRunDisposition, ReadinessRunner};
+    /// let _ = ReadinessRunner::new([Check::CopperOverlap; 2]).run(&mut vec![], |_, sink| {
+    ///     sink[0].promote_to_error();
+    ///     Ok::<_, ()>(CheckRunDisposition::Executed)
+    /// });
+    /// ```
     pub fn run<E>(
         &self,
         violations: &mut Vec<Violation>,
-        mut execute: impl FnMut(Check, &mut Vec<Violation>) -> Result<CheckRunDisposition, E>,
+        mut execute: impl FnMut(Check, &mut FindingSink<'_>) -> Result<CheckRunDisposition, E>,
     ) -> Result<CheckCoverage, E> {
         let mut records = Vec::with_capacity(self.checks.len());
         for check in &self.checks {
-            let before = violations.len();
-            let disposition = execute(*check, violations)?;
-            let finding_count = violations.len().saturating_sub(before);
+            let mut sink = FindingSink {
+                start: violations.len(),
+                findings: violations,
+            };
+            let disposition = execute(*check, &mut sink)?;
+            let added = &sink.findings[sink.start..];
+            let finding_count = added.len();
             // Geometry gateways retain their typed failure as an attributed
             // finding. An adapter returning Executed must not flatten that
             // missing certificate into an ordinary failed/passed decision.
-            let disposition = match violations[before..]
+            let disposition = match added
                 .iter()
                 .find(|finding| finding.check() == "geometry-uncertainty")
             {
@@ -275,6 +326,58 @@ impl ReadinessRunner {
 /// Check ordering, provenance and non-execution accounting without file I/O.
 mod tests {
     use super::*;
+
+    /// An interrupted plan keeps the prefix and partial batch. Retrying
+    /// attributes only fresh findings, even when the same check repeats.
+    #[test]
+    fn adapter_error_retains_partial_findings_and_stops_before_retry() {
+        use crate::report::review_fixture_finding;
+        let row = |message| review_fixture_finding(message, vec![], vec![]);
+        let mut rows = vec![row("seed")];
+        let runner = ReadinessRunner::new([Check::CopperOverlap; 3]);
+        let mut calls = 0;
+        let result = runner.run(&mut rows, |_, sink| {
+            calls += 1;
+            match calls {
+                1 => {
+                    sink.push(row("first"));
+                    Ok(CheckRunDisposition::Executed)
+                }
+                2 => {
+                    sink.extend([row("partial"), row("partial")]);
+                    Err("interrupted")
+                }
+                _ => panic!("continued after an adapter error"),
+            }
+        });
+        assert_eq!(result.unwrap_err(), "interrupted");
+        assert_eq!(calls, 2);
+        let coverage = runner
+            .run(&mut rows, |_, sink| {
+                calls += 1;
+                if calls == 4 {
+                    sink.push(row("retry"));
+                    sink.extend([row("retry")]);
+                }
+                Ok::<_, ()>(CheckRunDisposition::Executed)
+            })
+            .unwrap();
+        use CheckExecutionStatus::{Failed, Passed};
+        assert_eq!(
+            coverage
+                .checks
+                .iter()
+                .map(|r| (r.status, r.finding_count))
+                .collect::<Vec<_>>(),
+            [(Passed, 0), (Failed, 2), (Passed, 0)]
+        );
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.message().unwrap())
+                .collect::<Vec<_>>(),
+            ["seed", "first", "partial", "partial", "retry", "retry"]
+        );
+    }
 
     /// Attribute uncertainty to its originating selection and let the next check run.
     #[test]

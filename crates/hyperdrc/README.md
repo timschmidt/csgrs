@@ -163,6 +163,12 @@ Native authoring systems can use `ReadinessRunner` to share the same coverage
 accounting while supplying richer geometry and semantic identities than a
 file-only pipeline can recover.
 
+Pass the destination vector to `run`. Its callback receives a `FindingSink`
+for each selected check. Use `sink.push(finding)` or `sink.extend(batch)`.
+Only new findings count toward that selection. If the callback returns an
+error, the vector retains even the unfinished check's findings and the
+runner returns no coverage. Use a fresh vector for an independent retry.
+
 ## Command-line use
 
 Review one or more Gerber layers:
@@ -349,7 +355,7 @@ the useful public entry points and modules.
 ### Complete runs and check planning
 
 - `run`, `run_cli`, `Cli`, `OutputFormat`, `RunOutcome`;
-- `default_checks`, `ReadinessRunner`, `ReadinessContext`;
+- `default_checks`, `ReadinessRunner`, `ReadinessContext`, `FindingSink`;
 - `CheckCoverage`, `CheckExecutionRecord`, `CheckExecutionStatus`, and
   `CheckRunDisposition`.
 

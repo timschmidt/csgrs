@@ -62,13 +62,14 @@ def check(report, pages):
         return (index[str(key)] for key in module["inner"]["module"]["items"])
 
     root = index[str(report["root"])]
-    # External field writes can detach IDs, totals and waivers from their geometry.
-    report_module, = (m for m in members(root) if m["name"] == "report")
-    finding, = (m for m in members(report_module) if m["name"] == "Violation")
-    for key in finding["inner"]["struct"]["kind"]["plain"]["fields"]:
-        field = index[str(key)]
-        if field["visibility"] == "public":
-            yield f"externally writable finding field Violation::{field['name']}"
+    # Writes through either type can detach findings from coverage or waiver IDs.
+    for module_name, type_name in (("report", "Violation"), ("readiness", "FindingSink")):
+        module, = (m for m in members(root) if m["name"] == module_name)
+        owner, = (m for m in members(module) if m["name"] == type_name)
+        for key in owner["inner"]["struct"]["kind"]["plain"]["fields"]:
+            field = index[str(key)]
+            if field["visibility"] == "public":
+                yield f"externally writable finding field {type_name}::{field['name']}"
 
     checks, = (m for m in members(root) if m["name"] == "checks")
     yield from native_check_errors(index, members(checks))

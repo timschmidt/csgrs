@@ -997,6 +997,7 @@ pub(crate) fn review_fixture_finding(
 pub(crate) fn review_fixture() -> Report {
     use crate::readiness::{CheckRunDisposition, ReadinessRunner};
     let mut violations = vec![];
+    let mut messages = ["first", "second"].into_iter();
     let coverage = ReadinessRunner::new([
         crate::Check::CopperOverlap,
         crate::Check::CopperOverlap,
@@ -1007,7 +1008,7 @@ pub(crate) fn review_fixture() -> Report {
             return Ok::<_, ()>(CheckRunDisposition::Uncertain("missing stackup".into()));
         }
         out.push(review_fixture_finding(
-            if out.is_empty() { "first" } else { "second" },
+            messages.next().unwrap(),
             vec![],
             vec![[2., 3.]],
         ));

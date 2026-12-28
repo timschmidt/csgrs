@@ -285,16 +285,16 @@ pub(crate) fn geometry_result_for_check<T>(
     result: Result<T, PcbGeometryUncertainty>,
     requested_check: &str,
     layers: &[&str],
-    violations: &mut Vec<Violation>,
+    violations: &mut impl Extend<Violation>,
 ) -> Option<T> {
     match result {
         Ok(value) => Some(value),
         Err(uncertainty) => {
-            violations.push(geometry_uncertainty_violation(
+            violations.extend([geometry_uncertainty_violation(
                 requested_check,
                 layers.iter().map(|layer| (*layer).to_owned()).collect(),
                 uncertainty,
-            ));
+            )]);
             None
         }
     }
