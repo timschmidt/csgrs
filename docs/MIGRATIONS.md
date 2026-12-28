@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber output coordinates and layer failures (2026-12-28)
+
+Regenerate Gerber files and any fabrication manifests or checksums
+derived from them. The writer now requires native profile ownership.
+Each projected binary64 sample is rounded directly to the selected
+grid with ties to even. For example, 0.25 mm at one decimal place
+becomes 0.2 mm. Inch output uses the exact ratio of 5 inches to
+127 millimeters before rounding.
+
+- Use absolute formats with 1–6 integer and 0–6 fractional digits.
+  Invalid widths return `IoError::MalformedInput`.
+- Check `IoError::UnrepresentableCoordinate` for `x` or `y` after
+  rounding and for `contour` if a material or hole boundary collapses
+  or reverses. Review the grid and original geometry before retrying.
+  Check `IoError::Construction` for native projection failures.
+- Match `FabricationPackageError::CopperExport` by layer and
+  `ProcessExport` by role. Inspect the enclosed `csgrs::io::IoError`
+  through the variant or `Error::source`. The local component and
+  profile writers still report their own `Gerber` diagnostics.
+  Borrow or move `FabricationPackageError` and `ReleaseError`.
+  Compare the relevant payloads directly. The retained I/O errors
+  preclude deriving `Clone` and `PartialEq` on these enums.
+
+Even a certified projection can produce new contacts or change
+hole containment after sampling and rounding. Inspect the generated
+artwork before fabrication.
+
 ## Gerber pen coordinates and arc directions (2026-12-28)
 
 Reimport drawings that use incremental coordinates, inches, image

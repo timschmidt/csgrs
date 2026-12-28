@@ -964,13 +964,12 @@ fn profile_grid_checks_the_encoded_circle_after_scaling() {
         )
         .unwrap();
     let result = FabricationPackage::from_materialization(&layout, &materialized);
-    assert_eq!(
+    assert!(matches!(
         result.unwrap_err(),
         hypercircuit::FabricationPackageError::ArcRadiusMismatch {
-            field: "board.exterior[1]".into(),
-            squared_delta: 800001
-        }
-    );
+            field, squared_delta: 800001
+        } if &*field == "board.exterior[1]"
+    ));
     let converted = FabricationPackage::from_materialization_with_options(
         &layout,
         &materialized,

@@ -65815,6 +65815,96 @@ Local evidence branch `rustdoc-gerber-sweep-20261228` at
 `b6c6336b174d9027a70c8161b858eac1434f20ac` retains `docs/evidence/2026-12-28-gerber-sweep`
 (100 files, 324,818 bytes, digest `70f20e5c419bda82c53ce3d0db21df86925953d1cb25ebc74cf628dc7991cfd3`).
 
+## Gerber output grid and layer failures (28 December 2026)
+
+Followed [the source grid](#gerber-pen-coordinates-and-arc-directions-28-december-2026)
+through the public writers, projection choice, profile grouping,
+coordinate validation, rounding and serialization in `src/io/gerber.rs`.
+Read the locked parser and serializer arithmetic and the fixed decimal
+and signed ring predicates. The adapter owns representation, explicit
+failure and deterministic interchange under P6, P19, P25–27, P30
+and P35–37. The domain here is nonempty native regions, absolute
+millimeter or inch output, both omission modes, one to six integer
+digits and zero to six fractional digits. These limits describe the
+adapter. A particular fabricator may require a narrower format.
+
+On `b9d5e6fc2`, writing ±249 millionths produced ±248.
+The serializer truncated a scaled binary64 input before rounding
+to a coarser field. At one fractional digit, 0.25 became 0.3.
+A carry from 9.5 could overflow a single integer digit. The writer
+also emitted repeated final coordinates, collapsed rings and reversed
+material. A finite exact width of 10^400 reached a text diagnostic.
+Seven tests in the new `tests/gerber_export.rs` failed on a fresh
+parent build. The boundary control passed. Reviewed the entire
+file, including the direct byte and area assertions, both policies,
+inch tie, negative carry, collinear output, holes and byte replay.
+
+The writer now requires native ownership at projection. It preserves
+the projection cause, checks widths before dependency arithmetic,
+converts dyadic samples exactly to the requested unit and uses
+Hyperreal's nearest decimal with ties to even. After checking range
+and removing adjacent repeats on that grid, require a nonzero
+signed area of the original sign using Hyperlimit. Integer indices
+scale exactly to serializer millionths. These local checks cannot
+establish global topology, source fidelity or a minimum clearance.
+See the [migration](../MIGRATIONS.md#gerber-output-coordinates-and-layer-failures-2026-12-28)
+and [measured cost](feature-tradeoffs.md#gerber-output-grid-and-layer-failures-28-december-2026).
+An independent rational calculation checked all 168 combinations
+of units, widths and omission on signed rectangles under both
+policies. All 13,350 bytes of the on-grid control matched.
+
+Reviewed the two layer writers, error variants, display, source
+and affected assertions in `crates/hypercircuit/src/fabrication.rs`,
+the stage chain in `crates/hypercircuit/src/workflow.rs` and
+the corresponding paths in `crates/hypercircuit/tests/fabrication.rs`,
+`crates/hypercircuit/tests/curved_outline.rs`,
+`crates/hypercircuit/tests/workflow.rs` and
+`crates/hypercircuit/tests/easyduino.rs`. The old layer error
+contained debug text. Both stages now retain the original writer
+error, identified by routing layer or process role. Updated callers
+to inspect the fields directly after removing Clone and PartialEq
+on both enclosing error types.
+
+The existing deterministic ZIP test caught a real output change.
+Before replacing
+`crates/hypercircuit/tests/fixtures/manufacturing-release/release-board-v1.zip`,
+checked all 22 members. Independently rounded all 401 copper commands
+from the projected binary64 bits. On the front 124 of 212 changed,
+on the back 132 of 189. Each changed axis increased by one millionth
+of a millimeter. Operations, remaining bytes of both Gerbers and
+18 other members matched. Recomputed both manifests by replacing
+only the affected digests, including the compact JSON core hash.
+The regenerated ZIP matched the checked candidate byte for byte.
+Retained the original comparison in the archive. Repeated the
+test with fixture updates disabled and exercised archive replay.
+
+**Validation.** Passed 49 default CSGRS tests and 24 Gerber-only
+selections, 269 selected all-feature Hypercircuit tests, one
+doctest, 131 geometry-only tests and 85 HyperDRC selections.
+The first combined run stopped the unrelated unoptimized Nano
+aggregate while exercising Easyduino. The other 11 cases passed
+again separately. These counts overlap. Full CI waived. Passed
+workspace formatting, 15 Rustdoc tool tests, 14 interval tests,
+the Hypercircuit all-feature all-target check and Clippy with
+warnings denied there and for the affected CSGRS targets.
+
+Checked CSGRS public and private docs, 1,670 declarations and
+497 fields, links and derived methods, plus 679 Gerber-only
+private pages. Checked all-feature Hypercircuit public and private
+docs, 777 root re-exports, 9,797 declarations and 4,779 fields,
+plus geometry and DRC private docs. Reviewed the rendered writer
+and layer diagnostics. Matched eight writer and 246 Hypercircuit
+expanded registrations to documented tests. The 115 integration
+digests matched. Of 103,837 parsed declarations, 102,020 had
+literal documentation, 1,814 inner docs and three included READMEs.
+All 1,265 block locals had literal documentation. The semantic
+audit remains open. The CORE reproducer and build recipe matched
+the previous evidence. No new upstream finding or CORE run.
+
+Local evidence branch `rustdoc-gerber-grid-20261228` at
+`67187425a83f84cdb94bd6df4fae21702eba4421` retains `docs/evidence/2026-12-28-gerber-grid`
+(110 files, 380,050 bytes, digest `befd17445cd82a172fa0b104f5d150d3a1eb458d9a9e7c7be5b2c3e1f9c12ff1`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65840,11 +65930,13 @@ through the curved route projection receipts in
 consumers. Compare the encoded direction and the exact source
 when large coordinates shorten the projected radial vector.
 Check typed failures for the mask subtraction and extrusion
-omissions and the Gerber layer export boundary. Follow
+omissions. Follow
 [Gerber pen coordinates](#gerber-pen-coordinates-and-arc-directions-28-december-2026)
 into circular stroke caps and hole subtraction after projection.
-Check the parsed grid against input field widths and the writer's
-millionth-unit conversion before claiming replay.
+Check the parsed grid against input field widths. Follow the
+[writer checks](#gerber-output-grid-and-layer-failures-28-december-2026)
+into new contacts, crossings, hole containment and clearances
+on the rounded grid before claiming topology preservation.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

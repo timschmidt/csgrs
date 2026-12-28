@@ -6,15 +6,18 @@
 //! predicate policy, certainty and original exact geometry.
 //!
 //! Copper and process images go through [`csgrs::io::gerber::export_gerber`].
-//! That exporter linearizes at a requested 0.001 mm tolerance and truncates
-//! binary64 coordinates to millionths. Hypercircuit writes profile, component,
+//! That exporter requests a 0.001 mm linearization, requires native profile
+//! ownership and rounds binary64 samples to millionths of a millimetre,
+//! ties to even. Each contour must retain a nonzero signed area of the
+//! same sign. A failure identifies the layer and retains the writer error.
+//! Hypercircuit writes profile, component,
 //! drill and test-point coordinates directly, rounding to six decimal places
 //! with ties to even. On the profile grid, reject collapsed line and cubic
 //! chords and arcs with zero or unequal endpoint radii. Require the
 //! encoded start, end and relative center to preserve the full, major,
 //! half or minor turn of the source. These are local checks. The radius
 //! and angle can change and new intersections can occur. Copper and
-//! profile grids can differ. Gerber Job
+//! profile samples can differ before rounding. Gerber Job
 //! dimensions round independently to positive finite binary64 millimetres
 //! with ties to even. The total uses the exact sum. Only curved exteriors
 //! omit Size. CAM replay checks whether these projections can agree.
@@ -777,7 +780,7 @@ pub struct FabricationPackage {
 }
 
 /// Failure before a projected package can be returned.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub enum FabricationPackageError {
     /// A model transform failed before a fabrication file could be published.
     Construction(
@@ -864,9 +867,23 @@ pub enum FabricationPackageError {
         /// Original composition failure or [missing union](crate::LayerImageError::MissingUnion).
         blocker: crate::LayerImageError,
     },
-    /// csgrs could not project or serialize a certified layer image.
+    /// The scaled copper image failed during Gerber export.
+    CopperExport {
+        /// Routing layer index in the layout.
+        layer: u16,
+        /// Original projection, coordinate encoding or serialization failure.
+        source: Box<csgrs::io::IoError>,
+    },
+    /// The scaled mask, paste or legend image failed during Gerber export.
+    ProcessExport {
+        /// Side and manufacturing operation of the affected image.
+        role: ProcessLayerRole,
+        /// Original projection, coordinate encoding or serialization failure.
+        source: Box<csgrs::io::IoError>,
+    },
+    /// The local component or profile writer rejected an input.
     Gerber(
-        /// Projection, placement or image serialization detail.
+        /// Placement or contour diagnostic.
         String,
     ),
     /// Drill plating must be explicit before file separation.
@@ -953,6 +970,15 @@ impl Display for FabricationPackageError {
             Self::Construction(error) => {
                 write!(formatter, "fabrication transform failed: {error}")
             }
+            Self::CopperExport { layer, source } => {
+                write!(
+                    formatter,
+                    "copper layer {layer} Gerber export failed: {source}"
+                )
+            }
+            Self::ProcessExport { role, source } => {
+                write!(formatter, "{role:?} Gerber export failed: {source}")
+            }
             Self::Gerber(error) => write!(formatter, "Gerber serialization failed: {error}"),
             Self::UnspecifiedPlating(source) => {
                 write!(formatter, "drill plating is unspecified: {source}")
@@ -982,6 +1008,9 @@ impl std::error::Error for FabricationPackageError {
         match self {
             Self::BlockedCopperLayer { blocker, .. }
             | Self::BlockedProcessLayer { blocker, .. } => Some(blocker),
+            Self::CopperExport { source, .. } | Self::ProcessExport { source, .. } => {
+                Some(source.as_ref())
+            }
             Self::Construction(error) => Some(error),
             Self::UndecidedArcSweep { refinement, .. } => Some(refinement),
             Self::ContourProjection(error) => Some(error.as_ref()),
@@ -1073,8 +1102,12 @@ impl FabricationPackage {
                 });
             };
             let profile = scale_profile(profile, &millimeter_factor)?;
-            let gerber = csgrs::io::gerber::export_gerber(&profile)
-                .map_err(|error| FabricationPackageError::Gerber(format!("{error:?}")))?;
+            let gerber = csgrs::io::gerber::export_gerber(&profile).map_err(|source| {
+                FabricationPackageError::CopperExport {
+                    layer: layer.0,
+                    source: Box::new(source),
+                }
+            })?;
             let function = if position == 0 {
                 format!("Copper,L{},Top", position + 1)
             } else if position + 1 == conductor_layers.len() {
@@ -1100,8 +1133,12 @@ impl FabricationPackage {
                 });
             };
             let profile = scale_profile(profile, &millimeter_factor)?;
-            let gerber = csgrs::io::gerber::export_gerber(&profile)
-                .map_err(|error| FabricationPackageError::Gerber(format!("{error:?}")))?;
+            let gerber = csgrs::io::gerber::export_gerber(&profile).map_err(|source| {
+                FabricationPackageError::ProcessExport {
+                    role: image.role,
+                    source: Box::new(source),
+                }
+            })?;
             let (suffix, function, polarity) = process_file_role(image.role);
             files.push(FabricationFile {
                 name: format!("{}-{suffix}.gbr", sanitize(layout.id.as_str())),
@@ -2356,13 +2393,11 @@ mod tests {
             &mut projections,
         )
         .unwrap_err();
-        assert_eq!(
-            error,
-            super::FabricationPackageError::Projection {
-                field: "board.exterior[0].control0.y".into(),
-                source: Problem::OutOfRange,
-            }
-        );
+        assert!(matches!(
+            &error,
+            super::FabricationPackageError::Projection { field, source: Problem::OutOfRange }
+                if field == "board.exterior[0].control0.y"
+        ));
         assert_eq!(
             std::error::Error::source(&error)
                 .unwrap()
@@ -2492,13 +2527,11 @@ mod tests {
             metric("1.000001", "0"),
             metric("0.6000006", "0.8000008"),
         );
-        assert_eq!(
+        assert!(matches!(
             encode_edge(edge).unwrap_err(),
-            super::FabricationPackageError::ArcRadiusMismatch {
-                field: "board.cutout[1][0]".into(),
-                squared_delta: 800001
-            }
-        );
+            super::FabricationPackageError::ArcRadiusMismatch { field, squared_delta: 800001 }
+                if &*field == "board.cutout[1][0]"
+        ));
     }
 
     /// Both radii survive as one grid unit, but unequal rays on either
@@ -2513,14 +2546,12 @@ mod tests {
                 metric("1e-6", "0"),
                 metric("-9.6e-7", y),
             );
-            assert_eq!(
+            assert!(matches!(
                 encode_edge(edge).unwrap_err(),
                 super::FabricationPackageError::ArcSweepChanged {
-                    field: "board.cutout[1][0]".into(),
-                    original,
-                    encoded: Sign::Zero
-                }
-            );
+                    field, original: actual, encoded: Sign::Zero
+                } if &*field == "board.cutout[1][0]" && actual == original
+            ));
         }
     }
 

@@ -200,7 +200,7 @@ impl ReleaseReport {
 }
 
 /// Failure that prevents complete release evidence from being constructed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub enum ReleaseError {
     /// The retained semantic document has no PCB intent to release.
     MissingPcb,

@@ -1789,10 +1789,11 @@ fn job_rejects_underflowing_layer() {
             MaterializationOptions::default(),
         )
         .unwrap();
-    assert_eq!(
+    assert!(matches!(
         FabricationPackage::from_materialization(&layout, &report).unwrap_err(),
-        FabricationPackageError::InvalidDimension("MaterialStackup[0].Thickness".into())
-    );
+        FabricationPackageError::InvalidDimension(field)
+            if field == "MaterialStackup[0].Thickness"
+    ));
 }
 
 /// Individual millimetre values can fit while the exact total overflows.
@@ -1811,13 +1812,11 @@ fn job_reports_total_overflow_at_the_dimension() {
         )
         .unwrap();
     let err = FabricationPackage::from_materialization(&layout, &report).unwrap_err();
-    assert_eq!(
+    assert!(matches!(
         err,
-        FabricationPackageError::Projection {
-            field: "GeneralSpecs.BoardThickness".into(),
-            source: hyperreal::Problem::OutOfRange,
-        }
-    );
+        FabricationPackageError::Projection { field, source: hyperreal::Problem::OutOfRange }
+            if field == "GeneralSpecs.BoardThickness"
+    ));
 }
 
 /// Nonzero vertices can round successfully while an equal-X comparison
@@ -2308,12 +2307,47 @@ fn zone_operations_layer_failure_reaches_consumers() {
                 Some(&hypercurve::CurveError::StorageUnavailable)
             );
         }
-        assert_eq!(
+        assert!(matches!(
             error,
-            FabricationPackageError::BlockedCopperLayer {
-                layer: 0,
-                blocker: reason
+            FabricationPackageError::BlockedCopperLayer { layer: 0, blocker } if blocker == reason
+        ));
+    }
+}
+
+/// A layer whose coordinates exceed Gerber 4.6 must abort the package.
+/// Keep the original I/O error available through the fabrication stage
+/// for both the copper and process image paths.
+#[test]
+fn gerber_grid_layer_failure_keeps_the_writer_error() {
+    use std::error::Error;
+    for copper in [true, false] {
+        let (_, layout, mut report) = via_board();
+        let image = csgrs::curve::rectangle(10000, 1).unwrap();
+        if copper {
+            report.copper_layers[0].copper = Some(image);
+        } else {
+            report.process_layers[0].image = Some(image);
+        }
+        let error = FabricationPackage::from_materialization(&layout, &report).unwrap_err();
+        match &error {
+            FabricationPackageError::CopperExport { layer, .. } if copper => {
+                assert_eq!(*layer, report.copper_layers[0].layer.0);
             }
+            FabricationPackageError::ProcessExport { role, .. } if !copper => {
+                assert_eq!(*role, report.process_layers[0].role);
+            }
+            _ => panic!("unexpected stage {error:?}"),
+        }
+        assert!(
+            matches!(
+                error.source().unwrap().downcast_ref::<csgrs::io::IoError>(),
+                Some(csgrs::io::IoError::UnrepresentableCoordinate {
+                    format: "Gerber",
+                    field: "x",
+                    ..
+                })
+            ),
+            "{error:?}"
         );
     }
 }

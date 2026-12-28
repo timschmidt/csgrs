@@ -692,10 +692,10 @@ fn native_example_reports_missing_pcb() {
         .to_json_pretty()
         .unwrap();
     let error = easyduino_native::run("boardless", &json).unwrap_err();
-    assert_eq!(
-        error.downcast_ref(),
-        Some(&hypercircuit::ReleaseError::MissingPcb)
-    );
+    assert!(matches!(
+        error.downcast_ref::<hypercircuit::ReleaseError>(),
+        Some(hypercircuit::ReleaseError::MissingPcb)
+    ));
 }
 
 /// A profile can run the registry, one named check, or explicitly zero checks.

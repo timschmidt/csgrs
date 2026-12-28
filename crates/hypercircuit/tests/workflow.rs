@@ -1215,10 +1215,10 @@ fn manufacturing_release_preserves_typed_stage_errors() {
                 Some(&GeometryMaterializationError::InvalidSourceModel)
             );
         } else {
-            assert_eq!(
-                stage.downcast_ref(),
-                Some(&FabricationPackageError::LayerImagesNotAggregated)
-            );
+            assert!(matches!(
+                stage.downcast_ref::<FabricationPackageError>(),
+                Some(FabricationPackageError::LayerImagesNotAggregated)
+            ));
         }
     }
     let cause = ArtifactCatalogError::DuplicatePath("assembly/bom.csv".into());

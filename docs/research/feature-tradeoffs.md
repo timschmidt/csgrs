@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Gerber output grid and layer failures (28 December 2026)
+
+**Keep single rounding and contour checks.** The
+[writer review](rustdoc-audit.md#gerber-output-grid-and-layer-failures-28-december-2026)
+reproduced coordinate drift, field overflow and lost or reversed
+material. Each contour now retains grid indices and one reusable
+exact point buffer proportional to the sample count. Each axis
+uses checked fixed decimal formatting. Hypercircuit allocates a
+boxed I/O cause on layer export failure.
+
+The x86-64 development probe grew from 60,051,992 to 60,203,520
+bytes. A four millimeter square with a centered two millimeter
+square hole produced matching bytes and certified native decisions
+for 25 exports per policy. Seven fresh process pairs alternated
+after warm-up on one CPU. Median time per 50 exports increased from
+16,798 to 21,413 µs. Maximum RSS was 23,052 and 23,000 KiB.
+These are unoptimized controls with concurrent builds. Measure
+larger boards and evaluate direct extraction of the rounded integer
+in Hyperreal before optimizing the decimal conversion.
+
 ### Gerber pen coordinates and arc directions (28 December 2026)
 
 **Keep the grid pen and projection checks.** The
