@@ -11,12 +11,20 @@
 //! drill and test-point coordinates directly, rounding to six decimal places
 //! with ties to even. The two projections can differ. Neither certifies that
 //! tiny features, clearances or topology survive quantization. Gerber Job
-//! dimensions use finite binary64 values.
+//! dimensions round independently to positive finite binary64 millimetres
+//! with ties to even. The total uses the exact sum. Only curved exteriors
+//! omit Size. CAM replay checks whether these projections can agree.
 //!
 //! Digest replay checks consistency with a supplied inventory. A clean CAM
 //! audit adds parser and cross-file checks. Neither authenticates the sender,
 //! recovers source geometry or clears production omissions.
 
+mod job;
+
+#[cfg(all(feature = "drc", feature = "interchange"))]
+pub(crate) use job::verify_job_dimensions;
+
+#[cfg(feature = "drc")]
 use crate::predicate::RealPredicateExt as _;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -780,14 +788,26 @@ pub enum FabricationPackageError {
         /// Path after replacing unsafe filename characters.
         String,
     ),
-    /// Six-place projection could not be decided within the scalar limits.
+    /// Six-place CAM or binary64 Job projection failed at the scalar boundary.
     Projection {
         /// Source feature or coordinate being projected.
         field: String,
         /// Scalar decision or resource failure.
         source: hyperreal::Problem,
     },
-    /// A coordinate exceeds the 4.6 field, a tool is nonpositive or a slot collapses.
+    /// A linear profile needs a strict order to establish its bounding box.
+    UndecidedJobExtent {
+        /// Job dimension affected by the unresolved coordinate order.
+        field: &'static str,
+        /// Zero-based index in the ordered exterior vertices.
+        vertex: usize,
+        /// Additional refinement or capability requested by the predicate.
+        needed: hyperlimit::RefinementNeed,
+        /// Last comparison stage reached under the circuit policy.
+        stage: hyperlimit::Escalation,
+    },
+    /// A coordinate exceeds the 4.6 field, a slot collapses or a required
+    /// tool or Job dimension is nonpositive after projection.
     InvalidDimension(
         /// Affected feature and failed dimension.
         String,
@@ -826,9 +846,9 @@ pub enum FabricationPackageError {
         /// Rejected component or pin attribute value.
         String,
     ),
-    /// A job dimension or JSON document could not be encoded.
+    /// A JSON document could not be encoded.
     Manifest(
-        /// Job dimension or serialization diagnostic.
+        /// Job or manifest serialization diagnostic.
         String,
     ),
 }
@@ -843,6 +863,17 @@ impl Display for FabricationPackageError {
             Self::DuplicateFile(name) => write!(formatter, "duplicate fabrication path: {name}"),
             Self::Projection { field, source } => {
                 write!(formatter, "cannot project {field}: {source}")
+            }
+            Self::UndecidedJobExtent {
+                field,
+                vertex,
+                needed,
+                stage,
+            } => {
+                write!(
+                    formatter,
+                    "cannot order {field} at vertex {vertex} after {stage:?}: {needed:?}"
+                )
             }
             Self::InvalidDimension(field) => {
                 write!(formatter, "unrepresentable CAM dimension: {field}")
@@ -1179,7 +1210,7 @@ impl FabricationPackage {
     }
 }
 
-/// Check the generator, project, positive layer count and one row per payload.
+/// Check the generator, project, dimensions, stackup and one row per payload.
 /// Compare format, function and polarity without requiring a particular row order.
 #[cfg(feature = "drc")]
 fn audit_gerber_job(
@@ -1221,11 +1252,21 @@ fn audit_gerber_job(
             "Header.GenerationSoftware.Application is not hypercircuit".into(),
         );
     }
-    if value["GeneralSpecs"]["LayerNumber"]
-        .as_u64()
-        .is_none_or(|layers| layers == 0)
+    // Serde also accepts positional tuples for structs. The Job requires
+    // named fields, including for each individual material layer.
+    if value["GeneralSpecs"]
+        .get("Size")
+        .is_some_and(|size| !size.is_object())
+        || value["MaterialStackup"]
+            .as_array()
+            .is_some_and(|layers| layers.iter().any(|layer| !layer.is_object()))
     {
-        fail(audit, "GeneralSpecs.LayerNumber must be positive".into());
+        fail(
+            audit,
+            "Size and MaterialStackup entries must be objects".into(),
+        );
+    } else if let Err(detail) = job::JobDimensions::read(&file.bytes) {
+        fail(audit, detail);
     }
     if value["GeneralSpecs"]["ProjectId"]["Name"] != board {
         fail(audit, "project name disagrees with manifest board".into());
@@ -1683,49 +1724,9 @@ fn gerber_job(
     files: &[FabricationFile],
     millimeter_factor: &Real,
 ) -> Result<Vec<u8>, FabricationPackageError> {
-    let conductor_count = layout
-        .stackup
-        .layers
-        .iter()
-        .filter(|layer| matches!(layer.kind, StackupLayerKind::Conductor(_)))
-        .count();
-    let board_thickness = layout
-        .stackup
-        .layers
-        .iter()
-        .fold(Real::zero(), |sum, layer| sum + layer.thickness.clone());
-    let board_thickness = finite(&(board_thickness * millimeter_factor.clone()))
-        .ok_or_else(|| FabricationPackageError::Manifest("non-finite board thickness".into()))?;
-    let mut general_specs = serde_json::json!({
-        "ProjectId": { "Name": layout.id.as_str() },
-        "LayerNumber": conductor_count,
-        "BoardThickness": board_thickness
-    });
-    if let Some([x, y]) = linear_board_size(layout, millimeter_factor) {
-        general_specs["Size"] = serde_json::json!({ "X": x, "Y": y });
-    }
-    let material_stackup = layout
-        .stackup
-        .layers
-        .iter()
-        .map(|layer| {
-            let layer_type = match &layer.kind {
-                StackupLayerKind::Conductor(_) => "Copper",
-                StackupLayerKind::Dielectric => "Dielectric",
-                StackupLayerKind::SolderMask => "SolderMask",
-                StackupLayerKind::Custom(_) => "Other",
-            };
-            let thickness = finite(&(layer.thickness.clone() * millimeter_factor.clone()));
-            let mut value = serde_json::json!({ "Type": layer_type });
-            if let Some(thickness) = thickness {
-                value["Thickness"] = serde_json::json!(thickness);
-            }
-            if let Some(material) = &layer.material {
-                value["Material"] = serde_json::json!(material);
-            }
-            value
-        })
-        .collect::<Vec<_>>();
+    let dimensions = job::JobDimensions::project(layout, millimeter_factor)?;
+    let mut general_specs = serde_json::json!(dimensions.general_specs);
+    general_specs["ProjectId"] = serde_json::json!({ "Name": layout.id.as_str() });
     let file_attributes = files
         .iter()
         .filter(|file| file.kind != FabricationFileKind::Manifest)
@@ -1746,46 +1747,13 @@ fn gerber_job(
             )
         },
         "GeneralSpecs": general_specs,
-        "MaterialStackup": material_stackup,
+        "MaterialStackup": dimensions.material_stackup,
         "FilesAttributes": file_attributes
     });
     let mut bytes = serde_json::to_vec_pretty(&job)
         .map_err(|error| FabricationPackageError::Manifest(error.to_string()))?;
     bytes.push(b'\n');
     Ok(bytes)
-}
-
-/// Project the axis-aligned exterior extents to millimetres. Omit size for
-/// curved or empty exteriors, undecided comparisons or nonfinite results.
-fn linear_board_size(layout: &PcbLayout, millimeter_factor: &Real) -> Option<[f64; 2]> {
-    let points = layout.outline.exterior.linear_vertices()?;
-    let first = points.first()?;
-    let mut min_x = first.x.clone();
-    let mut max_x = first.x.clone();
-    let mut min_y = first.y.clone();
-    let mut max_y = first.y.clone();
-    for point in points.iter().skip(1) {
-        match point.x.predicate_cmp(&min_x)? {
-            std::cmp::Ordering::Less => min_x = point.x.clone(),
-            std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
-        }
-        match point.x.predicate_cmp(&max_x)? {
-            std::cmp::Ordering::Greater => max_x = point.x.clone(),
-            std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
-        }
-        match point.y.predicate_cmp(&min_y)? {
-            std::cmp::Ordering::Less => min_y = point.y.clone(),
-            std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
-        }
-        match point.y.predicate_cmp(&max_y)? {
-            std::cmp::Ordering::Greater => max_y = point.y.clone(),
-            std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
-        }
-    }
-    Some([
-        finite(&((max_x - min_x) * millimeter_factor.clone()))?,
-        finite(&((max_y - min_y) * millimeter_factor.clone()))?,
-    ])
 }
 
 /// Read the first named X2 command or drill comment from a UTF-8 payload.
@@ -2141,11 +2109,6 @@ fn excellon(
     }
     output.push_str("M30\n");
     Ok(output)
-}
-
-/// Project a job dimension to binary64 and discard nonfinite conversions.
-fn finite(value: &Real) -> Option<f64> {
-    value.to_f64_lossy().filter(|value| value.is_finite())
 }
 
 /// Round directly to six decimal places, ties to even. Propagate a failed

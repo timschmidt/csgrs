@@ -5,10 +5,11 @@
 //! Float export is a separate boundary. Owned From conversions use guarded
 //! significand rounding and can return infinities; borrowed lossy methods return
 //! finite views or None and can return zero when a sign remains unresolved.
-//! Neither route is a geometric predicate or a directed enclosure.
+//! [`Real::to_f64_rounded`] checks nearest-even rounding independently of
+//! those approximate views. No rounded result establishes an exact predicate.
 //!
 //! Primitive caches are views of the retained Real, not replacements for it.
-//! Binary64 cache use is unconditional; feature gates primarily affect binary32
+//! Lossy binary64 caching is unconditional; feature gates primarily affect binary32
 //! caching/reuse here. Precision floors and guard-bit schedules do not bound
 //! total evaluation work or memory. Borrowed rational projections round
 //! directly even with an asserted stop flag. Computable evaluations carry
@@ -583,7 +584,7 @@ impl From<Real> for f64 {
     }
 }
 
-/// Exact representable binary64 views and separate lossy binary64 projections.
+/// Exact dyadic views, certified rounding and lossy binary64 projections.
 impl Real {
     /// Return an `f64` only when this value is an exact dyadic rational whose
     /// conversion is lossless.
@@ -594,6 +595,40 @@ impl Real {
     /// proof needs no refinement and remains available with a set stop flag.
     pub fn to_f64_exact_dyadic(&self) -> Option<f64> {
         self.exact_dyadic_f64_cached()
+    }
+
+    /// Round to the nearest finite binary64 value, breaking ties to even.
+    ///
+    /// Exact rationals round directly, even with a stop flag. Other values
+    /// require a structural zero or a same-sign rational enclosure whose
+    /// endpoints round alike. This ignores cached primitive approximations.
+    /// Exact zero gives +0. A tiny nonzero input can round to signed zero.
+    /// Callers requiring positive dimensions must check the rounded value.
+    ///
+    /// `min_precision` bounds the binary exponent of refinement requests
+    /// (0 down to −1,000,000). It does not cap total work or storage.
+    ///
+    /// # Errors
+    ///
+    /// A positive floor or proven overflow gives [`Problem::OutOfRange`].
+    /// At the floor, failure to exclude zero gives [`Problem::UnknownZero`].
+    /// Ambiguous rounding after excluding zero, a floor below the limit,
+    /// cancellation during refinement or unavailable enclosures give
+    /// [`Problem::Exhausted`].
+    ///
+    /// ```
+    /// use hyperreal::{Problem, Real};
+    /// assert_eq!(Real::pi().to_f64_rounded(-128)?, std::f64::consts::PI);
+    /// # Ok::<(), Problem>(())
+    /// ```
+    pub fn to_f64_rounded(&self, min_precision: i32) -> Result<f64, Problem> {
+        // One endpoint can overflow while the value still rounds to MAX.
+        // Compare overflow as an outcome until both endpoints agree.
+        self.certify_rounding(0, min_precision, |value| {
+            Ok(rounded_rational_f64(value).map(f64::to_bits))
+        })?
+        .map(f64::from_bits)
+        .ok_or(Problem::OutOfRange)
     }
 
     /// Require a rational representation, then reuse its retained exact-f64 fact

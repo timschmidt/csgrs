@@ -623,9 +623,10 @@ impl ManufacturingReleaseBundle {
     /// Package an existing report for its board-bearing source document.
     /// Reject an unsupported retained fabrication header or stale integrity
     /// findings before copying fabrication files. Replay checks the board ID,
-    /// catalog roles and selected blocker counts. The caller must supply the
-    /// matching report. Board identity cannot prove that the geometry was
-    /// generated from this revision of the design.
+    /// projected Job dimensions, catalog roles and selected blocker counts.
+    /// Supply the matching report. Two designs can share an identifier
+    /// and projected dimensions while differing in copper geometry.
+    /// Regenerate the report after editing the design.
     pub fn from_report(
         document: &SemanticDocument,
         report: &ReleaseReport,
@@ -1015,7 +1016,9 @@ impl ManufacturingReleaseBundle {
 
     /// Check schema identities, replay the semantic document and require one
     /// fabrication manifest for its PCB. Match the fabrication directory to
-    /// the inventory and catalog roles. Reconcile fabrication integrity,
+    /// the inventory and catalog roles. Compare Job dimensions and layer
+    /// materials to the semantic PCB in the declared source unit.
+    /// Reconcile fabrication integrity,
     /// production and connectivity omissions, CAM and selected DRC counts.
     /// Check assembly and optional files. A consistent release can still
     /// have blockers. Use [`Self::verify`] for catalog integrity and signatures.
@@ -1078,7 +1081,7 @@ impl ManufacturingReleaseBundle {
         }
 
         self.verify_drc_evidence()?;
-        self.verify_fabrication_evidence(pcb.id.as_str())?;
+        self.verify_fabrication_evidence(pcb)?;
         self.verify_assembly_evidence()?;
         self.verify_optional_evidence_references()?;
         Ok(())
@@ -1212,9 +1215,14 @@ impl ManufacturingReleaseBundle {
     }
 
     /// Match one board inventory to its complete fabrication directory.
-    /// Require unique roles by path before interpreting CAM blocker counts.
+    /// Require unique roles by path and reproduce Job projections from
+    /// the semantic layout before interpreting CAM blocker counts.
     /// The catalog digest and any signatures are checked separately.
-    fn verify_fabrication_evidence(&self, board: &str) -> Result<(), ManufacturingReleaseError> {
+    fn verify_fabrication_evidence(
+        &self,
+        pcb: &crate::PcbLayout,
+    ) -> Result<(), ManufacturingReleaseError> {
+        let board = pcb.id.as_str();
         let mut roles = BTreeMap::new();
         let mut manifest_descriptor = None;
         for descriptor in &self.manifest.core.artifacts.artifacts {
@@ -1297,6 +1305,15 @@ impl ManufacturingReleaseBundle {
             return Err(ManufacturingReleaseError::Evidence(
                 "fabrication directory has uncatalogued files".into(),
             ));
+        }
+        for file in &files {
+            if file.kind == FabricationFileKind::GerberJob {
+                crate::fabrication::verify_job_dimensions(
+                    &file.bytes,
+                    pcb,
+                    manifest.source_length_unit,
+                )?;
+            }
         }
         let audit = FabricationCamRoundTripReport::from_files(&files);
         let integrity = audit
@@ -2254,6 +2271,35 @@ mod tests {
             matches!(bundle.verify(), Err(ManufacturingReleaseError::Evidence(detail))
             if detail.contains("another-board") && detail.contains("fluent-release"))
         );
+    }
+
+    /// A valid board ID and consistent catalog cannot establish the
+    /// thickness of the actual board carried by the semantic document.
+    #[test]
+    fn job_release_checks_semantic_dimensions() {
+        for keep_total in [false, true] {
+            let mut bundle = verified_board();
+            let file = bundle
+                .files
+                .get_mut(MANUFACTURING_RELEASE_SEMANTIC_DOCUMENT_PATH)
+                .unwrap();
+            let mut design =
+                SemanticDocument::from_json(std::str::from_utf8(file).unwrap()).unwrap();
+            let layers = &mut design.pcb.as_mut().unwrap().stackup.layers;
+            if keep_total {
+                // Preserve the 1.6 mm total while transferring 0.005 mm of copper.
+                layers[0].thickness = "0.04".parse().unwrap();
+                layers[2].thickness = "0.03".parse().unwrap();
+            } else {
+                layers[0].thickness = crate::Real::one();
+            }
+            *file = design.to_json_pretty().unwrap().into_bytes();
+            recatalog(&mut bundle);
+            assert!(
+                matches!(bundle.verify(), Err(ManufacturingReleaseError::Evidence(detail))
+            if detail.contains("Gerber Job dimensions"))
+            );
+        }
     }
 
     /// External evidence must carry the actual fabrication blockers, even

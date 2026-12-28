@@ -62986,6 +62986,72 @@ Local evidence branch `rustdoc-circuit-manifests-20261227` at
 `686bd41b9904b2439f9dec48dcfc3a6ffcfc6692` retains `docs/evidence/2026-12-27-circuit-manifests`
 (78 files, 298,191 bytes, digest `ff3b448e7b0933d677945f67cd94b2474634b57f592a99d056415e45aa22dd18`).
 
+## Checked binary64 and Gerber Job dimensions (27 December 2026)
+
+**Admission.** At `4fbf32708` checked scalar conversion, CAM export,
+file replay and semantic release evidence for exact positive layer
+dimensions and linear or curved exteriors (P6, P19, P27, P29–P30,
+P35–P37). The exporter emitted an underflowed zero, reported a total
+overflow as a manifest failure and silently omitted linear bounds when
+strict order was unresolved. CAM replay accepted a zero total and a
+recatalogued bundle passed with a different PCB thickness. Adjacent
+equal-X vertices first failed in polygon construction. Retained that
+case and reproduced the lost bounds with separated extrema at the parent.
+
+**Reviewed changes.** In `crates/hyperreal/src/real/convert.rs` traced
+the rational projection, signed underflow and cached approximate views.
+Checked the shared search and all decimal callers in
+`crates/hyperreal/src/real/arithmetic/scientific.rs` and
+`crates/hyperreal/src/real/arithmetic/decimal.rs`. Checked
+`crates/hyperreal/tests/checked_scientific.rs` for even ties, subnormals,
+overflow, unresolved zero, precision retry and cancellation after warming.
+For a same-sign enclosure, equal endpoint bits certify one rounded result.
+A single overflowing endpoint cannot establish overflow. Exact rationals
+round directly. Other inputs need a structural zero or sufficient
+enclosures. Refinement limits leave total work and storage uncapped.
+
+Reviewed `crates/hypercircuit/src/fabrication/job.rs` through the writer,
+predicate receipt, error chain and audit in
+`crates/hypercircuit/src/fabrication.rs`. Checked semantic replay in
+`crates/hypercircuit/src/manufacturing_release.rs`, package tests in
+`crates/hypercircuit/tests/fabrication.rs` and the arc case in
+`crates/hypercircuit/tests/curved_outline.rs`. Checked source-unit
+conversion, layer order, independently rounded exact totals, the
+−4096 request floor and omission of size only for curved exteriors.
+CAM consistency uses twice the midpoint bounds in exact rationals.
+An odd significand excludes both ties, so a sum includes its endpoints
+only if all layers do. Release verification additionally reprojects
+the board and stackup even when the total is unchanged. Agreement cannot
+establish exact geometry or equality of designs. These are scoped reviews.
+
+**Checks.** Passed 1,266 Hyperreal tests with four ignored, 315
+Hypercircuit tests and 47 doctests across both crates. The five
+expanded targets matched 1,419 documented registrations including
+ignored cases. Private and public all-feature Rustdoc passed for
+both crates, as did geometry-only and DRC private Hypercircuit docs.
+The all-feature inventories checked 534 and 4,705 fields respectively.
+Rendered public and private pages passed derived-method and link checks.
+Of 103,148 parsed declarations, 101,353 carried literal documentation,
+1,792 resolved to module introductions and three included a README.
+All 1,257 block-local declarations had literal documentation. Verified
+115 integration digests. Automated counts do not measure semantic review.
+
+Formatting, both crates' all-feature all-target Clippy with warnings
+denied and the default all-target workspace check passed. The latter
+warns about `doc-image-embed`, used under `cfg(doc)` in `src/lib.rs`.
+Full CI was waived. No hosted checks or publication ran.
+
+**Local cost.** All eight fresh-process ZIP reads, verifications and
+rewrites preserved 22 files and 134,503 bytes. After one warmup per
+revision, three runs each gave median elapsed times of 7,674,722 and
+7,629,237 µs and peak RSS of 40,480 and 40,144 KiB respectively.
+The unoptimized development probe grew from 83,743,880 to 83,945,616
+bytes. These shared-host samples describe one fixture only.
+
+Local evidence branch `rustdoc-circuit-job-20261227` at
+`ecc10a42ee5b50b01f2bb2e48c203eab06600acd` retains `docs/evidence/2026-12-27-circuit-job`
+(81 files, 302,839 bytes, digest `fe1e0d7bd3edbaf72e60190b7623314c4c17a2ee02e4503abe62af04b57a4fa6`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -62995,11 +63061,11 @@ Follow [native DRC inputs](#native-drc-check-inputs-27-december-2026)
 into `crates/hyperdrc/src/kicad/model.rs`. Distinguish the fallible
 binary64 report projections from compatibility names. Trace ownership
 and allocation failures in `covers_by_size` and both handoff feature lists.
-Follow [fabrication replay](#fabrication-inventory-and-manufacturing-release-replay-27-december-2026)
-into Gerber Job dimensions in `crates/hypercircuit/src/fabrication.rs`.
-Trace the binary64 board and layer thickness projections, omitted linear
-extents, and how CAM replay treats these claims. Exercise small positive
-dimensions, nonfinite output and undecided extrema independently.
+Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
+into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
+through binary64, decimal formatting and JSON number emission. Check
+the declared projection, refusal diagnostics and round-trip evidence
+at ties, unresolved signs and collapsed dimensions.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

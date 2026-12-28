@@ -66,6 +66,30 @@ source. The builder rechecks fabrication integrity and the bundle
 replays its files. A shared board ID cannot prove that two layouts
 describe the same revision or geometry.
 
+### Gerber Job dimensions
+
+The writer scales each length to millimetres and rounds once to the
+nearest finite binary64 value, with ties going to the even significand.
+Every reported length must remain positive. The board thickness comes
+from the exact sum of the source layers. Adding the rounded layer values
+can give a different result. For example, layers of 0.1 and 0.2 mm give
+a board thickness of 0.3 mm.
+
+For a linear exterior, `Size.X` and `Size.Y` span its axis-aligned bounds.
+A curved exterior omits `Size`. An undecided extremum stops export and
+identifies the axis and vertex. Projection can also fail on overflow,
+underflow to zero or inconclusive refinement. The −4096 binary precision
+floor limits enclosure requests. It leaves total work and storage uncapped.
+
+CAM replay checks the positive copper count and tests whether the possible
+unrounded layer thicknesses could sum to a value that rounds to the
+reported total. The test uses exact midpoint bounds, including the
+even-tie rule. Release replay additionally projects the semantic PCB in
+the declared source unit and compares the size, total and ordered layer
+categories, thicknesses and materials. Different exact inputs can yield
+the same Job. These checks cannot certify the original profile or copper
+geometry.
+
 ## Release identity
 
 The ownership boundary and domain vocabulary are recorded in

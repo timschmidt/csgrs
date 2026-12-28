@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Gerber Job export requires positive, correctly rounded dimensions.
+  Undecided linear extents retain the comparison failure. CAM replay checks
+  thickness consistency and release verification checks the semantic PCB.
+  See the [caller changes](../../docs/MIGRATIONS.md#gerber-job-dimensions-2026-12-27).
 - Fabrication verification rechecks retained manifest headers. CAM
   replay preserves typed inventory issues and reports profile counts,
   units and test-point totals separately. Release verification checks

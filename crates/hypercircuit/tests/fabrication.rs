@@ -204,6 +204,11 @@ fn certified_layer_images_emit_x2_copper_and_plated_excellon_files() {
         .unwrap();
     let gerber_job: serde_json::Value = serde_json::from_slice(&gerber_job.bytes).unwrap();
     assert_eq!(gerber_job["GeneralSpecs"]["LayerNumber"], 2);
+    assert_eq!(gerber_job["GeneralSpecs"]["BoardThickness"], 2.0);
+    assert_eq!(
+        gerber_job["GeneralSpecs"]["Size"],
+        serde_json::json!({"X":20.0, "Y":10.0})
+    );
     assert_eq!(
         gerber_job["Header"]["GenerationSoftware"]["Application"],
         "hypercircuit"
@@ -628,6 +633,18 @@ fn pad_and_artwork_intent_emit_unit_aware_mask_paste_and_legend_images() {
         },
     )
     .unwrap();
+    let job = package
+        .files
+        .iter()
+        .find(|file| file.kind == FabricationFileKind::GerberJob)
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&job.bytes).unwrap();
+    assert_eq!(
+        value["GeneralSpecs"]["Size"],
+        serde_json::json!({"X":25.4, "Y":25.4})
+    );
+    assert_eq!(value["GeneralSpecs"]["BoardThickness"], 50.8);
+    assert_eq!(value["MaterialStackup"][0]["Thickness"], 25.4);
     assert_eq!(package.represented_process_features, 4);
     assert!(package.files.iter().any(|file| {
         file.kind == FabricationFileKind::GerberX3
@@ -1051,12 +1068,13 @@ fn replay_requires_a_profile_and_job() {
     ));
 }
 
-/// A valid digest cannot repair repeated job paths or incorrect file metadata.
+/// A valid digest cannot repair repeated paths, incorrect file metadata,
+/// malformed dimensions or an inconsistent material stack.
 #[cfg(feature = "drc")]
 #[test]
 fn job_rows_must_match_each_file_once() {
     use sha2::{Digest, Sha256};
-    for change in 0..6 {
+    for change in 0..17 {
         let mut package = via_package();
         let job = package
             .files
@@ -1071,7 +1089,24 @@ fn job_rows_must_match_each_file_once() {
             2 => rows[0]["FileFormat"] = "Excellon".into(),
             3 => rows[0]["FileFunction"] = "Profile,NP".into(),
             4 => rows[0]["FilePolarity"] = "Negative".into(),
-            _ => value["GeneralSpecs"]["ProjectId"]["Name"] = "another-board".into(),
+            5 => value["GeneralSpecs"]["ProjectId"]["Name"] = "another-board".into(),
+            6 => value["GeneralSpecs"]["BoardThickness"] = 0.into(),
+            7 => value["GeneralSpecs"]["Size"]["X"] = (-1).into(),
+            8 => value["GeneralSpecs"]["Size"]["Y"] = "ten".into(),
+            9 => value["MaterialStackup"][1]["Thickness"] = 0.into(),
+            10 => {
+                value["MaterialStackup"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("Thickness")
+                    .unwrap();
+            }
+            11 => value["GeneralSpecs"]["LayerNumber"] = 3.into(),
+            12 => value["GeneralSpecs"]["BoardThickness"] = 4.into(),
+            13 => value["MaterialStackup"] = serde_json::Value::Null,
+            14 => value["GeneralSpecs"]["Size"] = serde_json::Value::Null,
+            15 => value["GeneralSpecs"]["Size"] = serde_json::json!([20, 10]),
+            _ => value["MaterialStackup"][0] = serde_json::json!(["Copper", 1, null]),
         }
         job.bytes = serde_json::to_vec(&value).unwrap();
         let entry = package
@@ -1730,4 +1765,120 @@ fn fabrication_manifest_multiplicity_has_one_diagnosis() {
         package.audit_cam_round_trip().issues,
         [Integrity(FabricationIntegrityIssue::MissingManifest)]
     );
+}
+
+/// A strictly positive copper thickness can underflow in binary64
+/// even when the total is ordinary. Do not write zero or drop the layer.
+#[test]
+fn job_rejects_underflowing_layer() {
+    let (circuit, mut layout, _) = via_board();
+    layout.stackup.layers[0].thickness = "1e-400".parse().unwrap();
+    assert!(layout.validate(&circuit).is_valid());
+    let report = layout
+        .materialize(
+            &circuit,
+            &hypercircuit::MaterializationContext::STRICT,
+            MaterializationOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        FabricationPackage::from_materialization(&layout, &report).unwrap_err(),
+        FabricationPackageError::InvalidDimension("MaterialStackup[0].Thickness".into())
+    );
+}
+
+/// Individual millimetre values can fit while the exact total overflows.
+#[test]
+fn job_reports_total_overflow_at_the_dimension() {
+    let (circuit, mut layout, _) = via_board();
+    for layer in &mut layout.stackup.layers {
+        layer.thickness = "1e308".parse().unwrap();
+    }
+    assert!(layout.validate(&circuit).is_valid());
+    let report = layout
+        .materialize(
+            &circuit,
+            &hypercircuit::MaterializationContext::STRICT,
+            MaterializationOptions::default(),
+        )
+        .unwrap();
+    let err = FabricationPackage::from_materialization(&layout, &report).unwrap_err();
+    assert_eq!(
+        err,
+        FabricationPackageError::Projection {
+            field: "GeneralSpecs.BoardThickness".into(),
+            source: hyperreal::Problem::OutOfRange,
+        }
+    );
+}
+
+/// Nonzero vertices can round successfully while an equal-X comparison
+/// still needs a proof. The exterior is linear so omitting Size is wrong.
+#[test]
+fn job_refuses_undecided_linear_extrema() {
+    let (_, mut layout, report) = via_board();
+    let x = Real::from(20) + symbolic::symbolic_zero();
+    let end = Point2::new(x, Real::from(10));
+    assert_eq!(
+        hypercircuit::BoardContour::polygon(vec![p(0, 0), p(20, 0), end.clone(), p(0, 10)])
+            .unwrap_err(),
+        hyperpath::LinePathSegmentError::PredicateUnresolved
+    );
+    // Separate the equal extrema so every edge has a decidable X difference.
+    layout.outline.exterior = vec![p(0, 0), p(20, 0), p(19, 5), end, p(0, 10)]
+        .try_into()
+        .unwrap();
+    let error = FabricationPackage::from_materialization(&layout, &report)
+        .expect_err("silently omitted Size");
+    assert!(
+        matches!(
+            error,
+            FabricationPackageError::UndecidedJobExtent {
+                field: "GeneralSpecs.Size.X",
+                vertex: 3,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+/// The exact total rounds to 0.3 although adding the rounded layers
+/// gives its successor. Positive subnormals must survive independently.
+#[cfg(feature = "drc")]
+#[test]
+fn job_rounds_each_source_once() {
+    let (circuit, mut layout, _) = via_board();
+    for (first, second, total) in [
+        ("0.1", "0.2", 0.3),
+        ("5e-324", "1", 1.0),
+        ("1", "1.7976931348623157e308", f64::MAX),
+    ] {
+        layout.stackup.layers[0].thickness = first.parse().unwrap();
+        layout.stackup.layers[1].thickness = second.parse().unwrap();
+        let report = layout
+            .materialize(
+                &circuit,
+                &hypercircuit::MaterializationContext::STRICT,
+                MaterializationOptions::default(),
+            )
+            .unwrap();
+        let package = FabricationPackage::from_materialization(&layout, &report).unwrap();
+        let job = package
+            .files
+            .iter()
+            .find(|file| file.kind == FabricationFileKind::GerberJob)
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&job.bytes).unwrap();
+        assert_eq!(
+            value["GeneralSpecs"]["BoardThickness"].as_f64(),
+            Some(total)
+        );
+        assert_eq!(
+            value["MaterialStackup"][0]["Thickness"].as_f64(),
+            Some(first.parse().unwrap())
+        );
+        let audit = package.audit_cam_round_trip();
+        assert!(audit.is_release_clean(), "{:?}", audit.issues);
+    }
 }

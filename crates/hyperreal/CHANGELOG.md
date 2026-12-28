@@ -4,6 +4,9 @@
 
 ### Certified enclosures
 
+- Add `Real::to_f64_rounded` for checked nearest-even binary64 projection.
+  Exact rationals round directly. Other inputs use the enclosure search
+  shared by the checked decimal formatters.
 - Keep interrupted samples out of permanent sine, cosine and tangent
   range decisions. Construction may finish a required probe even
   with a stop requested. Discard stopped evaluation samples as before.

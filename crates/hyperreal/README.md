@@ -373,6 +373,12 @@ obligations](verification/README.md).
 - Scientific notation is parsed directly rather than through floating point.
   `Rational` returns `Problem::Exhausted` before a short exponent-only input can
   force excessive eager storage; `Real` retains such extreme powers lazily.
+- Use `Real::to_f64_rounded(min_precision)` for a checked binary64
+  projection. It rounds to nearest with ties to even and can return signed
+  zero for nonzero inputs. Overflow, inconclusive refinement and cancellation
+  return errors. The precision floor limits requests, leaving total work
+  and storage uncapped. Use `to_f64_exact_dyadic` when a lossless view is
+  required and the value has recognized rational storage.
 - `Real::to_f32_lossy` and `to_f64_lossy` return `None` when no finite
   approximation can be produced. Stored rationals round to nearest with
   ties to even, including when a stop flag is set. Both `−2⁻¹⁰⁷⁵` and

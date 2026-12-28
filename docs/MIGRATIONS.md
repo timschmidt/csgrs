@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber Job dimensions (2026-12-27)
+
+Handle `FabricationPackageError::UndecidedJobExtent` when a linear
+exterior cannot be ordered. The diagnostic retains the field, exterior
+vertex, refinement need and decision stage. Inspect `Projection` for a
+scalar error such as overflow and `InvalidDimension` for a length that
+rounds to zero. Curved exteriors still omit `Size`.
+
+Regenerate packages and releases from their semantic source. CAM replay
+checks layer thicknesses and the board total for consistent rounding.
+Bundle verification reprojects the semantic dimensions and checks the
+ordered stackup. See [Gerber Job dimensions](../crates/hypercircuit/docs/manufacturing-release.md#gerber-job-dimensions).
+
+For scalar callers requiring a correctly rounded finite binary64 result,
+use `Real::to_f64_rounded(min_precision)` and handle signed underflow to
+zero when the domain requires a nonzero length.
+
 ## Hypercircuit fabrication inventory and CAM replay (2026-12-27)
 
 Use `FabricationIntegrityIssue::Manifest` to inspect the schema family

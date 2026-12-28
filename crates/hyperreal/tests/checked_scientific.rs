@@ -1,4 +1,5 @@
-//! Certified scientific-output acceptance with exact literals and independent MPFR brackets.
+//! Scientific and binary64 rounding tests with exact literals. Scientific
+//! output also has independent MPFR brackets.
 //!
 //! The finite corpus separates rounding correctness, presentation case, unresolved
 //! zero, ambiguous rounding, resource rejection and abort/retry. MPFR oracle
@@ -372,4 +373,60 @@ fn native_scientific_stop_survives_folding_and_retry() {
     stop.store(false, Ordering::Relaxed);
     assert_eq!(format!("{value:.3E}"), "-1.571E0");
     assert_eq!(format!("{value:.3e}"), "-1.571e0");
+}
+
+/// Resolve even ties on both sides of an odd significand, including
+/// underflow, and separate the finite maximum from overflow.
+#[test]
+fn checked_binary64_endpoints() {
+    let unit = Real::from(1_u64 << 53);
+    for (add, bits) in [(1, 0), (3, 2)] {
+        let midpoint = ((&unit + Real::from(add)) / unit.clone()).unwrap();
+        let expected = f64::from_bits(1.0_f64.to_bits() + bits);
+        assert_eq!(midpoint.to_f64_rounded(0), Ok(expected));
+        assert_eq!((-midpoint).to_f64_rounded(0), Ok(-expected));
+    }
+    let half = (Real::try_from(f64::from_bits(1)).unwrap() / Real::from(2)).unwrap();
+    assert_eq!(half.to_f64_rounded(0).unwrap().to_bits(), 0);
+    assert_eq!(
+        (-half.clone()).to_f64_rounded(0).unwrap().to_bits(),
+        1 << 63
+    );
+    assert_eq!(
+        (half * Real::from(3)).to_f64_rounded(0),
+        Ok(f64::from_bits(2))
+    );
+    let max = Real::try_from(f64::MAX).unwrap();
+    assert_eq!(max.to_f64_rounded(0), Ok(f64::MAX));
+    assert_eq!(
+        (max * Real::from(2)).to_f64_rounded(0),
+        Err(Problem::OutOfRange)
+    );
+    assert_eq!(Real::zero().to_f64_rounded(1), Err(Problem::OutOfRange));
+    assert_eq!(
+        Real::one().to_f64_rounded(i32::MIN),
+        Err(Problem::Exhausted)
+    );
+}
+
+/// Neither a warm approximation nor a previous successful proof bypasses
+/// a caller's floor or cancellation. A wider retry can resolve a close tie.
+#[test]
+fn checked_binary64_refinement() {
+    assert_eq!(
+        unresolved_zero().to_f64_rounded(-256),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(Real::pi().to_f64_rounded(-128), Ok(std::f64::consts::PI));
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut value =
+        unresolved_zero() + scalar("1.000000000000000111022302462515654042363166809082031251");
+    value.abort(flag.clone());
+    let _ = value.to_f64_lossy();
+    assert_eq!(value.to_f64_rounded(-80), Err(Problem::Exhausted));
+    assert_eq!(value.to_f64_rounded(-256), Ok(1.0_f64.next_up()));
+    flag.store(true, Ordering::Relaxed);
+    assert_eq!(value.to_f64_rounded(-256), Err(Problem::Exhausted));
+    flag.store(false, Ordering::Relaxed);
+    assert_eq!(value.to_f64_rounded(-256), Ok(1.0_f64.next_up()));
 }

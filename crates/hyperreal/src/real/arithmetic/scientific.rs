@@ -1,4 +1,4 @@
-//! Checked scientific output from exact rational rounding certificates.
+//! Checked scientific output and the shared decimal and binary rounding search.
 
 use super::Real;
 use crate::{Problem, Rational, ZeroKnowledge};
@@ -21,7 +21,7 @@ const MAX_REFINEMENT_BITS: i32 = 1_000_000;
 /// Maximum bit length of either exact rational part admitted to rounding arithmetic.
 pub(super) const MAX_RATIONAL_BITS: u64 = 4_000_000;
 
-/// Checked scientific formatting and the shared enclosure-to-string certificate search.
+/// Checked scientific formatting and the shared enclosure certificate search.
 impl Real {
     /// Return a certified, rounded scientific decimal or a typed failure.
     ///
@@ -75,33 +75,34 @@ impl Real {
         min_precision: i32,
         case: ScientificCase,
     ) -> Result<String, Problem> {
-        self.try_decimal_rounding(decimal_places, min_precision, |value| {
+        self.certify_rounding(decimal_places, min_precision, |value| {
             round_rational(value, decimal_places, case)
         })
     }
 
-    /// Certify a formatting string by exact value or agreement of enclosing endpoint strings.
+    /// Certify a rounded output by exact value or agreement at both endpoints.
+    /// Pass zero decimal places for a binary projection.
     /// Validate requests first, then use exact rationals before checking abort.
     /// Other values check abort, consult structural zero, and request scaled
     /// rational enclosures at 0, -16, -40, ... clamped to min_precision.
     ///
-    /// The callback must be sound on each Rational, with equal endpoint strings
-    /// implying identical output throughout the enclosed interval. The
-    /// callers supply nearest-even rounding with distinguishable notation regions;
-    /// this is not valid for an arbitrary string-valued callback. Callback errors
-    /// propagate immediately. Enclosure-based success is rechecked for cancellation.
+    /// The callback must be sound on each Rational, with equal endpoint results
+    /// implying identical output throughout the enclosed interval. Each
+    /// caller uses nearest-even rounding and distinguishes notation regions
+    /// or overflow. Callback errors propagate immediately. A final check
+    /// rejects cancellation before returning an enclosure-based result.
     ///
-    /// Only enclosures requested in this search set nonzero_proved: a cached
-    /// sign alone does not turn UnknownZero into Exhausted. Reaching the floor
-    /// returns the former if no enclosure excluded zero, otherwise the latter.
-    /// Failed interval production is Exhausted. Guards bound requests, not the
-    /// entire cost of structural analysis or one underlying approximation.
-    pub(super) fn try_decimal_rounding(
+    /// Only enclosures requested in this search set `nonzero_proved`.
+    /// At the floor, return UnknownZero if none excluded zero, even with
+    /// a cached sign. Otherwise return Exhausted. Failed interval production
+    /// also gives Exhausted. Guards limit requests. The work needed for
+    /// structural analysis or one approximation remains unbounded.
+    pub(in crate::real) fn certify_rounding<T: Eq>(
         &self,
         decimal_places: usize,
         min_precision: i32,
-        round: impl Fn(&Rational) -> Result<String, Problem>,
-    ) -> Result<String, Problem> {
+        round: impl Fn(&Rational) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
         if min_precision > 0 {
             return Err(Problem::OutOfRange);
         }
@@ -129,17 +130,15 @@ impl Real {
                 .ok_or(Problem::Exhausted)?;
             if lower.sign() == Sign::Plus || upper.sign() == Sign::Minus {
                 nonzero_proved = true;
-                let lower_text = round(&lower)?;
-                let upper_text = round(&upper)?;
-                // All callers use monotone nearest-even rounding within each
-                // notation region. Adaptive fixed/scientific regions have
-                // distinct spellings, so equal endpoint strings certify every
-                // enclosed value and its notation choice.
-                if lower_text == upper_text {
+                let lower_output = round(&lower)?;
+                let upper_output = round(&upper)?;
+                // Each decimal notation has distinct spellings. Binary64
+                // overflow is also contiguous on this single side of zero.
+                if lower_output == upper_output {
                     return if self.is_aborted() {
                         Err(Problem::Exhausted)
                     } else {
-                        Ok(lower_text)
+                        Ok(lower_output)
                     };
                 }
             }

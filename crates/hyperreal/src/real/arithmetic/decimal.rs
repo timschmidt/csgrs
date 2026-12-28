@@ -32,7 +32,7 @@ impl Real {
         decimal_places: usize,
         min_precision: i32,
     ) -> Result<String, Problem> {
-        self.try_decimal_rounding(decimal_places, min_precision, |value| {
+        self.certify_rounding(decimal_places, min_precision, |value| {
             if let Some(rounded) = scaled_word(value, decimal_places) {
                 return fixed_word_text(value.is_negative(), rounded, decimal_places);
             }
@@ -77,7 +77,7 @@ impl Real {
         decimal_places: usize,
         min_precision: i32,
     ) -> Result<String, Problem> {
-        self.try_decimal_rounding(decimal_places, min_precision, |value| {
+        self.certify_rounding(decimal_places, min_precision, |value| {
             round_adaptive(value, decimal_places)
         })
     }

@@ -339,6 +339,14 @@ fn arc_board_profile_materializes_exactly_and_emits_cam_arcs() {
     }
 
     let package = FabricationPackage::from_materialization(&layout, &materialized).unwrap();
+    let job = package
+        .files
+        .iter()
+        .find(|file| file.kind == FabricationFileKind::GerberJob)
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&job.bytes).unwrap();
+    assert!(value["GeneralSpecs"].get("Size").is_none());
+    assert!(value["GeneralSpecs"]["BoardThickness"].as_f64().unwrap() > 0.0);
     let profile = package
         .files
         .iter()
