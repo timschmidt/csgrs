@@ -659,8 +659,10 @@ impl RecursiveQuadraticField {
     }
 
     /// Import the first matching base axis, keeping all repeated axes
-    /// and positive radicals in their original order. The lookup compares
-    /// the same compact witnesses as [`recursive_quadratic_source_union`].
+    /// and positive radicals in their original order. Match source identities
+    /// as in [`recursive_quadratic_source_union`]. When that proof supplies
+    /// a point missing from the base, retain it on the imported value.
+    /// The original field, its source intervals and other values stay unchanged.
     ///
     /// A missing axis or unavailable native construction gives decided
     /// absence. A refused source union stops the lookup with its reason.
@@ -670,7 +672,7 @@ impl RecursiveQuadraticField {
     ) -> Classification<Option<RecursiveQuadraticValue>> {
         let base = self.retained_base();
         recursive_quadratic_source_union(&base.sources, std::slice::from_ref(source)).map(
-            |(_, source_axes, target_axes)| {
+            |(sources, source_axes, target_axes)| {
                 let axis = source_axes
                     .iter()
                     .position(|axis| *axis == target_axes[0])?;
@@ -679,7 +681,13 @@ impl RecursiveQuadraticField {
                     axis,
                     &[Real::zero(), Real::one()],
                 )?;
-                self.lift(&recursive_quadratic_rational_value(base, polynomial)?)
+                let value = self.lift(&recursive_quadratic_rational_value(base, polynomial)?)?;
+                if base.source_real_witnesses[axis].is_none()
+                    && let Some(point) = sources[target_axes[0]].exact_point_witness()
+                {
+                    let _ = value.witness_cache().set(point.clone());
+                }
+                Some(value)
             },
         )
     }
@@ -1358,8 +1366,11 @@ impl RecursiveQuadraticValue {
         cache.get().cloned()
     }
 
-    /// Evaluate using exact scalars for the axes and radicals that contribute.
-    /// Returns `None` when a required witness or real square root is unavailable.
+    /// Recompute from the contributing axes and radicals, bypassing this
+    /// value's own cache. A point proved only during a later axis import
+    /// can be available through [`Self::exact_real_value_with_retained_witnesses`]
+    /// even when the original base lacks it. Returns `None` if a required
+    /// witness or real square root is unavailable.
     pub fn compute_exact_real_witness(&self) -> Option<Real> {
         /// Evaluate a dense row-major tensor using the scalar witnesses for its contributing axes.
         fn tensor_value(
@@ -3339,16 +3350,81 @@ pub fn recursive_rebase_field_preserving_base(
     Some((target, source_base, embeddings))
 }
 
-/// Assign one axis per equal root representation after optional low-degree
-/// compaction. Visit the first tuple before the second. The result contains
-/// the ordered sources and one index per input occurrence in each tuple.
-/// Equality here does not decide whether arbitrary algebraic numbers agree.
+/// Find the first retained selection of this source. A changed equation
+/// can arise from point compaction. Without a point, compare only matching
+/// equations. A missing equality proof leaves the axes separate, while a
+/// resource denial stops the union before another comparison can run.
+fn matching_source_axis(
+    sources: &[AlgebraicRootRepresentation],
+    candidate: &AlgebraicRootRepresentation,
+) -> Result<Option<usize>, UncertaintyReason> {
+    for (axis, existing) in sources.iter().enumerate() {
+        if existing.constraint_index != candidate.constraint_index
+            || existing.symbol != candidate.symbol
+            || existing.interval_index != candidate.interval_index
+        {
+            continue;
+        }
+        if existing == candidate {
+            return Ok(Some(axis));
+        }
+        if existing.exact_point_witness().is_none() && candidate.exact_point_witness().is_none() {
+            if existing.polynomial_coefficients != candidate.polynomial_coefficients {
+                continue;
+            }
+            // Nested or disjoint isolators need no Sturm row.
+            if let Some(order) = crate::algebraic::compare_admitted_algebraic_root_representations(
+                existing,
+                candidate,
+                PredicatePolicy::STRICT,
+            )
+            .ordering
+            {
+                if order.is_eq() {
+                    return Ok(Some(axis));
+                }
+                continue;
+            }
+        }
+        // Compare points by incidence, or count common roots in the
+        // intersection. There is no need to order the difference.
+        let shared = crate::algebraic::admitted_represented_roots_share_isolated_common_root(
+            existing,
+            candidate,
+            PredicatePolicy::STRICT,
+        );
+        if crate::work_budget::exhaustion().is_some() {
+            return Err(UncertaintyReason::BudgetExhausted);
+        }
+        match shared {
+            Ok(true) => return Ok(Some(axis)),
+            Err(SturmError::StorageUnavailable) => {
+                return Err(UncertaintyReason::StorageUnavailable);
+            }
+            Ok(false) | Err(_) => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Form the ordered union of two upstream-isolated source tuples and
+/// return a target axis index for every occurrence in each tuple.
 ///
-/// Reserve the tuple and both maps before inspecting roots. A length overflow,
-/// refused reservation or failed equation copy (including a compact witness) gives
-/// [`UncertaintyReason::StorageUnavailable`]. Poll for stopped work before
-/// construction, between roots and before publication. No partial map escapes.
-/// These reservations do not bound the scalar work of witness discovery.
+/// Visit the first tuple before the second. After optional low-degree
+/// compaction, reuse an axis only for the same constraint, symbol and root
+/// ordinal. Identical representations share an axis. For changed brackets
+/// of the same equation or a point witness, require a strict equality proof.
+/// Keep the first position and prefer a proved point over an interval.
+/// Separate axes do not establish distinct values or independence.
+///
+/// Replay local evidence, relying on upstream isolation for interval-only
+/// inputs. Invalid evidence gives [`UncertaintyReason::Unsupported`] and
+/// an open validation gives [`UncertaintyReason::Predicate`]. Reserve the
+/// tuple and both maps before inspecting roots. Checked reservation and
+/// copy failures give [`UncertaintyReason::StorageUnavailable`]. Stopped
+/// work gives [`UncertaintyReason::BudgetExhausted`]. No partial map
+/// escapes. Scalar work, comparison scratch and memory are not bounded
+/// by the tuple lengths alone.
 pub fn recursive_quadratic_source_union(
     first: &[AlgebraicRootRepresentation],
     second: &[AlgebraicRootRepresentation],
@@ -3372,17 +3448,45 @@ pub fn recursive_quadratic_source_union(
             if crate::work_budget::exhaustion().is_some() {
                 return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
             }
-            let candidate = compact.as_ref().unwrap_or(source);
-            let axis = match sources.iter().position(|existing| existing == candidate) {
-                Some(axis) => axis,
-                None => {
-                    sources.push(match compact {
-                        Some(root) => root,
-                        None => decided!(coefficient_storage(copy_represented_root(source))),
-                    });
-                    sources.len() - 1
+            // Compaction replays the source and its chosen factor. A source
+            // retained verbatim still needs its own local evidence checked.
+            if compact.is_none() {
+                if !source.is_valid() {
+                    return Classification::Uncertain(UncertaintyReason::Unsupported);
                 }
+                let valid = crate::algebraic::strict_root_payload_validity(source);
+                if crate::work_budget::exhaustion().is_some() {
+                    return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+                }
+                match valid {
+                    Some(true) => {}
+                    Some(false) => {
+                        return Classification::Uncertain(UncertaintyReason::Unsupported);
+                    }
+                    None => return Classification::Uncertain(UncertaintyReason::Predicate),
+                }
+            }
+            let candidate = compact.as_ref().unwrap_or(source);
+            let axis = match matching_source_axis(&sources, candidate) {
+                Ok(Some(axis)) => axis,
+                Ok(None) => sources.len(),
+                Err(reason) => return Classification::Uncertain(reason),
             };
+            let append = axis == sources.len();
+            if append
+                || (candidate.exact_point_witness().is_some()
+                    && sources[axis].exact_point_witness().is_none())
+            {
+                let owned = match compact {
+                    Some(root) => root,
+                    None => decided!(coefficient_storage(copy_represented_root(source))),
+                };
+                if append {
+                    sources.push(owned);
+                } else {
+                    sources[axis] = owned;
+                }
+            }
             axes.push(axis);
         }
     }

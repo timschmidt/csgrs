@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Refined root axes and point witnesses (28 December 2026)
+
+Keep the first source position after a strict equality proof and use
+a later point there when available. The [original source union](#selected-source-unions-27-december-2026)
+split a refined ∛2 interval and two descriptions of 1/257 at
+`bdf28f860`. Replaying the point and checking its incidence in the
+other selection suffices. Nested brackets of the same equation need
+only containment. For other overlapping brackets of that equation
+check the common-root count on their half-open intersection.
+
+Nine optimized pairs on shared CPU 3 alternated order after eight
+warmups per case. The harness built and dropped both index maps and
+the union of two prepared singletons 256 times per batch. Times are
+median batch microseconds. Requested allocation totals and extra
+live peaks are bytes per call.
+
+| Inputs | Axes before → after | Total before → after | Peak both | µs before → after |
+| --- | ---: | ---: | ---: | ---: |
+| ∛2 and copy | 1 → 1 | 112,016 → 112,016 | 1,344 | 40,110 → 38,931 |
+| ∛2 and nested bracket | 2 → 1 | 112,176 → 111,984 | 1,344 | 39,481 → 36,285 |
+| Same nested pair with different ordinals | 2 → 2 | 112,176 → 112,176 | 1,344 | 39,476 → 39,074 |
+| Point 1/257 first | 2 → 1 | 56,304 → 56,112 | 1,248 | 19,821 → 18,007 |
+| Point 1/257 second | 2 → 1 | 56,304 → 56,304 | 1,152 | 19,843 → 18,091 |
+| √2 and copy | 1 → 1 | 4,368 → 4,368 | 2,192 | 3,798 → 4,055 |
+| Opposite square roots | 2 → 2 | 4,520 → 4,520 | 2,144 | 3,882 → 4,002 |
+
+All timing ranges overlap. Three outputs changed so their timings
+measure different results. The development harness grew 110,136
+bytes over the parent. The trial using the full difference-ordering
+path grew 573,952 bytes. The narrower proof avoids linking that path
+and kept the same seven trial outcomes. No shipped size, stack,
+allocator overhead or general speed claim follows. Optional compact
+factor discovery still accounts for substantial allocation traffic.
+
 ### Rectangular affine rank (28 December 2026)
 
 Keep one rectangular Bareiss pass for multiple stored rational rows.

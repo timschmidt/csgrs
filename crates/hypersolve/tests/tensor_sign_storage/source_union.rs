@@ -235,3 +235,25 @@ fn source_union_replays_interrupted_selection_and_join() {
         assert_eq!(policy.policy.observed.get(), 0);
     }
 }
+
+/// Both half-open isolators own ∛2 but neither contains the other. After
+/// retaining the first cubic, refuse the common-root proof's coefficient
+/// copy. A refused comparison must not silently publish a second axis.
+#[test]
+fn source_union_intersection_proof_retries_without_splitting_the_axis() {
+    use hypersolve::recursive_quadratic_field::recursive_quadratic_source_union;
+    let cubic = [-2, 0, 0, 1];
+    let first = [support::root(&cubic, 1.into(), support::q(3, 2))];
+    let second = [support::root(&cubic, support::q(5, 4), 2.into())];
+    for (a, b) in [(&first, &second), (&second, &first)] {
+        let join = || recursive_quadratic_source_union(a, b);
+        assert_eq!(
+            support::uncertain(refuse_matching_row::<Real, _>(4, 1, join)),
+            UncertaintyReason::StorageUnavailable
+        );
+        let (axes, left, right) = support::decided(join());
+        assert_eq!(&axes, a);
+        assert_eq!(left, [0]);
+        assert_eq!(right, left);
+    }
+}

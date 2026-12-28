@@ -435,6 +435,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
 - `represent_univariate_algebraic_roots` and
   `validate_algebraic_root_representation` create and check retained isolated
   roots.
+- `recursive_quadratic_source_union` maps two ordered tuples of isolated
+  roots into a shared set of axes. It checks the source constraint,
+  symbol and root ordinal before sharing a coordinate. A refined interval
+  or a later point can still name the same axis after an exact proof.
+  A joined field keeps the point without modifying either original field.
+  Distinct axes can still represent equal values.
 - `compare_algebraic_root_representations`, affine/Möbius/binary transforms,
   polynomial images, rational images, and arithmetic reports operate without
   first lowering roots to primitive floats.

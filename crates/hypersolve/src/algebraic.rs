@@ -668,7 +668,7 @@ pub fn compare_algebraic_root_representations(
 /// Compare previously validated selections by source identity, exact witnesses,
 /// separated bounds or containment of singleton isolators for the same polynomial.
 /// The caller supplies a certified-only ordering policy.
-fn compare_admitted_algebraic_root_representations(
+pub(super) fn compare_admitted_algebraic_root_representations(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
@@ -1434,7 +1434,7 @@ fn affine_candidates(
 /// Compare admitted points by value or incidence. For two proper intervals,
 /// count common roots in their half-open intersection. Failure to order the
 /// bounds leaves the question open. A refused proof row stops this attempt.
-fn admitted_represented_roots_share_isolated_common_root(
+pub(super) fn admitted_represented_roots_share_isolated_common_root(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,

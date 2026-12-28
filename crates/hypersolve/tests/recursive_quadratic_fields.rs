@@ -20,6 +20,7 @@ use hypersolve::radical_expression::TwoSquareRootExpression;
 use hypersolve::recursive_quadratic_field::*;
 use hypersolve::{BivariatePolynomial, DenseTensorPolynomial};
 use support::*;
+include!("support/hidden_positive.rs");
 
 /// Both speed tensors must have one dimension per source, including for the empty tuple.
 #[test]
@@ -1702,4 +1703,217 @@ fn direct_embedding_preserves_the_selected_cubic_under_a_generator() {
         assert_sign(moved.sign(&policy), RealSign::Positive);
         assert_eq!(policy.approximations(), 0);
     }
+}
+
+/// A refinement of the selected cube root remains the original coordinate,
+/// even after the interval endpoints cease to match the stored representation.
+#[test]
+fn source_union_reuses_a_refined_cubic_coordinate() {
+    let source = cube_root_two();
+    let field = decided(RecursiveQuadraticField::base(
+        vec![source.clone()],
+        constant_tensor(1, real(1)),
+        constant_tensor(1, real(1)),
+    ))
+    .unwrap();
+    let refined = base_arc(&field).source_box(8).unwrap();
+    assert_ne!(refined[0].interval, source.interval);
+    let (axes, left, right) = decided(recursive_quadratic_source_union(
+        std::slice::from_ref(&source),
+        &refined,
+    ));
+    assert_eq!(left, right);
+    assert_eq!(axes.len(), 1);
+    let imported = decided(field.retained_root_value(&refined[0])).unwrap();
+    let original = decided(field.retained_root_value(&source)).unwrap();
+    assert!(imported.subtract(&original).unwrap().is_structurally_zero());
+}
+
+/// The only real root of 257³x³ − 1 is 1/257. Its denominator is outside
+/// the bounded rational proposal search. A separately proved point can
+/// still supply this same coordinate and must survive either input order.
+#[test]
+fn source_union_preserves_a_late_point_beyond_the_compaction_search() {
+    let root = selected_root(
+        vec![real(-1), real(0), real(0), real(257_i64.pow(3))],
+        real(0),
+        real(1),
+        7,
+    )
+    .unwrap();
+    let point = fraction(1, 257);
+    let mut proved = root.clone();
+    proved.interval.exact_root = Some(point.clone());
+    assert!(proved.has_valid_local_evidence());
+    let field = |source| {
+        decided(RecursiveQuadraticField::base(
+            vec![source],
+            constant_tensor(1, real(1)),
+            constant_tensor(1, real(1)),
+        ))
+        .unwrap()
+    };
+    let original = field(root.clone());
+    let known = field(proved.clone());
+    let a = decided(original.retained_root_value(&root)).unwrap();
+    let b = decided(known.retained_root_value(&proved)).unwrap();
+    let tower = original
+        .extension(original.constant(real(3)).unwrap())
+        .unwrap();
+    let lifted = decided(tower.retained_root_value(&proved)).unwrap();
+    assert!(lifted.field().same_field(&tower));
+    assert_value(&lifted, &point);
+    assert!(
+        lifted
+            .subtract(&tower.lift(&a).unwrap())
+            .unwrap()
+            .is_structurally_zero()
+    );
+
+    let bare = std::slice::from_ref(&root);
+    let witnessed = std::slice::from_ref(&proved);
+    for (a, b) in [(bare, witnessed), (witnessed, bare)] {
+        let (axes, left, right) = decided(recursive_quadratic_source_union(a, b));
+        assert_eq!(left, right);
+        assert_eq!(axes.len(), 1);
+        assert_eq!(axes[0].exact_point_witness(), Some(&point));
+        assert!(axes[0].has_valid_local_evidence());
+        assert_eq!(axes[0].constraint_index, 7);
+        assert_eq!(axes[0].symbol, root.symbol);
+        assert_eq!(axes[0].interval_index, root.interval_index);
+    }
+
+    use hypersolve::selected_polynomial_field::SelectedPolynomialField;
+    let first = SelectedPolynomialField::from_recursive(original.clone());
+    let second = SelectedPolynomialField::from_recursive(known);
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        for (left, right) in [(&first, &second), (&second, &first)] {
+            let joined = decided(left.joined_with(right, &policy).unwrap());
+            let x = joined.embed_recursive(&a).unwrap();
+            let y = joined.embed_recursive(&b).unwrap();
+            let base = base_arc(&x.field());
+            assert_eq!(base.sources().len(), 1);
+            assert_eq!(base.source_real_witnesses(), [Some(point.clone())]);
+            assert!(x.subtract(&y).unwrap().is_structurally_zero());
+            assert_value(&x.multiply(&y).unwrap(), &fraction(1, 257 * 257));
+        }
+        assert_eq!(policy.approximations(), 0);
+    }
+    assert_eq!(base_arc(&original).sources(), bare);
+    assert_eq!(base_arc(&original).source_real_witnesses(), [None]);
+    assert!(a.exact_real_value_with_retained_witnesses().is_none());
+}
+
+/// A copied validation flag cannot admit a later point off the defining cubic.
+#[test]
+fn source_union_rejects_a_stale_point_before_it_can_replace_an_axis() {
+    let valid = cube_root_two();
+    let mut stale = valid.clone();
+    stale.interval.exact_root = Some(fraction(3, 2));
+    assert!(stale.is_valid());
+    assert!(!stale.has_valid_local_evidence());
+    assert_eq!(
+        recursive_quadratic_source_union(&[valid], &[stale]),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    );
+}
+
+/// Constraint, symbol and isolator ordinal are independent parts of provenance.
+/// The same real value under different source labels must stay traceable.
+#[test]
+fn source_union_preserves_each_distinct_origin() {
+    let root = cube_root_two();
+    let mut constraint = root.clone();
+    constraint.constraint_index += 1;
+    let mut symbol = root.clone();
+    symbol.symbol = hypersolve::SymbolId(11);
+    let mut ordinal = root.clone();
+    ordinal.interval_index += 1;
+    let row = [root, constraint, symbol, ordinal];
+    let (axes, left, right) = decided(recursive_quadratic_source_union(&row, &row));
+    assert_eq!(axes, row);
+    assert_eq!(left, [0, 1, 2, 3]);
+    assert_eq!(right, left);
+}
+
+/// x³ − 3x + 1 has a root in each of (0, 1] and (1, 2].
+/// The wider positive isolators overlap between 3/4 and 5/4, but
+/// neither root belongs to that overlap. Give both the same labels.
+#[test]
+fn source_union_does_not_identify_overlapping_conjugate_brackets() {
+    let equation = [1, -3, 0, 1].map(real);
+    let left = selected_root(equation.to_vec(), real(0), fraction(5, 4), 8).unwrap();
+    let right = selected_root(equation.to_vec(), fraction(3, 4), real(2), 8).unwrap();
+    let (axes, a, b) = decided(recursive_quadratic_source_union(&[left], &[right]));
+    assert_eq!(axes.len(), 2);
+    assert_eq!(a, [0]);
+    assert_eq!(b, [1]);
+}
+
+/// The exact point 1/257 is excluded from the open left end of the
+/// other selection of (257x − 1)(x³ − 2), which owns only ∛2.
+#[test]
+fn source_union_respects_the_excluded_endpoint_before_and_after_compaction() {
+    let point = fraction(1, 257);
+    let equation = [2, -514, 0, -1, 257].map(real);
+    let cube = selected_root(equation.to_vec(), point.clone(), real(2), 9).unwrap();
+    let mut singleton = selected_root(equation.to_vec(), real(0), point.clone(), 9).unwrap();
+    singleton.interval.exact_root = Some(point);
+    let pair = [cube, singleton];
+    let (axes, a, b) = decided(recursive_quadratic_source_union(&pair, &pair));
+    assert_eq!(axes.len(), 2);
+    assert_eq!(a, [0, 1]);
+    assert_eq!(b, a);
+    assert!(axes[0].exact_point_witness().is_none());
+    assert!(axes[1].exact_point_witness().is_some());
+}
+
+/// Direct point incidence suffices in both directions. An equation change
+/// during compaction must not initiate a search by refining the isolator.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn source_union_point_replay_uses_only_exact_rational_comparisons() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+    let root = selected_root(
+        vec![real(-1), real(0), real(0), real(257_i64.pow(3))],
+        real(0),
+        real(1),
+        7,
+    )
+    .unwrap();
+    let mut proved = root.clone();
+    proved.interval.exact_root = Some(fraction(1, 257));
+    let pair = [root, proved];
+    for (a, b) in [(&pair[..1], &pair[1..]), (&pair[1..], &pair[..1])] {
+        dispatch_trace::reset();
+        let attempt = with_budget(WorkBudget::ZERO, || {
+            dispatch_trace::with_recording(|| recursive_quadratic_source_union(a, b))
+        });
+        let trace = dispatch_trace::take_trace();
+        let (sources, left, right) = decided(attempt.result.unwrap());
+        assert_eq!(sources.len(), 1);
+        assert_eq!(left, right);
+        let paths: Vec<_> = trace
+            .dispatch
+            .iter()
+            .filter(|e| e.layer == "hyperlimit" && e.operation == "compare_reals")
+            .map(|e| (e.path, e.count))
+            .collect();
+        assert_eq!(paths, [("exact-rational", 13)]);
+    }
+}
+
+/// A live linear equation with a masked nonzero residual at the supplied
+/// point leaves validation open. A stored valid flag cannot decide it.
+#[test]
+fn source_union_keeps_unresolved_point_validation_distinct_from_refutation() {
+    let mut point = selected_root(vec![real(0), real(1)], real(-1), real(1), 7).unwrap();
+    point.interval.exact_root = Some(real(0));
+    point.polynomial_coefficients[0] = hidden_positive();
+    assert!(point.is_valid());
+    assert_eq!(
+        recursive_quadratic_source_union(&[], &[point]),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
 }

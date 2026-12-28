@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected root identity in field joins (2026-12-28)
+
+Use both index maps returned by `recursive_quadratic_source_union`.
+A refined isolator or an independently proved point may now share the
+original axis. The first occurrence sets its position. A later proved
+point can replace the interval representation there. Compare source
+labels separately from scalar equality. The union checks local evidence
+and still requires upstream isolation of interval-only inputs.
+
+Handle `Unsupported` for invalid records and `Predicate` for unresolved
+local validation, alongside the existing resource outcomes. For a
+retained root import, use `exact_real_value_with_retained_witnesses()`
+to consult the point learned by the imported value. Recomputing from
+the unchanged original base alone can still lack that point.
+
 ## Affine rank evidence (2026-12-28)
 
 Replace `ExactAffineRankStatus::Undecided` and the report's optional

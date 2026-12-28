@@ -65655,6 +65655,64 @@ Local evidence branch `rustdoc-tall-rank-20261228` at
 `8e68dc8d85aebb9dcdd5b6cf42ce2f1e4fb10a71` retains `docs/evidence/2026-12-28-tall-rank`
 (108 files, 380,175 bytes, digest `4b59f1bda221063b52caf7a14dd290d60fb40afff1c5259d5013592245a3e9bc`).
 
+## Refined source axes and retained points (28 December 2026)
+
+Revisited Hypersolve selected root evidence, compaction, source union,
+base imports, native joins and their Hypercurve consumers. Reviewed
+`crates/hypersolve/tests/tensor_sign_storage/source_union.rs` throughout
+and the changed paths in `algebraic.rs`, `recursive_quadratic_field.rs`
+and `recursive_quadratic_fields.rs`. These partial reviews leave other
+paths open. P3, P4, P6, P8–P11, P19, P30 and P35–P37 apply to admitted
+isolated coordinates and resource refusals during composition.
+
+At `bdf28f860`, 20 related tests passed. Three new tests failed.
+Refining ∛2 eight times split one source into two axes. The same
+happened when one copy of the root of 257³x³ − 1 on (0,1] acquired
+a point witness outside the rational search. A stale validity flag
+also let a false point at 3/2 through on the ∛2 source.
+
+Replay local evidence before reuse. Keep constraint, symbol and
+ordinal separate from scalar equality. Within those labels use
+strict point incidence across compaction or compare selections
+of the same equation, counting roots in an overlapping half-open
+intersection when needed. Keep the first position and prefer a
+proved point. Imports retain newly learned points on the value.
+The old field stays unchanged. Interval-only inputs still require
+upstream isolation. Lack of a match proves no independence.
+
+Added eight tests covering these failures, both operand orders
+and policies for joined multiplication, a lifted import, distinct
+origins, overlapping conjugates, excluded endpoints, unresolved
+validation, dispatch and a refused counting row followed by retry.
+All 29 focused tests and 15 Hypercurve tests passed. The point
+case used 13 exact rational comparisons in each order with zero
+refinement budget. See the [measurements](feature-tradeoffs.md#refined-root-axes-and-point-witnesses-28-december-2026)
+for seven cases, including slower medians on both square-root
+controls. The narrower proof kept both copy traces unchanged
+from the parent. Three result shapes changed. Compaction cost
+and general work and memory bounds remain open.
+
+Passed 1,385 debug tests with tracing and proposal support, 412
+optimized checks, 11 guide and residual tests, 1,845 all-feature
+checks across selected suites including downstream tests, 23
+certification benchmark smoke cases and dispatch tracing. Counts
+overlap. Formatting, targeted Clippy, fuzz checking, public and
+private docs, rendered pages, expansion and inventory checks passed.
+Matched 1,749 documented tests across 31 harnesses and checked both
+benches and two examples. The source scan found literal comments
+on 102,392 of 104,213 declarations and all 1,265 block-local items.
+The balance comprised 1,818 inner comments and three README
+inclusions. Matched 115 integration digests and updated interval
+candidates. Repository-wide semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-field-axes-20261228` at
+`cb806a5f936a90d387201b3c220ce43d88f5077f` retains `docs/evidence/2026-12-28-field-axes`
+(109 files, 452,144 bytes, digest `dd4db016285e3e09a842a97a3cbb2a7617ba49210df3e1fd5ffcc529d5c4c056`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66396,10 +66454,12 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [rectangular rank](#rectangular-affine-rank-and-unresolved-minors-28-december-2026),
-check selected source identity when joining axes in
-`crates/hypersolve/src/recursive_quadratic_field.rs` and retention of optional
-point witnesses across retries. Continue reconciling partial reviews
+After [source joins](#refined-source-axes-and-retained-points-28-december-2026),
+check remapped axes and radicands in `recursive_rebase_field_preserving_base`,
+`recursive_rebase_value_preserving_base` and `recursive_embed_foreign_field`
+in `crates/hypersolve/src/recursive_quadratic_field.rs`. Test in-range
+maps to a different root and changed public embedding records.
+Continue reconciling partial reviews
 with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
