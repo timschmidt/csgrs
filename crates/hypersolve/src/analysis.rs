@@ -8,7 +8,7 @@ use std::collections::TryReserveError;
 use std::convert::Infallible;
 
 use crate::affine::AffineResidual;
-use crate::eval::{EvalError, EvaluationContext, ResidualEvaluation, positive_part};
+use crate::eval::{EvalError, EvaluationContext, ResidualEvaluation};
 use crate::model::{ConstraintKind, Problem};
 use crate::polynomial::{QuadraticResidual, UnivariateQuadraticResidual};
 use crate::symbolic::{Expr, ExprDegree, ExprEvalError, ExprFacts, SymbolId};
@@ -431,7 +431,8 @@ impl<'a> ProblemAnalysis<'a> {
 
     /// Replay the active source rows in order, aborting on the first evaluation error.
     /// Apply each row’s one-sided or equality convention before computing its weighted
-    /// proposal estimate. A failed binary64 projection leaves the exact value available.
+    /// proposal estimate. As in [`crate::evaluate_residuals`], cancellation and
+    /// unavailable projections retain distinct errors alongside the exact row.
     pub fn evaluate_residuals(
         &self,
         context: &EvaluationContext,
@@ -442,22 +443,7 @@ impl<'a> ProblemAnalysis<'a> {
                 continue;
             }
             let value = self.evaluate_constraint_residual(constraint_index, context)?;
-            let signed = match constraint.kind {
-                ConstraintKind::Equality | ConstraintKind::Soft => value,
-                ConstraintKind::LessOrEqual => positive_part(value),
-                ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan => {
-                    positive_part(-value)
-                }
-            };
-            let facts = signed.structural_facts();
-            let weighted = signed.clone() * constraint.weight.clone();
-            residuals.push(ResidualEvaluation {
-                name: constraint.name.clone(),
-                dense_solver_estimate: signed.to_f64_lossy(),
-                weighted_dense_solver_estimate: weighted.to_f64_lossy(),
-                sign: facts.sign,
-                value: signed,
-            });
+            residuals.push(ResidualEvaluation::from_value(constraint, value));
         }
         Ok(residuals)
     }

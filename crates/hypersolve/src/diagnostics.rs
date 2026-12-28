@@ -127,7 +127,7 @@ pub struct ProposalPreprocessingReport {
     /// Number of dragged-parameter proposal weights rejected before numerical
     /// iteration.
     pub invalid_dragged_parameter_weights: usize,
-    /// Whether exact preprocessing completed without an unsupported branch.
+    /// Whether preprocessing finished without an unsupported branch or a cancelled drag projection.
     pub completed: bool,
 }
 
@@ -169,6 +169,9 @@ pub enum ConvergenceReason {
     NonFiniteLinearInput,
     /// Finite linear-adapter inputs produced non-finite arithmetic.
     NonFiniteLinearArithmetic,
+    /// A required scalar projection or expression reported cancellation.
+    /// Retry from the original state after clearing the signal.
+    Cancelled,
     /// Expression replay, a required projection or bound handling failed.
     EvaluationFailed,
     /// The selected engine has no implementation.

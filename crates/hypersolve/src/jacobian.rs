@@ -3,7 +3,9 @@
 use hyperreal::{Real, RealSign};
 
 use crate::analysis::ProblemAnalysis;
-use crate::eval::{EvalError, EvaluationContext, evaluate_residuals, weighted_dense_residuals};
+use crate::eval::{
+    EvalError, EvaluationContext, dense_estimate, evaluate_residuals, weighted_dense_residuals,
+};
 use crate::model::{ConstraintKind, Problem};
 
 /// Exact displacement applied to each free coordinate for a forward difference.
@@ -28,19 +30,18 @@ impl Default for FiniteDifferenceConfig {
 /// value for perturbation; a used unbound symbol fails during baseline replay.
 /// Each active constraint contributes one weighted row in declaration order.
 /// An unusable step, missing row estimate or nonfinite quotient fails the proposal.
+/// A stopped step or required residual projection returns [`EvalError::Cancelled`].
 /// Entries are binary64 estimates.
 pub fn finite_difference_jacobian(
     problem: &Problem,
     context: &EvaluationContext,
     config: FiniteDifferenceConfig,
 ) -> Result<Vec<Vec<f64>>, EvalError> {
-    let step_estimate = config
-        .step
-        .to_f64_lossy()
-        .filter(|step| *step != 0.0)
-        .ok_or(EvalError::DenseSolverEstimateUnavailable(
-            "finite-difference step needs a finite nonzero f64 estimate",
-        ))?;
+    let message = "finite-difference step needs a finite nonzero f64 estimate";
+    let step_estimate = dense_estimate(&config.step, &[]).map_err(|error| error.at(message))?;
+    if step_estimate == 0.0 {
+        return Err(EvalError::DenseSolverEstimateUnavailable(message));
+    }
     let baseline = weighted_dense_residuals(&evaluate_residuals(problem, context)?)?;
     let mut jacobian = vec![vec![0.0; problem.variables.len()]; baseline.len()];
 
@@ -86,7 +87,8 @@ pub fn finite_difference_jacobian(
 ///
 /// The matrix includes derivatives with respect to fixed variables. Solvers
 /// exclude those directions when proposing a step. Derivatives are weighted before binary64 projection. Expression and projection
-/// failures propagate. Entries can underflow to signed zero.
+/// failures propagate. A cancelled projection stops the matrix with
+/// [`EvalError::Cancelled`]. Entries can underflow to signed zero.
 pub fn symbolic_jacobian(
     problem: &Problem,
     context: &EvaluationContext,
@@ -113,7 +115,8 @@ pub fn symbolic_jacobian_with_analysis(
 /// Build the solver's weighted rows in model order. Fixed coordinates still
 /// enter residuals, but their derivatives need no binary64 estimate. Leave
 /// their slots zero until the solver can remove them from drag rows too.
-/// If a required derivative fails, retry the entire matrix by forward differences.
+/// Cancellation stops the attempt. Other derivative failures retry the
+/// entire matrix by forward differences.
 pub(crate) fn proposal_jacobian(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
@@ -124,7 +127,10 @@ pub(crate) fn proposal_jacobian(
         Some(analysis.jacobian_sparsity()),
         true,
     )
-    .or_else(|_| {
+    .or_else(|error| {
+        if error.is_cancelled() {
+            return Err(error);
+        }
         finite_difference_jacobian(
             analysis.problem(),
             context,
@@ -181,13 +187,9 @@ fn symbolic_jacobian_with_sparsity(
             // those facts in a future hyperreal/hyperlattice linear backend so
             // this dense-solver conversion is needed only for external f64
             // solvers.
-            let weighted = value * constraint.weight.clone();
-            let estimate =
-                weighted
-                    .to_f64_lossy()
-                    .ok_or(EvalError::DenseSolverEstimateUnavailable(
-                        "symbolic Jacobian entry is not f64-estimable",
-                    ))?;
+            let weighted = &value * &constraint.weight;
+            let estimate = dense_estimate(&weighted, &[&value, &constraint.weight])
+                .map_err(|error| error.at("symbolic Jacobian entry is not f64-estimable"))?;
             // Negation at the proposal boundary is exact. Preserve the canonical
             // zero of a zero derivative, and reverse signed underflow otherwise.
             let reverse = matches!(

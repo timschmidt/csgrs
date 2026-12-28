@@ -181,8 +181,10 @@ boundaries.
   accumulator to recover the sources.
 - `SystemDiagnostics3::from_mass_velocity` reports exact momentum and kinetic
   energy where supported.
-- `HypersolveResidualReplayReport::replay` evaluates coupled constraints and
-  `all_residuals_zero` checks their current normalized residual values. A strict
+- `HypersolveResidualReplayReport::replay` retains Hypersolve's
+  `ResidualEvaluation` rows. A cancelled or unavailable numerical estimate
+  leaves the exact value and structural sign available.
+  `all_residuals_zero` checks the current normalized residual values. A strict
   inequality at equality has zero residual. Use `hypersolve::certify_candidate`
   to check satisfaction of the original relations.
 

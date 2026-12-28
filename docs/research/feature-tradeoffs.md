@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Dense projection outcomes (28 December 2026)
+
+Keep the typed errors and signal checks. At `a6318a046`, cancellation
+could turn a nonzero residual into numerical convergence. Nine alternating
+release pairs on one shared CPU measured the same successful calls with
+an unset scalar flag. Each batch verified every projected value and
+dropped each result. Solves include cloning the problem, creating default
+controls and completing one damped step. Times overlap across builds.
+
+| Operation | Rows | Calls | Median µs before → after | Requested bytes per call | Peak extra live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Replay | 1 | 12,000 | 6,127 → 5,341 | 450 | 449 |
+| Replay | 32 | 375 | 4,798 → 5,004 | 6,784 | 5,393 |
+| Solve | 1 | 1,200 | 5,904 → 6,111 | 3,155 | 3,018 |
+| Solve | 32 | 37 | 2,507 → 2,523 | 44,885 | 38,478 |
+
+Both allocation columns were unchanged and exclude stack and allocator
+overhead. The development measurement binary shrank from 7,630,368 to
+7,624,416 bytes. Revisit repeated projection checks for larger systems
+if replay dominates. The evidence archive retains the full samples in
+`2026-12-28-dense-abort/paired.log`.
+
 ### Cancellation during constant projection (28 December 2026)
 
 Keep the two signal checks around lossy conversion. A stopped refinement

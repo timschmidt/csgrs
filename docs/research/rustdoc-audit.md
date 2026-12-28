@@ -67243,6 +67243,57 @@ Local evidence branch `rustdoc-solver-scope-20261228` at
 `858bd9fd954a41b891a1c479fb6c216ae2561447` retains `docs/evidence/2026-12-28-solver-scope`
 (108 files, 247,671 bytes, digest `5e5262a3eec4ddb1ee8de56b028221f2aa34f55acb5f7619fffeab86e0bbec81`).
 
+## Dense scalar projection cancellation (28 December 2026)
+
+Followed [prepared constants](#hypersolve-proposal-cancellation-and-feature-coverage-28-december-2026)
+through Hypersolve's dense adapter at `a6318a046` (P1, P6, P9, P30,
+P35–P37). Reviewed `crates/hypersolve/src/eval.rs` and
+`crates/hypersolve/src/jacobian.rs`, the projection, preprocessing,
+iteration and update paths of `crates/hypersolve/src/solver.rs`, and
+`crates/hyperphysics/src/residual.rs`. Traced affected analysis,
+expression program, diagnostic, export and test sites. This review
+does not certify scalar signal transport through arbitrary arithmetic.
+
+On the parent, both direct and analyzed replay projected a stopped
+sin(1) to zero and the solver returned `Converged`. A stopped ln(2)
+step gave slope zero for x. Four regressions failed, including cached
+controls and dragging. Each residual now preserves two independent
+projection results. Multiplication can shed signals, so check the
+immediate operands too. A missing unweighted estimate still permits
+a finite weighted one. A stopped derivative prevents fallback.
+Hyperphysics now retains the original rows. See the
+[migration](../MIGRATIONS.md#dense-projection-outcomes-2026-12-28).
+
+Verified stopped and cleared states in optimized probes and seven
+release regressions. Dispatch checks require one multiplication and
+no perturbation for the cancelled symbolic fixture. Checked clipped
+and current coordinates before secant publication, weighted overflow,
+and scaling 2^1024 back to one. The selected all-feature runs passed
+1,201 tests including doctests and the RK4 consumer. Expanded tests
+matched all 782 registrations in five targets. Both crates passed
+all-feature all-target Clippy. Formatting passed. See the
+[paired measurements](feature-tradeoffs.md#dense-projection-outcomes-28-december-2026).
+
+Built public and private HTML and private JSON with warnings denied
+across 22 Hypersolve and two Hyperphysics configurations. Checked
+items, fields, derived members, links, Hypersolve exports and projection
+pages. The 9,408 Hypersolve file/start/kind/name keys also occur with
+all features. Inspected the conditional stage model in
+`expression_program/taylor/model/polynomial.rs` and tested
+`taylor-polynomial` alone (eight tests) and with composition (17).
+No claim of exhaustive feature interactions.
+
+All 115 integration digests matched. Refreshed local interval rows.
+All 1,265 block locals and 102,286 of 104,105 parsed declarations
+had literal docs. Resolved the others through 1,816 inner module
+descriptions and three README inclusions. Semantic review continues.
+Full CI waived. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived sources and probe logs. No new upstream run or finding.
+
+Local evidence branch `rustdoc-dense-abort-20261228` at
+`f63ed69fa5af4b1d7ced56e1c552d06dd3302441` retains `docs/evidence/2026-12-28-dense-abort`
+(112 files, 293,695 bytes, digest `dc7a7fde68f2ac431cb728f3ae75e2d124887dd283b82659a7bdda9a7fa4420c`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67984,10 +68035,11 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Follow [proposal cancellation](#hypersolve-proposal-cancellation-and-feature-coverage-28-december-2026)
-into direct scalar estimates in Hypersolve's `jacobian.rs`, `eval.rs`
-and `solver.rs`. Continue reconciling partial reviews with existing
-whole-file records and inspect feature-dependent bodies separately.
+Follow [dense projections](#dense-scalar-projection-cancellation-28-december-2026)
+into signal retention through nontrivial affine and quadratic expression
+replay, structural equality for substitution anchors and tentative scalar
+estimates in `algebraic_tensor_image.rs`. Continue reconciling partial
+reviews and conditional bodies against existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and independently built targets. Inspect generated and function-local

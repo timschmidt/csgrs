@@ -1,10 +1,10 @@
-//! Replay active constraints at exact symbol bindings and expose optional dense estimates.
+//! Replay active constraints at exact symbol bindings and report each dense projection separately.
 
 use std::collections::HashMap;
 
 use hyperreal::{Real, RealSign};
 
-use crate::model::{ConstraintKind, Problem};
+use crate::model::{Constraint, ConstraintKind, Problem};
 use crate::symbolic::{ExprEvalError, SymbolId};
 
 /// Exact symbol values for one evaluation point. Cloning copies its bindings and revision.
@@ -34,19 +34,108 @@ impl EvaluationContext {
     }
 }
 
+/// Why a lossy binary64 projection cannot be used in a proposal.
+/// The exact scalar remains available for replay.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DenseEstimateError {
+    /// No finite projection was available, for example on overflow.
+    Unavailable,
+    /// An attached scalar stop flag was observed before or after conversion.
+    Cancelled,
+}
+
+impl std::fmt::Display for DenseEstimateError {
+    /// Describe the failed numerical projection without making an exact domain claim.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unavailable => "no finite binary64 estimate",
+            Self::Cancelled => "scalar projection cancelled",
+        })
+    }
+}
+
+impl std::error::Error for DenseEstimateError {}
+
+impl DenseEstimateError {
+    /// Preserve cancellation when adding the operation's projection diagnostic.
+    pub(crate) fn at(self, operation: &'static str) -> EvalError {
+        match self {
+            Self::Cancelled => EvalError::Cancelled,
+            Self::Unavailable => EvalError::DenseSolverEstimateUnavailable(operation),
+        }
+    }
+}
+
+/// Check the flag on the given scalar, including exact and cached operands.
+pub(crate) fn check_projection(value: &Real) -> Result<(), DenseEstimateError> {
+    if value
+        .abort_signal()
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+    {
+        Err(DenseEstimateError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+/// Interrupted refinement can return a finite placeholder. Check both sides
+/// of the conversion before accepting a number or reporting overflow.
+/// Include the immediate operands of a weighted row or displacement because
+/// exact arithmetic can simplify away their individual signals.
+#[inline]
+pub(crate) fn dense_estimate(value: &Real, operands: &[&Real]) -> Result<f64, DenseEstimateError> {
+    let check = || {
+        check_projection(value)?;
+        for operand in operands {
+            check_projection(operand)?;
+        }
+        Ok(())
+    };
+    check()?;
+    let estimate = value.to_f64_lossy();
+    check()?;
+    estimate
+        .filter(|x| x.is_finite())
+        .ok_or(DenseEstimateError::Unavailable)
+}
+
 /// One active constraint after applying its one-sided residual convention.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ResidualEvaluation {
     /// Name copied from the originating constraint.
     pub name: String,
     /// Unweighted exact residual, including the positive-part operation for inequalities.
     pub value: Real,
-    /// Optional binary64 projection of the unweighted residual.
-    pub dense_solver_estimate: Option<f64>,
-    /// Optional binary64 projection after multiplying the exact residual by its weight.
-    pub weighted_dense_solver_estimate: Option<f64>,
+    /// Lossy binary64 projection of the unweighted residual.
+    pub dense_solver_estimate: Result<f64, DenseEstimateError>,
+    /// Lossy binary64 projection after multiplying the exact residual by its weight.
+    pub weighted_dense_solver_estimate: Result<f64, DenseEstimateError>,
     /// Sign available from structural facts about the unweighted residual.
     pub sign: Option<RealSign>,
+}
+
+impl ResidualEvaluation {
+    /// Apply the hinge before the weight. Compute both projections independently
+    /// so an unweighted overflow can still have a usable scaled estimate.
+    pub(crate) fn from_value(constraint: &Constraint, value: Real) -> Self {
+        let signed = match constraint.kind {
+            ConstraintKind::Equality | ConstraintKind::Soft => value,
+            ConstraintKind::LessOrEqual => positive_part(value),
+            ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan => positive_part(-value),
+        };
+        let facts = signed.structural_facts();
+        let weighted = signed.clone() * constraint.weight.clone();
+        Self {
+            name: constraint.name.clone(),
+            dense_solver_estimate: dense_estimate(&signed, &[]),
+            weighted_dense_solver_estimate: dense_estimate(
+                &weighted,
+                &[&signed, &constraint.weight],
+            ),
+            sign: facts.sign,
+            value: signed,
+        }
+    }
 }
 
 /// Failure replaying a symbolic expression or building a dense proposal.
@@ -64,11 +153,24 @@ pub enum EvalError {
         /// Original failure reported by expression replay.
         ExprEvalError,
     ),
+    /// A required dense projection observed a scalar stop request.
+    Cancelled,
     /// The named numerical operation could not produce a usable binary64 estimate.
     DenseSolverEstimateUnavailable(
         /// Diagnostic identifying the missing projection or failed arithmetic.
         &'static str,
     ),
+}
+
+impl EvalError {
+    /// An interrupted expression or projection must stop the proposal, including
+    /// when a numerical fallback could otherwise supply a different estimate.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        matches!(
+            self,
+            Self::Cancelled | Self::Expr(ExprEvalError::Hyperreal(hyperreal::Problem::Cancelled))
+        )
+    }
 }
 
 impl std::fmt::Display for EvalError {
@@ -83,7 +185,9 @@ impl std::error::Error for EvalError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Expr(source) => Some(source),
-            Self::MissingConstraint { .. } | Self::DenseSolverEstimateUnavailable(_) => None,
+            Self::Cancelled
+            | Self::MissingConstraint { .. }
+            | Self::DenseSolverEstimateUnavailable(_) => None,
         }
     }
 }
@@ -106,6 +210,11 @@ pub fn context_from_problem(problem: &Problem) -> EvaluationContext {
 
 /// Replay active constraints in declaration order. Missing bindings and expression
 /// errors abort evaluation. A failed numerical projection leaves the exact row available.
+/// Keep an attached scalar stop flag set until replay returns. A stopped
+/// projection records [`DenseEstimateError::Cancelled`] in its row. Clear
+/// the flag and replay for fresh estimates. A later request does not change
+/// a completed row. These checks apply to projected values and row weights,
+/// without polling every source operand during exact expression evaluation.
 /// Both greater-than conventions use the same hinge, which vanishes at equality.
 pub fn evaluate_residuals(
     problem: &Problem,
@@ -117,23 +226,7 @@ pub fn evaluate_residuals(
             continue;
         }
         let value = constraint.residual.eval_real(context.bindings())?;
-        let signed = match constraint.kind {
-            ConstraintKind::Equality | ConstraintKind::Soft => value,
-            ConstraintKind::LessOrEqual => positive_part(value),
-            ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan => positive_part(-value),
-        };
-        let facts = signed.structural_facts();
-        // f64 values are dense-solver estimates for the external linear
-        // backend only.
-        // The residual value and active/inactive decision remain hyperreal.
-        let weighted = signed.clone() * constraint.weight.clone();
-        residuals.push(ResidualEvaluation {
-            name: constraint.name.clone(),
-            dense_solver_estimate: signed.to_f64_lossy(),
-            weighted_dense_solver_estimate: weighted.to_f64_lossy(),
-            sign: facts.sign,
-            value: signed,
-        });
+        residuals.push(ResidualEvaluation::from_value(constraint, value));
     }
     Ok(residuals)
 }
@@ -144,16 +237,14 @@ pub(crate) fn weighted_dense_residuals(rows: &[ResidualEvaluation]) -> Result<Ve
     rows.iter()
         .map(|row| {
             row.weighted_dense_solver_estimate
-                .ok_or(EvalError::DenseSolverEstimateUnavailable(
-                    "weighted residual is not f64-estimable",
-                ))
+                .map_err(|error| error.at("weighted residual is not f64-estimable"))
         })
         .collect()
 }
 
 /// Return the exact maximum of the input and zero, retaining an absolute-value
 /// expression when structural sign information cannot select a branch.
-pub(crate) fn positive_part(value: Real) -> Real {
+fn positive_part(value: Real) -> Real {
     match value.structural_facts().sign {
         Some(RealSign::Negative | RealSign::Zero) => Real::zero(),
         Some(RealSign::Positive) => value,

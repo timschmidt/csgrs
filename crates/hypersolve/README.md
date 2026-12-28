@@ -136,9 +136,18 @@ blocks before an algorithm is selected.
   APIs choose a zero row. Certify strict feasibility separately because
   the numerical hinge also vanishes on the excluded boundary.
 - Finite differences require a nonzero binary64 step and a finite estimate
-  for every weighted row and difference quotient. A missing residual
-  estimate stops the dense solver with `EvaluationFailed`. Its report
-  retains the exact residuals evaluated at that iteration.
+  for every weighted row and difference quotient. Each exact residual
+  retains two independent projection results. For example, scaling
+  `2^1024` by `2^-1024` gives a weighted estimate of one even though the
+  unweighted value overflows. An unavailable weighted estimate stops
+  the dense solver with `EvaluationFailed` and retains the exact rows.
+- A projection checks the scalar's abort flag before and after conversion,
+  including cache hits. A weighted row also checks its immediate operands.
+  Keep a stop request set until return. Interrupted estimates report
+  `DenseEstimateError::Cancelled`. If the solver needs that estimate, it
+  stops with `ConvergenceReason::Cancelled`. Clear the flag and retry
+  from the original state. These checks do not poll every operand of an
+  exact expression or interrupt the linear backend.
 
 ### Expression programs and work budgets
 
@@ -582,9 +591,10 @@ comparison.
   a binary64 projection. Exact modified-Newton seeds require certified
   bounds, including exclusion of the other roots when choosing a quadratic
   branch. Fixed values contribute to residuals. The solver differentiates
-  only along free coordinates, falling back to forward differences if a
-  required derivative fails. It solves and measures the step in that same
-  order, including when applying drag weights or updating BFGS history.
+  only along free coordinates. Cancellation stops the attempt. Other
+  derivative failures trigger forward differences. The solver uses the
+  same free-coordinate order to compute and measure the step, apply drag
+  weights and update BFGS history.
   `SolverState` supplies the initial problem and configuration.
 - Dense linear, Levenberg–Marquardt, Powell hybrid/dogleg, BFGS, and SQP routes
   are proposal generators. BFGS starts with the identity inverse Hessian and

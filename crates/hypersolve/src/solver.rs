@@ -13,7 +13,10 @@ use crate::direct::{
     equality_substitution_classes, find_equality_substitutions, solve_direct_affine_equalities,
     solve_direct_univariate_quadratic_equalities,
 };
-use crate::eval::{EvalError, ResidualEvaluation, context_from_problem, weighted_dense_residuals};
+use crate::eval::{
+    DenseEstimateError, EvalError, ResidualEvaluation, check_projection, context_from_problem,
+    dense_estimate, weighted_dense_residuals,
+};
 use crate::jacobian::proposal_jacobian;
 use crate::linalg::{
     DenseLinearBackend, LinearBackend, LinearSolveError, LinearSolveReport, dot, finite_arithmetic,
@@ -89,10 +92,24 @@ pub struct SolverState {
     pub config: SolverConfig,
 }
 
+/// Preserve a scalar stop across expression evaluation, weighted rows and Jacobian fallback.
+fn evaluation_stop(error: EvalError) -> ConvergenceReason {
+    if error.is_cancelled() {
+        ConvergenceReason::Cancelled
+    } else {
+        ConvergenceReason::EvaluationFailed
+    }
+}
+
 /// Run the configured numerical engine from the supplied state. The convergence
 /// reason describes the proposal loop. Exact feasibility requires candidate replay.
 /// If an active weighted residual cannot be projected, the report retains the
 /// evaluated exact rows and stops before testing convergence or solving a step.
+///
+/// An observed scalar stop during a required projection returns
+/// [`ConvergenceReason::Cancelled`], including cached controls and active
+/// drag requests. Keep the flag set until return and clear it before retrying.
+/// These checks do not interrupt every exact preprocessing or linear algebra step.
 ///
 /// Fixed values participate in residuals. Only free coordinates enter the
 /// linear solve, rank hints, step norm and BFGS history. If all coordinates
@@ -107,7 +124,26 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
     let mut last_residuals = Vec::new();
     let mut linear_reports = Vec::new();
     let proposal_engine = proposal_engine_report(state.config.proposal_engine);
-    let mut preprocessing = proposal_preprocessing_report(&state.problem, &state.config);
+    let mut preprocessing = {
+        let rows = dragged_parameter_dense_rows(&state.problem, &state.config);
+        if rows.cancelled {
+            return SolveReport {
+                reason: ConvergenceReason::Cancelled,
+                iterations: 0,
+                proposal_engine,
+                residuals: last_residuals,
+                linear_reports,
+                preprocessing: ProposalPreprocessingReport {
+                    requested: true,
+                    completed: false,
+                    dragged_parameter_weights: rows.residuals.len(),
+                    invalid_dragged_parameter_weights: rows.invalid_count,
+                    ..ProposalPreprocessingReport::not_requested()
+                },
+            };
+        }
+        proposal_preprocessing_report(&state.problem, &state.config, &rows)
+    };
     let mut seeded_symbols =
         apply_modified_newton_affine_seeds(&mut state.problem, &state.config, &mut preprocessing);
     apply_modified_newton_quadratic_seeds(
@@ -132,13 +168,19 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
             preprocessing,
         };
     }
-    let (Some(residual_tolerance), Some(step_tolerance), Some(damping)) = (
-        state.config.residual_tolerance.to_f64_lossy(),
-        state.config.step_tolerance.to_f64_lossy(),
-        state.config.damping.to_f64_lossy(),
-    ) else {
+    let controls = [
+        &state.config.residual_tolerance,
+        &state.config.step_tolerance,
+        &state.config.damping,
+    ]
+    .map(|value| dense_estimate(value, &[]));
+    let [Ok(residual_tolerance), Ok(step_tolerance), Ok(damping)] = controls else {
         return SolveReport {
-            reason: ConvergenceReason::EvaluationFailed,
+            reason: if controls.contains(&Err(DenseEstimateError::Cancelled)) {
+                ConvergenceReason::Cancelled
+            } else {
+                ConvergenceReason::EvaluationFailed
+            },
             iterations: 0,
             proposal_engine,
             residuals: last_residuals,
@@ -152,26 +194,32 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
     for iteration in 0..state.config.max_iterations {
         let analysis = state.problem.analyze();
         let context = context_from_problem(&state.problem);
-        let Ok(residuals) = analysis.evaluate_residuals(&context) else {
-            return SolveReport {
-                reason: ConvergenceReason::EvaluationFailed,
-                iterations: iteration,
-                proposal_engine,
-                residuals: last_residuals,
-                linear_reports,
-                preprocessing,
-            };
+        let residuals = match analysis.evaluate_residuals(&context) {
+            Ok(value) => value,
+            Err(error) => {
+                return SolveReport {
+                    reason: evaluation_stop(error),
+                    iterations: iteration,
+                    proposal_engine,
+                    residuals: last_residuals,
+                    linear_reports,
+                    preprocessing,
+                };
+            }
         };
         let dragged_rows = dragged_parameter_dense_rows(&state.problem, &state.config);
-        let Ok(numeric) = dragged_rows.joined_residuals(&residuals) else {
-            return SolveReport {
-                reason: ConvergenceReason::EvaluationFailed,
-                iterations: iteration,
-                proposal_engine,
-                residuals,
-                linear_reports,
-                preprocessing,
-            };
+        let numeric = match dragged_rows.joined_residuals(&residuals) {
+            Ok(value) => value,
+            Err(error) => {
+                return SolveReport {
+                    reason: evaluation_stop(error),
+                    iterations: iteration,
+                    proposal_engine,
+                    residuals,
+                    linear_reports,
+                    preprocessing,
+                };
+            }
         };
         let norm = numeric.iter().copied().fold(0.0, f64::hypot);
         last_residuals = residuals;
@@ -186,15 +234,18 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
             };
         }
 
-        let Ok(mut jacobian) = proposal_jacobian(&analysis, &context) else {
-            return SolveReport {
-                reason: ConvergenceReason::EvaluationFailed,
-                iterations: iteration,
-                proposal_engine,
-                residuals: last_residuals,
-                linear_reports,
-                preprocessing,
-            };
+        let mut jacobian = match proposal_jacobian(&analysis, &context) {
+            Ok(value) => value,
+            Err(error) => {
+                return SolveReport {
+                    reason: evaluation_stop(error),
+                    iterations: iteration,
+                    proposal_engine,
+                    residuals: last_residuals,
+                    linear_reports,
+                    preprocessing,
+                };
+            }
         };
         jacobian.extend(dragged_rows.jacobian);
         // Compact constraint and drag rows together in the same free-variable
@@ -311,12 +362,12 @@ fn proposal_engine_report(requested: ProposalEngineKind) -> ProposalEngineReport
 fn proposal_preprocessing_report(
     problem: &Problem,
     config: &SolverConfig,
+    dragged_rows: &DraggedParameterDenseRows,
 ) -> ProposalPreprocessingReport {
     let requested = config.proposal_engine;
     if requested != ProposalEngineKind::ModifiedNewtonLeastSquares {
         return ProposalPreprocessingReport::not_requested();
     }
-    let dragged_rows = dragged_parameter_dense_rows(problem, config);
     let analysis = problem.analyze();
     let substitutions = match find_equality_substitutions(&analysis) {
         Ok(substitutions) => substitutions.len(),
@@ -752,6 +803,8 @@ fn value_within_bounds(value: &Real, lower: Option<&Real>, upper: Option<&Real>)
 /// Additional numerical rows for accepted drag requests and counts for the preprocessing report.
 #[derive(Clone, Debug, Default)]
 struct DraggedParameterDenseRows {
+    /// Stop immediately if a requested drag projection was cancelled.
+    cancelled: bool,
     /// Binary64 projection of each exact weighted displacement, absent on overflow.
     residuals: Vec<Option<f64>>,
     /// One row per accepted request with its weight in the dragged coordinate column.
@@ -763,6 +816,9 @@ struct DraggedParameterDenseRows {
 impl DraggedParameterDenseRows {
     /// Append all accepted drag residuals to the hard rows, failing if a required projection is missing.
     fn joined_residuals(&self, constraints: &[ResidualEvaluation]) -> Result<Vec<f64>, EvalError> {
+        if self.cancelled {
+            return Err(EvalError::Cancelled);
+        }
         let mut values = weighted_dense_residuals(constraints)?;
         for estimate in &self.residuals {
             values.push(estimate.ok_or(EvalError::DenseSolverEstimateUnavailable(
@@ -776,6 +832,8 @@ impl DraggedParameterDenseRows {
 /// Build modified-Newton soft rows for free variables with a certified positive weight
 /// and a positive binary64 weight estimate. Retain missing residual projections for the
 /// convergence check.
+/// A stop on an applicable drag retains the completed prefix for diagnostics
+/// and prevents use of the partial rows for a solve.
 fn dragged_parameter_dense_rows(
     problem: &Problem,
     config: &SolverConfig,
@@ -793,18 +851,45 @@ fn dragged_parameter_dense_rows(
             rows.invalid_count += 1;
             continue;
         }
-        if strict_compare_reals(&dragged.weight, &Real::zero()) != Some(Ordering::Greater) {
+        if check_projection(&dragged.weight).is_err() {
+            rows.cancelled = true;
+            break;
+        }
+        let positive =
+            strict_compare_reals(&dragged.weight, &Real::zero()) == Some(Ordering::Greater);
+        if !positive {
+            if check_projection(&dragged.weight).is_err() {
+                rows.cancelled = true;
+                break;
+            }
             rows.invalid_count += 1;
             continue;
         }
-        let Some(weight) = dragged.weight.to_f64_lossy().filter(|w| *w > 0.0) else {
-            rows.invalid_count += 1;
-            continue;
+        let weight = match dense_estimate(&dragged.weight, &[]) {
+            Ok(weight) if weight > 0.0 => weight,
+            Err(DenseEstimateError::Cancelled) => {
+                rows.cancelled = true;
+                break;
+            }
+            _ => {
+                rows.invalid_count += 1;
+                continue;
+            }
         };
         let mut row = vec![0.0; problem.variables.len()];
         row[dragged.variable.0 as usize] = weight;
         let residual = (&variable.value - &dragged.target) * &dragged.weight;
-        rows.residuals.push(residual.to_f64_lossy());
+        match dense_estimate(
+            &residual,
+            &[&variable.value, &dragged.target, &dragged.weight],
+        ) {
+            Ok(estimate) => rows.residuals.push(Some(estimate)),
+            Err(DenseEstimateError::Unavailable) => rows.residuals.push(None),
+            Err(DenseEstimateError::Cancelled) => {
+                rows.cancelled = true;
+                break;
+            }
+        }
         rows.jacobian.push(row);
     }
     rows
@@ -833,7 +918,11 @@ fn apply_dense_displacement(
         }
         return Ok(());
     }
-    let current = variable.value.to_f64_lossy().ok_or(EvaluationFailed)?;
+    let projection_failure = |error| match error {
+        DenseEstimateError::Cancelled => ConvergenceReason::Cancelled,
+        DenseEstimateError::Unavailable => EvaluationFailed,
+    };
+    let current = dense_estimate(&variable.value, &[]).map_err(projection_failure)?;
     let rounded = current + delta;
     let bounded = variable.lower.is_some() || variable.upper.is_some();
     let mut next = match Real::try_from(rounded) {
@@ -857,19 +946,21 @@ fn apply_dense_displacement(
         }
         .ok_or(EvaluationFailed)?;
         // The chosen endpoint must also satisfy the opposite bound.
-        if value_within_bounds(endpoint, lower, upper) != Some(true)
-            || endpoint.to_f64_lossy().is_none()
-        {
+        if value_within_bounds(endpoint, lower, upper) != Some(true) {
             return Err(EvaluationFailed);
         }
+        dense_estimate(endpoint, &[]).map_err(projection_failure)?;
         next = endpoint.clone();
     } else if !rounded.is_finite() {
         return Err(NonFiniteLinearArithmetic);
     }
     if let Some(slot) = secant_displacement {
-        *slot = (&next - &variable.value)
-            .to_f64_lossy()
-            .ok_or(NonFiniteLinearArithmetic)?;
+        *slot = dense_estimate(&(&next - &variable.value), &[&next, &variable.value]).map_err(
+            |error| match error {
+                DenseEstimateError::Cancelled => ConvergenceReason::Cancelled,
+                DenseEstimateError::Unavailable => NonFiniteLinearArithmetic,
+            },
+        )?;
     }
     variable.value = next;
     Ok(())
@@ -979,4 +1070,27 @@ fn clipped_secant_uses_the_difference_of_exact_coordinates() {
     apply_dense_displacement(&mut variable, -1.0, Some(&mut secant)).unwrap();
     assert_eq!(variable.value, endpoint);
     assert_eq!(secant, -2.0_f64.powi(-59));
+}
+
+/// Reject a stopped current coordinate or clipped endpoint before publishing
+/// either the updated scalar or the corresponding BFGS displacement.
+#[test]
+fn interrupted_displacement_preserves_coordinate_and_secant() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let stop = Arc::new(AtomicBool::new(true));
+    for clip in [false, true] {
+        let mut variable = Variable::new(VariableId(0), "x", Real::one());
+        if clip {
+            let mut lower = Real::zero();
+            lower.abort(stop.clone());
+            variable.lower = Some(lower);
+        } else {
+            variable.value.abort(stop.clone());
+        }
+        let mut secant = 3.0;
+        let result = apply_dense_displacement(&mut variable, -2.0, Some(&mut secant));
+        assert_eq!(result, Err(ConvergenceReason::Cancelled));
+        assert_eq!(variable.value, Real::one());
+        assert_eq!(secant, 3.0);
+    }
 }

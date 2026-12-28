@@ -275,9 +275,6 @@ pub use property::SourceSpec;
 /// Evaluates active constraints at current values and reports structural sign availability.
 ///
 pub use residual::HypersolveResidualReplayReport;
-/// Keeps one normalized exact residual separate from optional dense solver estimates.
-///
-pub use residual::HypersolveResidualRow;
 /// Uses inclusive Cartesian bounds that queries recheck before classifying or supporting.
 ///
 pub use shape::AxisAlignedBox3;

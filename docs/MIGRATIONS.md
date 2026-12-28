@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Dense projection outcomes (2026-12-28)
+
+Use `hypersolve::ResidualEvaluation` for both Hypersolve and Hyperphysics
+replay. The duplicate `hyperphysics::HypersolveResidualRow` has been removed.
+Both estimate fields now return `Result<f64, DenseEstimateError>`. Match
+`Unavailable` for a missing finite estimate and `Cancelled` for an observed
+stop. Read the weighted result independently of unweighted overflow.
+
+Handle `EvalError::Cancelled` for interrupted Jacobian projections and
+`ConvergenceReason::Cancelled` for stopped solver proposals. Keep scalar
+stop flags set until return. Clear them before replaying the source.
+An interrupted estimate could previously appear as a zero residual and
+trigger numerical convergence.
+
 ## Cancelled proposal constants (2026-12-28)
 
 Callers of `ExpressionProgram::float_proposal` and

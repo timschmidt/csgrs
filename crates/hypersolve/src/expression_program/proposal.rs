@@ -151,23 +151,14 @@ impl ExpressionProgram {
 /// attached signal on both sides of the lossy conversion before accepting
 /// even a cached value or classifying overflow.
 fn project_constant(value: &Real, node: usize) -> Result<f64, FloatProposalError> {
-    let signal = value.abort_signal();
-    let check = || {
-        if signal.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
-            Err(ExpressionError::Scalar {
-                node,
-                source: Problem::Cancelled,
-            })
-        } else {
-            Ok(())
-        }
-    };
-    check()?;
-    let estimate = value.to_f64_lossy();
-    check()?;
-    estimate
-        .filter(|x| x.is_finite())
-        .ok_or(FloatProposalError::ConstantUnavailable { node })
+    use crate::eval::{DenseEstimateError, dense_estimate};
+    dense_estimate(value, &[]).map_err(|error| match error {
+        DenseEstimateError::Cancelled => FloatProposalError::Expression(ExpressionError::Scalar {
+            node,
+            source: Problem::Cancelled,
+        }),
+        DenseEstimateError::Unavailable => FloatProposalError::ConstantUnavailable { node },
+    })
 }
 
 impl FloatProposalProgram {

@@ -140,11 +140,11 @@ fn an_unprojectable_row_cannot_disappear_from_the_proposal() {
     assert_eq!(report.reason, crate::ConvergenceReason::EvaluationFailed);
     assert_eq!(report.residuals.len(), 2);
     assert_eq!(report.residuals[1].value, huge);
+    assert_eq!(report.residuals[0].weighted_dense_solver_estimate, Ok(0.0));
     assert_eq!(
-        report.residuals[0].weighted_dense_solver_estimate,
-        Some(0.0)
+        report.residuals[1].weighted_dense_solver_estimate,
+        Err(crate::DenseEstimateError::Unavailable)
     );
-    assert_eq!(report.residuals[1].weighted_dense_solver_estimate, None);
     assert!(report.linear_reports.is_empty());
 }
 
@@ -204,4 +204,40 @@ fn zero_underflow_and_overflow_are_finite_difference_failures() {
     )
     .unwrap();
     assert_eq!(slopes, vec![vec![2.0_f64.powi(1023)]]);
+}
+
+/// A cancelled weighted derivative must reach the caller without a second
+/// residual replay or a forward perturbation.
+#[test]
+fn cancelled_symbolic_projection_prevents_fallback() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::one());
+    let mut row = Constraint::equality("x", Expr::symbol(SymbolId(0), "x"));
+    row.weight = Real::from(1).sin();
+    row.weight.abort(stop.clone());
+    problem.add_constraint(row);
+    let analysis = problem.analyze();
+    let context = context_from_problem(&problem);
+    stop.store(true, Ordering::Relaxed);
+    let run = || super::proposal_jacobian(&analysis, &context);
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+        reset();
+        assert_eq!(with_recording(run), Err(EvalError::Cancelled));
+        let trace = take_trace();
+        assert_eq!(trace.operation_count("real", "add"), 0);
+        assert_eq!(trace.operation_count("real", "mul"), 1);
+        assert_eq!(trace.operation_count("real", "structural_facts"), 0);
+    }
+    #[cfg(not(feature = "dispatch-trace"))]
+    assert_eq!(run(), Err(EvalError::Cancelled));
+    stop.store(false, Ordering::Relaxed);
+    let slope = run().unwrap()[0][0];
+    assert!(slope > 0.84 && slope < 0.85);
 }

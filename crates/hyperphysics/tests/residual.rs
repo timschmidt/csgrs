@@ -29,7 +29,7 @@ fn hypersolve_residual_replay_certifies_zero_candidate() {
     assert!(report.all_residuals_zero());
 }
 
-/// An exact nonzero row retains its sign and an optional dense projection.
+/// An exact nonzero row retains its sign and a successful dense projection.
 #[test]
 fn hypersolve_residual_replay_keeps_nonzero_residual_visible() {
     let mut problem = Problem::default();
@@ -42,7 +42,7 @@ fn hypersolve_residual_replay_keeps_nonzero_residual_visible() {
     assert_eq!(report.residuals[0].value, r(-1));
     assert_eq!(report.status, DiagnosticStatus::Exact);
     assert!(!report.all_residuals_zero());
-    assert!(report.residuals[0].dense_solver_estimate.is_some());
+    assert!(report.residuals[0].dense_solver_estimate.is_ok());
 }
 
 proptest! {
@@ -139,4 +139,33 @@ fn zero_normalized_rows_include_strict_boundaries_and_skip_inactive_rows() {
         &hypersolve::context_from_problem(&problem),
     );
     assert!(certification.has_certified_violation());
+}
+
+/// A stopped weight leaves the exact sign and unweighted estimate intact across replay.
+#[test]
+fn cancelled_weight_preserves_the_exact_row_and_retries() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut constraint = Constraint::equality("one", Expr::int(1));
+    constraint.weight = Real::from(1).sin();
+    constraint.weight.abort(flag.clone());
+    let mut problem = Problem::default();
+    problem.add_constraint(constraint);
+    flag.store(true, Ordering::Relaxed);
+    let report = HypersolveResidualReplayReport::replay(&problem).unwrap();
+    assert_eq!(report.status, DiagnosticStatus::Exact);
+    let row = &report.residuals[0];
+    assert_eq!(row.value, Real::one());
+    assert_eq!(row.dense_solver_estimate, Ok(1.0));
+    assert_eq!(
+        row.weighted_dense_solver_estimate,
+        Err(hypersolve::DenseEstimateError::Cancelled)
+    );
+    flag.store(false, Ordering::Relaxed);
+    let retry = HypersolveResidualReplayReport::replay(&problem).unwrap();
+    let estimate = retry.residuals[0].weighted_dense_solver_estimate.unwrap();
+    assert!(estimate > 0.84 && estimate < 0.85);
 }

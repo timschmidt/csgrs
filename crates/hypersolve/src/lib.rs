@@ -939,6 +939,9 @@ pub use domain_certification::DomainCheckStatus;
 ///
 pub use domain_certification::certify_candidate_domains;
 
+/// Distinguishes an interrupted projection from a missing finite estimate.
+///
+pub use eval::DenseEstimateError;
 /// Reports missing bindings, expression failures and proposal construction errors.
 ///
 pub use eval::EvalError;

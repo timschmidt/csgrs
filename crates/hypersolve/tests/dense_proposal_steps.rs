@@ -616,3 +616,184 @@ fn fixed_columns_preserve_the_free_difference_fallback() {
     let residual = report.residuals[0].weighted_dense_solver_estimate.unwrap();
     assert!((-0.969..-0.967).contains(&residual));
 }
+
+/// A stopped sine used to project to zero and terminate the solver at iteration zero.
+#[test]
+fn interrupted_binding_cannot_satisfy_a_dense_constraint() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut value = Real::from(1).sin();
+    value.abort(flag.clone());
+    let mut problem = Problem::default();
+    problem.add_variable("x", value);
+    problem.add_constraint(Constraint::equality("x", Expr::symbol(SymbolId(0), "x")));
+    let solve = || {
+        solve_damped_least_squares(SolverState {
+            problem: problem.clone(),
+            config: SolverConfig {
+                max_iterations: 1,
+                ..Default::default()
+            },
+        })
+    };
+    flag.store(true, Ordering::Relaxed);
+    let report = solve();
+    assert_eq!(report.reason, ConvergenceReason::Cancelled);
+    assert_eq!(report.iterations, 0);
+    let ctx = hypersolve::context_from_problem(&problem);
+    let direct = hypersolve::evaluate_residuals(&problem, &ctx).unwrap();
+    let analyzed = problem.analyze().evaluate_residuals(&ctx).unwrap();
+    for rows in [&direct, &analyzed, &report.residuals] {
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "x");
+        assert_eq!(
+            rows[0].dense_solver_estimate,
+            Err(hypersolve::DenseEstimateError::Cancelled)
+        );
+        assert_eq!(
+            rows[0].weighted_dense_solver_estimate,
+            Err(hypersolve::DenseEstimateError::Cancelled)
+        );
+    }
+    assert!(report.linear_reports.is_empty());
+    flag.store(false, Ordering::Relaxed);
+    let retry = solve();
+    assert_eq!(retry.reason, ConvergenceReason::MaxIterations);
+    assert_eq!(retry.linear_reports.len(), 1);
+}
+
+/// An interrupted step or derivative must never produce a plausible zero column.
+#[test]
+fn interrupted_jacobian_inputs_stop_both_proposals() {
+    use hypersolve::jacobian::{
+        FiniteDifferenceConfig, finite_difference_jacobian, symbolic_jacobian,
+        symbolic_jacobian_with_analysis,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut step = Real::from(2).ln().unwrap();
+    step.abort(flag.clone());
+    let mut weight = Real::from(1).sin();
+    weight.abort(flag.clone());
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::one());
+    problem.add_constraint(Constraint::equality("x", Expr::symbol(SymbolId(0), "x")));
+    let ctx = hypersolve::context_from_problem(&problem);
+    let difference = |p: &Problem| {
+        finite_difference_jacobian(p, &ctx, FiniteDifferenceConfig { step: step.clone() })
+    };
+    flag.store(true, Ordering::Relaxed);
+    assert_eq!(difference(&problem), Err(hypersolve::EvalError::Cancelled));
+    problem.constraints[0].weight = weight;
+    assert_eq!(
+        symbolic_jacobian(&problem, &ctx),
+        Err(hypersolve::EvalError::Cancelled)
+    );
+    assert_eq!(
+        symbolic_jacobian_with_analysis(&problem.analyze(), &ctx),
+        Err(hypersolve::EvalError::Cancelled)
+    );
+    flag.store(false, Ordering::Relaxed);
+    for matrix in [
+        difference(&problem),
+        symbolic_jacobian(&problem, &ctx),
+        symbolic_jacobian_with_analysis(&problem.analyze(), &ctx),
+    ] {
+        let slope = matrix.unwrap()[0][0];
+        assert!(slope > 0.84 && slope < 0.85);
+    }
+}
+
+/// Every control participates in the numerical proposal, even with a cached projection.
+#[test]
+fn interrupted_controls_stop_before_iteration() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut value = Real::from(2).ln().unwrap();
+    value.abort(flag.clone());
+    assert!(value.to_f64_lossy().unwrap() > 0.69);
+    flag.store(true, Ordering::Relaxed);
+    for config in [
+        SolverConfig {
+            damping: value.clone(),
+            ..Default::default()
+        },
+        SolverConfig {
+            step_tolerance: value.clone(),
+            ..Default::default()
+        },
+        SolverConfig {
+            residual_tolerance: value.clone(),
+            ..Default::default()
+        },
+    ] {
+        let report = solve_damped_least_squares(SolverState {
+            problem: Problem::default(),
+            config,
+        });
+        assert_eq!(report.reason, ConvergenceReason::Cancelled);
+    }
+}
+
+/// A cancelled drag request can neither vanish as an invalid weight nor return a zero displacement.
+#[test]
+fn interrupted_drag_stops_before_preprocessing_completes() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut value = Real::from(1).sin();
+    value.abort(flag.clone());
+    let mut problem = Problem::default();
+    let variable = problem.add_variable("x", Real::zero());
+    flag.store(true, Ordering::Relaxed);
+    for (target, weight) in [(value.clone(), Real::one()), (Real::one(), value)] {
+        let report = solve_damped_least_squares(SolverState {
+            problem: problem.clone(),
+            config: SolverConfig {
+                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                dragged_parameters: vec![hypersolve::DraggedParameterWeight {
+                    variable,
+                    target,
+                    weight,
+                }],
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.reason, ConvergenceReason::Cancelled);
+        assert_eq!(report.preprocessing.invalid_dragged_parameter_weights, 0);
+        assert!(!report.preprocessing.completed);
+    }
+}
+
+/// Scaling the exact value can recover a representable estimate after unweighted overflow.
+#[test]
+fn unweighted_overflow_still_allows_a_finite_weighted_residual() {
+    let mut problem = Problem::default();
+    let huge = Real::from(2).powi_i64(1024).unwrap();
+    let mut row = Constraint::equality("scaled", Expr::real(huge.clone()));
+    row.weight = (Real::one() / huge.clone()).unwrap();
+    problem.add_constraint(row);
+    let ctx = hypersolve::context_from_problem(&problem);
+    for rows in [
+        hypersolve::evaluate_residuals(&problem, &ctx).unwrap(),
+        problem.analyze().evaluate_residuals(&ctx).unwrap(),
+    ] {
+        assert_eq!(rows[0].value, huge);
+        assert_eq!(
+            rows[0].dense_solver_estimate,
+            Err(hypersolve::DenseEstimateError::Unavailable)
+        );
+        assert_eq!(rows[0].weighted_dense_solver_estimate, Ok(1.0));
+    }
+}
