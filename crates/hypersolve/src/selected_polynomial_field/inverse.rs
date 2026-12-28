@@ -33,7 +33,7 @@ fn monic_div_rem(
             .expect("a leading coefficient is eliminated");
         let shift = polynomial.len() - degree;
         quotient[shift] = leading.clone();
-        if leading.stored_zero() {
+        if leading.has_structurally_zero_numerator() {
             continue;
         }
         for (index, coefficient) in divisor[..degree].iter().enumerate() {

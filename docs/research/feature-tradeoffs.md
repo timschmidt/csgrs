@@ -5399,6 +5399,45 @@ text attributed to HyperBREP fell by 4,560–4,867 bytes across three
 probes. These are development binaries. Recheck scalar allocation
 and dispatch after changes to basis or root isolation storage.
 
+### Shared quadratic zero proofs (28 December 2026)
+
+Keep the [shared sibling traversal](rustdoc-audit.md#shared-quadratic-zeros-and-enclosure-work-28-december-2026).
+A stored zero at depth 22 has 23 distinct values and 4,194,304 paths
+to the base. The structural query now needs four scalar zero checks
+for this rank-zero base. Each independent copy still requires its own
+proof. The stored-rational test makes no scalar zero-status queries.
+The successful proof reuses only an identical sibling. Distinct
+branches that share deeper descendants may still repeat work.
+
+On CPU 3, 12 alternating release pairs checked the result and counted
+allocator traffic around each predicate. Neither predicate allocated
+in either build. At depth 22 the cold stored and structural medians
+went from 49.02 and 66.29 ms to below 1 µs each. Warm medians also
+fell below 1 µs. These short final samples establish no precise ratio.
+The work-count regression uses both policies and depths 1 through 22.
+
+Seven field embeddings under both policies preserved complete traces,
+exact identities, certainty, allocation traffic and peak growth.
+In 24 longer alternating pairs the native two-speed case rose from
+5.01 to 5.09 µs under strict policy and 4.99 to 5.11 µs with the
+approximate terminal permitted. It uses no extension. The other six
+medians fell under each policy. Reject the inline variant tested in
+16 more rounds. It increased the long probe's GNU text by 1,872 bytes
+over the retained version and slowed both four-level matches.
+Revisit the native case when changing speed scaling or generator creation.
+
+The six-step extruded L profile in `successive_operations` matched on
+every certified row, size and allocation counter across 20 alternating
+pairs. Median summed step time moved from 19.78 to 19.85 ms. Nine
+algebraic fiber cases matched on outputs and the sum of the median
+32-iteration times moved from 78.78 to 78.82 ms in 16 pairs.
+GNU text changed by +96 bytes for the isolated zero client, +64 for
+the embedding client, +368 for the operation chain and −4, +164 and
++12 for the fiber, dispatch and certification benchmarks respectively.
+The two zero methods and their traversal instances grew by 22 bytes
+in the zero client and chain. These are development artifacts. No
+shipped-image measurement or general speedup is claimed.
+
 ### Collinear run storage (23 December 2026)
 
 Keep the [checked open and cyclic run tables](rustdoc-audit.md#collinear-run-storage-23-december-2026).

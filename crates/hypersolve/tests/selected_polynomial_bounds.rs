@@ -310,3 +310,62 @@ fn midpoint_singleton_reuses_its_field_and_certificate() {
         assert_eq!(policy.approximations(), 0);
     }
 }
+
+/// A zero proved by denesting radicals needs no bound comparison, even
+/// when the budget permits none. An already exhausted pass cannot use
+/// that shortcut, a supplied bound or an earlier certificate.
+#[test]
+fn structural_zero_enclosure_respects_work_and_retry() {
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        let field = SelectedPolynomialField::from_recursive(Tower::new().second);
+        let zero = field.constant(denested_zero()).unwrap();
+        let exact = || {
+            let result = with_budget(WorkBudget::ZERO, || zero.enclosed(&policy).unwrap());
+            let certificate = decided(result.result.unwrap());
+            assert_eq!(result.usage.refinements, 0);
+            assert_eq!(certificate.interval().lower, Real::zero());
+            assert_eq!(certificate.interval().upper, Real::zero());
+            certificate
+        };
+        let certificate = exact();
+        let interval = RealInterval {
+            lower: real(-1),
+            upper: real(1),
+        };
+        let supplied = || {
+            SelectedPolynomialEnclosure::try_new(zero.clone(), interval.clone(), &policy).unwrap()
+        };
+        let wide = decided(supplied());
+        let stopped = with_budget(WorkBudget::ZERO, || {
+            hypersolve::work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            let queries = || {
+                for result in [
+                    zero.enclosed(&policy).unwrap(),
+                    supplied(),
+                    wide.refined(1, &policy).unwrap(),
+                    certificate.refined(0, &policy).unwrap(),
+                ] {
+                    assert!(matches!(
+                        result,
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    ));
+                }
+            };
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace;
+                dispatch_trace::reset();
+                dispatch_trace::with_recording(queries);
+                let trace = dispatch_trace::take_trace();
+                assert!(trace.dispatch.is_empty(), "{:?}", trace.dispatch);
+            }
+            #[cfg(not(feature = "dispatch-trace"))]
+            queries();
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let retry = decided(wide.refined(1, &policy).unwrap());
+        assert_eq!(retry.interval(), exact().interval());
+        assert_eq!(wide.interval(), &interval);
+        assert_eq!(policy.approximations(), 0);
+    }
+}

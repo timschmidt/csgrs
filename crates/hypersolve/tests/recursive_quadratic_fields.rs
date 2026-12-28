@@ -292,6 +292,76 @@ fn constants_and_lifts_preserve_exact_values() {
     assert!(tower.first.lift(&generator(&Tower::new().first)).is_none());
 }
 
+/// A cloned coefficient is still an unknown, a structural zero or a
+/// nonzero according to its own evidence. Only a stored rational zero
+/// satisfies the cheap coefficient test.
+#[test]
+fn shared_coefficients_preserve_distinct_zero_proofs() {
+    let tower = Tower::new();
+    for (scalar, stored, structural) in [
+        (Real::zero(), true, true),
+        (denested_zero(), false, true),
+        (undecidable_zero(), false, false),
+        (Real::one(), false, false),
+    ] {
+        let coefficient = tower.base.constant(scalar).unwrap();
+        let shared = tower
+            .first
+            .element(coefficient.clone(), coefficient)
+            .unwrap();
+        assert_eq!(shared.is_coefficientwise_stored_zero(), stored);
+        assert_eq!(shared.is_structurally_zero(), structural);
+        assert!(!shared.is_coefficientwise_stored_one());
+        assert_eq!(shared.is_coefficientwise_stored_zero(), stored);
+    }
+    let zero = tower.base.constant(Real::zero()).unwrap();
+    let one = tower.base.constant(Real::one()).unwrap();
+    for (retained, radical, unit) in [(one.clone(), zero.clone(), true), (zero, one, false)] {
+        let value = tower.first.element(retained, radical).unwrap();
+        assert!(!value.is_coefficientwise_stored_zero());
+        assert!(!value.is_structurally_zero());
+        assert_eq!(value.is_coefficientwise_stored_one(), unit);
+    }
+}
+
+/// Constant zero shares its two coefficients at every level. One
+/// structural query needs exactly the four base scalar checks. Two
+/// independently constructed siblings still need both proofs.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn shared_zero_visits_each_sibling_pair_once() {
+    use hyperreal::dispatch_trace;
+    let check = |zero: &RecursiveQuadraticValue, count| {
+        for policy in [TestContext::strict(), TestContext::approximate()] {
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(|| {
+                assert!(zero.is_coefficientwise_stored_zero());
+                assert_sign(zero.sign(&policy), RealSign::Zero);
+                assert!(zero.is_structurally_zero());
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(trace.path_count("real", "zero_status", "zero-scale"), count);
+            assert_eq!(policy.approximations(), 0);
+        }
+    };
+    let mut field = quadratic_base(2, 3);
+    for prime in [
+        5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89,
+    ] {
+        let parent = field;
+        field = parent
+            .extension(parent.constant(real(prime)).unwrap())
+            .unwrap();
+        let shared = field.constant(Real::zero()).unwrap();
+        let (a, b) = shared.extension_coefficients().unwrap();
+        assert!(a.shares_storage(b));
+        check(&shared, 4);
+        let separate = parent.constant(Real::zero()).unwrap();
+        assert!(!a.shares_storage(&separate));
+        check(&field.element(a.clone(), separate).unwrap(), 8);
+    }
+}
+
 /// Form 3+√3√(1+√2) and reject either coefficient when its owner differs from the immediate parent.
 #[test]
 fn element_requires_an_extension_and_parent_coefficients() {

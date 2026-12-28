@@ -26,10 +26,27 @@ impl std::fmt::Debug for SelectedPolynomialEnclosure {
     }
 }
 
+/// Stop an exhausted or cancelled query before inspecting coefficients,
+/// supplied bounds or a reusable certificate. An unspent zero allowance
+/// still permits proofs requiring no charged comparisons. The publication
+/// check in `finish` also catches a stop during the strict pass.
+fn enclosure_pass<C: SelectedAlgebraContext>(
+    policy: &C,
+    prove: impl FnOnce() -> Result<SelectedPolynomialEnclosure, SelectedPolynomialError<C::Error>>,
+) -> ExactResult<SelectedPolynomialEnclosure, C::Error> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    finish(policy.strict_predicate_pass(prove))
+}
+
 impl SelectedPolynomialValue {
     /// Finds exact dyadic bounds by strict sign-guided expansion from zero.
     ///
-    /// Each new bound comparison consumes one shared root-refinement unit.
+    /// A structurally zero numerator gives the singleton zero without
+    /// a comparison. Each bound comparison consumes one shared root-refinement unit.
     /// This counts comparisons, not their internal algebraic work or memory.
     /// An unresolved sign or reached limit returns uncertainty; no approximate
     /// terminal or projected scalar replaces this value.
@@ -37,8 +54,8 @@ impl SelectedPolynomialValue {
         &self,
         policy: &C,
     ) -> ExactResult<SelectedPolynomialEnclosure, C::Error> {
-        finish(policy.strict_predicate_pass(|| {
-            if self.stored_zero() {
+        enclosure_pass(policy, || {
+            if self.has_structurally_zero_numerator() {
                 return Ok(SelectedPolynomialEnclosure::exact(
                     self.clone(),
                     Real::zero(),
@@ -86,7 +103,7 @@ impl SelectedPolynomialValue {
                 value: self.clone(),
                 interval,
             })
-        }))
+        })
     }
 }
 
@@ -103,13 +120,17 @@ impl SelectedPolynomialEnclosure {
     }
 
     /// Validates closed bounds against the retained value. Caller-supplied
-    /// bounds carry no trusted containment or root-count claim.
+    /// bounds carry no trusted containment or root-count claim. Reject
+    /// reversed bounds or proved noncontainment. After checking width,
+    /// charge one refinement per endpoint compared with the value, using
+    /// only the lower endpoint for a singleton. A stopped scope or an
+    /// unresolved comparison yields uncertainty.
     pub fn try_new<C: SelectedAlgebraContext>(
         value: SelectedPolynomialValue,
         interval: RealInterval,
         policy: &C,
     ) -> ExactResult<Self, C::Error> {
-        finish(policy.strict_predicate_pass(|| {
+        enclosure_pass(policy, || {
             let width = policy
                 .real_sign(&(&interval.upper - &interval.lower))
                 .ok_or(SelectedPolynomialError::Uncertain(
@@ -129,7 +150,7 @@ impl SelectedPolynomialEnclosure {
                 return Err(SelectedPolynomialError::InvalidEnclosure);
             }
             Ok(Self { value, interval })
-        }))
+        })
     }
 
     /// The unchanged exact scalar, available for subsequent field arithmetic.
@@ -146,13 +167,14 @@ impl SelectedPolynomialEnclosure {
     ///
     /// Each comparison halves the width or proves an exact singleton. Zero
     /// steps and an existing singleton reuse their certificate without new
-    /// refinement work. A failed attempt does not mutate this certificate.
+    /// refinement work. Even reuse observes prior exhaustion and cancellation.
+    /// A failed attempt does not mutate this certificate.
     pub fn refined<C: SelectedAlgebraContext>(
         &self,
         steps: usize,
         policy: &C,
     ) -> ExactResult<Self, C::Error> {
-        finish(policy.strict_predicate_pass(|| {
+        enclosure_pass(policy, || {
             let mut result = self.clone();
             for _ in 0..steps {
                 if result.interval.lower == result.interval.upper {
@@ -169,7 +191,7 @@ impl SelectedPolynomialEnclosure {
                 }
             }
             Ok(result)
-        }))
+        })
     }
 }
 

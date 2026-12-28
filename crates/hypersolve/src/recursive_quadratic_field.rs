@@ -752,8 +752,10 @@ impl RecursiveQuadraticField {
         Ok(Classification::Decided(Some((joined, embeddings))))
     }
 
-    /// Embeds the scalar with zero radical coefficients at every level.
-    /// Returns `None` if the base polynomial or tower coefficients cannot be formed.
+    /// Embed the scalar with zero radical coefficients at every level.
+    /// A stored rational zero shares one parent value between the two
+    /// coefficients at each extension. Other scalars keep a separate
+    /// zero radical coefficient. Return `None` if a row cannot be formed.
     pub fn constant(&self, value: Real) -> Option<RecursiveQuadraticValue> {
         match self {
             Self::Base(field) => {
@@ -1439,13 +1441,38 @@ impl RecursiveQuadraticValue {
         }
     }
 
-    /// Returns true only when every retained coefficient is structurally the
-    /// exact scalar zero. This deliberately does not attempt a selected-root
-    /// equality predicate: it is used only to avoid adjoining a quadratic
-    /// generator that cannot affect an equation's zero set.
+    /// Check retained coefficients before radical coefficients, stopping
+    /// at the first failed base test. Identical sibling handles refer to
+    /// the same immutable expression, so one check covers both positions.
+    /// Follow this shared chain without recursion or a visited set. Distinct
+    /// branches can still share deeper descendants and revisit them.
+    fn all_base_expressions(
+        &self,
+        check: impl Fn(&TwoSquareRootExpression<DenseTensorPolynomial>) -> bool + Copy,
+    ) -> bool {
+        let mut value = self;
+        loop {
+            match value.data.as_ref() {
+                RecursiveQuadraticValueData::Base { expression, .. } => return check(expression),
+                RecursiveQuadraticValueData::Extension {
+                    retained, radical, ..
+                } => {
+                    if !retained.shares_storage(radical) && !retained.all_base_expressions(check) {
+                        return false;
+                    }
+                    value = radical;
+                }
+            }
+        }
+    }
+
+    /// Require a zero proof from [`Real::zero_status`] for every scalar
+    /// coefficient, including the four base terms. A shared pair needs
+    /// only one proof. An unknown scalar or cancellation that depends
+    /// on the selected roots can give `false` even when the value is zero.
     pub fn is_structurally_zero(&self) -> bool {
-        match self.data.as_ref() {
-            RecursiveQuadraticValueData::Base { expression, .. } => [
+        self.all_base_expressions(|expression| {
+            [
                 &expression.rational,
                 &expression.first,
                 &expression.second,
@@ -1457,29 +1484,16 @@ impl RecursiveQuadraticValue {
                     .coefficients()
                     .iter()
                     .all(|coefficient| coefficient.zero_status() == ZeroKnowledge::Zero)
-            }),
-            RecursiveQuadraticValueData::Extension {
-                retained, radical, ..
-            } => retained.is_structurally_zero() && radical.is_structurally_zero(),
-        }
+            })
+        })
     }
 
-    /// Returns true only for a coefficientwise represented zero.
-    ///
-    /// This is the speculative sign fast path. It deliberately avoids
-    /// `Real::zero_status`: an opaque coefficient may require deep exact-real
-    /// refinement, while returning false merely rejoins the complete retained
-    /// field sign authority below.
+    /// Check for stored rational zeros throughout the tower without
+    /// consulting scalar sign or witness caches. For a shared constant
+    /// zero this visits one node per level and checks the base once.
+    /// A negative answer leaves structural and selected-root proofs open.
     pub fn is_coefficientwise_stored_zero(&self) -> bool {
-        match self.data.as_ref() {
-            RecursiveQuadraticValueData::Base { expression, .. } => expression.is_stored_zero(),
-            RecursiveQuadraticValueData::Extension {
-                retained, radical, ..
-            } => {
-                retained.is_coefficientwise_stored_zero()
-                    && radical.is_coefficientwise_stored_zero()
-            }
-        }
+        self.all_base_expressions(TwoSquareRootExpression::is_stored_zero)
     }
 
     /// Recognize a stored unit with zero radical terms recursively, without deciding other algebraic identities.

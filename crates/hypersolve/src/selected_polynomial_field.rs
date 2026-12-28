@@ -618,7 +618,7 @@ impl SelectedPolynomialField {
         while polynomial.len() > degree {
             let leading = polynomial.pop().expect("one coefficient is eliminated");
             let shift = polynomial.len() - degree;
-            if leading.stored_zero() {
+            if leading.has_structurally_zero_numerator() {
                 continue;
             }
             for (index, coefficient) in monic[..degree].iter().enumerate() {
@@ -629,7 +629,7 @@ impl SelectedPolynomialField {
         while polynomial.len() > 1
             && polynomial
                 .last()
-                .is_some_and(SelectedPolynomialValue::stored_zero)
+                .is_some_and(SelectedPolynomialValue::has_structurally_zero_numerator)
         {
             polynomial.pop();
         }
@@ -649,11 +649,16 @@ impl SelectedPolynomialValue {
         &self.0.field
     }
 
-    /// Recognize structurally zero numerators, recursing through parent coefficients without a sign decision.
-    fn stored_zero(&self) -> bool {
+    /// Prove the numerator zero from its coefficients alone. Denominators
+    /// are positive by construction. A native coefficient can have a
+    /// structural zero proof even without a stored rational zero. A false
+    /// result leaves cancellations at the selected roots undecided.
+    fn has_structurally_zero_numerator(&self) -> bool {
         match &self.0.coordinates {
             Coordinates::Recursive(scalar) => scalar.numerator.is_structurally_zero(),
-            Coordinates::Extension { numerator, .. } => numerator.iter().all(Self::stored_zero),
+            Coordinates::Extension { numerator, .. } => {
+                numerator.iter().all(Self::has_structurally_zero_numerator)
+            }
         }
     }
 
@@ -694,10 +699,10 @@ impl SelectedPolynomialValue {
         let (field, left, right) = self.align(other)?;
         // Values already own their denominator proofs. These structural
         // identities preserve the aligned field and its selected dependencies.
-        if left.stored_zero() {
+        if left.has_structurally_zero_numerator() {
             return Ok(right);
         }
-        if right.stored_zero() {
+        if right.has_structurally_zero_numerator() {
             return Ok(left);
         }
         match (&left.0.coordinates, &right.0.coordinates) {
@@ -742,7 +747,7 @@ impl SelectedPolynomialValue {
     /// or the arithmetic needed for individual coefficients.
     pub fn multiply(&self, other: &Self) -> ArithmeticResult<Self> {
         let (field, left, right) = self.align(other)?;
-        if left.stored_zero() || right.stored_zero() {
+        if left.has_structurally_zero_numerator() || right.has_structurally_zero_numerator() {
             return field.constant(Real::zero());
         }
         if left.stored_one() {
@@ -882,7 +887,7 @@ impl SelectedPolynomialValue {
                 UncertaintyReason::BudgetExhausted,
             ));
         }
-        if self.stored_zero() {
+        if self.has_structurally_zero_numerator() {
             return Ok(RealSign::Zero);
         }
         if let Some(sign) = self
@@ -1019,13 +1024,14 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
             .strict_predicate_pass(|| self.field.lift(value)?.sign_strict(self.policy))
             .map(sign_order)
     }
-    /// Try stored zero, a native sign witness or the selected interval bounds. Return None when they do not decide.
+    /// Try a structural numerator proof, a native sign witness or selected
+    /// interval bounds. Return `None` if they do not decide the sign.
     fn sign_if_separated(
         &mut self,
         value: &SelectedPolynomialValue,
     ) -> Result<Option<Ordering>, Self::Error> {
         let value = self.field.lift(value)?;
-        if value.stored_zero() {
+        if value.has_structurally_zero_numerator() {
             return Ok(Some(Ordering::Equal));
         }
         let sign = match &value.0.coordinates {

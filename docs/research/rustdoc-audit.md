@@ -66032,6 +66032,74 @@ Local evidence branch `rustdoc-chord-20261228` at
 `e8fa68baa085f75e8c855ff19e6d1149f3cd3001` retains `docs/evidence/2026-12-28-chord`
 (81 files, 262,190 bytes, digest `ee99ad61e9f27446bad77b3b60de6c54e3746d18e1c2c45f0cf933a651ade875`).
 
+## Shared quadratic zeros and enclosure work (28 December 2026)
+
+Reviewed `crates/hypersolve/src/selected_polynomial_field/bounds.rs`,
+`selected_polynomial_field/inverse.rs` and
+`crates/hypersolve/tests/selected_polynomial_bounds.rs` throughout.
+Checked quotient identity, strict endpoint comparisons, invalid and
+singleton intervals, midpoint refinement, Euclidean row elimination,
+denested coefficients and the degree-45 fixture. Reread
+`recursive_quadratic_field/polynomial.rs` against Hypercurve's
+`bezier_offset/rational_form.rs` and `recursive_quadratic.rs`,
+`recursive_polynomial_substitution` and `surface_polynomial_maps`.
+
+Partial reviews in Hypersolve include `recursive_quadratic_field.rs`
+265–290, 755–806, 1074–1114, 1237–1519, 2439–2470, 3134–3208 and
+3270–3440, `tests/recursive_quadratic_fields.rs` 212–365 and
+`selected_polynomial_field.rs` 270–282, 357–373, 580–710, 748–760,
+846–910 and 1022–1048. Followed TestContext and the denested and
+undecidable zero fixtures in `tests/support/recursive_quadratic.rs`
+to Hyperreal's `src/real/arithmetic/facts.rs` 1630–1661.
+
+For P3, P4, P6, P8–P11, P19, P30 and P35–P37, a stored zero
+embedded through 22 extensions has 23 distinct values but 4,194,304
+paths to the base. On the parent,
+`shared_zero_visits_each_sibling_pair_once` counted eight scalar
+checks at the first extension where four suffice. The two predicates
+now walk identical siblings once, iteratively, and check distinct
+branches in retained-first order. Independent copies still need
+eight checks. This optimization covers siblings only.
+`shared_coefficients_preserve_distinct_zero_proofs` checks the
+difference between stored rationals and structural proofs, including
+unknown and nonzero coefficients. Renamed the private selected-field
+test to `has_structurally_zero_numerator` and updated callers.
+
+On the parent, `structural_zero_enclosure_respects_work_and_retry`
+observed scalar zero, sign and midpoint work after a denied charge.
+The result already reported exhaustion. Check for a stopped scope
+before entering each enclosure pass and again at publication.
+A zero allowance without a refused charge still permits a structural
+proof. The test checks both policies, no dispatch after refusal,
+unchanged bounds and successful retry.
+
+The focused Hypersolve runs passed 394 recursive and related tests,
+43 enclosure and related tests with and without tracing, 437 release
+tests and 1,446 tests with tracing and proposal support. The broader
+all-feature run passed 1,723 tests across Hypersolve, Hyperphysics,
+Hyperdynamics and Hyperpath, including doctests and the atlas.
+The same 76 Hypercurve tests passed on both revisions. Fourteen
+embedding and twelve enclosure traces matched byte for byte. See
+[measurements](feature-tradeoffs.md#shared-quadratic-zero-proofs-28-december-2026)
+for the native embedding slowdown, workload timings and code size.
+
+Formatting, focused all-target Clippy with warnings denied and
+Hypersolve public and private Rustdoc passed with default, all and
+dispatch-trace features. Inspected the rendered predicates and
+enclosures. All 1,890 tests in 42 scanned harnesses had documentation.
+Of 104,282 source items, 102,461 had literal documentation. Resolved
+1,818 inner module docs and three README inclusions. Checked all
+1,265 block-local declarations and 115 integration digests. Refreshed
+the interval inventory. Repository-wide review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-shared-zero-20261228` at
+`4e6255db7eaef6bfaa218a55c353a79de3d53e94` retains `docs/evidence/2026-12-28-shared-zero`
+(137 files, 772,235 bytes, digest `f3754880d93e4812818f8dbf9d177950bc41fb7c062ad851c575fc74bfb3d1e5`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66773,13 +66841,13 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [chord speed replay](#chord-speed-replay-and-retained-side-proofs-28-december-2026),
-preserve the actual reduction error from Hypersolve products over
+After [shared quadratic zeros](#shared-quadratic-zeros-and-enclosure-work-28-december-2026),
+check allocation failure in `recursive_quadratic_polynomial_multiply`
+and `recursive_quadratic_polynomial_combine`, including collection,
+power tables and term storage in `recursive_quadratic_field/polynomial.rs`.
+Preserve the actual reduction error from Hypersolve products over
 symbolic leading coefficients through the optional side predicate.
-Use the shared-zero witness to check duplicate traversal in
-`is_structurally_zero` and `is_coefficientwise_stored_zero`, preserving
-their distinct proof rules. Check repeated speed reduction when
-building joint bases.
+Check repeated speed reduction when building joint bases.
 Continue reconciling partial reviews
 with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain
