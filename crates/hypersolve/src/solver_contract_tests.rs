@@ -76,10 +76,11 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
     );
     assert!(domain.all_checks_certified_valid());
     let alpha =
-        certify_univariate_quadratic_alpha(&problem.analyze(), &context, PredicatePolicy::STRICT);
-    assert_eq!(alpha.examined_rows, 1);
+        certify_univariate_quadratic_alpha(&problem.analyze(), &context, PredicatePolicy::STRICT)
+            .unwrap();
+    assert_eq!(alpha.rows().len(), 1);
     assert_eq!(
-        alpha.rows[0].status,
+        alpha.rows()[0].status,
         UnivariateQuadraticAlphaStatus::CertifiedSmaleAlphaBound
     );
     let replay = certify_candidate(&problem.analyze(), &context);
@@ -89,9 +90,10 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
     context.bind(SymbolId(0), Real::from(2));
     assert!(certify_candidate(&problem.analyze(), &context).all_satisfied());
     let exact =
-        certify_univariate_quadratic_alpha(&problem.analyze(), &context, PredicatePolicy::STRICT);
+        certify_univariate_quadratic_alpha(&problem.analyze(), &context, PredicatePolicy::STRICT)
+            .unwrap();
     assert_eq!(
-        exact.rows[0].status,
+        exact.rows()[0].status,
         UnivariateQuadraticAlphaStatus::ExactSimpleRoot
     );
 
@@ -116,10 +118,11 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
         PredicatePolicy::APPROXIMATE_512,
         PredicatePolicy::STRICT,
     ] {
-        let alpha = certify_univariate_quadratic_alpha(&qualified.analyze(), &context, policy);
-        assert_eq!(alpha.examined_rows, 1);
+        let alpha =
+            certify_univariate_quadratic_alpha(&qualified.analyze(), &context, policy).unwrap();
+        assert_eq!(alpha.rows().len(), 1);
         assert_eq!(
-            alpha.rows[0].status,
+            alpha.rows()[0].status,
             UnivariateQuadraticAlphaStatus::CertifiedSmaleAlphaBound
         );
         let domain = certify_candidate_domains(&qualified, &context, policy);

@@ -14,6 +14,7 @@ use crate::analysis::ProblemAnalysis;
 use crate::eval::EvaluationContext;
 use crate::model::ConstraintKind;
 use crate::symbolic::SymbolId;
+use crate::work_budget::{BudgetExceeded, check_work};
 
 /// Result of an alpha-theory proof attempt for one quadratic row.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,19 +78,35 @@ impl UnivariateQuadraticAlphaStatus {
 /// Report for alpha-theory checks over univariate quadratic rows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnivariateQuadraticAlphaReport {
-    /// Per-row proof attempts.
-    pub rows: Vec<UnivariateQuadraticAlphaRow>,
-    /// Number of rows that produced proof-bearing statuses.
-    pub certified_rows: usize,
-    /// Number of active univariate quadratic equality rows examined.
-    pub examined_rows: usize,
+    /// Active equalities with a retained univariate quadratic form in source order.
+    rows: Vec<UnivariateQuadraticAlphaRow>,
 }
 
 impl UnivariateQuadraticAlphaReport {
-    /// Returns true when at least one row was examined and every examined row
-    /// produced a proof-bearing status.
+    /// Borrow the complete row list. Use its length for the number examined.
+    /// The report keeps ownership so a caller cannot discard failed rows.
+    ///
+    /// ```compile_fail,E0616
+    /// fn remove_rows(mut report: hypersolve::UnivariateQuadraticAlphaReport) {
+    ///     report.rows.clear();
+    /// }
+    /// ```
+    pub fn rows(&self) -> &[UnivariateQuadraticAlphaRow] {
+        &self.rows
+    }
+
+    /// Count simple roots and successful alpha bounds in one pass over the examined rows.
+    pub fn certified_rows(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|row| row.status.is_certified())
+            .count()
+    }
+
+    /// Require a nonempty list and a proof for each examined row.
+    /// Different rows may certify different roots of the same variable.
     pub fn all_examined_rows_certified(&self) -> bool {
-        self.examined_rows > 0 && self.certified_rows == self.examined_rows
+        !self.rows.is_empty() && self.rows.iter().all(|row| row.status.is_certified())
     }
 }
 
@@ -100,16 +117,35 @@ impl UnivariateQuadraticAlphaReport {
 /// scalar quantity `alpha = |f(x)|*|a| / |f'(x)|^2` when `f'(x) != 0`. This
 /// helper proves the conservative condition `alpha <= 1/8` by checking
 /// `8*|f(x)|*|a| <= |f'(x)|^2` with `hyperlimit`'s exact `Real` comparison
-/// policy. It is a local Newton-basin certificate, not a replacement for
-/// ordinary residual replay or domain-specific geometry predicates.
+/// policy, with approximate terminals disabled. An exact simple root also
+/// qualifies. The report skips inactive rows, non-equalities and rows without
+/// a retained univariate quadratic form. Check the original system separately.
+///
+/// An already denied scope stops the call before examination. Cancellation
+/// and exhaustion are polled between rows and before publication. An error
+/// returns the original receipt and discards all partial results. Polls
+/// neither charge arithmetic units nor interrupt individual scalar calls.
 pub fn certify_univariate_quadratic_alpha(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
     policy: PredicatePolicy,
-) -> UnivariateQuadraticAlphaReport {
-    let mut rows = Vec::new();
+) -> Result<UnivariateQuadraticAlphaReport, BudgetExceeded> {
+    check_work()?;
+    // The cached form count includes inequalities. Reserve it only when
+    // every constraint is an equality, so skipped rows never inflate storage.
+    let mut rows = if analysis
+        .problem()
+        .constraints
+        .iter()
+        .all(|row| row.kind == ConstraintKind::Equality)
+    {
+        Vec::with_capacity(analysis.facts().univariate_quadratic_form_active_rows)
+    } else {
+        Vec::new()
+    };
 
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
+        check_work()?;
         if !constraint.active || constraint.kind != ConstraintKind::Equality {
             continue;
         }
@@ -151,13 +187,8 @@ pub fn certify_univariate_quadratic_alpha(
         });
     }
 
-    let certified_rows = rows.iter().filter(|row| row.status.is_certified()).count();
-    let examined_rows = rows.len();
-    UnivariateQuadraticAlphaReport {
-        rows,
-        certified_rows,
-        examined_rows,
-    }
+    check_work()?;
+    Ok(UnivariateQuadraticAlphaReport { rows })
 }
 
 /// Classification with the two sides of the alpha ratio when available.

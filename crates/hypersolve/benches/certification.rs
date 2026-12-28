@@ -7824,6 +7824,7 @@ fn certification(c: &mut Criterion) {
                 &quadratic_context,
                 hyperlimit::PredicatePolicy::APPROXIMATE_512,
             )
+            .unwrap()
         })
     });
     c.bench_function("certify_univariate_quadratic_krawczyk_rows", |b| {

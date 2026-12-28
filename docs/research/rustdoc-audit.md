@@ -65244,6 +65244,76 @@ Local evidence branch `rustdoc-center-pivots-20261228` at
 `ab0267065bf62a9da01c65bc804f82582a88c9ee` retains `docs/evidence/2026-12-28-center-pivots`
 (97 files, 429,560 bytes, digest `17da98508e6016da2d02dab04403f04ea35536a33012435a7f0f034d6abff55b`).
 
+## Univariate quadratic proof reports (28 December 2026)
+
+Followed [square Krawczyk proofs](#square-krawczyk-system-failures-28-december-2026)
+at `bb2f41ee7` through the univariate row collector, radius validation,
+both division paths, comparison order and payload constructors in
+`crates/hypersolve/src/interval.rs`. Reviewed all of
+`crates/hypersolve/src/alpha.rs`, its active-form count in
+`crates/hypersolve/src/analysis.rs`, the work receipt and the affected
+re-exports. Checked the benchmark and contract, property, integer oracle,
+algebraic and smoke callers (P4, P6, P8, P9, P11, P19, P30, P35–P37).
+
+Three regressions failed on the parent. For x² + bx at zero on the
+point box, b = 0 and b = 2⁻²⁰⁴⁸ masked by the sine addition identity
+gave the same derivative failure. Both policies certified the explicit
+dyadic. Both the alpha and Krawczyk reports still returned true after
+clearing all rows of a successful batch. Both returned proof-bearing
+reports inside a pre-cancelled callback. The outer scope withheld the
+result.
+
+Both reports now keep the rows private and derive the summaries from
+the borrowed slices. Two compile-fail doctests retain the clearing
+attempts. Both calls discard all rows on work denial. Alpha returns
+the scope receipt directly. Krawczyk retains it in the interval error
+and exposes its source. Empty and populated calls, prior exhaustion,
+cancellation and fresh-scope retries run under both policies. Polls
+are cooperative. No total arithmetic or allocation bound follows.
+
+Krawczyk separates proved zero, unresolved derivative and reciprocal
+failure. A failed step retains the signed derivative and residual.
+The shared final comparisons retain the missing requests for containment
+and contraction. Tests distinguish an unresolved image alone from both
+bounds unresolved. No failing proof-backed reciprocal was induced.
+Alpha still uses a single undecided status. Its scope includes active
+equalities with a retained univariate quadratic form. Krawczyk instead
+records every active row. The mixed test checks both source index
+sequences. The pair x² + x and x² + x − 1/16 passes both individual
+tests at zero with quarter-unit radius despite having no common root.
+
+Twenty dispatch snapshots matched across revisions. Both optimized
+timing probes now use less peak requested memory in the tested groups.
+The single-row alpha median rose 0.2%. See the
+[prepared measurements](feature-tradeoffs.md#univariate-proof-batches-28-december-2026).
+Both changed Criterion cases passed in test mode. Direct Cargo Rustdoc
+for the benchmark lacked the library and development dependencies.
+Replaying Rustdoc with Cargo's benchmark compiler arguments checked
+all 128 declarations and the re-export in that inventory.
+
+Passed formatting, all-feature all-target Clippy on hypersolve and
+hyperphysics, 36 focused checks, 817 dispatch and proposal tests,
+55 optimized tests, 1,254 all-feature checks including both doctest
+suites and hyperdynamics proposals and 11 default README and residual
+tests. Counts overlap. Verified 1,178 documented test names in 15
+expanded harnesses. Public and private Rustdoc, generated methods,
+links and fields passed for default, all and dispatch-only hypersolve
+and default and all hyperphysics. The solver inventory union contained
+9,445 span keys in 124 sources. All 1,265 block locals and 102,342 of
+104,163 declarations had literal docs. The others resolved to 1,818
+inner module descriptions and three README inclusions. All 115
+integration digests matched. Updated local interval candidates and
+retained the historical and external suffix. Full CI waived. The
+repository-wide semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved standalone source, build instructions, 40 failures, four
+controls and the separate probe records. No new upstream run or finding.
+
+Local evidence branch `rustdoc-row-derivatives-20261228` at
+`655b04dfc73b605f7c591f9559a99b1defed78b4` retains `docs/evidence/2026-12-28-row-derivatives`
+(106 files, 440,919 bytes, digest `4f29887ff2537095fbc95e4931c8aed3af76f97a1d804fe7029c1dcdf25efdd7`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65985,9 +66055,11 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Follow [square Krawczyk proofs](#square-krawczyk-system-failures-28-december-2026)
-into the univariate derivative path in `crates/hypersolve/src/interval.rs`.
-Check unresolved and zero derivatives, work denial, row aggregation and the
+Follow [univariate proofs](#univariate-quadratic-proof-reports-28-december-2026)
+into `certify_interval_box_candidate` in `crates/hypersolve/src/interval.rs`.
+Check the invalid-input mapping for undecidable radii, typed error
+retention, work denial, unused magnitude variants and the source of
+whole-box claims. Review alpha classification diagnostics and the
 remaining cost of tall augmented rank searches. Check selected source
 identity in recursive field axis merging and retention of optional
 point witnesses across retries. Continue reconciling partial reviews

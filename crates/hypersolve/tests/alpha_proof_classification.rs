@@ -20,13 +20,14 @@ fn classify(linear: Real, constant: Real, policy: PredicatePolicy) -> Status {
         &problem.analyze(),
         &context_from_problem(&problem),
         policy,
-    );
-    assert_eq!(report.examined_rows, 1);
+    )
+    .unwrap();
+    assert_eq!(report.rows().len(), 1);
     assert_eq!(
-        report.certified_rows,
-        usize::from(report.rows[0].status.is_certified())
+        report.certified_rows(),
+        usize::from(report.rows()[0].status.is_certified())
     );
-    report.rows.into_iter().next().unwrap().status
+    report.rows()[0].status.clone()
 }
 
 /// Compare exact, undecided and threshold cases under both supported predicate policies.
@@ -85,10 +86,10 @@ fn unbound_quadratic_has_no_point_evidence_and_can_be_retried() {
     let analysis = problem.analyze();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let mut context = hypersolve::EvaluationContext::default();
-        let unbound = certify_univariate_quadratic_alpha(&analysis, &context, policy);
-        assert_eq!(unbound.examined_rows, 1);
-        assert_eq!(unbound.certified_rows, 0);
-        let row = &unbound.rows[0];
+        let unbound = certify_univariate_quadratic_alpha(&analysis, &context, policy).unwrap();
+        assert_eq!(unbound.rows().len(), 1);
+        assert_eq!(unbound.certified_rows(), 0);
+        let row = &unbound.rows()[0];
         assert_eq!(row.constraint_index, 0);
         assert_eq!(row.name, "square");
         assert_eq!(row.symbol, x.into());
@@ -106,8 +107,8 @@ fn unbound_quadratic_has_no_point_evidence_and_can_be_retried() {
             (-3, 9, -6, Status::BoundFailed),
         ] {
             context.bind(x.into(), Real::from(value));
-            let retry = certify_univariate_quadratic_alpha(&analysis, &context, policy);
-            let row = &retry.rows[0];
+            let retry = certify_univariate_quadratic_alpha(&analysis, &context, policy).unwrap();
+            let row = &retry.rows()[0];
             assert_eq!(row.status, status);
             assert_eq!(row.residual, Some(residual.into()));
             assert_eq!(row.derivative, Some(derivative.into()));
@@ -136,9 +137,10 @@ fn multiplicity_requires_a_nonzero_quadratic_coefficient() {
     );
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let report =
-            certify_univariate_quadratic_alpha(&analysis, &context_from_problem(&problem), policy);
-        assert_eq!(report.rows[0].status, Status::IdenticallyZeroPolynomial);
-        assert_eq!(report.certified_rows, 0);
+            certify_univariate_quadratic_alpha(&analysis, &context_from_problem(&problem), policy)
+                .unwrap();
+        assert_eq!(report.rows()[0].status, Status::IdenticallyZeroPolynomial);
+        assert_eq!(report.certified_rows(), 0);
     }
 }
 
@@ -154,11 +156,11 @@ fn unresolved_leading_coefficient_leaves_multiplicity_undecided() {
     let ctx = context_from_problem(&p);
     let analysis = p.analyze();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let report = certify_univariate_quadratic_alpha(&analysis, &ctx, policy);
-        let row = &report.rows[0];
+        let report = certify_univariate_quadratic_alpha(&analysis, &ctx, policy).unwrap();
+        let row = &report.rows()[0];
         assert_eq!(row.status, Status::Undecided);
         assert_eq!(row.residual, Some(Real::zero()));
         assert_eq!(row.derivative, Some(Real::zero()));
-        assert_eq!(report.certified_rows, 0);
+        assert_eq!(report.certified_rows(), 0);
     }
 }

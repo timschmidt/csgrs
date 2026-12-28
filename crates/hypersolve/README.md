@@ -568,9 +568,13 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
 - `certify_candidate_domains` preflights division, powers, square root,
   logarithm, inverse circular functions, and inverse hyperbolic functions.
 - Interval APIs certify exact residual ranges over candidate boxes.
-- Affine and quadratic Krawczyk reports, plus
-  `certify_univariate_quadratic_alpha`, expose supported local existence and
-  uniqueness evidence.
+- Affine and multivariate quadratic Krawczyk proofs concern a square
+  system. The univariate Krawczyk and alpha reports certify individual
+  equations. Two rows can succeed with different roots of the same variable.
+  Read `rows()` in source order and use `certified_rows()` for the count.
+  Alpha skips non-equalities and rows without a retained univariate quadratic
+  form. Univariate Krawczyk reports every active row. Both calls discard
+  partial results on cancellation or exhaustion of an active work budget.
 - The quadratic alpha report requires a proved zero residual and a proved
   nonzero derivative for `ExactSimpleRoot`. With a zero residual and an
   unresolved derivative, both predicate policies return `Undecided`. An
@@ -579,9 +583,10 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   cancellation to the zero polynomial has its own status.
 - Univariate and multivariate quadratic Krawczyk reports require certified
   containment and contraction comparisons under both predicate policies.
-  Handle the univariate certifier’s radius-validation error before reading
-  row evidence. Each active source row retains only the inputs and measurements
-  available for its attempt.
+  Handle the univariate certifier’s radius-validation and work errors before
+  reading row evidence. A zero center derivative, an unresolved sign and
+  a failed reciprocal have separate statuses. When the final bounds are
+  undecided, the row retains each missing comparison’s diagnostic.
   Affine Krawczyk reports likewise use only certified comparisons for pivot
   selection, elimination and containment. [Affected comparisons and examples](../../docs/research/interval-box-proof-scope.md#krawczyk-containment-contraction-and-elimination)
 - The affine and multivariate quadratic box reports share

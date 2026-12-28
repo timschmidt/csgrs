@@ -6603,11 +6603,11 @@ proptest! {
             &problem.analyze(),
             &context_from_problem(&problem),
             hyperlimit::PredicatePolicy::APPROXIMATE_512,
-        );
+        ).unwrap();
 
-        prop_assert_eq!(report.examined_rows, 1);
+        prop_assert_eq!(report.rows().len(), 1);
         prop_assert_eq!(
-            &report.rows[0].status,
+            &report.rows()[0].status,
             &hypersolve::UnivariateQuadraticAlphaStatus::ExactSimpleRoot
         );
         prop_assert!(report.all_examined_rows_certified());
@@ -6642,13 +6642,13 @@ proptest! {
             hyperlimit::PredicatePolicy::APPROXIMATE_512,
         ).unwrap();
 
-        prop_assert_eq!(report.examined_rows, 1);
-        prop_assert_eq!(report.certified_rows, 1);
+        prop_assert_eq!(report.rows().len(), 1);
+        prop_assert_eq!(report.certified_rows(), 1);
         prop_assert_eq!(
-            &report.rows[0].status,
+            &report.rows()[0].status,
             &hypersolve::QuadraticKrawczykStatus::CertifiedUniqueRoot
         );
-        prop_assert_eq!(report.rows[0].step.clone(), Some(Real::zero()));
+        prop_assert_eq!(report.rows()[0].step.clone(), Some(Real::zero()));
         prop_assert!(report.all_examined_rows_certified());
     }
 
@@ -6725,11 +6725,11 @@ proptest! {
             &problem.analyze(),
             &context_from_problem(&problem),
             hyperlimit::PredicatePolicy::APPROXIMATE_512,
-        );
+        ).unwrap();
 
-        prop_assert_eq!(report.examined_rows, 1);
+        prop_assert_eq!(report.rows().len(), 1);
         prop_assert!(matches!(
-            report.rows[0].status,
+            report.rows()[0].status,
             hypersolve::UnivariateQuadraticAlphaStatus::BoundFailed
                 | hypersolve::UnivariateQuadraticAlphaStatus::ZeroDerivative
         ));

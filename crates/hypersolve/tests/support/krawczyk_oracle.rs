@@ -162,7 +162,7 @@ fn check_univariate(c: &Case, u: i64) {
     let derivative = 2 * u - c.p - c.q;
     let d = derivative.abs();
     let expected = if d == 0 {
-        Uni::SingularOrUnsupportedDerivative
+        Uni::ZeroDerivative
     } else if 16 * residual.abs() + 2 * radius * radius > 4 * radius * d {
         Uni::ImageOutsideBox
     } else if 2 * radius >= 4 * d {
@@ -175,9 +175,8 @@ fn check_univariate(c: &Case, u: i64) {
     for policy in POLICIES {
         let report =
             certify_univariate_quadratic_krawczyk_box(&analysis, &context, &balls, policy).unwrap();
-        assert_eq!(report.examined_rows, 1);
-        assert_eq!(report.rows.len(), 1);
-        let row = &report.rows[0];
+        assert_eq!(report.rows().len(), 1);
+        let row = &report.rows()[0];
         assert_eq!(row.status, expected);
         assert_eq!(row.residual, Some(Real::from(residual)));
         assert_eq!(row.derivative, Some(Real::from(derivative)));

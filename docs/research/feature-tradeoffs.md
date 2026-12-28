@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Univariate proof batches (28 December 2026)
+
+Keep the read-only alpha and Krawczyk reports. Dropping rows could
+previously leave a passing summary. Both APIs now check work denial.
+The Krawczyk report reserves one entry per active constraint. Alpha
+reserves the cached univariate count when every constraint is an
+equality. This adds a scan of constraint kinds but avoids reserving
+space for skipped inequalities on mixed inputs.
+
+Nine alternating optimized pairs on shared logical CPU 3 compared
+`bb2f41ee7` with the edit. Each group examined 60,000 rows in
+batches of one or sixteen. Equations were x² + (4+i)x for zero-based
+row i at zero, under strict policy with unit Krawczyk radius. Calls
+include the summary query and drop. Figures show requested bytes per
+batch, extra peak live requested bytes and median time for the group.
+
+| Proof | Rows per call | Bytes before → after | Peak before → after | µs before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Alpha | 1 | 963 → 243 | 963 → 243 | 56,646 → 56,748 |
+| Alpha | 16 | 6,768 → 3,888 | 5,787 → 3,888 | 55,558 → 54,650 |
+| Krawczyk | 1 | 1,908 → 660 | 1,908 → 660 | 93,762 → 92,478 |
+| Krawczyk | 16 | 11,892 → 6,900 | 10,228 → 6,900 | 83,173 → 83,031 |
+
+The single-row alpha median rose 0.2%. Every pair of timing ranges
+overlapped. Recheck large sparse and mixed batches before generalizing.
+The timing executable grew 12,184 bytes. The diagnostic executable
+grew 80,576 bytes with the new receipt checks. Both are development
+probes. Figures exclude analysis, allocator overhead and stack. No
+shipped size or universal speed claim follows.
+[Checks and evidence](rustdoc-audit.md#univariate-quadratic-proof-reports-28-december-2026)
+
 ### Center matrix failures and affine displacement storage (28 December 2026)
 
 Keep distinct pivot and work-denial evidence in both square Krawczyk

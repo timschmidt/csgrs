@@ -466,7 +466,7 @@ pub use alpha::UnivariateQuadraticAlphaRow;
 /// Separates exact roots and sufficient bounds from derivative failure or uncertainty.
 ///
 pub use alpha::UnivariateQuadraticAlphaStatus;
-/// Checks a sufficient alpha bound for univariate quadratic equalities.
+/// Checks active univariate quadratic equalities for Newton convergence unless work is denied.
 ///
 pub use alpha::certify_univariate_quadratic_alpha;
 
@@ -1087,7 +1087,7 @@ pub use interval::MultivariateQuadraticKrawczykStatus;
 /// Records the image bounds used to check one variable's inclusion.
 ///
 pub use interval::MultivariateQuadraticKrawczykVariable;
-/// Identifies input errors when bounding quadratic residuals over a box.
+/// Identifies quadratic interval input, proof and resource failures.
 ///
 pub use interval::QuadraticIntervalError;
 /// Collects per-row attempts to prove a unique quadratic root.

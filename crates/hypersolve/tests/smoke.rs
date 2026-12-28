@@ -11048,11 +11048,12 @@ fn univariate_quadratic_alpha_certifies_exact_simple_root_and_nearby_basin() {
         &exact_root.analyze(),
         &context_from_problem(&exact_root),
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
 
-    assert_eq!(exact_report.examined_rows, 1);
+    assert_eq!(exact_report.rows().len(), 1);
     assert_eq!(
-        exact_report.rows[0].status,
+        exact_report.rows()[0].status,
         hypersolve::UnivariateQuadraticAlphaStatus::ExactSimpleRoot
     );
     assert!(exact_report.all_examined_rows_certified());
@@ -11067,14 +11068,15 @@ fn univariate_quadratic_alpha_certifies_exact_simple_root_and_nearby_basin() {
         &near.analyze(),
         &context_from_problem(&near),
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
 
     assert_eq!(
-        near_report.rows[0].status,
+        near_report.rows()[0].status,
         hypersolve::UnivariateQuadraticAlphaStatus::CertifiedSmaleAlphaBound
     );
-    assert_eq!(near_report.rows[0].alpha_numerator, Some(real(1)));
-    assert_eq!(near_report.rows[0].alpha_denominator, Some(real(100)));
+    assert_eq!(near_report.rows()[0].alpha_numerator, Some(real(1)));
+    assert_eq!(near_report.rows()[0].alpha_denominator, Some(real(100)));
     assert!(near_report.all_examined_rows_certified());
 }
 
@@ -11090,9 +11092,10 @@ fn univariate_quadratic_alpha_reports_multiple_root_and_failed_bound() {
         &multiple.analyze(),
         &context_from_problem(&multiple),
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
     assert_eq!(
-        multiple_report.rows[0].status,
+        multiple_report.rows()[0].status,
         hypersolve::UnivariateQuadraticAlphaStatus::ExactMultipleRoot
     );
     assert!(!multiple_report.all_examined_rows_certified());
@@ -11107,9 +11110,10 @@ fn univariate_quadratic_alpha_reports_multiple_root_and_failed_bound() {
         &far.analyze(),
         &context_from_problem(&far),
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
     assert_eq!(
-        far_report.rows[0].status,
+        far_report.rows()[0].status,
         hypersolve::UnivariateQuadraticAlphaStatus::BoundFailed
     );
 }
@@ -11137,15 +11141,15 @@ fn univariate_quadratic_krawczyk_certifies_unique_root_and_reports_failures() {
     )
     .unwrap();
 
-    assert_eq!(report.examined_rows, 1);
-    assert_eq!(report.certified_rows, 1);
+    assert_eq!(report.rows().len(), 1);
+    assert_eq!(report.certified_rows(), 1);
     assert_eq!(
-        report.rows[0].status,
+        report.rows()[0].status,
         hypersolve::QuadraticKrawczykStatus::CertifiedUniqueRoot
     );
-    assert_eq!(report.rows[0].step, Some(Real::zero()));
+    assert_eq!(report.rows()[0].step, Some(Real::zero()));
     assert_eq!(
-        report.rows[0].remainder_radius,
+        report.rows()[0].remainder_radius,
         Some(Real::new(Rational::fraction(1, 2).unwrap()))
     );
     assert!(report.all_examined_rows_certified());
@@ -11164,8 +11168,8 @@ fn univariate_quadratic_krawczyk_certifies_unique_root_and_reports_failures() {
     )
     .unwrap();
     assert_eq!(
-        singular_report.rows[0].status,
-        hypersolve::QuadraticKrawczykStatus::SingularOrUnsupportedDerivative
+        singular_report.rows()[0].status,
+        hypersolve::QuadraticKrawczykStatus::ZeroDerivative
     );
 
     let mut far = Problem::default();
@@ -11185,7 +11189,7 @@ fn univariate_quadratic_krawczyk_certifies_unique_root_and_reports_failures() {
     )
     .unwrap();
     assert_eq!(
-        far_report.rows[0].status,
+        far_report.rows()[0].status,
         hypersolve::QuadraticKrawczykStatus::ImageOutsideBox
     );
 }

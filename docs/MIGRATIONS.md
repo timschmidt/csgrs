@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Univariate quadratic proof reports (2026-12-28)
+
+Handle the `Result` from `certify_univariate_quadratic_alpha`. It returns
+the scope’s `BudgetExceeded` on denial. Univariate Krawczyk returns that
+receipt inside `QuadraticIntervalError::WorkDenied`. Retry in a fresh
+scope when work is available.
+
+On both reports, replace `.rows` with `.rows()`, `.examined_rows` with
+`.rows().len()` and `.certified_rows` with `.certified_rows()`. The row
+slice is read-only. The count scans current proof statuses. A successful
+summary concerns each examined equation independently.
+
+For `QuadraticKrawczykStatus`, replace `SingularOrUnsupportedDerivative`
+with `ZeroDerivative`, `UndecidedDerivative` and `ReciprocalFailed`.
+Replace `Undecided` with `UndecidedBounds` and inspect the containment
+and contraction diagnostics. Remove the unused `UnknownMagnitude` arm.
+The scalar classifier constructs exact absolute values.
+
 ## Square Krawczyk proofs (2026-12-28)
 
 In `AffineKrawczykStatus` and `MultivariateQuadraticKrawczykStatus`,

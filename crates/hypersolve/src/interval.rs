@@ -164,9 +164,14 @@ pub enum AffineIntervalError {
     },
 }
 
-/// Errors that make quadratic-form interval certification invalid.
+/// Input, proof or resource failure during quadratic interval certification.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QuadraticIntervalError {
+    /// The univariate Krawczyk batch stopped before publishing any rows.
+    WorkDenied(
+        /// Original cancellation or exhaustion receipt from the active scope.
+        BudgetExceeded,
+    ),
     /// One supplied variable radius was proved negative.
     NegativeVariableRadius {
         /// Symbol whose radius was invalid.
@@ -194,6 +199,7 @@ impl std::fmt::Display for QuadraticIntervalError {
     /// Identify the offending symbol or source constraint in the interval diagnostic.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::WorkDenied(receipt) => receipt.fmt(f),
             Self::NegativeVariableRadius { symbol } => {
                 write!(f, "negative variable radius for symbol {symbol:?}")
             }
@@ -211,7 +217,15 @@ impl std::fmt::Display for QuadraticIntervalError {
     }
 }
 
-impl std::error::Error for QuadraticIntervalError {}
+impl std::error::Error for QuadraticIntervalError {
+    /// Expose a work denial for callers that inspect the error chain.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::WorkDenied(receipt) => Some(receipt),
+            _ => None,
+        }
+    }
+}
 
 /// Why a square affine or multivariate quadratic box proof stopped.
 ///
@@ -383,16 +397,31 @@ pub enum QuadraticKrawczykStatus {
         /// Missing symbol.
         symbol: SymbolId,
     },
-    /// The center derivative was zero or could not be inverted exactly.
-    SingularOrUnsupportedDerivative,
-    /// An exact magnitude needed by the Krawczyk bound was undecidable.
-    UnknownMagnitude,
-    /// The Krawczyk image was not proved inside the supplied box.
+    /// The center derivative was proved zero. This rules out the Newton
+    /// step at that center and leaves root existence open.
+    ZeroDerivative,
+    /// Structural division failed and the signed derivative comparison
+    /// could not establish whether the center is regular.
+    UndecidedDerivative(
+        /// Capability request and stage from the certified comparison with zero.
+        PredicateRefinement,
+    ),
+    /// The derivative was proved nonzero but its reciprocal failed.
+    ReciprocalFailed(
+        /// Scalar failure from the proof-backed inverse.
+        hyperreal::Problem,
+    ),
+    /// The computed image radius exceeds the supplied radius.
     ImageOutsideBox,
-    /// The derivative interval was not proved contractive.
+    /// The derivative variation bound is at least the center derivative magnitude.
     NonContractiveDerivative,
-    /// The exact containment or contraction comparison was undecided.
-    Undecided,
+    /// Neither bound proved failure and at least one comparison remains open.
+    UndecidedBounds {
+        /// Missing evidence for image containment, absent when containment was proved.
+        containment: Option<PredicateRefinement>,
+        /// Missing evidence for strict contraction, absent when contraction was proved.
+        contraction: Option<PredicateRefinement>,
+    },
 }
 
 /// Exact payload for a one-variable quadratic Krawczyk row.
@@ -426,19 +455,39 @@ pub struct QuadraticKrawczykRow {
 /// Report for one-variable quadratic Krawczyk proof attempts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuadraticKrawczykReport {
-    /// Per-row proof attempts.
-    pub rows: Vec<QuadraticKrawczykRow>,
-    /// Number of active source rows examined, including inapplicable rows.
-    pub examined_rows: usize,
-    /// Number of rows certified.
-    pub certified_rows: usize,
+    /// Attempts for all active constraints in source order, including inapplicable rows.
+    rows: Vec<QuadraticKrawczykRow>,
 }
 
 impl QuadraticKrawczykReport {
-    /// Returns true when at least one row was examined and every examined row
-    /// certified a unique root.
+    /// Borrow the complete row list. Use its length for the number examined.
+    /// The report keeps ownership so a caller cannot discard failed rows.
+    ///
+    /// ```compile_fail,E0616
+    /// fn remove_rows(mut report: hypersolve::QuadraticKrawczykReport) {
+    ///     report.rows.clear();
+    /// }
+    /// ```
+    pub fn rows(&self) -> &[QuadraticKrawczykRow] {
+        &self.rows
+    }
+
+    /// Count rows with a certified unique root in one pass over the examined rows.
+    pub fn certified_rows(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|row| row.status == QuadraticKrawczykStatus::CertifiedUniqueRoot)
+            .count()
+    }
+
+    /// Require a nonempty list and a proof for each examined row.
+    /// Different rows may certify different roots of the same variable.
     pub fn all_examined_rows_certified(&self) -> bool {
-        self.examined_rows > 0 && self.certified_rows == self.examined_rows
+        !self.rows.is_empty()
+            && self
+                .rows
+                .iter()
+                .all(|row| row.status == QuadraticKrawczykStatus::CertifiedUniqueRoot)
     }
 }
 
@@ -983,7 +1032,15 @@ pub fn certify_affine_krawczyk_box(
 ///
 /// Every supplied radius must have a certified nonnegative sign. A negative or
 /// undecided radius returns a [`QuadraticIntervalError`] before row examination.
+/// Every occurrence is checked. The last radius per symbol applies.
 /// With valid radii, each active constraint receives its own result in source order.
+/// A failed Newton step preserves both point measurements. Separate successful
+/// rows may enclose different roots.
+///
+/// A prior work denial takes precedence at entry. Polls between radii and
+/// rows and before publication return [`QuadraticIntervalError::WorkDenied`]
+/// with the scope receipt and discard partial rows. Polling neither charges
+/// arithmetic units nor interrupts an individual scalar operation.
 ///
 /// ```
 /// use hypersolve::{certify_univariate_quadratic_krawczyk_box, Constraint, EvaluationContext,
@@ -996,12 +1053,12 @@ pub fn certify_affine_krawczyk_box(
 /// let mut candidate = EvaluationContext::default();
 /// let balls = [VariableBall { symbol: x, radius: 1.into() }];
 /// let missing = certify_univariate_quadratic_krawczyk_box(&analysis, &candidate, &balls, PredicatePolicy::STRICT)?;
-/// assert_eq!(missing.rows[0].candidate, None);
-/// assert_eq!(missing.rows[0].radius, Some(1.into()));
+/// assert_eq!(missing.rows()[0].candidate, None);
+/// assert_eq!(missing.rows()[0].radius, Some(1.into()));
 /// candidate.bind(x, 2.into());
 /// let report = certify_univariate_quadratic_krawczyk_box(&analysis, &candidate, &balls, PredicatePolicy::STRICT)?;
-/// assert_eq!(report.rows[0].status, QuadraticKrawczykStatus::CertifiedUniqueRoot);
-/// assert_eq!(report.rows[0].residual, Some(0.into()));
+/// assert_eq!(report.rows()[0].status, QuadraticKrawczykStatus::CertifiedUniqueRoot);
+/// assert_eq!(report.rows()[0].residual, Some(0.into()));
 /// # Ok::<(), QuadraticIntervalError>(())
 /// ```
 pub fn certify_univariate_quadratic_krawczyk_box(
@@ -1010,10 +1067,12 @@ pub fn certify_univariate_quadratic_krawczyk_box(
     variable_balls: &[VariableBall],
     policy: PredicatePolicy,
 ) -> Result<QuadraticKrawczykReport, QuadraticIntervalError> {
+    check_work().map_err(QuadraticIntervalError::WorkDenied)?;
     let radius_by_symbol = validate_quadratic_krawczyk_variable_balls(variable_balls, policy)?;
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(analysis.facts().active_constraint_count);
 
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
+        check_work().map_err(QuadraticIntervalError::WorkDenied)?;
         if !constraint.active {
             continue;
         }
@@ -1073,16 +1132,8 @@ pub fn certify_univariate_quadratic_krawczyk_box(
         rows.push(row);
     }
 
-    let certified_rows = rows
-        .iter()
-        .filter(|row| row.status == QuadraticKrawczykStatus::CertifiedUniqueRoot)
-        .count();
-    let examined_rows = rows.len();
-    Ok(QuadraticKrawczykReport {
-        rows,
-        examined_rows,
-        certified_rows,
-    })
+    check_work().map_err(QuadraticIntervalError::WorkDenied)?;
+    Ok(QuadraticKrawczykReport { rows })
 }
 
 /// Certify a square multivariate quadratic system with a Krawczyk box.
@@ -1658,6 +1709,7 @@ fn validate_quadratic_krawczyk_variable_balls(
 ) -> Result<HashMap<SymbolId, Real>, QuadraticIntervalError> {
     let mut radii = HashMap::new();
     for ball in variable_balls {
+        check_work().map_err(QuadraticIntervalError::WorkDenied)?;
         match compare_reals(&ball.radius, &Real::zero(), policy.certified_only()).value() {
             Some(Ordering::Less) => {
                 return Err(QuadraticIntervalError::NegativeVariableRadius {
@@ -1855,6 +1907,37 @@ fn contraction_row_bound(inverse_row: &[Real], derivative_variation: &[Vec<Real>
     bound
 }
 
+/// Compare the closed image bound first and the strict derivative bound
+/// second under the classifier's certified policy. A proved failure of
+/// either test suffices. Otherwise retain both unresolved comparisons.
+fn quadratic_krawczyk_bounds_status(
+    image_radius: &Real,
+    radius: &Real,
+    numerator: &Real,
+    denominator: &Real,
+    policy: PredicatePolicy,
+) -> QuadraticKrawczykStatus {
+    let compare = |left: &Real, right: &Real| match compare_reals(left, right, policy) {
+        PredicateOutcome::Decided { value, .. } => Ok(value),
+        PredicateOutcome::Unknown { needed, stage } => Err(PredicateRefinement { needed, stage }),
+    };
+    let containment = compare(image_radius, radius);
+    let contraction = compare(numerator, denominator);
+    match (containment, contraction) {
+        (Ok(Ordering::Less | Ordering::Equal), Ok(Ordering::Less)) => {
+            QuadraticKrawczykStatus::CertifiedUniqueRoot
+        }
+        (Ok(Ordering::Greater), _) => QuadraticKrawczykStatus::ImageOutsideBox,
+        (_, Ok(Ordering::Equal | Ordering::Greater)) => {
+            QuadraticKrawczykStatus::NonContractiveDerivative
+        }
+        _ => QuadraticKrawczykStatus::UndecidedBounds {
+            containment: containment.err(),
+            contraction: contraction.err(),
+        },
+    }
+}
+
 /// Bound Newton displacement and derivative variation at a fully supplied scalar box.
 #[allow(clippy::too_many_arguments)]
 fn classify_quadratic_krawczyk_row(
@@ -1877,7 +1960,7 @@ fn classify_quadratic_krawczyk_row(
             radius,
             residual,
             derivative,
-            QuadraticKrawczykStatus::SingularOrUnsupportedDerivative,
+            QuadraticKrawczykStatus::ZeroDerivative,
         );
     }
     let step = match (-residual.clone() / derivative.clone()).ok() {
@@ -1917,19 +2000,13 @@ fn classify_quadratic_krawczyk_row(
             }
         };
     let image_radius = step_abs + remainder_radius.clone();
-    let containment = compare_reals(&image_radius, &radius, policy).value();
-    let contraction =
-        compare_reals(&contraction_numerator, &contraction_denominator, policy).value();
-    let status = match (containment, contraction) {
-        (Some(Ordering::Less | Ordering::Equal), Some(Ordering::Less)) => {
-            QuadraticKrawczykStatus::CertifiedUniqueRoot
-        }
-        (Some(Ordering::Greater), _) => QuadraticKrawczykStatus::ImageOutsideBox,
-        (_, Some(Ordering::Equal | Ordering::Greater)) => {
-            QuadraticKrawczykStatus::NonContractiveDerivative
-        }
-        _ => QuadraticKrawczykStatus::Undecided,
-    };
+    let status = quadratic_krawczyk_bounds_status(
+        &image_radius,
+        &radius,
+        &contraction_numerator,
+        &contraction_denominator,
+        policy,
+    );
 
     QuadraticKrawczykRow {
         constraint_index,
@@ -1959,34 +2036,37 @@ fn classify_quadratic_krawczyk_row_policy_fallback(
     quadratic_coefficient: &Real,
     policy: PredicatePolicy,
 ) -> QuadraticKrawczykRow {
-    let Some(derivative_order @ (Ordering::Less | Ordering::Greater)) =
-        compare_reals(&derivative, &Real::zero(), policy).value()
-    else {
-        return quadratic_krawczyk_row_with_values(
-            constraint_index,
-            symbol,
-            candidate,
-            radius,
-            residual,
-            derivative,
-            QuadraticKrawczykStatus::SingularOrUnsupportedDerivative,
-        );
+    let inverse = match compare_reals(&derivative, &Real::zero(), policy) {
+        PredicateOutcome::Decided {
+            value: Ordering::Equal,
+            ..
+        } => Err(QuadraticKrawczykStatus::ZeroDerivative),
+        PredicateOutcome::Decided { value, .. } => derivative
+            .inverse_ref_assuming_nonzero()
+            .map(|reciprocal| (value, reciprocal))
+            .map_err(QuadraticKrawczykStatus::ReciprocalFailed),
+        PredicateOutcome::Unknown { needed, stage } => Err(
+            QuadraticKrawczykStatus::UndecidedDerivative(PredicateRefinement { needed, stage }),
+        ),
     };
-    let Ok(derivative_reciprocal) = derivative.inverse_ref_assuming_nonzero() else {
-        return quadratic_krawczyk_row_with_values(
-            constraint_index,
-            symbol,
-            candidate,
-            radius,
-            residual,
-            derivative,
-            QuadraticKrawczykStatus::SingularOrUnsupportedDerivative,
-        );
+    let (order, derivative_reciprocal) = match inverse {
+        Ok(pair) => pair,
+        Err(status) => {
+            return quadratic_krawczyk_row_with_values(
+                constraint_index,
+                symbol,
+                candidate,
+                radius,
+                residual,
+                derivative,
+                status,
+            );
+        }
     };
-    let derivative_abs = match derivative_order {
-        Ordering::Less => -derivative.clone(),
-        Ordering::Greater => derivative.clone(),
-        Ordering::Equal => unreachable!("the derivative was certified nonzero"),
+    let derivative_abs = if order == Ordering::Less {
+        -derivative.clone()
+    } else {
+        derivative.clone()
     };
     let step = -residual.clone() * &derivative_reciprocal;
     let step_abs = abs_real(&step);
@@ -1994,18 +2074,13 @@ fn classify_quadratic_krawczyk_row_policy_fallback(
     let remainder_radius =
         contraction_numerator.clone() * radius.clone() * abs_real(&derivative_reciprocal);
     let image_radius = step_abs + remainder_radius.clone();
-    let containment = compare_reals(&image_radius, &radius, policy).value();
-    let contraction = compare_reals(&contraction_numerator, &derivative_abs, policy).value();
-    let status = match (containment, contraction) {
-        (Some(Ordering::Less | Ordering::Equal), Some(Ordering::Less)) => {
-            QuadraticKrawczykStatus::CertifiedUniqueRoot
-        }
-        (Some(Ordering::Greater), _) => QuadraticKrawczykStatus::ImageOutsideBox,
-        (_, Some(Ordering::Equal | Ordering::Greater)) => {
-            QuadraticKrawczykStatus::NonContractiveDerivative
-        }
-        _ => QuadraticKrawczykStatus::Undecided,
-    };
+    let status = quadratic_krawczyk_bounds_status(
+        &image_radius,
+        &radius,
+        &contraction_numerator,
+        &derivative_abs,
+        policy,
+    );
 
     QuadraticKrawczykRow {
         constraint_index,
@@ -2656,7 +2731,10 @@ mod tests {
         );
         assert_eq!(
             unresolved_row.status,
-            QuadraticKrawczykStatus::SingularOrUnsupportedDerivative
+            QuadraticKrawczykStatus::UndecidedDerivative(PredicateRefinement {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided
+            })
         );
         assert_eq!(
             solve_exact_linear_system(
