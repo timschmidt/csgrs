@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Center matrix failures and affine displacement storage (28 December 2026)
+
+Keep distinct pivot and work-denial evidence in both square Krawczyk
+proofs. Reuse the affine right-hand side as the displacement. A first
+trial kept spare capacity through containment, raising the one-variable
+peak from 628 to 636 bytes. Reserving the square dimension after accepting
+the first row reduced that peak to 492 bytes.
+
+Nine alternating optimized pairs on logical CPU 3 compared `be439778a`
+with the edit. Each strict call covers proof through report destruction
+on a prepared origin-centered unit box. Each row is x or x² + 4x in a
+different coordinate. The table gives cumulative requested bytes per
+call, peak extra live requested bytes and median batch time in µs.
+
+| Proof | Calls | Bytes before → after | Peak before → after | µs before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Affine, one variable | 40,000 | 908 → 644 | 628 → 492 | 49,976 → 45,835 |
+| Affine, four variables | 10,000 | 3,372 → 3,180 | 1,772 → 1,772 | 66,659 → 64,747 |
+| Quadratic, one variable | 40,000 | 1,308 → 1,308 | 900 → 900 | 142,688 → 146,189 |
+| Quadratic, four variables | 10,000 | 9,068 → 9,068 | 4,056 → 4,056 | 255,832 → 256,373 |
+
+The quadratic medians rose 2.5% and 0.2% with overlapping ranges on
+a shared host. Revisit polling cost on larger coupled systems. The
+development timing and diagnostic executables grew by 23,000 and
+18,128 bytes respectively. These samples exclude analysis, allocator
+overhead and stack use. They establish no shipped size or time bound.
+[Checks and evidence](rustdoc-audit.md#square-krawczyk-system-failures-28-december-2026)
+
 ### Affine pivot evidence and rank storage (28 December 2026)
 
 Keep the strict fallback because both direct solvers can isolate x = 1

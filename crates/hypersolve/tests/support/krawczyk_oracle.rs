@@ -231,9 +231,9 @@ fn check_coupled(c: &Case, u: i64, balls: &[VariableBall]) {
         if det == 0 {
             assert_eq!(
                 report.status,
-                Multi::SingularOrUnsupportedPivot {
+                Multi::SystemError(hypersolve::KrawczykSystemError::Singular {
                     pivot: usize::from(a != 0 || f != 0)
-                }
+                })
             );
             assert!(report.variables.is_empty());
             continue;

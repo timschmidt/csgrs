@@ -15,7 +15,8 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use hyperlimit::{PredicatePolicy, compare_reals};
+use crate::work_budget::{BudgetExceeded, check_work};
+use hyperlimit::{PredicateOutcome, PredicatePolicy, PredicateRefinement, compare_reals};
 use hyperreal::{Rational, Real, RealSign};
 
 use crate::analysis::ProblemAnalysis;
@@ -212,6 +213,41 @@ impl std::fmt::Display for QuadraticIntervalError {
 
 impl std::error::Error for QuadraticIntervalError {}
 
+/// Why a square affine or multivariate quadratic box proof stopped.
+///
+/// Columns follow problem variable order. Elimination uses the first certified
+/// nonzero candidate in each column. Even a singular center Jacobian leaves
+/// existence and uniqueness of a nonlinear root open.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KrawczykSystemError {
+    /// Every remaining entry of the reduced column was certified zero.
+    Singular {
+        /// Zero-based column at which the center matrix proved singular.
+        pivot: usize,
+    },
+    /// No pivot was proved nonzero and at least one sign remains open.
+    UndecidedPivot {
+        /// Zero-based column that could not be reduced.
+        pivot: usize,
+        /// First unresolved row in working order after earlier swaps.
+        row: usize,
+        /// Request and stage from that row's certified comparison with zero.
+        reason: PredicateRefinement,
+    },
+    /// Normalization failed after the pivot was proved nonzero.
+    DivisionFailed {
+        /// Zero-based column being normalized.
+        pivot: usize,
+        /// Scalar failure from division or the proof-backed reciprocal.
+        source: hyperreal::Problem,
+    },
+    /// The active scope denied work. The report contains no proof payloads.
+    WorkDenied(
+        /// Original cancellation or exhaustion receipt.
+        BudgetExceeded,
+    ),
+}
+
 /// Status for an affine interval-Newton/Krawczyk box certificate.
 ///
 /// For a square system of active affine equalities, the Jacobian is constant.
@@ -258,12 +294,11 @@ pub enum AffineKrawczykStatus {
         /// Symbol whose radius was undecided.
         symbol: SymbolId,
     },
-    /// Elimination found no certified nonzero pivot in this column, or could not
-    /// normalize it. This outcome also covers invertible systems with an undecided pivot.
-    SingularOrUnsupportedPivot {
-        /// Pivot column where elimination failed.
-        pivot: usize,
-    },
+    /// Work was denied or the center matrix could not be reduced.
+    SystemError(
+        /// Failure retained from the square-system proof.
+        KrawczykSystemError,
+    ),
     /// The exact displacement was proved strictly larger in magnitude than the supplied radius.
     RootOutsideBox {
         /// Symbol whose Newton/Krawczyk displacement exceeded its radius.
@@ -302,8 +337,20 @@ pub struct AffineKrawczykReport {
     /// full count after assembly finished.
     pub equality_rows: usize,
     /// Contained coordinates in problem order. A box failure retains the preceding
-    /// coordinates. An elimination failure produces an empty vector.
+    /// coordinates. A system error produces an empty vector.
     pub steps: Vec<AffineKrawczykVariableStep>,
+}
+
+impl AffineKrawczykReport {
+    /// Preserve the scope's first denial and the assembly progress, discarding partial proofs.
+    fn denied(receipt: BudgetExceeded, variable_count: usize, equality_rows: usize) -> Self {
+        Self {
+            status: AffineKrawczykStatus::SystemError(KrawczykSystemError::WorkDenied(receipt)),
+            variable_count,
+            equality_rows,
+            steps: Vec::new(),
+        }
+    }
 }
 
 /// Status for a one-variable quadratic Krawczyk certificate.
@@ -443,11 +490,11 @@ pub enum MultivariateQuadraticKrawczykStatus {
         /// Symbol whose radius was undecided.
         symbol: SymbolId,
     },
-    /// The center Jacobian could not be inverted exactly with certified pivots.
-    SingularOrUnsupportedPivot {
-        /// Pivot column where elimination failed.
-        pivot: usize,
-    },
+    /// Work was denied or the center matrix could not be reduced.
+    SystemError(
+        /// Failure retained from the square-system proof.
+        KrawczykSystemError,
+    ),
     /// An exact magnitude needed by the Krawczyk bound was undecidable.
     UnknownMagnitude,
     /// A Krawczyk image coordinate was not proved inside its variable ball.
@@ -512,6 +559,19 @@ pub struct MultivariateQuadraticKrawczykReport {
 }
 
 impl MultivariateQuadraticKrawczykReport {
+    /// Preserve the scope's first denial and the assembly progress, discarding partial proofs.
+    fn denied(receipt: BudgetExceeded, variable_count: usize, equality_rows: usize) -> Self {
+        Self {
+            status: MultivariateQuadraticKrawczykStatus::SystemError(
+                KrawczykSystemError::WorkDenied(receipt),
+            ),
+            variable_count,
+            equality_rows,
+            residuals: Vec::new(),
+            variables: Vec::new(),
+        }
+    }
+
     /// Returns true when the report certifies a unique root in the supplied box.
     pub fn certified_unique_root(&self) -> bool {
         self.status == MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot
@@ -727,6 +787,10 @@ fn interval_box_status(
 /// solves `A*step = -f(candidate)` over `Real`, then proves
 /// `|step_i| <= radius_i` for every variable. Pivot selection, elimination and
 /// containment use the certified stages of the supplied policy.
+///
+/// A denied scope takes precedence at entry and report construction.
+/// Cancellation is cooperative. Polls between rows do not interrupt scalar
+/// operations or charge units for matrix storage and arithmetic.
 pub fn certify_affine_krawczyk_box(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
@@ -735,10 +799,16 @@ pub fn certify_affine_krawczyk_box(
 ) -> AffineKrawczykReport {
     let policy = policy.certified_only();
     let variable_count = analysis.problem().variables.len();
+    if let Err(receipt) = check_work() {
+        return AffineKrawczykReport::denied(receipt, variable_count, 0);
+    }
     let mut matrix = Vec::new();
     let mut rhs = Vec::new();
 
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
+        if let Err(receipt) = check_work() {
+            return AffineKrawczykReport::denied(receipt, variable_count, matrix.len());
+        }
         if !constraint.active {
             continue;
         }
@@ -789,6 +859,12 @@ pub fn certify_affine_krawczyk_box(
                     );
                 }
             };
+        // Reserve only after accepting a row. The solved right-hand side
+        // stays live through containment, so avoid spare capacity there.
+        if matrix.is_empty() && analysis.facts().active_constraint_count == variable_count {
+            matrix.reserve_exact(variable_count);
+            rhs.reserve_exact(variable_count);
+        }
         matrix.push(affine.coefficients().to_vec());
         rhs.push(-residual);
     }
@@ -813,13 +889,21 @@ pub fn certify_affine_krawczyk_box(
     };
     let step = match solve_exact_linear_system(matrix, rhs, policy) {
         Ok(step) => step,
-        Err(status) => {
-            return affine_krawczyk_report(status, variable_count, variable_count, Vec::new());
+        Err(error) => {
+            return affine_krawczyk_report(
+                AffineKrawczykStatus::SystemError(error),
+                variable_count,
+                variable_count,
+                Vec::new(),
+            );
         }
     };
 
     let mut steps = Vec::with_capacity(variable_count);
     for (variable, step) in analysis.problem().variables.iter().zip(step) {
+        if let Err(receipt) = check_work() {
+            return AffineKrawczykReport::denied(receipt, variable_count, variable_count);
+        }
         let Some(candidate) = context.bindings().get(&variable.symbol) else {
             return affine_krawczyk_report(
                 AffineKrawczykStatus::UnboundCandidateSymbol {
@@ -1016,6 +1100,10 @@ pub fn certify_univariate_quadratic_krawczyk_box(
 /// one. Together the bounds prove that `x - C*f(x)` maps the closed box into
 /// itself and is a contraction there. A failed sufficient bound leaves root
 /// existence and uniqueness open.
+///
+/// A denied scope takes precedence at entry and report construction.
+/// Cancellation is cooperative. Polls between rows do not interrupt scalar
+/// operations or charge units for matrix storage and arithmetic.
 pub fn certify_multivariate_quadratic_krawczyk_box(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
@@ -1024,6 +1112,9 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
 ) -> MultivariateQuadraticKrawczykReport {
     let policy = policy.certified_only();
     let variable_count = analysis.problem().variables.len();
+    if let Err(receipt) = check_work() {
+        return MultivariateQuadraticKrawczykReport::denied(receipt, variable_count, 0);
+    }
     let radius_by_symbol =
         match validate_multivariate_quadratic_krawczyk_variable_balls(variable_balls, policy) {
             Ok(radii) => radii,
@@ -1040,6 +1131,13 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
     let mut rows = Vec::new();
 
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
+        if let Err(receipt) = check_work() {
+            return MultivariateQuadraticKrawczykReport::denied(
+                receipt,
+                variable_count,
+                rows.len(),
+            );
+        }
         if !constraint.active {
             continue;
         }
@@ -1107,6 +1205,13 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
     let mut remainder_radii = Vec::with_capacity(variable_count);
     let mut derivative_variation = Vec::with_capacity(variable_count);
     for (constraint_index, quadratic) in &rows {
+        if let Err(receipt) = check_work() {
+            return MultivariateQuadraticKrawczykReport::denied(
+                receipt,
+                variable_count,
+                rows.len(),
+            );
+        }
         let residual = match quadratic
             .eval_real(analysis.problem().variables.as_slice(), context.bindings())
         {
@@ -1152,9 +1257,9 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
 
     let inverse = match invert_exact_matrix(jacobian, policy) {
         Ok(inverse) => inverse,
-        Err(pivot) => {
+        Err(error) => {
             return multivariate_quadratic_krawczyk_report(
-                MultivariateQuadraticKrawczykStatus::SingularOrUnsupportedPivot { pivot },
+                MultivariateQuadraticKrawczykStatus::SystemError(error),
                 variable_count,
                 rows.len(),
                 Vec::new(),
@@ -1177,6 +1282,13 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
 
     let mut variables = Vec::with_capacity(variable_count);
     for (variable_index, variable) in analysis.problem().variables.iter().enumerate() {
+        if let Err(receipt) = check_work() {
+            return MultivariateQuadraticKrawczykReport::denied(
+                receipt,
+                variable_count,
+                rows.len(),
+            );
+        }
         let step = negative_matrix_vector_entry(&inverse[variable_index], &residual_values);
         let step_abs = abs_real(&step);
         let remainder_image_radius = weighted_sum_abs(&inverse[variable_index], &remainder_radii);
@@ -1982,26 +2094,27 @@ fn validate_krawczyk_variable_balls(
     Ok(radii)
 }
 
-/// Solve the square center system and attach the failed pivot index to an affine report error.
+/// Solve the square center system in place, returning the owned displacement vector.
 fn solve_exact_linear_system(
     mut matrix: Vec<Vec<Real>>,
     mut rhs: Vec<Real>,
     policy: PredicatePolicy,
-) -> Result<Vec<Real>, AffineKrawczykStatus> {
-    solve_exact_linear_system_raw(&mut matrix, &mut rhs, policy)
-        .map_err(|pivot| AffineKrawczykStatus::SingularOrUnsupportedPivot { pivot })
+) -> Result<Vec<Real>, KrawczykSystemError> {
+    gauss_jordan::<true>(&mut matrix, &mut rhs, policy)?;
+    Ok(rhs)
 }
 
-/// Reduce the square matrix augmented by the identity once, returning its inverse or the first
-/// unsupported pivot index.
+/// Reduce the square matrix augmented by the identity once. Extract the
+/// inverse only after every column has been certified and normalized.
 fn invert_exact_matrix(
     mut matrix: Vec<Vec<Real>>,
     policy: PredicatePolicy,
-) -> Result<Vec<Vec<Real>>, usize> {
+) -> Result<Vec<Vec<Real>>, KrawczykSystemError> {
     let n = matrix.len();
     // Reduce [A | I] once, preserving the same certified pivot rules as a
     // single solve. Repeating the elimination for each column costs O(n^4).
     for (row_index, row) in matrix.iter_mut().enumerate() {
+        check_work().map_err(KrawczykSystemError::WorkDenied)?;
         row.reserve_exact(n);
         row.extend((0..n).map(|column| {
             if row_index == column {
@@ -2015,41 +2128,42 @@ fn invert_exact_matrix(
     Ok(matrix.into_iter().map(|mut row| row.split_off(n)).collect())
 }
 
-/// Reduce the matrix and a separate scalar right-hand side in place and return the solved
-/// coordinates.
-fn solve_exact_linear_system_raw(
-    matrix: &mut [Vec<Real>],
-    rhs: &mut [Real],
-    policy: PredicatePolicy,
-) -> Result<Vec<Real>, usize> {
-    gauss_jordan::<true>(matrix, rhs, policy)?;
-    Ok(rhs.to_vec())
-}
-
 // A scalar RHS stays separate for the affine solve; inverse columns live in
 // the augmented matrix. The const flag removes dummy-RHS work from inversion.
 // Keep this large kernel out of the proof-report callers' instruction streams.
 /// Choose the first certified nonzero pivot per column, swap rows, normalize and eliminate. The
-/// caller supplies a square or augmented matrix and certified comparisons. Failure leaves the
-/// owned workspace partially reduced.
+/// caller supplies a square matrix with a separate right-hand side or an augmented matrix.
+/// Skip an unresolved candidate only during pivot search. An unresolved elimination
+/// factor participates in the exact row update. Failure may leave partial reductions.
 #[inline(never)]
 fn gauss_jordan<const SCALAR_RHS: bool>(
     matrix: &mut [Vec<Real>],
     rhs: &mut [Real],
     policy: PredicatePolicy,
-) -> Result<(), usize> {
+) -> Result<(), KrawczykSystemError> {
+    let policy = policy.certified_only();
     let n = matrix.len();
     debug_assert!(!SCALAR_RHS || rhs.len() == n);
     for pivot in 0..n {
+        check_work().map_err(KrawczykSystemError::WorkDenied)?;
+        let mut first_unknown = None;
         let pivot_row = (pivot..n).find(|&row| {
-            !matches!(
-                compare_reals(&matrix[row][pivot], &Real::zero(), policy).value(),
-                Some(Ordering::Equal) | None
-            )
+            match compare_reals(&matrix[row][pivot], &Real::zero(), policy) {
+                PredicateOutcome::Decided { value, .. } => value != Ordering::Equal,
+                PredicateOutcome::Unknown { needed, stage } => {
+                    first_unknown.get_or_insert(KrawczykSystemError::UndecidedPivot {
+                        pivot,
+                        row,
+                        reason: PredicateRefinement { needed, stage },
+                    });
+                    false
+                }
+            }
         });
         let Some(pivot_row) = pivot_row else {
-            return Err(pivot);
+            return Err(first_unknown.unwrap_or(KrawczykSystemError::Singular { pivot }));
         };
+        let division_failed = |source| KrawczykSystemError::DivisionFailed { pivot, source };
         if pivot_row != pivot {
             matrix.swap(pivot_row, pivot);
             if SCALAR_RHS {
@@ -2062,16 +2176,16 @@ fn gauss_jordan<const SCALAR_RHS: bool>(
             Ok(normalized_pivot) => {
                 matrix[pivot][pivot] = normalized_pivot;
                 for value in matrix[pivot].iter_mut().skip(pivot + 1) {
-                    *value = (value.clone() / pivot_value.clone()).map_err(|_| pivot)?;
+                    *value = (value.clone() / pivot_value.clone()).map_err(division_failed)?;
                 }
                 if SCALAR_RHS {
-                    rhs[pivot] = (rhs[pivot].clone() / pivot_value).map_err(|_| pivot)?;
+                    rhs[pivot] = (rhs[pivot].clone() / pivot_value).map_err(division_failed)?;
                 }
             }
             Err(_) => {
                 let pivot_reciprocal = pivot_value
                     .inverse_ref_assuming_nonzero()
-                    .map_err(|_| pivot)?;
+                    .map_err(division_failed)?;
                 for value in matrix[pivot].iter_mut().skip(pivot) {
                     *value = value.clone() * &pivot_reciprocal;
                 }
@@ -2091,6 +2205,7 @@ fn gauss_jordan<const SCALAR_RHS: bool>(
             if row == pivot {
                 continue;
             }
+            check_work().map_err(KrawczykSystemError::WorkDenied)?;
             let factor = matrix[row][pivot].clone();
             if compare_reals(&factor, &Real::zero(), policy).value() == Some(Ordering::Equal) {
                 continue;
@@ -2103,7 +2218,7 @@ fn gauss_jordan<const SCALAR_RHS: bool>(
             }
         }
     }
-    Ok(())
+    check_work().map_err(KrawczykSystemError::WorkDenied)
 }
 
 /// Attach the affine-system dimensions and completed variable steps to the terminal status.
@@ -2113,6 +2228,9 @@ fn affine_krawczyk_report(
     equality_rows: usize,
     steps: Vec<AffineKrawczykVariableStep>,
 ) -> AffineKrawczykReport {
+    if let Err(receipt) = check_work() {
+        return AffineKrawczykReport::denied(receipt, variable_count, equality_rows);
+    }
     AffineKrawczykReport {
         status,
         variable_count,
@@ -2130,6 +2248,9 @@ fn multivariate_quadratic_krawczyk_report(
     residuals: Vec<MultivariateQuadraticKrawczykResidual>,
     variables: Vec<MultivariateQuadraticKrawczykVariable>,
 ) -> MultivariateQuadraticKrawczykReport {
+    if let Err(receipt) = check_work() {
+        return MultivariateQuadraticKrawczykReport::denied(receipt, variable_count, equality_rows);
+    }
     MultivariateQuadraticKrawczykReport {
         status,
         variable_count,
@@ -2303,16 +2424,23 @@ mod tests {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             assert_eq!(
                 invert_exact_matrix(vec![vec![Real::zero()]], policy),
-                Err(0)
+                Err(KrawczykSystemError::Singular { pivot: 0 })
             );
             assert_eq!(
                 invert_exact_matrix(vec![vec![Real::one(); 2]; 2], policy),
-                Err(1)
+                Err(KrawczykSystemError::Singular { pivot: 1 })
             );
             let unresolved = crate::test_support::terminal_zero();
             assert_eq!(
                 invert_exact_matrix(vec![vec![unresolved.clone()]], policy),
-                Err(0)
+                Err(KrawczykSystemError::UndecidedPivot {
+                    pivot: 0,
+                    row: 0,
+                    reason: hyperlimit::PredicateRefinement {
+                        needed: hyperlimit::RefinementNeed::RealRefinement,
+                        stage: hyperlimit::Escalation::Undecided
+                    }
+                })
             );
             assert_eq!(
                 invert_exact_matrix(
@@ -2322,8 +2450,34 @@ mod tests {
                     ],
                     policy
                 ),
-                Err(1)
+                Err(KrawczykSystemError::UndecidedPivot {
+                    pivot: 1,
+                    row: 1,
+                    reason: hyperlimit::PredicateRefinement {
+                        needed: hyperlimit::RefinementNeed::RealRefinement,
+                        stage: hyperlimit::Escalation::Undecided
+                    }
+                })
             );
+        }
+    }
+
+    /// The second row supplies a unit pivot. The first coefficient must
+    /// still enter the elimination even if a terminal could round it to zero.
+    #[test]
+    fn joint_inverse_skips_an_open_pivot_but_keeps_its_factor() {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let h = crate::test_support::terminal_zero() + Real::from(2).powi_i64(-2048).unwrap();
+            let matrix = vec![
+                vec![h.clone(), Real::one()],
+                vec![Real::one(), Real::zero()],
+            ];
+            let inverse = invert_exact_matrix(matrix.clone(), policy).unwrap();
+            let solution =
+                solve_exact_linear_system(matrix, vec![Real::zero(), Real::one()], policy).unwrap();
+            let expected = vec![Real::one(), -h];
+            assert_eq!(inverse[1], expected);
+            assert_eq!(solution, expected);
         }
     }
 
@@ -2480,11 +2634,10 @@ mod tests {
             half.exact_rational()
         );
 
-        let mut matrix = vec![vec![derivative.clone()]];
-        let mut rhs = vec![half_scaled_derivative];
-        let solution =
-            solve_exact_linear_system_raw(&mut matrix, &mut rhs, PredicatePolicy::STRICT)
-                .expect("the policy-certified pivot should normalize exactly");
+        let matrix = vec![vec![derivative.clone()]];
+        let rhs = vec![half_scaled_derivative];
+        let solution = solve_exact_linear_system(matrix, rhs, PredicatePolicy::STRICT)
+            .expect("the policy-certified pivot should normalize exactly");
         assert_eq!(
             solution[0].exact_rational_normal_form(),
             half.exact_rational()
@@ -2506,12 +2659,19 @@ mod tests {
             QuadraticKrawczykStatus::SingularOrUnsupportedDerivative
         );
         assert_eq!(
-            solve_exact_linear_system_raw(
-                &mut [vec![unresolved]],
-                &mut [Real::one()],
+            solve_exact_linear_system(
+                vec![vec![unresolved]],
+                vec![Real::one()],
                 PredicatePolicy::STRICT,
             ),
-            Err(0)
+            Err(KrawczykSystemError::UndecidedPivot {
+                pivot: 0,
+                row: 0,
+                reason: hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided
+                }
+            })
         );
     }
 }

@@ -1072,6 +1072,9 @@ pub use interval::IntervalBoxCertificationReport;
 /// Distinguishes proven residual results from uncertainty and invalid box input.
 ///
 pub use interval::IntervalBoxCertificationStatus;
+/// Preserves pivot evidence, scalar failure or work denial for square box proofs.
+///
+pub use interval::KrawczykSystemError;
 /// Retains contraction and enclosure evidence for a square quadratic system.
 ///
 pub use interval::MultivariateQuadraticKrawczykReport;

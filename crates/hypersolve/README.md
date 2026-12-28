@@ -584,6 +584,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   available for its attempt.
   Affine Krawczyk reports likewise use only certified comparisons for pivot
   selection, elimination and containment. [Affected comparisons and examples](../../docs/research/interval-box-proof-scope.md#krawczyk-containment-contraction-and-elimination)
+- The affine and multivariate quadratic box reports share
+  `KrawczykSystemError`. Only `Singular` proves a deficient center matrix.
+  `UndecidedPivot` retains the first unresolved comparison in that column.
+  `DivisionFailed` preserves the scalar cause. A cancelled or exhausted
+  work scope yields `WorkDenied` with no proof payloads. A singular
+  Jacobian alone cannot decide how many nonlinear roots lie in the box.
 - `certify_candidate_batch` replays candidates in input order.
   `schedule_candidate_batch_predicates` separately lists the active source
   indices for each candidate in configurable chunks. A zero chunk size or a

@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Square Krawczyk proofs (2026-12-28)
+
+In `AffineKrawczykStatus` and `MultivariateQuadraticKrawczykStatus`,
+replace `SingularOrUnsupportedPivot` with `SystemError(error)`. Match
+`KrawczykSystemError::Singular` for certified rank deficiency of the
+center matrix. Handle `UndecidedPivot` and `DivisionFailed` separately.
+The reported pivot column is zero-based. An unresolved row index refers
+to working order after swaps. For `WorkDenied`, inspect the receipt and
+retry in a fresh scope when resources permit. Even an empty system
+checks for denial before reporting success.
+
 ## Direct affine pivots (2026-12-28)
 
 Replace matches on `DirectAffineSystemStatus::SingularOrUnsupportedPivot`

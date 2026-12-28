@@ -11281,7 +11281,9 @@ fn multivariate_quadratic_krawczyk_certifies_coupled_square_system() {
     );
     assert_eq!(
         singular_report.status,
-        MultivariateQuadraticKrawczykStatus::SingularOrUnsupportedPivot { pivot: 0 }
+        MultivariateQuadraticKrawczykStatus::SystemError(
+            hypersolve::KrawczykSystemError::Singular { pivot: 0 }
+        )
     );
 }
 
@@ -11977,7 +11979,9 @@ fn affine_krawczyk_box_reports_outside_and_singular_cases() {
     );
     assert_eq!(
         singular_report.status,
-        hypersolve::AffineKrawczykStatus::SingularOrUnsupportedPivot { pivot: 1 }
+        hypersolve::AffineKrawczykStatus::SystemError(hypersolve::KrawczykSystemError::Singular {
+            pivot: 1
+        })
     );
 }
 

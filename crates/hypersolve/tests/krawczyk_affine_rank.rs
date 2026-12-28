@@ -60,7 +60,9 @@ fn check_singular_matrix(matrix: [[i64; 2]; 2]) {
             let report = certify_affine_krawczyk_box(&analysis, &context, &balls, policy);
             assert_eq!(
                 report.status,
-                AffineKrawczykStatus::SingularOrUnsupportedPivot { pivot },
+                AffineKrawczykStatus::SystemError(hypersolve::KrawczykSystemError::Singular {
+                    pivot
+                }),
                 "matrix={matrix:?}, rhs={rhs:?}, policy={policy:?}"
             );
             assert!(report.steps.is_empty());
@@ -81,7 +83,14 @@ fn an_unavailable_pivot_can_belong_to_an_invertible_system() {
         (dyadic, AffineKrawczykStatus::CertifiedUniqueRoot),
         (
             hidden_positive(),
-            AffineKrawczykStatus::SingularOrUnsupportedPivot { pivot: 0 },
+            AffineKrawczykStatus::SystemError(hypersolve::KrawczykSystemError::UndecidedPivot {
+                pivot: 0,
+                row: 0,
+                reason: hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided,
+                },
+            }),
         ),
     ] {
         let mut problem = Problem::default();
@@ -109,4 +118,135 @@ fn an_unavailable_pivot_can_belong_to_an_invertible_system() {
             }
         }
     }
+}
+
+/// Compare the linear equation ax = 0 with ax + 2⁻²⁰⁵²x² = 0 at the origin.
+/// Both center matrices are `[a]`. For a = 2⁻²⁰⁴⁸ the second quadratic root is −16.
+fn center_reports(
+    coefficient: Option<Real>,
+    policy: PredicatePolicy,
+) -> (
+    hypersolve::AffineKrawczykReport,
+    hypersolve::MultivariateQuadraticKrawczykReport,
+) {
+    let mut affine = Problem::default();
+    let mut balls = Vec::new();
+    let mut quadratic = Problem::default();
+    if let Some(a) = coefficient {
+        let x = SymbolId::from(affine.add_variable("x", Real::zero()));
+        assert_eq!(SymbolId::from(quadratic.add_variable("x", Real::zero())), x);
+        balls.push(VariableBall {
+            symbol: x,
+            radius: Real::one(),
+        });
+        let x = Expr::anonymous_symbol(x);
+        let linear = Expr::real(a) * x.clone();
+        affine.add_constraint(Constraint::equality("linear", linear.clone()));
+        quadratic.add_constraint(Constraint::equality(
+            "quadratic",
+            linear + Expr::real(Real::from(2).powi_i64(-2052).unwrap()) * x.clone() * x,
+        ));
+    }
+    (
+        certify_affine_krawczyk_box(
+            &affine.analyze(),
+            &context_from_problem(&affine),
+            &balls,
+            policy,
+        ),
+        hypersolve::certify_multivariate_quadratic_krawczyk_box(
+            &quadratic.analyze(),
+            &context_from_problem(&quadratic),
+            &balls,
+            policy,
+        ),
+    )
+}
+
+/// An undecided sign must remain distinguishable from a proved zero in either kernel.
+#[test]
+fn center_pivot_diagnostics_distinguish_hidden_nonzero_from_zero() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let zero = center_reports(Some(Real::zero()), policy);
+        let hidden = center_reports(Some(hidden_positive()), policy);
+        assert_ne!(zero.0.status, hidden.0.status);
+        assert_ne!(zero.1.status, hidden.1.status);
+        use hypersolve::MultivariateQuadraticKrawczykStatus as Multi;
+        for ((a, q), error) in [
+            (zero, hypersolve::KrawczykSystemError::Singular { pivot: 0 }),
+            (
+                hidden,
+                hypersolve::KrawczykSystemError::UndecidedPivot {
+                    pivot: 0,
+                    row: 0,
+                    reason: hyperlimit::PredicateRefinement {
+                        needed: hyperlimit::RefinementNeed::RealRefinement,
+                        stage: hyperlimit::Escalation::Undecided,
+                    },
+                },
+            ),
+        ] {
+            assert_eq!(a.status, AffineKrawczykStatus::SystemError(error));
+            assert_eq!(q.status, Multi::SystemError(error));
+            assert!(a.steps.is_empty() && q.variables.is_empty() && q.residuals.is_empty());
+        }
+        let tiny = center_reports(Some(Real::from(2).powi_i64(-2048).unwrap()), policy);
+        assert_eq!(tiny.0.status, AffineKrawczykStatus::CertifiedUniqueRoot);
+        assert!(tiny.1.certified_unique_root());
+    }
+}
+
+/// Inspect the inner reports before the outer budget discards the callback result.
+#[test]
+fn center_proofs_stop_on_denial_and_allow_retry() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, consume, with_budget, with_cancellable_budget,
+    };
+    let denied = || {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for coefficient in [None, Some(Real::one())] {
+                let (a, q) = center_reports(coefficient, policy);
+                assert_ne!(a.status, AffineKrawczykStatus::CertifiedUniqueRoot);
+                assert!(!q.certified_unique_root());
+                let error = hypersolve::KrawczykSystemError::WorkDenied(
+                    hypersolve::work_budget::exhaustion().unwrap(),
+                );
+                assert_eq!(a.status, AffineKrawczykStatus::SystemError(error));
+                assert_eq!(
+                    q.status,
+                    hypersolve::MultivariateQuadraticKrawczykStatus::SystemError(error)
+                );
+                assert_eq!((a.equality_rows, q.equality_rows), (0, 0));
+                assert!(a.steps.is_empty() && q.residuals.is_empty() && q.variables.is_empty());
+            }
+        }
+    };
+    let token = CancellationToken::new();
+    token.cancel();
+    assert_eq!(
+        with_cancellable_budget(WorkBudget::UNLIMITED, &token, denied)
+            .result
+            .unwrap_err()
+            .kind(),
+        WorkKind::Cancellation
+    );
+    assert_eq!(
+        with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            denied()
+        })
+        .result
+        .unwrap_err()
+        .kind(),
+        WorkKind::RootRefinement
+    );
+    with_budget(WorkBudget::ZERO, || {
+        for coefficient in [None, Some(Real::one())] {
+            let (a, q) = center_reports(coefficient, PredicatePolicy::STRICT);
+            assert_eq!(a.status, AffineKrawczykStatus::CertifiedUniqueRoot);
+            assert!(q.certified_unique_root());
+        }
+    })
+    .result
+    .unwrap();
 }

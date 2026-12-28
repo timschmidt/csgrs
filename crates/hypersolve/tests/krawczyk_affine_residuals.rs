@@ -202,7 +202,20 @@ fn a_point_solving_both_rows_does_not_establish_unique_rank() {
     let scale = Real::from(2).powi_i64(2048).unwrap();
     let tiny = Real::from(2).powi_i64(-2048).unwrap();
     oracle::assert_equal(&(&scale * &tiny), &Real::one());
-    for coefficient in [tiny, hidden_positive()] {
+    for (coefficient, error) in [
+        (tiny, hypersolve::KrawczykSystemError::Singular { pivot: 1 }),
+        (
+            hidden_positive(),
+            hypersolve::KrawczykSystemError::UndecidedPivot {
+                pivot: 1,
+                row: 1,
+                reason: hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided,
+                },
+            },
+        ),
+    ] {
         let mut problem = Problem::default();
         let [x, y] =
             ["x", "y"].map(|name| SymbolId::from(problem.add_variable(name, Real::zero())));
@@ -226,7 +239,7 @@ fn a_point_solving_both_rows_does_not_establish_unique_rank() {
             let report = certify_affine_krawczyk_box(&analysis, &context, &bounds, policy);
             assert_eq!(
                 report.status,
-                AffineKrawczykStatus::SingularOrUnsupportedPivot { pivot: 1 },
+                AffineKrawczykStatus::SystemError(error),
                 "{policy:?}"
             );
             assert!(report.steps.is_empty());

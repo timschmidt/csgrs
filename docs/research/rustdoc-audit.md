@@ -65178,6 +65178,72 @@ Local evidence branch `rustdoc-affine-pivots-20261228` at
 `b17bd5aabdf9302107a5dd1b87f70996acbd57e0` retains `docs/evidence/2026-12-28-affine-pivots`
 (99 files, 325,905 bytes, digest `b9f25ab7d2d38df2282e6f367589bfcad9f3bf903167b17cba0b73f4f137ce93`).
 
+## Square Krawczyk system failures (28 December 2026)
+
+Followed [direct affine pivots](#affine-pivots-and-minor-search-28-december-2026)
+into `crates/hypersolve/src/interval.rs` at `be439778a` (P4, P6, P8,
+P9, P11, P19, P30 and P35–P37). Reviewed the two square proof routes,
+report constructors, center solve, augmented inverse, pivot selection,
+normalization and elimination against `work_budget.rs`, the comparison
+outcomes and the crate root export. Updated the integer, residual,
+smoke and mixed quadratic oracle callers and the migration and README
+entries. The separate univariate derivative path remains under review.
+
+At the origin, ax and ax + 2⁻²⁰⁵²x² have the same scalar center
+matrix. At a = 0 both matrices are singular. With a = 2⁻²⁰⁴⁸ the second
+quadratic root is −16, outside the closed unit box. Both public routes
+certified the explicit dyadic and withheld success when a sine addition
+identity hid the same coefficient. The latter status was identical to
+the zero case. Both routes also published uniqueness inside a cancelled
+callback on empty and unit systems. The enclosing scope withheld its
+return value. The two new tests failed on the parent.
+
+Both statuses now retain `KrawczykSystemError`. A missing pivot proves
+singularity only if every remaining entry in the column was certified
+zero. Otherwise the report identifies the first unresolved working row
+and preserves its comparison request and stage. A later proved pivot
+still wins. Both public policies already excluded approximate terminals.
+The shared kernel now enforces that invariant itself. A row-swap test
+checks that the inverse and scalar solve both retain the unresolved
+elimination factor. Division failures preserve the scalar cause. No
+new failing scalar division was induced. Denied scopes now return their
+receipt without partial proofs. Tests cover cancellation, prior exhaustion,
+fresh scopes, both policies and all 129 deficient small integer matrices.
+Polling does not bound individual scalar calls, total work or storage.
+
+The affine solve returns its owned right-hand side. After the initial
+capacity trial, the one-variable peak fell from 628 to 492 requested
+bytes against the parent. The quadratic timing medians rose slightly.
+See the [paired measurements](feature-tradeoffs.md#center-matrix-failures-and-affine-displacement-storage-28-december-2026).
+Twenty scalar dispatch snapshots agreed across revisions. The optimized
+diagnostic probe checked the changed outcomes and retried the same
+prepared inputs outside cancellation.
+
+Passed formatting, all-feature all-target Clippy for hypersolve and
+hyperphysics, 11 focused tests, 807 dispatch and proposal tests,
+40 optimized tests and 1,242 all-feature checks including both crates'
+doctests and the hyperdynamics proposal suite. The default README
+and downstream residual suites passed 11 tests. Counts overlap.
+Validated public and private pages, fields, links and generated methods
+for default, all and dispatch-only hypersolve and default and all
+hyperphysics. The solver union had 9,436 named span keys across 124
+sources. The twelve expanded harnesses matched all 1,037 test names.
+All 1,265 block-local declarations and 102,328 of 104,149 parsed
+declarations had literal docs. The others resolved to 1,818 inner
+module docs and three README inclusions. All 115 integration digests
+matched. Refreshed the interval candidate rows and retained the
+historical and external suffix. Full CI waived. The repository-wide
+line review is still in progress.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the saved standalone source, build script, 40 failed checks,
+four controls and separate probes. These solver regressions are local.
+No new upstream run or finding.
+
+Local evidence branch `rustdoc-center-pivots-20261228` at
+`ab0267065bf62a9da01c65bc804f82582a88c9ee` retains `docs/evidence/2026-12-28-center-pivots`
+(97 files, 429,560 bytes, digest `17da98508e6016da2d02dab04403f04ea35536a33012435a7f0f034d6abff55b`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65919,9 +65985,9 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Follow [direct affine pivots](#affine-pivots-and-minor-search-28-december-2026)
-into interval center inversion in `crates/hypersolve/src/interval.rs`.
-Check unresolved and singular pivot reports, work denial and the
+Follow [square Krawczyk proofs](#square-krawczyk-system-failures-28-december-2026)
+into the univariate derivative path in `crates/hypersolve/src/interval.rs`.
+Check unresolved and zero derivatives, work denial, row aggregation and the
 remaining cost of tall augmented rank searches. Check selected source
 identity in recursive field axis merging and retention of optional
 point witnesses across retries. Continue reconciling partial reviews
