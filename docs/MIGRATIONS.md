@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Profile admission failures (2026-12-28)
+
+Use `csgrs::errors::CurveOperationError` in place of
+`CurveBooleanError`. Match `Native` for the former `Curve` case and
+`Exact` for `ExactCurve`. Both expose the underlying Hypercurve
+diagnostic as their immediate error source.
+
+In Hypercircuit, handle `GeometryMaterializationError::Profile` for
+native and exact failures while admitting polygons or rounded pads.
+Keep the feature label and inspect the cause. A zero-length edge
+of a projected stroke outline can still trigger the swept retry.
+A blocker now stops that construction. Inspect the enclosing work
+result for cancellation before using any callback value.
+
+Replace `Pcb3dAssemblyOmission::InvalidComponentBody(instance)` with
+`ComponentBodyProfileFailed { instance, source }`. The instance is a
+`CircuitInstanceId`. Use `instance.as_str()` for display and retain
+`source` when reporting the partial assembly.
+
 ## Projected stroke caps and Gerber profiles (2026-12-28)
 
 Regenerate mixed-route copper, DRC results and fabrication checksums.

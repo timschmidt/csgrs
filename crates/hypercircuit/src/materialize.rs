@@ -22,6 +22,7 @@ use std::fmt::{Display, Formatter};
 use std::io::{BufReader, Cursor};
 
 use csgrs::curve;
+use csgrs::errors::CurveOperationError;
 use csgrs::solid::{self, SolidExt};
 use csgrs::{AttributedMesh, GeometryCertainty, GeometryContext, GeometryOutcome};
 use hypercurve::{
@@ -282,9 +283,9 @@ pub struct ProductionTextEvidence {
 ///
 /// Route entries identify each curved family present and its centerline
 /// target. The entire route uses a polygonal stroke with twelve edges per
-/// cap and miters limited to four half-widths. A rejected outline can
-/// retry as rectangles with sixteen-sided joints. These entries do not
-/// distinguish the retry or bound the error of the resulting copper.
+/// cap and miters limited to four half-widths. A zero-length outline edge
+/// can trigger a retry as rectangles with sixteen-sided joints. These
+/// entries do not distinguish the retry or bound the final copper error.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum MaterializationProjection {
     /// Exact hyperpath arc projected to a polyline before stroke materialization.
@@ -839,11 +840,14 @@ pub enum Pcb3dAssemblyOmission {
         /// Rendered transform error.
         detail: String,
     },
-    /// A declared package body outline could not produce material topology.
-    InvalidComponentBody(
-        /// Placed instance whose envelope failed polygon construction.
-        String,
-    ),
+    /// The package body could not be admitted for extrusion. The review
+    /// can retain other components and layers alongside this omission.
+    ComponentBodyProfileFailed {
+        /// Placement whose transformed outline was evaluated.
+        instance: CircuitInstanceId,
+        /// Native contour failure or exact region error, including blockers.
+        source: CurveOperationError,
+    },
     /// A valid package body profile could not be extruded without losing geometry.
     ComponentBodyExtrusionFailed {
         /// Logical placed instance.
@@ -1072,7 +1076,15 @@ pub enum GeometryMaterializationError {
         /// Original boundary construction error.
         BoardBoundaryGeometryError,
     ),
-    /// A polygon failed to produce material topology.
+    /// A profile operation failed while building an individual feature.
+    /// A blocked operation does not establish that its input was invalid.
+    Profile {
+        /// Semantic source and, where applicable, the failing construction step.
+        feature: String,
+        /// Native or exact operation failure with the original cause.
+        source: CurveOperationError,
+    },
+    /// Missing local geometry or an inapplicable polygon construction.
     InvalidPolygon(
         /// Source label or invalid contour description.
         String,
@@ -1131,6 +1143,9 @@ impl Display for GeometryMaterializationError {
             ),
             Self::Arithmetic => formatter.write_str("PCB geometry arithmetic failed"),
             Self::BoardBoundary(source) => write!(formatter, "board outline: {source}"),
+            Self::Profile { feature, source } => {
+                write!(formatter, "PCB profile {feature}: {source}")
+            }
             Self::InvalidPolygon(source) => write!(formatter, "invalid PCB polygon: {source}"),
             Self::InvalidRoute(source) => write!(formatter, "invalid PCB route: {source}"),
             Self::RouteOutline(source) => {
@@ -1156,6 +1171,7 @@ impl std::error::Error for GeometryMaterializationError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Projection { source, .. } => Some(source),
+            Self::Profile { source, .. } => Some(source),
             Self::PadGeometry(issue) => Some(issue.as_ref()),
             Self::Dimension(issue) => Some(issue),
             Self::RouteGeometry(issue) => Some(issue),
@@ -1175,6 +1191,8 @@ impl PcbLayout {
     /// [`GeometryMaterializationError::InvalidSourceModel`].
     ///
     /// Inspect the report for projection, omission and certainty records.
+    /// For [`GeometryMaterializationError::Profile`], inspect the feature
+    /// and follow the error chain to the native or exact curve failure.
     /// Aggregation is optional. A blocked aggregate can retain a diagnostic
     /// alongside successful source features. Invalid options, failed feature
     /// construction or undecidable required zone operations abort the pass.
@@ -2094,9 +2112,10 @@ impl PcbMaterializationReport {
     /// Layer solids remain separate so metadata and unresolved copper never
     /// disappear into a boolean assembly. Retained drills, routed slots, and
     /// decided side-specific solder-mask openings are subtracted before
-    /// extrusion. This remains a review artifact, not STEP or manufacturing
-    /// evidence; any exact-boolean failure is retained in
-    /// [`Pcb3dAssemblyReport::omissions`].
+    /// extrusion. Inspect [`Pcb3dAssemblyReport::omissions`] for failed
+    /// subtractions and component outlines. A body profile failure retains
+    /// the placed instance and kernel cause while other bodies can still
+    /// appear. The result supports review and cannot certify production.
     pub fn stackup_3d(&self, layout: &PcbLayout) -> Pcb3dAssemblyReport {
         self.stackup_3d_internal(layout, None)
     }
@@ -2427,7 +2446,7 @@ impl PcbMaterializationReport {
                     .iter()
                     .map(|point| placement.transform_point(point))
                     .collect::<Vec<_>>();
-                match polygon_profile(&outline, placement.instance.as_str(), &decisions) {
+                match admit_polygon(&outline, &decisions) {
                     Ok(profile) => {
                         let body_z = match placement.side {
                             BoardSide::Front => total_thickness.clone() + body.standoff.clone(),
@@ -2471,9 +2490,12 @@ impl PcbMaterializationReport {
                             ),
                         }
                     }
-                    Err(_) => omissions.push(Pcb3dAssemblyOmission::InvalidComponentBody(
-                        placement.instance.as_str().into(),
-                    )),
+                    Err(source) => {
+                        omissions.push(Pcb3dAssemblyOmission::ComponentBodyProfileFailed {
+                            instance: placement.instance.clone(),
+                            source,
+                        })
+                    }
                 }
             }
             for (model_index, reference) in pattern.models.iter().enumerate() {
@@ -3601,7 +3623,7 @@ fn exact_rounded_rectangle_profile(
             CurvePoint2::new(right.clone(), radius.clone()),
             false,
         )
-        .map_err(|_| GeometryMaterializationError::InvalidPolygon(source.to_owned()))?,
+        .map_err(profile_error(source))?,
     ));
     push_exact_line(&mut curves, &right_bottom, &right_top, source, decisions)?;
     curves.push(Curve2::from(
@@ -3611,7 +3633,7 @@ fn exact_rounded_rectangle_profile(
             CurvePoint2::new(right, top.clone()),
             false,
         )
-        .map_err(|_| GeometryMaterializationError::InvalidPolygon(source.to_owned()))?,
+        .map_err(profile_error(source))?,
     ));
     push_exact_line(&mut curves, &top_right, &top_left, source, decisions)?;
     curves.push(Curve2::from(
@@ -3621,7 +3643,7 @@ fn exact_rounded_rectangle_profile(
             CurvePoint2::new(radius.clone(), top),
             false,
         )
-        .map_err(|_| GeometryMaterializationError::InvalidPolygon(source.to_owned()))?,
+        .map_err(profile_error(source))?,
     ));
     push_exact_line(&mut curves, &left_top, &left_bottom, source, decisions)?;
     curves.push(Curve2::from(
@@ -3631,15 +3653,14 @@ fn exact_rounded_rectangle_profile(
             CurvePoint2::new(radius.clone(), radius.clone()),
             false,
         )
-        .map_err(|_| GeometryMaterializationError::InvalidPolygon(source.to_owned()))?,
+        .map_err(profile_error(source))?,
     ));
-    let path = CurvePath2::try_new(curves)
-        .map_err(|_| GeometryMaterializationError::InvalidPolygon(source.to_owned()))?;
+    let path = CurvePath2::try_new(curves).map_err(profile_error(source))?;
     let region = decisions
         .exact_curve(|| {
             CurveRegion2::try_from_boundary_paths(&[path], hypercurve::FillRule::EvenOdd)
         })
-        .map_err(|_| GeometryMaterializationError::InvalidPolygon(source.to_owned()))?;
+        .map_err(profile_error(source))?;
     center_pad_profile(region, width, height, decisions)
 }
 
@@ -3665,8 +3686,7 @@ fn push_exact_line(
         .ok_or(GeometryMaterializationError::Arithmetic)?;
     if !same_point {
         curves.push(Curve2::from(
-            LineSeg2::try_new(start.clone(), end.clone())
-                .map_err(|_| GeometryMaterializationError::InvalidPolygon(source.to_owned()))?,
+            LineSeg2::try_new(start.clone(), end.clone()).map_err(profile_error(source))?,
         ));
     }
     Ok(())
@@ -3937,9 +3957,10 @@ fn route_profile(
 /// reversing a segment uses the same local frame at each physical end.
 ///
 /// Cap miter lengths at four half-widths. Reject lost widths, collapsed
-/// centerline edges and nonfinite lengths. On polygon admission failure
-/// retry with rectangles and polygonal joints. That construction has a
-/// different boundary and may require a Boolean per segment and joint.
+/// centerline edges and nonfinite lengths. Only a zero-length native
+/// outline edge selects the rectangle and joint retry. That construction
+/// has a different boundary and may require a Boolean per segment and joint.
+/// Propagate undecided predicates and resource failures immediately.
 fn finite_stroked_polyline_profile(
     points: &[Point2],
     width: &Real,
@@ -4041,19 +4062,19 @@ fn finite_stroked_polyline_profile(
         .into_iter()
         .map(finite_profile_point)
         .collect::<Result<Vec<_>, GeometryMaterializationError>>()?;
-    match polygon_profile(&outline, source, decisions) {
-        Ok(profile) => Ok(profile),
-        Err(GeometryMaterializationError::InvalidPolygon(_)) => {
+    match admit_polygon(&outline, decisions) {
+        Err(CurveOperationError::Native(hypercurve::CurveError::ZeroLengthLine)) => {
             finite_swept_polyline_profile(&points, half_width, source, decisions)
         }
-        Err(error) => Err(error),
+        result => result.map_err(profile_error(source)),
     }
 }
 
 /// Union one projected rectangle per segment and a regular 16-gon
 /// per vertex. Rotate the same quadrant by swapping coordinates and
 /// changing signs so the four axial contacts have no trigonometric
-/// residual. Propagate failures without publishing a partial union.
+/// residual. Attribute admission and union failures to the segment or
+/// joint being added. Discard the partial union on failure.
 fn finite_swept_polyline_profile(
     points: &[[f64; 2]],
     half_width: f64,
@@ -4061,20 +4082,23 @@ fn finite_swept_polyline_profile(
     decisions: &MaterializationDecisions,
 ) -> Result<CurveRegion2, GeometryMaterializationError> {
     let mut swept = None::<CurveRegion2>;
-    let mut add_profile =
-        |profile: CurveRegion2, description: &str| -> Result<(), GeometryMaterializationError> {
-            swept = Some(match swept.take() {
-                Some(existing) => decisions
-                    .exact_curve(|| existing.boolean_region(&profile, hypercurve::BooleanOp::Union))
-                    .map_err(|error| {
-                        GeometryMaterializationError::Boolean(format!(
-                            "{source} swept-polyline {description}: {error:?}"
-                        ))
-                    })?,
-                None => profile,
-            });
-            Ok(())
+    let mut add_profile = |vertices: &[Point2],
+                           part: &str,
+                           index: usize|
+     -> Result<(), GeometryMaterializationError> {
+        let failure = |error| GeometryMaterializationError::Profile {
+            feature: format!("{source} swept-polyline {part} {index}"),
+            source: error,
         };
+        let profile = admit_polygon(vertices, decisions).map_err(failure)?;
+        swept = Some(match swept.take() {
+            Some(existing) => decisions
+                .exact_curve(|| existing.boolean_region(&profile, hypercurve::BooleanOp::Union))
+                .map_err(|error| failure(error.into()))?,
+            None => profile,
+        });
+        Ok(())
+    };
 
     for (index, pair) in points.windows(2).enumerate() {
         let dx = pair[1][0] - pair[0][0];
@@ -4095,10 +4119,7 @@ fn finite_swept_polyline_profile(
         .into_iter()
         .map(finite_profile_point)
         .collect::<Result<Vec<_>, GeometryMaterializationError>>()?;
-        add_profile(
-            polygon_profile(&rectangle, source, decisions)?,
-            &format!("segment {index}"),
-        )?;
+        add_profile(&rectangle, "segment", index)?;
     }
 
     let quadrant: [[f64; 2]; 4] = std::array::from_fn(|step| {
@@ -4115,10 +4136,7 @@ fn finite_swept_polyline_profile(
                 *offset = [-y, x];
             }
         }
-        add_profile(
-            polygon_profile(&joint, source, decisions)?,
-            &format!("joint {index}"),
-        )?;
+        add_profile(&joint, "joint", index)?;
     }
 
     swept.ok_or_else(|| GeometryMaterializationError::InvalidRoute(source.to_owned()))
@@ -4132,26 +4150,50 @@ fn finite_profile_point(point: [f64; 2]) -> Result<Point2, GeometryMaterializati
     ))
 }
 
-/// Require at least three vertices and admit the resulting native ring as material.
+/// Attach the owning feature only on failure. Keep the kernel error
+/// intact so callers can distinguish rejection from a retryable blocker.
+fn profile_error<E: Into<CurveOperationError>>(
+    feature: &str,
+) -> impl FnOnce(E) -> GeometryMaterializationError + '_ {
+    |error| GeometryMaterializationError::Profile {
+        feature: feature.into(),
+        source: error.into(),
+    }
+}
+
+/// Attribute a polygon admission failure to a pad, artwork, zone or stroke.
 fn polygon_profile(
     vertices: &[Point2],
     source: &str,
     decisions: &MaterializationDecisions,
 ) -> Result<CurveRegion2, GeometryMaterializationError> {
-    if vertices.len() < 3 {
-        return Err(GeometryMaterializationError::InvalidPolygon(
-            source.to_owned(),
-        ));
-    }
-    let coordinates = vertices
-        .iter()
-        .map(|point| [point.x.clone(), point.y.clone()])
-        .collect::<Vec<_>>();
-    let contour = Contour2::from_real_ring(&coordinates)
-        .map_err(|_| GeometryMaterializationError::InvalidPolygon(source.to_owned()))?;
+    admit_polygon(vertices, decisions).map_err(profile_error(source))
+}
+
+/// Build the straight-edge nonzero-winding ring and regularize it as
+/// material. The contour constructor accepts one repeated closing vertex
+/// and requires at least three remaining vertices. Consecutive duplicates
+/// can fail before region admission. Keep that native error distinct from
+/// an exact construction failure and observe the region's certainty.
+/// A refused coordinate buffer reports a storage error. This reservation
+/// does not bound allocations during contour construction or regularization.
+fn admit_polygon(
+    vertices: &[Point2],
+    decisions: &MaterializationDecisions,
+) -> Result<CurveRegion2, CurveOperationError> {
+    let mut coordinates = Vec::new();
+    coordinates
+        .try_reserve_exact(vertices.len())
+        .map_err(hypercurve::CurveError::from)?;
+    coordinates.extend(
+        vertices
+            .iter()
+            .map(|point| [point.x.clone(), point.y.clone()]),
+    );
+    let contour = Contour2::from_real_ring(&coordinates)?;
     decisions
-        .exact_curve(|| CurveRegion2::try_from_native_material_contours(vec![contour.clone()]))
-        .map_err(|_| GeometryMaterializationError::InvalidPolygon(source.to_owned()))
+        .exact_curve(|| CurveRegion2::try_from_native_material_contours(vec![contour]))
+        .map_err(CurveOperationError::Exact)
 }
 
 /// Copy both coordinates into the curve kernel without a floating conversion.
@@ -5147,5 +5189,194 @@ mod tests {
         let paths = region.boundary_paths().unwrap();
         assert_eq!(paths.len(), 1);
         assert_eq!(paths[0].curves().len(), 18);
+    }
+
+    /// Walk the actual error chain to the original kernel diagnosis.
+    fn profile_cause<T: std::error::Error + 'static>(
+        failure: &super::GeometryMaterializationError,
+    ) -> &T {
+        let mut link = std::error::Error::source(failure);
+        while let Some(error) = link {
+            if let Some(cause) = error.downcast_ref::<T>() {
+                return cause;
+            }
+            link = error.source();
+        }
+        panic!("missing {} in {failure:?}", std::any::type_name::<T>());
+    }
+
+    /// A repeated interior point is a zero-length edge, not a repeated
+    /// closing vertex. The latter remains admissible on the next attempt.
+    #[test]
+    fn profile_diagnostic_preserves_native_line_failure() {
+        let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let ring = [p(0, 0), p(3, 0), p(3, 0), p(0, 4)];
+        let failure = super::polygon_profile(&ring, "land", &decisions).unwrap_err();
+        assert!(failure.to_string().contains("land"));
+        assert_eq!(
+            profile_cause::<hypercurve::CurveError>(&failure),
+            &hypercurve::CurveError::ZeroLengthLine
+        );
+        let closed = [p(0, 0), p(3, 0), p(0, 4), p(0, 0)];
+        let triangle = super::polygon_profile(&closed, "land", &decisions).unwrap();
+        assert_eq!(triangle.boundary_paths().unwrap()[0].curves().len(), 3);
+    }
+
+    /// A rejected quarter arc keeps the reason a disk could not be built.
+    #[test]
+    fn profile_diagnostic_preserves_native_arc_failure() {
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let failure = exact_circle_profile(&Real::zero(), "drill", &decisions).unwrap_err();
+        assert!(failure.to_string().contains("drill"));
+        assert_eq!(
+            profile_cause::<hypercurve::CurveError>(&failure),
+            &hypercurve::CurveError::ZeroRadiusArc
+        );
+    }
+
+    /// An exact contour can still lack the sign or ordering evidence
+    /// required by region admission. Preserve the participating families.
+    #[test]
+    fn profile_diagnostic_preserves_construction_blockers() {
+        use hypercurve::{CurveOperation2, ExactCurveError, UncertaintyReason};
+        let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+        let origin = Point2::new(terminally_unresolved_zero(), Real::zero());
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        for (ring, reason, other) in [
+            (
+                [p(0, 0), origin.clone(), p(4, 3), p(0, 3)],
+                UncertaintyReason::RealSign,
+                None,
+            ),
+            (
+                [p(0, 0), p(4, 0), origin, p(0, 3)],
+                UncertaintyReason::Ordering,
+                Some(CurveFamily2::Line),
+            ),
+        ] {
+            let error = super::polygon_profile(&ring, "zone:GND", &decisions).unwrap_err();
+            assert!(error.to_string().contains("zone:GND"));
+            let ExactCurveError::Blocked(blocker) = profile_cause::<ExactCurveError>(&error) else {
+                panic!("unexpected rejection: {error:?}")
+            };
+            assert_eq!(blocker.operation(), CurveOperation2::Construction);
+            assert_eq!(blocker.family(), Some(CurveFamily2::Line));
+            assert_eq!(blocker.counterpart_family(), other);
+            assert_eq!(blocker.reason(), reason);
+        }
+    }
+
+    /// Preserve the kernel blocker while the enclosing work scope reports
+    /// cancellation. The same rectangle needs no promotion or refinement
+    /// after the token is replaced.
+    #[test]
+    fn profile_diagnostic_distinguishes_cancellation_and_retry() {
+        use hypercurve::{
+            CancellationToken, ExactCurveError, UncertaintyReason, WorkBudget, WorkKind,
+        };
+        let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+        let ring = [p(0, 0), p(4, 0), p(4, 3), p(0, 3)];
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let token = CancellationToken::new();
+            token.cancel();
+            let decisions = MaterializationDecisions::new(&context);
+            let polygon = || super::polygon_profile(&ring, "zone:GND", &decisions);
+            let mut failure = None;
+            let attempt = hypercurve::evaluate_with_cancellable_budget(
+                context.predicate_policy(),
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    failure = Some(polygon().unwrap_err());
+                },
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let error = failure.unwrap();
+            let ExactCurveError::Blocked(blocker) = profile_cause::<ExactCurveError>(&error) else {
+                panic!("expected a cancelled admission, got {error:?}");
+            };
+            assert_eq!(
+                blocker.operation(),
+                hypercurve::CurveOperation2::Construction
+            );
+            assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+            let retry = hypercurve::evaluate_with_cancellable_budget(
+                context.predicate_policy(),
+                WorkBudget::ZERO,
+                &CancellationToken::new(),
+                polygon,
+            );
+            let region = retry.result.unwrap().certified().unwrap().unwrap();
+            assert_eq!(region.boundary_paths().unwrap()[0].curves().len(), 4);
+            assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+        }
+    }
+
+    /// The inside miter at (4,0) and the final left contact both
+    /// equal (3,1). A native zero-length edge still permits the swept
+    /// retry. Both axial tips and the outer elbow remain on its boundary.
+    #[test]
+    fn profile_diagnostic_allows_a_collapsed_miter_retry() {
+        let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+        let points = [p(0, 0), p(4, 0), p(4, 1)];
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let vertices = stroke_vertices(&points, context);
+            for point in [p(-1, 0), p(4, 2), p(5, 0), p(5, 1)] {
+                assert!(vertices.contains(&super::curve_point(&point)), "{point:?}");
+            }
+        }
+    }
+
+    /// Cancellation at region admission must leave the original feature on
+    /// the failure. Retrying as rectangles would instead name segment zero.
+    #[test]
+    fn profile_diagnostic_stops_before_a_fallback_on_cancellation() {
+        use hypercurve::{CancellationToken, ExactCurveError, WorkBudget, WorkKind};
+        let context = MaterializationContext::STRICT;
+        let decisions = MaterializationDecisions::new(&context);
+        let points = [Point2::origin(), Point2::new(Real::from(4), Real::zero())];
+        let token = CancellationToken::new();
+        token.cancel();
+        let mut failure = None;
+        let outcome = hypercurve::evaluate_with_cancellable_budget(
+            context.predicate_policy(),
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                failure = Some(
+                    super::finite_stroked_polyline_profile(
+                        &points,
+                        &Real::from(2),
+                        "bend",
+                        &decisions,
+                    )
+                    .unwrap_err(),
+                );
+            },
+        );
+        assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let Some(super::GeometryMaterializationError::Profile {
+            feature,
+            source: csgrs::errors::CurveOperationError::Exact(ExactCurveError::Blocked(blocker)),
+        }) = failure
+        else {
+            panic!("expected the original stroke blocker, got {failure:?}");
+        };
+        assert_eq!(feature, "bend");
+        assert_eq!(
+            blocker.operation(),
+            hypercurve::CurveOperation2::Construction
+        );
+        assert_eq!(
+            blocker.reason(),
+            hypercurve::UncertaintyReason::BudgetExhausted
+        );
     }
 }

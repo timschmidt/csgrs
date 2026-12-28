@@ -65328,6 +65328,74 @@ Local evidence branch `rustdoc-stroke-caps-20261228` at
 `43b5136fbdbb43a1b548cbbc74b60250a232972a` retains `docs/evidence/2026-12-28-stroke-caps`
 (69 files, 240,829 bytes, digest `2c29b91b3a77c8874b6c454a652f149e046290f99659ee74a077cae430476ad0`).
 
+## Profile admission failures (28 December 2026)
+
+Followed [projected stroke caps](#projected-stroke-caps-and-gerber-profiles-28-december-2026)
+through polygon admission, rounded pads, mixed strokes and component
+bodies in `crates/hypercircuit/src/materialize.rs`. Reviewed the
+curve error carrier in `src/errors.rs`, the changed unit tests and
+the review and zone cases in `crates/hypercircuit/tests/fabrication.rs`.
+Traced consumers in artwork, pad and zone construction, 3D review
+and release workflow. These are partial module reviews.
+
+**P6, P19, P27, P29–30 and P35–37.** On `03867ccda`, four
+library regressions and a component review regression failed.
+A repeated interior vertex, zero-radius quarter arc, unresolved
+sign or order and a cancelled construction all appeared as
+`InvalidPolygon`. The 3D omission kept only the instance name.
+Direct probes distinguished the native errors from exact blockers.
+These findings are local to csgrs and Hypercircuit. No upstream
+CORE defect was established.
+
+`CurveOperationError` exposes the immediate native or exact cause.
+A failed profile retains its feature label. A rejected component
+outline retains its typed instance and cause in partial assembly
+and glTF review. Verified the public zone error chain for
+`zone:shield`. See the [migration](../MIGRATIONS.md#profile-admission-failures-2026-12-28).
+
+`admit_polygon` reserves the coordinate buffer fallibly, accepts
+one repeated closing vertex and requires at least three remaining
+vertices. It moves the contour into nonzero-winding material
+admission under the selected policy. The reservation covers only
+that buffer. Checked the blocked construction stage, participating
+families and reason for symbolic inputs. Cancellation surfaced as
+`BudgetExhausted` inside construction and `WorkKind::Cancellation`
+at the enclosing work scope. With a fresh token the rectangle
+succeeded on zero work budget under both policies.
+
+Only native `ZeroLengthLine` selects the mixed stroke retry.
+On (0,0) to (4,0) to (4,1) at width two the inner miter meets
+the last left contact. Checked both tips and the outer elbow
+after retry under both policies. A cancelled outline kept its
+original label and construction blocker. Projection records still
+cannot distinguish the rectangle and polygonal joint retry.
+See the [paired measurements](feature-tradeoffs.md#profile-admission-failures-28-december-2026).
+
+**Validation.** Passed 341 selected all-feature and 110 geometry
+Hypercircuit tests and 21 csgrs adapter and constructor tests.
+Reran both library suites after strengthening cancellation checks.
+Passed the csgrs no-default library check, all-feature Clippy
+for the root library and all Hypercircuit targets with warnings
+denied, workspace formatting, 14 interval and 15 Rustdoc tool
+tests. Full CI waived.
+
+Checked csgrs documentation for 1,939 declarations, 527 local
+fields, 678 private and 483 public derived methods, 148 derived
+associated types in each view and links on 980 private and 566
+public pages. Checked 775 Hypercircuit exports, 9,747 declarations,
+4,749 fields, 3,165 private and 2,980 public derived methods and
+links on 1,708 private and 863 public pages. Checked isolated
+geometry and DRC docs, 30 rendered items and 204 compiled test
+registrations across five targets. Matched all 115 integration
+digests and 1,265 block locals. Of 103,721 parsed declarations,
+101,904 had literal documentation, 1,814 used inner module docs
+and three included READMEs. Repository-wide semantic review
+remains open.
+
+Local evidence branch `rustdoc-polygon-admission-20261228` at
+`66ff1cdfcfd153664eee48a184b645be4014d324` retains `docs/evidence/2026-12-28-polygon-admission`
+(99 files, 272,908 bytes, digest `3e1b24735755acbab58033401d0f6abd203236a7b109f72e6634f6890e759326`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65347,13 +65415,15 @@ Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
 current with independently reproduced upstream findings. Keep
 adapter failures separate.
-Follow [projected stroke caps](#projected-stroke-caps-and-gerber-profiles-28-december-2026)
-into `polygon_profile` in `crates/hypercircuit/src/materialize.rs`.
-It currently maps all native construction failures to
-`InvalidPolygon`, which can select the fallback. Preserve kernel
-failures separately from geometric degeneracy. Check the resulting
-projection evidence and trace CAM arc sweep and radius consistency
-into `src/io/gerber.rs`.
+Follow [profile admission failures](#profile-admission-failures-28-december-2026)
+into `stroked_path_profile` and `exact_line_stroke_profile` in
+`crates/hypercircuit/src/materialize.rs`. A single open segment
+can retry any blocker as a transformed capsule. Check storage,
+budget and cancellation before retry. Trace formatted errors
+through zone offsets and Booleans, compound composition, round
+drill sectors and subtraction into review, DRC and release.
+Check projection receipts and trace CAM arc sweep and radius
+consistency into `src/io/gerber.rs`.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

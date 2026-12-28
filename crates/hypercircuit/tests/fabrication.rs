@@ -1882,3 +1882,85 @@ fn job_rounds_each_source_once() {
         assert!(audit.is_release_clean(), "{:?}", audit.issues);
     }
 }
+
+/// Retain the instance and native failure in a partial review and in
+/// the glTF report, including when the supplied body has changed.
+#[test]
+fn profile_diagnostic_survives_review() {
+    let (mut layout, report) = review_stack();
+    let id = LandPatternId::new("body").unwrap();
+    layout.land_patterns.push(LandPattern {
+        id: id.clone(),
+        pads: Vec::new(),
+        pin_map: Vec::new(),
+        graphics: Vec::new(),
+        models: Vec::new(),
+        body: Some(hypercircuit::LandPatternBody {
+            outline: vec![p(0, 0), p(2, 0), p(2, 0), p(0, 2)],
+            height: Real::one(),
+            standoff: Real::zero(),
+        }),
+    });
+    layout.placements.push(PcbPlacement {
+        instance: CircuitInstanceId::new("R1").unwrap(),
+        land_pattern: id,
+        position: p(1, 1),
+        rotation_degrees: Real::zero(),
+        side: BoardSide::Front,
+    });
+    let assembly = report.stackup_3d(&layout);
+    assert!(assembly.component_bodies.is_empty());
+    assert!(assembly.omissions.iter().any(|issue| matches!(
+        issue,
+        hypercircuit::Pcb3dAssemblyOmission::ComponentBodyProfileFailed {
+            instance,
+            source: csgrs::errors::CurveOperationError::Native(hypercurve::CurveError::ZeroLengthLine),
+        } if instance.as_str() == "R1"
+    )));
+    assert_eq!(
+        assembly.to_gltf("partial").unwrap().assembly_omissions,
+        assembly.omissions
+    );
+}
+
+/// A repeated interior point passes the layout's zone cardinality check.
+/// Copper generation must return the feature id and native edge failure
+/// before clipping the polygon or publishing a layer image.
+#[test]
+fn profile_diagnostic_survives_zone_materialization() {
+    use hypercircuit::{
+        CopperZone, CopperZoneConnection, CopperZoneFill, CopperZoneIslandPolicy,
+        GeometryMaterializationError, MaterializationContext, ZoneId,
+    };
+    let (circuit, mut layout, _) = via_board();
+    layout.vias.clear();
+    layout.zones.push(CopperZone {
+        id: ZoneId::new("shield").unwrap(),
+        net: NetId::new("SIGNAL").unwrap(),
+        layer: TraceLayer(0),
+        boundary: vec![p(1, 1), p(3, 1), p(3, 1), p(1, 3)],
+        clearance: Real::zero(),
+        fill: CopperZoneFill::Solid,
+        connection: CopperZoneConnection::Solid,
+        islands: CopperZoneIslandPolicy::retain_all(),
+        stitching: None,
+        priority: 0,
+    });
+    for context in [
+        MaterializationContext::STRICT,
+        MaterializationContext::APPROXIMATE_512,
+    ] {
+        let error = layout
+            .materialize(&circuit, &context, MaterializationOptions::default())
+            .unwrap_err();
+        assert_eq!(
+            error,
+            GeometryMaterializationError::Profile {
+                feature: "zone:shield".into(),
+                source: csgrs::errors::CurveOperationError::Native(
+                    hypercurve::CurveError::ZeroLengthLine
+                ),
+            }
+        );
+    }
+}

@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Profile admission failures (28 December 2026)
+
+**Keep the typed cause.** The [profile audit](rustdoc-audit.md#profile-admission-failures-28-december-2026)
+found that a failed contour or blocked region could select the
+same stroke retry. Move the contour into region admission and
+preserve the actual failure. On x86-64, a geometry development
+probe constructed a 4 × 3 rectangle 40 times per policy and
+read all 320 boundary edges per run. The exact vertices and
+certainty matched under strict and approximate policies.
+
+| Revision | Median time (µs) | Peak process RSS (KiB) | Test executable (bytes) |
+| --- | ---: | ---: | ---: |
+| `03867ccda` | 54,107 | 20,604 | 53,787,320 |
+| Typed failures | 54,283 | 20,608 | 53,873,736 |
+
+Seven alternating pairs after warm-up do not establish a speedup
+or isolate the effect of removing a clone. Peak RSS includes the
+harness. Recheck the cost on larger polygons and shipped builds.
+
 ### Projected stroke caps and Gerber profiles (28 December 2026)
 
 **Keep the corrected contacts.** The

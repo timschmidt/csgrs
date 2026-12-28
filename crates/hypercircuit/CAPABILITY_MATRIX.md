@@ -186,12 +186,19 @@ dense BGA workloads remain open.
   rounded interior controls to each closed chord, including the end
   caps. Ambiguous floating-point comparisons use a strict predicate on
   those binary64 values. Each polygonal cap has twelve edges between
-  side contacts. A rejected outline can retry as rectangles with
-  sixteen-sided joints. The report and fabrication manifest retain the
+  side contacts. A native zero-length outline edge can trigger a retry
+  as rectangles with sixteen-sided joints. Undecided predicates and
+  resource failures stop admission. The report and fabrication manifest retain the
   requested targets without identifying which stroke succeeded.
   Neither the targets nor `MaterializationContext::STRICT`
   certify the final copper outline against the original route. Input
   rounding, midpoint arithmetic, joins and caps can change the result.
+- **Profile failures.** For a failed polygon or rounded pad, inspect
+  `GeometryMaterializationError::Profile` for the feature and follow
+  its source chain. A native edge failure and an exact construction
+  blocker require different remedies. A 3D review can omit an
+  individual body and keep its instance and profile error in
+  `Pcb3dAssemblyOmission::ComponentBodyProfileFailed`.
 - **KiCad PCB.** Copper lines and directed arcs, placements,
   vias, zones, stackup and model references have subset round trips.
   Inspect decimal projections on dimensions, positions, rotations and

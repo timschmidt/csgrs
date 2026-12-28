@@ -7,24 +7,26 @@
 
 use hypercurve::{CurveError, ExactCurveError};
 
-/// Error carrier for native curve-region Boolean failures.
+/// Failure from an operation that combines native and exact curve APIs.
 ///
-/// Keeps either the lower-level curve diagnostic or the contextual exact-operation
-/// error. These transparent wrappers delegate display and source-chain behavior to
-/// their payloads; match the variants to inspect those payloads directly.
-#[derive(Clone, Debug, thiserror::Error, PartialEq)]
-pub enum CurveBooleanError {
-    /// Hypercurve rejected the topology operation.
-    #[error(transparent)]
-    Curve(
-        /// Native curve invariant or construction diagnostic.
+/// Native constructors check primitives and contours. Principal operations
+/// on paths or regions can also report a blocker with its original reason
+/// and participating families. Inspect that reason before deciding whether
+/// a retry is appropriate. Both variants expose the original diagnostic
+/// through [`std::error::Error::source`].
+#[derive(Clone, Debug, thiserror::Error, Eq, PartialEq)]
+pub enum CurveOperationError {
+    /// A native curve check failed, possibly during arithmetic or allocation.
+    #[error("{0}")]
+    Native(
+        /// Original diagnostic from the primitive or contour operation.
         #[from]
         CurveError,
     ),
-    /// A higher-order exact curve operation failed with retained context.
-    #[error(transparent)]
-    ExactCurve(
-        /// Native exact-operation failure, including blocker context when present.
+    /// A principal operation rejected its input or could not complete.
+    #[error("{0}")]
+    Exact(
+        /// Retained operation, support context and invalidity or blocker.
         #[from]
         ExactCurveError,
     ),
