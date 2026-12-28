@@ -1,6 +1,7 @@
 //! Polynomial evaluation in a shared projective selected field.
 
 use super::*;
+use crate::integer_interpolation::{array_row, reserved_row};
 
 /// Evaluate the homogeneous form of `P` in one retained coordinate field.
 ///
@@ -27,8 +28,7 @@ pub fn evaluate_bivariate_homogeneous_polynomial(
         return None;
     }
     let powers = |value: &RecursiveQuadraticValue| {
-        let mut powers = Vec::new();
-        powers.try_reserve_exact(degree.checked_add(1)?).ok()?;
+        let mut powers = reserved_row(degree.checked_add(1)?).ok()?;
         powers.push(field.constant(Real::one())?);
         for i in 0..degree {
             powers.push(powers[i].multiply(value)?);
@@ -72,6 +72,9 @@ pub fn evaluate_bivariate_homogeneous_polynomial(
 /// denominator guards, parameter domain and branch selection. Each power
 /// table holds `degree + 1` polynomials whose lengths can grow with both
 /// the coordinate degrees and the chosen homogenizing degree.
+/// Scale each temporary product in place. Refusing a table or row
+/// discards the partial sum. Individual field values and their scalar
+/// operations may still allocate separately.
 pub fn compose_bivariate_homogeneous_polynomial(
     polynomial: &BivariatePolynomial,
     x: &[RecursiveQuadraticValue],
@@ -98,9 +101,8 @@ pub fn compose_bivariate_homogeneous_polynomial(
         }
     }
     let powers = |coordinate: &[RecursiveQuadraticValue]| {
-        let mut powers = Vec::new();
-        powers.try_reserve_exact(count).ok()?;
-        powers.push(vec![field.constant(Real::one())?]);
+        let mut powers = reserved_row(count).ok()?;
+        powers.push(array_row([field.constant(Real::one())?]).ok()?);
         for i in 0..degree {
             powers.push(recursive_quadratic_polynomial_multiply(
                 &powers[i], coordinate,
@@ -111,7 +113,7 @@ pub fn compose_bivariate_homogeneous_polynomial(
     let xs = powers(x)?;
     let ys = powers(y)?;
     let ws = powers(w)?;
-    let mut result = vec![field.constant(Real::zero())?];
+    let mut result = array_row([field.constant(Real::zero())?]).ok()?;
     for (i, row) in polynomial.coefficients.iter().enumerate() {
         for (j, coefficient) in row.iter().enumerate() {
             if coefficient.definitely_zero() {
@@ -119,11 +121,10 @@ pub fn compose_bivariate_homogeneous_polynomial(
             }
             let k = degree.checked_sub(i.checked_add(j)?)?;
             let product = recursive_quadratic_polynomial_multiply(xs.get(i)?, ys.get(j)?)?;
-            let product = recursive_quadratic_polynomial_multiply(&product, &ws[k])?;
-            let term = product
-                .iter()
-                .map(|value| value.scale(coefficient))
-                .collect::<Option<Vec<_>>>()?;
+            let mut term = recursive_quadratic_polynomial_multiply(&product, &ws[k])?;
+            for value in &mut term {
+                *value = value.scale(coefficient)?;
+            }
             result = recursive_quadratic_polynomial_combine(&result, &term, false)?;
         }
     }

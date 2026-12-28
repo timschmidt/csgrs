@@ -212,3 +212,128 @@ fn negative_local_reciprocal_keeps_its_sheet() {
         assert_eq!(policy.policy.observed.get(), 0);
     }
 }
+
+/// Refuse the sum and difference rows before padding a short input. On retry
+/// the high coefficients stay in their original field, including zero.
+#[test]
+fn recursive_row_combine() {
+    use hypersolve::recursive_quadratic_field::recursive_quadratic_polynomial_combine;
+    let field = native();
+    let unit = field.constant(1.into()).unwrap();
+    let mut row = vec![unit.clone(); 11];
+    row[10] = field.constant(0.into()).unwrap();
+    for subtract in [false, true] {
+        let combine =
+            || recursive_quadratic_polynomial_combine(std::slice::from_ref(&unit), &row, subtract);
+        assert!(refuse_row::<RecursiveQuadraticValue, _>(row.len(), combine).is_none());
+        let result = combine().unwrap();
+        assert_eq!(result.len(), row.len());
+        let sign = if subtract { -1 } else { 1 };
+        for (coefficient, expected) in result
+            .iter()
+            .zip([1 + sign].into_iter().chain([sign; 9]).chain([0]))
+        {
+            assert!(coefficient.field().same_field(&field));
+            assert_eq!(
+                coefficient.exact_real_value_with_retained_witnesses(),
+                Some(expected.into())
+            );
+        }
+    }
+}
+
+/// Reserve the full convolution row. The square of 1+t+…+t⁵ counts
+/// ordered pairs of powers, including both terms of each off-diagonal pair.
+#[test]
+fn recursive_row_product() {
+    use hypersolve::recursive_quadratic_field::recursive_quadratic_polynomial_multiply;
+    let field = native();
+    let input = vec![field.constant(1.into()).unwrap(); 6];
+    for (left, right, expected) in [
+        (2, 3, &[1, 2, 2, 1][..]),
+        (6, 6, &[1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1]),
+    ] {
+        let multiply = || recursive_quadratic_polynomial_multiply(&input[..left], &input[..right]);
+        assert!(refuse_row::<RecursiveQuadraticValue, _>(expected.len(), multiply).is_none());
+        let product = multiply().unwrap();
+        assert_eq!(product.len(), expected.len());
+        for (coefficient, &expected) in product.iter().zip(expected) {
+            assert!(coefficient.field().same_field(&field));
+            assert_eq!(
+                coefficient.exact_real_value_with_retained_witnesses(),
+                Some(expected.into())
+            );
+        }
+    }
+}
+
+/// A scale by one can share every value but still needs an output row.
+#[test]
+fn recursive_row_scale() {
+    use hypersolve::recursive_quadratic_field::recursive_quadratic_polynomial_scale;
+    let field = native();
+    let input = vec![field.constant(2.into()).unwrap(); 11];
+    let unit = field.constant(1.into()).unwrap();
+    for row in [&input[..4], &input[..]] {
+        let scale = || recursive_quadratic_polynomial_scale(row, &unit);
+        assert!(refuse_row::<RecursiveQuadraticValue, _>(row.len(), scale).is_none());
+        let scaled = scale().unwrap();
+        assert_eq!(scaled.len(), row.len());
+        assert!(scaled.iter().zip(row).all(|(a, b)| a.shares_storage(b)));
+    }
+}
+
+/// For X=1+…+t¹⁰, Y=W=1, pulling back 3x needs three power
+/// tables, six singleton rows (three seeds, Y, W and the accumulator)
+/// and four long rows (X, two products and the sum).
+#[test]
+fn recursive_row_substitution() {
+    use hypersolve::recursive_quadratic_field::compose_bivariate_homogeneous_polynomial;
+    let field = native();
+    let x = vec![field.constant(1.into()).unwrap(); 11];
+    let unit = &x[..1];
+    let p = hypersolve::BivariatePolynomial::new(vec![vec![], vec![Real::from(3)]]);
+    let compose = || compose_bivariate_homogeneous_polynomial(&p, &x, unit, unit, 1);
+    for skip in 0..3 {
+        assert!(refuse_matching_row::<Vec<RecursiveQuadraticValue>, _>(2, skip, compose).is_none());
+    }
+    for skip in 0..6 {
+        assert!(refuse_matching_row::<RecursiveQuadraticValue, _>(1, skip, compose).is_none());
+    }
+    for skip in 0..4 {
+        assert!(
+            refuse_matching_row::<RecursiveQuadraticValue, _>(x.len(), skip, compose).is_none()
+        );
+    }
+    let result = compose().unwrap();
+    assert_eq!(result.len(), x.len());
+    for coefficient in result {
+        assert!(coefficient.field().same_field(&field));
+        assert_eq!(
+            coefficient.exact_real_value_with_retained_witnesses(),
+            Some(3.into())
+        );
+    }
+}
+
+/// Project √2 times a polynomial. Refuse both extension rows and
+/// both borrowed base rows. The positive factor drops out on retry.
+#[test]
+fn recursive_row_projection() {
+    use hypersolve::recursive_quadratic_field::recursive_quadratic_polynomial_projection;
+    let base = native();
+    let extension = base.extension(base.constant(2.into()).unwrap()).unwrap();
+    let generator = support::decided(extension.extension_generator()).unwrap();
+    let row = vec![generator; 11];
+    for skip in 0..4 {
+        let values = row.clone();
+        let result = refuse_matching_row::<RecursiveQuadraticValue, _>(row.len(), skip, || {
+            recursive_quadratic_polynomial_projection(values)
+        });
+        assert!(result.is_none());
+    }
+    let (field, projected) = recursive_quadratic_polynomial_projection(row).unwrap();
+    assert!(RecursiveQuadraticField::Base(field).same_field(&base));
+    assert_eq!(projected.dimensions(), &[11]);
+    assert_eq!(projected.coefficients(), vec![Real::one(); 11]);
+}

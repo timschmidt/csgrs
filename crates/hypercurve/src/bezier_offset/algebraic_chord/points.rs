@@ -3012,7 +3012,7 @@ impl BezierAlgebraicChordParallelPoint2 {
             (field, speed)
         };
         let (origin, start, end, dx, dy, speed) = decided!(
-            chord_coefficient((|| {
+            recursive_linear_coefficient((|| {
                 Some((
                     origin.lifted_to(&field)?,
                     start.lifted_to(&field)?,
@@ -3026,7 +3026,10 @@ impl BezierAlgebraicChordParallelPoint2 {
         );
         let (unit_x, unit_y) = match self.data.direction {
             BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
-                let unit_x = decided!(chord_coefficient(dy.scale(&Real::from(-1_i8))), Ok);
+                let unit_x = decided!(
+                    recursive_linear_coefficient(dy.scale(&Real::from(-1_i8))),
+                    Ok
+                );
                 (unit_x, dx)
             }
             BezierAlgebraicChordUnitDisplacement2::Tangent => (dx, dy),

@@ -126,6 +126,16 @@ fn independent_source_chord_replays_cubic_contact() {
                             reason: UncertaintyReason::StorageUnavailable
                         })
                     ));
+                    // Refuse the next four-slot row too. The earlier
+                    // coefficient lift must leave later stages retryable.
+                    assert!(matches!(
+                        crate::storage::interrupt_workspace_for::<RecursiveQuadraticValue, _>(
+                            4, 1, None, side
+                        ),
+                        Err(CurveError::UncertainFiniteCurveProjection {
+                            reason: UncertaintyReason::StorageUnavailable
+                        })
+                    ));
                     crate::test_support::after_denial(|| {
                         assert!(matches!(
                             side(),

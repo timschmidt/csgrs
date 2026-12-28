@@ -12,41 +12,36 @@ mod replay;
 mod selected_points;
 mod tangent;
 
-/// A constant, ancestor lift or linear combination of already reduced
-/// coefficients in the chord's common field needs only checked storage.
-/// Observe a stopped budget before reporting the row or publishing a value.
-fn chord_coefficient<T>(value: Option<T>) -> Classification<T> {
+/// Classify a product of known compatible chord coordinates after
+/// checking whether a refused work charge stopped the computation.
+fn chord_product<T>(field: &RecursiveQuadraticField, value: Option<T>) -> Classification<T> {
     crate::policy::classification_after_work(match value {
         Some(value) => Classification::Decided(value),
-        None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+        None => Classification::Uncertain(chord_product_failure(field)),
     })
 }
 
-/// Classify a product of known compatible chord coordinates. A product
-/// can also require division by the leading coefficient of a source
-/// polynomial. A nonzero rational lead makes that decision exact. For
-/// other leads the optional product cannot distinguish an unresolved
-/// reduction from a refused row. Stop the proof without guessing a cause.
-fn chord_product<T>(mut field: &RecursiveQuadraticField, value: Option<T>) -> Classification<T> {
-    if value.is_none() {
-        while let RecursiveQuadraticField::Extension(extension) = field {
-            field = extension.parent();
-        }
-        if let RecursiveQuadraticField::Base(base) = field
-            && !base.sources().iter().all(|source| {
-                source
-                    .polynomial_coefficients
-                    .last()
-                    .and_then(Real::exact_rational_ref)
-                    .is_some_and(|lead| !lead.is_zero())
-            })
-        {
-            return crate::policy::classification_after_work(Classification::Uncertain(
-                UncertaintyReason::Unsupported,
-            ));
-        }
+/// For compatible inputs, a nonzero rational lead on every selected
+/// source makes reduction exact. Otherwise the optional product cannot
+/// distinguish an unresolved division from refused storage. Report the
+/// missing support without guessing which failed.
+fn chord_product_failure(mut field: &RecursiveQuadraticField) -> UncertaintyReason {
+    while let RecursiveQuadraticField::Extension(extension) = field {
+        field = extension.parent();
     }
-    chord_coefficient(value)
+    if let RecursiveQuadraticField::Base(base) = field
+        && base.sources().iter().all(|source| {
+            source
+                .polynomial_coefficients
+                .last()
+                .and_then(Real::exact_rational_ref)
+                .is_some_and(|lead| !lead.is_zero())
+        })
+    {
+        UncertaintyReason::StorageUnavailable
+    } else {
+        UncertaintyReason::Unsupported
+    }
 }
 
 /// Reuse a scalar speed only if its square equals the retained radicand
@@ -62,9 +57,9 @@ fn replay_chord_speed(
     else {
         return crate::policy::decided_after_work(None);
     };
-    let speed = decided!(chord_coefficient(parent.constant(speed)));
+    let speed = decided!(recursive_linear_coefficient(parent.constant(speed)));
     let square = decided!(chord_product(parent, speed.square()));
-    let residual = decided!(chord_coefficient(square.subtract(squared)));
+    let residual = decided!(recursive_linear_coefficient(square.subtract(squared)));
     crate::policy::decided_after_work(residual.is_structurally_zero().then_some(speed))
 }
 
@@ -81,7 +76,7 @@ fn retained_chord_side(
         return Classification::Decided(None);
     };
     let normal = decided!(chord_product(field, radical.multiply(&speed)));
-    chord_coefficient(cross.add(&normal)).map(Some)
+    recursive_linear_coefficient(cross.add(&normal)).map(Some)
 }
 
 impl BezierAlgebraicChord2 {
@@ -2603,7 +2598,7 @@ impl BezierAlgebraicChord2 {
             Ok
         );
         let (point_x, point_y) = decided!(
-            chord_coefficient((|| {
+            recursive_linear_coefficient((|| {
                 Some((
                     point_x.subtract(&point_denominator.scale(&support.translation_x)?)?,
                     point_y.subtract(&point_denominator.scale(&support.translation_y)?)?,
@@ -2635,7 +2630,9 @@ impl BezierAlgebraicChord2 {
                     Ok
                 );
                 let radical = decided!(
-                    chord_coefficient(point_denominator.scale(&(-support.distance.clone()))),
+                    recursive_linear_coefficient(
+                        point_denominator.scale(&(-support.distance.clone()))
+                    ),
                     Ok
                 );
                 let retained_value = decided!(

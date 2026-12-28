@@ -172,40 +172,76 @@ pub(super) fn recursive_merge_projective_point_fields(
     ))))
 }
 
-/// Converts a coefficient-field power polynomial to Bernstein form on the
-/// authored unit domain.  All basis-change weights are exact rationals, so a
-/// one-signed control sequence (zeros included) proves a strict sign at every
-/// open-domain parameter without projecting the recursive field.
-pub(super) fn recursive_quadratic_power_to_unit_bernstein(
+/// A constant, ancestor lift or linear combination of already reduced
+/// coefficients in one shared field needs only checked storage.
+/// Observe a stopped budget before reporting the row or publishing a value.
+pub(super) fn recursive_linear_coefficient<T>(value: Option<T>) -> Classification<T> {
+    crate::policy::classification_after_work(match value {
+        Some(value) => Classification::Decided(value),
+        None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+    })
+}
+
+/// Convert ascending powers to Bernstein controls on the unit interval.
+/// For degree n, control i uses weights C(i,k)/C(n,k) for k ≤ i.
+/// These rational weights leave the selected generators unchanged.
+/// Empty input and mixed fields give no control row. A refused row
+/// or interrupted coefficient proof stops both interval sign tests.
+/// The two linear tables support a quadratic number of field operations.
+fn recursive_quadratic_power_to_unit_bernstein(
     polynomial: &[RecursiveQuadraticValue],
-) -> Option<Vec<RecursiveQuadraticValue>> {
-    let degree = polynomial.len().checked_sub(1)?;
-    let field = polynomial.first()?.field();
-    let integer = |value: usize| Some(Real::from(u64::try_from(value).ok()?));
-    let mut degree_binomials = Vec::with_capacity(degree + 1);
+) -> Classification<Option<Vec<RecursiveQuadraticValue>>> {
+    let Some(first) = polynomial.first() else {
+        return Classification::Decided(None);
+    };
+    let degree = polynomial.len() - 1;
+    let field = first.field();
+    if polynomial
+        .iter()
+        .skip(1)
+        .any(|value| !field.same_field(&value.field()))
+    {
+        return Classification::Decided(None);
+    }
+    if u64::try_from(degree).is_err() {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    }
+    // Every integer factor is bounded by the checked degree.
+    let integer = |value: usize| Real::from(value as u64);
+    let quotient = |result: Result<Real, hyperreal::Problem>| match result {
+        Ok(value) => Classification::Decided(value),
+        Err(error) => Classification::Uncertain(UncertaintyReason::from_real_division(error)),
+    };
+    let mut degree_binomials = decided!(crate::storage::workspace(polynomial.len()));
     let mut binomial = Real::one();
     for index in 0..=degree {
         degree_binomials.push(binomial.clone());
         if index != degree {
-            binomial = (binomial * integer(degree - index)? / integer(index + 1)?).ok()?;
+            binomial = decided!(quotient(
+                binomial * integer(degree - index) / integer(index + 1)
+            ));
         }
     }
 
-    let mut controls = Vec::with_capacity(degree + 1);
+    let mut controls = decided!(crate::storage::workspace(polynomial.len()));
     for index in 0..=degree {
-        let mut value = field.constant(Real::zero())?;
+        let mut value = decided!(recursive_linear_coefficient(field.constant(Real::zero())));
         let mut row_binomial = Real::one();
         for power in 0..=index {
-            let scale = (&row_binomial / &degree_binomials[power]).ok()?;
-            value = value.add(&polynomial[power].scale(&scale)?)?;
+            let scale = decided!(quotient(&row_binomial / &degree_binomials[power]));
+            let term = decided!(recursive_linear_coefficient(
+                polynomial[power].scale(&scale)
+            ));
+            value = decided!(recursive_linear_coefficient(value.add(&term)));
             if power != index {
-                row_binomial =
-                    (row_binomial * integer(index - power)? / integer(power + 1)?).ok()?;
+                row_binomial = decided!(quotient(
+                    row_binomial * integer(index - power) / integer(power + 1)
+                ));
             }
         }
         controls.push(value);
     }
-    Some(controls)
+    crate::policy::decided_after_work(Some(controls))
 }
 
 /// A nonzero one-signed Bernstein sequence is strict throughout `(0, 1)`:
@@ -217,29 +253,33 @@ pub(super) fn recursive_quadratic_power_to_unit_bernstein(
 pub(super) fn recursive_quadratic_open_unit_bernstein_sign(
     polynomial: &[RecursiveQuadraticValue],
 ) -> Classification<Option<RealSign>> {
-    let Some(controls) = recursive_quadratic_power_to_unit_bernstein(polynomial) else {
-        return Classification::Decided(None);
-    };
-    let mut signs = decided!(crate::storage::workspace(controls.len()));
-    for control in controls {
-        signs.push(decided!(control.bounded_or_exact_real_witness_sign()));
-    }
-    let mut retained = None;
-    for sign in signs {
-        let Some(sign) = sign else {
+    crate::policy::classify_with_work(|| {
+        let Some(controls) = decided!(recursive_quadratic_power_to_unit_bernstein(polynomial))
+        else {
             return Classification::Decided(None);
         };
-        match (retained, sign) {
-            (None, RealSign::Positive | RealSign::Negative) => retained = Some(sign),
-            (Some(expected), actual @ (RealSign::Positive | RealSign::Negative))
-                if expected != actual =>
-            {
-                return Classification::Decided(None);
-            }
-            (_, RealSign::Zero) | (Some(_), _) => {}
+        let mut signs = decided!(crate::storage::workspace(controls.len()));
+        decided!(crate::policy::decided_after_work(()));
+        for control in controls {
+            signs.push(decided!(control.bounded_or_exact_real_witness_sign()));
         }
-    }
-    Classification::Decided(retained)
+        let mut retained = None;
+        for sign in signs {
+            let Some(sign) = sign else {
+                return Classification::Decided(None);
+            };
+            match (retained, sign) {
+                (None, RealSign::Positive | RealSign::Negative) => retained = Some(sign),
+                (Some(expected), actual @ (RealSign::Positive | RealSign::Negative))
+                    if expected != actual =>
+                {
+                    return Classification::Decided(None);
+                }
+                (_, RealSign::Zero) | (Some(_), _) => {}
+            }
+        }
+        Classification::Decided(retained)
+    })
 }
 
 /// Certifies that a retained-field polynomial has no root anywhere in the
@@ -250,56 +290,66 @@ pub(super) fn recursive_quadratic_open_unit_bernstein_sign(
 pub(super) fn recursive_quadratic_closed_unit_bernstein_sign(
     polynomial: &[RecursiveQuadraticValue],
 ) -> Classification<Option<RealSign>> {
-    let Some(controls) = recursive_quadratic_power_to_unit_bernstein(polynomial) else {
-        return Classification::Decided(None);
-    };
-    let mut signs = decided!(crate::storage::workspace(controls.len()));
-    for control in controls {
-        let Some(sign) = decided!(control.bounded_or_exact_real_witness_sign()) else {
+    crate::policy::classify_with_work(|| {
+        let Some(controls) = decided!(recursive_quadratic_power_to_unit_bernstein(polynomial))
+        else {
             return Classification::Decided(None);
         };
-        signs.push(sign);
-    }
-    let Some(&sign) = signs.first() else {
-        return Classification::Decided(None);
-    };
-    if !matches!(sign, RealSign::Positive | RealSign::Negative)
-        || signs.last() != Some(&sign)
-        || signs
-            .iter()
-            .any(|control| *control != sign && *control != RealSign::Zero)
-    {
-        return Classification::Decided(None);
-    }
-    Classification::Decided(Some(sign))
+        let mut signs = decided!(crate::storage::workspace(controls.len()));
+        decided!(crate::policy::decided_after_work(()));
+        for control in controls {
+            let Some(sign) = decided!(control.bounded_or_exact_real_witness_sign()) else {
+                return Classification::Decided(None);
+            };
+            signs.push(sign);
+        }
+        let Some(&sign) = signs.first() else {
+            return Classification::Decided(None);
+        };
+        if !matches!(sign, RealSign::Positive | RealSign::Negative)
+            || signs.last() != Some(&sign)
+            || signs
+                .iter()
+                .any(|control| *control != sign && *control != RealSign::Zero)
+        {
+            return Classification::Decided(None);
+        }
+        Classification::Decided(Some(sign))
+    })
 }
 
 /// Lift real power coefficients as field constants. An empty input denotes the singleton zero
-/// polynomial.
+/// polynomial. A refused row or unavailable constant gives `None`.
 pub(super) fn recursive_quadratic_real_polynomial(
     field: &RecursiveQuadraticField,
     coefficients: &[Real],
 ) -> Option<Vec<RecursiveQuadraticValue>> {
+    let Classification::Decided(mut row) = crate::storage::workspace(coefficients.len().max(1))
+    else {
+        return None;
+    };
     if coefficients.is_empty() {
-        return Some(vec![field.constant(Real::zero())?]);
+        row.push(field.constant(Real::zero())?);
     }
-    coefficients
-        .iter()
-        .cloned()
-        .map(|coefficient| field.constant(coefficient))
-        .collect()
+    for coefficient in coefficients {
+        row.push(field.constant(coefficient.clone())?);
+    }
+    Some(row)
 }
 
-/// Scale each coefficient in its own field, retaining order. A failed product leaves the whole
-/// scale unavailable.
+/// Scale each coefficient in its own field, preserving order, trailing
+/// zeros and empty rows. Return `None` for a refused row or failed product.
 pub(super) fn recursive_quadratic_polynomial_scale_real(
     polynomial: &[RecursiveQuadraticValue],
     scale: &Real,
 ) -> Option<Vec<RecursiveQuadraticValue>> {
-    polynomial
-        .iter()
-        .map(|coefficient| coefficient.scale(scale))
-        .collect()
+    let Classification::Decided(mut row) = crate::storage::workspace(polynomial.len()) else {
+        return None;
+    };
+    for coefficient in polynomial {
+        row.push(coefficient.scale(scale)?);
+    }
+    Some(row)
 }
 
 /// Join the selected target root with the existing base axes and rebase each positive

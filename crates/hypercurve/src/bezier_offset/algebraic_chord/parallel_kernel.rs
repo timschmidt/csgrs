@@ -1312,7 +1312,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
     /// products into the chord's recursive field. A support-only request may
     /// use an older collinear frame. Finite clipping requires both endpoint
     /// differences in the chosen chart. An unavailable lift blocks that
-    /// system. The caller still has to certify the target domain and sheet.
+    /// system. A refused linear row stops the proof even when the system
+    /// is optional. Products retain the field's reduction limitations.
+    /// The caller still has to certify the target domain and sheet.
     #[track_caller]
     pub(in crate::bezier_offset) fn recursive_projective_parallel_system_with_frame(
         &self,
@@ -1367,34 +1369,46 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         // point predicates replay weight and speed at their retained parameter.
         let unit = [Real::one()];
         let weight_coefficients = source.weight.unwrap_or(&unit);
-        let Some((incidence, source_weight, tangent_cross, tangent_dot, coordinate_differences)) =
-            (|| {
+        // The frame fixes one field. Linear operations cannot increase a
+        // reduced axis degree, while products can require another division.
+        let (incidence, source_weight, tangent_cross, tangent_dot, coordinate_differences) =
+            match (|| {
                 let real = |coefficients: &[Real]| {
                     recursive_quadratic_real_polynomial(&field, coefficients)
+                        .ok_or(UncertaintyReason::StorageUnavailable)
                 };
                 let add = |first: &[RecursiveQuadraticValue],
                            second: &[RecursiveQuadraticValue]| {
                     recursive_quadratic_polynomial_combine(first, second, false)
+                        .ok_or(UncertaintyReason::StorageUnavailable)
                 };
                 let subtract = |first: &[RecursiveQuadraticValue],
                                 second: &[RecursiveQuadraticValue]| {
                     recursive_quadratic_polynomial_combine(first, second, true)
+                        .ok_or(UncertaintyReason::StorageUnavailable)
                 };
                 let multiply = |first: &[RecursiveQuadraticValue],
                                 second: &[RecursiveQuadraticValue]| {
                     recursive_quadratic_polynomial_multiply(first, second)
+                        .ok_or_else(|| chord_product_failure(&field))
                 };
                 let scale = |polynomial: &[RecursiveQuadraticValue],
                              value: &RecursiveQuadraticValue| {
                     recursive_quadratic_polynomial_scale(polynomial, value)
+                        .ok_or_else(|| chord_product_failure(&field))
+                };
+                let scale_real = |polynomial: &[RecursiveQuadraticValue], value: &Real| {
+                    recursive_quadratic_polynomial_scale_real(polynomial, value)
+                        .ok_or(UncertaintyReason::StorageUnavailable)
                 };
                 let source_x = real(source.x_numerator)?;
                 let source_y = real(source.y_numerator)?;
                 let source_weight = real(weight_coefficients)?;
                 let tangent_x = real(tangent_x_coefficients)?;
                 let tangent_y = real(tangent_y_coefficients)?;
-                let (direction_x, direction_y, _) =
-                    direction_end.difference_numerators(&direction_start)?;
+                let (direction_x, direction_y, _) = direction_end
+                    .difference_numerators(&direction_start)
+                    .ok_or_else(|| chord_product_failure(&field))?;
                 let point_delta_x = subtract(
                     &scale(&source_x, &start.denominator)?,
                     &scale(&source_weight, &start.x)?,
@@ -1411,7 +1425,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     &scale(&tangent_x, &direction_x)?,
                     &scale(&tangent_y, &direction_y)?,
                 )?;
-                let normal_incidence = recursive_quadratic_polynomial_scale_real(
+                let normal_incidence = scale_real(
                     &scale(&multiply(&tangent_dot, &source_weight)?, &start.denominator)?,
                     parallel.distance(),
                 )?;
@@ -1435,12 +1449,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             &source_x,
                             &start.x,
                             &end.x,
-                            recursive_quadratic_polynomial_scale_real(
-                                &tangent_y,
-                                &Real::from(-1_i8),
-                            )?,
+                            scale_real(&tangent_y, &Real::from(-1_i8))?,
                         ),
-                        Axis2::Y => (&source_y, &start.y, &end.y, tangent_x.clone()),
+                        Axis2::Y => (&source_y, &start.y, &end.y, tangent_x),
                     };
                 let coordinate_difference =
                     |endpoint_coordinate: &RecursiveQuadraticValue,
@@ -1449,14 +1460,14 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             &scale(source_coordinate, endpoint_denominator)?,
                             &scale(&source_weight, endpoint_coordinate)?,
                         )?;
-                        let rational = recursive_quadratic_polynomial_scale_real(
+                        let rational = scale_real(
                             &scale(
                                 &multiply(&normal_coordinate, &source_weight)?,
                                 endpoint_denominator,
                             )?,
                             parallel.distance(),
                         )?;
-                        Some(if zero_distance {
+                        Ok::<_, UncertaintyReason>(if zero_distance {
                             BezierRecursiveQuadraticParallelExpression2::new(
                                 radical,
                                 real(&[Real::zero()])?,
@@ -1480,7 +1491,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 } else {
                     None
                 };
-                Some((
+                Ok((
                     if zero_distance {
                         BezierRecursiveQuadraticParallelExpression2::new(
                             source_incidence,
@@ -1499,10 +1510,14 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     tangent_dot,
                     coordinate_differences,
                 ))
-            })()
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+            })() {
+                Ok(rows) => rows,
+                Err(reason) => {
+                    return Ok(crate::policy::classification_after_work(
+                        Classification::Uncertain(reason),
+                    ));
+                }
+            };
         let system = BezierRecursiveProjectiveChordParallelSystem2 {
             base: field.base_and_extension_path().0,
             field,

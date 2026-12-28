@@ -5399,6 +5399,45 @@ text attributed to HyperBREP fell by 4,560–4,867 bytes across three
 probes. These are development binaries. Recheck scalar allocation
 and dispatch after changes to basis or root isolation storage.
 
+### Recursive polynomial storage (28 December 2026)
+
+Keep the [fallible coefficient rows and Bernstein controls](rustdoc-audit.md#recursive-polynomial-storage-and-sign-proofs-28-december-2026).
+The regression cases used to abort on allocator refusal. Arithmetic
+still visits pairs in the original order. An owned term now absorbs
+its scale in place. The chord system can move the X tangent into the
+Y chart after its last use.
+
+On CPU 3, 20 alternating pairs of optimized clients checked exact
+coefficients and field identity. Warm allocator traffic per call
+includes the result. Peak growth measures live requested bytes above
+the batch entry value. First calls are recorded separately and can
+share process state with earlier cases. Counts repeated across pairs.
+
+| Operation | Allocations | Requested bytes | Peak growth (bytes) | Median warm time (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| Six-term square | 231 → 229 | 18,848 → 18,712 | 5,608 → 5,568 | 28.447 → 28.464 |
+| Padded difference | 86 → 86 | 7,976 → 7,976 | 3,336 → 3,336 | 11.515 → 11.630 |
+| Eleven unit products | 3 → 1 | 224 → 88 | 192 → 88 | 0.810 → 0.702 |
+| Pullback of x²+y² | 207 → 205 | 17,000 → 16,808 | 4,680 → 4,568 | 25.613 → 25.839 |
+| Positive factor projection | 8 → 8 | 984 → 984 | 808 → 808 | 1.883 → 1.886 |
+
+The six-step extruded L profile agreed on certified outputs, shape
+and allocation counters. During concurrent builds, 20 paired runs
+gave median summed step times of 33.875 and 35.549 ms. After compilation,
+40 more pairs gave 19.577 and 19.560 ms. Each run allocated 3,382,267
+bytes across 19,426 calls over the six steps. Nine fiber cases matched
+on output across 16 pairs. The sum of median times for 32 iterations
+per case moved from 78.60 to 78.29 ms. The samples include other
+activity on the host and do not establish a general timing change.
+
+GNU text fell by 724 bytes in the row client and grew by 4,280 in
+`successive_operations`. The matching row and composition symbols
+in the client fell from 15,872 to 14,938 bytes including local
+instances, while global text symbols in that set grew from 12,345
+to 12,859 bytes. These development clients do not establish shipped
+image size. Recheck larger nested products when field reduction
+starts returning its own storage and division diagnostics.
+
 ### Shared quadratic zero proofs (28 December 2026)
 
 Keep the [shared sibling traversal](rustdoc-audit.md#shared-quadratic-zeros-and-enclosure-work-28-december-2026).

@@ -66100,6 +66100,91 @@ Local evidence branch `rustdoc-shared-zero-20261228` at
 `4e6255db7eaef6bfaa218a55c353a79de3d53e94` retains `docs/evidence/2026-12-28-shared-zero`
 (137 files, 772,235 bytes, digest `f3754880d93e4812818f8dbf9d177950bc41fb7c062ad851c575fc74bfb3d1e5`).
 
+## Recursive polynomial storage and sign proofs (28 December 2026)
+
+Reviewed Hypersolve's `src/recursive_quadratic_field/polynomial.rs`,
+`tests/recursive_polynomial_substitution.rs`,
+`tests/surface_polynomial_maps.rs` and
+`tests/tensor_sign_storage/selected_rows.rs` throughout. Checked
+shared fields even for zero equations, cubic center relations,
+degree 37, nested radicals, denominator factors, chart reversal,
+zero weight, and reuse in ordered root isolation. The surface tests
+also check degree-80 Bernstein nets, quadratic splines, the translated
+similarity and homogeneous evaluation. In
+`src/recursive_quadratic_field.rs` reviewed projection through
+convolution (3995–4248), following constants, addition, scaling,
+multiplication and base reduction. Checked the allocator hooks in
+`tests/tensor_sign_storage.rs` and packing in `src/tensor_support.rs`.
+
+Reviewed Hypercurve's
+`src/bezier_offset/conversion_tests/independent_sources.rs`
+throughout. The remaining Hypercurve reviews are partial. In
+`bezier_offset/recursive_quadratic.rs` traced power conversion,
+both interval signs and the real coefficient lifts. Followed
+`algebraic_chord.rs` and `algebraic_chord/points.rs` through
+linear combinations and product failures to the parallel system in
+`algebraic_chord/parallel_kernel.rs` (1311–1532) and the retained
+side test in `parallel/point.rs`. Checked `recursive_field.rs`
+842–945 and 4077–4149 against the monotone and polynomial authority
+cases in `conversion_tests.rs`, plus the new row tests there.
+
+For P4, P6, P8–P11, P19, P20, P30 and P35–P37, the parent aborted
+when the test allocator refused an 88-byte sum or projection row,
+an eight-byte substitution seed or the first 32-byte buffer of a
+product or scale. Collecting a longer product or scale missed the
+expected whole-row reservation. The five `recursive_row_` storage
+tests now refuse exact row layouts, including both four-entry and
+eleven-entry outputs. Reserve complete coefficient and reference
+rows before filling them. Reuse the temporary homogeneous product
+for its scaled term. Test independent coefficients, common field,
+shared unit products and retry after each class of failure.
+
+The Hypercurve tests cover typed reservations for the binomial and
+control tables, the constant lift and real scaling. Cancellation at
+the sign table previously allowed a zero control to give decided
+absence. Both interval checks now preserve exhaustion. The initial
+storage change exposed lost refusal information in the existing cubic
+side test. Preserve linear row failures when constructing the chord
+system, including on a support-only query. Retained the original
+assertion and added the next matching refusal. A refused coefficient
+lift also gave unsupported sign or optional absence at a polynomial
+root and optional absence at a monotone contact. The queries now
+return storage uncertainty. Retry proves the sign of t−2 on the
+unit chart and the defining cubic at the monotone contact.
+
+The polynomial pipeline certifies both signs, every retained
+coefficient and the projected row under both policies. Complete
+dispatch snapshots matched the parent byte for byte. See the
+[measurements](feature-tradeoffs.md#recursive-polynomial-storage-28-december-2026)
+for row traffic, timing variation, fiber and operation runs and client
+sizes. The public optional row operations still conflate arithmetic,
+field and storage failure. The checks do not make individual scalar
+or shared-owner allocations generally fallible or bound total field work.
+
+Passed 411 focused Hypersolve tests, 442 release tests and 1,451
+tests with tracing and proposal support. The broader four-crate
+suite passed 1,723 tests. Hypercurve passed 78 default tests, 82
+all-feature tests in debug and release, 91 further focused checks
+and 21 doctests. All 26 selected HyperBRep profile, replay and
+archive tests passed. These runs overlap.
+
+Formatting and focused all-target Clippy passed. Checked public and
+private Rustdoc in default and all-feature builds of both crates
+and Hypersolve's dispatch-trace configuration. All 5,436 tests in
+43 scanned harnesses were documented. Of 104,292 parsed declarations,
+102,471 had literal documentation. Resolved 1,818 inner module docs
+and three README inclusions. Checked 1,265 block-local declarations
+and all 115 integration digests. Updated interval locations.
+Repository-wide semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-recursive-rows-20261228` at
+`edbc8f1d9754dd08299d9f7cee548a9e2e9956f4` retains `docs/evidence/2026-12-28-recursive-rows`
+(176 files, 890,569 bytes, digest `93db27533e9f23d1998f2cbd64728165ce802c4ea028c926e0a7bb33cc8fd355`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66841,13 +66926,14 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [shared quadratic zeros](#shared-quadratic-zeros-and-enclosure-work-28-december-2026),
-check allocation failure in `recursive_quadratic_polynomial_multiply`
-and `recursive_quadratic_polynomial_combine`, including collection,
-power tables and term storage in `recursive_quadratic_field/polynomial.rs`.
-Preserve the actual reduction error from Hypersolve products over
-symbolic leading coefficients through the optional side predicate.
-Check repeated speed reduction when building joint bases.
+After [recursive polynomial storage](#recursive-polynomial-storage-and-sign-proofs-28-december-2026),
+follow refused real lifts through the tangent-cross fallback in
+`algebraic_chord/parallel_kernel.rs` and the fixed-distance branches in
+`bezier_offset/parallel.rs`. Check temporary polynomial arithmetic in
+the monotone pullback before the coefficient lift. Preserve the actual
+reduction error from Hypersolve products over symbolic leading
+coefficients through the optional side predicate. Check repeated
+speed reduction when building joint bases.
 Continue reconciling partial reviews
 with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain

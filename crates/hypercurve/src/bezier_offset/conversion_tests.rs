@@ -3969,6 +3969,187 @@ fn refinement_coordinate_refusal() {
     assert_eq!(result.max(), &point);
 }
 
+/// The power coefficients of (1−t)²+t² give Bernstein controls
+/// [1, 0, 1]. Either interval proof needs both complete work rows.
+#[test]
+fn recursive_row_bernstein_refusal() {
+    let field = crate::test_support::decided(recursive_rational_base(vec![])).unwrap();
+    let row = [1, -2, 2].map(|n| field.constant(Real::from(n)).unwrap());
+    for sign in [
+        recursive_quadratic_open_unit_bernstein_sign,
+        recursive_quadratic_closed_unit_bernstein_sign,
+    ] {
+        let query = || sign(&row);
+        let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Real, _>(3, query),
+            refused
+        );
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, query),
+            refused
+        );
+        assert_eq!(query(), Classification::Decided(Some(RealSign::Positive)));
+        assert_eq!(sign(&[]), Classification::Decided(None));
+    }
+}
+
+/// Empty real input lifts to a single field zero. A nonempty row
+/// preserves its trailing zero and crossing through negative scaling.
+#[test]
+fn recursive_row_real_refusal() {
+    let field = crate::test_support::decided(recursive_rational_base(vec![])).unwrap();
+    let empty = || recursive_quadratic_real_polynomial(&field, &[]);
+    assert!(crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(1, empty).is_none());
+    let zero = empty().unwrap();
+    assert_eq!(zero.len(), 1);
+    assert!(zero[0].field().same_field(&field) && zero[0].is_coefficientwise_stored_zero());
+    let lift =
+        || recursive_quadratic_real_polynomial(&field, &[-r!(1 / 2), Real::one(), Real::zero()]);
+    assert!(crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, lift).is_none());
+    let row = lift().unwrap();
+    let scale = || recursive_quadratic_polynomial_scale_real(&row, &Real::from(-2));
+    assert!(crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, scale).is_none());
+    let scaled = scale().unwrap();
+    assert_eq!(scaled.len(), 3);
+    for (value, expected) in scaled.iter().zip([1, -2, 0]) {
+        assert!(value.field().same_field(&field));
+        assert_eq!(
+            value.exact_real_value_with_retained_witnesses(),
+            Some(Real::from(expected))
+        );
+    }
+    let root = crate::test_support::decided(recursive_quadratic_polynomial_strict_unit_crossing(
+        &field, &scaled,
+    ))
+    .unwrap();
+    assert_eq!(root.lower, r!(1 / 2));
+    assert_eq!(root.upper, root.lower);
+}
+
+/// A zero control needs no interval work. Cancellation while reserving
+/// either sign table must still stop the proof before a fallback.
+#[test]
+fn recursive_row_sign_cancellation() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let field = crate::test_support::decided(recursive_rational_base(vec![])).unwrap();
+    let zero = [field.constant(Real::zero()).unwrap()];
+    let open = || recursive_quadratic_open_unit_bernstein_sign(&zero);
+    let closed = || recursive_quadratic_closed_unit_bernstein_sign(&zero);
+    for interior in [true, false] {
+        let cancel = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
+            let result = if interior {
+                crate::storage::interrupt_workspace_for::<Option<RealSign>, _>(
+                    1,
+                    0,
+                    Some(cancel.clone()),
+                    open,
+                )
+            } else {
+                crate::storage::interrupt_workspace_for::<RealSign, _>(
+                    1,
+                    0,
+                    Some(cancel.clone()),
+                    closed,
+                )
+            };
+            assert_eq!(
+                result,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert_eq!(open(), Classification::Decided(None));
+        assert_eq!(closed(), Classification::Decided(None));
+    }
+}
+
+/// Check the complete selected-field pipeline on (1−t)²+t²
+/// and its negative double under both terminal policies.
+#[test]
+fn recursive_row_pipeline() {
+    for policy in [
+        hypersolve::PredicatePolicy::STRICT,
+        hypersolve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let field = crate::test_support::decided(recursive_rational_base(vec![])).unwrap();
+        let p = BivariatePolynomial::new(vec![
+            vec![Real::zero(), Real::zero(), Real::one()],
+            vec![],
+            vec![Real::one()],
+        ]);
+        let unit = field.constant(Real::one()).unwrap();
+        let minus_two = field.constant(Real::from(-2)).unwrap();
+        let pipeline = || {
+            crate::evaluate_under(policy, || {
+                let x = recursive_quadratic_real_polynomial(&field, &[Real::one(), -Real::one()])
+                    .unwrap();
+                let y = recursive_quadratic_real_polynomial(&field, &[Real::zero(), Real::one()])
+                    .unwrap();
+                let row = compose_bivariate_homogeneous_polynomial(
+                    &p,
+                    &x,
+                    &y,
+                    std::slice::from_ref(&unit),
+                    2,
+                )
+                .unwrap();
+                let negative = recursive_quadratic_polynomial_scale(&row, &minus_two).unwrap();
+                let scaled =
+                    recursive_quadratic_polynomial_scale_real(&row, &Real::from(-2)).unwrap();
+                for (values, sign, factor) in [
+                    (&row, RealSign::Positive, 1),
+                    (&negative, RealSign::Negative, -2),
+                    (&scaled, RealSign::Negative, -2),
+                ] {
+                    assert_eq!(values.len(), 3);
+                    for (value, n) in values.iter().zip([1, -2, 2]) {
+                        assert!(value.field().same_field(&field));
+                        assert_eq!(
+                            value.exact_real_value_with_retained_witnesses(),
+                            Some(Real::from(n * factor))
+                        );
+                    }
+                    for classify in [
+                        recursive_quadratic_open_unit_bernstein_sign,
+                        recursive_quadratic_closed_unit_bernstein_sign,
+                    ] {
+                        assert_eq!(classify(values), Classification::Decided(Some(sign)));
+                    }
+                }
+                let (base, tensor) = recursive_quadratic_polynomial_projection(negative).unwrap();
+                assert!(RecursiveQuadraticField::Base(base).same_field(&field));
+                assert_eq!(tensor.dimensions(), &[3]);
+                assert_eq!(tensor.coefficients(), &[-2, 4, -4].map(Real::from));
+            })
+        };
+        #[cfg(feature = "dispatch-trace")]
+        let outcome = {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            let outcome = dispatch_trace::with_recording(pipeline);
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                24
+            );
+            assert_eq!(trace.path_count("real", "zero_status", "zero-scale"), 33);
+            assert_eq!(trace.layer_count("real"), 880);
+            outcome
+        };
+        #[cfg(not(feature = "dispatch-trace"))]
+        let outcome = pipeline();
+        assert_eq!(outcome.certainty(), CurveCertainty::Certified);
+    }
+}
+
 /// A homogeneous point (1,1,1) over the selected half needs three
 /// component bounds. Each refused tuple must stop the determinant.
 /// The Bernstein sign and exact crossing must likewise remain retryable.
@@ -26398,6 +26579,21 @@ fn recursive_polynomial_queries_reuse_a_selected_proper_factor() {
                 denied.result.unwrap_err().kind(),
                 crate::WorkKind::RootRefinement
             );
+            // The selected root lies in (0,1). The linear query
+            // t−2 must be strictly negative and cannot vanish there.
+            let linear = [Real::from(-2), Real::one()];
+            let sign = || root.polynomial_sign(&linear, &policy).unwrap();
+            let vanishes = || root.polynomial_vanishes(&linear, &policy).unwrap();
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(2, sign),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(2, vanishes),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(sign(), Classification::Decided(RealSign::Negative));
+            assert_eq!(vanishes(), Classification::Decided(Some(false)));
             for (offset, expected) in [
                 (Real::zero(), RealSign::Zero),
                 (tiny.clone(), RealSign::Positive),
@@ -27081,6 +27277,15 @@ fn monotone_contact_retries_interrupted_interval_preparation() {
             &policy,
         ));
         let authority = root.monotone_authority().unwrap();
+        // The projective map is the identity. The selected contact
+        // satisfies t³ = 1/2 independently of its interval preparation.
+        let cubic = [-r!(1 / 2), Real::zero(), Real::zero(), Real::one()];
+        let query = || root.polynomial_vanishes(&cubic, &policy).unwrap();
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(4, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(query(), Classification::Decided(Some(true)));
         let prepare = || authority.prepared_interval_system();
         assert!(matches!(
             crate::storage::refuse_workspace_for::<AlgebraicRootRepresentation, _>(

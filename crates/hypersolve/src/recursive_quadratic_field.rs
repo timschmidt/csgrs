@@ -3998,14 +3998,21 @@ pub fn recursive_quadratic_source_union(
 /// A lone speed-radical term retains the zeros of its speed radicand, including
 /// those selected by a source relation. Each extension above the base requires
 /// its declared strictly positive radicand.
+///
+/// Return `None` for an empty row, mixed field handles or unavailable
+/// arithmetic or row storage. A mixed extension can double the degree
+/// at each elimination. Reserving the current rows does not bound later
+/// products, scalar allocations or the size of the packed tensor.
 pub fn recursive_quadratic_polynomial_projection(
     mut coefficients: Vec<RecursiveQuadraticValue>,
 ) -> Option<(Arc<RecursiveQuadraticBaseField>, DenseTensorPolynomial)> {
+    use crate::integer_interpolation::reserved_row;
+
     loop {
         match coefficients.first()?.data.as_ref() {
             RecursiveQuadraticValueData::Extension { field, .. } => {
-                let mut retained = Vec::with_capacity(coefficients.len());
-                let mut radical = Vec::with_capacity(coefficients.len());
+                let mut retained = reserved_row(coefficients.len()).ok()?;
+                let mut radical = reserved_row(coefficients.len()).ok()?;
                 for coefficient in &coefficients {
                     let RecursiveQuadraticValueData::Extension {
                         field: coefficient_field,
@@ -4061,7 +4068,7 @@ pub fn recursive_quadratic_polynomial_projection(
                 )?;
             }
             RecursiveQuadraticValueData::Base { field, .. } => {
-                let mut expressions = Vec::with_capacity(coefficients.len());
+                let mut expressions = reserved_row(coefficients.len()).ok()?;
                 for coefficient in &coefficients {
                     let RecursiveQuadraticValueData::Base {
                         field: coefficient_field,
@@ -4089,10 +4096,8 @@ pub fn recursive_quadratic_polynomial_projection(
                 let component = |select: fn(
                     &TwoSquareRootExpression<DenseTensorPolynomial>,
                 ) -> &DenseTensorPolynomial| {
-                    let coefficients = expressions
-                        .iter()
-                        .map(|expression| select(expression))
-                        .collect::<Vec<_>>();
+                    let mut coefficients = reserved_row(expressions.len()).ok()?;
+                    coefficients.extend(expressions.iter().map(|expression| select(expression)));
                     dense_tensor_from_polynomial_coefficients(&coefficients)
                 };
                 let nonzero_components = [
@@ -4161,7 +4166,8 @@ pub fn recursive_quadratic_polynomial_projection(
 /// retains the longer input length, including trailing coefficients that cancel.
 ///
 /// At least one operand must supply the retained field. Returns `None` for
-/// two empty inputs, incompatible coefficient fields, or failed field arithmetic.
+/// two empty inputs, incompatible coefficient fields, a refused output
+/// row or failed field arithmetic. The row is reserved before padding.
 pub fn recursive_quadratic_polynomial_combine(
     first: &[RecursiveQuadraticValue],
     second: &[RecursiveQuadraticValue],
@@ -4177,8 +4183,9 @@ pub fn recursive_quadratic_polynomial_combine(
     {
         return None;
     }
-    let mut result = Vec::with_capacity(first.len().max(second.len()));
-    for index in 0..first.len().max(second.len()) {
+    let count = first.len().max(second.len());
+    let mut result = crate::integer_interpolation::reserved_row(count).ok()?;
+    for index in 0..count {
         let first = first
             .get(index)
             .cloned()
@@ -4198,21 +4205,25 @@ pub fn recursive_quadratic_polynomial_combine(
 
 /// Multiply each ascending coefficient by a value in its retained field.
 /// Preserves the vector length, including empty input and trailing zeros.
-/// Returns `None` if a coefficient uses another field or multiplication fails.
+/// Returns `None` if the output row cannot be reserved, a coefficient
+/// uses another field or multiplication fails. No prefix is returned.
 pub fn recursive_quadratic_polynomial_scale(
     polynomial: &[RecursiveQuadraticValue],
     scale: &RecursiveQuadraticValue,
 ) -> Option<Vec<RecursiveQuadraticValue>> {
-    polynomial
-        .iter()
-        .map(|coefficient| coefficient.multiply(scale))
-        .collect()
+    let mut result = crate::integer_interpolation::reserved_row(polynomial.len()).ok()?;
+    for coefficient in polynomial {
+        result.push(coefficient.multiply(scale)?);
+    }
+    Some(result)
 }
 
 /// Convolve two nonempty vectors of ascending coefficients in one retained field.
 /// The product has `first.len() + second.len() - 1` coefficients, including
 /// trailing zeros. Returns `None` for an empty operand, incompatible fields,
-/// checked length overflow, or failed field arithmetic.
+/// checked length overflow, a refused row or failed field arithmetic.
+/// Reserve the output once before constructing its zeros. Each pair
+/// still requires a field product and an addition in ascending order.
 pub fn recursive_quadratic_polynomial_multiply(
     first: &[RecursiveQuadraticValue],
     second: &[RecursiveQuadraticValue],
@@ -4222,9 +4233,10 @@ pub fn recursive_quadratic_polynomial_multiply(
         return None;
     }
     let count = first.len().checked_add(second.len())?.checked_sub(1)?;
-    let mut result = (0..count)
-        .map(|_| field.constant(Real::zero()))
-        .collect::<Option<Vec<_>>>()?;
+    let mut result = crate::integer_interpolation::reserved_row(count).ok()?;
+    for _ in 0..count {
+        result.push(field.constant(Real::zero())?);
+    }
     for (first_power, first) in first.iter().enumerate() {
         for (second_power, second) in second.iter().enumerate() {
             let power = first_power.checked_add(second_power)?;

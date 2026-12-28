@@ -848,7 +848,8 @@ impl BezierRecursiveMonotoneParameter2 {
     /// over the retained field. A strict interval sign of the conjugate sheet
     /// `a - b*sqrt(S)` on the bracket proves `R` has no other root there, so
     /// the gcd of `R` and the query composed with the projective map decides
-    /// vanishing exactly. `None` leaves the comparison to its fallbacks.
+    /// vanishing exactly. Missing separation permits a fallback. Refusing
+    /// the mapped coefficient row stops the proof with a storage error.
     pub(super) fn polynomial_vanishes(
         &self,
         coefficients: &[Real],
@@ -922,9 +923,13 @@ impl BezierRecursiveMonotoneParameter2 {
             );
             composed = polynomial_add(&composed, &term);
         }
-        let Some(query) = recursive_quadratic_real_polynomial(&self.system.field, &composed) else {
-            return Ok(crate::policy::decided_after_work(None));
-        };
+        let query = decided!(
+            recursive_linear_coefficient(recursive_quadratic_real_polynomial(
+                &self.system.field,
+                &composed
+            )),
+            Ok
+        );
         let mut context = RecursiveQuadraticOrderedFieldContext {
             field: self.system.field.clone(),
             policy: *policy,
@@ -4078,7 +4083,8 @@ impl BezierRecursiveProjectiveParameter2 {
     /// formula uses homogeneous Horner evaluation with its positive denominator.
     /// A polynomial root evaluates in its defining field and a monotone contact
     /// uses the mapped source interval. Those two paths may promote when local
-    /// evidence leaves the sign open.
+    /// evidence leaves the sign open. A refused coefficient lift stops
+    /// the sign query before promotion.
     pub(crate) fn polynomial_sign(
         &self,
         coefficients: &[Real],
@@ -4093,11 +4099,13 @@ impl BezierRecursiveProjectiveParameter2 {
             return Ok(Classification::Decided(RealSign::Zero));
         };
         if let Some(authority) = self.polynomial_authority() {
-            let Some(coefficients) =
-                recursive_quadratic_real_polynomial(&authority.field, coefficients)
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let coefficients = decided!(
+                recursive_linear_coefficient(recursive_quadratic_real_polynomial(
+                    &authority.field,
+                    coefficients
+                )),
+                Ok
+            );
             return authority.polynomial_sign_at_parameter(self, &coefficients, policy);
         }
         if let Some(authority) = self.monotone_authority() {
@@ -4111,7 +4119,10 @@ impl BezierRecursiveProjectiveParameter2 {
 
     /// Decides whether a real polynomial vanishes at this parameter without
     /// signing it, when a polynomial authority's field can find the common
-    /// divisor of the query and the defining relation.
+    /// divisor of the query and the defining relation. For a monotone
+    /// contact, first pull the query back through its parameter map.
+    /// An unavailable proof can return `None`. A refused query row
+    /// preserves the resource failure for the caller.
     pub(crate) fn polynomial_vanishes(
         &self,
         coefficients: &[Real],
@@ -4125,11 +4136,13 @@ impl BezierRecursiveProjectiveParameter2 {
         let Some(authority) = self.polynomial_authority() else {
             return Ok(crate::policy::decided_after_work(None));
         };
-        let Some(coefficients) =
-            recursive_quadratic_real_polynomial(&authority.field, coefficients)
-        else {
-            return Ok(crate::policy::decided_after_work(None));
-        };
+        let coefficients = decided!(
+            recursive_linear_coefficient(recursive_quadratic_real_polynomial(
+                &authority.field,
+                coefficients
+            )),
+            Ok
+        );
         authority.polynomial_vanishes_at_parameter(self, &coefficients, policy)
     }
 
