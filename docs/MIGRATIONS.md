@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Joint equality classes (2026-12-28)
+
+Pass the source equations for all connected symbols together to
+`equality_substitution_classes`. The result now contains an
+`EqualitySubstitutionClasses` value on success. Read individual components
+through `components()` and pass the entire value by reference to
+`apply_equality_substitution_classes` or
+`eliminate_affine_rows_with_substitution_classes`. Keep the original edges
+to rebuild after edits. Appending separately built components could leave
+a symbol unbound or let the last offset determine a contradiction.
+
+For a single order-dependent assignment pass, replace
+`apply_equality_substitutions(...).unwrap()` with
+`apply_ordered_substitutions(...)`. It returns a write count directly,
+skips unavailable right sides and allows later writes to overwrite earlier
+ones. Use the validated classes for simultaneous equations.
+
 ## Modified Newton equality seeds (2026-12-28)
 
 When comparing proposal traces, allow a class to seed before the first

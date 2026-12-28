@@ -846,6 +846,8 @@ pub use direct::EqualitySubstitutionClassApplicationStatus;
 /// Relates one symbol to its class representative by an offset.
 ///
 pub use direct::EqualitySubstitutionClassMember;
+/// Keeps jointly validated equality components disjoint during application and elimination.
+pub use direct::EqualitySubstitutionClasses;
 /// Identifies a closed substitution path whose offsets need a consistency check.
 ///
 pub use direct::EqualitySubstitutionCycle;
@@ -863,7 +865,7 @@ pub use direct::EqualitySubstitutionValidation;
 pub use direct::apply_equality_substitution_classes;
 /// Visits substitutions once in order using available right-hand bindings.
 ///
-pub use direct::apply_equality_substitutions;
+pub use direct::apply_ordered_substitutions;
 /// Generates roots of direct quadratic rows and replays each candidate.
 ///
 pub use direct::certify_direct_univariate_quadratic_roots;

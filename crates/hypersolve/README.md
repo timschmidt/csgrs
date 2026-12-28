@@ -391,11 +391,16 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   path, then use the strict exact predicate cascade; unsupported identities
   remain explicit rather than becoming approximate sparse decisions.
 - `analyze_exact_affine_rank` reports exact rank evidence.
-- `find_equality_substitutions`, `validate_equality_substitutions`,
-  `equality_substitution_classes`, `apply_equality_substitutions`,
-  `apply_equality_substitution_classes`, and
-  `eliminate_affine_rows_with_substitution_classes` expose exact rewriting
-  without mutating the source problem.
+- `find_equality_substitutions` extracts unit-difference equations.
+  Use `validate_equality_substitutions` for diagnostics. Pass all equations
+  together to `equality_substitution_classes` to validate their offsets
+  and group connected symbols. Inspect the result through `components()`.
+  Both `apply_equality_substitution_classes` and
+  `eliminate_affine_rows_with_substitution_classes` take the validated
+  collection. They leave the source problem unchanged.
+- `apply_ordered_substitutions` performs one pass of assignments in input
+  order. A bound right side overwrites the left side. The returned write
+  count makes no claim about consistency.
 - `solve_direct_univariate_quadratic_equalities` and
   `certify_direct_univariate_quadratic_roots` enumerate and replay supported
   quadratic candidates.

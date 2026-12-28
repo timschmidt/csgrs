@@ -595,7 +595,7 @@ fn apply_modified_newton_substitution_seeds(
         .map(|(index, variable)| (variable.symbol, index))
         .collect::<BTreeMap<_, _>>();
 
-    for class in classes {
+    for class in classes.into_components() {
         if class.members.len() < 2 {
             continue;
         }

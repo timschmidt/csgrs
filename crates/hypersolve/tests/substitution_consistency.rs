@@ -45,7 +45,7 @@ fn all_edges_constrain_offsets_independently_of_rewrite_orientation() {
                 let result = equality_substitution_classes(&edges);
                 if perturbation == 0 {
                     let classes = result.unwrap();
-                    assert_eq!(classes.len(), 1);
+                    assert_eq!(classes.components().len(), 1);
                     let mut ctx = EvaluationContext::default();
                     ctx.bind(SymbolId(3), 1.into());
                     let applied = apply_equality_substitution_classes(&mut ctx, &classes);
@@ -189,4 +189,178 @@ fn eliminated_constants_obey_the_source_relation() {
             );
         }
     }
+}
+
+/// The shared y connects both equations even when the only anchor x appears
+/// in the last edge. Both consumers must use x - z = 3 in either order.
+#[test]
+fn substitution_joint_validation_connects_both_consumers() {
+    use hypersolve::{Constraint, Expr, Problem, eliminate_affine_rows_with_substitution_classes};
+
+    let mut problem = Problem::default();
+    for name in ["x", "y", "z"] {
+        problem.add_variable(name, Real::zero());
+    }
+    let x = Expr::anonymous_symbol(SymbolId(0));
+    let z = Expr::anonymous_symbol(SymbolId(2));
+    problem.add_constraint(Constraint::equality("xz", x - z - Expr::int(3)));
+    let analysis = problem.analyze();
+    let mut equations = [edge(0, 0, 1, 1.into()), edge(1, 1, 2, 2.into())];
+    for _ in 0..2 {
+        let classes = equality_substitution_classes(&equations).unwrap();
+        let [class] = classes.components() else {
+            panic!("the shared symbol must join both edges");
+        };
+        assert_eq!(class.representative, SymbolId(0));
+        assert_eq!(class.members.len(), 3);
+        let mut ctx = EvaluationContext::default();
+        ctx.bind(SymbolId(0), 10.into());
+        let report = apply_equality_substitution_classes(&mut ctx, &classes);
+        assert!(report.all_consistent());
+        assert_eq!(report.skipped_classes, 0);
+        assert_eq!(report.applied_bindings, 3);
+        for (index, expected) in [10, 9, 7].into_iter().enumerate() {
+            assert_eq!(
+                ctx.bindings()[&SymbolId(index as u32)],
+                Real::from(expected)
+            );
+        }
+        let reduced = eliminate_affine_rows_with_substitution_classes(&analysis, &classes);
+        assert_eq!(reduced.reduced_variable_rows, 0);
+        assert_eq!(reduced.reduced_zero_rows, 1);
+        assert_eq!(reduced.reduced_satisfied_constant_rows, 1);
+        assert_eq!(reduced.reduced_contradiction_rows, 0);
+        assert!(reduced.rows[0].coefficients.is_empty());
+        assert_eq!(reduced.rows[0].constant, Real::zero());
+        equations.reverse();
+    }
+}
+
+/// Concatenating the source edges must expose both conflicting offsets.
+/// The separate ordered assignment pass deliberately lets the last write win.
+#[test]
+fn substitution_conflict_prevents_publication_in_either_order() {
+    use hypersolve::apply_ordered_substitutions;
+
+    let mut equations = [edge(0, 0, 1, 1.into()), edge(1, 0, 1, 2.into())];
+    for last in [2, 1] {
+        let conflict = equality_substitution_classes(&equations).unwrap_err();
+        assert!(conflict.has_inconsistency());
+        assert!(!conflict.has_undecided_offsets());
+        let mut ctx = EvaluationContext::default();
+        assert_eq!(apply_ordered_substitutions(&mut ctx, &equations), 0);
+        ctx.bind(SymbolId(1), Real::zero());
+        assert_eq!(apply_ordered_substitutions(&mut ctx, &equations), 2);
+        assert_eq!(ctx.bindings()[&SymbolId(0)], Real::from(last));
+        equations.reverse();
+    }
+}
+
+#[cfg(feature = "dispatch-trace")]
+#[path = "support/replay_binary.rs"]
+mod replay_binary;
+#[cfg(feature = "dispatch-trace")]
+#[path = "support/replay_record.rs"]
+mod replay_record;
+
+/// Joint validation, binding replay and elimination of x = y + 1 retain
+/// the scalar dispatch costs of the original single-component path.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn substitution_component_dispatch_counts() {
+    use hyperreal::dispatch_trace::{self, RationalTraceStats};
+    use hypersolve::{Constraint, Expr, Problem, eliminate_affine_rows_with_substitution_classes};
+
+    // Small integers retain arithmetic history across tests. Use a cold
+    // process so the two first observations are independent of test order.
+    let child_flag = "HYPERSOLVE_SUBSTITUTION_TRACE_CHILD";
+    let receipt = "checked cold substitution dispatch";
+    if std::env::var_os(child_flag).is_none() {
+        let case = "substitution_component_dispatch_counts";
+        let child = std::process::Command::new(replay_binary::path().unwrap())
+            .args(["--exact", case, "--nocapture"])
+            .env(child_flag, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(child.stdout).unwrap();
+        assert!(
+            child.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        assert_eq!(
+            replay_record::unique(&stdout, case, receipt),
+            Some(receipt),
+            "{stdout}"
+        );
+        return;
+    }
+    let check = |temporaries, paths: &[(&str, &str, &str, u64)]| {
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(trace.dispatch.len(), paths.len(), "{trace:?}");
+        for &(layer, operation, path, count) in paths {
+            assert_eq!(trace.path_count(layer, operation, path), count, "{trace:?}");
+        }
+        assert_eq!(
+            trace.rational,
+            RationalTraceStats {
+                temporary_rationals: temporaries,
+                ..Default::default()
+            }
+        );
+    };
+    let equations = [edge(0, 0, 1, 1.into())];
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::zero());
+    problem.add_variable("y", Real::zero());
+    let x = Expr::anonymous_symbol(SymbolId(0));
+    let y = Expr::anonymous_symbol(SymbolId(1));
+    problem.add_constraint(Constraint::equality("xy", x - y - Expr::int(1)));
+    let analysis = problem.analyze();
+    let mut ctx = EvaluationContext::default();
+    ctx.bind(SymbolId(0), Real::from(2));
+
+    dispatch_trace::reset();
+    let classes =
+        dispatch_trace::with_recording(|| equality_substitution_classes(&equations).unwrap());
+    check(
+        2,
+        &[
+            ("real", "add", "same-symbolic-basis", 1),
+            ("real", "constructor", "rational", 1),
+            ("real", "constructor", "zero", 1),
+        ],
+    );
+    dispatch_trace::reset();
+    let applied =
+        dispatch_trace::with_recording(|| apply_equality_substitution_classes(&mut ctx, &classes));
+    assert_eq!(applied.applied_bindings, 2);
+    check(
+        1,
+        &[
+            ("rational", "add", "word-sized", 1),
+            ("rational", "arithmetic-reuse", "first-observation", 2),
+            ("rational", "word-result", "unit", 1),
+            ("real", "add", "same-symbolic-basis", 1),
+            ("real", "constructor", "rational", 2),
+            ("real", "sub", "same-symbolic-basis", 1),
+        ],
+    );
+    dispatch_trace::reset();
+    let reduced = dispatch_trace::with_recording(|| {
+        eliminate_affine_rows_with_substitution_classes(&analysis, &classes)
+    });
+    assert_eq!(reduced.reduced_zero_rows, 1);
+    check(
+        9,
+        &[
+            ("real", "add", "exact-rational-assign", 2),
+            ("real", "add", "same-symbolic-basis", 2),
+            ("real", "constructor", "rational", 3),
+            ("real", "constructor", "zero", 5),
+            ("real", "mul", "exact-rational", 2),
+            ("real", "structural_facts", "exact-rational", 4),
+        ],
+    );
+    println!("{receipt}");
 }

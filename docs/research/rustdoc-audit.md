@@ -65052,6 +65052,67 @@ Local evidence branch `rustdoc-substitution-anchors-20261228` at
 `0a53d7c6a9a45fd76fd0cd2653a82e9c655feb2f` retains `docs/evidence/2026-12-28-substitution-anchors`
 (86 files, 292,858 bytes, digest `368c74f496249369b78edac618fbb82264fdda4c664d264cac5cf8419c7cf70a`).
 
+## Joint equality classes (28 December 2026)
+
+Followed [substitution anchors](#modified-newton-substitution-anchors-28-december-2026)
+into graph validation, binding application and affine row elimination at
+`2b0e4d276` (P3, P6, P11, P19, P30, P35–P37). Reviewed the graph and
+report paths in `crates/hypersolve/src/direct.rs`, the affected exports
+in `crates/hypersolve/src/lib.rs` and consumption in
+`crates/hypersolve/src/solver.rs`. Checked the caller assertions in
+`crates/hypersolve/tests/smoke.rs` and `crates/hypersolve/tests/residual_props.rs`
+and the two benchmark consumers in `crates/hypersolve/benches/certification.rs`.
+These are path reviews. Reviewed the complete
+`crates/hypersolve/tests/substitution_consistency.rs`, including the child
+lookup and receipt checks from `crates/hypersolve/tests/support/replay_binary.rs`
+and `crates/hypersolve/tests/support/replay_record.rs`.
+
+Separately validating x = y + 1 and y = z + 2 and joining the outputs
+left x − z − 3 variable in either order. With x = 10, applying the second
+component first left z missing. Two separate x − y offsets of one and
+two made the last mapping determine whether x − y − 1 was zero or
+contradictory. Both unchecked consumer examples compiled on the parent.
+Both now fail with E0308. The validated collection allows shared inspection
+and the solver can still release each component after seeding. Keep the
+source edges to validate combined graphs. Matching symbol identities
+across problems remains the caller's responsibility.
+
+Tests require z = 7 and a zero row in both orders and reject conflicting
+offsets before publishing classes. Ordered candidate writes keep their
+single-pass overwrite semantics and return the count directly. See
+[the migration](../MIGRATIONS.md#joint-equality-classes-2026-12-28).
+Paired release probes preserved the distinction between zero, a 2^-80
+conflict and an unresolved sine addition identity in graph validation
+and elimination. Candidate replay certified satisfaction only in the
+zero case. Structural sign classification still permits unknown rows.
+
+Cold dispatch matched the parent for graph construction, application and
+elimination on offsets one and 101. The first trial incorrectly expected
+zero construction work. Another observed a warm small integer during a
+parallel test. A fresh child now checks all three exact count tables
+for the unit offset. See [costs](feature-tradeoffs.md#joint-equality-classes-28-december-2026)
+for warmup, allocation and timing measurements.
+
+Passed 47 focused release tests and 1,218 selected all-feature tests and
+doctests including physics and RK4. Matched 1,018 expanded tests. Workspace
+formatting and all-feature all-target Clippy for Hypersolve and Hyperphysics
+passed. Public and private HTML and private JSON passed warning-denied
+builds, rendered page, item, field, derived and link checks on default,
+all and dispatch-trace Hypersolve and default and all Hyperphysics.
+Verified 115 integration digests. The local interval inventory matched.
+Found literal documentation on 1,265 of 1,265 block locals and 102,303
+of 104,124 parsed declarations. The remainder resolved to 1,818 inner
+module descriptions and three README inclusions. Full CI waived.
+Repository-wide semantic review continues.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved standalone sources, 40 failures, four controls and separate
+probe records. No new upstream run or finding.
+
+Local evidence branch `rustdoc-affine-rows-20261228` at
+`9f29f7281c108f596e4ad270eafe891ba4efe8a6` retains `docs/evidence/2026-12-28-affine-rows`
+(116 files, 381,191 bytes, digest `539eb5be13161a581b9bcf722be2851a10f325df15515e5089d8d3b0ff8bae1b`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65793,12 +65854,11 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Follow [substitution anchors](#modified-newton-substitution-anchors-28-december-2026)
-into consistency checks for substituted affine rows, including
-undecided and contradictory offsets. Check selected source identity
-in recursive field axis merging and retention of optional point
-witnesses across retries. Continue reconciling partial reviews with
-whole-file records and conditional bodies.
+Follow [joint equality classes](#joint-equality-classes-28-december-2026)
+into direct affine rank, pivot selection and unknown coefficients.
+Check selected source identity in recursive field axis merging and
+retention of optional point witnesses across retries. Continue
+reconciling partial reviews with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and independently built targets. Inspect generated and function-local

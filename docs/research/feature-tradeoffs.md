@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Joint equality classes (28 December 2026)
+
+Keep the validated collection. It prevents overlapping groups from
+silently overwriting each other's offsets. Consumers borrow the same
+component storage and solver preprocessing can release one group at a
+time. Revisit the cost if incremental graph edits require repeated
+validation.
+
+Nine alternating optimized pairs on one logical CPU compared `2b0e4d276`
+with the new API. Each call validates a chain of unit offsets and either
+propagates the last binding or eliminates every affine source row.
+The table gives median batch times in microseconds after other checks
+finished. Timed requested bytes and peak extra live bytes matched in
+each pair. The timing executable shrank by 624 bytes.
+
+| Symbols | Operation | Calls | Parent µs | Edited µs | Bytes per call | Peak bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 3 | Bind | 7,000 | 21,867 | 21,377 | 4,604 | 1,912 |
+| 3 | Eliminate | 7,000 | 26,366 | 26,312 | 5,368 | 1,912 |
+| 32 | Bind | 656 | 21,298 | 21,625 | 31,652 | 15,088 |
+| 32 | Eliminate | 656 | 40,888 | 41,154 | 49,784 | 15,088 |
+
+One warmup left another 176 bytes live during the first elimination
+batch on the parent. With 64 warmups the four successive live increases
+were 712, 176, 13,384 and 4,928 bytes on both builds. Timed calls
+returned to those baselines. Counts exclude stack and allocator overhead.
+The sample ranges overlap. A concurrent-build run had wider timing
+variation. See `2026-12-28-affine-rows/paired.log`, `busy.log` and
+`cold.log` for both comparisons and the failed warmup assumption.
+
 ### Modified Newton substitution anchors (28 December 2026)
 
 Keep strict comparison after a structural mismatch. The reordered root

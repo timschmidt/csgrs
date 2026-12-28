@@ -24,7 +24,7 @@ use hypersolve::{
     SketchTangentOrientation, SketchUnitToleranceStatus, SketchWorkplaneFrameStatus, SolverBlock,
     SolverBlockRowKind, SolverConfig, SolverPoint2, SolverState, SparseLinearSystem,
     SparseResidualBatchStatus, SparseResidualTerm, SymbolId, VariableBall,
-    analyze_exact_affine_rank, apply_equality_substitution_classes, apply_equality_substitutions,
+    analyze_exact_affine_rank, apply_equality_substitution_classes, apply_ordered_substitutions,
     audit_sketch_unit_tolerances, certify_affine_interval_candidate, certify_affine_krawczyk_box,
     certify_candidate, certify_candidate_batch, certify_candidate_domains,
     certify_candidate_with_config, certify_candidate_with_residual_balls,
@@ -12436,7 +12436,7 @@ fn equality_substitution_updates_candidate_context_exactly() {
     let substitutions = find_equality_substitutions(&prepared).unwrap();
     let mut context = context_from_problem(&problem);
 
-    let applied = apply_equality_substitutions(&mut context, &substitutions).unwrap();
+    let applied = apply_ordered_substitutions(&mut context, &substitutions);
 
     assert_eq!(applied, 1);
     assert_eq!(context.bindings().get(&SymbolId(0)), Some(&real(7)));
@@ -12524,6 +12524,7 @@ fn equality_substitution_classes_preserve_offsets_to_representative() {
 
     let classes = equality_substitution_classes(&substitutions).unwrap();
 
+    let classes = classes.components();
     assert_eq!(classes.len(), 1);
     assert_eq!(classes[0].representative, SymbolId(0));
     assert_eq!(classes[0].members.len(), 3);
@@ -12633,7 +12634,7 @@ fn equality_substitution_elimination_carries_exact_offsets_into_affine_rows() {
     assert_eq!(report.reduced_contradiction_rows, 0);
     assert_eq!(report.reduced_unknown_constant_rows, 0);
     assert_eq!(report.rows.len(), 3);
-    assert_eq!(classes[0].representative, SymbolId(0));
+    assert_eq!(classes.components()[0].representative, SymbolId(0));
 
     let reduced = &report.rows[2];
     assert_eq!(reduced.constraint_index, 2);

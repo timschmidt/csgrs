@@ -228,20 +228,41 @@ pub struct EqualitySubstitutionClassMember {
     pub offset_from_representative: Real,
 }
 
-/// Exact connected component induced by equality substitutions.
-///
-/// This is the union-find payload without committing to an in-place rewrite of
-/// the model. Components preserve exact offsets to a stable representative, so
-/// later affine elimination can rewrite symbols without re-solving the same
-/// small graph. The construction follows the same pre-Newton symbolic
-/// reduction boundary as SolveSpace, while keeping the exact replay boundary
-/// intact.
+/// One connected component of a jointly validated equality graph.
+/// Inspect the offsets through [`EqualitySubstitutionClasses::components`].
+/// A component on its own cannot establish disjointness from another graph.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EqualitySubstitutionClass {
     /// Stable class representative, chosen as the smallest symbol id.
     pub representative: SymbolId,
     /// Members sorted by symbol id.
     pub members: Vec<EqualitySubstitutionClassMember>,
+}
+
+/// Disjoint equality components built by [`equality_substitution_classes`].
+///
+/// Each symbol occurs once and has a single offset from its representative.
+/// To combine graphs, concatenate their source equations and validate again.
+/// Shared symbols may join components or expose incompatible offsets.
+/// Validation concerns the supplied equations only. The caller must use the
+/// same symbol identities when applying the result to a context or problem.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EqualitySubstitutionClasses {
+    /// Components in increasing order of their least symbol.
+    components: Vec<EqualitySubstitutionClass>,
+}
+
+impl EqualitySubstitutionClasses {
+    /// Inspect representatives and offsets without changing the partition.
+    /// An empty equation list produces an empty slice.
+    pub fn components(&self) -> &[EqualitySubstitutionClass] {
+        &self.components
+    }
+
+    /// Let solver preprocessing release each member list after seeding its class.
+    pub(crate) fn into_components(self) -> Vec<EqualitySubstitutionClass> {
+        self.components
+    }
 }
 
 /// Status for applying one equality-substitution class to a candidate context.
@@ -320,14 +341,9 @@ impl EqualitySubstitutionClassApplicationReport {
     }
 }
 
-/// One affine row rewritten through equality-substitution classes.
-///
-/// The row remains a proposal artifact: it is useful for future affine
-/// elimination and reduced dense blocks, but it does not replace exact
-/// residual replay. Coefficients are keyed by solver symbol after substituting
-/// every class member as `symbol = representative + offset`. This follows
-/// SolveSpace's pre-Newton substitution pattern while preserving the exact
-/// construction-versus-certification boundary.
+/// A source residual rewritten as a constant plus a sum of symbol terms.
+/// Look up the relation by [`Self::constraint_index`] in the source problem.
+/// The coefficients retain any term whose zero status is structurally unknown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EliminatedAffineRow {
     /// Source constraint index.
@@ -338,13 +354,10 @@ pub struct EliminatedAffineRow {
     pub coefficients: Vec<(SymbolId, Real)>,
 }
 
-/// Exact report for applying equality-substitution classes to affine rows.
-///
-/// This is deliberately non-mutating. It records which active affine rows can
-/// be represented in class representatives and exact offset-carrying
-/// constants, leaving problem mutation and candidate certification to later
-/// stages. Silent primitive-float elimination would violate the exact replay
-/// discipline described by the exact-geometric-computation model.
+/// Active affine rows after substitution, in source order. Variable,
+/// satisfied, contradictory and unknown rows partition the total. The zero
+/// count overlaps the satisfied and contradictory counts. These conclusions
+/// are conditional on the supplied equations and do not certify a candidate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EqualitySubstitutionEliminationReport {
     /// Number of active affine rows considered.
@@ -919,17 +932,17 @@ pub fn find_equality_substitutions(
     Ok(substitutions)
 }
 
-/// Apply exact equality substitutions to a candidate context.
+/// Perform one ordered pass of candidate assignments without checking consistency.
 ///
 /// Visit edges once in input order. An available right-hand binding immediately
 /// overwrites the left-hand binding, including one written by an earlier edge.
 /// Missing right-hand bindings are skipped. The count measures writes. Use
 /// [`validate_equality_substitutions`] to inspect conflicts and replay the
 /// candidate against the full problem before accepting it.
-pub fn apply_equality_substitutions(
+pub fn apply_ordered_substitutions(
     context: &mut EvaluationContext,
     substitutions: &[EqualitySubstitution],
-) -> Result<usize, DirectSolveError> {
+) -> usize {
     let mut applied = 0;
     for substitution in substitutions {
         let Some(right_value) = context.bindings().get(&substitution.right).cloned() else {
@@ -938,7 +951,7 @@ pub fn apply_equality_substitutions(
         context.bind(substitution.left, right_value + substitution.offset.clone());
         applied += 1;
     }
-    Ok(applied)
+    applied
 }
 
 /// Validate exact equality substitutions before using them as rewrites.
@@ -1049,16 +1062,17 @@ fn validate_directed_rewrites(
     EqualitySubstitutionValidation { problems }
 }
 
-/// Returns exact equality-substitution classes when the graph is consistent.
+/// Validate all equations together and group symbols by connectivity.
 ///
-/// Edges have the form `left = right + offset`. The returned class members use
-/// `symbol = representative + offset_from_representative`, which is the shape
-/// needed by future union-find and affine-row elimination passes. Consistent
-/// cycles are allowed because they still define one equality class; inconsistent
-/// paths or undecided consistency checks return the validation report.
+/// Each edge means `left = right + offset`. A component uses its smallest
+/// symbol as representative and stores `symbol = representative + offset`.
+/// Consistent cycles and multiple rewrites of one symbol are allowed.
+/// A contradiction or undecided offset returns the validation report
+/// without publishing any components. Keep the source edges for diagnostics
+/// or for combining this graph with further equations.
 pub fn equality_substitution_classes(
     substitutions: &[EqualitySubstitution],
-) -> Result<Vec<EqualitySubstitutionClass>, EqualitySubstitutionValidation> {
+) -> Result<EqualitySubstitutionClasses, EqualitySubstitutionValidation> {
     let mut validation = validate_directed_rewrites(substitutions);
     if !validation.has_alternative_rewrites()
         && (validation.has_inconsistency() || validation.has_undecided_offsets())
@@ -1084,7 +1098,9 @@ pub fn equality_substitution_classes(
     if validation.has_inconsistency() || validation.has_undecided_offsets() {
         return Err(validation);
     }
-    Ok(classes)
+    Ok(EqualitySubstitutionClasses {
+        components: classes,
+    })
 }
 
 /// Propagate offsets from the smallest symbol in each component. A graph with one rewrite
@@ -1176,9 +1192,19 @@ fn visit_substitution_components(
 /// A conflict or undecided comparison leaves the whole class untouched. On success,
 /// existing bindings keep their expressions and missing members receive derived values.
 /// Callers still replay residuals with [`crate::certify_candidate`].
+///
+/// A list assembled from separate components can leave an anchor disconnected.
+/// Only a jointly validated collection can be applied.
+///
+/// ```compile_fail,E0308
+/// use hypersolve::{apply_equality_substitution_classes, EqualitySubstitutionClass, EvaluationContext};
+/// let mut ctx = EvaluationContext::default();
+/// let unchecked: Vec<EqualitySubstitutionClass> = Vec::new();
+/// apply_equality_substitution_classes(&mut ctx, &unchecked);
+/// ```
 pub fn apply_equality_substitution_classes(
     context: &mut EvaluationContext,
-    classes: &[EqualitySubstitutionClass],
+    classes: &EqualitySubstitutionClasses,
 ) -> EqualitySubstitutionClassApplicationReport {
     let mut rows = Vec::new();
     let mut applied_bindings = 0;
@@ -1186,7 +1212,7 @@ pub fn apply_equality_substitution_classes(
     let mut inconsistent_classes = 0;
     let mut undecided_classes = 0;
 
-    for class in classes {
+    for class in classes.components() {
         let mut anchor: Option<(SymbolId, Real)> = None;
         let mut failed_comparison = None;
 
@@ -1273,15 +1299,26 @@ pub fn apply_equality_substitution_classes(
 /// For every active affine residual `c + sum(a_i*x_i)`, each symbol
 /// that belongs to a substitution class is replaced by
 /// `representative + offset`. The resulting exact row is compacted by symbol
-/// and exact zero coefficients are dropped. This is the first affine
-/// elimination payload; callers must still certify candidates with
-/// `certify_candidate` before accepting a solution.
+/// and structurally certified zero coefficients are dropped. A remaining
+/// constant is classified using its structural sign and the source relation.
+/// Unknown signs remain unresolved. Check candidates against the original
+/// problem with [`crate::certify_candidate`].
+///
+/// Separately assembled components can give one symbol two offsets.
+/// Elimination requires the validated collection even for an empty problem.
+///
+/// ```compile_fail,E0308
+/// use hypersolve::{eliminate_affine_rows_with_substitution_classes, EqualitySubstitutionClass, Problem};
+/// let problem = Problem::default();
+/// let unchecked: Vec<EqualitySubstitutionClass> = Vec::new();
+/// eliminate_affine_rows_with_substitution_classes(&problem.analyze(), &unchecked);
+/// ```
 pub fn eliminate_affine_rows_with_substitution_classes(
     analysis: &ProblemAnalysis<'_>,
-    classes: &[EqualitySubstitutionClass],
+    classes: &EqualitySubstitutionClasses,
 ) -> EqualitySubstitutionEliminationReport {
     let mut substitutions = BTreeMap::new();
-    for class in classes {
+    for class in classes.components() {
         for member in &class.members {
             substitutions.insert(
                 member.symbol,
