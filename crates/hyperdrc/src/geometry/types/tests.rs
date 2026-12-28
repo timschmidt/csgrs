@@ -104,7 +104,7 @@ fn shared_measurement_caches_keep_thread_budgets_and_preview_scopes_separate() {
         ]),
         Vec::new(),
     );
-    assert_eq!(polygon.unsigned_area(), 2.0);
+    assert_eq!(polygon.report_area().unwrap(), 2.0);
     std::thread::scope(|scope| {
         for denied in [true, false, true, false] {
             let polygon = &polygon;
@@ -203,7 +203,7 @@ fn unavailable_native_area_cannot_be_replaced_with_report_chords() {
         ]),
         Vec::new(),
     );
-    assert!(polygon.unsigned_area() > 0.0);
+    assert!(polygon.report_area().unwrap() > 0.0);
     assert!(polygon.exact_area().is_err());
     assert!(polygon.try_area().is_err());
 }

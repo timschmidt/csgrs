@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC drawing area (2026-12-28)
+
+| Previous call | Current call |
+| --- | --- |
+| `polygon.unsigned_area()` | `polygon.report_area()?` |
+| `multipolygon.unsigned_area()` | `multipolygon.report_area()?` |
+| `polygon.signed_area()` | `polygon.exterior().signed_area()?` for the exact signed `Real` of the exterior. Use `.to_f64_rounded(0)?` on that value if a rounded number is needed. |
+
+For native material decisions keep using `try_area()?`. The checked
+drawing calls use the stored vertices, subtract absolute hole areas
+and round once after summing all profiles. Missing rings and nonfinite
+coordinates fail. Handle `PcbGeometryCause::ReportArea(problem)` in
+exhaustive matches for a failed conversion of the total.
+
+Regenerate reports and compare them before updating baselines or
+waivers. Earlier binary64 products could erase a translated square
+or overflow on a finite drawing. A change that crosses a millionth
+quantization boundary can change both `Violation::id` and
+`Violation::evidence_id` even when the native decision is unchanged.
+
 ## Projected measurements and display ownership (2026-12-28)
 
 Handle the `CurveResult` on each projected measurement. Drop the

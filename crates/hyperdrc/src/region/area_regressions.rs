@@ -279,6 +279,14 @@ fn duplicate_paste_cannot_create_a_tombstone_imbalance() {
 fn report_area_gate_uses_native_circle_independently_of_sampling() {
     for samples in [17, 48, 128] {
         let polygon = crate::geometry::circle_polygon([0.0, 0.0], 1.0, samples);
+        let chords = polygon
+            .exterior()
+            .signed_area()
+            .unwrap()
+            .abs()
+            .to_f64_rounded(0)
+            .unwrap();
+        assert_eq!(polygon.report_area(), Ok(chords));
         let shapes = crate::geometry::multipolygon_to_shapes_scalar(
             &MultiPolygon(vec![polygon]),
             &crate::scalar::scalar("3.13"),
@@ -286,6 +294,7 @@ fn report_area_gate_uses_native_circle_independently_of_sampling() {
         .unwrap();
         assert_eq!(shapes.len(), 1);
         assert_eq!(shapes[0].exterior.len(), samples + 1);
+        assert_eq!(shapes[0].area, chords);
     }
 }
 
@@ -393,6 +402,20 @@ fn report_filter_cannot_publish_partial_shapes_or_nonfinite_output() {
     );
     let huge = rect_polygon([0.0, 0.0], [1.0e200, 1.0e200], 0.0);
     assert!(huge.try_area().is_ok());
+    let named = crate::geometry::finite_shape(&huge, Some("B.Cu")).unwrap_err();
+    assert_eq!(named.source.as_deref(), Some("B.Cu"));
+    assert_eq!(
+        named.cause,
+        Some(crate::PcbGeometryCause::ReportArea(
+            hyperreal::Problem::OutOfRange
+        ))
+    );
+    assert_eq!(
+        std::error::Error::source(&named)
+            .unwrap()
+            .downcast_ref::<hyperreal::Problem>(),
+        Some(&hyperreal::Problem::OutOfRange)
+    );
     let error =
         crate::geometry::multipolygon_to_shapes_scalar(&MultiPolygon(vec![huge]), &Scalar::zero())
             .unwrap_err();
@@ -408,6 +431,7 @@ fn area_cache_and_report_queries_reject_exhaustion_then_retry() {
         let polygon = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0);
         let view = MultiPolygon(vec![polygon.clone()]);
         if warm {
+            assert_eq!(polygon.report_area(), Ok(1.));
             polygon.try_area().unwrap();
             crate::geometry::multipolygon_to_shapes_scalar(&view, &Scalar::zero()).unwrap();
         }
@@ -417,6 +441,9 @@ fn area_cache_and_report_queries_reject_exhaustion_then_retry() {
             || {
                 crate::test_support::deny_refinement();
                 assert!(polygon.try_area().is_err());
+                assert!(polygon.report_area().is_err());
+                assert!(view.report_area().is_err());
+                assert!(MultiPolygon::default().report_area().is_err());
                 assert!(crate::geometry::multipolygon_area_scalar(&view).is_err());
                 assert!(
                     crate::geometry::multipolygon_to_shapes_scalar(&view, &Scalar::zero()).is_err()
@@ -433,6 +460,9 @@ fn area_cache_and_report_queries_reject_exhaustion_then_retry() {
         );
         assert!(result.result.is_err());
         assert_eq!(polygon.try_area().unwrap(), Scalar::one());
+        assert_eq!(polygon.report_area(), Ok(1.));
+        assert_eq!(view.report_area(), Ok(1.));
+        assert_eq!(MultiPolygon::default().report_area(), Ok(0.));
         assert_eq!(
             crate::geometry::multipolygon_to_shapes_scalar(&view, &Scalar::zero())
                 .unwrap()
@@ -547,4 +577,136 @@ fn one_aperture_split_by_a_copper_hole_remains_one_physical_opening() {
     );
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0].check, "thermal-pad-paste-windowpane-readiness");
+}
+
+/// At 2^40 the low product bits in the untranslated shoelace sum
+/// disappear. The native gate and the reported dyadic square with a
+/// hole must both measure 16 − 4 for either traversal.
+#[test]
+fn report_area_survives_translation() {
+    let origin = 2.0_f64.powi(40);
+    let ring = |lo, hi| {
+        let a = origin + lo;
+        let b = origin + hi;
+        LineString(vec![
+            Coord { x: a, y: a },
+            Coord { x: b, y: a },
+            Coord { x: b, y: b },
+            Coord { x: a, y: b },
+        ])
+    };
+    for reverse in [false, true] {
+        let mut shell = ring(0., 4.);
+        let mut hole = ring(1., 3.);
+        if reverse {
+            shell.0.reverse();
+            hole.0.reverse();
+        }
+        hole.0.push(hole.0[0]);
+        let polygon = Polygon::new(shell.clone(), vec![hole.clone()]);
+        assert_eq!(polygon.try_area(), Ok(Scalar::from(12)));
+        let batch = MultiPolygon(vec![polygon]);
+        let shapes = |threshold: i32| {
+            crate::geometry::multipolygon_to_shapes_scalar(&batch, &Scalar::from(threshold))
+                .unwrap()
+        };
+        assert!(shapes(12).is_empty());
+        let result = shapes(11);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].area, 12.);
+        let vertices = |ring: &LineString| ring.coords().map(|p| [p.x, p.y]).collect::<Vec<_>>();
+        assert_eq!(result[0].exterior, vertices(&shell));
+        assert_eq!(result[0].holes, [vertices(&hole)]);
+    }
+}
+
+/// Every coordinate product overflows binary64 even though the
+/// width 2^490 times the height 2^460 has a finite exact projection.
+#[test]
+fn report_area_survives_product_overflow() {
+    let x = 2.0_f64.powi(540);
+    let y = 2.0_f64.powi(510);
+    let u = x + 2.0_f64.powi(490);
+    let v = y + 2.0_f64.powi(460);
+    let polygon = crate::geometry::polygon_from_points(vec![[x, y], [u, y], [u, v], [x, v]]);
+    let expected = 2.0_f64.powi(950);
+    assert_eq!(polygon.try_area(), Ok(Scalar::try_from(expected).unwrap()));
+    let shapes = crate::geometry::multipolygon_to_shapes_scalar(
+        &MultiPolygon(vec![polygon]),
+        &Scalar::zero(),
+    )
+    .unwrap();
+    assert_eq!(shapes.len(), 1);
+    assert_eq!(shapes[0].area, expected);
+}
+
+/// A missing interior drawing cannot enter a shape as an empty hole
+/// with a zero contribution while the exterior appears complete.
+#[test]
+fn report_area_rejects_missing_hole() {
+    let shell = rect_polygon([0., 0.], [6., 6.], 0.);
+    let hole = rect_polygon([0., 0.], [2., 2.], 0.);
+    let annulus = Polygon::new(shell.exterior().clone(), vec![hole.exterior().clone()]);
+    assert_eq!(annulus.try_area(), Ok(Scalar::from(32)));
+    let broken = Polygon::from_exact_region(
+        annulus.try_exact_region().unwrap().clone(),
+        shell.exterior().clone(),
+        vec![LineString::default()],
+    );
+    assert!(broken.report_area().is_err());
+    assert!(
+        MultiPolygon(vec![shell, broken.clone()])
+            .report_area()
+            .is_err()
+    );
+    let err = crate::geometry::finite_shape(&broken, Some("F.Cu")).unwrap_err();
+    assert_eq!(err.source.as_deref(), Some("F.Cu"));
+    assert_eq!(err.operation, "report-projection");
+    assert!(err.detail.contains("hole 0"));
+}
+
+/// The four-unit side is exactly representable even at the largest
+/// translation. Rounded products previously erased the entire drawing.
+#[test]
+fn report_area_tracks_native_square_across_exponents() {
+    for exponent in [0, 10, 26, 28, 30, 32, 36, 40, 44, 48, 50, 52] {
+        let origin = 2_f64.powi(exponent);
+        let square = rect_polygon([origin; 2], [4.; 2], 0.);
+        assert_eq!(square.try_area(), Ok(Scalar::from(16)));
+        let profiles = MultiPolygon(vec![square]);
+        let shapes =
+            crate::geometry::multipolygon_to_shapes_scalar(&profiles, &Scalar::zero()).unwrap();
+        assert_eq!(shapes.len(), 1);
+        assert_eq!(shapes[0].area, 16.);
+        assert_eq!(profiles.report_area(), Ok(16.));
+    }
+}
+
+/// Two coincident triangles count twice. Each rounds to zero at the
+/// even tie, but their exact sum is the least positive subnormal.
+#[test]
+fn report_area_rounds_only_the_complete_sum() {
+    let tiny = f64::from_bits(1);
+    let triangle = crate::geometry::polygon_from_points(vec![[0., 0.], [tiny, 0.], [0., 1.]]);
+    assert_eq!(triangle.report_area(), Ok(0.));
+    let pair = MultiPolygon(vec![triangle.clone(), triangle]);
+    assert_eq!(pair.report_area(), Ok(tiny));
+    assert_eq!(pair.0[0].report_area(), Ok(0.));
+}
+
+/// Each square alone overflows binary64. The thin border between them
+/// fits and must be measured before converting either ring.
+#[test]
+fn report_area_subtracts_holes_before_rounding() {
+    let side = 2_f64.powi(515);
+    let step = 2_f64.powi(505);
+    let outer = rect_polygon([0.; 2], [side; 2], 0.);
+    let inner = rect_polygon([0.; 2], [side - step; 2], 0.);
+    assert!(outer.report_area().is_err());
+    assert!(inner.report_area().is_err());
+    let frame = Polygon::new(outer.exterior().clone(), vec![inner.exterior().clone()]);
+    // side² − (side − step)² = 2 side step − step².
+    let expected = 2_f64.powi(1021) - 2_f64.powi(1010);
+    assert_eq!(frame.try_area(), Ok(Scalar::try_from(expected).unwrap()));
+    assert_eq!(frame.report_area(), Ok(expected));
 }

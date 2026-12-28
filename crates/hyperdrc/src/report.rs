@@ -102,7 +102,9 @@ pub struct Violation {
     /// Optional geometry island index from checks that split multi-polygons.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub island_index: Option<usize>,
-    /// Sum of all polygon areas in square millimeters.
+    /// Sum of the supplied polygon areas in square millimeters. The
+    /// constructor adds binary64 values in order, counting overlaps and
+    /// repeats. Rounding and overflow are possible. No union is computed.
     pub total_area: f64,
     /// Polygon geometry associated with the finding.
     pub polygons: Vec<ViolationPolygon>,
@@ -165,7 +167,11 @@ pub struct FindingSubject {
 /// Polygon geometry serialized with a violation.
 #[derive(Debug, Serialize)]
 pub struct ViolationPolygon {
-    /// Polygon area in square millimeters.
+    /// Reported square millimeters. Profile exports round the exact
+    /// area of the stored chords once, after subtracting holes. Density
+    /// windows multiply displayed side lengths. Callers can also supply
+    /// this field directly. It can differ from native material area and
+    /// contributes to finding identity after quantization.
     pub area: f64,
     /// Exterior ring coordinates.
     pub exterior: Vec<[f64; 2]>,

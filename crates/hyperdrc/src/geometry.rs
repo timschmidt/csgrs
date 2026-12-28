@@ -59,9 +59,6 @@ pub(crate) use violations::finite_shape;
 /// Support test comparisons of accumulated native polygon areas.
 #[cfg(test)]
 pub(crate) use violations::multipolygon_area_scalar;
-/// Exercise the finite threshold adapter in report fixtures.
-#[cfg(test)]
-pub use violations::multipolygon_to_shapes;
 /// Apply a strict native area threshold before exporting display rings.
 pub use violations::multipolygon_to_shapes_scalar;
 /// Promote a prevalidated finite binary64 value to its exact dyadic.
@@ -79,8 +76,9 @@ mod tests {
     use super::{
         Coord, LineString, MultiPolygon, Polygon, arc_line_polygons, bezier_line_polygons,
         chamfered_rect_polygon, circle_polygon, empty_profile, line_polygon,
-        multipolygon_to_shapes, polygon_from_points, polygon_to_profile, polygons_to_profile,
-        rect_polygon, rounded_rect_polygon, transform_polygon, trapezoid_polygon,
+        multipolygon_to_shapes_scalar, polygon_from_points, polygon_to_profile,
+        polygons_to_profile, rect_polygon, rounded_rect_polygon, transform_polygon,
+        trapezoid_polygon,
     };
     use crate::{LayerMetadata, PcbRegionExt};
 
@@ -164,8 +162,8 @@ mod tests {
         assert_eq!(many.try_to_multipolygon().unwrap().0.len(), 2);
         assert!(empty.try_to_multipolygon().unwrap().0.is_empty());
         assert_close(
-            single.try_to_multipolygon().unwrap().unsigned_area(),
-            square.unsigned_area(),
+            single.try_to_multipolygon().unwrap().report_area().unwrap(),
+            square.report_area().unwrap(),
         );
     }
 
@@ -220,7 +218,7 @@ mod tests {
         let polygon = line_polygon([0.0, 0.0], [2.0, 0.0], 0.5).unwrap();
 
         assert_ring_closed(&polygon);
-        assert_close(polygon.unsigned_area(), 1.0);
+        assert_close(polygon.report_area().unwrap(), 1.0);
         assert_point_close(polygon.exterior().0[0], [0.0, 0.25]);
         assert_point_close(polygon.exterior().0[1], [2.0, 0.25]);
         assert_point_close(polygon.exterior().0[2], [2.0, -0.25]);
@@ -233,7 +231,7 @@ mod tests {
         let polygon = line_polygon([1.0, 1.0], [1.0, 3.0], 0.4).unwrap();
 
         assert_ring_closed(&polygon);
-        assert_close(polygon.unsigned_area(), 0.8);
+        assert_close(polygon.report_area().unwrap(), 0.8);
         assert_point_close(polygon.exterior().0[0], [0.8, 1.0]);
         assert_point_close(polygon.exterior().0[1], [0.8, 3.0]);
         assert_point_close(polygon.exterior().0[2], [1.2, 3.0]);
@@ -245,7 +243,7 @@ mod tests {
     fn line_polygon_area_is_length_times_width_for_diagonal_trace() {
         let polygon = line_polygon([-1.0, -1.0], [2.0, 3.0], 0.25).unwrap();
 
-        assert_close(polygon.unsigned_area(), 5.0 * 0.25);
+        assert_close(polygon.report_area().unwrap(), 5.0 * 0.25);
     }
 
     /// A short representable displacement still gives a finite closed drawing.
@@ -254,7 +252,7 @@ mod tests {
         let polygon = line_polygon([1.0, -1.0], [1.0 + 1.0e-12, -1.0], 0.25).unwrap();
 
         assert_ring_closed(&polygon);
-        assert!(polygon.unsigned_area().is_finite());
+        assert!(polygon.report_area().unwrap().is_finite());
         assert!(
             polygon
                 .exterior()
@@ -270,7 +268,10 @@ mod tests {
         let forward = line_polygon([0.0, 0.0], [2.0, 3.0], 0.7).unwrap();
         let reverse = line_polygon([2.0, 3.0], [0.0, 0.0], 0.7).unwrap();
 
-        assert_close(forward.unsigned_area(), reverse.unsigned_area());
+        assert_close(
+            forward.report_area().unwrap(),
+            reverse.report_area().unwrap(),
+        );
     }
 
     /// Require the first triangle vertex again at the end of the report ring.
@@ -290,7 +291,7 @@ mod tests {
         assert_ring_closed(&polygon);
     }
 
-    /// Empty and singleton drawings keep their counts and have zero display area.
+    /// Only the singleton supplies a drawing with measurable zero area.
     #[test]
     fn polygon_from_points_accepts_empty_and_single_point_inputs() {
         let empty = polygon_from_points(Vec::new());
@@ -298,20 +299,20 @@ mod tests {
 
         assert!(empty.exterior().0.is_empty());
         assert_eq!(single.exterior().0.len(), 1);
-        assert_close(empty.unsigned_area(), 0.0);
-        assert_close(single.unsigned_area(), 0.0);
+        assert!(empty.report_area().is_err());
+        assert_close(single.report_area().unwrap(), 0.0);
     }
 
-    /// NaN and infinity give an empty drawing with zero display area.
+    /// NaN and infinity leave no drawing to measure.
     #[test]
     fn polygon_from_points_rejects_non_finite_coordinates() {
         let nan = polygon_from_points(vec![[0.0, 0.0], [f64::NAN, 1.0], [1.0, 1.0]]);
         let inf = polygon_from_points(vec![[0.0, 0.0], [1.0, f64::INFINITY], [2.0, 2.0]]);
 
         assert!(nan.exterior().0.is_empty());
-        assert_eq!(nan.unsigned_area(), 0.0);
+        assert!(nan.report_area().is_err());
         assert!(inf.exterior().0.is_empty());
-        assert_eq!(inf.unsigned_area(), 0.0);
+        assert!(inf.report_area().is_err());
     }
 
     /// Check opposite signed half-deltas at all four KiCad trapezoid corners.
@@ -320,7 +321,7 @@ mod tests {
         let polygon = trapezoid_polygon([0.0, 0.0], [2.0, 1.0], [0.2, 0.1], 0.0);
 
         assert_ring_closed(&polygon);
-        assert_close(polygon.unsigned_area(), 2.0);
+        assert_close(polygon.report_area().unwrap(), 2.0);
         assert_point_close(polygon.exterior().0[0], [-1.05, 0.6]);
         assert_point_close(polygon.exterior().0[1], [1.05, 0.4]);
         assert_point_close(polygon.exterior().0[2], [0.95, -0.4]);
@@ -334,7 +335,7 @@ mod tests {
         let invalid = trapezoid_polygon([0.0, 0.0], [2.0, 1.0], [f64::NAN, 0.0], 0.0);
 
         assert_ring_closed(&rotated);
-        assert_close(rotated.unsigned_area(), 2.0);
+        assert_close(rotated.report_area().unwrap(), 2.0);
         assert!(invalid.exterior().0.is_empty());
     }
 
@@ -346,7 +347,7 @@ mod tests {
         assert_eq!(polygon.exterior().0.len(), 17);
         assert_ring_closed(&polygon);
         assert_point_close(polygon.exterior().0[0], [6.0, -3.0]);
-        assert!(polygon.unsigned_area() < std::f64::consts::PI * 16.0);
+        assert!(polygon.report_area().unwrap() < std::f64::consts::PI * 16.0);
     }
 
     /// Every vertex of a zero-radius drawing stays at the specified center.
@@ -355,7 +356,7 @@ mod tests {
         let polygon = circle_polygon([2.0, -3.0], 0.0, 16);
 
         assert_ring_closed(&polygon);
-        assert_close(polygon.unsigned_area(), 0.0);
+        assert_close(polygon.report_area().unwrap(), 0.0);
         assert!(
             polygon
                 .exterior()
@@ -382,7 +383,10 @@ mod tests {
         let negative = circle_polygon([0.0, 0.0], -2.0, 32);
 
         assert_ring_closed(&negative);
-        assert_close(positive.unsigned_area(), negative.unsigned_area());
+        assert_close(
+            positive.report_area().unwrap(),
+            negative.report_area().unwrap(),
+        );
         assert_close(signed_area(&positive), signed_area(&negative));
         assert_point_close(negative.exterior().0[0], [-2.0, 0.0]);
     }
@@ -395,8 +399,8 @@ mod tests {
 
         assert_eq!(non_finite_center.exterior().0.len(), 0);
         assert_eq!(non_finite_radius.exterior().0.len(), 0);
-        assert_eq!(non_finite_center.unsigned_area(), 0.0);
-        assert_eq!(non_finite_radius.unsigned_area(), 0.0);
+        assert!(non_finite_center.report_area().is_err());
+        assert!(non_finite_radius.report_area().is_err());
     }
 
     /// Locate the four axis-aligned corners relative to a translated center.
@@ -405,7 +409,7 @@ mod tests {
         let polygon = rect_polygon([10.0, -5.0], [4.0, 2.0], 0.0);
 
         assert_ring_closed(&polygon);
-        assert_close(polygon.unsigned_area(), 8.0);
+        assert_close(polygon.report_area().unwrap(), 8.0);
         assert_point_close(polygon.exterior().0[0], [8.0, -6.0]);
         assert_point_close(polygon.exterior().0[1], [12.0, -6.0]);
         assert_point_close(polygon.exterior().0[2], [12.0, -4.0]);
@@ -417,7 +421,7 @@ mod tests {
     fn rect_polygon_handles_right_angle_rotation() {
         let polygon = rect_polygon([1.0, 2.0], [4.0, 2.0], 90.0);
 
-        assert_close(polygon.unsigned_area(), 8.0);
+        assert_close(polygon.report_area().unwrap(), 8.0);
         assert_point_close(polygon.exterior().0[0], [2.0, 0.0]);
         assert_point_close(polygon.exterior().0[1], [2.0, 4.0]);
         assert_point_close(polygon.exterior().0[2], [0.0, 4.0]);
@@ -431,12 +435,12 @@ mod tests {
         let bad_size = rect_polygon([0.0, 0.0], [f64::INFINITY, 2.0], 0.0);
         let bad_angle = rect_polygon([0.0, 0.0], [2.0, 2.0], f64::NAN);
 
-        assert_eq!(bad_center.unsigned_area(), 0.0);
+        assert!(bad_center.report_area().is_err());
         assert!(bad_center.exterior().0.is_empty());
-        assert_eq!(bad_size.unsigned_area(), 0.0);
+        assert!(bad_size.report_area().is_err());
         assert!(bad_size.exterior().0.is_empty());
         assert!(bad_angle.exterior().0.is_empty());
-        assert_eq!(bad_angle.unsigned_area(), 0.0);
+        assert!(bad_angle.report_area().is_err());
     }
 
     /// Two negative dimensions preserve the magnitude of the rotated area.
@@ -444,7 +448,7 @@ mod tests {
     fn rect_polygon_uses_absolute_size_without_clipping_sign() {
         let reversed = rect_polygon([1.0, 1.0], [-3.0, -5.0], 15.0);
 
-        assert_close(reversed.unsigned_area(), 15.0);
+        assert_close(reversed.report_area().unwrap(), 15.0);
     }
 
     /// One negative side reverses drawing winding and zero width collapses area.
@@ -455,9 +459,9 @@ mod tests {
         let signed_height = rect_polygon([0.0, 0.0], [4.0, -2.0], 0.0);
 
         assert_ring_closed(&zero_width);
-        assert_close(zero_width.unsigned_area(), 0.0);
-        assert_close(signed_width.unsigned_area(), 8.0);
-        assert_close(signed_height.unsigned_area(), 8.0);
+        assert_close(zero_width.report_area().unwrap(), 0.0);
+        assert_close(signed_width.report_area().unwrap(), 8.0);
+        assert_close(signed_height.report_area().unwrap(), 8.0);
         assert!(signed_area(&signed_width).is_sign_negative());
         assert!(signed_area(&signed_height).is_sign_negative());
     }
@@ -473,7 +477,7 @@ mod tests {
             polygon.exterior().0.len()
                 > rect_polygon([0.0, 0.0], [2.0, 1.0], 0.0).exterior().0.len()
         );
-        assert!((polygon.unsigned_area() - ideal_area).abs() < 0.003);
+        assert!((polygon.report_area().unwrap() - ideal_area).abs() < 0.003);
         assert!(
             polygon
                 .exterior()
@@ -489,8 +493,8 @@ mod tests {
         let polygon = rounded_rect_polygon([1.0, -2.0], [1.0, 1.0], 10.0, 45.0, 12);
 
         assert_ring_closed(&polygon);
-        assert!(polygon.unsigned_area() > 0.76);
-        assert!(polygon.unsigned_area() < 0.79);
+        assert!(polygon.report_area().unwrap() > 0.76);
+        assert!(polygon.report_area().unwrap() < 0.79);
         assert!(
             polygon
                 .exterior()
@@ -507,7 +511,10 @@ mod tests {
         let rectangle = rect_polygon([3.0, 4.0], [2.0, 5.0], 15.0);
 
         assert_eq!(rounded.exterior().0, rectangle.exterior().0);
-        assert_close(rounded.unsigned_area(), rectangle.unsigned_area());
+        assert_close(
+            rounded.report_area().unwrap(),
+            rectangle.report_area().unwrap(),
+        );
     }
 
     /// Check the two selected cuts, uncut corner and total area removed.
@@ -517,7 +524,7 @@ mod tests {
             chamfered_rect_polygon([0.0, 0.0], [2.0, 1.0], 0.2, [true, false, true, false], 0.0);
 
         assert_ring_closed(&polygon);
-        assert_close(polygon.unsigned_area(), 1.96);
+        assert_close(polygon.report_area().unwrap(), 1.96);
         assert_point_close(polygon.exterior().0[0], [-0.8, -0.5]);
         assert_point_close(polygon.exterior().0[1], [1.0, -0.5]);
         assert_point_close(polygon.exterior().0[2], [1.0, 0.3]);
@@ -575,7 +582,10 @@ mod tests {
         let transformed = transform_polygon(&polygon, [10.0, 20.0], 90.0);
 
         assert_ring_closed(&transformed);
-        assert_close(polygon.unsigned_area(), transformed.unsigned_area());
+        assert_close(
+            polygon.report_area().unwrap(),
+            transformed.report_area().unwrap(),
+        );
         assert_point_close(transformed.exterior().0[1], [10.0, 24.0]);
         assert_eq!(transformed.interiors().len(), 1);
         assert_point_close(transformed.interiors()[0].0[0], [9.0, 21.0]);
@@ -662,7 +672,10 @@ mod tests {
     fn arc_line_polygons_have_expected_chord_area_sum() {
         let polygons = arc_line_polygons([0.0, 0.0], [1.0, 0.0], 180.0, 0.25, 8);
         let expected_area = segment_length_sum(&polygons) * 0.25;
-        let total_area = polygons.iter().map(Polygon::unsigned_area).sum::<f64>();
+        let total_area = polygons
+            .iter()
+            .map(|polygon| polygon.report_area().unwrap())
+            .sum::<f64>();
 
         assert_eq!(polygons.len(), 8);
         assert_close(total_area, expected_area);
@@ -681,7 +694,7 @@ mod tests {
         let final_radius = distance(full_circle[15].exterior().0[1], Coord { x: 0.0, y: 0.0 });
         assert!(final_radius > 0.94 && final_radius < 1.06);
         assert!(clockwise.iter().chain(&full_circle).all(|polygon| {
-            polygon.unsigned_area().is_finite()
+            polygon.report_area().unwrap().is_finite()
                 && polygon.exterior().0.first() == polygon.exterior().0.last()
         }));
     }
@@ -718,7 +731,10 @@ mod tests {
     fn bezier_line_polygons_samples_cubic_curve_as_strokes() {
         let polygons =
             bezier_line_polygons(&[[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]], 0.1, 8);
-        let total_area = polygons.iter().map(Polygon::unsigned_area).sum::<f64>();
+        let total_area = polygons
+            .iter()
+            .map(|polygon| polygon.report_area().unwrap())
+            .sum::<f64>();
 
         assert_eq!(polygons.len(), 8);
         assert!(total_area > 0.19);
@@ -751,7 +767,7 @@ mod tests {
         assert!(
             polygons
                 .iter()
-                .all(|polygon| polygon.unsigned_area().is_finite())
+                .all(|polygon| polygon.report_area().unwrap().is_finite())
         );
     }
 
@@ -793,7 +809,11 @@ mod tests {
                 Coord { x: 1.0, y: 1.0 },
             ])],
         );
-        let shapes = multipolygon_to_shapes(&MultiPolygon(vec![small, with_hole]), 1.0);
+        let shapes = multipolygon_to_shapes_scalar(
+            &MultiPolygon(vec![small, with_hole]),
+            &crate::Scalar::try_from(1.0).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(shapes.len(), 1);
         assert_close(shapes[0].area, 15.0);
@@ -805,17 +825,31 @@ mod tests {
     /// Check empty input and acceptance of zero area above a negative threshold.
     #[test]
     fn multipolygon_to_shapes_handles_empty_and_negative_thresholds() {
-        let empty = multipolygon_to_shapes(&MultiPolygon(vec![]), 0.0);
+        let empty = multipolygon_to_shapes_scalar(
+            &MultiPolygon(vec![]),
+            &crate::Scalar::try_from(0.0).unwrap(),
+        )
+        .unwrap();
         let zero_area = polygon_from_points(vec![[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]]);
         let unit = polygon_from_points(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
 
         assert!(empty.is_empty());
         assert_eq!(
-            multipolygon_to_shapes(&MultiPolygon(vec![zero_area]), -1.0e-9).len(),
+            multipolygon_to_shapes_scalar(
+                &MultiPolygon(vec![zero_area]),
+                &crate::Scalar::try_from(-1.0e-9).unwrap()
+            )
+            .unwrap()
+            .len(),
             1
         );
         assert_eq!(
-            multipolygon_to_shapes(&MultiPolygon(vec![unit]), -1.0).len(),
+            multipolygon_to_shapes_scalar(
+                &MultiPolygon(vec![unit]),
+                &crate::Scalar::try_from(-1.0).unwrap()
+            )
+            .unwrap()
+            .len(),
             1
         );
     }
@@ -830,7 +864,7 @@ mod tests {
             segments in 3usize..128,
         ) {
             let polygon = circle_polygon([x, y], radius, segments);
-            let area = polygon.unsigned_area();
+            let area = polygon.report_area().unwrap();
             prop_assert!(area.is_finite());
             prop_assert!(area > 0.0);
             prop_assert_eq!(polygon.exterior().0.first(), polygon.exterior().0.last());
@@ -862,7 +896,7 @@ mod tests {
             angle in -360.0f64..360.0,
         ) {
             let polygon = rect_polygon([x, y], [width, height], angle);
-            prop_assert!((polygon.unsigned_area() - width * height).abs() < (width * height).max(1.0) * 1.0e-9);
+            prop_assert!((polygon.report_area().unwrap() - width * height).abs() < (width * height).max(1.0) * 1.0e-9);
         }
 
         /// Allow signed sides and two turns while checking closure and absolute area.
@@ -877,7 +911,7 @@ mod tests {
             let polygon = rect_polygon([x, y], [width, height], angle);
             let expected_area = (width * height).abs();
             prop_assert_eq!(polygon.exterior().0.first(), polygon.exterior().0.last());
-            prop_assert!((polygon.unsigned_area() - expected_area).abs() <= expected_area.max(1.0) * 1.0e-9);
+            prop_assert!((polygon.report_area().unwrap() - expected_area).abs() <= expected_area.max(1.0) * 1.0e-9);
         }
 
         /// Vary corner radius through clamping and require finite area within the parent rectangle.
@@ -892,7 +926,7 @@ mod tests {
             segments in 0usize..32,
         ) {
             let polygon = rounded_rect_polygon([x, y], [width, height], radius, angle, segments);
-            let area = polygon.unsigned_area();
+            let area = polygon.report_area().unwrap();
 
             prop_assert_eq!(polygon.exterior().0.first(), polygon.exterior().0.last());
             prop_assert!(area.is_finite());
@@ -916,7 +950,7 @@ mod tests {
             let expected_area = (dx * dx + dy * dy).sqrt() * width;
 
             prop_assert_eq!(polygon.exterior().0.first(), polygon.exterior().0.last());
-            prop_assert!((polygon.unsigned_area() - expected_area).abs() <= expected_area.max(1.0) * 1.0e-9);
+            prop_assert!((polygon.report_area().unwrap() - expected_area).abs() <= expected_area.max(1.0) * 1.0e-9);
         }
 
         /// Require one closed positive-area strip per sampled interval over nonzero sweeps.
@@ -942,8 +976,8 @@ mod tests {
             prop_assert_eq!(polygons.len(), segments);
             for polygon in polygons {
                 prop_assert_eq!(polygon.exterior().0.first(), polygon.exterior().0.last());
-                prop_assert!(polygon.unsigned_area().is_finite());
-                prop_assert!(polygon.unsigned_area() > 0.0);
+                prop_assert!(polygon.report_area().unwrap().is_finite());
+                prop_assert!(polygon.report_area().unwrap() > 0.0);
             }
         }
 
@@ -962,7 +996,7 @@ mod tests {
         fn transform_preserves_polygon_area(angle in -360.0f64..360.0, x in -100.0f64..100.0, y in -100.0f64..100.0) {
             let polygon = rect_polygon([0.0, 0.0], [3.0, 2.0], 0.0);
             let transformed = transform_polygon(&polygon, [x, y], angle);
-            prop_assert!((polygon.unsigned_area() - transformed.unsigned_area()).abs() < 1.0e-9);
+            prop_assert!((polygon.report_area().unwrap() - transformed.report_area().unwrap()).abs() < 1.0e-9);
         }
 
         /// Compare corresponding displayed edge lengths across two successive rotations.

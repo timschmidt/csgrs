@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC drawing area (28 December 2026)
+
+Keep the checked area for profile reports. On `16313dea6` the public
+report conversion gave zero on nine of twelve translated squares of
+area 16. All twelve now report 16. The unit disk drawn with 128 sides
+changed from 3.14033115695475429 to 3.14033115695475296, agreeing with
+the rounded exact chord integral. The native decision still uses π.
+
+The public debug consumer ran on one CPU with all features. Nine
+alternating pairs measured completed conversions including ring copies
+after priming the same profile. Median times in microseconds follow.
+
+| Drawing | Calls | Parent | Checked |
+| --- | ---: | ---: | ---: |
+| Four-unit square at (2, 2) | 1,000 | 3,593 | 3,979 |
+| Unit disk, 128 chords | 150 | 2,383 | 2,114 |
+
+The square got slower. The two disk outputs differ. These are
+diagnostic samples with no release speed claim. Without caching,
+one debug run took 21,136 and 190,285 microseconds respectively.
+Keep one successful rounded measurement per immutable drawing.
+Multiple profiles still require exact summation, even after priming.
+
+A separate allocator probe primed only native area before measuring
+the first conversion. Summed allocation requests stayed at 304 bytes
+for the square and rose from 2,288 to 161,416 bytes for the disk.
+Repeated conversions used 304 and 2,288 bytes on both versions.
+These counts measure allocation traffic, not peak live memory.
+A separate area cache added 16 live bytes per construction. Sharing
+the bounds allocation restored the measured retained bytes in all
+three rounds, ending at 4,152 and 8,224 respectively. The debug
+consumer grew from 54,229,824 to 54,237,936 bytes.
+
+Revisit cold and multi-profile dyadic accumulation on large boards.
+Keep the implicit closing edge, single rounding and error provenance.
+See the [review and evidence](rustdoc-audit.md#hyperdrc-drawing-area-28-december-2026).
+
 ### Projected measurements and display ownership (28 December 2026)
 
 Compared the checked slice operations at `ab42bb198` with their

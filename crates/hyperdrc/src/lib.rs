@@ -206,6 +206,11 @@ pub enum PcbGeometryCause {
         /// Original rounding or refinement failure.
         problem: hyperreal::Problem,
     },
+    /// The exact area of the stored drawing has no finite rounded result.
+    ReportArea(
+        /// Original binary64 conversion failure.
+        hyperreal::Problem,
+    ),
     /// Capacity overflow or allocator refusal while preparing a geometry buffer.
     Reservation(
         /// Original reservation failure, before publishing any partial buffer.
@@ -220,7 +225,7 @@ pub struct PcbGeometryUncertainty {
     pub operation: String,
     /// Caller-owned layer or source name, when attached to the region.
     pub source: Option<String>,
-    /// Typed source for checked point projections and buffer reservations.
+    /// Typed source for point and area conversion or buffer reservation.
     /// Other engine failures can supply only a diagnostic.
     pub cause: Option<PcbGeometryCause>,
     /// Geometry-engine explanation retained for review.
@@ -249,7 +254,8 @@ impl std::error::Error for PcbGeometryUncertainty {
     /// Expose the underlying failure independently of its layer and diagnostic.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self.cause.as_ref()? {
-            PcbGeometryCause::ReportCoordinate { problem, .. } => Some(problem),
+            PcbGeometryCause::ReportCoordinate { problem, .. }
+            | PcbGeometryCause::ReportArea(problem) => Some(problem),
             PcbGeometryCause::Reservation(error) => Some(error),
         }
     }

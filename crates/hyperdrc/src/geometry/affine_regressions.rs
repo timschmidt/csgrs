@@ -245,7 +245,7 @@ fn full_degree_five_native_transform_does_not_substitute_report_chords() {
     assert!(polygon.try_area().is_err());
     let transformed = transform_polygon(&polygon, [10.0, 20.0], 90.0);
     assert!(transformed.try_exact_region().is_ok());
-    assert!(transformed.unsigned_area() > 0.0);
+    assert!(transformed.report_area().unwrap() > 0.0);
     assert!(transformed.try_area().is_err());
     assert!(
         polygons_to_profile(vec![transformed], None)

@@ -725,7 +725,8 @@ mod tests {
                     .region
                     .try_to_multipolygon()
                     .unwrap()
-                    .unsigned_area()
+                    .report_area()
+                    .unwrap()
             })
             .sum::<f64>();
 
@@ -775,7 +776,8 @@ mod tests {
                     .region
                     .try_to_multipolygon()
                     .unwrap()
-                    .unsigned_area()
+                    .report_area()
+                    .unwrap()
             })
             .sum::<f64>();
 
@@ -832,7 +834,8 @@ mod tests {
                     .region
                     .try_to_multipolygon()
                     .unwrap()
-                    .unsigned_area()
+                    .report_area()
+                    .unwrap()
             })
             .sum::<f64>();
 
@@ -883,13 +886,15 @@ mod tests {
             .region
             .try_to_multipolygon()
             .unwrap()
-            .unsigned_area();
+            .report_area()
+            .unwrap();
         let panel_area = board
             .panel_features
             .unwrap()
             .try_to_multipolygon()
             .unwrap()
-            .unsigned_area();
+            .report_area()
+            .unwrap();
 
         assert_eq!(board.copper.len(), 1);
         assert!(pad_area > 0.19);
@@ -927,7 +932,8 @@ mod tests {
             .region
             .try_to_multipolygon()
             .unwrap()
-            .unsigned_area();
+            .report_area()
+            .unwrap();
         assert_eq!(board.copper[0].kind, CopperKind::Pad);
         assert_eq!(board.copper[0].net.as_deref(), Some("GND"));
         assert!(area > 1.94);
@@ -958,7 +964,7 @@ mod tests {
 
         let board = load_kicad_pcb(&path).unwrap();
         let multipolygon = board.copper[0].region.try_to_multipolygon().unwrap();
-        let area = multipolygon.unsigned_area();
+        let area = multipolygon.report_area().unwrap();
         let coords = &multipolygon.0[0].exterior().0;
 
         assert_eq!(board.copper.len(), 1);
@@ -999,7 +1005,7 @@ mod tests {
 
         let board = load_kicad_pcb(&path).unwrap();
         let multipolygon = board.copper[0].region.try_to_multipolygon().unwrap();
-        let area = multipolygon.unsigned_area();
+        let area = multipolygon.report_area().unwrap();
 
         assert_eq!(board.copper.len(), 1);
         assert_eq!(board.copper[0].kind, CopperKind::Pad);
@@ -1092,7 +1098,8 @@ mod tests {
                     .region
                     .try_to_multipolygon()
                     .unwrap()
-                    .unsigned_area()
+                    .report_area()
+                    .unwrap()
                     - 8.0)
                     .abs()
                     < 1.0e-9
@@ -1139,7 +1146,8 @@ mod tests {
                 .region
                 .try_to_multipolygon()
                 .unwrap()
-                .unsigned_area()
+                .report_area()
+                .unwrap()
                 > 0.0
         }));
     }
@@ -1210,7 +1218,8 @@ mod tests {
                     .region
                     .try_to_multipolygon()
                     .unwrap()
-                    .unsigned_area()
+                    .report_area()
+                    .unwrap()
             })
             .sum::<f64>();
 
@@ -1396,7 +1405,8 @@ mod tests {
                 .region
                 .try_to_multipolygon()
                 .unwrap()
-                .unsigned_area()
+                .report_area()
+                .unwrap()
                 > 0.0
         }));
     }
@@ -1444,7 +1454,8 @@ mod tests {
                     .region
                     .try_to_multipolygon()
                     .unwrap()
-                    .unsigned_area()
+                    .report_area()
+                    .unwrap()
             })
             .sum::<f64>();
 
@@ -1505,7 +1516,8 @@ mod tests {
             .unwrap()
             .try_to_multipolygon()
             .unwrap()
-            .unsigned_area();
+            .report_area()
+            .unwrap();
 
         assert!(panel_area > 0.8);
     }
@@ -1539,13 +1551,15 @@ mod tests {
             .unwrap()
             .try_to_multipolygon()
             .unwrap()
-            .unsigned_area();
+            .report_area()
+            .unwrap();
         let panel_area = board
             .panel_features
             .unwrap()
             .try_to_multipolygon()
             .unwrap()
-            .unsigned_area();
+            .report_area()
+            .unwrap();
 
         assert!((outline_area - 12.0).abs() < 1.0e-9);
         assert!((panel_area - 1.0).abs() < 1.0e-9);
@@ -1655,7 +1669,7 @@ mod tests {
         let outline = board.board_outline.unwrap().try_to_multipolygon().unwrap();
 
         assert_eq!(outline.0.len(), 1);
-        assert!((outline.unsigned_area() - 50.0).abs() < 1.0e-9);
+        assert!((outline.report_area().unwrap() - 50.0).abs() < 1.0e-9);
     }
 
     /// Keep distinct nearby endpoints separate during outline stitching.
@@ -1787,7 +1801,8 @@ mod tests {
                 .region
                 .try_to_multipolygon()
                 .unwrap()
-                .unsigned_area()
+                .report_area()
+                .unwrap()
                 - 2.0)
                 .abs()
                 < 1.0e-9

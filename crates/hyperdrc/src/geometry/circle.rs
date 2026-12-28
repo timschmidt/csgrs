@@ -60,7 +60,7 @@ mod tests {
         for segments in [16, 17, 48, 128] {
             let polygon = circle_polygon([2.0, -3.0], 4.0, segments);
             assert_eq!(polygon.exterior().0.len(), segments + 1);
-            assert!(polygon.unsigned_area() < 16.0 * std::f64::consts::PI);
+            assert!(polygon.report_area().unwrap() < 16.0 * std::f64::consts::PI);
             assert_eq!(
                 crate::scalar::compare(
                     polygon.exact_area().unwrap(),

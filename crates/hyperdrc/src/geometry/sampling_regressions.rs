@@ -101,7 +101,7 @@ fn cubic_layout_overflow() {
 fn missing_exterior_cannot_report_zero_area() {
     let rect = rect_polygon([f64::MAX, 0.], [f64::MAX, 2.], 0.);
     assert!(rect.try_area().is_ok());
-    assert!(rect.signed_area().is_nan());
+    assert!(rect.report_area().is_err());
 }
 
 /// A missing drawing must not become a successful shape with no vertices.
@@ -122,14 +122,14 @@ fn absent_shape_is_not_an_empty_success() {
 #[test]
 fn invalid_and_zero_area_are_distinct() {
     let flat = polygon_from_points(vec![[0., 0.], [1., 0.], [2., 0.]]);
-    assert_eq!(flat.signed_area(), 0.);
+    assert_eq!(flat.report_area().unwrap(), 0.);
     let mut bad = flat.exterior().clone();
     bad.0[1].x = f64::NAN;
-    assert!(Polygon::new(bad, vec![]).signed_area().is_nan());
+    assert!(Polygon::new(bad, vec![]).report_area().is_err());
     assert!(
         Polygon::new(LineString(vec![]), vec![])
-            .signed_area()
-            .is_nan()
+            .report_area()
+            .is_err()
     );
 }
 
@@ -230,7 +230,7 @@ fn signed_underflow_and_retry() {
         || {
             crate::test_support::deny_refinement();
             assert!(polygon.exterior().signed_area().is_err());
-            assert!(polygon.signed_area().is_nan());
+            assert!(polygon.report_area().is_err());
         },
     );
     assert!(denied.result.is_err());
@@ -275,7 +275,7 @@ fn signed_display_overflow_is_unavailable() {
     let polygon = rect_polygon([0., 0.], [f64::MAX, 4.], 0.);
     let area = Scalar::try_from(f64::MAX).unwrap() * Scalar::from(4);
     assert_eq!(polygon.exterior().signed_area().unwrap(), area);
-    assert!(polygon.signed_area().is_nan());
+    assert!(polygon.report_area().is_err());
     let mut reverse = polygon.exterior().clone();
     reverse.0.reverse();
     assert_eq!(reverse.signed_area().unwrap(), -area);
@@ -312,6 +312,7 @@ fn drawing_failure_does_not_change_native_composition() {
 fn retained_report_cause_for_sample_reservation() {
     let disk = circle_polygon([0., 0.], 1., isize::MAX as usize);
     let moved = transform_polygon(&disk, [1., 2.], 90.);
+    let drawing_error = moved.report_area().unwrap_err();
     let region = polygon_to_profile(
         moved,
         Some(LayerMetadata {
@@ -319,6 +320,7 @@ fn retained_report_cause_for_sample_reservation() {
         }),
     );
     let error = region.try_to_multipolygon().unwrap_err();
+    assert_eq!(error.cause, drawing_error.cause);
     assert_eq!(error.source.as_deref(), Some("F.Cu"));
     assert!(
         error
@@ -345,6 +347,7 @@ fn retained_report_cause_for_source_ring() {
     let placed = transform_polygon(&placed, [0., 2.], 90.);
     assert!(placed.source_contour().is_some());
     assert_eq!(placed.try_area().unwrap(), Scalar::one());
+    let drawing_error = placed.report_area().unwrap_err();
     let profile = polygon_to_profile(
         placed,
         Some(LayerMetadata {
@@ -352,6 +355,7 @@ fn retained_report_cause_for_source_ring() {
         }),
     );
     let error = profile.try_to_multipolygon().unwrap_err();
+    assert_eq!(error.cause, drawing_error.cause);
     assert_eq!(error.source.as_deref(), Some("edge"));
     assert_eq!(error.operation, "point-report-projection");
     assert!(error.detail.contains("vertex 0"));

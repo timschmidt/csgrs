@@ -66671,6 +66671,62 @@ Local evidence branch `rustdoc-projected-measures-20261228` at
 `36b781a3b5be83c60271aa1106eadab5cefb0e6e` retains `docs/evidence/2026-12-28-projected-measures`
 (153 files, 650,026 bytes, digest `68a6b982b86580397cc8e6fd2102ab948f3446df13bb684eff174d0072a147eb`).
 
+## HyperDRC drawing area (28 December 2026)
+
+Followed [display measurements](#projected-measurements-and-display-ownership-28-december-2026)
+through HyperDRC profiles, report filters and finding keys at
+`16313dea6` (P6, P19–P20, P25–P27, P29–P30, P35–P37).
+Reviewed the ring lifts, construction and measurement caches in
+`crates/hyperdrc/src/geometry/types.rs`, report publication in
+`geometry/violations.rs`, typed cause in `lib.rs`, shape fields,
+constructor and keys in `report.rs`, and affected callers in
+`geometry.rs`, its tests and `kicad.rs`. These are scoped reviews.
+
+Reproduced zero for a translated square with a hole of net area
+12, rejection of a representable area of 2^950 and publication of
+an empty hole. Kept all three failures in `region/area_regressions.rs`.
+Added translated squares, both traversal directions, a thin frame where
+each ring overflows, the least subnormal from two ties, repeated
+profiles, true overflow and its error source, warm and cold denial
+and retry. Checked retained causes in `geometry/sampling_regressions.rs`.
+The native gate still precedes display conversion. A 17-chord
+drawing of the unit disk qualifies at 3.13 even though the chords
+enclose less. Report IDs can change after quantization.
+
+Use `report_area` for the drawing. The single rounded result cannot
+stand in for an exact term of a multi-profile sum. Moved the native
+bounds and both area caches into one shared allocation. See the
+[paired probes](feature-tradeoffs.md#hyperdrc-drawing-area-28-december-2026)
+for the slower warm square, extra first-use allocations for the disk
+and retained bytes. No peak memory or release performance claim.
+
+Passed 297 focused HyperDRC library tests, 127 integration tests,
+five doctests and 244 Hypercircuit tests. Passed workspace formatting
+and all-feature HyperDRC library and test Clippy with warnings denied.
+All-feature nightly library and test-support inventories checked
+1,501 and 1,507 fields. With locked Clap docs, matched 780 private
+and 592 public derived methods and checked links on 2,021 and
+655 pages. Reconciled 2,438 expanded tests with the rebuilt binary
+after the original list went stale. Registration does not mean execution.
+
+Passed 15 Rustdoc and 14 interval tests. Refreshed nine candidate
+locations. Found literal docs on 1,265 block locals and 102,170 of
+103,988 parsed declarations. The remaining modules obtain prose
+from 1,815 inner descriptions and three README inclusions. Verified
+115 integration digests. Other configurations and semantic review
+remain open. Full CI waived for this session.
+
+Grouped the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md#reading-the-serial-results)
+by the 20 IDs behind 40 failed assertions and four controls.
+Verified the breakdown against the archived run, checked the C++
+and build block byte for byte, checked both shell blocks for syntax
+and rechecked the separate R7, timeout, constructor and leak records.
+No new CORE run or finding.
+
+Local evidence branch `rustdoc-profile-areas-20261228` at
+`e642837966fd217e47a52cefeaf7a67c96c0f887` retains `docs/evidence/2026-12-28-profile-areas`
+(98 files, 445,613 bytes, digest `fe692bd5106344e7c1044ccc12a1d818c8aa7cd5dcaa8dd476f370a10a0677a9`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67271,8 +67327,10 @@ into retained fragments, contour caches and the other paths
 publishing materialized curves. Follow
 [display ownership](#projected-measurements-and-display-ownership-28-december-2026)
 through touching or crossing sampled loops in SVG export.
-Review the independent binary64 area in
-`crates/hyperdrc/src/geometry/types.rs` and its consumers.
+Follow [HyperDRC drawing area](#hyperdrc-drawing-area-28-december-2026)
+into density windows, finding totals, quantization, baseline matching
+and publication of caller-supplied shapes. Check cold allocation
+traffic on large sampled drawings and repeated collections.
 Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention

@@ -5,36 +5,11 @@ use crate::Scalar;
 use crate::operations::{buffer, collect_buffer, reserve};
 use crate::report::ViolationPolygon;
 
-/// Test helper for comparing report rings. Apply a strict area cutoff to
-/// the sampled outlines without checking their native regions or finiteness.
-#[cfg(test)]
-pub fn multipolygon_to_shapes(
-    multipolygon: &MultiPolygon<f64>,
-    min_area: f64,
-) -> Vec<ViolationPolygon> {
-    multipolygon
-        .0
-        .iter()
-        .filter_map(|polygon| {
-            let area = polygon.unsigned_area();
-            (area > min_area).then(|| ViolationPolygon {
-                area,
-                exterior: ring_to_coordinates(polygon.exterior(), None).unwrap(),
-                holes: polygon
-                    .interiors()
-                    .iter()
-                    .map(|ring| ring_to_coordinates(ring, None).unwrap())
-                    .collect(),
-            })
-        })
-        .collect()
-}
-
 /// Convert projected polygons to report shapes while keeping the area release
 /// predicate in the exact scalar domain.
 ///
 /// The release predicate uses the authoritative native region area. The stored
-/// `ViolationPolygon::area` measures the report rings in `f64` and can differ
+/// `ViolationPolygon::area` rounds the exact chord area once and can differ
 /// from the native area, especially on coarsely sampled arcs.
 /// Missing integrals, unknown thresholds, exhausted budgets, refused
 /// ring or list reservations and nonfinite report output return an
@@ -83,20 +58,12 @@ impl crate::projection::NativeProfile<'_> {
 }
 
 /// Copy rings after the caller has certified the native area gate.
-/// Reject a missing exterior, non-finite coordinates or overflow in the display area.
+/// Reject a missing ring, non-finite coordinates or overflow in the display area.
 pub(crate) fn finite_shape(
     polygon: &Polygon<f64>,
     source: Option<&str>,
 ) -> Result<ViolationPolygon, crate::PcbGeometryUncertainty> {
-    polygon.require_report(source)?;
-    let area = polygon.unsigned_area();
-    if !area.is_finite() {
-        return Err(crate::operations::failure(
-            "report-area-filter",
-            source,
-            "report area is not finite",
-        ));
-    }
+    let area = super::types::rounded_report_area(std::slice::from_ref(polygon), source)?;
     let exterior = ring_to_coordinates(polygon.exterior(), source)?;
     let mut holes = buffer(polygon.interiors().len(), "report-area-filter", source)?;
     for ring in polygon.interiors() {

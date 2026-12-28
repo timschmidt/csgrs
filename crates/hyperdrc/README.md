@@ -385,9 +385,13 @@ that a check ran or enforced a declared limit.
   failures. Both require admissible topology under STRICT, even when an
   approximate construction left no boundary loops;
 - `Polygon::try_area` also returns a checked native area and caches only
-  successful measurements. `geometry::multipolygon_to_shapes_scalar` returns
-  `Result`: unavailable areas, unknown thresholds, exhausted budgets and
-  non-finite report output fail the whole projection;
+  successful measurements. `geometry::multipolygon_to_shapes_scalar`
+  applies the strict native threshold before measuring qualifying drawings.
+  A failed decision or drawing fails the whole projection.
+- `Polygon::report_area` and `MultiPolygon::report_area` measure the stored
+  chords, subtract holes and round the sum once to binary64. Repeated
+  profiles count repeatedly. See the [drawing rules](src/geometry/README.md#drawing-area)
+  for the distinction between displayed and native area.
 - `Polygon::try_bounds` returns the checked native envelope, with `None` only
   for certified empty geometry. Required bounds, centers and dimensions retain
   failures. `Polygon::bounding_rect` is a diagnostic report view and may use

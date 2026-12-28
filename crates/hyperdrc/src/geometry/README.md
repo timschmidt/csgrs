@@ -92,11 +92,31 @@ zero-radius or zero-sweep arc, and invalid inputs can give an empty vector.
 These adapters provide no certified bound on the difference between
 the strokes and the original curve.
 
+## Drawing area
+
 For the signed area of stored vertices, call
 `polygon.exterior().signed_area()`. It sums exact dyadic products,
 closes the last edge implicitly and counts repeated windings. A ring
 can have zero signed area and still enclose material in separate lobes.
-`Polygon::signed_area` is a binary64 display value and can return NaN.
+
+For the drawing area in square millimeters, use `polygon.report_area()?`
+or `multipolygon.report_area()?`. Each contribution is the absolute
+exterior area less the absolute area of each hole. The collection
+counts repeated profiles and overlaps repeatedly. All terms use the
+exact values of the stored binary64 vertices. Only the final sum
+rounds to binary64, with ties going to the even neighbor. Two tiny
+profiles can therefore have a nonzero total even if each rounds to zero.
+
+An empty collection gives zero. An absent exterior or hole, a failed
+projection, nonfinite vertices, exhausted work or final overflow returns
+an error. A present point or segment has zero area. No topology check
+is implied, so a misplaced or oversized hole can invalidate the meaning
+of a result. A single drawing can reuse its completed measurement
+across copies. Its rounded value never enters a collection sum.
+
+For example, the square joining the four axis points of a unit circle has area
+2. The native disk has area π and passes a strict minimum of 3. The
+resulting violation still reports 2 for its drawing.
 
 ## Native queries and reports
 

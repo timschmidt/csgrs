@@ -64,25 +64,6 @@ impl LineString<f64> {
             })
         })
     }
-
-    /// Signed binary64 shoelace area with implicit closure. Fewer than
-    /// three vertices give zero. Cancellation and overflow are possible.
-    fn signed_ring_area(&self) -> f64 {
-        if self.0.len() < 3 {
-            return 0.0;
-        }
-        let mut doubled = self
-            .0
-            .windows(2)
-            .map(|edge| edge[0].x * edge[1].y - edge[1].x * edge[0].y)
-            .sum::<f64>();
-        if let (Some(first), Some(last)) = (self.0.first(), self.0.last())
-            && first != last
-        {
-            doubled += last.x * first.y - first.x * last.y;
-        }
-        doubled / 2.0
-    }
 }
 
 /// Traversal evidence distinct from the filled region. Regularization can
@@ -137,6 +118,18 @@ struct MappedOutline {
     origin: [Real; 2],
 }
 
+/// Independent successful measurements shared only by copies with the
+/// same native geometry and drawing. A transformed drawing starts cold.
+#[derive(Debug, Default)]
+struct Measurements {
+    /// Filled integral used for native decisions.
+    native_area: OnceLock<Real>,
+    /// Single-profile report after rounding. Never sum cached rounded values.
+    drawing_area: OnceLock<f64>,
+    /// Successful native extrema, including certified absence.
+    bounds: OnceLock<Option<[Real; 4]>>,
+}
+
 /// An exact-backed material profile with optional finite report rings.
 /// Outline review also retains the original traversal for line input.
 /// Equality compares display rings only.
@@ -152,10 +145,8 @@ pub struct Polygon<T = f64> {
     region: Arc<CurveRegion2>,
     /// Native construction failure retained even with an empty placeholder.
     exact_construction_error: Option<Arc<str>>,
-    /// Shared successful native filled integral.
-    exact_area: Arc<OnceLock<Real>>,
-    /// Shared successful native extrema, including certified absence.
-    exact_bounds: Arc<OnceLock<Option<[Real; 4]>>>,
+    /// Shared native and drawing measurements, each initialized on demand.
+    measurements: Arc<Measurements>,
 }
 
 impl PartialEq for Polygon<f64> {
@@ -181,8 +172,7 @@ impl Polygon<f64> {
             outline: OutlineSource::Input,
             region: Arc::new(region),
             exact_construction_error,
-            exact_area: Arc::new(OnceLock::new()),
-            exact_bounds: Arc::new(OnceLock::new()),
+            measurements: Arc::default(),
         }
     }
 
@@ -249,8 +239,7 @@ impl Polygon<f64> {
             outline: OutlineSource::Native,
             region: Arc::new(region),
             exact_construction_error: None,
-            exact_area: Arc::new(OnceLock::new()),
-            exact_bounds: Arc::new(OnceLock::new()),
+            measurements: Arc::default(),
         }
     }
 
@@ -314,6 +303,13 @@ impl Polygon<f64> {
                 "missing exterior report vertices",
             ));
         }
+        if let Some(index) = self.interiors.iter().position(|ring| ring.0.is_empty()) {
+            return Err(crate::operations::failure(
+                "report-projection",
+                source,
+                format!("missing report vertices for hole {index}"),
+            ));
+        }
         if self.has_non_finite_coordinates() {
             return Err(crate::operations::failure(
                 "report-projection",
@@ -337,8 +333,7 @@ impl Polygon<f64> {
             outline: OutlineSource::Native,
             region,
             exact_construction_error: None,
-            exact_area: Arc::new(OnceLock::new()),
-            exact_bounds: Arc::new(OnceLock::new()),
+            measurements: Arc::default(),
         }
     }
 
@@ -440,8 +435,7 @@ impl Polygon<f64> {
             outline: self.outline.clone(),
             region: self.region.clone(),
             exact_construction_error: self.exact_construction_error.clone(),
-            exact_area: self.exact_area.clone(),
-            exact_bounds: self.exact_bounds.clone(),
+            measurements: self.measurements.clone(),
         })
     }
 
@@ -508,7 +502,7 @@ impl Polygon<f64> {
                     format!("input exact-region construction failed: {detail}"),
                 ));
             }
-            if let Some(area) = self.exact_area.get() {
+            if let Some(area) = self.measurements.native_area.get() {
                 return Ok(area);
             }
             // Check the completed query before installing a value. A denied
@@ -521,9 +515,10 @@ impl Polygon<f64> {
                         crate::operations::failure(operation, None, "area integral unavailable")
                     })
             })?;
-            let _ = self.exact_area.set(value);
+            let _ = self.measurements.native_area.set(value);
             Ok(self
-                .exact_area
+                .measurements
+                .native_area
                 .get()
                 .expect("a completed area initialized the cache"))
         })
@@ -543,7 +538,7 @@ impl Polygon<f64> {
             if let Some(detail) = self.exact_construction_error() {
                 return Err(crate::operations::failure(operation, None, detail));
             }
-            if let Some(bounds) = self.exact_bounds.get() {
+            if let Some(bounds) = self.measurements.bounds.get() {
                 return Ok(bounds.as_ref());
             }
             let value = crate::operations::evaluate(operation, None, || {
@@ -561,9 +556,10 @@ impl Polygon<f64> {
                     })
                     .map_err(|error| crate::operations::failure(operation, None, error))
             })?;
-            let _ = self.exact_bounds.set(value);
+            let _ = self.measurements.bounds.set(value);
             Ok(self
-                .exact_bounds
+                .measurements
+                .bounds
                 .get()
                 .expect("completed bounds initialized the cache")
                 .as_ref())
@@ -592,31 +588,18 @@ impl Polygon<f64> {
         .flatten()
     }
 
-    /// Subtract absolute hole areas from the absolute exterior area in
-    /// binary64. This display metric can be negative for invalid rings
-    /// or nonfinite after overflow.
+    /// Measure the stored drawing, subtracting each absolute hole area
+    /// from the absolute exterior area regardless of traversal. Sum exact
+    /// dyadics with implicit closure and round once to nearest binary64
+    /// (ties to even). Tiny areas can round to zero.
     ///
-    /// Use [`Self::try_area`] to measure the native region for decisions.
-    pub fn unsigned_area(&self) -> f64 {
-        self.exterior.signed_ring_area().abs()
-            - self
-                .interiors
-                .iter()
-                .map(|ring| ring.signed_ring_area().abs())
-                .sum::<f64>()
-    }
-
-    /// Round the signed exterior drawing area for display. Return NaN
-    /// when the ring or a finite conversion is unavailable. Rounding can
-    /// underflow. Use `polygon.exterior().signed_area()` for the exact
-    /// signed area of the stored vertices and [`Self::try_area`] for material.
-    pub fn signed_area(&self) -> f64 {
-        self.exterior
-            .signed_area()
-            .ok()
-            .and_then(|area| area.to_f64_lossy())
-            .filter(|area| area.is_finite())
-            .unwrap_or(f64::NAN)
+    /// Missing rings, nonfinite coordinates, retained projection failures,
+    /// work denial and final overflow are errors. This does not validate
+    /// topology. Invalid holes can give a negative result. Use
+    /// [`LineString::signed_area`] for orientation and [`Self::try_area`]
+    /// for decisions about the filled native region.
+    pub fn report_area(&self) -> Result<f64, crate::PcbGeometryUncertainty> {
+        rounded_report_area(std::slice::from_ref(self), None)
     }
 
     /// Return a finite report rectangle, using diagnostic ring bounds when a
@@ -647,11 +630,13 @@ impl PartialEq for MultiPolygon<f64> {
 }
 
 impl MultiPolygon<f64> {
-    /// Sum projected ring areas for display. Repeated profiles count
-    /// repeatedly and overflow is possible. Use [`crate::PcbRegion::try_area`]
+    /// Sum the same drawing contributions as [`Polygon::report_area`]
+    /// before rounding once. Overlaps and repeats count repeatedly. An
+    /// empty list gives zero. Any missing or invalid drawing, work denial
+    /// or final overflow fails the entire query. Use [`crate::PcbRegion::try_area`]
     /// for the regularized native fill.
-    pub fn unsigned_area(&self) -> f64 {
-        self.0.iter().map(Polygon::unsigned_area).sum()
+    pub fn report_area(&self) -> Result<f64, crate::PcbGeometryUncertainty> {
+        rounded_report_area(&self.0, None)
     }
 
     /// Return the union of available finite report rectangles. Diagnostic
@@ -802,6 +787,48 @@ fn ring_to_contour(ring: &LineString<f64>, hole: bool) -> Result<Contour2, Strin
     }
     Contour2::from_finite_ring(&points)
         .map_err(|error| format!("exact polygon contour construction failed: {error}"))
+}
+
+/// Measure complete report rings under STRICT, retaining the layer for
+/// violation diagnostics. All coordinates are dyadic, so conversion of
+/// the exact total needs no refinement budget.
+pub(super) fn rounded_report_area(
+    polygons: &[Polygon<f64>],
+    source: Option<&str>,
+) -> Result<f64, crate::PcbGeometryUncertainty> {
+    let operation = "report-area-filter";
+    let cache = match polygons {
+        [polygon] => Some(&polygon.measurements.drawing_area),
+        _ => None,
+    };
+    let rounded = crate::operations::evaluate(operation, source, || {
+        let mut total = Real::zero();
+        for polygon in polygons {
+            polygon.require_report(source)?;
+            if let Some(&area) = cache.and_then(OnceLock::get) {
+                return Ok(area);
+            }
+            let magnitude = |ring: &LineString<f64>| {
+                exact_ring_signed_area(ring)
+                    .expect("validated nonempty finite ring")
+                    .abs()
+            };
+            total += magnitude(&polygon.exterior);
+            for hole in &polygon.interiors {
+                total -= magnitude(hole);
+            }
+        }
+        total
+            .to_f64_rounded(0)
+            .map_err(|problem| crate::PcbGeometryUncertainty {
+                cause: Some(crate::PcbGeometryCause::ReportArea(problem)),
+                ..crate::operations::failure(operation, source, "report area is not finite")
+            })
+    })?;
+    if let Some(cache) = cache {
+        let _ = cache.set(rounded);
+    }
+    Ok(rounded)
 }
 
 /// Sum dyadic cross products with implicit closure. Missing or unrepresentable vertices have no signed area here.

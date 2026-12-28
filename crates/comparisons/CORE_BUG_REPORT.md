@@ -17,8 +17,23 @@ run failed three checks and passed five (R7). The polynomial
 probes also cover padding, ownership, integer conversion and
 signed overflow.
 
-The table IDs match the program output. The counts include the contract questions
-below. All results refer to the pinned revision.
+## Reading the serial results
+
+The 40 failed checks span 20 report IDs. Each ID groups related
+assertions and can share a cause with other IDs. Use the ID after
+`FAIL` or `PASS` in the output to find the corresponding entry.
+
+| Section | IDs with failures | Failed checks | Passed controls |
+| --- | ---: | ---: | ---: |
+| [Arithmetic](#arithmetic) | 8 | 17 | 2 |
+| [Geometry](#geometry) | 10 | 21 | 1 |
+| [Contract questions](#contract-questions) | 2 | 2 | 1 |
+
+L2 and G1 account for the two failures that depend on the intended
+contract. Q3 prints an observation without asserting a result.
+The separate probes, including the two C1 processes and R7, are
+excluded from this table. See [Reproduction](#reproduction) for
+the standalone program and commands.
 
 ## Arithmetic
 
