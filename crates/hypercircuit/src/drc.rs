@@ -1110,8 +1110,10 @@ impl HyperDrcHandoff {
     /// require them. Legend overlap needs both roles on the same face.
     /// Edge clearance needs an outline when there is artwork to check.
     /// Paste overhang and solder mask expansion require an unambiguous
-    /// surface image. They measure coverage from the individual copper
-    /// features on that face. A bare face supplies an empty cover.
+    /// surface image. They lend individual copper features in board
+    /// order. HyperDRC joins them before inward offsets. A bare face
+    /// supplies an empty cover. Failure to reserve the cover buffers
+    /// yields a blocking geometry uncertainty.
     /// Findings on available faces survive an uncertain result elsewhere.
     /// This covers materialized features only. Review process omissions
     /// in the source report for intent that never reached materialization.
@@ -1243,16 +1245,9 @@ impl HyperDrcHandoff {
                         let mut unavailable = None;
                         for process in self.mask_layers() {
                             if let Some(copper) = self.surface_copper(process.role) {
-                                let feature_regions = self
-                                    .board
-                                    .copper
-                                    .iter()
-                                    .filter(|feature| feature.layer == copper.name)
-                                    .map(|feature| &feature.region)
-                                    .collect::<Vec<_>>();
                                 violations.extend(solder_mask_expansion_from_features(
                                     &copper.name,
-                                    &feature_regions,
+                                    self.copper_regions(&copper.name),
                                     &process.name,
                                     &process.region,
                                     &policy.maximum_mask_expansion,
@@ -1272,18 +1267,11 @@ impl HyperDrcHandoff {
                         let mut unavailable = None;
                         for process in self.paste_layers() {
                             if let Some(copper) = self.surface_copper(process.role) {
-                                let feature_regions = self
-                                    .board
-                                    .copper
-                                    .iter()
-                                    .filter(|feature| feature.layer == copper.name)
-                                    .map(|feature| &feature.region)
-                                    .collect::<Vec<_>>();
                                 violations.extend(paste_overhang_from_features(
                                     &process.name,
                                     &process.region,
                                     &copper.name,
-                                    &feature_regions,
+                                    self.copper_regions(&copper.name),
                                     &policy.paste_overhang_tolerance,
                                     &policy.minimum_process_report_area,
                                 ));
@@ -1442,6 +1430,16 @@ impl HyperDrcHandoff {
             }
         }
         None
+    }
+
+    /// Lend every feature on this conductor in board order. The paste
+    /// and mask checks own any buffering needed for inward offsets.
+    fn copper_regions<'a>(&'a self, layer: &'a str) -> impl Iterator<Item = &'a PcbRegion> {
+        self.board
+            .copper
+            .iter()
+            .filter(move |feature| feature.layer == layer)
+            .map(|feature| &feature.region)
     }
 
     /// Select available front and back solder-mask opening images in handoff order.

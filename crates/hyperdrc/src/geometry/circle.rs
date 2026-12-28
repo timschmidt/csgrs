@@ -12,11 +12,7 @@ pub(crate) fn circle_region(
     center: &[Scalar; 2],
     radius: &Scalar,
 ) -> Result<CurveRegion2, PcbGeometryUncertainty> {
-    let failure = |detail: String| PcbGeometryUncertainty {
-        operation: "circle-construction".to_owned(),
-        source: None,
-        detail,
-    };
+    let failure = |detail: String| crate::operations::failure("circle-construction", None, detail);
     if let Some(exhaustion) = hypersolve::work_budget::exhaustion() {
         return Err(failure(format!("work budget exhausted: {exhaustion:?}")));
     }

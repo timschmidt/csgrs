@@ -305,3 +305,61 @@ fn drawing_failure_does_not_change_native_composition() {
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].check, "geometry-uncertainty");
 }
+
+/// Preserve the failed capacity request when the sampling error is
+/// attached to a named source after moving an otherwise valid circle.
+#[test]
+fn retained_report_cause_for_sample_reservation() {
+    let disk = circle_polygon([0., 0.], 1., isize::MAX as usize);
+    let moved = transform_polygon(&disk, [1., 2.], 90.);
+    let region = polygon_to_profile(
+        moved,
+        Some(LayerMetadata {
+            name: "F.Cu".into(),
+        }),
+    );
+    let error = region.try_to_multipolygon().unwrap_err();
+    assert_eq!(error.source.as_deref(), Some("F.Cu"));
+    assert!(
+        error
+            .detail
+            .contains(&(isize::MAX as usize + 1).to_string())
+    );
+    assert!(
+        matches!(error.cause, Some(crate::PcbGeometryCause::Reservation(_))),
+        "{error:?}"
+    );
+}
+
+/// The native triangle and traversal survive two placements while the
+/// original drawing retains the vertex, coordinate and range failure.
+#[test]
+fn retained_report_cause_for_source_ring() {
+    let x = crate::scalar::scalar("1e400");
+    let local = Polygon::from_source_ring(&[
+        [x.clone(), 0.into()],
+        [&x + Scalar::from(2), 0.into()],
+        [x, 1.into()],
+    ]);
+    let placed = transform_polygon(&local, [1., 0.], 90.);
+    let placed = transform_polygon(&placed, [0., 2.], 90.);
+    assert!(placed.source_contour().is_some());
+    assert_eq!(placed.try_area().unwrap(), Scalar::one());
+    let profile = polygon_to_profile(
+        placed,
+        Some(LayerMetadata {
+            name: "edge".into(),
+        }),
+    );
+    let error = profile.try_to_multipolygon().unwrap_err();
+    assert_eq!(error.source.as_deref(), Some("edge"));
+    assert_eq!(error.operation, "point-report-projection");
+    assert!(error.detail.contains("vertex 0"));
+    assert_eq!(
+        error.cause,
+        Some(crate::PcbGeometryCause::ReportCoordinate {
+            axis: 0,
+            problem: hyperreal::Problem::OutOfRange,
+        })
+    );
+}

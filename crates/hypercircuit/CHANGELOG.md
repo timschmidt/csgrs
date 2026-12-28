@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- Stream selected copper regions into HyperDRC for paste overhang
+  and solder-mask expansion. Retain board order and bare surfaces.
 - Gerber Job export requires positive, correctly rounded dimensions.
   Undecided linear extents retain the comparison failure. CAM replay checks
   thickness consistency and release verification checks the semantic PCB.

@@ -890,7 +890,7 @@ pub(crate) mod tests {
             "paste",
             &paste,
             "top",
-            &[&local, &remote],
+            [&local, &remote],
             &crate::scalar::scalar("0"),
             &crate::scalar::scalar("1.0e-9"),
         );
@@ -2606,7 +2606,7 @@ pub(crate) mod tests {
 
         let violations = solder_mask_expansion_from_features(
             "top",
-            &[&local, &remote],
+            [&local, &remote],
             "mask",
             &mask_openings,
             &crate::scalar::scalar("0.1"),
@@ -2629,7 +2629,7 @@ pub(crate) mod tests {
 
         let violations = solder_mask_expansion_from_features(
             "top",
-            &[&left, &right],
+            [&left, &right],
             "mask",
             &mask_openings,
             &crate::scalar::scalar("0.1"),

@@ -17,15 +17,7 @@ pub(super) fn sample_buffer<T>(
 ) -> Result<Vec<T>, crate::PcbGeometryUncertainty> {
     let count = count
         .ok_or_else(|| crate::operations::failure(operation, None, "sampling count overflow"))?;
-    let mut values = Vec::new();
-    values.try_reserve_exact(count).map_err(|error| {
-        crate::operations::failure(
-            operation,
-            None,
-            format!("sampling reservation for {count} entries failed: {error}"),
-        )
-    })?;
-    Ok(values)
+    crate::operations::buffer(count, operation, None)
 }
 
 /// Construct an authoritative native circle and a finite report ring.

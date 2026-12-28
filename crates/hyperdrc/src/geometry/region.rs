@@ -32,12 +32,8 @@ pub fn polygons_to_profile(
     let had_non_finite_input = polygons.iter().any(Polygon::has_non_finite_coordinates);
     let source = metadata.as_ref().map(|m| m.name.as_str());
     let construction = crate::operations::evaluate("profile-aggregation", source, || {
-        let region =
-            aggregate_exact_regions(&polygons).map_err(|detail| crate::PcbGeometryUncertainty {
-                operation: "profile-aggregation".into(),
-                source: source.map(str::to_owned),
-                detail,
-            })?;
+        let region = aggregate_exact_regions(&polygons)
+            .map_err(|detail| crate::operations::failure("profile-aggregation", source, detail))?;
         Ok((region, exact_input_polygon_bounds(&polygons)))
     });
     // Retain source occurrences even when a drawing failed. Reprojecting

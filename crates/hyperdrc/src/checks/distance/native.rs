@@ -412,11 +412,7 @@ pub(in crate::checks) fn minimum_metric<T>(
 
 /// Attach the operation name and diagnostic detail to a native metric failure.
 fn failure(operation: &str, detail: impl std::fmt::Display) -> PcbGeometryUncertainty {
-    PcbGeometryUncertainty {
-        operation: operation.to_owned(),
-        source: None,
-        detail: detail.to_string(),
-    }
+    crate::operations::failure(operation, None, detail)
 }
 
 /// Run a strict query outside any preview and preserve work denial before accepting its receipt.

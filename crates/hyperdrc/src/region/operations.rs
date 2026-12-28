@@ -37,10 +37,41 @@ pub(crate) fn failure(
     detail: impl std::fmt::Display,
 ) -> PcbGeometryUncertainty {
     PcbGeometryUncertainty {
+        cause: None,
         operation: operation.to_owned(),
         source: source.map(str::to_owned),
         detail: detail.to_string(),
     }
+}
+
+/// Preserve the requested additional entry count on capacity overflow or allocator refusal.
+/// An allocator that aborts or overcommits memory cannot be detected here.
+pub(crate) fn reservation_failure(
+    operation: &str,
+    source: Option<&str>,
+    count: usize,
+    error: std::collections::TryReserveError,
+) -> PcbGeometryUncertainty {
+    PcbGeometryUncertainty {
+        operation: operation.to_owned(),
+        source: source.map(str::to_owned),
+        detail: format!("buffer reservation for {count} entries failed: {error}"),
+        cause: Some(crate::PcbGeometryCause::Reservation(error)),
+    }
+}
+
+/// Reserve a known count before consuming any entries. This checks the
+/// outer vector only. Elements and subsequent operations can still allocate.
+pub(crate) fn buffer<T>(
+    count: usize,
+    operation: &str,
+    source: Option<&str>,
+) -> Result<Vec<T>, PcbGeometryUncertainty> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|error| reservation_failure(operation, source, count, error))?;
+    Ok(values)
 }
 
 impl PcbRegion {

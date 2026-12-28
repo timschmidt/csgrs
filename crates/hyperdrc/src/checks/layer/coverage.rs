@@ -5,6 +5,11 @@
 //! residual components can be measured and reported independently.
 //! Native holes stay with their exterior. Coordinates enter the finite
 //! report only after the strict native area test.
+//!
+//! Feature inputs are consumed once. Component, cover, erosion input
+//! and index input vectors reject reservation failures before subtraction.
+//! Component owners, metadata, index internals and report construction
+//! still allocate separately. There is no whole-check memory cap.
 
 use super::LayerPair;
 use crate::checks::{
@@ -17,6 +22,8 @@ use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 
 /// A cover component and its optional successful round offset for this run.
 struct Cover {
+    /// Original component position for stable ties in the in-place sort.
+    ordinal: usize,
     /// Native material with the source layer metadata.
     source: PcbRegion,
     /// Reuse one outward enclosure for scheduling and indexing.
@@ -25,14 +32,27 @@ struct Cover {
     offset: Option<PcbRegion>,
 }
 
-/// Keep the smaller land patterns ahead of planes. Unknown boxes sort
-/// last and remain candidates. Box area only schedules subtraction.
-fn covers_by_size(sources: &[&PcbRegion]) -> Result<Vec<Cover>, PcbGeometryUncertainty> {
+/// Schedule small land patterns ahead of planes. Missing boxes use the
+/// infinity key and remain candidates. Equal area keys retain source order
+/// without an auxiliary sort buffer. Area never decides coverage.
+fn covers_by_size<'a>(
+    sources: impl IntoIterator<Item = &'a PcbRegion>,
+) -> Result<Vec<Cover>, PcbGeometryUncertainty> {
     let mut covers = Vec::new();
     for source in sources {
-        for part in source.exact_component_regions()? {
+        let parts = source.exact_component_regions()?;
+        covers.try_reserve(parts.len()).map_err(|error| {
+            crate::operations::reservation_failure(
+                "coverage-components",
+                source.metadata().as_ref().map(|m| m.name.as_str()),
+                parts.len(),
+                error,
+            )
+        })?;
+        for part in parts {
             let source = PcbRegion::new_shared(part.clone(), source.metadata().clone());
             covers.push(Cover {
+                ordinal: covers.len(),
                 bounds: source.conservative_bounds(),
                 source,
                 offset: None,
@@ -44,8 +64,36 @@ fn covers_by_size(sources: &[&PcbRegion]) -> Result<Vec<Cover>, PcbGeometryUncer
             .bounds
             .map_or(f64::INFINITY, |b| b.width() * b.height())
     };
-    covers.sort_by(|a, b| area(a).total_cmp(&area(b)));
+    covers.sort_unstable_by(|a, b| {
+        area(a)
+            .total_cmp(&area(b))
+            .then_with(|| a.ordinal.cmp(&b.ordinal))
+    });
     Ok(covers)
+}
+
+/// Erosion needs the union when at least two features are present.
+/// Keep the singleton path on its native component owners. For a larger
+/// input retain only borrowed references until aggregation completes.
+fn erosion_covers<'a>(
+    sources: impl IntoIterator<Item = &'a PcbRegion>,
+) -> Result<Vec<Cover>, PcbGeometryUncertainty> {
+    let mut sources = sources.into_iter();
+    let Some(first) = sources.next() else {
+        return Ok(Vec::new());
+    };
+    let Some(second) = sources.next() else {
+        return covers_by_size([first]);
+    };
+    let mut inputs = Vec::new();
+    for source in [first, second].into_iter().chain(sources) {
+        inputs.try_reserve(1).map_err(|error| {
+            crate::operations::reservation_failure("coverage-erosion-inputs", None, 1, error)
+        })?;
+        inputs.push(source);
+    }
+    let union = regions_to_profile(&inputs, None)?;
+    covers_by_size([&union])
 }
 
 impl LayerPair<'_> {
@@ -85,10 +133,10 @@ impl LayerPair<'_> {
     /// For erosion, join adjacent or overlapping lands first, then shrink
     /// each material component. Its original box still encloses the result.
     /// Shared work denial invalidates the batch even on a warm cache.
-    fn uncovered(
+    fn uncovered<'a>(
         self,
         (subject_name, subject): (&str, &PcbRegion),
-        sources: &[&PcbRegion],
+        sources: impl IntoIterator<Item = &'a PcbRegion>,
         margin: &Scalar,
         min_area: &Scalar,
     ) -> Vec<Violation> {
@@ -97,17 +145,16 @@ impl LayerPair<'_> {
             let subjects = subject.exact_component_regions()?;
             let zero = Scalar::zero();
             let direction = crate::scalar::try_compare(margin, &zero)?;
-            let mut covers = if direction.is_lt() && sources.len() > 1 {
-                let union = regions_to_profile(sources, None)?;
-                covers_by_size(&[&union])?
+            let mut covers = if direction.is_lt() {
+                erosion_covers(sources)?
             } else {
                 covers_by_size(sources)?
             };
             let radius = if direction.is_gt() { margin } else { &zero };
-            let index = NativeRegionSpatialIndex::from_enclosures(
-                covers.iter().map(|c| c.bounds).collect(),
-                radius,
-            );
+            let mut bounds =
+                crate::operations::buffer(covers.len(), "coverage-index-inputs", None)?;
+            bounds.extend(covers.iter().map(|c| c.bounds));
+            let index = NativeRegionSpatialIndex::from_enclosures(bounds, radius);
             let layer = subject
                 .metadata()
                 .as_ref()
@@ -158,7 +205,7 @@ pub fn paste_overhang(
         paste_name,
         paste,
         copper_name,
-        &[copper],
+        [copper],
         tolerance,
         min_area,
     )
@@ -170,11 +217,15 @@ pub fn paste_overhang(
 /// feature list defines the copper. An empty list leaves every paste
 /// component uncovered. Positive offsets are computed on demand.
 /// Erosion uses the union to avoid gaps at interior seams.
-pub fn paste_overhang_from_features(
+///
+/// The iterator lends regions in source order. The check consumes it
+/// once, stopping on failure. Reservation failure while preparing the
+/// cover produces a blocking geometry uncertainty.
+pub fn paste_overhang_from_features<'a>(
     paste_name: &str,
     paste: &PcbRegion,
     copper_name: &str,
-    copper_features: &[&PcbRegion],
+    copper_features: impl IntoIterator<Item = &'a PcbRegion>,
     tolerance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
@@ -203,7 +254,7 @@ pub fn solder_mask_expansion(
 ) -> Vec<Violation> {
     solder_mask_expansion_from_features(
         copper_name,
-        &[copper],
+        [copper],
         mask_name,
         mask_openings,
         max_expansion,
@@ -217,9 +268,13 @@ pub fn solder_mask_expansion(
 /// defines the copper. An empty list leaves every opening uncovered.
 /// Outward offsets are computed on demand. Inward offsets require
 /// joining the features first.
-pub fn solder_mask_expansion_from_features(
+///
+/// The iterator lends regions in source order. The check consumes it
+/// once, stopping on failure. Reservation failure while preparing the
+/// cover produces a blocking geometry uncertainty.
+pub fn solder_mask_expansion_from_features<'a>(
     copper_name: &str,
-    copper_features: &[&PcbRegion],
+    copper_features: impl IntoIterator<Item = &'a PcbRegion>,
     mask_name: &str,
     mask_openings: &PcbRegion,
     max_expansion: &Scalar,
@@ -257,7 +312,7 @@ pub fn paste_aperture_coverage(
         severity: Severity::Warning,
         message: "copper is not covered by a paste aperture".into(),
     }
-    .uncovered((copper_name, copper), &[paste], &Scalar::zero(), min_area)
+    .uncovered((copper_name, copper), [paste], &Scalar::zero(), min_area)
 }
 
 /// Warn where paste extends beyond the paired solder-mask openings.
@@ -278,7 +333,7 @@ pub fn paste_mask_alignment(
         severity: Severity::Warning,
         message: "paste aperture extends outside the paired solder mask opening".into(),
     }
-    .uncovered((paste_name, paste), &[mask], &Scalar::zero(), min_area)
+    .uncovered((paste_name, paste), [mask], &Scalar::zero(), min_area)
 }
 
 /// Report an error where the mask openings leave copper covered by mask.
@@ -301,7 +356,7 @@ pub fn solder_mask_opening_coverage(
     }
     .uncovered(
         (copper_name, copper),
-        &[mask_openings],
+        [mask_openings],
         &Scalar::zero(),
         min_area,
     )
@@ -331,7 +386,7 @@ pub fn board_edge_clearance(
     }
     .uncovered(
         (copper_name, copper),
-        &[board],
+        [board],
         &-clearance.clone(),
         min_area,
     )
@@ -361,7 +416,7 @@ pub fn silkscreen_board_edge_clearance(
             "silkscreen falls outside the board outline eroded by clearance {clearance}"
         ),
     }
-    .uncovered((silk_name, silk), &[board], &-clearance.clone(), min_area)
+    .uncovered((silk_name, silk), [board], &-clearance.clone(), min_area)
 }
 
 /// Warn about solder mask openings outside the permitted board material.
@@ -388,5 +443,5 @@ pub fn solder_mask_board_edge_clearance(
             "solder mask opening falls outside the board outline eroded by clearance {clearance}"
         ),
     }
-    .uncovered((mask_name, mask), &[board], &-clearance.clone(), min_area)
+    .uncovered((mask_name, mask), [board], &-clearance.clone(), min_area)
 }

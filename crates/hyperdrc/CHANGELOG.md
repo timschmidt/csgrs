@@ -11,6 +11,10 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Required native point markers use checked nearest-even binary64
+  rounding. Projection and reservation errors retain typed causes.
+  The paste and mask feature checks accept borrowed region iterators.
+  See the [caller changes](../../docs/MIGRATIONS.md#hyperdrc-report-coordinates-and-copper-features-2026-12-27).
 - Finding exports no longer repeat display IDs under geometry-hash labels.
   Baseline fingerprints and waiver metadata are unchanged. Write a fresh
   SQLite file if the existing report tables have different definitions.

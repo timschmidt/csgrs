@@ -576,3 +576,195 @@ fn mouse_independent_closer_unknown_cannot_replace_proved_pair() {
     assert_eq!(findings[1].locations, [[0.0, 0.0], [0.25, 0.0]]);
     assert_eq!(findings[2].locations, [[0.25, 0.0], [0.0, 0.0]]);
 }
+
+/// The scaled basis enclosure remains wider than a binary64 zero cell
+/// at the projection floor. A marker cannot assume the exact identity.
+fn unresolved_marker() -> Scalar {
+    let value = unknown_zero() * scalar("1e1300");
+    let [lo, hi] = value.certified_rational_interval(-4096).unwrap();
+    assert!(lo.to_f64_lossy() != Some(0.0) || hi.to_f64_lossy() != Some(0.0));
+    value
+}
+
+/// A blocked report coordinate cannot supply a marker at the origin.
+/// A netted feature needs no marker, so the same coordinate is immaterial.
+#[test]
+fn report_anchor_requires_proved_rounding_only_for_a_finding() {
+    let mut board = Rule::Power.board(unresolved_marker(), Scalar::one());
+    assert!(super::board::copper_net_intent(&board, &[]).is_empty());
+    board.copper[0].net = None;
+    let findings = super::board::copper_net_intent(&board, &[]);
+    uncertain(&findings);
+    assert!(findings[0].locations.is_empty());
+    assert!(
+        findings[0]
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("copper-feature-location for F.Cu")
+    );
+}
+
+/// The aspect rule depends only on thickness and diameter. An unresolved
+/// center must block an excessive ratio's marker while a clean ratio passes.
+#[test]
+fn report_anchor_blocks_undecided_drill_marker() {
+    let mut hole = drill(Scalar::one());
+    hole.location[1] = unresolved_marker();
+    let run = |limit| {
+        super::drill::drill_aspect_ratio(
+            "holes",
+            std::slice::from_ref(&hole),
+            &Scalar::from(2),
+            &Scalar::from(limit),
+        )
+    };
+    assert!(run(5).is_empty());
+    let findings = run(4);
+    uncertain(&findings);
+    assert!(findings[0].locations.is_empty());
+    assert!(
+        findings[0]
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("drill-location")
+    );
+}
+
+/// A symbolic residual just above the midpoint between 1 and its successor
+/// must round up consistently for point, copper and drill reports.
+#[test]
+fn report_anchor_rounds_the_retained_expression_once() {
+    let x = unknown_zero() + scalar("1.000000000000000111022302462515654042363166809082031251");
+    let feature = copper("pad", x.clone());
+    let hole = drill(x);
+    let expected = [1.0_f64.next_up(), 0.0];
+    assert_eq!(
+        crate::projection::report_point(&hole.location),
+        Ok(expected)
+    );
+    assert_eq!(feature.try_location_f64(), Ok(expected));
+    assert_eq!(hole.try_location_f64(), Ok(expected));
+}
+
+/// Refuse an interrupted expression even after
+/// an earlier successful report. Clearing the flag permits retry.
+#[test]
+fn report_anchor_cancellation_is_retryable() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut x = Scalar::pi();
+    x.abort(stop.clone());
+    let hole = drill(x);
+    let expected = [std::f64::consts::PI, 0.0];
+    assert_eq!(hole.try_location_f64(), Ok(expected));
+    stop.store(true, Ordering::Relaxed);
+    assert!(hole.try_location_f64().is_err());
+    assert!(crate::projection::report_point(&hole.location).is_err());
+    stop.store(false, Ordering::Relaxed);
+    assert_eq!(hole.try_location_f64(), Ok(expected));
+}
+
+/// The coordinate failure carries its original scalar cause and layer.
+/// Check X before Y, and never project a feature whose source already failed.
+#[test]
+fn report_anchor_keeps_first_failure_and_layer() {
+    use crate::PcbGeometryCause::ReportCoordinate;
+    use hyperreal::Problem;
+    use std::error::Error as _;
+
+    let mut feature = copper("trace", scalar("1e400"));
+    feature.location[1] = unresolved_marker();
+    let error = feature.try_location_f64().unwrap_err();
+    assert_eq!(error.operation, "copper-feature-location");
+    assert_eq!(error.source.as_deref(), Some("F.Cu"));
+    assert_eq!(
+        error.cause,
+        Some(ReportCoordinate {
+            axis: 0,
+            problem: Problem::OutOfRange
+        })
+    );
+    assert_eq!(
+        error.source().unwrap().downcast_ref::<Problem>(),
+        Some(&Problem::OutOfRange)
+    );
+    feature.location[0] = Scalar::zero();
+    let error = feature.try_location_f64().unwrap_err();
+    assert_eq!(
+        error.cause,
+        Some(ReportCoordinate {
+            axis: 1,
+            problem: Problem::UnknownZero
+        })
+    );
+    assert!(error.detail.contains("Y report coordinate"));
+
+    feature.region = feature.region.with_exact_construction_error("bad copper");
+    let error = feature.try_location_f64().unwrap_err();
+    assert!(error.detail.contains("bad copper"));
+    assert!(error.cause.is_none());
+}
+
+/// A warm coordinate cannot authorize a marker under a denied shared
+/// budget. Both the kept feature and the unlabelled point allow retry.
+#[test]
+fn report_anchor_respects_shared_denial_after_warming() {
+    let feature = copper("pad", Scalar::pi());
+    let expected = [std::f64::consts::PI, 0.0];
+    assert_eq!(feature.try_location_f64(), Ok(expected));
+    let result = hypercurve::evaluate_with_budget(
+        crate::PREDICATE_POLICY,
+        hypercurve::WorkBudget::ZERO,
+        || {
+            crate::test_support::deny_refinement();
+            for error in [
+                feature.try_location_f64().unwrap_err(),
+                crate::projection::report_point(&feature.location).unwrap_err(),
+            ] {
+                assert!(error.detail.contains("budget exhausted"));
+            }
+        },
+    );
+    assert!(result.result.is_err());
+    assert_eq!(feature.try_location_f64(), Ok(expected));
+    assert_eq!(
+        crate::projection::report_point(&feature.location),
+        Ok(expected)
+    );
+}
+
+/// A sufficient absolute enclosure can certify a zero display coordinate
+/// while a strict geometry predicate still cannot decide equality.
+#[test]
+fn report_anchor_accepts_proved_display_zero() {
+    let unresolved = unknown_zero();
+    let hole = drill(unresolved.clone());
+    let pad = copper("pad", unresolved);
+    for marker in [
+        hole.try_location_f64(),
+        pad.try_location_f64(),
+        crate::projection::report_point(&hole.location),
+    ] {
+        assert_eq!(marker.unwrap().map(f64::to_bits), [0, 0]);
+    }
+    assert!(crate::scalar::try_compare(&hole.location[0], &Scalar::zero()).is_err());
+    let mut board = Rule::Power.board(unknown_zero(), Scalar::one());
+    board.copper[0].net = None;
+    let findings = super::board::copper_net_intent(&board, &[]);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].check, "copper-net-intent");
+    assert_eq!(findings[0].locations, [[0., 0.]]);
+    let mut hole = drill(Scalar::one());
+    hole.location[1] = unknown_zero();
+    let findings = super::drill::drill_aspect_ratio("holes", &[hole], &2.into(), &4.into());
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].check, "drill-aspect-ratio");
+    assert_eq!(findings[0].locations, [[1., 0.]]);
+    let tiny = drill(scalar("-1e-400"));
+    assert_eq!(tiny.try_location_f64().unwrap().map(f64::to_bits), [0, 0]);
+}

@@ -287,11 +287,11 @@ mod tests {
                 if check == Check::StackupReadiness {
                     assert!(
                         crate::checks::geometry_result_for_check::<()>(
-                            Err(crate::PcbGeometryUncertainty {
-                                operation: "boundary-distance".into(),
-                                source: Some("native curve fixture".into()),
-                                detail: "retained unsupported boundary".into(),
-                            }),
+                            Err(crate::operations::failure(
+                                "boundary-distance",
+                                Some("native curve fixture"),
+                                "retained unsupported boundary"
+                            )),
                             "stackup-readiness",
                             &["F.Cu"],
                             findings,

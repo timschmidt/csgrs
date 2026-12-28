@@ -446,6 +446,22 @@ predicate. Duplicate-island detection uses native area and intersection, so
 changing circle report samples cannot suppress a duplicate. Optional display
 markers do not decide whether a proved finding exists.
 
+Required native point markers round each retained coordinate once to
+binary64, with ties to even. Two exact points can give the same marker.
+Markers use positive zero for either signed zero. When the sign is
+undecided, both enclosure endpoints must round to zero to justify that
+marker coordinate. Overflow or inconclusive rounding blocks a required
+marker. The −4096 precision floor limits enclosure requests. Total work
+and storage remain uncapped. A `PcbGeometryUncertainty` can carry the
+failed coordinate index and original scalar error in `cause`. Findings
+include a human-readable diagnostic.
+
+Paste overhang and solder-mask expansion accept iterators of borrowed
+copper regions. Each feature keeps its source order. For erosion the
+check first joins adjacent lands so their shared seam stays inside the
+copper. Cover buffer reservation failures block the affected comparison.
+Allocations inside the geometry kernel and spatial index are separate.
+
 Stencil pad-pair candidates share that enclosure grid using native centers and
 a certified upper radius. Unrepresentable projections retain candidates. The
 pair-distance and via/drill matching predicates compare native squared distances

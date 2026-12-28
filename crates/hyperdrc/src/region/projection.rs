@@ -5,27 +5,66 @@ use std::sync::Arc;
 use hypercurve::CurveRegion2;
 
 use crate::geometry::{Coord, LineString, MultiPolygon, Polygon, Rect};
-use crate::operations::evaluate;
+use crate::operations::{evaluate, failure};
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 
-/// Round a native XY pair for display. Reject the whole pair if either
-/// coordinate lacks a finite projection. Distinct points can round together.
-pub(crate) fn report_point(point: &[Scalar; 2]) -> Result<[f64; 2], PcbGeometryUncertainty> {
-    crate::operations::evaluate("point-report-projection", None, || {
-        let mut result = [0.0; 2];
-        for (target, coordinate) in result.iter_mut().zip(point) {
-            *target = coordinate
-                .to_f64_lossy()
-                .filter(|value| value.is_finite())
-                .ok_or_else(|| {
-                    crate::operations::failure(
-                        "point-report-projection",
-                        None,
-                        "coordinate has no finite report value",
-                    )
-                })?;
+/// Markers have a single zero coordinate. An unsigned zero is certified
+/// even with unknown sign if both endpoints round to zero. The enclosure
+/// includes the exact scale, so reaching the floor alone cannot justify
+/// that result. This proof says nothing about equality to exact zero.
+fn report_coordinate(value: &Scalar) -> Result<f64, hyperreal::Problem> {
+    /// Minimum exponent for computable basis enclosures.
+    const FLOOR: i32 = -4096;
+    match value.to_f64_rounded(FLOOR) {
+        Ok(0.0) => Ok(0.0),
+        Err(hyperreal::Problem::UnknownZero) => {
+            let [lower, upper] = value
+                .certified_rational_interval(FLOOR)
+                .ok_or(hyperreal::Problem::Exhausted)?;
+            // Rational conversion rounds directly from exact integers.
+            // Binary64 equality intentionally identifies both signed zeros.
+            if lower.to_f64_lossy() == Some(0.0) && upper.to_f64_lossy() == Some(0.0) {
+                Ok(0.0)
+            } else {
+                Err(hyperreal::Problem::UnknownZero)
+            }
         }
-        Ok(result)
+        result => result,
+    }
+}
+
+/// Round a display marker inside the current strict operation. Preserve
+/// the requested operation and layer on the first failed coordinate.
+/// The −4096 floor limits enclosure requests, leaving total work and
+/// storage uncapped. Tiny nonzero coordinates can round to zero.
+pub(crate) fn report_coordinates(
+    point: &[Scalar; 2],
+    operation: &str,
+    source: Option<&str>,
+) -> Result<[f64; 2], PcbGeometryUncertainty> {
+    let round = |axis: usize| {
+        report_coordinate(&point[axis]).map_err(|problem| {
+            let name = ["X", "Y"][axis];
+            PcbGeometryUncertainty {
+                operation: operation.to_owned(),
+                source: source.map(str::to_owned),
+                detail: format!(
+                    "cannot round {name} report coordinate to a finite report value: {problem}"
+                ),
+                cause: Some(crate::PcbGeometryCause::ReportCoordinate { axis, problem }),
+            }
+        })
+    };
+    Ok([round(0)?, round(1)?])
+}
+
+/// Round a native XY pair for display under the shared work guard.
+/// Both coordinates must round to finite binary64 with ties to even.
+/// Distinct points can round together. Use the native pair for decisions.
+pub(crate) fn report_point(point: &[Scalar; 2]) -> Result<[f64; 2], PcbGeometryUncertainty> {
+    let operation = "point-report-projection";
+    evaluate(operation, None, || {
+        report_coordinates(point, operation, None)
     })
 }
 
@@ -38,29 +77,18 @@ pub(crate) fn finite_enclosure(value: &Scalar) -> Option<[f64; 2]> {
     Some([lower.to_f64_enclosure()?[0], upper.to_f64_enclosure()?[1]])
 }
 
-/// Attach the layer and operation to a projection or component diagnostic.
-fn failure(
-    operation: &str,
-    source: Option<&str>,
-    detail: impl std::fmt::Display,
-) -> PcbGeometryUncertainty {
-    PcbGeometryUncertainty {
-        operation: operation.to_owned(),
-        source: source.map(str::to_owned),
-        detail: detail.to_string(),
-    }
-}
-
 /// Extract all regularized material components in a strict scope and give each a shared native owner.
 pub(super) fn components(
     region: &CurveRegion2,
     source: Option<&str>,
 ) -> Result<Vec<Arc<CurveRegion2>>, PcbGeometryUncertainty> {
     evaluate("region-components", source, || {
-        region
+        let parts = region
             .material_components()
-            .map(|components| components.into_iter().map(Arc::new).collect())
-            .map_err(|error| failure("region-components", source, error))
+            .map_err(|error| failure("region-components", source, error))?;
+        let mut owners = crate::operations::buffer(parts.len(), "region-components", source)?;
+        owners.extend(parts.into_iter().map(Arc::new));
+        Ok(owners)
     })
 }
 

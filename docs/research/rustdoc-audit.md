@@ -63052,15 +63052,103 @@ Local evidence branch `rustdoc-circuit-job-20261227` at
 `ecc10a42ee5b50b01f2bb2e48c203eab06600acd` retains `docs/evidence/2026-12-27-circuit-job`
 (81 files, 302,839 bytes, digest `fe1e0d7bd3edbaf72e60190b7623314c4c17a2ee02e4503abe62af04b57a4fa6`).
 
+## HyperDRC report coordinates and copper features (27 December 2026)
+
+Reviewed the marker, retained ring and cover preparation paths on
+`569969f60a836a62051508c397957e69dc71ce34` (P6, P8, P14, P18–20,
+P27, P29–30, P35–37). The archive lists all 18 touched Rust files in
+`paths.txt`. This review covers the affected paths and their regression
+tests. The repository-wide semantic audit remains open.
+
+### Native decisions and report coordinates
+
+In `crates/hyperdrc/src/kicad/model.rs` the two location adapters and
+the test-only diameter shortcut could discard scalar evidence. Removed
+the compatibility methods. In `crates/hyperdrc/src/checks/outline.rs`
+the Excellon test now uses production radius and disk containment on
+the source grid. Moving the center 10⁻⁴⁰ mm toward the edge from tangency leaves
+the marker at 1 mm but makes the disk cross the edge.
+
+Followed `crates/hyperdrc/src/region/projection.rs` from drill and copper
+consumers through strict evaluation, shared work denial and rounding.
+The parent rounded a value just above the midpoint above one down to
+one. The new marker requires nearest-even rounding and merges the two
+display zeros. A sign that remains unknown at −4096 can still permit
+this marker if both ends of the scaled rational enclosure round to zero.
+This says nothing about geometric equality. The exponent floor limits
+refinement requests only.
+
+Five initial failures and three wider suite failures led to distinct
+witnesses in `crates/hyperdrc/src/checks/point_consumer_regressions.rs`.
+The original unresolved identity must retain independent findings at
+display zero. A factor of 10¹³⁰⁰ leaves a wider enclosure and blocks a
+required marker. Tests also cover cancellation, retry, warmed work
+denial, axis and source. Reviewed exact and mapped rings through
+`crates/hyperdrc/src/geometry/types.rs` and the shared failure paths
+in `crates/hyperdrc/src/region/operations.rs`. The first projection
+problem or sample reservation failure survives later report requests
+and placement. `crates/hyperdrc/src/geometry/sampling_regressions.rs`
+checks these causes. Findings still carry text. The typed source is
+available on the geometry error.
+
+### Ordered copper input and storage
+
+Traced `crates/hypercircuit/src/drc.rs` across both faces to
+`crates/hyperdrc/src/checks/layer/coverage.rs`. The paired checks now
+accept borrowed features in physical order. Equal box areas use the
+component ordinal as a tie breaker. Multiple erosion inputs retain
+references for union before shrinking, preserving shared seams.
+Component handles, cover storage, erosion inputs, bounds and sampled
+points have fallible reservations. Geometry internals, shared owners,
+metadata, index construction and reports can still allocate separately.
+
+Reviewed `crates/hyperdrc/src/checks/layer/coverage_regressions.rs`
+and `crates/hyperdrc/tests/coverage_reservation.rs`. The separate
+allocator probe denied a 2,368-byte request in each public rule on
+this host. Both produced one blocker with no partial geometry and
+then passed on the same owners. The integration regression targets
+the allocation by shape and checks its operation label. It does not
+depend on the measured byte count.
+
+### Verification
+
+All 291 baseline test names and the failure witnesses passed in the
+final all-feature library runs (2,415 HyperDRC, 121 Hypercircuit).
+Skipped three large project timing tests. Also passed 77 HyperDRC
+integration tests including the allocator, 25 Hypercircuit DRC tests
+with the drc feature, 98 Hypercircuit integration tests and six doctests.
+The 76 paired records matched byte for byte on serialized findings
+and dispatch counts across both policies. Development probe sizes
+were 58,944,704 and 59,008,112 bytes. No speed or shipped size claim.
+
+Passed formatting, both crates' all-target all-feature Clippy with
+warnings denied, and workspace all-target all-feature checking with
+the existing root unused dependency warnings for `csgrs-wasm-docs`
+and `doc-image-embed`. Full CI was waived. Nightly private JSON,
+public and private HTML, fields, derived methods and links passed
+for both libraries. Test configuration inventories and expanded
+registrations covered 2,418 + 121 library tests and the new integration.
+The source scan found 1,258 documented block-local declarations and
+101,384 literal items out of 103,179, with 1,792 inner docs and three
+README inclusions. Verified 115 integration digests, 15 test inventory
+tests and 14 interval tests. Only the affected local lexical inventory
+was refreshed. These counts measure documentation presence.
+
+Local evidence branch `rustdoc-drc-locations-20261227` at
+`6bcfcac36fef5328f9a5153db08fc5ad918fe195` retains `docs/evidence/2026-12-27-drc-locations`
+(111 files, 482,403 bytes, digest `c196db917541bce53ed198d7ae277823e0f4d363f00986aa1700309e9e29891a`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
 [retained extrema review](#retained-extrema-and-box-containment-27-december-2026)
 located unannotated compatibility inputs. See `callers.txt` in its archive.
-Follow [native DRC inputs](#native-drc-check-inputs-27-december-2026)
-into `crates/hyperdrc/src/kicad/model.rs`. Distinguish the fallible
-binary64 report projections from compatibility names. Trace ownership
-and allocation failures in `covers_by_size` and both handoff feature lists.
+Follow [copper features](#hyperdrc-report-coordinates-and-copper-features-27-december-2026)
+into `crates/hyperdrc/src/geometry/region.rs`, aggregate leaf storage
+in `PcbRegion::new_aggregate`, spatial index construction and residual
+shape collection. Exercise denial and retry before claiming wider bounds.
+Trace `SourceScalar::to_f64_compatibility` in the KiCad point and track
+importers. Check which source units and endpoint evidence survive.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

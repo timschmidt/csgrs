@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC report coordinates and copper features (2026-12-27)
+
+Pass an iterator of `&PcbRegion` to `paste_overhang_from_features` and
+`solder_mask_expansion_from_features`. For an existing slice of references
+use `regions.iter().copied()`. Arrays of references can be passed by value.
+Preserve source order and include all copper features on the paired face.
+Inward offsets still require a union for multiple inputs.
+
+Include `cause` when constructing `PcbGeometryUncertainty`. Use `None`
+for a diagnostic without a typed cause. Inspect `PcbGeometryCause` for
+the coordinate index and scalar problem or the failed reservation.
+`Error::source()` exposes the original error.
+
+Required native point markers now use checked nearest-even rounding.
+Recheck saved findings and waivers. Inconclusive rounding can now
+produce a blocking `geometry-uncertainty` finding. A corrected marker
+can affect quantized evidence when it moves across a grid boundary.
+
 ## Gerber Job dimensions (2026-12-27)
 
 Handle `FabricationPackageError::UndecidedJobExtent` when a linear

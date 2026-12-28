@@ -10,8 +10,6 @@ use crate::PREDICATE_POLICY;
 use crate::PcbRegion;
 use crate::geometry::{Rect, RuleGeometryProvenance, SourceGridFacts};
 use crate::kicad::CopperFeature;
-#[cfg(test)]
-use crate::kicad::DrillFeature;
 
 /// Return the board rectangle when the outline is one simple axis-aligned box.
 pub(super) fn axis_aligned_outline_rect(outline: &PcbRegion) -> Option<Rect<f64>> {
@@ -41,24 +39,6 @@ pub(super) fn axis_aligned_outline_rect_with_grid(
         })
     };
     Some(Rect::new(point(bounds.min())?, point(bounds.max())?))
-}
-
-/// Return whether a drill keepout is inside a rectangle using retained grid facts.
-#[cfg(test)]
-pub(super) fn drill_keepout_inside_rect_with_grid(
-    drill: &DrillFeature,
-    rect: &Rect<f64>,
-    edge_clearance: f64,
-    grid: SourceGridFacts,
-) -> bool {
-    let Some((diameter, location)) = drill
-        .diameter_f64_compatibility()
-        .zip(drill.location_f64_compatibility())
-    else {
-        return false;
-    };
-    let radius = diameter / 2.0 + edge_clearance;
-    circle_inside_rect_with_grid(location, radius, rect, grid)
 }
 
 /// Return whether feature bounds are fully inside the rectangular board.
@@ -139,25 +119,6 @@ pub(super) fn feature_bounds_inside_rect_margin_with_grid(
         && exact_lt_with_grid(feature_max.y, max.y - margin, grid)
 }
 
-/// Test-only finite keepout comparison after binary64 radius arithmetic.
-#[cfg(test)]
-fn circle_inside_rect_with_grid(
-    center: [f64; 2],
-    radius: f64,
-    rect: &Rect<f64>,
-    grid: SourceGridFacts,
-) -> bool {
-    let min = rect.min();
-    let max = rect.max();
-    // This predicate can skip later CSG work for clearly interior drill
-    // keepouts, so its comparisons must remain certified. Keep parser source-
-    // grid facts with geometric objects until the predicate selects arithmetic.
-    exact_ge_with_grid(center[0] - radius, min.x, grid)
-        && exact_le_with_grid(center[0] + radius, max.x, grid)
-        && exact_ge_with_grid(center[1] - radius, min.y, grid)
-        && exact_le_with_grid(center[1] + radius, max.y, grid)
-}
-
 /// Require a certified non-strict lower bound on the supplied finite value.
 fn exact_ge_with_grid(left: f64, right: f64, grid: SourceGridFacts) -> bool {
     exact_cmp_with_grid(left, right, grid)
@@ -200,8 +161,9 @@ fn exact_cmp_with_grid(left: f64, right: f64, grid: SourceGridFacts) -> Option<s
 #[cfg(test)]
 mod tests {
     use crate::LayerMetadata;
+    use crate::checks::drill::{drill_keepout_inside_rect, drill_radius_with_clearance};
     use crate::geometry::{SourceUnit, polygons_to_profile, rect_polygon};
-    use crate::kicad::CopperKind;
+    use crate::kicad::{CopperKind, DrillFeature};
 
     use super::*;
 
@@ -378,7 +340,8 @@ mod tests {
         }
     }
 
-    /// Check a central finite keepout under Excellon source metadata.
+    /// The Excellon grid admits a rectangular outline and the native
+    /// drill with a 0.25 mm margin fits well inside it.
     #[test]
     fn drill_keepout_inside_rect_accepts_retained_excellon_grid() {
         let outline = region_rect([50.0, 50.0], [100.0, 100.0]);
@@ -394,9 +357,32 @@ mod tests {
             plated: false,
         };
         let grid = SourceGridFacts::source_grid(SourceUnit::Excellon, 1_000);
+        let radius = drill_radius_with_clearance(&drill, &crate::scalar::scalar("0.25")).unwrap();
+        assert!(drill_keepout_inside_rect(&drill, &rect, &radius));
+        let retained = axis_aligned_outline_rect_with_grid(&outline, grid).unwrap();
+        assert!(drill_keepout_inside_rect(&drill, &retained, &radius));
+    }
 
-        assert!(drill_keepout_inside_rect_with_grid(
-            &drill, &rect, 0.25, grid
-        ));
+    /// A center just outside a tangent position rounds to the tangent
+    /// coordinate. The exact disk crosses the left edge by 10^-40 mm.
+    #[test]
+    fn report_anchor_cannot_certify_a_drill_keepout() {
+        let outline = region_rect([50.0, 50.0], [100.0, 100.0]);
+        let grid = SourceGridFacts::source_grid(SourceUnit::Excellon, 1_000);
+        let rect = axis_aligned_outline_rect_with_grid(&outline, grid).unwrap();
+        let mut drill = DrillFeature {
+            location: [
+                crate::Scalar::one() - crate::scalar::scalar("1e-40"),
+                50.into(),
+            ],
+            diameter: 1.into(),
+            net: None,
+            plated: false,
+        };
+        let radius = drill_radius_with_clearance(&drill, &crate::scalar::scalar("0.5")).unwrap();
+        assert_eq!(drill.try_location_f64().unwrap(), [1., 50.]);
+        assert!(!drill_keepout_inside_rect(&drill, &rect, &radius));
+        drill.location[0] = crate::Scalar::one();
+        assert!(drill_keepout_inside_rect(&drill, &rect, &radius));
     }
 }

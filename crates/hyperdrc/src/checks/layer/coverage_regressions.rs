@@ -22,8 +22,8 @@ fn erode_the_copper_union() {
     for hits in [
         paste_overhang("P", &aperture, "C", &copper, &margin, &0.into()),
         solder_mask_expansion("C", &copper, "M", &aperture, &margin, &0.into()),
-        paste_overhang_from_features("P", &aperture, "C", &features, &margin, &0.into()),
-        solder_mask_expansion_from_features("C", &features, "M", &aperture, &margin, &0.into()),
+        paste_overhang_from_features("P", &aperture, "C", features, &margin, &0.into()),
+        solder_mask_expansion_from_features("C", features, "M", &aperture, &margin, &0.into()),
     ] {
         assert!(hits.is_empty(), "{hits:?}");
     }
@@ -37,7 +37,7 @@ fn unresolved_feature_margin() {
     let cosine = Scalar::e().cos();
     let unknown =
         crate::test_support::terminal_zero(&sine * &sine + &cosine * &cosine - Scalar::one());
-    let hits = paste_overhang_from_features("P", &land, "C", &[&land], &unknown, &0.into());
+    let hits = paste_overhang_from_features("P", &land, "C", [&land], &unknown, &0.into());
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert_eq!(hits[0].check, "geometry-uncertainty");
     assert_eq!(hits[0].layers, ["P", "C"]);
@@ -124,7 +124,7 @@ fn erosion_keeps_the_outer_defect_and_the_inner_hole() {
     let run = |limit: i32| {
         solder_mask_expansion_from_features(
             "C",
-            &[&left, &right],
+            [&left, &right],
             "M",
             &land,
             &scalar("-0.5"),
@@ -166,10 +166,10 @@ fn validate_every_feature_even_for_empty_subjects() {
     let land = strip(0., 4.);
     for hits in [
         paste_mask_alignment("P", &empty, "M", &failed, &0.into()),
-        paste_overhang_from_features("P", &land, "C", &[&land, &failed], &0.into(), &0.into()),
+        paste_overhang_from_features("P", &land, "C", [&land, &failed], &0.into(), &0.into()),
         solder_mask_expansion_from_features(
             "C",
-            &[&land, &failed],
+            [&land, &failed],
             "M",
             &empty,
             &scalar("-0.5"),
@@ -194,10 +194,24 @@ fn validate_every_feature_even_for_empty_subjects() {
 fn retained_features_define_the_cover() {
     let land = strip(0., 2.);
     let paste = |features: &[&PcbRegion]| {
-        paste_overhang_from_features("P", &land, "C", features, &0.into(), &0.into())
+        paste_overhang_from_features(
+            "P",
+            &land,
+            "C",
+            features.iter().copied(),
+            &0.into(),
+            &0.into(),
+        )
     };
     let mask = |features: &[&PcbRegion]| {
-        solder_mask_expansion_from_features("C", features, "M", &land, &0.into(), &0.into())
+        solder_mask_expansion_from_features(
+            "C",
+            features.iter().copied(),
+            "M",
+            &land,
+            &0.into(),
+            &0.into(),
+        )
     };
     for (hits, check, layers) in [
         (paste(&[]), "paste-aperture-overhang", ["P", "C"]),
@@ -211,4 +225,102 @@ fn retained_features_define_the_cover() {
     }
     assert!(mask(&[&land]).is_empty());
     assert!(paste(&[&land]).is_empty());
+}
+
+/// Fail the index-input layout deterministically without attempting
+/// a large allocation. The layer guard must discard an earlier warning
+/// and retain the failed operation. A fresh ordinary request still works.
+#[test]
+fn coverage_reservation_failure_blocks_publication() {
+    use crate::geometry::Rect;
+    use crate::operations::buffer;
+    use std::error::Error as _;
+    let allocate = |count| buffer::<Option<Rect<f64>>>(count, "coverage-index-inputs", Some("P"));
+    let error = allocate(usize::MAX).unwrap_err();
+    assert!(matches!(
+        error.cause,
+        Some(crate::PcbGeometryCause::Reservation(_))
+    ));
+    assert!(
+        error
+            .source()
+            .unwrap()
+            .is::<std::collections::TryReserveError>()
+    );
+    let findings =
+        crate::checks::review_layers("paste-aperture-overhang", &["P", "C"], |findings| {
+            let land = strip(0., 2.);
+            findings.extend(paste_overhang_from_features(
+                "P",
+                &land,
+                "C",
+                [],
+                &0.into(),
+                &0.into(),
+            ));
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].check, "paste-aperture-overhang");
+            allocate(usize::MAX)?;
+            Ok(())
+        });
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].check, "geometry-uncertainty");
+    assert_eq!(findings[0].layers, ["P", "C"]);
+    assert!(
+        findings[0]
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("coverage-index-inputs for P")
+    );
+    assert!(allocate(4).unwrap().capacity() >= 4);
+}
+
+/// Consume a non-cloneable stream once, including repeated occurrences.
+/// A negative margin must join adjacent pieces before erosion.
+#[test]
+fn streamed_covers_preserve_seams_and_source_order() {
+    let left = strip(-1., 2.);
+    let right = strip(1., 2.);
+    let aperture = strip(0., 0.5);
+    for margin in ["0", "0.5", "-0.5"] {
+        let mut calls = 0;
+        let mut pieces = [&left, &right, &left].into_iter();
+        let inputs = std::iter::from_fn(|| {
+            calls += 1;
+            pieces.next()
+        });
+        let hits =
+            paste_overhang_from_features("P", &aperture, "C", inputs, &scalar(margin), &0.into());
+        assert_eq!(calls, 4);
+        if margin == "-0.5" {
+            // Only two end strips, each 0.5 by 0.5. No gap at the shared edge.
+            assert_eq!(hits.len(), 1, "{hits:?}");
+            assert_eq!(hits[0].polygons.len(), 2);
+            for p in &hits[0].polygons {
+                assert_eq!(p.area, 0.25);
+            }
+        } else {
+            assert!(hits.is_empty(), "{hits:?}");
+        }
+    }
+}
+
+/// An invalid first source prevents polling later lands or publishing
+/// a false gap. The nonnegative branch needs no buffered feature list.
+#[test]
+fn coverage_stream_stops_on_failed_source() {
+    let land = strip(0., 2.);
+    let bad = empty_profile(None).with_exact_construction_error("first cover failed");
+    let inputs = std::iter::once(&bad).chain(std::iter::from_fn(|| panic!("polled after failure")));
+    let hits = solder_mask_expansion_from_features("C", inputs, "M", &land, &0.into(), &0.into());
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].check, "geometry-uncertainty");
+    assert!(
+        hits[0]
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("first cover failed")
+    );
 }

@@ -116,10 +116,13 @@ enum OriginalRings {
         Arc<[LineString<f64>]>,
     ),
     /// A single source ring with exact coordinates before regularization.
-    Exact(
+    Exact {
         /// Preserve subdivisions and self contacts for outline rules.
-        Arc<Contour2>,
-    ),
+        contour: Arc<Contour2>,
+        /// First failed source vertex projection, retained through placement
+        /// independently of native material and traversal.
+        report_failure: Option<Arc<crate::PcbGeometryUncertainty>>,
+    },
 }
 
 /// Retain source edges through rigid placement without rounding any join.
@@ -203,9 +206,20 @@ impl Polygon<f64> {
         };
         let report = points
             .iter()
-            .map(|p| crate::projection::report_point(p).map(|[x, y]| Coord { x, y }))
+            .enumerate()
+            .map(|(index, p)| {
+                crate::projection::report_point(p)
+                    .map(|[x, y]| Coord { x, y })
+                    .map_err(|mut error| {
+                        error.detail = format!("source vertex {index}: {}", error.detail);
+                        error
+                    })
+            })
             .collect::<Result<Vec<_>, _>>();
-        let mut vertices = report.unwrap_or_default();
+        let (mut vertices, report_failure) = match report {
+            Ok(vertices) => (vertices, None),
+            Err(error) => (Vec::new(), Some(Arc::new(error))),
+        };
         if points.first() != points.last()
             && let Some(first) = vertices.first().copied()
         {
@@ -213,7 +227,10 @@ impl Polygon<f64> {
         }
         let mut polygon = Self::from_exact_region(fill, LineString(vertices), vec![]);
         polygon.outline = OutlineSource::Mapped(Arc::new(MappedOutline {
-            rings: OriginalRings::Exact(Arc::new(contour)),
+            rings: OriginalRings::Exact {
+                contour: Arc::new(contour),
+                report_failure,
+            },
             rotation: [Real::one(), Real::zero()],
             origin: [Real::zero(), Real::zero()],
         }));
@@ -269,16 +286,26 @@ impl Polygon<f64> {
 
     /// Reject absent or nonfinite drawings before publishing a retained report. A
     /// native measurement can still succeed without exterior vertices.
+    /// Relabel retained failures with the supplied layer while keeping
+    /// the original operation, point index and typed cause.
     pub(crate) fn require_report(
         &self,
         source: Option<&str>,
     ) -> Result<(), crate::PcbGeometryUncertainty> {
-        if let OutlineSource::Unsampled(error) = &self.outline {
-            return Err(crate::operations::failure(
-                &error.operation,
-                source,
-                &error.detail,
-            ));
+        let failure = match &self.outline {
+            OutlineSource::Unsampled(error) => Some(error),
+            OutlineSource::Mapped(mapped) => match &mapped.rings {
+                OriginalRings::Exact { report_failure, .. } => report_failure.as_ref(),
+                OriginalRings::Dyadic(_) => None,
+            },
+            OutlineSource::Input | OutlineSource::Native => None,
+        };
+        if let Some(error) = failure {
+            let mut error = error.as_ref().clone();
+            if let Some(source) = source {
+                error.source = Some(source.to_owned());
+            }
+            return Err(error);
         }
         if self.exterior.0.is_empty() {
             return Err(crate::operations::failure(
@@ -319,7 +346,7 @@ impl Polygon<f64> {
     /// Report coordinates can coincide even for distinct source vertices.
     pub(crate) fn source_contour(&self) -> Option<&Contour2> {
         if let OutlineSource::Mapped(source) = &self.outline
-            && let OriginalRings::Exact(contour) = &source.rings
+            && let OriginalRings::Exact { contour, .. } = &source.rings
         {
             return Some(contour);
         }
@@ -334,7 +361,7 @@ impl Polygon<f64> {
             OutlineSource::Input => Some((&self.exterior, &self.interiors)),
             OutlineSource::Mapped(source) => match &source.rings {
                 OriginalRings::Dyadic(rings) => rings.split_first(),
-                OriginalRings::Exact(_) => None,
+                OriginalRings::Exact { .. } => None,
             },
         }
     }
@@ -406,11 +433,11 @@ impl Polygon<f64> {
     pub fn try_exact_region(&self) -> Result<&CurveRegion2, crate::PcbGeometryUncertainty> {
         crate::operations::evaluate("polygon-native-handoff", None, || {
             if let Some(detail) = self.exact_construction_error() {
-                return Err(crate::PcbGeometryUncertainty {
-                    operation: "polygon-native-handoff".into(),
-                    source: None,
-                    detail: format!("input exact-region construction failed: {detail}"),
-                });
+                return Err(crate::operations::failure(
+                    "polygon-native-handoff",
+                    None,
+                    format!("input exact-region construction failed: {detail}"),
+                ));
             }
             Ok(self.region.as_ref())
         })

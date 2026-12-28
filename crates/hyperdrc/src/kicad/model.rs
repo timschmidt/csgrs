@@ -1,5 +1,7 @@
 //! Source features used by board-level design checks. Copper retains its layer,
 //! net, anchor and native region until a check requests an aggregate layer.
+//! Required markers use checked nearest-even binary64 rounding. Rounded
+//! coordinates can coincide and cannot decide native distance or contact.
 
 use std::collections::BTreeMap;
 
@@ -38,30 +40,15 @@ pub struct CopperFeature {
 }
 
 impl CopperFeature {
-    /// Project an exact feature anchor for finite report, polygon, or spatial-index adapters.
-    pub(crate) fn location_f64_compatibility(&self) -> Option<[f64; 2]> {
-        Some([
-            self.location[0]
-                .to_f64_lossy()
-                .filter(|coordinate| coordinate.is_finite())?,
-            self.location[1]
-                .to_f64_lossy()
-                .filter(|coordinate| coordinate.is_finite())?,
-        ])
-    }
-
-    /// Project the anchor for finite output after checking source geometry and the shared work budget.
+    /// Check source construction before rounding the anchor to a finite
+    /// nearest-even report marker. A denied operation or failed coordinate
+    /// blocks the marker. This cannot establish membership in the region.
     pub(crate) fn try_location_f64(&self) -> Result<[f64; 2], PcbGeometryUncertainty> {
-        crate::operations::evaluate("copper-feature-location", Some(&self.layer), || {
-            self.region
-                .ensure_exact_geometry("copper-feature-location")?;
-            self.location_f64_compatibility().ok_or_else(|| {
-                crate::operations::failure(
-                    "copper-feature-location",
-                    Some(&self.layer),
-                    "exact feature anchor has no finite report location",
-                )
-            })
+        let operation = "copper-feature-location";
+        let source = Some(self.layer.as_str());
+        crate::operations::evaluate(operation, source, || {
+            self.region.ensure_exact_geometry(operation)?;
+            crate::projection::report_coordinates(&self.location, operation, source)
         })
     }
 }
@@ -96,38 +83,14 @@ pub struct DrillFeature {
 }
 
 impl DrillFeature {
-    /// Round each center coordinate to binary64 for compatibility consumers, returning `None` on failed or nonfinite conversion.
-    pub(crate) fn location_f64_compatibility(&self) -> Option<[f64; 2]> {
-        Some([
-            self.location[0]
-                .to_f64_lossy()
-                .filter(|coordinate| coordinate.is_finite())?,
-            self.location[1]
-                .to_f64_lossy()
-                .filter(|coordinate| coordinate.is_finite())?,
-        ])
-    }
-
-    /// Project an exact drill center for finite report, polygon, or spatial-index adapters.
+    /// Round the native center to a finite nearest-even report marker.
+    /// Propagate work denial and coordinate failures. Diameter and plating
+    /// play no role in locating the marker. Keep the native center for checks.
     pub(crate) fn try_location_f64(&self) -> Result<[f64; 2], PcbGeometryUncertainty> {
-        crate::operations::evaluate("drill-location", None, || {
-            self.location_f64_compatibility().ok_or_else(|| {
-                crate::operations::failure(
-                    "drill-location",
-                    None,
-                    "exact drill center has no finite report location",
-                )
-            })
+        let operation = "drill-location";
+        crate::operations::evaluate(operation, None, || {
+            crate::projection::report_coordinates(&self.location, operation, None)
         })
-    }
-
-    /// Project a diameter for the test-only rectangular keepout comparison.
-    /// Return `None` on failed or nonfinite conversion without checking the sign.
-    #[cfg(test)]
-    pub(crate) fn diameter_f64_compatibility(&self) -> Option<f64> {
-        self.diameter
-            .to_f64_lossy()
-            .filter(|diameter| diameter.is_finite())
     }
 }
 

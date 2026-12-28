@@ -184,13 +184,33 @@ struct RegionViews {
     exact_component_regions: OnceLock<Vec<Arc<CurveRegion2>>>,
 }
 
-/// Exact geometry operation that could not be certified for a PCB check.
+/// Underlying failure retained when a PCB operation can identify its cause.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PcbGeometryCause {
+    /// A required point marker could not be rounded to finite binary64.
+    ReportCoordinate {
+        /// Position in the source pair, zero for X and one for Y.
+        axis: usize,
+        /// Original rounding or refinement failure.
+        problem: hyperreal::Problem,
+    },
+    /// Capacity overflow or allocator refusal while preparing a geometry buffer.
+    Reservation(
+        /// Original reservation failure, before publishing any partial buffer.
+        std::collections::TryReserveError,
+    ),
+}
+
+/// Geometry operation or required report that could not be certified for a PCB check.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PcbGeometryUncertainty {
     /// Stable operation family.
     pub operation: String,
     /// Caller-owned layer or source name, when attached to the region.
     pub source: Option<String>,
+    /// Typed source for checked point projections and buffer reservations.
+    /// Other engine failures can supply only a diagnostic.
+    pub cause: Option<PcbGeometryCause>,
     /// Geometry-engine explanation retained for review.
     pub detail: String,
 }
@@ -213,7 +233,15 @@ impl Display for PcbGeometryUncertainty {
     }
 }
 
-impl std::error::Error for PcbGeometryUncertainty {}
+impl std::error::Error for PcbGeometryUncertainty {
+    /// Expose the underlying failure independently of its layer and diagnostic.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self.cause.as_ref()? {
+            PcbGeometryCause::ReportCoordinate { problem, .. } => Some(problem),
+            PcbGeometryCause::Reservation(error) => Some(error),
+        }
+    }
+}
 
 impl PcbRegion {
     /// Attach PCB layer metadata to a native filled region.
@@ -339,11 +367,10 @@ impl PcbRegion {
     /// A successful check here says nothing about the current work budget.
     fn ensure_constructed(&self, operation: &str) -> Result<(), PcbGeometryUncertainty> {
         match self.exact_construction_error() {
-            Some(detail) => Err(PcbGeometryUncertainty {
-                operation: operation.to_string(),
-                source: self.metadata.as_ref().map(|metadata| metadata.name.clone()),
-                detail: format!("input exact-region construction failed: {detail}"),
-            }),
+            Some(detail) => Err(self.geometry_uncertainty(
+                operation,
+                format!("input exact-region construction failed: {detail}"),
+            )),
             None => Ok(()),
         }
     }
@@ -381,11 +408,13 @@ impl PcbRegion {
 
     /// Capture a displayable engine failure with this operand's label and the failed operation.
     fn geometry_uncertainty(&self, operation: &str, error: impl Display) -> PcbGeometryUncertainty {
-        PcbGeometryUncertainty {
-            operation: operation.to_string(),
-            source: self.metadata.as_ref().map(|metadata| metadata.name.clone()),
-            detail: error.to_string(),
-        }
+        operations::failure(
+            operation,
+            self.metadata
+                .as_ref()
+                .map(|metadata| metadata.name.as_str()),
+            error,
+        )
     }
 }
 
