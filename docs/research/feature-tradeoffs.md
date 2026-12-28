@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC density windows (28 December 2026)
+
+Keep the checked grid storage and the single rounding of the displayed
+window area. On `3d04be091`, a refused 3,848-byte span allocation
+aborted a 37-layer check. The new check reports geometry uncertainty
+and can retry. On finite inputs, one reported area changed by one ulp
+and a wide, thin window regained its correctly located warning.
+
+For an ordinary comparison, the first layer covered the left half and
+the second covered every unit cell. Full debug output matched byte for
+byte, including the ordered markers and report IDs for two and 128
+warnings. The independent checks used the known right-half cells.
+Nine alternating debug pairs on one CPU measured whole warmed calls
+under the counting allocator. Peak is additional live requested bytes
+above the warm baseline. Traffic is requested bytes per call.
+
+| Grid | Calls per sample | Traffic before → after | Peak before → after | Median µs per sample before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 2 × 2 | 40 | 10,664 → 10,232 | 5,330 → 5,186 | 36,635 → 36,683 |
+| 16 × 16 | 2 | 570,052 → 548,308 | 99,560 → 99,416 | 91,868 → 81,034 |
+
+The queue reserves one position per piece and windows reuse a single
+totals array. The linked development probe grew from 55,822,440 to
+55,849,376 bytes. Builds ran concurrently and timing ranges overlapped.
+These samples establish neither a release speedup nor a general resource
+bound. Revisit sparse and heavily fragmented layers with native clipping.
+See [the audit record](rustdoc-audit.md#hyperdrc-density-windows-28-december-2026).
+
 ### HyperDRC drawing area (28 December 2026)
 
 Keep the checked area for profile reports. On `16313dea6` the public

@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC copper reports (2026-12-28)
+
+Recompute reports with shared check implementation version 26. It
+covers the [profile changes](#hyperdrc-drawing-area-2026-12-28)
+and the following changes to copper review. The execution record schema
+is unchanged.
+
+- Density windows now round area once from the displayed corners.
+  Very wide, thin cells can regain a spatial warning. A collapsed
+  edge or final area outside the positive finite range still blocks
+  that cell. Native eligibility, clipping and thresholds are unchanged.
+- A refused reservation for a comparison table or the density findings
+  list produces a blocking geometry uncertainty. Retry the batch from
+  the same layers. No prefix of warnings represents a completed run.
+
+Review affected finding IDs and waivers, then regenerate any release
+bundle that includes the changed readiness evidence.
+
 ## HyperDRC drawing area (2026-12-28)
 
 | Previous call | Current call |

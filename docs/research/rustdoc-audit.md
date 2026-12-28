@@ -66727,6 +66727,69 @@ Local evidence branch `rustdoc-profile-areas-20261228` at
 `e642837966fd217e47a52cefeaf7a67c96c0f887` retains `docs/evidence/2026-12-28-profile-areas`
 (98 files, 445,613 bytes, digest `fe692bd5106344e7c1044ccc12a1d818c8aa7cd5dcaa8dd476f370a10a0677a9`).
 
+## HyperDRC density windows (28 December 2026)
+
+Followed [profile measurements](#hyperdrc-drawing-area-28-december-2026)
+into the remaining density rectangle constructor on `3d04be091`
+(P6, P19–P20, P25–P27, P29–P30, P35–P37). Reviewed
+`crates/hyperdrc/src/checks/layer/density.rs` through the global rule,
+component admission, sparse sweep, clipping, comparison and report,
+and its `density_regressions.rs` witnesses. Checked the dyadic
+conversion in `region/projection.rs` against its two callers here
+and in `geometry/types.rs`, the corresponding area field in
+`report.rs`, the execution version in `readiness.rs` and the new
+allocation cases in `tests/coverage_reservation.rs`. These are
+scoped reviews.
+
+Two native four-to-one warnings exposed premature width rounding.
+Width 1 + 2^-53 times height 1.5 lost one ulp. Width 2^1024 times
+height 0.5 lost the entire spatial warning. Both now report the
+once-rounded product of exact differences between displayed edges.
+The native decision stays independent. At 2^53 a three-unit
+native width reports four. Tested true final overflow, underflow
+to zero, a collapsed edge, exact ratio equality, cancellation and
+retry. The cancellation control passed before the fix.
+
+Refusing the 3,848-byte span table for 37 layers aborted the
+parent test process. Tested failure and retry for layer names,
+spans, queue, totals and findings growth after four completed
+warnings. Grid failure discards the batch. Individual geometric
+uncertainty still identifies its cell. This does not cover every
+allocation, bound the number of cells or impose a total work cap.
+See [paired probes](feature-tradeoffs.md#hyperdrc-density-windows-28-december-2026)
+for output equality on ordinary grids and measured costs.
+
+Passed 195 focused library tests, 108 integration tests and five
+doctests in debug. Repeated 21 allocation tests and one CLI case
+in release. Passed 11 EasyDuino, 15 workflow and 40 Hypercircuit
+library tests in release. Check version 26 covers profile and
+density drawing area and copper reservations. Verified 1,920
+version-only edits in seven EasyDuino files. Replayed all six
+fast boards. The ordinary snapshot retains earlier results.
+Regenerated the 22-member manufacturing archive and verified only
+160 check versions and dependent digests changed. Omitted full
+CI, the ordinary board pipeline and separate full-fidelity Nano
+aggregation under the owner's waiver.
+
+Formatting and all-feature HyperDRC library and test Clippy passed.
+Nightly Rustdoc checked 1,501 library and 1,507 test-support fields,
+780 private and 592 public derived methods and links on 2,023
+and 655 pages. Matched expanded prose to 2,443 library and 21
+allocator registrations. Passed 15 Rustdoc and 14 interval tests.
+Refreshed five interval locations. Verified 115 integration digests.
+All 1,265 local declarations had literal documentation. Of 104,002
+parsed declarations, 102,184 had literal documentation. Remaining
+modules used 1,815 inner descriptions and three README inclusions.
+Configuration and semantic review continue.
+
+Revalidated the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived sources, commands, serial counts, status and leak
+records. No new upstream execution or finding.
+
+Local evidence branch `rustdoc-density-windows-20261228` at
+`2099a58b3e19c4fbac354729e41df928f7277305` retains `docs/evidence/2026-12-28-density-windows`
+(87 files, 357,094 bytes, digest `5309056f5c3fab9828953fe865ae38de384cff5d40d97ecd9f35a5f5e4bedf96`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67327,9 +67390,10 @@ into retained fragments, contour caches and the other paths
 publishing materialized curves. Follow
 [display ownership](#projected-measurements-and-display-ownership-28-december-2026)
 through touching or crossing sampled loops in SVG export.
-Follow [HyperDRC drawing area](#hyperdrc-drawing-area-28-december-2026)
-into density windows, finding totals, quantization, baseline matching
-and publication of caller-supplied shapes. Check cold allocation
+Follow [density windows](#hyperdrc-density-windows-28-december-2026)
+into finding totals, quantization, baseline matching and publication
+of caller-supplied shapes. Check nonfinite values and integer saturation
+in both `report.rs` and `baseline.rs`. Revisit cold allocation
 traffic on large sampled drawings and repeated collections.
 Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)

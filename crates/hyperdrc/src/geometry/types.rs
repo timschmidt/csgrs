@@ -818,12 +818,7 @@ pub(super) fn rounded_report_area(
                 total -= magnitude(hole);
             }
         }
-        total
-            .to_f64_rounded(0)
-            .map_err(|problem| crate::PcbGeometryUncertainty {
-                cause: Some(crate::PcbGeometryCause::ReportArea(problem)),
-                ..crate::operations::failure(operation, source, "report area is not finite")
-            })
+        crate::projection::round_drawing_area(&total, operation, source)
     })?;
     if let Some(cache) = cache {
         let _ = cache.set(rounded);

@@ -68,6 +68,22 @@ pub(crate) fn report_point(point: &[Scalar; 2]) -> Result<[f64; 2], PcbGeometryU
     })
 }
 
+/// Round a completed dyadic area of projected vertices to nearest
+/// binary64 with ties to even. Exact rationals need no refinement.
+/// Preserve the operation and source on overflow. A tiny positive
+/// area can round to zero, which individual reports may disallow.
+pub(crate) fn round_drawing_area(
+    area: &Scalar,
+    operation: &str,
+    source: Option<&str>,
+) -> Result<f64, PcbGeometryUncertainty> {
+    area.to_f64_rounded(0)
+        .map_err(|problem| PcbGeometryUncertainty {
+            cause: Some(crate::PcbGeometryCause::ReportArea(problem)),
+            ..failure(operation, source, "report area is not finite")
+        })
+}
+
 /// Enclose a scalar outward in binary64. Exact rationals convert directly. Other scalars require a certified rational interval at precision −64. Missing or unrepresentable bounds yield None.
 pub(crate) fn finite_enclosure(value: &Scalar) -> Option<[f64; 2]> {
     if let Some(value) = value.exact_rational_ref() {

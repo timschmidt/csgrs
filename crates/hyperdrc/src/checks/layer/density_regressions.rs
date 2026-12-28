@@ -320,3 +320,111 @@ fn exclude_the_whole_grid_only_after_validation() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].check, "geometry-uncertainty");
 }
+
+/// Compare full copper against a central quarter-width strip inside
+/// a single trimmed window. Supply the side in the native scalar domain
+/// so a width beyond the binary64 range is still an admissible input.
+fn trimmed_window(left: f64, right: f64, height: f64, side: Scalar) -> Vec<Violation> {
+    let narrow = square(left * 0.25, 0., right * 0.25, height);
+    let full = square(left, 0., right, height);
+    let layers = [
+        ("A".into(), region("A", vec![narrow])),
+        ("B".into(), region("B", vec![full])),
+    ];
+    local_copper_density_readiness(&layers, &side, &3.into(), &0.into())
+}
+
+/// The width 2^1024 overflows by itself, but multiplication by the
+/// clipped height of one half gives a finite report and a centered marker.
+#[test]
+fn density_window_survives_width_overflow() {
+    let edge = 2_f64.powi(1023);
+    let side = Scalar::try_from(edge).unwrap() * Scalar::from(2);
+    let rows = trimmed_window(-edge, edge, 0.5, side);
+    let row = warning(&rows, ["A", "B"]);
+    assert_eq!(row.total_area, edge);
+    assert_eq!(row.locations, [[0., 0.25]]);
+    assert_eq!(
+        row.polygons[0].exterior,
+        [
+            [-edge, 0.],
+            [edge, 0.],
+            [edge, 0.5],
+            [-edge, 0.5],
+            [-edge, 0.]
+        ]
+    );
+}
+
+/// The width is halfway between 1 and its successor. Multiplying by
+/// 3/2 first moves the product three quarters of an ulp above 1.5.
+#[test]
+fn density_window_rounds_once() {
+    let left = -2_f64.powi(-53);
+    let rows = trimmed_window(left, 1., 1.5, 2.into());
+    let row = warning(&rows, ["A", "B"]);
+    let expected = 1.5 + f64::EPSILON;
+    assert_eq!(row.polygons[0].area, expected);
+    assert_eq!(row.total_area, expected);
+    assert_eq!(row.polygons[0].exterior[0], [left, 0.]);
+    assert!(row.message.as_deref().unwrap().contains("4.000"));
+}
+
+/// A width of three at 2^53 projects to four. Classify by the
+/// native 3:3/4 fill and publish the area of the emitted rectangle.
+#[test]
+fn density_window_uses_projected_corners_after_the_native_decision() {
+    let left = 2_f64.powi(53);
+    let center = Scalar::try_from(left).unwrap() + scalar("1.5");
+    let land = |width| {
+        PcbRegion::new(
+            crate::geometry::rectangle_region(
+                &[center.clone(), scalar("0.5")],
+                &[width, 1.into()],
+                &0.into(),
+            )
+            .unwrap(),
+            None,
+        )
+    };
+    let layers = [
+        ("A".into(), land(scalar("0.75"))),
+        ("B".into(), land(3.into())),
+    ];
+    let run = |limit| local_copper_density_readiness(&layers, &4.into(), &limit, &0.into());
+    assert!(run(4.into()).is_empty());
+    let rows = run(3.into());
+    let row = warning(&rows, ["A", "B"]);
+    assert_eq!(row.locations, [[left + 2., 0.5]]);
+    assert_eq!(row.polygons[0].exterior[0], [left, 0.]);
+    assert_eq!(row.polygons[0].exterior[2], [left + 4., 1.]);
+    assert_eq!(row.total_area, 4.);
+}
+
+/// Underflow at an even tie and genuine overflow both prevent a
+/// positive finite spatial warning. Neither case erases the cell.
+#[test]
+fn density_window_preserves_unrepresentable_area_failures() {
+    for (edge, height) in [(f64::from_bits(4), 0.0625), (2_f64.powi(1023), 2.)] {
+        let rows = trimmed_window(
+            -edge,
+            edge,
+            height,
+            Scalar::try_from(edge).unwrap() * Scalar::from(2) + Scalar::one(),
+        );
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.check, "geometry-uncertainty");
+        assert_eq!(row.severity, Severity::Error);
+        assert_eq!(row.layers, ["A", "B"]);
+        assert_eq!(row.subjects[0].kind, "density-window");
+        assert_eq!(row.subjects[0].id, "0,0");
+        assert!(row.polygons.is_empty() && row.locations.is_empty());
+        assert!(
+            row.message
+                .as_deref()
+                .unwrap()
+                .contains("density-window-report")
+        );
+    }
+}

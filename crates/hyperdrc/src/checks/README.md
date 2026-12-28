@@ -308,10 +308,27 @@ The check clips native curves and retains holes. A warning requires
 a difference of at least 50 percentage points and a ratio above the
 limit. For example, 75% versus 25% passes a ratio limit of three, and
 75% versus zero exceeds any finite limit. A warning marks the entire
-window. Its area describes that window in report coordinates.
+window. The marker rounds the native center. The rectangle rounds its
+corners independently, so its midpoint can differ from the marker.
+The report subtracts those displayed coordinates and multiplies the
+differences as exact binary fractions, then rounds the area once to
+binary64. For example, an exact width of three starting at 2^53
+displays as four. A window one unit high then reports four square
+units. The density calculation still uses three.
 
-A required source or grid failure blocks the comparison. A failed
-window measurement or display conversion produces geometry uncertainty
+A collapsed edge, a final area rounding to zero or area overflow
+blocks the spatial warning. A width outside binary64 can still yield
+a valid area when the corners and final product are representable.
+
+A required source or grid failure blocks the comparison. Refusal to
+reserve the layer table, component list, grid spans, queue, candidate
+list, totals or result list discards the batch, including any earlier
+warnings. Retry from the same layers when resources permit. The grid
+queues one position per component and skips gaps. There is no cap
+on visited cells. Scalar storage, native geometry, diagnostic strings
+and reporting failures can allocate separately.
+
+A failed window measurement or display conversion produces geometry uncertainty
 for that window. Other windows can still report unless the shared
 work budget fails. These rules screen for manufacturing risk and
 cannot predict plating thickness or etch compensation.

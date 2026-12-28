@@ -750,7 +750,8 @@ It defines the exactness, certainty, boundary, cache, validation, and evidence
 requirements shared by the Hyper crates.
 
 Native copper aggregation keeps checked source geometry and diagnostics
-independent of report coordinates. Readiness implementation version 25
-covers stroke width underflow and report buffer failures. Recompute
-older reports and review changed findings and waivers. See the
-[caller migration](../../docs/MIGRATIONS.md#hyperdrc-sampled-widths-and-report-allocation-2026-12-27).
+independent of report coordinates. Readiness implementation version 26
+covers single rounding of profile and density window areas and checked
+storage for copper comparisons. Recompute earlier reports and review
+changed findings and waivers. See the
+[caller migration](../../docs/MIGRATIONS.md#hyperdrc-copper-reports-2026-12-28).

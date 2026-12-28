@@ -169,7 +169,7 @@ pub struct FindingSubject {
 pub struct ViolationPolygon {
     /// Reported square millimeters. Profile exports round the exact
     /// area of the stored chords once, after subtracting holes. Density
-    /// windows multiply displayed side lengths. Callers can also supply
+    /// windows likewise round once from the displayed corners. Callers can supply
     /// this field directly. It can differ from native material area and
     /// contributes to finding identity after quantization.
     pub area: f64,

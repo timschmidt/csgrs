@@ -9,9 +9,9 @@ use super::duplicates::overlap_area_upper_bound;
 use super::sanity::subject;
 use crate::checks::measurements::{bounds_center, report_point};
 use crate::checks::{geometry_uncertainty_violation, intersection_for_check, review_layers};
-use crate::geometry::{axis_aligned_rectangle, rectangle_region};
-use crate::operations::failure;
-use crate::projection::NativeProfile;
+use crate::geometry::{axis_aligned_rectangle, exact_real, rectangle_region};
+use crate::operations::{buffer, collect_buffer, failure, reservation_failure, reserve};
+use crate::projection::{NativeProfile, round_drawing_area};
 use crate::report::{Severity, Violation, ViolationPolygon};
 use crate::scalar::{half, try_compare, try_divide};
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
@@ -21,12 +21,30 @@ use std::collections::BinaryHeap;
 /// Rule identifier shared by local warnings and inconclusive measurements.
 const LOCAL: &str = "local-copper-density-readiness";
 
+/// Preserve input order for batch failures. A refused name table fails
+/// before the rule runs. Building the error itself still needs storage.
+fn review_copper_layers(
+    check: &str,
+    layers: &[(String, PcbRegion)],
+    body: impl FnOnce(&mut Vec<Violation>) -> Result<(), PcbGeometryUncertainty>,
+) -> Vec<Violation> {
+    let names = layers.iter().map(|(name, _)| name.as_str());
+    match collect_buffer(names, "copper-layer-names", None) {
+        Ok(names) => review_layers(check, &names, body),
+        Err(error) => vec![geometry_uncertainty_violation(
+            check,
+            layers.iter().map(|(name, _)| name.clone()).collect(),
+            error,
+        )],
+    }
+}
+
 /// Compare positive filled areas strictly above `min_area` in squared
 /// input units. With at least two eligible layers, warn if the largest
 /// area divided by the smallest exceeds `max_imbalance_ratio`. The first
 /// input at each extreme wins ties. The warning has no spatial extent.
 ///
-/// A failed source, integral, comparison, division or shared work scope
+/// A failed source, table reservation, integral, comparison, division or shared work scope
 /// makes the comparison inconclusive under STRICT. No layer can drop out
 /// because a required measurement failed. See [`local_copper_density_readiness`]
 /// for imbalances that cancel across a whole board.
@@ -35,16 +53,13 @@ pub fn copper_balance(
     max_imbalance_ratio: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    let layer_names = copper_layers
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .collect::<Vec<_>>();
-    review_layers("copper-balance-readiness", &layer_names, |findings| {
+    review_copper_layers("copper-balance-readiness", copper_layers, |findings| {
         let mut measured = Vec::new();
         for (name, region) in copper_layers {
             let area = region.try_area()?;
             if try_compare(&area, min_area)?.is_gt() && try_compare(&area, &Scalar::zero())?.is_gt()
             {
+                reserve(&mut measured, 1, "copper-balance-areas", Some(name))?;
                 measured.push((name, area));
             }
         }
@@ -105,7 +120,14 @@ pub fn copper_balance(
 /// zero is unbounded. Resolve ties by first sparse and last dense input.
 /// This screens for process risk without modeling etch or plating.
 ///
-/// Grid and source failures block the comparison. A failed clip, integral,
+/// The marker rounds the native center independently of the corners.
+/// The display area rounds once from the exact product of differences
+/// of the displayed corners. A collapsed edge, overflow or an area
+/// rounding to zero prevents a spatial warning.
+///
+/// Grid and source failures block the comparison, including refusal to
+/// reserve the outer tables or grow the findings list. Scalars, names and
+/// diagnostics may allocate separately. A failed clip, integral,
 /// threshold decision or finite report blocks its cell and produces geometry
 /// uncertainty. Shared work denial rejects the batch under STRICT. Storage
 /// scales with components, layers and findings. Time also depends on the
@@ -116,12 +138,8 @@ pub fn local_copper_density_readiness(
     max_density_ratio: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    let names: Vec<_> = copper_layers
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .collect();
-    review_layers(LOCAL, &names, |findings| {
-        if names.len() < 2 || try_compare(window_size, &Scalar::zero())?.is_le() {
+    review_copper_layers(LOCAL, copper_layers, |findings| {
+        if copper_layers.len() < 2 || try_compare(window_size, &Scalar::zero())?.is_le() {
             return Ok(());
         }
         let mut grid = DensityGrid::default();
@@ -191,6 +209,7 @@ impl<'a> DensityGrid<'a> {
             } else {
                 self.extent = Some(bounds.clone());
             }
+            reserve(&mut self.pieces, 1, "density-grid-pieces", Some(name))?;
             self.pieces.push(Piece {
                 layer: self.layers.len(),
                 region,
@@ -200,6 +219,7 @@ impl<'a> DensityGrid<'a> {
             });
         }
         if self.pieces.len() > start {
+            reserve(&mut self.layers, 1, "density-grid-layers", Some(name))?;
             self.layers.push(name);
         }
         Ok(())
@@ -220,7 +240,13 @@ impl<'a> DensityGrid<'a> {
             return Ok(());
         };
         let mut queue = BinaryHeap::new();
-        let mut spans = Vec::with_capacity(self.pieces.len());
+        // Pop a piece before inserting its successor, so the queue never
+        // needs more than one position for each original span.
+        let count = self.pieces.len();
+        let mut spans = buffer(count, "density-grid-spans", None)?;
+        queue
+            .try_reserve_exact(count)
+            .map_err(|e| reservation_failure("density-grid-queue", None, count, e))?;
         for (index, piece) in self.pieces.iter().enumerate() {
             let span = |axis: usize| {
                 let position =
@@ -237,6 +263,8 @@ impl<'a> DensityGrid<'a> {
             spans.push((x, right, top, whole));
         }
 
+        let mut totals = buffer(self.layers.len(), "density-grid-totals", None)?;
+        totals.resize_with(self.layers.len(), Scalar::zero);
         let mut candidates = Vec::new();
         while let Some(Reverse((row, column, _))) = queue.peek().cloned() {
             candidates.clear();
@@ -246,6 +274,7 @@ impl<'a> DensityGrid<'a> {
             {
                 let Reverse((y, x, index)) = queue.pop().expect("peeked candidate");
                 let (left, right, top, whole) = &spans[index];
+                reserve(&mut candidates, 1, "density-grid-candidates", None)?;
                 candidates.push((&self.pieces[index], *whole));
                 if &x + 1 < *right {
                     queue.push(Reverse((y, x + 1, index)));
@@ -269,18 +298,21 @@ impl<'a> DensityGrid<'a> {
                 continue;
             }
             let bounds = [x, y, right, top];
-            match self.window(&candidates, &bounds, &area, limit) {
-                Ok(Some(warning)) => findings.push(warning),
-                Ok(None) => {}
-                Err(error) => findings.push(
-                    error.with_subjects(vec![subject("density-window", format!("{column},{row}"))]),
-                ),
-            }
+            let finding = match self.window(&candidates, &bounds, &area, limit, &mut totals) {
+                Ok(Some(warning)) => warning,
+                Ok(None) => continue,
+                Err(error) => {
+                    error.with_subjects(vec![subject("density-window", format!("{column},{row}"))])
+                }
+            };
+            reserve(findings, 1, "density-grid-findings", None)?;
+            findings.push(finding);
         }
         Ok(())
     }
 
-    /// Add disjoint contributions in input order. Construct the clipping
+    /// Reset every layer total even after a failed clip in the preceding
+    /// cell. Add disjoint contributions in input order. Construct the clipping
     /// rectangle once, lazily, only if a native Boolean is required.
     fn window(
         &self,
@@ -288,6 +320,7 @@ impl<'a> DensityGrid<'a> {
         bounds: &[Scalar; 4],
         area: &Scalar,
         limit: &Scalar,
+        totals: &mut [Scalar],
     ) -> Result<Option<Violation>, Box<Violation>> {
         let error = |error| {
             Box::new(geometry_uncertainty_violation(
@@ -297,7 +330,7 @@ impl<'a> DensityGrid<'a> {
             ))
         };
         let mut window = None;
-        let mut totals = vec![Scalar::zero(); self.layers.len()];
+        totals.fill(Scalar::zero());
         for &(piece, whole) in candidates {
             let contribution = if whole {
                 piece.area.clone()
@@ -325,7 +358,7 @@ impl<'a> DensityGrid<'a> {
             };
             totals[piece.layer] += contribution;
         }
-        self.imbalance(&totals, bounds, area, limit).map_err(error)
+        self.imbalance(totals, bounds, area, limit).map_err(error)
     }
 
     /// Compare areas before division. A half-window gap requires
@@ -382,15 +415,19 @@ impl<'a> DensityGrid<'a> {
     }
 }
 
-/// Round each edge once for display. Reject a collapsed rectangle or
-/// overflow in its displayed area. Neither feeds back into the decision.
+/// Project each edge once. Subtract and multiply those finite dyadics
+/// exactly so a wide, thin rectangle can survive even when its width
+/// alone would overflow. Only a positive finite area can mark a cell.
 fn window_shape(bounds: &[Scalar; 4]) -> Result<ViolationPolygon, PcbGeometryUncertainty> {
+    let operation = "density-window-report";
     let [x, y] = report_point(&[bounds[0].clone(), bounds[1].clone()])?;
     let [right, top] = report_point(&[bounds[2].clone(), bounds[3].clone()])?;
-    let area = (right - x) * (top - y);
-    if !area.is_finite() || area <= 0. {
+    let width = exact_real(right) - exact_real(x);
+    let height = exact_real(top) - exact_real(y);
+    let area = round_drawing_area(&(width * height), operation, None)?;
+    if area <= 0. {
         return Err(failure(
-            "density-window-report",
+            operation,
             None,
             "window has no positive finite display area",
         ));
@@ -400,4 +437,30 @@ fn window_shape(bounds: &[Scalar; 4]) -> Result<ViolationPolygon, PcbGeometryUnc
         exterior: vec![[x, y], [right, y], [right, top], [x, top], [x, y]],
         holes: Vec::new(),
     })
+}
+
+/// A cancelled grid must stop even on cells with only rectangular
+/// contributions, where no native intersection will poll the token.
+#[test]
+fn cancelled_grid_does_not_finish_its_candidate_walk() {
+    use super::coverage_regressions::strip;
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+
+    let mut grid = DensityGrid::default();
+    let minimum = Scalar::zero();
+    grid.include("A", &strip(0., 1.), &minimum).unwrap();
+    grid.include("B", &strip(0., 4.), &minimum).unwrap();
+    let token = CancellationToken::new();
+    let run = |rows: &mut Vec<_>| grid.review(&1.into(), &3.into(), &minimum, rows);
+    let mut rows = Vec::new();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        let failure = run(&mut rows).unwrap_err();
+        assert!(failure.detail.contains("Cancellation"));
+    });
+    assert!(cancelled.result.is_err());
+    assert!(rows.is_empty());
+    run(&mut rows).unwrap();
+    assert_eq!(rows.len(), 8);
+    assert!(rows.iter().all(|row| row.check == LOCAL));
 }

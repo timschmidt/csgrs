@@ -633,3 +633,100 @@ fn rectangle_compaction_rejects_denial() {
         17
     );
 }
+
+/// Exercise the sparse grid with one piece per layer. Refusing an
+/// outer buffer must block the batch and leave all layer owners reusable.
+fn density_denial(bytes: usize, operation: &str) {
+    let land = polygon_to_profile(rect_polygon([0.; 2], [4.; 2], 0.), None);
+    let layers: Vec<_> = (0..37).map(|i| (format!("L{i}"), land.clone())).collect();
+    let side = Scalar::from(4);
+    let limit = Scalar::from(3);
+    let minimum = Scalar::zero();
+    let run = || hyperdrc::checks::local_copper_density_readiness(&layers, &side, &limit, &minimum);
+    assert!(run().is_empty());
+    DENY_MATCH.set((layers.len() * bytes, 1));
+    let rows = run();
+    assert_eq!(DENY_MATCH.replace((0, 0)).1, 0);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.check, "geometry-uncertainty");
+    assert_eq!(
+        row.layers,
+        layers
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(row.locations.is_empty() && row.polygons.is_empty());
+    let reason = row.message.as_deref().unwrap();
+    assert!(
+        reason.contains(operation) && reason.contains("reservation"),
+        "{reason}"
+    );
+    assert!(run().is_empty());
+}
+
+/// The grid stores three arbitrary-size indices and a containment
+/// flag per piece. This storage must be available before walking cells.
+#[test]
+fn density_spans_reject_denial() {
+    let index = Scalar::zero().floor_certified().unwrap();
+    let span = (index.clone(), index.clone(), index, false);
+    density_denial(size_of_val(&span), "density-grid-spans");
+}
+
+/// Refuse the one queued position per component before the sweep.
+#[test]
+fn density_queue_rejects_denial() {
+    let index = Scalar::zero().floor_certified().unwrap();
+    density_denial(
+        size_of_val(&(index.clone(), index, 0usize)),
+        "density-grid-queue",
+    );
+}
+
+/// The per-layer accumulator must be available before the first window.
+#[test]
+fn density_totals_reject_denial() {
+    density_denial(size_of::<Scalar>(), "density-grid-totals");
+}
+
+/// The ordered layer names are needed even for a failed comparison.
+#[test]
+fn density_names_reject_denial() {
+    density_denial(size_of::<&str>(), "copper-layer-names");
+}
+
+/// Refuse the second findings allocation. The first four completed
+/// warnings must be discarded, and all eight returned on a fresh run.
+#[test]
+fn density_findings_reject_denial() {
+    let layer = |x, width| polygon_to_profile(rect_polygon([x, 0.], [width, 4.], 0.), None);
+    let layers = [("A".into(), layer(-1., 2.)), ("B".into(), layer(0., 4.))];
+    let run = || {
+        hyperdrc::checks::local_copper_density_readiness(&layers, &1.into(), &3.into(), &0.into())
+    };
+    let warm = run();
+    assert_eq!(warm.len(), 8);
+    assert!(
+        warm.iter()
+            .all(|row| row.check == "local-copper-density-readiness")
+    );
+    DENY_MATCH.set((size_of_val(&warm[..]), 1));
+    let rows = run();
+    assert_eq!(DENY_MATCH.replace((0, 0)).1, 0);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].check, "geometry-uncertainty");
+    assert_eq!(rows[0].layers, ["A", "B"]);
+    assert!(
+        rows[0]
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("density-grid-findings")
+    );
+    assert_eq!(
+        serde_json::to_vec(&run()).unwrap(),
+        serde_json::to_vec(&warm).unwrap()
+    );
+}
