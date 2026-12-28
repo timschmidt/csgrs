@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Exact speed comparisons (2026-12-28)
+
+Match the result of `dense_exact_positive_scale` and
+`dense_positive_square_root_scale` as `Classification<Option<Real>>`.
+Use the factor only for `Decided(Some(factor))`. A zero reference, a
+different rank or a disproved positive ratio gives `Decided(None)`.
+An unresolved sign can leave the identity open. Propagate work and
+storage refusals before trying another representation.
+
+`polynomial_square_root` now requires a strict proof even for callers
+that allow approximate predicates. An unresolved high coefficient can
+change the degree. Handle `Uncertain(RealSign)` instead of treating the
+truncated polynomial as an exact square.
+
 ## Positive generators and selected speeds (2026-12-28)
 
 Construct a level with `parent.extension(radicand)` after proving

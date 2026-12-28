@@ -139,7 +139,7 @@ pub fn bivariate_swap_parameters(
 
 /// Reserve a dense power-basis row, including any high zero padding.
 /// An unrepresentable length fails before any scalar is constructed.
-fn zero_power_row(length: usize) -> Result<Vec<Real>, TryReserveError> {
+pub(crate) fn zero_power_row(length: usize) -> Result<Vec<Real>, TryReserveError> {
     let mut row = reserved_row(length)?;
     row.resize(length, Real::zero());
     Ok(row)

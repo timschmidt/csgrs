@@ -319,3 +319,78 @@ fn foreign_speed_integrity_retries_after_a_refused_square_copy() {
         RealSign::Positive
     );
 }
+
+/// A failed scale copy or padded subtraction must not look like a
+/// nonproportional pair. The input rows stay intact for exact retry.
+#[test]
+fn dense_scale_retries_after_workspace_refusal() {
+    use hypersolve::recursive_quadratic_field::dense_positive_square_root_scale;
+    let reference = support::tensor(&[3], ints(&[1, 2, 3]));
+    let value = support::tensor(&[4], ints(&[4, 8, 12, 0]));
+    let scale = || dense_positive_square_root_scale(&value, &reference);
+    for length in [3, 4] {
+        assert_eq!(
+            support::uncertain(refuse_row::<Real, _>(length, scale)),
+            UncertaintyReason::StorageUnavailable
+        );
+        assert_eq!(support::decided(scale()), Some(Real::from(2)));
+    }
+}
+
+/// Refuse the recovered root and then the convolution, separately.
+/// Neither refusal permits publishing the answer before exact replay.
+#[test]
+fn polynomial_square_root_retries_after_workspace_refusal() {
+    use hypersolve::recursive_quadratic_field::polynomial_square_root;
+    let policy = Context::new(support::Mode::Strict, support::Authority::Defer, false);
+    let square = ints(&[1, 2, 1]);
+    let prove = || polynomial_square_root(&square, &policy).unwrap();
+    for length in [2, 3] {
+        assert_eq!(
+            support::uncertain(refuse_row::<Real, _>(length, prove)),
+            UncertaintyReason::StorageUnavailable
+        );
+        assert_eq!(support::decided(prove()), Some(ints(&[1, 1])));
+    }
+}
+
+/// With u³ = 2, the positive root of (1 + u)² belongs to the base.
+/// Refuse the first padded proportionality residual, then the candidate
+/// root row. Neither case may silently select a fresh generator.
+#[test]
+fn speed_root_stops_after_refused_optional_proofs() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    let unit = support::constant(1, Real::one());
+    let base = support::decided(RecursiveQuadraticField::base(
+        vec![support::cbrt2()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
+    let square = support::tensor(&[3], ints(&[1, 2, 1]));
+    let policy = Context::new(support::Mode::Strict, support::Authority::Defer, false);
+    let select = || base.speed_root(&square, None, &policy).unwrap();
+    for (length, skip) in [(3, 1), (2, 0)] {
+        assert_eq!(
+            support::uncertain(refuse_matching_row::<Real, _>(length, skip, select)),
+            UncertaintyReason::StorageUnavailable
+        );
+        let (field, root) = support::decided(select()).unwrap();
+        assert!(field.same_field(&base));
+        assert_eq!(
+            support::decided(root.value().sign(&policy).unwrap()),
+            RealSign::Positive
+        );
+        let expected = hypersolve::recursive_quadratic_field::recursive_quadratic_rational_value(
+            &base.base_and_extension_path().0,
+            support::tensor(&[2], ints(&[1, 1])),
+        )
+        .unwrap();
+        assert!(
+            root.value()
+                .subtract(&expected)
+                .unwrap()
+                .is_structurally_zero()
+        );
+    }
+}

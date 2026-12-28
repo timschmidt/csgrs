@@ -3199,9 +3199,10 @@ impl RecursiveQuadraticField {
     /// Its value must already belong to this tower or an ancestor. A rank
     /// mismatch, unrelated prior or unavailable arithmetic gives decided
     /// absence. A proved negative speed square gives a field error. A zero
-    /// square selects zero. Refused equation copies, unresolved final signs
-    /// and stopped work propagate as uncertainty. The retained proof owns
-    /// the reduced tensor and shares the root's field.
+    /// square selects zero. An inconclusive scale or polynomial identity
+    /// permits another exact proof. Refused comparison or replay storage,
+    /// unresolved final signs and stopped work propagate as uncertainty.
+    /// The retained proof owns the reduced tensor and shares the root's field.
     pub fn speed_root<C: SelectedAlgebraContext>(
         &self,
         polynomial: &DenseTensorPolynomial,
@@ -3240,6 +3241,40 @@ impl RecursiveQuadraticField {
     }
 }
 
+/// Import a speed polynomial into this tower. Both the selected square
+/// and its candidate root have the base rank. Lifting from the tower's
+/// own base adds only zero coefficients, so missing lift storage cannot
+/// indicate a different field. Preserve any source reduction blocker.
+fn lift_speed_polynomial(
+    field: &RecursiveQuadraticField,
+    polynomial: DenseTensorPolynomial,
+) -> Classification<RecursiveQuadraticValue> {
+    let Some(expression) = TwoSquareRootExpression::from_rational(polynomial) else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    };
+    let value = match RecursiveQuadraticValue::from_base(field.retained_base().clone(), expression)
+    {
+        Ok(value) => value,
+        Err(reason) => return Classification::Uncertain(reason),
+    };
+    match field.lift(&value) {
+        Some(value) => Classification::Decided(value),
+        None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+    }
+}
+
+/// A missing identity or an unresolved sign can yield to a different
+/// exact construction. A refused proof workspace or stopped computation
+/// must reach the caller even when another construction could succeed.
+fn optional_speed_proof<T>(proof: Classification<Option<T>>) -> Classification<Option<T>> {
+    match proof {
+        Classification::Uncertain(reason) if !reason.is_resource_failure() => {
+            Classification::Decided(None)
+        }
+        result => result,
+    }
+}
+
 /// Try proportional speed images before recognizing a univariate square
 /// in the original polynomial. Only the remaining case needs a sign on
 /// the reduced tuple and possibly a new positive generator.
@@ -3255,7 +3290,10 @@ fn select_speed_root<C: SelectedAlgebraContext>(
         (&target_base.first_speed_squared, true),
         (&target_base.second_speed_squared, false),
     ] {
-        if let Some(scale) = dense_positive_square_root_scale(reduced, reference) {
+        if let Some(scale) = decided!(
+            optional_speed_proof(dense_positive_square_root_scale(reduced, reference)),
+            Ok
+        ) {
             return Ok(Classification::Decided(
                 recursive_quadratic_base_generator(target_base, first)
                     .and_then(|root| root.scale(&scale))
@@ -3264,7 +3302,10 @@ fn select_speed_root<C: SelectedAlgebraContext>(
         }
     }
     if let Some(prior) = prior
-        && let Some(scale) = dense_positive_square_root_scale(reduced, &prior.square)
+        && let Some(scale) = decided!(
+            optional_speed_proof(dense_positive_square_root_scale(reduced, &prior.square)),
+            Ok
+        )
     {
         return Ok(Classification::Decided(
             prior.value.scale(&scale).map(|root| (field.clone(), root)),
@@ -3285,31 +3326,45 @@ fn select_speed_root<C: SelectedAlgebraContext>(
             .count()
             <= 1
     {
-        let root = policy.bounded_exact_predicate_pass(|| -> Result<Option<_>, C::Error> {
-            let strict = policy.strict_counterpart();
-            let Classification::Decided(Some(root)) =
-                polynomial_square_root(polynomial.coefficients(), &strict)?
-            else {
-                return Ok(None);
+        let proof = policy.bounded_exact_predicate_pass(|| -> Result<_, C::Error> {
+            let Some(root) = decided!(
+                polynomial_square_root(polynomial.coefficients(), policy)?,
+                Ok
+            ) else {
+                return Ok(Classification::Decided(None));
             };
             let axis = polynomial
                 .dimensions()
                 .iter()
                 .position(|degree| *degree > 1)
                 .unwrap_or(0);
-            let Some(root) = DenseTensorPolynomial::from_axis_polynomial(rank, axis, &root)
-                .and_then(|root| recursive_quadratic_rational_value(target_base, root))
-                .and_then(|root| field.lift(&root))
-            else {
-                return Ok(None);
+            // All other axes have extent one. Move the recovered row directly
+            // into its chart, preserving ascending powers without a second copy.
+            let Some(mut dimensions) = crate::tensor_resultant::unit_extents(rank) else {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
             };
-            Ok(match root.sign(&strict)? {
-                Classification::Decided(RealSign::Positive | RealSign::Zero) => Some(root),
-                Classification::Decided(RealSign::Negative) => root.scale(&Real::from(-1_i8)),
-                Classification::Uncertain(_) => None,
-            })
+            dimensions[axis] = root.len();
+            let polynomial = DenseTensorPolynomial::try_new(dimensions, root).ok_or_else(|| {
+                FieldInvariantError("an exact square root lost its coefficient row".into())
+            })?;
+            let root = decided!(lift_speed_polynomial(field, polynomial), Ok);
+            let selected = match decided!(root.sign(&policy.strict_counterpart())?, Ok) {
+                RealSign::Positive | RealSign::Zero => root,
+                RealSign::Negative => {
+                    // Negation preserves the rank and all reduced degrees.
+                    let Some(positive) = root.scale(&Real::from(-1_i8)) else {
+                        return Ok(Classification::Uncertain(
+                            UncertaintyReason::StorageUnavailable,
+                        ));
+                    };
+                    positive
+                }
+            };
+            Ok(Classification::Decided(Some(selected)))
         })?;
-        if let Some(root) = root {
+        if let Some(root) = decided!(optional_speed_proof(proof), Ok) {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypersolve",
@@ -3324,12 +3379,7 @@ fn select_speed_root<C: SelectedAlgebraContext>(
             UncertaintyReason::StorageUnavailable,
         ));
     };
-    let Some(radicand) = recursive_quadratic_rational_value(target_base, copy) else {
-        return Ok(Classification::Decided(None));
-    };
-    let Some(radicand) = field.lift(&radicand) else {
-        return Ok(Classification::Decided(None));
-    };
+    let radicand = decided!(lift_speed_polynomial(field, copy), Ok);
     // Selecting a field generator constructs exact reusable evidence. The
     // caller's approximate terminal cannot collapse an unresolved root to zero.
     match policy.strict_predicate_pass(|| radicand.sign(policy))? {
@@ -3367,66 +3417,110 @@ fn select_speed_root<C: SelectedAlgebraContext>(
     }
 }
 
-/// Returns the positive multiplier between the square roots of proportional speed
-/// radicands. Takes the square root of the proved coefficientwise scale.
+/// Take the positive square root of a certified coefficientwise scale.
+/// A factor `k` between squared speeds scales their nonnegative roots by
+/// `sqrt(k)` wherever both are defined. This comparison does not establish
+/// either speed's domain. See [`dense_exact_positive_scale`] for declines
+/// and resource limits.
 pub fn dense_positive_square_root_scale(
     value: &DenseTensorPolynomial,
     reference: &DenseTensorPolynomial,
-) -> Option<Real> {
-    dense_exact_positive_scale(value, reference)?.sqrt().ok()
+) -> Classification<Option<Real>> {
+    let Some(scale) = decided!(dense_exact_positive_scale(value, reference)) else {
+        return Classification::Decided(None);
+    };
+    match scale.sqrt() {
+        Ok(root) => Classification::Decided(Some(root)),
+        Err(_) => Classification::Uncertain(UncertaintyReason::RealSign),
+    }
 }
 
-/// Returns the positive coefficientwise multiplier when every coefficient of
-/// the value equals that multiplier times the reference coefficient. Both
-/// tensors must have the same rank. A zero reference, an undecided sign or
-/// an unproved coefficient identity yields `None`.
+/// Prove `value = scale * reference` for a unique positive real scale.
+/// Compare all coefficients under STRICT, padding shorter axes with zero.
+/// This polynomial identity suffices at every tuple. Its failure says
+/// nothing about proportionality after specializing the axes.
+///
+/// Different ranks, a zero reference, a nonpositive ratio or a proved
+/// coefficient mismatch give decided absence. Skip unknown pivots but
+/// verify those coefficients during replay. Unresolved signs remain
+/// uncertain. The padded difference can require the product of the
+/// larger extents on each axis. Refused rank or coefficient storage is
+/// reported separately from an unsuccessful comparison.
 ///
 /// ```
 /// use hyperreal::Real;
+/// use hypersolve::classification::Classification;
 /// use hypersolve::DenseTensorPolynomial;
 /// use hypersolve::recursive_quadratic_field::{dense_exact_positive_scale, dense_positive_square_root_scale};
 ///
 /// let reference = DenseTensorPolynomial::try_new(vec![2], vec![Real::from(1), Real::from(2)]).unwrap();
 /// let value = reference.scale(&Real::from(4)).unwrap();
-/// assert_eq!(dense_exact_positive_scale(&value, &reference), Some(Real::from(4)));
-/// assert_eq!(dense_positive_square_root_scale(&value, &reference), Some(Real::from(2)));
+/// assert_eq!(dense_exact_positive_scale(&value, &reference), Classification::Decided(Some(Real::from(4))));
+/// assert_eq!(dense_positive_square_root_scale(&value, &reference), Classification::Decided(Some(Real::from(2))));
 /// ```
 pub fn dense_exact_positive_scale(
     value: &DenseTensorPolynomial,
     reference: &DenseTensorPolynomial,
-) -> Option<Real> {
+) -> Classification<Option<Real>> {
+    use Classification::{Decided, Uncertain};
+    use UncertaintyReason::{BudgetExhausted, RealSign as UnknownSign, StorageUnavailable};
+    if crate::work_budget::exhaustion().is_some() {
+        return Uncertain(BudgetExhausted);
+    }
     if value.dimensions().len() != reference.dimensions().len() {
-        return None;
+        return Decided(None);
+    }
+    let mut missing = Decided(None);
+    let pivot =
+        reference.coefficients().iter().enumerate().find(
+            |(_, coefficient)| match strict_real_sign(coefficient) {
+                Some(RealSign::Zero) => false,
+                Some(_) => true,
+                None => {
+                    missing = Uncertain(UnknownSign);
+                    false
+                }
+            },
+        );
+    let Some((mut remaining, reference_coefficient)) = pivot else {
+        return missing;
+    };
+    let Some(mut exponents) = reference.copy_dimensions() else {
+        return Uncertain(StorageUnavailable);
+    };
+    for extent in exponents.iter_mut().rev() {
+        let radix = *extent;
+        *extent = remaining % radix;
+        remaining /= radix;
     }
     let zero = Real::zero();
-    let (pivot, reference_coefficient) =
-        reference
-            .coefficients()
-            .iter()
-            .enumerate()
-            .find(|(_, coefficient)| {
-                strict_real_sign(coefficient).is_some_and(|sign| sign != RealSign::Zero)
-            })?;
-    let mut remaining = pivot;
-    let mut exponents = vec![0_usize; reference.dimensions().len()];
-    for axis in (0..reference.dimensions().len()).rev() {
-        exponents[axis] = remaining % reference.dimensions()[axis];
-        remaining /= reference.dimensions()[axis];
-    }
     let value_coefficient = value.coefficient(&exponents).unwrap_or(&zero);
-    let scale = (value_coefficient / reference_coefficient).ok()?;
-    if strict_real_sign(&scale) != Some(RealSign::Positive) {
-        return None;
+    let scale = match value_coefficient / reference_coefficient {
+        Ok(scale) => scale,
+        Err(error) => return Uncertain(UncertaintyReason::from_real_division(error)),
+    };
+    match strict_real_sign(&scale) {
+        Some(RealSign::Positive) => {}
+        Some(_) => return Decided(None),
+        None => return Uncertain(UnknownSign),
     }
-    let difference = value.subtract(&reference.scale(&scale)?)?;
-    if difference
-        .coefficients()
-        .iter()
-        .any(|coefficient| strict_real_sign(coefficient) != Some(RealSign::Zero))
-    {
-        return None;
+    let Some(difference) = reference
+        .scale(&scale)
+        .and_then(|scaled| value.subtract(&scaled))
+    else {
+        return Uncertain(StorageUnavailable);
+    };
+    for coefficient in difference.coefficients() {
+        match strict_real_sign(coefficient) {
+            Some(RealSign::Zero) => {}
+            Some(_) => return Decided(None),
+            None => return Uncertain(UnknownSign),
+        }
     }
-    Some(scale)
+    if crate::work_budget::exhaustion().is_some() {
+        return Uncertain(BudgetExhausted);
+    }
+    Decided(Some(scale))
 }
 
 /// Forms the first speed radical if the flag is true, otherwise the second,
@@ -4030,26 +4124,46 @@ pub fn recursive_quadratic_polynomial_multiply(
     Some(result)
 }
 
-/// Recover a real polynomial square root with positive lowest nonzero coefficient.
-/// Trim trailing zeros, halve the even valuation, solve ascending coefficients and
-/// replay the square. A zero input gives the zero polynomial. Nonsquares give
-/// decided absence, unresolved signs give uncertainty, and arithmetic errors propagate.
+/// Recover an exact real square root in ascending powers. The first nonzero
+/// root coefficient is positive. The zero polynomial, including an empty row,
+/// gives one zero coefficient. This convention fixes the polynomial sign,
+/// not the sign of its value at a particular parameter.
+///
+/// Use STRICT even when the context permits approximate decisions. After
+/// trimming high zeros, an odd valuation or degree, a negative first term
+/// or a nonzero replay residual proves absence. An unresolved sign stays
+/// uncertain. Cancellation and refused root or product storage also return
+/// uncertainty. Scalar errors propagate through the context.
+///
+/// For degree `n`, coefficient recovery and replay take quadratic scalar
+/// work and linear row storage. Polling before and after the proof does not
+/// bound the cost of a scalar operation or interrupt the convolution.
 pub fn polynomial_square_root<C: SelectedAlgebraContext>(
     coefficients: &[Real],
     policy: &C,
 ) -> Result<Classification<Option<Vec<Real>>>, C::Error> {
-    let mut normalized = coefficients.to_vec();
+    with_sign_work(|| polynomial_square_root_strict(coefficients, &policy.strict_counterpart()))
+}
+
+/// Solve the triangular coefficient equations after factoring out the
+/// even power of the parameter. Check all powers, including those above
+/// the root degree that did not determine a coefficient.
+fn polynomial_square_root_strict<C: SelectedAlgebraContext>(
+    mut normalized: &[Real],
+    policy: &C,
+) -> Result<Classification<Option<Vec<Real>>>, C::Error> {
+    use crate::classification::coefficient_storage;
     while let Some(coefficient) = normalized.last() {
         match policy.real_sign(coefficient) {
             Some(RealSign::Zero) => {
-                normalized.pop();
+                normalized = &normalized[..normalized.len() - 1];
             }
             Some(RealSign::Positive | RealSign::Negative) => break,
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
     }
     if normalized.is_empty() {
-        return Ok(Classification::Decided(Some(vec![Real::zero()])));
+        return Ok(coefficient_storage(zero_power_row(1)).map(Some));
     }
     let mut valuation = 0;
     while valuation < normalized.len() {
@@ -4077,7 +4191,10 @@ pub fn polynomial_square_root<C: SelectedAlgebraContext>(
         None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
     }
     let constant_root = constant.sqrt()?;
-    let mut root = vec![Real::zero(); valuation / 2 + root_degree + 1];
+    let mut root = decided!(
+        coefficient_storage(zero_power_row(valuation / 2 + root_degree + 1)),
+        Ok
+    );
     root[valuation / 2] = constant_root.clone();
     for index in 1..=root_degree {
         let mut known = Real::zero();
@@ -4088,9 +4205,12 @@ pub fn polynomial_square_root<C: SelectedAlgebraContext>(
         let residual = &reduced[index] - known;
         root[valuation / 2 + index] = (residual / (&constant_root * Real::from(2_i8)))?;
     }
-    let replay = polynomial_multiply(&root, &root);
-    let difference = polynomial_subtract(&replay, &normalized);
-    for coefficient in difference {
+    let replay = decided!(coefficient_storage(power_product(&root, &root)), Ok);
+    // Twice the root degree including the removed valuation is exactly
+    // the normalized degree. No padding or separate difference row is needed.
+    debug_assert_eq!(replay.len(), normalized.len());
+    for (actual, expected) in replay.into_iter().zip(normalized) {
+        let coefficient = actual - expected;
         match policy.real_sign(&coefficient) {
             Some(RealSign::Zero) => {}
             Some(RealSign::Positive | RealSign::Negative) => {

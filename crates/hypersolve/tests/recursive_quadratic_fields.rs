@@ -1021,25 +1021,31 @@ fn dense_exact_positive_scale_requires_a_positive_coefficientwise_multiple() {
     let reference = axis_tensor(&[real(1), real(2), real(3)]);
     let scaled = axis_tensor(&[real(4), real(8), real(12)]);
     assert_real_eq(
-        &dense_exact_positive_scale(&scaled, &reference).unwrap(),
+        &decided(dense_exact_positive_scale(&scaled, &reference)).unwrap(),
         &real(4),
     );
     assert_real_eq(
-        &dense_positive_square_root_scale(&scaled, &reference).unwrap(),
+        &decided(dense_positive_square_root_scale(&scaled, &reference)).unwrap(),
         &real(2),
     );
     let negative = axis_tensor(&[real(-4), real(-8), real(-12)]);
-    assert!(dense_exact_positive_scale(&negative, &reference).is_none());
+    assert!(decided(dense_exact_positive_scale(&negative, &reference)).is_none());
     let skewed = axis_tensor(&[real(4), real(8), real(13)]);
-    assert!(dense_exact_positive_scale(&skewed, &reference).is_none());
+    assert!(decided(dense_exact_positive_scale(&skewed, &reference)).is_none());
     let zero = DenseTensorPolynomial::zero(vec![3]).unwrap();
-    assert!(dense_exact_positive_scale(&scaled, &zero).is_none());
-    assert!(dense_exact_positive_scale(&constant_tensor(0, real(4)), &reference).is_none());
+    assert!(decided(dense_exact_positive_scale(&scaled, &zero)).is_none());
+    assert!(
+        decided(dense_exact_positive_scale(
+            &constant_tensor(0, real(4)),
+            &reference
+        ))
+        .is_none()
+    );
     // The pivot is the first nonzero reference coefficient.
     let shifted = axis_tensor(&[real(0), real(3)]);
     let shifted_scaled = axis_tensor(&[real(0), real(27)]);
     assert_real_eq(
-        &dense_positive_square_root_scale(&shifted_scaled, &shifted).unwrap(),
+        &decided(dense_positive_square_root_scale(&shifted_scaled, &shifted)).unwrap(),
         &real(3),
     );
 }
@@ -2059,5 +2065,64 @@ fn direct_generator_identity_replay_avoids_new_predicates() {
     assert_value(
         &image.result.unwrap().unwrap(),
         &Tower::second_closed_form(),
+    );
+}
+
+/// A positive cubic tail makes the degree odd. A rounded zero would
+/// spuriously certify the quadratic prefix as an exact square.
+#[test]
+fn polynomial_square_root_never_trims_by_terminal_sign() {
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        let coefficients = [real(1), real(2), real(1), hidden_positive()];
+        assert_eq!(
+            polynomial_square_root(&coefficients, &policy).unwrap(),
+            Classification::Uncertain(UncertaintyReason::RealSign)
+        );
+        assert_eq!(policy.approximations(), 0);
+    }
+}
+
+/// Check the inner decision before the cancelled scope discards its result.
+/// Cancelling a proof leaves the coefficients available for a fresh replay.
+#[test]
+fn polynomial_square_root_observes_cancellation_before_publishing() {
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    let token = CancellationToken::new();
+    token.cancel();
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        let prove = || polynomial_square_root(&[real(1), real(2), real(1)], &policy).unwrap();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            assert_eq!(
+                prove(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert!(stopped.result.is_err());
+        assert_eq!(decided(prove()), Some(vec![real(1), real(1)]));
+        assert_eq!(policy.approximations(), 0);
+    }
+}
+
+/// Missing pivot, unknown ratio and unresolved replay cannot disprove
+/// proportionality. A later pivot still permits a complete exact replay.
+#[test]
+fn dense_scale_distinguishes_unresolved_coefficients_from_zero() {
+    let unit = axis_tensor(&[real(1)]);
+    let unknown = axis_tensor(&[hidden_positive()]);
+    let mixed = axis_tensor(&[real(1), hidden_positive()]);
+    for (value, reference) in [(&unit, &unknown), (&unknown, &unit), (&mixed, &unit)] {
+        assert_eq!(
+            dense_exact_positive_scale(value, reference),
+            Classification::Uncertain(UncertaintyReason::RealSign)
+        );
+        assert_eq!(
+            dense_positive_square_root_scale(value, reference),
+            Classification::Uncertain(UncertaintyReason::RealSign)
+        );
+    }
+    let late = axis_tensor(&[hidden_positive(), real(1)]);
+    assert_eq!(
+        decided(dense_exact_positive_scale(&late, &late)),
+        Some(real(1))
     );
 }

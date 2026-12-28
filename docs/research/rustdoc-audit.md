@@ -65836,6 +65836,70 @@ Local evidence branch `rustdoc-generator-20261228` at
 `74ceadb130699a6901e0a10683fa3e186383a588` retains `docs/evidence/2026-12-28-generator`
 (128 files, 504,375 bytes, digest `6e8ca40285d607e9eee92e77ab71bcdaae3a5edffef8b13f23a0aadee35fee1a`).
 
+## Exact polynomial squares and speed comparisons (28 December 2026)
+
+Reviewed `crates/hypersolve/src/recursive_quadratic_field.rs` around
+speed selection and dense scale proofs (3196–3524) and throughout the
+polynomial square recognizer (4127–4223). Followed the checked row and
+product routines in `crates/hypersolve/src/bivariate_arithmetic.rs`,
+the tensor copy, scale and padding rules, source reduction and the
+Hypercurve parallel point and fiber sign consumers. Checked the changed
+tests in `crates/hypersolve/tests/recursive_quadratic_fields.rs` and
+`crates/hypersolve/tests/tensor_sign_storage/source_union.rs`. This
+review covers these paths only.
+
+P3, P6, P8–P11, P19, P30 and P35–P37 apply to exact coefficient
+decisions, selected signs, retries and their evidence. At `918575dad`
+the approximate terminal discarded a cubic term of exactly 2⁻²⁰⁴⁸
+hidden by the sine addition formula. The routine returned 1 + t for
+the resulting cubic. No real polynomial square has odd degree. In a
+separate test a cancelled proof returned a root inside the scope,
+before the outer budget guard discarded it. At u = ∛2 a refused
+three-coefficient difference also became a successful speed selection
+for (1 + u)². All three failures reproduced against the parent.
+
+Use strict signs for normalization, the first nonzero coefficient and
+the replay. After removing an even valuation, twice the positive
+constant root is the nonzero divisor in the triangular recurrence.
+Verify the product through the original normalized degree. A signed
+polynomial still needs evaluation at the selected tuple to choose
+the nonnegative sheet. Borrow the input row, reserve root and product
+storage and transfer the recovered coefficients to their axis.
+
+Both dense scale functions now return `Classification<Option<Real>>`.
+A certified mismatch of polynomial coefficients permits another proof
+at a tuple. An unresolved identity can also decline locally. Refused
+storage and stopped work in the scale or polynomial proof must propagate.
+Six new tests cover the parent failures, unresolved coefficients,
+individual row refusals and exact retry. The work guard checks the
+boundaries of the square proof. It cannot interrupt a single convolution.
+Generic scalar allocations, optional tower arithmetic and the final
+retained-generator search still need separate resource review.
+
+Passed 88 focused checks and 46 Hypercurve consumer tests, 1,437 checks
+with tracing and proposal support, 463 optimized checks, 1,903 selected
+all-feature checks including fresh-process replay, 11 guide and residual
+checks, 23 benchmark cases and dispatch tracing. Counts overlap. All six
+[paired speed traces](feature-tradeoffs.md#exact-polynomial-square-replay-28-december-2026)
+matched. Passed formatting, four-crate Clippy, the interval fuzz build,
+expanded inventories and public and private docs for Hypersolve,
+Hyperphysics and Hypercurve. Matched 1,801 documented tests across 35
+harnesses, two examples and two benches. The literal scan found
+102,434 documented declarations of 104,255, with the remaining 1,818
+inner module comments and three README inclusions resolved separately.
+All 1,265 block-local declarations passed. The local interval inventory
+was unchanged. Matched all 115 integration digests after refreshing the
+README, migration and tradeoff records. Repository-wide semantic review
+remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-square-20261228` at
+`b295f688680e1a254813e450656d7a5852407522` retains `docs/evidence/2026-12-28-square`
+(110 files, 450,817 bytes, digest `07dab36d25f93c87b15189e35da7c41a9341be49f45de7dac98a7c023d1d6c63`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66577,12 +66641,12 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [generator proofs](#generator-correspondence-and-speed-proofs-28-december-2026),
-review the bounded polynomial-square and retained-generator paths in
-`crates/hypersolve/src/recursive_quadratic_field.rs`. Check whether
-a refused sign or coefficient row can disappear during fallback,
-including `polynomial_square_root` and `dense_exact_positive_scale`.
-Investigate avoiding duplicate speed reduction when building joint bases.
+After [exact square proofs](#exact-polynomial-squares-and-speed-comparisons-28-december-2026),
+review `retained_positive_square_root` and base-generator construction
+in `crates/hypersolve/src/recursive_quadratic_field.rs`. Trace refused
+tower coefficients through structural reuse and new extensions in
+Hypersolve and Hypercurve. Investigate avoiding duplicate speed
+reduction when building joint bases.
 Continue reconciling partial reviews
 with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain

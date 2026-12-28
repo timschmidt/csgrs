@@ -452,6 +452,14 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   and lift it to the target level. `speed_root` selects a nonnegative
   root and retains the reduced square for later proportional speeds.
   Its optional prior must belong to the same tower or an ancestor.
+  The scale comparison checks a polynomial identity across all
+  coefficients. If this is inconclusive, an independent exact proof
+  can still succeed at the selected tuple. A refused comparison or
+  square replay row stops selection with `StorageUnavailable`.
+- `polynomial_square_root` certifies a square under STRICT even when
+  approximate decisions are permitted elsewhere. For example,
+  `(1 - t)²` yields `1 - t` because its constant term is positive.
+  The nonnegative speed at `t = 2` uses the opposite sign.
 - `compare_algebraic_root_representations`, affine/Möbius/binary transforms,
   polynomial images, rational images, and arithmetic reports operate without
   first lowering roots to primitive floats.

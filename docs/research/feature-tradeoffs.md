@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Exact polynomial square replay (28 December 2026)
+
+Keep strict coefficient decisions and typed comparison failures. At
+`918575dad` the approximate terminal could certify a square after
+dropping a positive cubic coefficient. A refused comparison buffer
+could also disappear during speed selection. The corrected proof
+borrows the input, moves the recovered coefficients into their axis
+and checks the product against the original powers without allocating
+a difference row.
+
+The [audit record](rustdoc-audit.md#exact-polynomial-squares-and-speed-comparisons-28-december-2026)
+retains the optimized foreign-field embedding probe. For u = ∛2 the
+first case maps squared speeds u and 9u, the second maps (1 − u)²
+and 1. The third expresses √2 and √3 over a base with √8 and √3.
+Each run checked the first sign, tower depth and the corresponding
+scale or root identities. No terminal was consumed. Separate trace
+builds matched all six dispatch snapshots exactly.
+
+Nine pairs alternated order on shared CPU 3. After eight warmups,
+each batch completed and dropped 64 embeddings. Columns give requested
+heap bytes per call, additional peak live bytes and median batch
+microseconds. Setup, allocator overhead and stack are excluded.
+
+| Case | Requested before → after | Peak before → after | STRICT µs | APPROXIMATE_512 µs |
+| --- | ---: | ---: | ---: | ---: |
+| Prior root | 4,416 → 4,320 | 3,432 → 3,432 | 949 → 940 | 941 → 958 |
+| Polynomial square | 3,936 → 3,552 | 1,712 → 1,616 | 1,269 → 1,169 | 1,236 → 1,181 |
+| Constant | 2,488 → 2,488 | 1,688 → 1,688 | 592 → 586 | 592 → 598 |
+
+The approximate-policy medians increased for the prior and constant
+cases. One parent STRICT square batch took 5,322 µs. These shared-host
+samples support a reduction in requested storage on the square path.
+They establish no general timing improvement. The development probe
+grew from 8,543,072 to 8,543,664 bytes. Shipped sizes were unmeasured.
+Revisit the comparison buffers alongside retained generator arithmetic.
+
 ### Positive generator proofs and speed reuse (28 December 2026)
 
 At `766c562a1` a caller could change a generator correspondence or
