@@ -4006,10 +4006,11 @@ fn recursive_row_bernstein_refusal() {
 
 /// Empty real input lifts to a single field zero. A nonempty row
 /// preserves its trailing zero and crossing through negative scaling.
+/// A refused or cancelled row must never request its first coefficient.
 #[test]
 fn recursive_row_real_refusal() {
     let field = crate::test_support::decided(recursive_rational_base(vec![])).unwrap();
-    let empty = || recursive_quadratic_real_polynomial(&field, &[]);
+    let empty = || recursive_quadratic_real_polynomial(&field, []);
     assert!(matches!(
         crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(1, empty),
         Classification::Uncertain(UncertaintyReason::StorageUnavailable)
@@ -4017,8 +4018,13 @@ fn recursive_row_real_refusal() {
     let zero = crate::test_support::decided(empty());
     assert_eq!(zero.len(), 1);
     assert!(zero[0].field().same_field(&field) && zero[0].is_coefficientwise_stored_zero());
-    let lift =
-        || recursive_quadratic_real_polynomial(&field, &[-r!(1 / 2), Real::one(), Real::zero()]);
+    let generated = std::cell::Cell::new(0);
+    let lift = || {
+        let coefficients = [-r!(1 / 2), Real::one(), Real::zero()]
+            .into_iter()
+            .inspect(|_| generated.set(generated.get() + 1));
+        recursive_quadratic_real_polynomial(&field, coefficients)
+    };
     assert!(matches!(
         crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, lift),
         Classification::Uncertain(UncertaintyReason::StorageUnavailable)
@@ -4045,7 +4051,9 @@ fn recursive_row_real_refusal() {
         ));
     });
     assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(generated.get(), 0);
     let row = crate::test_support::decided(lift());
+    assert_eq!(generated.get(), 3);
     let scale = || recursive_quadratic_polynomial_scale_real(&row, &Real::from(-2));
     assert!(crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, scale).is_none());
     let scaled = scale().unwrap();
@@ -4125,11 +4133,11 @@ fn recursive_row_pipeline() {
             crate::evaluate_under(policy, || {
                 let x = crate::test_support::decided(recursive_quadratic_real_polynomial(
                     &field,
-                    &[Real::one(), -Real::one()],
+                    [Real::one(), -Real::one()],
                 ));
                 let y = crate::test_support::decided(recursive_quadratic_real_polynomial(
                     &field,
-                    &[Real::zero(), Real::one()],
+                    [Real::zero(), Real::one()],
                 ));
                 let row = compose_bivariate_homogeneous_polynomial(
                     &p,
@@ -25697,7 +25705,7 @@ fn analytic_axis_predicates_replay_local_polynomial_roots() {
             &field,
             crate::test_support::decided(recursive_quadratic_real_polynomial(
                 &field,
-                &[-half.clone(), Real::zero(), Real::zero(), Real::one()],
+                [-half.clone(), Real::zero(), Real::zero(), Real::one()],
             )),
             SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
             &policy,
@@ -25798,7 +25806,7 @@ fn recursive_circle_queries_preserve_tangent_scale_and_local_roots() {
                     let defining =
                         crate::test_support::decided(recursive_quadratic_real_polynomial(
                             &system.field,
-                            &[Real::from(-2_i8), Real::zero(), Real::one()],
+                            [Real::from(-2_i8), Real::zero(), Real::one()],
                         ));
                     let mut parameters = policy
                         .bounded_exact_predicate_pass(|| {
@@ -26198,7 +26206,7 @@ fn recursive_parallel_expression_signs_keep_the_selected_speed_sheet() {
         let polynomial = |coefficients: &[Real]| {
             crate::test_support::decided(recursive_quadratic_real_polynomial(
                 &system.field,
-                coefficients,
+                coefficients.iter().cloned(),
             ))
         };
         let defining = polynomial(&[
@@ -26410,7 +26418,7 @@ fn recursive_parallel_expression_signs_reject_poles_and_zero_speed() {
             };
             let defining = crate::test_support::decided(recursive_quadratic_real_polynomial(
                 &system.field,
-                &defining,
+                defining,
             ));
             let parameters = policy
                 .bounded_exact_predicate_pass(|| {
@@ -26479,7 +26487,7 @@ fn recursive_polynomial_predicates_reuse_the_retained_field_relation() {
     ];
     let multiplier = crate::test_support::decided(recursive_quadratic_real_polynomial(
         &field,
-        &[Real::one(), Real::from(2_i8), Real::one()],
+        [Real::one(), Real::from(2_i8), Real::one()],
     ));
     let multiple = recursive_quadratic_polynomial_multiply(&relation, &multiplier).unwrap();
     let tiny = Real::from(2_i8).powi_i64(-600).unwrap();
@@ -26587,7 +26595,7 @@ fn recursive_polynomial_queries_reuse_a_selected_proper_factor() {
     ];
     let outside_factor = crate::test_support::decided(recursive_quadratic_real_polynomial(
         &field,
-        &[Real::from(-2_i8), Real::one()],
+        [Real::from(-2_i8), Real::one()],
     ));
     let defining = recursive_quadratic_polynomial_multiply(&factor, &outside_factor).unwrap();
     let tiny = Real::from(2_i8).powi_i64(-600).unwrap();
@@ -26963,7 +26971,7 @@ fn recursive_polynomial_refinement_reuses_certified_bounds_and_identity() {
         .unwrap();
         let query = crate::test_support::decided(recursive_quadratic_real_polynomial(
             &extended,
-            &[-midpoint, Real::one()],
+            [-midpoint, Real::one()],
         ));
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
@@ -27878,7 +27886,7 @@ fn recursive_polynomial_crossing_signs_survive_exact_midpoint_collapse() {
         for gauge in [Real::one(), Real::from(-1_i8)] {
             for already_collapsed in [false, true] {
                 let coefficients = crate::test_support::decided(
-                    recursive_quadratic_real_polynomial(&field, &[-&half * &gauge, gauge.clone()]),
+                    recursive_quadratic_real_polynomial(&field, [-&half * &gauge, gauge.clone()]),
                 );
                 let (start_sign, end_sign) = if gauge == Real::one() {
                     (RealSign::Negative, RealSign::Positive)
@@ -50597,8 +50605,10 @@ fn local_parallel_endpoint_clipping_reuses_a_coefficient_root() {
             one,
         ))
         .unwrap();
-        let coefficients =
-            crate::test_support::decided(recursive_quadratic_real_polynomial(&field, &polynomial));
+        let coefficients = crate::test_support::decided(recursive_quadratic_real_polynomial(
+            &field,
+            polynomial.iter().cloned(),
+        ));
         let RecursiveQuadraticField::Base(base) = &field else {
             unreachable!();
         };
@@ -50878,7 +50888,7 @@ fn recursive_parameter_projection_preserves_refusal_before_cache_publication_and
             .unwrap();
     let polynomial = crate::test_support::decided(recursive_quadratic_real_polynomial(
         &field,
-        &[Real::from(-1_i8), Real::zero(), Real::from(2_i8)],
+        [Real::from(-1_i8), Real::zero(), Real::from(2_i8)],
     ));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let roots = recursive_quadratic_polynomial_local_parameters(
@@ -50980,7 +50990,7 @@ fn recursive_parameter_projection_preserves_roots_through_refinement_and_charts(
     {
         let polynomial = crate::test_support::decided(recursive_quadratic_real_polynomial(
             &field,
-            &[-&half * gauge, Real::zero(), gauge.clone()],
+            [-&half * gauge, Real::zero(), gauge.clone()],
         ));
         let roots = recursive_quadratic_polynomial_local_parameters(
             &field,
@@ -51170,7 +51180,7 @@ fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries(
     .unwrap();
     let polynomial = crate::test_support::decided(recursive_quadratic_real_polynomial(
         &field,
-        &[-half.clone(), Real::zero(), Real::one()],
+        [-half.clone(), Real::zero(), Real::one()],
     ));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let roots = recursive_quadratic_polynomial_local_parameters(

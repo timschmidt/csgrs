@@ -53,8 +53,10 @@ impl BezierAlgebraicChord2 {
     /// tangent cross product in a common recursive quadratic field. A trimmed
     /// chord can reuse its source support and traversal while its own endpoints
     /// remain authoritative for clipping. A missing endpoint frame can decline
-    /// the construction. A work or storage refusal ends preparation. The
-    /// polynomials still require root selection and replay.
+    /// the construction. For an exact line, generate both signed polynomials
+    /// directly in their reserved field rows, padding absent powers with zero.
+    /// A work or storage refusal ends preparation. The polynomials still
+    /// require root selection and replay.
     pub(in crate::bezier_offset) fn recursive_projective_rational_system(
         &self,
         source: &RationalBezier2,
@@ -288,50 +290,15 @@ impl BezierAlgebraicChord2 {
             Some(RealSign::Positive)
         };
         let Some(assembled) = (|| {
-            let real =
-                |coefficients: &[Real]| recursive_quadratic_real_polynomial(&field, coefficients);
+            let real = |coefficients: &[Real]| {
+                recursive_quadratic_real_polynomial(&field, coefficients.iter().cloned())
+            };
             let canonical_real = |value: Real| {
                 value
                     .exact_rational_normal_form()
                     .map(Real::new)
                     .unwrap_or(value)
             };
-            let exact_line_incidence = |line: &LineSeg2,
-                                        x: &[Real],
-                                        y: &[Real],
-                                        weight: &[Real]| {
-                let (line_x, line_y) = line.delta();
-                let constant =
-                    Real::diff_of_products(&line_y, line.start().x(), &line_x, line.start().y());
-                let zero = Real::zero();
-                (0..x.len().max(y.len()).max(weight.len()))
-                    .map(|index| {
-                        canonical_real(Real::signed_product_sum(
-                            [true, false, true],
-                            [
-                                [&line_x, y.get(index).unwrap_or(&zero)],
-                                [&line_y, x.get(index).unwrap_or(&zero)],
-                                [&constant, weight.get(index).unwrap_or(&zero)],
-                            ],
-                        ))
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let exact_line_tangent_cross =
-                |line: &LineSeg2, tangent_x: &[Real], tangent_y: &[Real]| {
-                    let (line_x, line_y) = line.delta();
-                    let zero = Real::zero();
-                    (0..tangent_x.len().max(tangent_y.len()))
-                        .map(|index| {
-                            canonical_real(Real::diff_of_products(
-                                &line_x,
-                                tangent_y.get(index).unwrap_or(&zero),
-                                &line_y,
-                                tangent_x.get(index).unwrap_or(&zero),
-                            ))
-                        })
-                        .collect::<Vec<_>>()
-                };
             let subtract = |first: &[RecursiveQuadraticValue],
                             second: &[RecursiveQuadraticValue]| {
                 recursive_quadratic_polynomial_combine(first, second, true)
@@ -352,13 +319,25 @@ impl BezierAlgebraicChord2 {
                 .as_ref()
                 .and_then(|endpoints| endpoints[1].difference_numerators(&endpoints[0]));
             let incidence = if let Some(line) = exact_support_line.as_ref() {
+                let (line_x, line_y) = line.delta();
+                let constant =
+                    Real::diff_of_products(&line_y, line.start().x(), &line_x, line.start().y());
+                let zero = Real::zero();
+                let x = &source_power.x_numerator;
+                let y = &source_power.y_numerator;
+                let weight = &source_power.weight;
+                let coefficients = (0..x.len().max(y.len()).max(weight.len())).map(|index| {
+                    canonical_real(Real::signed_product_sum(
+                        [true, false, true],
+                        [
+                            [&line_x, y.get(index).unwrap_or(&zero)],
+                            [&line_y, x.get(index).unwrap_or(&zero)],
+                            [&constant, weight.get(index).unwrap_or(&zero)],
+                        ],
+                    ))
+                });
                 decided!(
-                    real(&exact_line_incidence(
-                        line,
-                        &source_power.x_numerator,
-                        &source_power.y_numerator,
-                        &source_power.weight,
-                    )),
+                    recursive_quadratic_real_polynomial(&field, coefficients),
                     Some
                 )
             } else if let Some(line) = support_line.as_ref() {
@@ -393,12 +372,19 @@ impl BezierAlgebraicChord2 {
                 }
             };
             let tangent_cross = if let Some(line) = exact_support_line.as_ref() {
+                let (line_x, line_y) = line.delta();
+                let zero = Real::zero();
+                let coefficients =
+                    (0..tangent_power_x.len().max(tangent_power_y.len())).map(|index| {
+                        canonical_real(Real::diff_of_products(
+                            &line_x,
+                            tangent_power_y.get(index).unwrap_or(&zero),
+                            &line_y,
+                            tangent_power_x.get(index).unwrap_or(&zero),
+                        ))
+                    });
                 decided!(
-                    real(&exact_line_tangent_cross(
-                        line,
-                        &tangent_power_x,
-                        &tangent_power_y,
-                    )),
+                    recursive_quadratic_real_polynomial(&field, coefficients),
                     Some
                 )
             } else if let Some(line) = support_line.as_ref() {
@@ -448,7 +434,8 @@ impl BezierAlgebraicChord2 {
     /// candidate points and tangents, and clip them to the finite chord. The
     /// optional exclusion identifies a source parameter already handled by the
     /// caller. A missing system can decline this path. A failed clipping proof
-    /// retains its typed blocker before the contact list is published.
+    /// retains its typed blocker. Reserve one slot per candidate before
+    /// replay. Refusal or cancellation discards the entire list.
     pub(in crate::bezier_offset) fn recursive_projective_rational_intersections(
         &self,
         source: &RationalBezier2,
@@ -759,7 +746,10 @@ impl BezierAlgebraicChord2 {
                 strict_unit_crossing.is_some(),
             );
         }
-        let mut contacts = Vec::with_capacity(candidates.len());
+        let mut contacts = decided!(
+            crate::policy::classification_after_work(crate::storage::workspace(candidates.len())),
+            Ok
+        );
         for candidate in candidates {
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
@@ -1124,6 +1114,8 @@ impl BezierAlgebraicChord2 {
     /// Unit-domain fast paths may retain wider certified components; consumers
     /// clip their contacts and correspondences to the active operand domains.
     /// An excluded parameter names an already-certified contact owned by the caller.
+    /// A refused contact list or stopped replay returns uncertainty even when
+    /// clipping would have removed every remaining root.
     pub(crate) fn rational_intersections(
         &self,
         source: &RationalBezier2,
@@ -1286,7 +1278,12 @@ impl BezierAlgebraicChord2 {
                 }
             };
             let mut tangent_sign = source.line_contact_tangent_signs(&line, policy);
-            let mut contacts = Vec::with_capacity(line_contacts.len());
+            let mut contacts = decided!(
+                crate::policy::classification_after_work(crate::storage::workspace(
+                    line_contacts.len()
+                )),
+                Ok
+            );
             for contact in line_contacts {
                 let source_parameter = contact.parameter().clone();
                 if let Some(excluded) = excluded_source_parameter {
@@ -1318,7 +1315,7 @@ impl BezierAlgebraicChord2 {
                     tangent_cross_sign,
                 });
             }
-            return Ok(Classification::Decided(
+            return Ok(crate::policy::decided_after_work(
                 BezierAlgebraicChordRationalIntersections2::Contacts(contacts),
             ));
         }

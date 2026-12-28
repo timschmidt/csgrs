@@ -13950,7 +13950,9 @@ impl BezierParallelPointQuery2<'_> {
             )
         };
         let Some(assembled) = (|| {
-            let real = |values: &[Real]| recursive_quadratic_real_polynomial(&field, values);
+            let real = |values: &[Real]| {
+                recursive_quadratic_real_polynomial(&field, values.iter().cloned())
+            };
             let multiply = recursive_quadratic_polynomial_multiply;
             let scale = recursive_quadratic_polynomial_scale;
             let add = |a: &[_], b: &[_]| recursive_quadratic_polynomial_combine(a, b, false);

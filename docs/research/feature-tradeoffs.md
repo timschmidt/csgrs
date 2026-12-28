@@ -5420,6 +5420,30 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Chord contact lists (28 December 2026)
+
+Keep the [fallible contact lists and coefficient lifts](rustdoc-audit.md#chord-contact-lists-28-december-2026).
+A reservation failure must reach the caller even when it interrupts
+an optional monotonicity proof. Moving coefficients directly into the
+field row also avoids building two temporary real polynomials.
+
+Against `7c2d7795f`, each of eight debug queries per policy on the
+extended chart saved two allocation requests and 336 requested bytes.
+The last seven went from 817 calls and 56,210 bytes to 815 and 55,874.
+Unit-chart counts matched throughout (191 calls and 8,630 bytes after
+the first sample). Both roots, points, signs, certification and all
+four dispatch traces matched. The probe counted the calling thread
+through result materialization. It measures neither peak nor speed.
+
+GNU text for the development chain grew from 19,079,742 to 19,092,014
+bytes, data from 401,696 to 401,880 and BSS fell from 5,152 to 4,984.
+Across six steps, reported geometry, certification, allocation requests
+(19,426 calls and 3,382,267 bytes), live bytes and peak growth matched.
+Medians under concurrent load were 37.14 and 37.25 ms in 20 alternating
+pairs and 36.02 and 36.05 ms in 40 more (+0.29% and +0.09%). Recheck
+size as other callers adopt the lift. This control does not establish
+a speed change or a shipped binary cost.
+
 ### Analytic parallel crossings (28 December 2026)
 
 Keep the [independent tangent evidence](rustdoc-audit.md#analytic-parallel-crossings-28-december-2026).

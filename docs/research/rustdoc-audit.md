@@ -66317,6 +66317,57 @@ Local evidence branch `rustdoc-parallel-tangent-20261228` at
 `32508450981c19838472cec74c8d42c99b58f772` retains `docs/evidence/2026-12-28-parallel-tangent`
 (96 files, 310,371 bytes, digest `e968f937461ad4e629d11d0bc81f1bfa0ad720306f90cd1f1a619b2a957b6886`).
 
+## Chord contact lists (28 December 2026)
+
+Reviewed Hypercurve under P6, P8–9, P14–20 and P35–37 at
+`7c2d7795f`. Scope covers the real coefficient lift, its callers,
+chord/rational contact replay and chord/parallel monotonicity through
+the pair consumers. Both rational paths bypassed storage refusal.
+The public three-root case missed it too. On the quartic (4t, t⁴)
+two refused Bernstein rows still produced a positive open-interval
+sign. For the cubic with vertical derivative 24(t−1/2)² + 3 and mixed
+controls [9, −3, 9], a refused isolation row became a predicate
+uncertainty. The distinction matters for retry and diagnostics.
+
+The private lift reserves a field row before consuming the exact-size
+iterator. Direct line incidence and tangent equations now stream into
+that row. Checked zero consumption on interruption or refusal, three
+coefficients on retry, trailing zeros and the empty polynomial.
+Contact lists reserve before replay. The monotonicity query carries
+resource failures through optional sign proofs and root isolation.
+A declined proof still permits refinement.
+
+Both policies cover (4t−2, 16t(1−t)−2) at y = 1 with roots 1/4 and
+3/4, opposite gauges, chord orientations, unit and [−1,2] charts.
+Checked exact parameters, points, tangent signs, interruption and
+retry. The public cubic checks the ordered family blocker and retries
+both operand orders with roots 2, 3 and 4. The quartic checks 23
+four-entry real rows. The mixed cubic checks four shared field rows
+and the extra closed Bernstein row on the canonical unit chart.
+An interim test also requested that fifth row in reverse. Corrected
+the test to match the chart guard and retained the failed runs.
+
+Passed 158 focused default tests, 159 each in all-feature debug and
+release, 21 doctests and 26 downstream HyperBRep tests. See
+[matched measurements](feature-tradeoffs.md#chord-contact-lists-28-december-2026)
+for allocation counts, dispatch and development size. Formatting,
+all-feature all-target Hypercurve Clippy and public and private Rustdoc
+under default and all features passed. Checked rendered text, links,
+fields, derived methods and 3,550 of 3,550 expanded library tests.
+The repository scan counted 102,486 literal docs in 104,307 declarations,
+1,818 inner module docs and three README inclusions. Checked 1,265
+block-local declarations and 115 integration digests. Refreshed 49
+source locations across 4,928 local interval rows. Whole-file semantic
+review remains open.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived build, reproducer, 40 failures across 20 IDs,
+four passing controls and separate probes. No new upstream run or finding.
+
+Local evidence branch `rustdoc-chord-lists-20261228` at
+`0be54b0bb8a934443c2f206322387d9b5be76d68` retains `docs/evidence/2026-12-28-chord-lists`
+(149 files, 545,311 bytes, digest `5f40a74efe5d932ecc6c425ddc92ee8c039738f9294e2bde3fc4eaa4f64b32fd`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67060,9 +67111,11 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Review the unchecked real control and contact buffers in the chord
-rational kernel and temporary polynomial arithmetic before the monotone
-lift. Preserve the actual reduction error from Hypersolve products over
+After [chord contact lists](#chord-contact-lists-28-december-2026),
+check the temporary polynomial arithmetic before the monotone lift in
+`bezier_offset/recursive_field.rs`, the remaining unchecked contact
+lists in `algebraic_chord/parallel_kernel.rs` and nested projections.
+Preserve the actual reduction error from Hypersolve products over
 symbolic leading coefficients through optional side predicates and
 projective Horner products. Check repeated speed reduction in joint bases.
 Continue reconciling partial reviews

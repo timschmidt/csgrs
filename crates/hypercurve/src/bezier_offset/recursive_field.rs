@@ -924,7 +924,7 @@ impl BezierRecursiveMonotoneParameter2 {
             composed = polynomial_add(&composed, &term);
         }
         let query = decided!(
-            recursive_quadratic_real_polynomial(&self.system.field, &composed),
+            recursive_quadratic_real_polynomial(&self.system.field, composed),
             Ok
         );
         let mut context = RecursiveQuadraticOrderedFieldContext {
@@ -2241,11 +2241,11 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         // t=(n0-d0*v)/(-n1+d1*v).
         let inverse_numerator = decided!(recursive_quadratic_real_polynomial(
             &self.field,
-            &[numerator[0].clone(), -denominator[0].clone()],
+            [numerator[0].clone(), -denominator[0].clone()],
         ));
         let inverse_denominator = decided!(recursive_quadratic_real_polynomial(
             &self.field,
-            &[-numerator[1].clone(), denominator[1].clone()],
+            [-numerator[1].clone(), denominator[1].clone()],
         ));
         let Some((leading, lower)) = self.coefficients.split_last() else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
@@ -2255,7 +2255,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         ));
         let mut denominator_power = decided!(recursive_quadratic_real_polynomial(
             &self.field,
-            std::slice::from_ref(&Real::one())
+            [Real::one()]
         ));
         for coefficient in lower.iter().rev() {
             let Some(next) = (|| {
@@ -4111,7 +4111,7 @@ impl BezierRecursiveProjectiveParameter2 {
         };
         if let Some(authority) = self.polynomial_authority() {
             let coefficients = decided!(
-                recursive_quadratic_real_polynomial(&authority.field, coefficients),
+                recursive_quadratic_real_polynomial(&authority.field, coefficients.iter().cloned()),
                 Ok
             );
             return authority.polynomial_sign_at_parameter(self, &coefficients, policy);
@@ -4145,7 +4145,7 @@ impl BezierRecursiveProjectiveParameter2 {
             return Ok(crate::policy::decided_after_work(None));
         };
         let coefficients = decided!(
-            recursive_quadratic_real_polynomial(&authority.field, coefficients),
+            recursive_quadratic_real_polynomial(&authority.field, coefficients.iter().cloned()),
             Ok
         );
         authority.polynomial_vanishes_at_parameter(self, &coefficients, policy)

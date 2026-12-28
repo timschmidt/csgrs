@@ -742,3 +742,192 @@ fn tangent_setback() {
         assert_eq!(point.coordinates(), Some(&Point2::from_values(x, 1)));
     }
 }
+
+/// For x = 4t − 2 and y = 16t(1 − t) − 2, the line y = 1 meets the
+/// arch at (−1,1) and (1,1). Neither allocation failure nor cancellation
+/// can certify a partial set. Retry with both chord orientations.
+fn check_arch_contacts(range: CurveParameterRange2, path: (&str, &str)) {
+    use crate::test_support::assert_same_point;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let forward = horizontal(-3, 3);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for scale in [1, -3] {
+            let source = RationalBezier2::try_new(
+                vec![pt!(-2, -2), pt!(0, 6), pt!(2, -2)],
+                vec![Real::from(scale); 3],
+            )
+            .unwrap();
+            for (chord, signs) in [
+                (forward.clone(), [RealSign::Positive, RealSign::Negative]),
+                (forward.reversed(), [RealSign::Negative, RealSign::Positive]),
+            ] {
+                let query = || chord.rational_intersections(&source, &range, None, &policy);
+                let refused = crate::storage::refuse_workspace_for::<
+                    BezierAlgebraicChordRationalContact2,
+                    _,
+                >(2, query);
+                assert!(matches!(
+                    refused.unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ));
+                let token = CancellationToken::new();
+                let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                    let cancelled = crate::storage::interrupt_workspace_for::<
+                        BezierAlgebraicChordRationalContact2,
+                        _,
+                    >(2, 0, Some(token.clone()), query);
+                    assert!(matches!(
+                        cancelled.unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    ));
+                });
+                assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+                #[cfg(feature = "dispatch-trace")]
+                let result = {
+                    use hyperreal::dispatch_trace as trace;
+                    trace::reset();
+                    let result = trace::with_recording(query);
+                    let snapshot = trace::take_trace();
+                    assert_eq!(snapshot.path_count("hypercurve", path.0, path.1), 1);
+                    assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+                    result
+                };
+                #[cfg(not(feature = "dispatch-trace"))]
+                let result = {
+                    let _ = path;
+                    query()
+                };
+                let BezierAlgebraicChordRationalIntersections2::Contacts(contacts) =
+                    decided_ok(result)
+                else {
+                    panic!("expected two isolated roots");
+                };
+                assert_eq!(contacts.len(), 2);
+                for (index, (t, x)) in [(r!(1 / 4), -1), (r!(3 / 4), 1)].into_iter().enumerate() {
+                    let contact = &contacts[index];
+                    assert!(decided_ok(
+                        contact.other_parameter.same_value(&t.into(), &policy)
+                    ));
+                    assert_eq!(contact.tangent_cross_sign, signs[index]);
+                    let point = Point2::from_values(x, 1).into();
+                    assert_same_point(&contact.point, &point, &policy);
+                    let expected = decided_ok(chord.point_parameter(&point, &policy)).unwrap();
+                    let parameter =
+                        CurveParameter2::from_algebraic_chord(contact.chord_parameter.clone());
+                    assert!(decided_ok(parameter.same_value(
+                        &CurveParameter2::from_algebraic_chord(expected),
+                        &policy
+                    )));
+                }
+            }
+        }
+    }
+}
+
+/// The finite unit chart uses the exact line relation before clipping.
+#[test]
+fn chord_rational_unit_contact_storage() {
+    check_arch_contacts(
+        CurveParameterRange2::unit(),
+        ("algebraic-chord-pair", "general-rational"),
+    );
+}
+
+/// The wider pole-free chart requires projective root isolation and replay.
+#[test]
+fn chord_rational_exterior_contact_storage() {
+    check_arch_contacts(
+        CurveParameterRange2::new_validated(Real::from(-1).into(), Real::from(2).into()),
+        ("algebraic-chord-rational-kernel", "recursive-projective"),
+    );
+}
+
+/// The open quartic (4t, t⁴) has positive vertical velocity even though
+/// the horizontal chord is parallel to its initial tangent. Refuse the
+/// Bernstein proof before accepting the strict open-interval sign.
+#[test]
+fn chord_parallel_quartic_monotonicity_refusal() {
+    let source = RationalBezier2::try_new(
+        vec![pt!(0, 0), pt!(1, 0), pt!(2, 0), pt!(3, 0), pt!(4, 1)],
+        vec![Real::one(); 5],
+    )
+    .unwrap()
+    .parallel_left(Real::zero())
+    .unwrap();
+    let chord = horizontal(-3, 5);
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || chord.parallel_tangent_cross_sign_on_region_range(&source, &range, &policy);
+        assert_eq!(decided_ok(query()), RealSign::Positive);
+        // Ten vertical derivative enclosures use two rows each. The final
+        // three rows hold the cross polynomial, controls and binomial table.
+        for skip in 0..23 {
+            assert_eq!(
+                crate::storage::interrupt_workspace_for::<Real, _>(4, skip, None, query).unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                "row {skip}",
+            );
+        }
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                query().unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            assert_eq!(decided_ok(trace::with_recording(query)), RealSign::Positive);
+            let snapshot = trace::take_trace();
+            assert_eq!(
+                snapshot.path_count(
+                    "hypercurve",
+                    "algebraic-chord-parallel-monotonicity",
+                    "retained-range-sign"
+                ),
+                1
+            );
+            assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+        }
+        assert_eq!(decided_ok(query()), RealSign::Positive);
+    }
+}
+
+/// The vertical derivative 24(t−1/2)² + 3 is strictly positive.
+/// Its mixed Bernstein controls [9, −3, 9] force the low-degree
+/// root check. Reserve the copy for isolation before sampling the sign.
+#[test]
+fn chord_parallel_mixed_controls_require_complete_root_isolation() {
+    let parallel = CubicBezier2::new(pt!(0, 0), pt!(1, 3), pt!(2, 2), pt!(4, 5))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let chord = horizontal(-3, 5);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for range in [
+            CurveParameterRange2::unit(),
+            CurveParameterRange2::new_validated(Real::one().into(), Real::zero().into()),
+        ] {
+            let query =
+                || chord.parallel_tangent_cross_sign_on_region_range(&parallel, &range, &policy);
+            assert_eq!(decided_ok(query()), RealSign::Positive);
+            // Both field lifts, the open-interval Bernstein row and the
+            // isolation copy are shared. Only the canonical [0, 1] chart
+            // attempts a second, closed-interval Bernstein proof.
+            let rows = 4 + usize::from(range == CurveParameterRange2::unit());
+            for skip in 0..rows {
+                assert_eq!(
+                    crate::storage::interrupt_workspace_for::<RecursiveQuadraticValue, _>(
+                        3, skip, None, query
+                    )
+                    .unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                    "row {skip}"
+                );
+            }
+            assert_eq!(decided_ok(query()), RealSign::Positive);
+        }
+    }
+}

@@ -5016,7 +5016,8 @@ mod analytic_dispatch_tests {
     }
 
     /// Check the same rational contact parameters and images when the cutter retains an
-    /// algebraic chord chart.
+    /// algebraic chord chart. Refuse the three-root list and require a
+    /// pair-level storage blocker before replaying all three contacts.
     #[test]
     fn finite_chord_rational_contacts_replay_all_roots_and_stationary_points() {
         finite_rational_contact_cases(true);
@@ -5096,6 +5097,19 @@ mod analytic_dispatch_tests {
                     for reversed in [false, true] {
                         let source = oriented(&source, reversed, &policy);
                         for (a, b) in [(&source, &chord), (&chord, &source)] {
+                            if retained_line && count == 3 {
+                                use crate::bezier_offset::BezierAlgebraicChordRationalContact2;
+                                let refused = crate::storage::refuse_workspace_for::<
+                                    BezierAlgebraicChordRationalContact2,
+                                    _,
+                                >(3, || {
+                                    a.intersect_curve_with_policy(b, &policy)
+                                });
+                                assert_eq!(
+                                    refused.unwrap_err(),
+                                    span_pair_storage_error([a.family(), b.family()])
+                                );
+                            }
                             let result = query(a, b, &policy);
                             assert_eq!(result.contacts().len(), count);
                             assert!(result.overlaps().is_empty());

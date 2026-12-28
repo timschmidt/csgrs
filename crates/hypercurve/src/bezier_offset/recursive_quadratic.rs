@@ -319,23 +319,26 @@ pub(super) fn recursive_quadratic_closed_unit_bernstein_sign(
 }
 
 /// Embed ascending real powers as constants in the selected field, keeping
-/// trailing zeros. Empty input denotes one zero coefficient. Each constant
-/// belongs to this field by construction. A refused row or constant reports
-/// unavailable storage, and interrupted work takes precedence over either.
+/// trailing zeros. Empty input denotes one zero coefficient. Reserve the
+/// destination before requesting coefficients so generated line equations
+/// need no temporary real row. Each scalar belongs to this field by
+/// construction. A refused row or constant reports unavailable storage,
+/// and interrupted work takes precedence over either.
 pub(super) fn recursive_quadratic_real_polynomial(
     field: &RecursiveQuadraticField,
-    coefficients: &[Real],
+    coefficients: impl IntoIterator<Item = Real, IntoIter: ExactSizeIterator>,
 ) -> Classification<Vec<RecursiveQuadraticValue>> {
     crate::policy::classify_with_work(|| {
+        let coefficients = coefficients.into_iter();
         let mut row = decided!(crate::storage::workspace(coefficients.len().max(1)));
-        if coefficients.is_empty() {
+        decided!(crate::policy::decided_after_work(()));
+        for coefficient in coefficients {
+            let value = decided!(recursive_linear_coefficient(field.constant(coefficient)));
+            decided!(crate::storage::push(&mut row, value));
+        }
+        if row.is_empty() {
             row.push(decided!(recursive_linear_coefficient(
                 field.constant(Real::zero())
-            )));
-        }
-        for coefficient in coefficients {
-            row.push(decided!(recursive_linear_coefficient(
-                field.constant(coefficient.clone())
             )));
         }
         Classification::Decided(row)
@@ -2436,9 +2439,12 @@ pub(crate) fn recursive_projective_point_rational_axis_parameters(
         Axis2::X => &point.x,
         Axis2::Y => &point.y,
     };
-    let source_axis = decided!(recursive_quadratic_real_polynomial(&field, source_axis), Ok);
+    let source_axis = decided!(
+        recursive_quadratic_real_polynomial(&field, source_axis.iter().cloned()),
+        Ok
+    );
     let mut weight = decided!(
-        recursive_quadratic_real_polynomial(&field, &source.weight),
+        recursive_quadratic_real_polynomial(&field, source.weight.iter().cloned()),
         Ok
     );
     let Some(mut equation) = (|| {

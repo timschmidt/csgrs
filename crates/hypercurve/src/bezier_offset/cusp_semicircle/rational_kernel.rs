@@ -1227,15 +1227,15 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(crate::policy::decided_after_work(None));
         };
         let x = decided!(
-            recursive_quadratic_real_polynomial(field, &source.x_numerator),
+            recursive_quadratic_real_polynomial(field, source.x_numerator.iter().cloned()),
             Ok
         );
         let y = decided!(
-            recursive_quadratic_real_polynomial(field, &source.y_numerator),
+            recursive_quadratic_real_polynomial(field, source.y_numerator.iter().cloned()),
             Ok
         );
         let weight = decided!(
-            recursive_quadratic_real_polynomial(field, &source.weight),
+            recursive_quadratic_real_polynomial(field, source.weight.iter().cloned()),
             Ok
         );
         let polynomial = (|| {
@@ -2541,8 +2541,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             );
         }
         let Some(assembled) = (|| {
-            let real =
-                |coefficients: &[Real]| recursive_quadratic_real_polynomial(&field, coefficients);
+            let real = |coefficients: &[Real]| {
+                recursive_quadratic_real_polynomial(&field, coefficients.iter().cloned())
+            };
             let add = |first: &[RecursiveQuadraticValue], second: &[RecursiveQuadraticValue]| {
                 recursive_quadratic_polynomial_combine(first, second, false)
             };

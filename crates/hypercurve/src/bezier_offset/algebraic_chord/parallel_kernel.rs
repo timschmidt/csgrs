@@ -2,26 +2,68 @@
 
 use super::*;
 
+/// Certify the sign of direction × tangent on the open unit interval.
+/// Every Bernstein basis function is positive there. One strict control
+/// suffices if all others agree or vanish. Mixed controls, an undecided
+/// sign or an identically zero cross decline the shortcut. Refused rows
+/// stop the caller's proof.
+fn open_unit_tangent_cross_sign(
+    (direction_x, direction_y): &(Real, Real),
+    tangent_x: &[Real],
+    tangent_y: &[Real],
+    policy: &CurveContext,
+) -> CurveResult<Option<RealSign>> {
+    let count = tangent_x.len().max(tangent_y.len());
+    let Some(degree) = count.checked_sub(1) else {
+        return Ok(None);
+    };
+    let mut coefficients = crate::policy::require_projection(crate::storage::workspace(count))?;
+    for power in 0..count {
+        coefficients.push(
+            direction_x * tangent_y.get(power).cloned().unwrap_or_else(Real::zero)
+                - direction_y * tangent_x.get(power).cloned().unwrap_or_else(Real::zero),
+        );
+    }
+    let controls = power_to_bernstein_coefficients(&coefficients, degree)?;
+    let mut retained = None;
+    for control in controls {
+        let Some(sign) = real_sign(&control, policy) else {
+            return Ok(None);
+        };
+        if sign != RealSign::Zero {
+            if retained.is_some_and(|previous| previous != sign) {
+                return Ok(None);
+            }
+            retained = Some(sign);
+        }
+    }
+    Ok(retained)
+}
+
 impl BezierAlgebraicChord2 {
     /// Certifies that the oriented support incidence is strictly monotone on
     /// one retained analytic-parallel range.
     ///
     /// A boundary chord adjacent to that range already owns one common
-    /// endpoint.  If `cross(chord_direction, parallel_tangent)` has one
-    /// nonzero sign everywhere, the signed support incidence has at most one
-    /// zero, so the authored endpoint is the complete finite contact set.
-    /// Endpoint and tangent boxes are only sufficient certificates: an
-    /// unresolved enclosure falls through to the general incidence kernel.
-    /// A resource failure in the recursive direction frame or tangent
-    /// coefficient lifts stops the proof before any geometric fallback.
+    /// endpoint. If `cross(chord_direction, parallel_tangent)` has one
+    /// nonzero sign throughout the open range, the signed distance has
+    /// at most one zero. The authored endpoint then accounts for all contact.
+    /// Use enclosures first, then Bernstein controls on a covering unit
+    /// chart and, for low degree, root isolation on the retained range.
+    /// The sign follows increasing source parameter even for reversed
+    /// trims. A geometric decline allows another incidence proof. Work
+    /// and storage refusals stop the query before any fallback.
     pub(crate) fn parallel_tangent_cross_sign_on_region_range(
         &self,
         parallel: &BezierParallel2,
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        use crate::policy::{optional_predicate, require_projection};
+
         self.validate_policy(policy)?;
-        policy.strict_predicate_pass(|| {
+        let proof = policy.strict_predicate_pass(|| {
+            crate::policy::check_curve_work()?;
             let strict = policy;
             // Splits, reversals, and exact normal/tangent displacements preserve
             // one authored direction up to sign.  Refine that least-field
@@ -60,8 +102,9 @@ impl BezierAlgebraicChord2 {
                         let retained = CurveParameter2::from(BezierParameter2::Exact(
                             contact.parameter().clone(),
                         ));
-                        if parameter.cmp_by_refinement(&retained, strict)?
-                            == Classification::Decided(std::cmp::Ordering::Equal)
+                        if require_projection(optional_predicate(
+                            parameter.cmp_by_refinement(&retained, strict)?
+                        ))? == Some(std::cmp::Ordering::Equal)
                         {
                             return Ok(true);
                         }
@@ -188,10 +231,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     ) else {
                         return Ok(None);
                     };
-                    Ok(match sign? {
-                        Classification::Decided(sign) => Some(sign),
-                        Classification::Uncertain(_) => None,
-                    })
+                    require_projection(optional_predicate(sign?))
                 };
             let certified_source_sign = |parameter: &CurveParameter2,
                                          tangent: bool|
@@ -345,22 +385,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 (512, -1024),
             ] {
                 let endpoint_direction = if certified_direction.is_none() {
-                    let (
-                        Classification::Decided(start_bounds),
-                        Classification::Decided(end_bounds),
-                    ) = (
-                        algebraic_chord_endpoint_bounds_refined(
-                            direction_authority.start(),
-                            steps,
-                            policy,
-                        ),
-                        algebraic_chord_endpoint_bounds_refined(
-                            direction_authority.end(),
-                            steps,
-                            policy,
-                        ),
-                    )
-                    else {
+                    let start = algebraic_chord_endpoint_bounds_refined(
+                        direction_authority.start(), steps, policy,
+                    );
+                    let end = algebraic_chord_endpoint_bounds_refined(
+                        direction_authority.end(), steps, policy,
+                    );
+                    let (Some(start_bounds), Some(end_bounds)) = (
+                        decided!(optional_predicate(start), Ok),
+                        decided!(optional_predicate(end), Ok),
+                    ) else {
                         continue;
                     };
                     Some((
@@ -378,14 +412,15 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 } else {
                     None
                 };
-                let refined_start =
-                    match range.start().refined_for_finite_envelope(steps, strict)? {
-                        Classification::Decided(parameter) => parameter,
-                        Classification::Uncertain(_) => continue,
-                    };
-                let refined_end = match range.end().refined_for_finite_envelope(steps, strict)? {
-                    Classification::Decided(parameter) => parameter,
-                    Classification::Uncertain(_) => continue,
+                let Some(refined_start) = decided!(optional_predicate(
+                    range.start().refined_for_finite_envelope(steps, strict)?
+                ), Ok) else {
+                    continue;
+                };
+                let Some(refined_end) = decided!(optional_predicate(
+                    range.end().refined_for_finite_envelope(steps, strict)?
+                ), Ok) else {
+                    continue;
                 };
                 let (Some(start_bounds), Some(end_bounds)) = (
                     refined_start.finite_envelope_bounds(),
@@ -648,51 +683,17 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             // positive on `(0, 1)`. These unit-chart certificates apply only
             // when that chart covers the entire retained range.
             let unit = CurveParameterRange2::unit();
-            let unit_covers_range = CurveParameterDomain2::new(&unit, None)
-                .contains_finite_range(range, strict)?
-                == Classification::Decided(true);
-            let represented_source_sign =
-                certified_direction_values
-                    .as_ref()
-                    .filter(|_| unit_covers_range)
-                    .and_then(|(direction_x, direction_y)| {
-                        let degree = tangent_x_coefficients
-                            .len()
-                            .max(tangent_y_coefficients.len())
-                            .checked_sub(1)?;
-                        let coefficients = (0..=degree)
-                            .map(|power| {
-                                direction_x
-                                    * tangent_y_coefficients
-                                        .get(power)
-                                        .cloned()
-                                        .unwrap_or_else(Real::zero)
-                                    - direction_y
-                                        * tangent_x_coefficients
-                                            .get(power)
-                                            .cloned()
-                                            .unwrap_or_else(Real::zero)
-                            })
-                            .collect::<Vec<_>>();
-                        let controls =
-                            power_to_bernstein_coefficients(&coefficients, degree).ok()?;
-                        let mut retained = None;
-                        for control in controls {
-                            match (retained, real_sign(&control, strict)?) {
-                                (None, sign @ (RealSign::Positive | RealSign::Negative)) => {
-                                    retained = Some(sign)
-                                }
-                                (
-                                    Some(expected),
-                                    actual @ (RealSign::Positive | RealSign::Negative),
-                                ) if expected != actual => return None,
-                                (_, RealSign::Zero) | (Some(_), _) => {}
-                            }
-                        }
-                        retained
-                    });
+            let unit_covers_range = decided!(optional_predicate(
+                CurveParameterDomain2::new(&unit, None).contains_finite_range(range, strict)?
+            ), Ok) == Some(true);
+            let mut source_sign = match certified_direction_values.as_ref() {
+                Some(direction) if unit_covers_range => open_unit_tangent_cross_sign(
+                    direction, tangent_x_coefficients, tangent_y_coefficients, strict,
+                )?,
+                _ => None,
+            };
+            crate::policy::check_curve_work()?;
             let mut recursive_cross = None;
-            let mut source_sign = represented_source_sign;
             if source_sign.is_none()
                 && let Some(frame) = decided!(crate::policy::optional_specialization(
                     direction_authority.recursive_projective_endpoints_with_direction(strict)?
@@ -702,8 +703,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 let field = start.denominator.field();
                 let (direction_x, direction_y, _) =
                     decided!(chord_product(&field, end.difference_numerators(&start)), Ok);
-                let tangent_x = decided!(recursive_quadratic_real_polynomial(&field, tangent_x_coefficients), Ok);
-                let tangent_y = decided!(recursive_quadratic_real_polynomial(&field, tangent_y_coefficients), Ok);
+                let tangent_x = decided!(recursive_quadratic_real_polynomial(&field, tangent_x_coefficients.iter().cloned()), Ok);
+                let tangent_y = decided!(recursive_quadratic_real_polynomial(&field, tangent_y_coefficients.iter().cloned()), Ok);
                 let first = decided!(chord_product(&field, recursive_quadratic_polynomial_scale(&tangent_y, &direction_x)), Ok);
                 let second = decided!(chord_product(&field, recursive_quadratic_polynomial_scale(&tangent_x, &direction_y)), Ok);
                 let cross = decided!(recursive_linear_coefficient(recursive_quadratic_polynomial_combine(&first, &second, true)), Ok);
@@ -724,19 +725,24 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 let (roots, mut root_classification_complete) =
                     match recursive_projective_polynomial_parameters(
                         field,
-                        cross.clone(), SelectedThirdAxisDomain2::Finite(range),
+                        decided!(crate::storage::copy(cross), Ok),
+                        SelectedThirdAxisDomain2::Finite(range),
                         strict,
                     )? {
                         Classification::Decided(roots) => (roots, true),
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         Classification::Uncertain(_) => (Vec::new(), false),
                     };
                 let mut has_interior_root = false;
                 for root in roots {
                     let first = root.cmp_by_refinement(range.start(), strict)?;
                     let second = root.cmp_by_refinement(range.end(), strict)?;
-                    let (Classification::Decided(first), Classification::Decided(second)) =
-                        (first, second)
-                    else {
+                    let (Some(first), Some(second)) = (
+                        decided!(optional_predicate(first), Ok),
+                        decided!(optional_predicate(second), Ok),
+                    ) else {
                         root_classification_complete = false;
                         break;
                     };
@@ -753,28 +759,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     };
                 }
                 if root_classification_complete && !has_interior_root {
-                    let mut sample = field.constant(Real::zero()).ok_or_else(|| {
-                        CurveError::Topology("a recursive tangent cross lost its zero".into())
-                    })?;
+                    let mut sample = decided!(recursive_linear_coefficient(
+                        field.constant(Real::zero())
+                    ), Ok);
                     for coefficient in cross.iter().rev() {
-                        sample = sample
-                            .scale(&interior)
-                            .and_then(|value| value.add(coefficient))
-                            .ok_or_else(|| {
-                                CurveError::Topology(
-                                    "a recursive tangent-cross sample exceeded its field budget"
-                                        .into(),
-                                )
-                            })?;
+                        sample = decided!(recursive_linear_coefficient(
+                            sample.scale(&interior).and_then(|value| value.add(coefficient))
+                        ), Ok);
                     }
-                    source_sign = match sample.sign(strict)? {
-                        Classification::Decided(
-                            sign @ (RealSign::Positive | RealSign::Negative),
-                        ) => Some(sign),
-                        Classification::Decided(RealSign::Zero) | Classification::Uncertain(_) => {
-                            None
-                        }
-                    };
+                    source_sign = decided!(optional_predicate(sample.sign(strict)?), Ok)
+                        .filter(|sign| *sign != RealSign::Zero);
                 }
             }
             if let Some(source_sign) = source_sign {
@@ -792,7 +786,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 }));
             }
             Ok(Classification::Uncertain(UncertaintyReason::Predicate))
-        })
+        });
+        crate::policy::classify_resource_errors(proof).map(crate::policy::classification_after_work)
     }
 
     /// Publishes the unique contact proved by a strictly monotone support
@@ -1363,7 +1358,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             match (|| {
                 let real = |coefficients: &[Real]| match recursive_quadratic_real_polynomial(
                     &field,
-                    coefficients,
+                    coefficients.iter().cloned(),
                 ) {
                     Classification::Decided(row) => Ok(row),
                     Classification::Uncertain(reason) => Err(reason),
