@@ -30,6 +30,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::IoError;
 
+mod records;
+
 /// Local XY record used for file coordinates, finite sampling and serialization.
 /// The generic container does not enforce finiteness; consumers validate values
 /// before native promotion. It carries no independent topology or source evidence.
@@ -122,7 +124,20 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 
 /// Parses Gerber with the selected policy through region construction and composition.
 ///
-/// Requires declared units and a parser-clean document. The modal pen uses
+/// Requires declared units, a parser-clean document and a final M02 command.
+/// The fixed-point format must give matching X and Y widths of one to six
+/// integer digits and zero to six fractional digits. Leading and trailing
+/// omission and absolute and incremental motion are supported. Supplied
+/// fields appear once in XYIJ order. A sign does not count toward the width.
+/// Only circular draws take I/J and at least one offset must be supplied.
+/// A center-only draw keeps the current endpoint. Commands can share a
+/// line. Only aperture macros may span lines. Field and framing errors
+/// return [`IoError::GerberParsing`] with the original line. Dependency
+/// diagnostics can refer to normalized command lines. Packed commands,
+/// center-only draws and explicit plus signs can require a copy of the
+/// input. Buffer growth failures return [`IoError::Construction`].
+///
+/// The modal pen uses
 /// integer tenths of a nanometer, preserving both millimeter and inch inputs
 /// at the parser's millionth-unit precision. Image transforms and interpolation
 /// geometry use binary64 millimeters. Accumulated positions may round here.
@@ -175,16 +190,16 @@ pub fn export_gerber(region: &CurveRegion2) -> Result<Vec<u8>, IoError> {
 }
 
 #[allow(clippy::result_large_err)]
-/// Runs UTF-8 preflight, catches parser unwinding and applies a fully parsed command stream.
+/// Checks record boundaries and field widths, catches parser unwinding and applies the parsed commands.
 /// Parser diagnostics reject the entire document; no partial parse is adopted.
 /// Declared units initialize state, which must finish outside region/repeat blocks.
 fn parse_gerber(
     gerber_data: &[u8],
     decisions: &GeometryDecisions,
 ) -> Result<CurveRegion2, IoError> {
-    preflight_gerber_input(gerber_data)?;
+    let input = records::preflight(gerber_data)?;
 
-    let reader = BufReader::new(Cursor::new(gerber_data));
+    let reader = BufReader::new(Cursor::new(input));
     let parsed = catch_unwind(AssertUnwindSafe(|| gerber_parser::parse(reader)))
         .map_err(|_| IoError::GerberParsing("Gerber parser panicked".to_string()))?;
     let doc = parsed.map_err(|(_doc, error)| IoError::GerberParsing(format!("{error:?}")))?;
@@ -210,11 +225,11 @@ fn parse_gerber(
     state.finish()
 }
 
-/// Rejects non-UTF-8 bytes before invoking the external parser; does not validate syntax.
-fn preflight_gerber_input(gerber_data: &[u8]) -> Result<(), IoError> {
-    std::str::from_utf8(gerber_data)
-        .map_err(|error| IoError::GerberParsing(format!("Invalid UTF-8: {error}")))?;
-    Ok(())
+/// Total digits of a supported fixed-point field, excluding its sign.
+/// The integer part uses one to six places. Both directions use at most
+/// the serializer's six fractional places, including integral-only formats.
+fn coordinate_width(integer: u8, decimal: u8) -> Option<u8> {
+    ((1..=6).contains(&integer) && decimal <= 6).then(|| integer + decimal)
 }
 
 /// Exports with caller-selected encoding and strict native projection decisions.
@@ -636,7 +651,7 @@ impl<'a> ImportState<'a> {
     }
 
     /// Executes a move, interpolation or flash using current coordinate/image/aperture modes.
-    /// Missing circular offsets fall back to a line. Region interpolation keeps
+    /// Preflight pairs I/J offsets with circular draws. Region interpolation keeps
     /// the resolved endpoint as both contour vertex and pen position, with no
     /// aperture required. Outside regions, strokes require a selected aperture
     /// with a definition. Flashes also apply inside regions, independently of
@@ -965,15 +980,15 @@ impl GerberGrid {
                 detail: "incremental-coordinate export is not supported".into(),
             });
         }
-        if !(1..=6).contains(&format.integer) || format.decimal > 6 {
+        let Some(width) = coordinate_width(format.integer, format.decimal) else {
             return Err(IoError::MalformedInput(format!(
                 "Gerber coordinate format {}.{} requires 1–6 integer and 0–6 fractional digits",
                 format.integer, format.decimal
             )));
-        }
+        };
         Ok(Self {
             options,
-            limit: 10_u64.pow(u32::from(format.integer + format.decimal)),
+            limit: 10_u64.pow(u32::from(width)),
             millionths: 10_i64.pow(u32::from(6 - format.decimal)),
         })
     }

@@ -1,0 +1,201 @@
+//! Frame the supported Gerber stream before the line parser can discard
+//! command suffixes or convert unchecked fields to integer millionths.
+//! Keep offsets relative and omitted axes absent. Only the interpreter
+//! resolves motion, unit changes, image transforms and material.
+
+use super::{IoError, gerber_construction};
+use crate::solid::reserve_additional;
+use std::borrow::Cow;
+
+/// Check fixed-point records in source order and give the dependency
+/// one command per line. A packed stream, explicit positive coordinate
+/// or center-only draw needs a normalized byte buffer. Otherwise borrow
+/// the input. Check capacity before copying each run. This bounds neither
+/// the external parser nor the later geometric work.
+/// Lexical errors here name the original one-based line. Diagnostics from
+/// the dependency refer to the resulting command lines.
+pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
+    let source = std::str::from_utf8(data)
+        .map_err(|error| IoError::GerberParsing(format!("Invalid UTF-8: {error}")))?;
+    let mut tail = source;
+    let mut line = 1;
+    let mut width = None;
+    let mut mode = "G01";
+    let mut output = Vec::new();
+    let mut copied = 0;
+    while !tail.is_empty() {
+        let start = tail.trim_start();
+        let leading = &tail[..tail.len() - start.len()];
+        line += newlines(leading);
+        if start.is_empty() {
+            break;
+        }
+        let error = |reason: &str| IoError::GerberParsing(format!("line {line}: {reason}"));
+        let (record, rest) = split_record(start).map_err(error)?;
+        let mut prefix = "";
+        let mut remove_plus = false;
+        if record.starts_with("%F") {
+            if width.is_some() {
+                return Err(error("repeated coordinate format"));
+            }
+            width = Some(field_width(record).map_err(error)?);
+        } else if record.starts_with('M') {
+            if record != "M02*" || !rest.trim().is_empty() {
+                return Err(error("expected M02* as the final command"));
+            }
+        } else if !record.starts_with('%') && !record.starts_with("G04") {
+            let command = &record[..record.len() - 1];
+            prefix = check_function(command, width, &mut mode).map_err(error)?;
+            remove_plus = command.contains('+');
+        }
+
+        let packed = !leading.contains('\n') && tail.len() != source.len();
+        if packed || remove_plus || !prefix.is_empty() {
+            let begin = source.len() - start.len();
+            let end = source.len() - rest.len();
+            // One slice spans at most isize::MAX bytes. The inserted mode
+            // and separator add at most four, which still fits usize.
+            let additional = end - copied + prefix.len() + usize::from(packed);
+            reserve_additional(&mut output, additional).map_err(gerber_construction)?;
+            output.extend_from_slice(&data[copied..begin]);
+            if packed {
+                output.push(b'\n');
+            }
+            output.extend_from_slice(prefix.as_bytes());
+            if remove_plus {
+                output.extend(record.bytes().filter(|&byte| byte != b'+'));
+            } else {
+                output.extend_from_slice(record.as_bytes());
+            }
+            copied = end;
+        }
+        line += newlines(record);
+        tail = rest;
+    }
+    if copied == 0 {
+        return Ok(Cow::Borrowed(data));
+    }
+    reserve_additional(&mut output, data.len() - copied).map_err(gerber_construction)?;
+    output.extend_from_slice(&data[copied..]);
+    Ok(Cow::Owned(output))
+}
+
+/// Count physical line breaks, including those inside aperture macros.
+fn newlines(text: &str) -> usize {
+    text.bytes().filter(|&byte| byte == b'\n').count()
+}
+
+/// Keep extended command delimiters together. Only an aperture macro
+/// can contain internal stars and newlines in the supported grammar.
+fn split_record(input: &str) -> Result<(&str, &str), &'static str> {
+    let is_macro = input.starts_with("%AM");
+    let terminator = if is_macro { "*%" } else { "*" };
+    let end = input.find(terminator).ok_or("missing command terminator")? + terminator.len();
+    let (record, rest) = input.split_at(end);
+    if !is_macro && record.contains('\n') {
+        return Err("command crosses a line without a terminator");
+    }
+    if !is_macro && input.starts_with('%') {
+        if !rest.starts_with('%') {
+            return Err("missing extended command delimiter");
+        }
+        return Ok(input.split_at(end + 1));
+    }
+    Ok((record, rest))
+}
+
+/// Require identical two-digit X and Y specifications. The parser reads
+/// only the X pair and subtracts the decimal count from six before scaling.
+fn field_width(record: &str) -> Result<usize, &'static str> {
+    match record.as_bytes() {
+        [
+            b'%',
+            b'F',
+            b'S',
+            b'L' | b'T',
+            b'A' | b'I',
+            b'X',
+            x,
+            d,
+            b'Y',
+            y,
+            e,
+            b'*',
+            b'%',
+        ] if x == y && d == e && x.is_ascii_digit() && d.is_ascii_digit() => {
+            super::coordinate_width(x - b'0', d - b'0')
+                .map(usize::from)
+                .ok_or("coordinate format exceeds the supported grid")
+        },
+        _ => Err("expected matching X and Y coordinate formats"),
+    }
+}
+
+/// Check one non-comment function record. Mode changes may prefix a
+/// coordinate operation, never an aperture selection. Return the current
+/// circular mode as a prefix for bare I/J draws because the line parser
+/// dispatches unprefixed operations only on X, Y or D.
+fn check_function(
+    command: &str,
+    width: Option<usize>,
+    mode: &mut &'static str,
+) -> Result<&'static str, &'static str> {
+    if matches!(command, "G36" | "G37" | "G74" | "G75") {
+        return Ok("");
+    }
+    if let Some(code) = command.strip_prefix('D')
+        && code.bytes().all(|c| c.is_ascii_digit())
+        && code.parse::<i32>().is_ok_and(|n| n >= 10)
+    {
+        return Ok("");
+    }
+    let mut operation = command;
+    for code in ["G01", "G02", "G03"] {
+        if let Some(fields) = command.strip_prefix(code) {
+            *mode = code;
+            if fields.is_empty() {
+                return Ok("");
+            }
+            operation = fields;
+            break;
+        }
+    }
+    validate_operation(operation, width, *mode != "G01")?;
+    Ok(if command.starts_with(['I', 'J']) {
+        *mode
+    } else {
+        ""
+    })
+}
+
+/// Consume the complete operation before the parser can accept a suffix.
+/// Each supplied axis occurs once in XYIJ order, with an optional sign and
+/// one to the declared number of digits. Thus magnitude is below 10^12
+/// even after expansion to millionths. I/J describe circular draws only.
+fn validate_operation(
+    mut fields: &str,
+    width: Option<usize>,
+    circular: bool,
+) -> Result<(), &'static str> {
+    let mut offset = false;
+    for axis in ['X', 'Y', 'I', 'J'] {
+        if let Some(raw) = fields.strip_prefix(axis) {
+            let limit = width.ok_or("coordinate before format declaration")?;
+            let digits = raw.strip_prefix(['+', '-']).unwrap_or(raw);
+            let count = digits.bytes().take_while(u8::is_ascii_digit).count();
+            if count == 0 || count > limit {
+                return Err("empty or overlong Gerber coordinate");
+            }
+            fields = &digits[count..];
+            offset |= matches!(axis, 'I' | 'J');
+        }
+    }
+    match fields {
+        "D01" | "D1" if circular != offset => {
+            Err("a circular draw requires I or J and a linear draw permits neither")
+        },
+        "D02" | "D2" | "D03" | "D3" if offset => Err("move or flash with a center offset"),
+        "D01" | "D1" | "D02" | "D2" | "D03" | "D3" => Ok(()),
+        _ => Err("invalid coordinate fields or operation code"),
+    }
+}

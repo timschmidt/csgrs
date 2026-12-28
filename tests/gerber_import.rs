@@ -1,0 +1,221 @@
+//! Source command boundaries and fixed-point fields at the Gerber reader.
+#![cfg(feature = "gerber-io")]
+
+use csgrs::{
+    GeometryCertainty, GeometryContext, Real,
+    io::{
+        IoError,
+        gerber::{export_gerber, import_gerber, import_gerber_with_context},
+    },
+};
+use hypercurve::{CurveRegion2, Point2, RegionPointLocation};
+
+/// Exercise source decoding independently of the native predicate policy.
+const POLICIES: [GeometryContext; 2] =
+    [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512];
+
+/// Require the source line on lexical failures, including after valid exposures.
+fn rejected(data: &str, line: usize) {
+    for context in POLICIES {
+        match import_gerber_with_context(data.as_bytes(), context) {
+            Err(IoError::GerberParsing(detail)) => {
+                assert!(detail.contains(&format!("line {line}:")), "{data:?} {detail}")
+            },
+            Err(other) => panic!("expected source error for {data:?}, got {other:?}"),
+            Ok(_) => panic!("accepted {data:?}"),
+        }
+    }
+}
+
+/// Import a single filled image and retain its certified native decision receipt.
+fn image(data: &str, context: GeometryContext) -> CurveRegion2 {
+    let result = import_gerber_with_context(data.as_bytes(), context).unwrap();
+    assert_eq!(result.certainty, GeometryCertainty::Certified);
+    let (region, strings, paths) = result.value;
+    assert!(strings.is_empty() && paths.is_empty());
+    region
+}
+
+/// Test an integer point against the actual constructed set.
+fn location(region: &CurveRegion2, x: i64, y: i64) -> RegionPointLocation {
+    region
+        .classify_point(&Point2::from_values(x, y).into())
+        .unwrap()
+}
+
+/// The locked parser uses only the first two X digits even when Y disagrees.
+#[test]
+fn gerber_requires_a_single_valid_grid() {
+    for digits in [
+        "46Y45", "46Y", "46Y466", "460Y46", "47Y47", "06Y06", "4aY4a", "66Y-6",
+    ] {
+        rejected(&format!("%MOMM*%\n%FSLAX{digits}*%\nM02*\n"), 2);
+    }
+    rejected("%FSLAX46Y46*%\n%MOMM*%\n%FSLAX46Y46*%\nM02*", 3);
+    rejected("%MOMM*%\nX1D02*\nM02*", 2);
+}
+
+/// Padding counts towards field width, but an explicit sign does not.
+/// Reject before the dependency can overflow during conversion to millionths.
+#[test]
+fn gerber_field_width_precedes_numeric_conversion() {
+    for omit in ['L', 'T'] {
+        for instruction in [
+            "X00001D02*",
+            "Y-00001D03*",
+            "G01X0Y00000D01*",
+            "G03X0Y0I00000J0D01*",
+            "G02X0Y0I0J-00000D01*",
+            "X9223372036854775807D02*",
+            "X-9223372036854775808D02*",
+        ] {
+            rejected(
+                &format!(
+                    "%FS{omit}AX22Y22*%\n%MOMM*%\n%ADD10R,2X2*%\nD10*\nX0Y0D03*\n{instruction}\nM02*"
+                ),
+                6,
+            );
+        }
+    }
+}
+
+/// Never adopt a suffix match when a malformed field precedes a valid D code.
+#[test]
+fn gerber_rejects_partial_coordinate_matches() {
+    for instruction in [
+        "X1X2Y3D02*",
+        "Y1X2D02*",
+        "X1.2Y3D02*",
+        "X1Y-D02*",
+        "X--1D02*",
+        "X+Y1D02*",
+        "X1Y2junkD02*",
+        "G01X1Y2Y3D01*",
+        "X1Y2I1D02*",
+        "G03X0Y1I0I1J2D01*",
+        "X1Y1D003*",
+        "X1Y2D02",
+        "G36X1Y1D02*",
+    ] {
+        rejected(&format!("%FSLAX46Y46*%\n%MOMM*%\n{instruction}\nM02*"), 3);
+    }
+}
+
+/// Trailing omission must count digits after each sign. Explicit plus signs
+/// on the second axis used to erase the X value and move Y into its place.
+#[test]
+fn gerber_signed_modal_fields_preserve_axes() {
+    for context in POLICIES {
+        for (format, anchor, next) in [
+            ("LA", "X-0300Y+0400", "X+0200"),
+            ("TA", "X-03Y+04", "X+02"),
+            ("LI", "X-0300Y+0400", "X+0500"),
+            ("TI", "X-03Y+04", "X+05"),
+        ] {
+            let source = format!(
+                "%FS{format}X22Y22*%\n%MOMM*%\n%ADD10R,2X2*%\nD10*\n{anchor}D02*\n{next}D03*\nM02*"
+            );
+            let region = image(&source, context);
+            assert_eq!(region.filled_area().unwrap(), Some(Real::from(4)));
+            assert_eq!(
+                location(&region, 2, 4),
+                RegionPointLocation::Inside,
+                "{source}"
+            );
+            assert_eq!(location(&region, 1, 5), RegionPointLocation::Boundary);
+            assert_eq!(location(&region, 2, 0), RegionPointLocation::Outside);
+        }
+    }
+}
+
+/// Packed mode and operation commands are separate, even after a comment.
+/// All four vertices survive import, quantization and a second import.
+#[test]
+fn gerber_packed_records_preserve_the_whole_region() {
+    let source = "G04 X+9999999Y1D03*%FSLAX22Y22*%%MOMM*%\r\nG36*X0Y0D02*G01*X300D01*Y200D01*X0D01*Y0D01*G37*M02*";
+    for context in POLICIES {
+        let region = image(source, context);
+        let replay = import_gerber(&export_gerber(&region).unwrap()).unwrap().0;
+        for set in [&region, &replay] {
+            assert_eq!(set.filled_area().unwrap(), Some(Real::from(6)));
+            for (x, y) in [(0, 0), (3, 0), (3, 2), (0, 2)] {
+                assert_eq!(location(set, x, y), RegionPointLocation::Boundary);
+            }
+        }
+    }
+}
+
+/// Neither a second command on the same line nor a second end marker can
+/// conceal a malformed field or publish material after the end of the image.
+#[test]
+fn gerber_checks_packed_and_post_eof_commands() {
+    let prefix = "%FSLAX22Y22*%\n%MOMM*%\n";
+    for bad in [
+        "G36*X00000D02*G37*",
+        "G04 message*X00000D02*",
+        "M02*X0D02*",
+        "M02*M02*",
+        "M99*",
+        "M02junk*",
+    ] {
+        rejected(&format!("{prefix}{bad}\nM02*"), 3);
+    }
+}
+
+/// A center-only circular draw keeps its start as the end of the full turn.
+/// Both signed offsets are relative to the pen even in absolute mode.
+#[test]
+fn gerber_center_only_full_turn() {
+    for context in POLICIES {
+        for (mode, offset) in [("G02", "I+200"), ("G03", "J+200")] {
+            let data = format!(
+                "%FSLAX22Y22*%\n%MOMM*%\nG75*\nG36*\nX0Y0D02*\n{mode}*\n{offset}D01*\nG37*\nM02*"
+            );
+            let region = image(&data, context);
+            let (x, y) = if mode == "G02" { (2, 0) } else { (0, 2) };
+            assert_eq!(location(&region, x, y), RegionPointLocation::Inside);
+            assert_eq!(location(&region, 0, 0), RegionPointLocation::Boundary);
+            assert_eq!(location(&region, -x, -y), RegionPointLocation::Outside);
+        }
+    }
+}
+
+/// I/J belong to circular draws. A missing center must not produce a chord,
+/// and a linear draw must not discard an authored offset.
+#[test]
+fn gerber_requires_a_center_for_circular_interpolation_only() {
+    for draw in [
+        "G02X200Y0D01*",
+        "G03*X200Y0D01*",
+        "G01X200Y0I100D01*",
+        "G03*D01*",
+    ] {
+        rejected(
+            &format!("%FSLAX22Y22*%\n%MOMM*%\n%ADD10R,1X1*%\nD10*\nX0Y0D02*\n{draw}\nM02*"),
+            6,
+        );
+    }
+}
+
+/// A combined interpolation prefix introduces a draw, move or flash.
+/// A D13 selection there used to flash the previous aperture at the pen.
+#[test]
+fn gerber_does_not_reinterpret_a_selection_as_a_flash() {
+    rejected(
+        "%FSLAX22Y22*%\n%MOMM*%\n%ADD10R,2X2*%\nD10*\nG01D13*\nM02*",
+        5,
+    );
+}
+
+/// The source line survives a packed command and a multiline macro.
+/// Plus signs in image offsets and comments are outside fixed-point fields.
+#[test]
+fn gerber_keeps_macro_boundaries_and_line_numbers() {
+    let setup = "%FSLAX22Y22*%%MOMM*%\n%AMUNUSED*\n1,1,1,0,0*%\nG04 +X00000Y0*%OFA+2B-1*%\n%ADD10R,2X2*%D10*\n";
+    rejected(&format!("{setup}X+00000Y1D03*M02*"), 6);
+    for context in POLICIES {
+        let region = image(&format!("{setup}X+0200Y+0300D03*M02*"), context);
+        assert_eq!(location(&region, 4, 2), RegionPointLocation::Inside);
+        assert_eq!(location(&region, 2, 3), RegionPointLocation::Outside);
+    }
+}

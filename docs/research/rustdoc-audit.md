@@ -65905,6 +65905,77 @@ Local evidence branch `rustdoc-gerber-grid-20261228` at
 `67187425a83f84cdb94bd6df4fae21702eba4421` retains `docs/evidence/2026-12-28-gerber-grid`
 (110 files, 380,050 bytes, digest `befd17445cd82a172fa0b104f5d150d3a1eb458d9a9e7c7be5b2c3e1f9c12ff1`).
 
+## Gerber command boundaries and fixed-point input (28 December 2026)
+
+Followed [the writer checks](#gerber-output-grid-and-layer-failures-28-december-2026)
+through the import entry points, parser call, operation dispatch
+and shared grid limits in `src/io/gerber.rs`. Read the format,
+command, interpolation, move and flash handling and millionth
+conversion in the locked gerber_parser 0.4.0, including the
+unanchored coordinate expressions, and the coordinate checks in
+gerber-types 0.7.0. CSGRS owns source record admission under P6,
+P19, P25–27, P30 and P35–37. Reviewed the complete new files
+`src/io/gerber/records.rs` and `tests/gerber_import.rs`. Checked
+how strict import reaches `crates/hyperdrc/src/lib.rs` and
+`crates/hypercircuit/src/fabrication.rs`, and how the separate
+metadata reader in `crates/hyperdrc/src/gerber_metadata/stream.rs`
+and `crates/hyperdrc/src/gerber_metadata/declarations.rs` records
+operation fields and checks modern format declarations.
+
+On `35060a607`, X and Y format declarations could disagree. A
+zero-padded field could exceed its width, a duplicate axis could
+match only at the suffix, explicit plus signs could displace a
+flash and a packed line could lose operations. Circular draws
+without a center could produce a chord. Eight initial cases failed.
+The first implementation admitted G01D13 as an aperture selection
+even though the dependency dispatched a flash. Restricted selection
+to standalone commands. A clean parent build failed all ten final
+tests. Both policies passed the corrected cases, including multiline
+macro framing, physical line numbers, packed replay and center-only
+turns.
+
+Preflight checks the full XYIJ record before numeric conversion.
+The dependency receives each command on its own line, explicit
+positive fields without the sign and bare center-only draws with
+the current circular mode restated. The normalized buffer grows
+through checked reservation. The parser and native construction
+still have no total resource bound. This admission covers matching
+one to six integer and zero to six fractional digits under both
+omission and motion modes. It does not establish arbitrary macro
+support, validate all attributes or prove fidelity after projection.
+See the [migration](../MIGRATIONS.md#gerber-command-boundaries-and-fixed-point-input-2026-12-28)
+and [round-trip cost](feature-tradeoffs.md#gerber-command-boundaries-and-fixed-point-input-28-december-2026).
+
+A separate rational generator converted expected millimeter values
+to binary64 bits. The probe checked four directed edges, one
+material contour and no holes in 1,328 certified imports across
+the supported widths, units, omission and motion modes and both
+policies. The area-12 control retained all 13,350 bytes.
+The HyperDRC CLI accepted a packed rectangle and refused four
+malformed inputs with source lines before emitting any JSON.
+
+**Validation.** Passed 59 default CSGRS tests, 34 Gerber-only
+selections, 234 selected all-feature Hypercircuit tests including
+the pinned release and 85 HyperDRC selections. Counts overlap.
+Focused CSGRS Clippy passed with warnings denied in both builds.
+Workspace formatting, 15 Rustdoc tool tests and 14 interval tests
+passed. Full CI waived.
+
+Verified 1,677 CSGRS declarations, 497 fields, 451 private and
+255 public derived methods, links on 920 private and 529 public
+pages, and 686 Gerber-only private pages. Checked rendered limits
+and helper roles, the five test support declarations and all ten
+expanded registrations. The 115 integration digests matched.
+Of 103,858 parsed declarations, 102,040 had literal documentation,
+1,815 inner docs and three included READMEs. All 1,265 block locals
+had literal documentation. Whole-repository semantic review remains
+open. The CORE reproducer and build block still matched the archived
+evidence. No new upstream issue or CORE run.
+
+Local evidence branch `rustdoc-gerber-fields-20261228` at
+`744ca367464a286b1dfe762d88dbc26fe209483a` retains `docs/evidence/2026-12-28-gerber-fields`
+(79 files, 262,123 bytes, digest `189fef248cd51d76e2cab229991cdb2e51d28eb42010b306f4db2b27c010551a`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65933,7 +66004,9 @@ Check typed failures for the mask subtraction and extrusion
 omissions. Follow
 [Gerber pen coordinates](#gerber-pen-coordinates-and-arc-directions-28-december-2026)
 into circular stroke caps and hole subtraction after projection.
-Check the parsed grid against input field widths. Follow the
+Follow [record admission](#gerber-command-boundaries-and-fixed-point-input-28-december-2026)
+into aperture and unit declaration order, use before definition
+and source errors in the CAM handoff. Follow the
 [writer checks](#gerber-output-grid-and-layer-failures-28-december-2026)
 into new contacts, crossings, hole containment and clearances
 on the rounded grid before claiming topology preservation.

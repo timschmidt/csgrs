@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber command boundaries and fixed-point input (2026-12-28)
+
+Reimport drawings that contain multiple commands on one line or
+explicit positive signs. A packed line can now expose material that
+the line parser previously skipped. For example, `X-0300Y+0400D02*`
+on a 2.2 grid moves to (−3, 4) in absolute mode. The sign belongs to
+the field it introduces. A subsequent X-only move keeps Y at 4.
+
+- Declare matching X and Y formats before any coordinate. Use 1–6
+  integer digits and 0–6 fractional digits. Write X, Y, I and J at
+  most once each, in that order. The digit limit includes padding
+  and excludes the optional sign.
+- Use G01 for lines and G02 or G03 with I, J or both for circular
+  draws. A circular draw with only center offsets makes a full turn.
+  Select an aperture in its own command. Remove any offsets from
+  moves, flashes and straight lines.
+- Terminate each command and end the image with `M02*`. Only aperture
+  macros may span lines in this reader. Check `IoError::GerberParsing`
+  for malformed records. Preflight diagnostics use the original source
+  line. The dependency can report a different line after packed commands
+  have been separated.
+
+The adapter accepts historical grid formats. A manufacturing metadata
+check can impose a narrower format. See the
+[reader audit](research/rustdoc-audit.md#gerber-command-boundaries-and-fixed-point-input-28-december-2026)
+for the tested domain.
+
 ## Gerber output coordinates and layer failures (2026-12-28)
 
 Regenerate Gerber files and any fabrication manifests or checksums

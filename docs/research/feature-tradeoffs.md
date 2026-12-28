@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Gerber command boundaries and fixed-point input (28 December 2026)
+
+**Keep the source checks.** The
+[reader audit](rustdoc-audit.md#gerber-command-boundaries-and-fixed-point-input-28-december-2026)
+found misplaced flashes, discarded fields and a circular draw
+interpreted as a chord. Preflight scans the source once before
+parsing. It borrows ordinary input. For packed records, positive
+coordinate signs or bare center offsets it reserves a byte buffer
+as needed, copying unchanged runs together. An inserted separator
+and mode add at most four bytes per rewritten command.
+
+The x86-64 development probe grew from 60,202,392 to 60,295,360
+bytes. Each run imported a square with a square hole, checked area
+12, exported the region and accumulated all bytes 25 times under
+each policy. Native decisions were certified and all 13,350 bytes
+matched. Seven fresh process pairs alternated after warm-up on
+one CPU. Median time per 50 round trips increased from 160,181
+to 163,971 µs. Peak RSS across the samples increased from 22,880
+to 23,188 KiB. Concurrent builds and unoptimized code limit this
+control. Recheck large packed layers and peak normalization storage
+when reviewing the parser dependency.
+
 ### Gerber output grid and layer failures (28 December 2026)
 
 **Keep single rounding and contour checks.** The
