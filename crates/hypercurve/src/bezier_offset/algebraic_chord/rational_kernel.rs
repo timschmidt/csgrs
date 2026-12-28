@@ -1248,13 +1248,18 @@ impl BezierAlgebraicChord2 {
             .exact_line()
             .or_else(|| self.strict_provenance_support_line(policy))
         {
-            if let Some(intersections) = self.exact_line_retained_circle_intersections(
-                &line,
-                source,
-                excluded_source_parameter,
-                policy,
-            )? {
-                return Ok(intersections);
+            if let Some(intersections) = decided!(
+                crate::policy::classify_resource_errors(
+                    self.exact_line_retained_circle_intersections(
+                        &line,
+                        source,
+                        excluded_source_parameter,
+                        policy,
+                    )
+                )?,
+                Ok
+            ) {
+                return Ok(Classification::Decided(intersections));
             }
             let line_relation = source.relation_to_line_with_contacts(&line, policy);
             let line_contacts = match line_relation {

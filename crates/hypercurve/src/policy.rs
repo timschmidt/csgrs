@@ -1356,6 +1356,15 @@ pub(crate) fn require_projection<T>(projection: Classification<T>) -> crate::Cur
     }
 }
 
+/// Read an optional predicate in a construction returning `CurveResult`.
+/// A geometric decline supplies no witness. Storage and work failures
+/// remain projection errors so the caller cannot try another algorithm.
+pub(crate) fn optional_projection<T>(
+    predicate: Classification<T>,
+) -> crate::CurveResult<Option<T>> {
+    require_projection(optional_predicate(predicate))
+}
+
 /// Return work and storage refusals as terminal uncertainty when a nested
 /// proof uses the error channel. This lets the consumer report its operation
 /// and support without trying a fallback. Preserve all other errors verbatim.

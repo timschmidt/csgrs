@@ -95,10 +95,13 @@ impl BezierParallel2 {
     /// This optional certificate uses the existing univariate authorities.
     /// Flat curvature, cusps, open seams, multiple turns or unresolved signs
     /// leave complete bivariate discovery responsible for the result.
+    /// A refused coefficient row, root proof or work budget is an error.
+    /// It cannot justify starting a larger bivariate search.
     pub(in crate::bezier_offset) fn certifies_simple_closed_parallel(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<bool> {
+        use crate::policy::{optional_projection, require_projection};
         policy.bounded_exact_predicate_pass(|| {
             let source = self.source().to_rational_bezier()?;
             if source.start() != source.end()
@@ -109,47 +112,48 @@ impl BezierParallel2 {
             }
             let unit = CurveParameterRange2::unit();
             let differential = self.differential()?;
-            let curvature = polynomial_subtract(
-                &polynomial_multiply(&differential.tangent_x, &differential.tangent_derivative_y),
-                &polynomial_multiply(&differential.tangent_y, &differential.tangent_derivative_x),
-            );
-            if polynomial_is_nonzero_on_parameter_range(&curvature, &unit, policy)?
-                != Classification::Decided(true)
+            let curvature = differential.turn_numerator()?;
+            if optional_projection(polynomial_is_nonzero_on_parameter_range(
+                &curvature, &unit, policy,
+            )?)? != Some(true)
             {
                 return Ok(false);
             }
             let start = BezierParameter2::Exact(Real::zero());
             let end = BezierParameter2::Exact(Real::one());
-            if self.source_tangent_pair_cross_and_dot_signs(&start, self, &end, policy)?
-                != Classification::Decided((RealSign::Zero, RealSign::Positive))
+            if optional_projection(
+                self.source_tangent_pair_cross_and_dot_signs(&start, self, &end, policy)?,
+            )? != Some((RealSign::Zero, RealSign::Positive))
             {
                 return Ok(false);
             }
-            let Classification::Decided(Some(ray)) =
-                polynomial_from_coefficients(differential.tangent_y.clone(), policy)?
+            let coefficients = require_projection(crate::storage::copy(&differential.tangent_y))?;
+            let Some(ray) = require_projection(optional_specialization(
+                polynomial_from_coefficients(coefficients, policy)?,
+            ))?
             else {
                 return Ok(false);
             };
-            let Classification::Decided(crossings) =
-                ray.isolate_unit_interval_roots_with_policy(policy)?
+            let Some(crossings) =
+                optional_projection(ray.isolate_unit_interval_roots_with_policy(policy)?)?
             else {
                 return Ok(false);
             };
             let mut turns = 0;
             for crossing in crossings {
-                match crossing.cmp_by_refinement_with_policy(&end, policy)? {
-                    Classification::Decided(std::cmp::Ordering::Equal) => continue,
-                    Classification::Decided(std::cmp::Ordering::Less) => {}
-                    Classification::Decided(std::cmp::Ordering::Greater)
-                    | Classification::Uncertain(_) => return Ok(false),
+                match optional_projection(crossing.cmp_by_refinement_with_policy(&end, policy)?)? {
+                    Some(std::cmp::Ordering::Equal) => continue,
+                    Some(std::cmp::Ordering::Less) => {}
+                    Some(std::cmp::Ordering::Greater) | None => return Ok(false),
                 }
-                match signed_coefficients_at_parameter(&differential.tangent_x, &crossing, policy)?
-                {
-                    Classification::Decided(RealSign::Positive) => turns += 1,
-                    Classification::Decided(RealSign::Negative) => {}
-                    Classification::Decided(RealSign::Zero) | Classification::Uncertain(_) => {
-                        return Ok(false);
-                    }
+                match optional_projection(signed_coefficients_at_parameter(
+                    &differential.tangent_x,
+                    &crossing,
+                    policy,
+                )?)? {
+                    Some(RealSign::Positive) => turns += 1,
+                    Some(RealSign::Negative) => {}
+                    Some(RealSign::Zero) | None => return Ok(false),
                 }
                 if turns > 1 {
                     return Ok(false);
@@ -159,8 +163,8 @@ impl BezierParallel2 {
                 return Ok(false);
             }
             Ok(matches!(
-                self.singularity_analysis_with_policy(&unit, policy)?,
-                Classification::Decided(analysis)
+                optional_projection(self.singularity_analysis_with_policy(&unit, policy)?)?,
+                Some(analysis)
                     if analysis.source_is_regular() && analysis.parallel_is_cusp_free()
             ))
         })
@@ -212,7 +216,13 @@ impl BezierParallel2 {
                 return Ok(Classification::Uncertain(reason));
             }
         }
-        if self.certifies_simple_closed_parallel(policy)? {
+        if decided!(
+            crate::policy::classify_resource_errors(
+                self.certifies_simple_closed_parallel(policy)
+                    .map(decided_after_work)
+            )?,
+            Ok
+        ) {
             return Ok(Classification::Decided(
                 BezierParallelPairIntersectionSet2::complete(
                     Arc::from([BezierParallelPairIntersectionContact2 {

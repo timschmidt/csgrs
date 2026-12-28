@@ -931,3 +931,212 @@ fn chord_parallel_mixed_controls_require_complete_root_isolation() {
         }
     }
 }
+
+/// The vertical parallel crosses y=1 at (−1,1). Reserve the candidate
+/// output before replay and retry in both directions. Moving the start
+/// past the crossing must clip the only hit from the support.
+#[test]
+fn chord_parallel_replay_storage() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parallel = vertical_source().parallel_left(Real::one()).unwrap();
+        for (chord, expected) in [
+            (horizontal(-3, 3), Some(RealSign::Positive)),
+            (horizontal(-3, 3).reversed(), Some(RealSign::Negative)),
+            (horizontal(0, 3), None),
+        ] {
+            let query = || chord.parallel_intersections(&parallel, &policy);
+            let denied = crate::storage::refuse_workspace_for::<
+                BezierAlgebraicChordParallelContact2,
+                _,
+            >(1, query);
+            assert!(matches!(
+                denied.unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            let token = CancellationToken::new();
+            let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                let cancelled = crate::storage::interrupt_workspace_for::<
+                    BezierAlgebraicChordParallelContact2,
+                    _,
+                >(1, 0, Some(token.clone()), query);
+                assert!(matches!(
+                    cancelled.unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                let result = trace::with_recording(query);
+                let snapshot = trace::take_trace();
+                for path in ["recursive-projective", "support-first-finite-clipping"] {
+                    assert_eq!(
+                        snapshot.path_count("hypercurve", "algebraic-chord-parallel-kernel", path),
+                        1
+                    );
+                }
+                assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = query();
+            let BezierAlgebraicChordParallelIntersections2::Contacts(contacts) = decided_ok(result)
+            else {
+                panic!("the crossing is isolated");
+            };
+            assert_eq!(contacts.len(), usize::from(expected.is_some()));
+            if let Some(sign) = expected {
+                let hit = &contacts[0];
+                assert_eq!(hit.tangent_cross_sign(), sign);
+                assert_eq!(hit.tangent_dot_sign(), RealSign::Zero);
+                assert!(decided_ok(
+                    hit.parallel_parameter()
+                        .same_value(&r!(1 / 2).into(), &policy)
+                ));
+                crate::test_support::assert_same_point(hit.point(), &pt!(-1, 1).into(), &policy);
+            }
+        }
+    }
+}
+
+/// The zero-distance arch has support hits at t=1/4 and t=3/4.
+/// Reject the first and retain the second without changing its chart,
+/// point or oriented tangent evidence when closing the gap in the list.
+#[test]
+fn chord_parallel_clipping_retains_the_later_root() {
+    let arch = QuadraticBezier2::new(pt!(-2, -2), pt!(0, 6), pt!(2, -2))
+        .parallel_left(Real::zero())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = horizontal(0, 3);
+        for (chord, sign) in [
+            (&chord, RealSign::Negative),
+            (&chord.reversed(), RealSign::Positive),
+        ] {
+            let query = || chord.parallel_intersections(&arch, &policy);
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                let result = trace::with_recording(query);
+                let snapshot = trace::take_trace();
+                assert_eq!(
+                    snapshot.path_count(
+                        "hypercurve",
+                        "algebraic-chord-parallel-kernel",
+                        "support-first-finite-clipping"
+                    ),
+                    1
+                );
+                assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = query();
+            let BezierAlgebraicChordParallelIntersections2::Contacts(contacts) = decided_ok(result)
+            else {
+                panic!("the two support crossings are isolated");
+            };
+            let [hit] = contacts.as_slice() else {
+                panic!("the chord admits only the positive x crossing");
+            };
+            assert_eq!(hit.tangent_cross_sign(), sign);
+            assert_eq!(
+                hit.tangent_dot_sign(),
+                product_sign(sign, RealSign::Negative)
+            );
+            assert!(decided_ok(
+                hit.parallel_parameter()
+                    .same_value(&r!(3 / 4).into(), &policy)
+            ));
+            let point = pt!(1, 1).into();
+            crate::test_support::assert_same_point(hit.point(), &point, &policy);
+            let expected = decided_ok(chord.point_parameter(&point, &policy)).unwrap();
+            assert!(decided_ok(
+                CurveParameter2::from_algebraic_chord(hit.chord_parameter().clone())
+                    .same_value(&CurveParameter2::from_algebraic_chord(expected), &policy)
+            ));
+        }
+    }
+}
+
+/// The parabola (4t−2,4(t−1)²) crosses y=1 at t=1/2 on the
+/// authored span and at t=3/2 on the open incident ray. Refused
+/// growth must not publish the finite prefix. A barrier at the
+/// second root excludes it without disturbing the first.
+#[test]
+fn chord_parallel_incident_contact_growth() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parallel = QuadraticBezier2::new(pt!(-2, 4), pt!(0, 0), pt!(2, 0))
+            .parallel_left(Real::zero())
+            .unwrap();
+        let mut incident = incident_domain(
+            &parallel,
+            Real::one(),
+            BezierParameterRayDirection2::Increasing,
+            &policy,
+        );
+        let chord = horizontal(-3, 3);
+        let query =
+            || chord.parallel_intersections_with_incident_ray(&parallel, &incident, &policy);
+        let refused = crate::storage::interrupt_growth::<BezierAlgebraicChordParallelContact2, _>(
+            0, None, query,
+        );
+        assert!(matches!(
+            refused.unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            let cancelled = crate::storage::interrupt_growth::<
+                BezierAlgebraicChordParallelContact2,
+                _,
+            >(0, Some(token.clone()), query);
+            assert!(matches!(
+                cancelled.unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let BezierAlgebraicChordParallelIntersections2::Contacts(contacts) = decided_ok(query())
+        else {
+            panic!("both domains have isolated support crossings");
+        };
+        assert_eq!(contacts.len(), 2);
+        for (contact, (t, x, sign)) in contacts.iter().zip([
+            (r!(1 / 2), 0, RealSign::Negative),
+            (r!(3 / 2), 4, RealSign::Positive),
+        ]) {
+            assert!(decided_ok(
+                contact.parallel_parameter().same_value(&t.into(), &policy)
+            ));
+            crate::test_support::assert_same_point(
+                contact.point(),
+                &Point2::from_values(x, 1).into(),
+                &policy,
+            );
+            assert_eq!(contact.tangent_cross_sign(), sign);
+            assert_eq!(contact.tangent_dot_sign(), RealSign::Positive);
+        }
+        incident.barrier = Some(BezierParameter2::Exact(r!(3 / 2)));
+        let BezierAlgebraicChordParallelIntersections2::Contacts(clipped) = decided_ok(
+            chord.parallel_intersections_with_incident_ray(&parallel, &incident, &policy),
+        ) else {
+            panic!("the barrier excludes the exterior contact");
+        };
+        assert_eq!(clipped.len(), 1);
+        assert!(decided_ok(
+            clipped[0]
+                .parallel_parameter()
+                .same_value(&r!(1 / 2).into(), &policy)
+        ));
+    }
+}

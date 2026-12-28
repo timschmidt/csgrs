@@ -5420,6 +5420,38 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Parallel contact replay (28 December 2026)
+
+Keep the [contact replay changes](rustdoc-audit.md#parallel-contact-replay-28-december-2026).
+Preserving a storage refusal avoids starting another geometric proof.
+Clip the support list in place, retain seam aliases without a temporary
+list and use the existing fallible turn numerator. Against `7df478572`
+all ten dispatch traces matched. Each row gives the reduction per
+completed query across eight debug repetitions under each policy.
+
+| Certified output | Fewer allocation calls | Fewer requested bytes |
+| --- | ---: | ---: |
+| Both arch crossings | 2 | 194 |
+| Later crossing only | 2 | 194 |
+| Authored span and incident ray | 2 | 58 |
+| Retained circle endpoint | 1 | 16 |
+| Closed secant and seam alias | 6 | 676 |
+
+The probe counts the calling thread through materialization. Validation
+and tracing run outside the measurement. The counts establish neither
+peak usage nor speed. Recheck the cost of retaining spare capacity when
+clipping long lists. The two-hit test gives no bound for that case.
+
+GNU text of the development chain grew from 19,092,014 to 19,110,834
+bytes. Data fell from 401,880 to 401,864 bytes and BSS from 4,984 to
+2,552. All six extruded L steps matched on reported geometry,
+certification, allocation traffic (19,426 calls and 3,382,267 bytes),
+live bytes and peak growth. Median totals were 35.65 and 35.73 ms in
+20 alternating pairs and 35.71 and 35.82 ms in 40 more (+0.22% and
++0.29%). Earlier builds before the ray fix measured +1.09% and +1.12%.
+These controls ran under concurrent load. Revisit code growth when
+measuring shipped callers.
+
 ### Chord contact lists (28 December 2026)
 
 Keep the [fallible contact lists and coefficient lifts](rustdoc-audit.md#chord-contact-lists-28-december-2026).

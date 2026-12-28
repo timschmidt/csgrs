@@ -66368,6 +66368,67 @@ Local evidence branch `rustdoc-chord-lists-20261228` at
 `0be54b0bb8a934443c2f206322387d9b5be76d68` retains `docs/evidence/2026-12-28-chord-lists`
 (149 files, 545,311 bytes, digest `5f40a74efe5d932ecc6c425ddc92ee8c039738f9294e2bde3fc4eaa4f64b32fd`).
 
+## Parallel contact replay (28 December 2026)
+
+Reviewed Hypercurve at `7df478572` under P6, P8–9, P14–20 and P35–37.
+The quarter-circle inverse returned a storage refusal, but the caller
+recovered a completed contact through line fallback. The closed-turn
+certificate returned false on refusal and its self-intersection caller
+failed the required storage classification. The parent missed the
+parallel result reservation, convex endpoint reservation and combined
+incident-ray growth checks.
+
+Followed `recursive_projective_parallel_contacts`, finite clipping,
+the closed secant, retained circle and incident ray through
+`bezier_offset/algebraic_chord/parallel_kernel.rs`, the rational
+caller and `fillet_offset_centers` in `curve_fillet_centers.rs`.
+The private replay streams projected candidates into a reserved list.
+Clipping fills gaps in place in support order. A strictly convex secant
+has two distinct endpoints, at most one at the seam. Reserve three
+visits and preserve parameter ordering and endpoint identity. The circle
+inverse, sweep and turn proofs now distinguish an ordinary geometric
+decline from a failed allocation. The shared policy helper carries
+optional predicates into constructions that return projection errors.
+The closed-turn proof in `bezier_offset/parallel/pair_kernel.rs` uses
+the existing fallible turn numerator and copies the ray coefficients
+before isolation. The incident join reserves the full exterior run.
+
+Under both policies the vertical parallel meets y=1 at (−1,1).
+Moving the finite chord excludes this contact. On the arch with roots
+1/4 and 3/4, clipping the first leaves the second with its exact point
+and signed tangents in either traversal. For (4t−2,4(t−1)²) the line
+y=1 meets the span at 1/2 and the open extension at 3/2. Refusal and
+cancellation cannot publish a prefix. Retry retains both visits, then
+a barrier at the second root excludes it. Checked the quarter-circle
+endpoint beyond the short support witness, the convex quartic seam,
+both callers of its turn proof and the downstream fillet selection.
+
+Passed 203 focused default tests and 205 each in all-feature debug
+and release, including the 202 existing all-feature cases. Passed
+26 downstream HyperBRep tests, 21 doctests, formatting, all-target
+all-feature Hypercurve Clippy and both public and private Rustdoc
+configurations. See [matched costs](feature-tradeoffs.md#parallel-contact-replay-28-december-2026)
+for ten dispatch traces, allocation deltas and development text growth.
+The archive includes interim compile failures, the incomplete expansion
+read and the rejected reuse of a benchmark filename. Final checks used
+a completed expansion and fresh output paths.
+
+Checked rendered text, fields, links, derived methods and 3,553 of
+3,553 expanded library tests. The repository inventory found 102,490
+literal docs in 104,311 declarations, 1,818 inner module docs and
+three README inclusions. Verified 1,265 block-local declarations and
+115 integration digests. Refreshed 33 locations in 4,928 local interval
+rows. This is a method-level review. Whole-file review remains open.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived reproducer, build and results including the
+separate probes. The serial run still accounts for 40 failures across
+20 IDs and four passing controls. No new upstream run or finding.
+
+Local evidence branch `rustdoc-parallel-replay-20261228` at
+`9907dacf00347b09ff8e3b0b11ac12ca646f6efc` retains `docs/evidence/2026-12-28-parallel-replay`
+(150 files, 822,360 bytes, digest `33debd43176e5f4f64773d6e25665d66c45c4c3dfb18dd7604bfe83501e8d6db`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67111,10 +67172,11 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [chord contact lists](#chord-contact-lists-28-december-2026),
-check the temporary polynomial arithmetic before the monotone lift in
-`bezier_offset/recursive_field.rs`, the remaining unchecked contact
-lists in `algebraic_chord/parallel_kernel.rs` and nested projections.
+After [parallel contact replay](#parallel-contact-replay-28-december-2026),
+check the temporary polynomial arithmetic before the monotone lift
+in `bezier_offset/recursive_field.rs` and nested projections. Follow
+the turn certificate into the shared contact and overlap slices in
+`bezier_offset/parallel_pair_sets.rs`.
 Preserve the actual reduction error from Hypersolve products over
 symbolic leading coefficients through optional side predicates and
 projective Horner products. Check repeated speed reduction in joint bases.

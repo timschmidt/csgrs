@@ -5054,7 +5054,8 @@ fn retained_chord_rejects_collinear_winding_rays_outside_its_finite_extent() {
 }
 
 /// The line witness stops at y=1. Keep the radius-two endpoint at y=2
-/// unless the caller already owns its source parameter.
+/// unless the caller already owns its source parameter. Refuse the inverse
+/// and output rows independently before replaying this same contact.
 #[test]
 fn exact_radial_chord_replays_a_retained_circle_endpoint_contact() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5078,12 +5079,30 @@ fn exact_radial_chord_replays_a_retained_circle_endpoint_contact() {
         };
         let support_witness =
             LineSeg2::try_new(pt!(0, 0), pt!(0, 1)).expect("valid short support witness");
-        let Classification::Decided(BezierAlgebraicChordRationalIntersections2::Contacts(
-            witness_contacts,
-        )) = chord
-            .exact_line_retained_circle_intersections(&support_witness, &source, None, &policy)
-            .unwrap()
-            .expect("the retained circle path applies")
+        let query =
+            || chord.rational_intersections(&source, &CurveParameterRange2::unit(), None, &policy);
+        let refused = crate::storage::refuse_workspace_for::<BezierParameter2, _>(1, query);
+        assert!(
+            matches!(
+                refused.as_ref().unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ),
+            "{refused:?}"
+        );
+        let refused = crate::storage::refuse_workspace_for::<BezierAlgebraicChordRationalContact2, _>(
+            2, query,
+        );
+        assert!(matches!(
+            refused.unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        let Some(BezierAlgebraicChordRationalIntersections2::Contacts(witness_contacts)) =
+            crate::test_support::decided_ok(chord.exact_line_retained_circle_intersections(
+                &support_witness,
+                &source,
+                None,
+                &policy,
+            ))
         else {
             panic!("a short support witness must retain its external circle contact");
         };
@@ -41983,8 +42002,9 @@ fn general_algebraic_cusp_points_are_exact_rational_images() {
 }
 
 /// A secant of the closed quartic parallel can meet its seam at parameters zero
-/// and one. Check both chord traversals and source trims, refuse an exhausted
-/// query, and retry with point provenance and oriented tangent signs intact.
+/// and one. Check both chord traversals and source trims. Refuse the
+/// contact list and the work budget independently, then retry with point
+/// provenance and oriented tangent signs intact.
 #[test]
 fn closed_parallel_secants_retain_endpoints_and_both_seam_parameters() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
@@ -42083,6 +42103,18 @@ fn closed_parallel_secants_retain_endpoints_and_both_seam_parameters() {
                                 .collect::<Vec<_>>(),
                             expected
                         );
+                        let query = || {
+                            chord
+                                .parallel_intersections_on_regular_range(&parallel, &range, &policy)
+                        };
+                        let denied = crate::storage::refuse_workspace_for::<
+                            BezierAlgebraicChordParallelContact2,
+                            _,
+                        >(3, query);
+                        assert!(matches!(
+                            denied.unwrap(),
+                            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                        ));
                         let refused = with_budget(WorkBudget::ZERO, || {
                             consume(WorkKind::RootRefinement, 1).unwrap_err();
                             #[cfg(feature = "dispatch-trace")]
@@ -42186,6 +42218,8 @@ fn closed_parallel_secants_retain_endpoints_and_both_seam_parameters() {
 
 /// Under rotation, reversal, negative homogeneous weights and both offset signs, retain
 /// one closure contact between parameters zero and one with no overlapping span.
+/// Refusal during the turn proof must reach the self-intersection caller
+/// without launching bivariate discovery. Retry with the same differential.
 #[test]
 fn closed_parallel_turn_certificate_retains_only_the_seam() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -42203,6 +42237,23 @@ fn closed_parallel_turn_certificate_retains_only_the_seam() {
                     let distance = (distance / Real::from(4)).unwrap();
                     let parallel = source.parallel_left(distance).unwrap();
                     assert!(parallel.certifies_simple_closed_parallel(&policy).unwrap());
+                    let count = parallel.differential().unwrap().tangent_y.len();
+                    let proof = crate::storage::refuse_workspace_for::<Real, _>(count, || {
+                        parallel.certifies_simple_closed_parallel(&policy)
+                    });
+                    assert!(matches!(
+                        proof,
+                        Err(CurveError::UncertainFiniteCurveProjection {
+                            reason: UncertaintyReason::StorageUnavailable
+                        })
+                    ));
+                    let refused = crate::storage::refuse_workspace_for::<Real, _>(count, || {
+                        parallel.unit_self_intersections(&policy)
+                    });
+                    assert!(matches!(
+                        refused.unwrap(),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    ));
                     let Classification::Decided(result) =
                         parallel.unit_self_intersections(&policy).unwrap()
                     else {
