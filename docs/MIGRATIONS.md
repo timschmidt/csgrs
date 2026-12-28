@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber aperture dimensions and hole clearance (2026-12-28)
+
+Check standard aperture definitions even if the file uses them
+only for strokes or never selects them. Lengths must be finite
+and nonnegative. A zero-diameter marker can label a region, but
+a flash needs positive dimensions. A polygon needs at least three
+vertices and a finite rotation.
+
+Keep circular holes positive and strictly inside the tool. For
+example, `%ADD10P,4X4X0X3*%` declares a square with diagonal 4.
+Its side is 2√2, so a diameter-3 hole cuts through the sides.
+The reader now rejects this definition with `IoError::MalformedInput`.
+If unit conversion or scaling loses clearance before a flash,
+expect `IoError::UnrepresentableCoordinate`.
+
+The parser still rounds dimensions to binary64. Halving the
+scaled dimensions now preserves a nonzero native radius even at
+the smallest positive binary64 diameter. See the
+[aperture audit](research/rustdoc-audit.md#gerber-aperture-clearance-and-hole-ownership-28-december-2026)
+for ownership after scaling and the remaining limits.
+
 ## Gerber declaration order (2026-12-28)
 
 Write a single `%MOMM*%` or `%MOIN*%` before aperture definitions,

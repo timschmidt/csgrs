@@ -15,7 +15,7 @@ use gerber_types::{
     CoordinateFormat, CoordinateMode, CoordinateNumber, Coordinates, DCode, ExtendedCode,
     FunctionCode, GCode, GerberCode, ImageMirroring, ImageOffset, ImagePolarity,
     ImageRotation, ImageScaling, InterpolationMode, MCode, Mirroring, Operation, Polarity,
-    Rectangular, Rotation, Scaling, StepAndRepeat, Unit, ZeroOmission,
+    Rotation, Scaling, StepAndRepeat, Unit, ZeroOmission,
 };
 use hypercurve::{
     Contour2, CurveRegion2, CurveString2, FillRule, FiniteProjectionOptions,
@@ -130,6 +130,20 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 /// from 10 through 2,147,483,647. Leading zeros do not distinguish tools.
 /// The parser must accept the entire document through the final M02 command.
 ///
+/// Standard apertures are checked at definition, even if unused. Parsed
+/// binary64 lengths must be finite and nonnegative. Exposure requires
+/// positive scaled dimensions. Polygons need at least three vertices and a
+/// finite rotation. A circular hole must be positive and strictly inside the
+/// aperture. A polygon of circumdiameter D and n sides admits a hole of
+/// diameter less than D cos(π/n). Invalid dimensions return
+/// [`IoError::MalformedInput`]. Flash construction rechecks clearance after
+/// binary64 unit conversion and aperture scaling. Lost clearance returns
+/// [`IoError::UnrepresentableCoordinate`]. Flash radii and half extents
+/// are computed exactly from those scaled values. Flashes whose largest
+/// dimension is subnormal use a local power-of-two scale before exact
+/// placement. These checks cannot recover decimal precision lost by the
+/// parser or guarantee that later predicates will decide.
+///
 /// The fixed-point format must give matching X and Y widths of one to six
 /// integer digits and zero to six fractional digits. Leading and trailing
 /// omission and absolute and incremental motion are supported. Supplied
@@ -169,13 +183,14 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 /// standard-aperture strokes, circular-aperture arc strokes, polarity and
 /// step-repeat. Clear exposure subtracts from preceding dark material. Aperture
 /// holes are applied to flashes but ignored for nonzero-length strokes. Aperture
-/// macros/blocks, negative unbounded image polarity, non-circular curved strokes
-/// and partial circular strokes reaching the interpolation center fail explicitly.
+/// macro exposures, aperture blocks, negative unbounded image polarity,
+/// non-circular curved strokes and partial circular strokes reaching
+/// the interpolation center fail explicitly.
 /// Quadrant-mode commands are ignored; offsets use the direct signed-center rule.
 /// Image transforms act on positions/arc offsets, not the complete aperture shape;
 /// circular interpolation requires finite nonzero scales of equal magnitude.
 ///
-/// Native composition uses the selected policy. Grid and finite orientation
+/// Native composition uses the selected policy. Grid, clearance and orientation
 /// checks use the crate's strict policy. Empty accumulated material can succeed. Both
 /// stroke-carrier vectors are empty. Counts/allocations and parser work have no
 /// total resource bound; only parser unwinding, not every downstream panic, is caught.
@@ -395,10 +410,10 @@ impl<'a> ImportState<'a> {
     }
 
     /// Updates modal state or executes one command in document order.
-    /// Region closure constructs and applies an exposure. Metadata, definitions
-    /// already held by the parser, quadrant modes and EOF are ignored here; EOF
-    /// does not itself terminate this command loop. Image-setting changes do not
-    /// retroactively transform stored positions or earlier exposures.
+    /// Validate each standard aperture before use. Region closure constructs and
+    /// applies an exposure. Metadata, macro bodies, quadrant modes and EOF are
+    /// ignored here. EOF does not itself terminate this command loop.
+    /// Image settings do not change stored positions or earlier exposures.
     fn apply_command(
         &mut self,
         command: &Command,
@@ -459,9 +474,11 @@ impl<'a> ImportState<'a> {
                     detail: "aperture blocks are not supported".into(),
                 });
             },
+            Command::ExtendedCode(ExtendedCode::ApertureDefinition(definition)) => {
+                validate_aperture_definition(&definition.aperture)?;
+            },
             Command::ExtendedCode(
-                ExtendedCode::ApertureDefinition(_)
-                | ExtendedCode::ApertureMacro(_)
+                ExtendedCode::ApertureMacro(_)
                 | ExtendedCode::FileAttribute(_)
                 | ExtendedCode::ObjectAttribute(_)
                 | ExtendedCode::ApertureAttribute(_)
@@ -1220,12 +1237,104 @@ impl ImageTransform {
     }
 }
 
-/// Constructs one standard aperture exposure, applies aperture settings and places it.
-/// Dimensions are unit/scaling-adjusted before native promotion. Circles use 64
-/// sides; obround corners use sixteen chords per quarter. Supported aperture
-/// holes are subtracted under the selected policy. Polygon hole validation uses
-/// the circumdiameter, not a separate proof that the hole fits inside every edge.
-/// Macros fail explicitly; native construction outcomes feed the caller's receipt.
+/// Check parsed standard dimensions even when no exposure follows. A
+/// zero outer dimension can label a region tool, but cannot hold a hole.
+/// Macro semantics are unsupported and checked only on exposure.
+fn validate_aperture_definition(aperture: &Aperture) -> Result<(), IoError> {
+    let length = |value: f64| {
+        if value.is_finite() && value >= 0.0 {
+            Ok(value)
+        } else {
+            Err(IoError::MalformedInput(
+                "Gerber aperture dimensions must be finite and nonnegative".into(),
+            ))
+        }
+    };
+    let (span, sides, hole) = match aperture {
+        Aperture::Circle(c) => (length(c.diameter)?, None, c.hole_diameter),
+        Aperture::Rectangle(r) | Aperture::Obround(r) => {
+            (length(r.x)?.min(length(r.y)?), None, r.hole_diameter)
+        },
+        Aperture::Polygon(p) => {
+            if p.vertices < 3 || p.rotation.is_some_and(|angle| !angle.is_finite()) {
+                return Err(IoError::MalformedInput(
+                    "Gerber polygon aperture requires at least three vertices and finite rotation".into(),
+                ));
+            }
+            (length(p.diameter)?, Some(p.vertices), p.hole_diameter)
+        },
+        Aperture::Macro(..) => return Ok(()),
+    };
+    if let Some(hole) = hole
+        && !aperture_hole_fits(span, sides, hole)?
+    {
+        return Err(IoError::MalformedInput(
+            "Gerber aperture hole must be positive and strictly inside the aperture".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Compare a centered circular hole with the diameter of the inscribed
+/// disk. For a regular polygon the span is the circumdiameter and the
+/// center-to-edge distance is half the span times cos(π/n). Use a strict
+/// scalar decision on the exact binary inputs, including at tangency.
+/// For circles, rectangles and obrounds the span is the disk diameter.
+fn aperture_hole_fits(span: f64, sides: Option<u8>, hole: f64) -> Result<bool, IoError> {
+    if !hole.is_finite() || hole <= 0.0 || hole >= span {
+        return Ok(false);
+    }
+    let Some(n) = sides else { return Ok(true) };
+    let fraction = (Real::one() / Real::from(n)).map_err(gerber_construction)?;
+    let clearance = required_real(span, "polygon diameter")? * fraction.cos_pi()
+        - required_real(hole, "polygon hole diameter")?;
+    let sign = GeometryDecisions::new(GeometryContext::STRICT)
+        .sign(&clearance, "Gerber polygon aperture hole clearance")
+        .map_err(gerber_construction)?;
+    Ok(sign == hyperreal::RealSign::Positive)
+}
+
+/// Halve a scaled flash dimension after exact binary64 promotion so that
+/// even the smallest positive diameter yields a nonzero native radius.
+fn aperture_half(value: f64, field: &'static str) -> Result<Real, IoError> {
+    (required_real(value, field)? / Real::from(2_u8)).map_err(gerber_construction)
+}
+
+/// Recheck a declared hole after independent rounding of the scaled
+/// lengths. Subtract its 64-sided polygon only with strict clearance.
+/// The native construction and subtraction contribute their receipts.
+fn subtract_flash_hole(
+    outer: CurveRegion2,
+    span: f64,
+    sides: Option<u8>,
+    hole: Option<f64>,
+    decisions: &GeometryDecisions,
+) -> Result<CurveRegion2, IoError> {
+    let Some(hole) = hole else { return Ok(outer) };
+    if !aperture_hole_fits(span, sides, hole)? {
+        return Err(IoError::UnrepresentableCoordinate {
+            format: "Gerber",
+            field: "aperture hole clearance",
+            target: "f64",
+        });
+    }
+    let inner = curve::circle_with_context(
+        aperture_half(hole, "aperture hole diameter")?,
+        64,
+        GeometryContext::new(decisions.predicate_policy()),
+    )
+    .map(|outcome| decisions.consume_geometry(outcome))
+    .map_err(gerber_construction)?;
+    add_aperture_hole(outer, inner, decisions)
+}
+
+/// Construct a standard flash in local millimeters, subtract a centered
+/// hole, then mirror, rotate and translate. Circles use 64 sides and
+/// obrounds use sixteen chords per quarter. Macros fail explicitly.
+/// When the largest scaled dimension is subnormal, construct and cut
+/// the aperture in units of the smallest normal binary64 length. The
+/// exact power-of-two change of units keeps the local predicates away
+/// from underflow. Restore millimeters before placement.
 fn flash_to_curve(
     aperture: &Aperture,
     center: Coord<f64>,
@@ -1233,14 +1342,32 @@ fn flash_to_curve(
     aperture_transform: ApertureTransform,
     decisions: &GeometryDecisions,
 ) -> Result<CurveRegion2, IoError> {
+    let largest = match aperture {
+        Aperture::Circle(c) => c.diameter,
+        Aperture::Rectangle(r) | Aperture::Obround(r) => r.x.max(r.y),
+        Aperture::Polygon(p) => p.diameter,
+        Aperture::Macro(..) => {
+            return Err(IoError::Unsupported {
+                format: "Gerber",
+                detail: "aperture macro flashes are not supported".into(),
+            });
+        },
+    };
+    let scaled = |size| aperture_transform.scale_length(size * unit_scale);
+    let normalize = scaled(largest).is_subnormal();
+    let length = |size| {
+        let size = scaled(size);
+        if normalize {
+            size / f64::MIN_POSITIVE
+        } else {
+            size
+        }
+    };
     let mut curve = match aperture {
         Aperture::Circle(circle) => {
-            let diameter = positive(
-                aperture_transform.scale_length(circle.diameter * unit_scale),
-                "circle aperture diameter",
-            )?;
-            let mut curve = curve::circle_with_context(
-                required_real(diameter * 0.5, "circle aperture radius")?,
+            let diameter = positive(length(circle.diameter), "circle aperture diameter")?;
+            let curve = curve::circle_with_context(
+                aperture_half(diameter, "circle aperture radius")?,
                 64,
                 GeometryContext::new(decisions.predicate_policy()),
             )
@@ -1249,54 +1376,33 @@ fn flash_to_curve(
                 format: "Gerber",
                 source: error,
             })?;
-            if let Some(hole_diameter) = circle.hole_diameter {
-                let hole_diameter = positive(
-                    aperture_transform.scale_length(hole_diameter * unit_scale),
-                    "circle aperture hole diameter",
-                )?;
-                if hole_diameter >= diameter {
-                    return Err(IoError::MalformedInput(
-                        "Gerber aperture hole must be smaller than its outer diameter".into(),
-                    ));
-                }
-                curve = add_aperture_hole(
-                    curve,
-                    curve::circle_with_context(
-                        required_real(hole_diameter * 0.5, "circle aperture hole radius")?,
-                        64,
-                        GeometryContext::new(decisions.predicate_policy()),
-                    )
-                    .map(|outcome| decisions.consume_geometry(outcome))
-                    .map_err(|error| IoError::Construction {
-                        format: "Gerber",
-                        source: error,
-                    })?,
-                    decisions,
-                )?;
-            }
-            curve
+            subtract_flash_hole(
+                curve,
+                diameter,
+                None,
+                circle.hole_diameter.map(length),
+                decisions,
+            )?
         },
-        Aperture::Rectangle(rect) => {
-            aperture_rect_curve(rect, unit_scale, aperture_transform, false, decisions)?
-        },
-        Aperture::Obround(rect) => {
-            aperture_rect_curve(rect, unit_scale, aperture_transform, true, decisions)?
-        },
+        Aperture::Rectangle(rect) | Aperture::Obround(rect) => aperture_rect_curve(
+            length(rect.x),
+            length(rect.y),
+            rect.hole_diameter.map(length),
+            matches!(aperture, Aperture::Obround(_)),
+            decisions,
+        )?,
         Aperture::Polygon(polygon) => {
             if polygon.vertices < 3 {
                 return Err(IoError::MalformedInput(
                     "Gerber polygon aperture requires at least three vertices".into(),
                 ));
             }
-            let diameter = positive(
-                aperture_transform.scale_length(polygon.diameter * unit_scale),
-                "polygon aperture diameter",
-            )?;
+            let diameter = positive(length(polygon.diameter), "polygon aperture diameter")?;
             let rotation = polygon.rotation.unwrap_or(0.0);
-            let mut curve = curve::rotated_with_context(
+            let curve = curve::rotated_with_context(
                 &curve::regular_ngon_with_context(
                     polygon.vertices as usize,
-                    required_real(diameter * 0.5, "polygon aperture radius")?,
+                    aperture_half(diameter, "polygon aperture radius")?,
                     GeometryContext::new(decisions.predicate_policy()),
                 )
                 .map(|outcome| decisions.consume_geometry(outcome))
@@ -1312,41 +1418,28 @@ fn flash_to_curve(
                 format: "Gerber",
                 source: error,
             })?;
-            if let Some(hole_diameter) = polygon.hole_diameter {
-                let hole_diameter = positive(
-                    aperture_transform.scale_length(hole_diameter * unit_scale),
-                    "polygon aperture hole diameter",
-                )?;
-                if hole_diameter >= diameter {
-                    return Err(IoError::MalformedInput(
-                        "Gerber aperture hole must be smaller than its outer diameter".into(),
-                    ));
-                }
-                curve = add_aperture_hole(
-                    curve,
-                    curve::circle_with_context(
-                        required_real(hole_diameter * 0.5, "polygon aperture hole radius")?,
-                        64,
-                        GeometryContext::new(decisions.predicate_policy()),
-                    )
-                    .map(|outcome| decisions.consume_geometry(outcome))
-                    .map_err(|error| IoError::Construction {
-                        format: "Gerber",
-                        source: error,
-                    })?,
-                    decisions,
-                )?;
-            }
-            curve
+            subtract_flash_hole(
+                curve,
+                diameter,
+                Some(polygon.vertices),
+                polygon.hole_diameter.map(length),
+                decisions,
+            )?
         },
-        Aperture::Macro(..) => {
-            return Err(IoError::Unsupported {
-                format: "Gerber",
-                detail: "aperture macro flashes are not supported".into(),
-            });
-        },
+        Aperture::Macro(..) => unreachable!("macro rejected before dimension conversion"),
     };
 
+    if normalize {
+        let unit = required_real(f64::MIN_POSITIVE, "flash scale")?;
+        curve = curve::scaled_with_context(
+            &curve,
+            unit.clone(),
+            unit,
+            GeometryContext::new(decisions.predicate_policy()),
+        )
+        .map(|outcome| decisions.consume_geometry(outcome))
+        .map_err(gerber_construction)?;
+    }
     curve = apply_aperture_transform(curve, aperture_transform, decisions)?;
     curve::translated_with_context(
         &curve,
@@ -1389,26 +1482,20 @@ impl ApertureTransform {
 /// as radius and sixteen chords per quarter. A hole must be positive and smaller
 /// than both dimensions. Mirror/rotation are applied by the caller afterward.
 fn aperture_rect_curve(
-    rect: &Rectangular,
-    unit_scale: f64,
-    aperture_transform: ApertureTransform,
+    width: f64,
+    height: f64,
+    hole: Option<f64>,
     rounded: bool,
     decisions: &GeometryDecisions,
 ) -> Result<CurveRegion2, IoError> {
-    let width = positive(
-        aperture_transform.scale_length(rect.x * unit_scale),
-        "rectangular aperture width",
-    )?;
-    let height = positive(
-        aperture_transform.scale_length(rect.y * unit_scale),
-        "rectangular aperture height",
-    )?;
-    let mut curve = curve::translated_with_context(
+    let width = positive(width, "rectangular aperture width")?;
+    let height = positive(height, "rectangular aperture height")?;
+    let curve = curve::translated_with_context(
         &if rounded {
             curve::rounded_rectangle_with_context(
                 required_real(width, "rectangular aperture width")?,
                 required_real(height, "rectangular aperture height")?,
-                required_real(width.min(height) * 0.5, "obround aperture radius")?,
+                aperture_half(width.min(height), "obround aperture radius")?,
                 16,
                 GeometryContext::new(decisions.predicate_policy()),
             )
@@ -1429,8 +1516,8 @@ fn aperture_rect_curve(
                 source: error,
             })?
         },
-        required_real(-width * 0.5, "rectangular aperture x origin")?,
-        required_real(-height * 0.5, "rectangular aperture y origin")?,
+        aperture_half(-width, "rectangular aperture x origin")?,
+        aperture_half(-height, "rectangular aperture y origin")?,
         GeometryContext::new(decisions.predicate_policy()),
     )
     .map(|outcome| decisions.consume_geometry(outcome))
@@ -1439,33 +1526,7 @@ fn aperture_rect_curve(
         source: error,
     })?;
 
-    if let Some(hole_diameter) = rect.hole_diameter {
-        let hole_diameter = positive(
-            aperture_transform.scale_length(hole_diameter * unit_scale),
-            "rectangular aperture hole diameter",
-        )?;
-        if hole_diameter >= width.min(height) {
-            return Err(IoError::MalformedInput(
-                "Gerber aperture hole must fit inside its outer aperture".into(),
-            ));
-        }
-        curve = add_aperture_hole(
-            curve,
-            curve::circle_with_context(
-                required_real(hole_diameter * 0.5, "rectangular aperture hole radius")?,
-                64,
-                GeometryContext::new(decisions.predicate_policy()),
-            )
-            .map(|outcome| decisions.consume_geometry(outcome))
-            .map_err(|error| IoError::Construction {
-                format: "Gerber",
-                source: error,
-            })?,
-            decisions,
-        )?;
-    }
-
-    Ok(curve)
+    subtract_flash_hole(curve, width.min(height), None, hole, decisions)
 }
 
 /// Builds a straight standard-aperture exposure from the hull of endpoint outlines.

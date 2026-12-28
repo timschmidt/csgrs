@@ -66064,6 +66064,114 @@ Local evidence branch `rustdoc-gerber-declarations-20261228` at
 `5b985103c67535c3381bcc76379e483b5c4ed6c1` retains `docs/evidence/2026-12-28-gerber-declarations`
 (88 files, 348,780 bytes, digest `e53f09d0434afc90358c24ce190afca7cbed4f2335077c8f6eb5ebe436150b7e`).
 
+## Gerber aperture clearance and hole ownership (28 December 2026)
+
+Followed [declaration order](#gerber-declaration-order-28-december-2026)
+through the standard templates, stroke outlines, flash construction
+and placement in `src/io/gerber.rs`. Reviewed the binary64 dimension
+and byte vertex inputs of gerber_parser 0.4.0, the native circle,
+ellipse, polygon, rotation and rounded rectangle constructors in
+`src/curve/native.rs` and the wider aperture keys in HyperDRC
+metadata. Reviewed all 28 cases and six supporting declarations in
+`tests/gerber_import.rs`. See the
+[migration](../MIGRATIONS.md#gerber-aperture-dimensions-and-hole-clearance-2026-12-28)
+and [cost record](feature-tradeoffs.md#gerber-aperture-clearance-and-hole-ownership-28-december-2026).
+
+### Admission and native construction
+
+CSGRS owns admission and reporting for the parsed lengths
+(P6, P19, P25–P27, P30, P35–P37). Seven of the final importer
+tests failed on `548ec3e9b`. An unused NaN diameter and a stroke
+with an invalid hole escaped validation. A square of diagonal
+four admitted a diameter-three hole. Adjacent binary64 values
+around √2 exposed the same error at the edge of a square of
+diagonal two. For diagonal three and hole 2.1213203435596424,
+the independent inequality 2h² < D² holds before inch conversion
+and fails after rounding the two lengths separately.
+
+Check finite nonnegative lengths at definition, including unused
+tools. Permit a zero marker in a region. Require at least three
+polygon vertices and a finite rotation when present. Check a
+positive hole against the inscribed disk. For a polygon use the
+strict sign of D cos(π/n) − h on exact promotions of parsed values.
+Repeat the check for scaled flash dimensions. Distinguish malformed
+input from loss of clearance during conversion. Across both
+policies 1,518 declaration probes covered three hole sizes for
+each vertex count from 3 through 255. These probes test admission.
+Flash circles and holes still use 64 chords. Strokes still ignore
+valid holes. Source decimal fidelity and unrestricted exact
+construction are outside this evidence.
+
+Halving the smallest positive binary64 diameter could silently
+produce an empty flash. Promoting before division preserved the
+radius but left a blocked sign. When the largest scaled dimension
+is subnormal, build and cut in units of the smallest normal
+binary64 length, then restore millimeters with an exact positive
+scale before placement. The tests check native extents and
+nonempty geometry. They cannot recover a length already parsed
+or scaled to zero.
+
+### Reusing a scaled annulus
+
+Hypercurve owns normalized topology (P4, P12–P15, P17–P20).
+Reviewed role replay, retained samples, containment, profile
+grouping and material extraction in `bezier_region.rs` and
+`bezier_region/point_location.rs`, plus strict predicate scope
+in `policy.rs` and the ownership tests. Scaling an annulus by
+the least positive binary64 value retained certified material
+and hole roles but could block ordering in a redundant owner
+check. With terminal approximation enabled the same query could
+misclassify a short edge as a zero-length line.
+
+In a normalized bounded fill every proved hole has a material
+ancestor. When only one exterior exists, that ancestor is unique.
+After policy and role validation keep the containment probe under
+strict predicates in this case. Use the retained proof only for
+undecided sign or ordering. Decided exterior results, competing
+owners, missing roles, policy failures and resource failures
+retain their existing handling. Both policies now certify the
+borrowed hole and its owner again after component extraction.
+Separate probes replayed linear contours and a disjoint cut.
+
+### Checks and evidence
+
+All 28 importer tests passed in each configuration. The selected
+CSGRS runs passed 77 default and 52 overlapping Gerber-only tests.
+The 25 Hypercurve tests included dispatch counts, cancellation
+and storage refusal. Clippy denied warnings on the selected
+targets. The rectangle corpus certified 1,328 imports with four
+directed edges each. The tool table exercised 4,097 keys.
+HyperDRC passed 85 test executions, including one repeated
+layer sanity test. The CLI accepted two controls and
+rejected eleven malformed files without emitting JSON.
+Hypercircuit passed 234 all-feature tests including deterministic
+release verification. X2 and X3 each accepted two geometry
+controls and surfaced five errors in incomplete CAM packages.
+The partial packages exercise geometry reporting only.
+
+Nightly Rustdoc checked 1,682 CSGRS declarations and 497 fields,
+451 private and 255 public derived methods and local links on
+925 private, 529 public and 691 Gerber-only private pages.
+Hypercurve covered 13,126 declarations, 3,465 fields, 2,320
+private and 671 public derived methods and links on 4,132
+private and 604 public pages. Inspected rendered contracts.
+Workspace formatting, 15 documentation tool tests, 14 interval
+tests and 115 integration digests passed. Literal documentation
+covered 1,265 block locals and 102,064 of 103,882 declarations.
+The remaining inventory resolves to 1,815 inner comments and
+three README inclusions. This inventory does not establish a
+complete semantic audit. Full CI waived for this session.
+
+Cross-checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived source, build commands, 40 failed checks and
+four controls, the separate three failures and five passes for
+R7 and the 32 direct and 112 indirect leaked bytes for R4.
+No new upstream result or CORE run.
+
+Local evidence branch `rustdoc-gerber-apertures-20261228` at
+`d9b7eba492d195dcf0c5c6512846bcb9457f2e9c` retains `docs/evidence/2026-12-28-gerber-apertures`
+(126 files, 452,911 bytes, digest `0a8636b9bff304ea950a64b7cfa9c628d6e128e03a12d14ecd908e012d2f6b09`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66092,11 +66200,12 @@ Check typed failures for the mask subtraction and extrusion
 omissions. Follow
 [Gerber pen coordinates](#gerber-pen-coordinates-and-arc-directions-28-december-2026)
 into circular stroke caps and hole subtraction after projection.
-Follow [declaration order](#gerber-declaration-order-28-december-2026)
-into finite template dimensions, hole admission, unused malformed
-definitions and macro references. Check how the wider metadata
-code range and stringified CAM errors reach release reports.
-Follow the
+Follow [aperture admission](#gerber-aperture-clearance-and-hole-ownership-28-december-2026)
+into decimal underflow to parsed zero, macro references, the wider
+metadata key range and stringified CAM errors in release reports.
+Check very short nonzero strokes under APPROXIMATE_512 and
+repeated ownership queries after certified transformations with
+multiple exteriors. Follow the
 [writer checks](#gerber-output-grid-and-layer-failures-28-december-2026)
 into new contacts, crossings, hole containment and clearances
 on the rounded grid before claiming topology preservation.

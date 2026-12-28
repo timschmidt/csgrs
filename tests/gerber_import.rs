@@ -299,3 +299,218 @@ fn gerber_identifies_invalid_declarations_at_the_source() {
         rejected(&format!("{setup}{record}M02*"), 3);
     }
 }
+
+/// A parsed standard template must be admissible before its first exposure.
+fn malformed_aperture(template: &str, operations: &str) {
+    let data = format!("%FSLAX46Y46*%\n%MOMM*%\n%ADD10{template}*%\n{operations}M02*");
+    for context in POLICIES {
+        match import_gerber_with_context(data.as_bytes(), context) {
+            Err(IoError::MalformedInput(detail)) => {
+                assert!(detail.contains("aperture"), "{detail}")
+            },
+            Err(other) => panic!("expected malformed aperture {template}, got {other:?}"),
+            Ok(_) => panic!("accepted {template} followed by {operations}"),
+        }
+    }
+}
+
+/// The parser admits nonfinite binary64 values. An unused definition must
+/// not hide them, negative lengths, too few sides or an invalid hole.
+#[test]
+fn gerber_validates_unused_standard_apertures() {
+    for template in [
+        "C,NaN",
+        "C,-2",
+        "C,1X-1",
+        "C,2X2",
+        "R,2Xinf",
+        "R,-2X4",
+        "R,2X3X2",
+        "O,1X-2",
+        "O,2X3XNaN",
+        "O,4X2X2",
+        "P,4X2",
+        "P,4X3Xinf",
+        "P,-2X3",
+        "P,4X4X0X0",
+        "P,4X3X0X2",
+    ] {
+        malformed_aperture(template, "");
+    }
+}
+
+/// A nonzero stroke sweeps the outer outline. It must still reject a hole
+/// that touches or crosses the aperture boundary.
+#[test]
+fn gerber_strokes_cannot_bypass_aperture_validation() {
+    for template in ["R,1X2X1", "O,2X1X2", "C,1X2", "P,4X4X0X3"] {
+        malformed_aperture(template, "D10*X0Y0D02*X3000000Y0D01*");
+    }
+}
+
+/// The diameter between opposite vertices is four. The distance between
+/// square edges is only 2√2, so a hole of diameter three cuts through them.
+#[test]
+fn gerber_polygon_hole_must_clear_every_edge() {
+    malformed_aperture("P,4X4X0X3", "D10*X0Y0D03*");
+    malformed_aperture("P,4X4X45X3", "");
+    malformed_aperture("P,4X3X15X2", "");
+}
+
+/// Compare both neighbors of the square's inscribed diameter with the
+/// exact bound. The upper binary64 neighbor equals a rounded sqrt(2).
+#[test]
+fn gerber_polygon_clearance_distinguishes_adjacent_diameters() {
+    let outside = 2.0_f64.sqrt();
+    let inside = outside.next_down();
+    let square = |v| {
+        let h = Real::try_from(v).unwrap();
+        &h * &h
+    };
+    assert!(square(inside) < Real::from(2));
+    assert!(square(outside) > Real::from(2));
+    malformed_aperture(&format!("P,2X4X0X{outside}"), "");
+    for context in POLICIES {
+        let source = format!("%MOMM*%%ADD10P,2X4X0X{inside}*%D10*M02*");
+        assert!(image(&source, context).is_empty());
+    }
+}
+
+/// A valid centered hole survives flash construction as one owned hole,
+/// with a boundary vertex at (1,0) and a diamond vertex at (2,0).
+#[test]
+fn gerber_retains_a_fitting_polygon_hole() {
+    let data = "%MOMM*%%FSLAX46Y46*%%ADD10P,4X4X0X2*%D10*X0Y0D03*M02*";
+    for context in POLICIES {
+        let region = image(data, context);
+        let profiles = region.boundary_profiles().unwrap();
+        assert_eq!(profiles.len(), 1);
+        let (outer, holes) = profiles[0].linear_contours().unwrap().unwrap();
+        assert_eq!(outer.segments().len(), 4);
+        assert_eq!(holes.len(), 1);
+        assert_eq!(holes[0].segments().len(), 64);
+        assert_eq!(location(&region, 0, 0), RegionPointLocation::Outside);
+        assert_eq!(location(&region, 1, 0), RegionPointLocation::Boundary);
+        assert_eq!(location(&region, 2, 0), RegionPointLocation::Boundary);
+    }
+}
+
+/// Independent binary64 scaling of a valid aperture and its hole can
+/// remove their clearance. Reject before trying to subtract touching sets.
+#[test]
+fn gerber_detects_clearance_lost_in_unit_conversion() {
+    // For a square, compare 2h² with D² in each binary64 model.
+    let fits = |scale: f64| {
+        let d = Real::try_from(3.0 * scale).unwrap();
+        let h = Real::try_from(2.1213203435596424 * scale).unwrap();
+        Real::from(2) * &h * &h < &d * &d
+    };
+    assert!(fits(1.0));
+    assert!(!fits(25.4));
+    let source = b"%MOIN*%%FSLAX46Y46*%%ADD10P,3X4X0X2.1213203435596424*%D10*X0Y0D03*M02*";
+    for context in POLICIES {
+        assert!(matches!(
+            import_gerber_with_context(source, context),
+            Err(IoError::UnrepresentableCoordinate {
+                format: "Gerber",
+                field: "aperture hole clearance",
+                ..
+            })
+        ));
+    }
+}
+
+/// Halving a positive parsed diameter must not erase a circle or its hole.
+#[test]
+fn gerber_halves_native_flash_dimensions_after_promotion() {
+    let least = f64::from_bits(1);
+    for context in POLICIES {
+        for (diameter, hole, expected) in [
+            (least, String::new(), 0),
+            (4.0 * least, format!("X{least}"), 1),
+        ] {
+            let source =
+                format!("%MOMM*%%FSLAX46Y46*%%ADD10C,{diameter}{hole}*%D10*X0Y0D03*M02*");
+            let region = image(&source, context);
+            let profiles = region.boundary_profiles().unwrap();
+            assert_eq!(profiles.len(), 1);
+            let (outer, holes) = profiles[0].linear_contours().unwrap().unwrap();
+            assert_eq!(holes.len(), expected);
+            let radius = (Real::try_from(diameter).unwrap() / Real::from(2)).unwrap();
+            assert!(
+                outer
+                    .segments()
+                    .iter()
+                    .any(|edge| edge.start().x() == &radius)
+            );
+        }
+    }
+}
+
+/// A region can select a zero-diameter tool without exposing it.
+#[test]
+fn gerber_region_can_use_a_zero_diameter_marker() {
+    let data =
+        "%MOMM*%%FSLAX22Y22*%%ADD10C,0*%D10*G36*X0Y0D02*X200D01*Y200D01*X0D01*Y0D01*G37*M02*";
+    for context in POLICIES {
+        assert_eq!(
+            image(data, context).filled_area().unwrap(),
+            Some(Real::from(4))
+        );
+    }
+    malformed_aperture("C,0", "D10*X0Y0D03*");
+}
+
+/// For both rectangular templates and the circular one, a valid hole
+/// has a separate contour. A second, solid flash fills just its center.
+#[test]
+fn gerber_standard_holes_survive_tool_reuse_and_composition() {
+    for template in ["R,8X6X4", "O,8X6X4", "C,6X4"] {
+        let source = format!(
+            "%MOMM*%%FSLAX22Y22*%%ADD10{template}*%%ADD11R,2X2*%D10*X0Y0D03*D11*D03*M02*"
+        );
+        for context in POLICIES {
+            let region = image(&source, context);
+            let profiles = region.boundary_profiles().unwrap();
+            assert_eq!(profiles.len(), 2);
+            assert_eq!(profiles.iter().map(|p| p.holes().len()).sum::<usize>(), 1);
+            assert_eq!(location(&region, 0, 0), RegionPointLocation::Inside);
+            assert_eq!(location(&region, 1, 0), RegionPointLocation::Boundary);
+            assert_eq!(location(&region, 2, 0), RegionPointLocation::Boundary);
+            assert_eq!(location(&region, 0, 3), RegionPointLocation::Boundary);
+        }
+    }
+}
+
+/// An exact scale change preserves the sole owner of a certified hole.
+/// Replaying the query under approximate permission must not reinterpret
+/// a very short, nonzero sampled edge as an invalid zero-length line.
+#[test]
+fn gerber_scaled_flash_keeps_hole_ownership_under_both_policies() {
+    let data = "%MOMM*%%FSLAX46Y46*%%ADD10C,8X2*%D10*X0Y0D03*M02*";
+    for context in POLICIES {
+        let region = image(data, context);
+        let scale = Real::try_from(f64::from_bits(1)).unwrap();
+        let scaled =
+            csgrs::curve::scaled_with_context(&region, scale.clone(), scale, context).unwrap();
+        assert_eq!(scaled.certainty, GeometryCertainty::Certified);
+        let region = scaled.value;
+        hypercurve::evaluate_under(context.predicate_policy(), || {
+            let profiles = region.boundary_profiles().unwrap();
+            assert_eq!(profiles.len(), 1);
+            assert_eq!(profiles[0].hole_loop_indices(), [1]);
+            assert!(std::ptr::eq(
+                profiles[0].holes()[0],
+                &region.boundary_loops()[1]
+            ));
+            let parts = region.material_components().unwrap();
+            assert_eq!(parts.len(), 1);
+            assert_eq!(
+                parts[0].boundary_profiles().unwrap()[0].hole_loop_indices(),
+                [1]
+            );
+        })
+        .certified()
+        .unwrap();
+    }
+}

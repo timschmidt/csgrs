@@ -4070,9 +4070,12 @@ impl CurveRegion2 {
 
     /// Groups retained material loops with their exact owned hole loops.
     ///
-    /// Roles come from [`Self::loop_roles`]. Each hole contributes exact
-    /// retained representative evidence which is classified against material
-    /// carriers without materializing multi-field coordinates. Material
+    /// Roles come from [`Self::loop_roles`]. Classify a retained representative
+    /// of each hole against material carriers without materializing
+    /// multi-field coordinates. If a sign or ordering remains undecided,
+    /// a regularized region with just one exterior already determines
+    /// the owner of every proved hole. This cannot resolve competing
+    /// exteriors, missing roles or a resource failure. Material
     /// loops retain source order. Each hole joins its innermost containing
     /// material loop, in source order within that profile. Missing evidence
     /// or an ambiguous owner can block the query. A resource failure while
@@ -4225,6 +4228,11 @@ impl CurveRegion2 {
             };
         }
 
+        // In a normalized bounded fill every hole has a material ancestor.
+        // A single exterior must be its nearest one. Keep the exact
+        // containment check, but never spend a terminal approximation on
+        // that redundant decision. loop_roles_raw checked the retained policy.
+        let unique_exterior = profiles.len() == 1 && self.data.normalized_policy().is_some();
         for (hole_index, role) in roles.iter().enumerate() {
             if *role != CurveRegionLoopRole::Hole {
                 continue;
@@ -4237,12 +4245,19 @@ impl CurveRegion2 {
             let mut owner: Option<usize> = None;
             for (profile_index, profile) in profiles.iter().enumerate() {
                 let material_index = profile.material_loop_index;
-                let containment = classify_point_evidence_against_retained_loop(
-                    self,
-                    material_index,
-                    &point,
-                    policy,
-                )?;
+                let classify = || {
+                    classify_point_evidence_against_retained_loop(
+                        self,
+                        material_index,
+                        &point,
+                        policy,
+                    )
+                };
+                let containment = if unique_exterior {
+                    policy.strict_predicate_pass(classify)
+                } else {
+                    classify()
+                }?;
                 match containment {
                     Classification::Decided(
                         ContourPointLocation::Inside | ContourPointLocation::Boundary,
@@ -4303,6 +4318,11 @@ impl CurveRegion2 {
                         }
                     },
                     Classification::Decided(ContourPointLocation::Outside) => {}
+                    Classification::Uncertain(
+                        UncertaintyReason::Ordering | UncertaintyReason::RealSign,
+                    ) if unique_exterior => {
+                        owner = Some(profile_index);
+                    }
                     Classification::Uncertain(reason) => {
                         return Ok(Classification::Uncertain(reason));
                     }

@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Gerber aperture clearance and hole ownership (28 December 2026)
+
+**Keep the clearance checks and ownership proof.** A polygon with
+a declared hole needs a strict comparison with its inscribed disk.
+Flash construction checks the scaled dimensions again. A temporary
+change of units for subnormal flashes adds a native scale transform.
+The [aperture audit](rustdoc-audit.md#gerber-aperture-clearance-and-hole-ownership-28-december-2026)
+records the retained proof and the failures on the previous revision.
+
+Seven pairs of fresh x86-64 processes alternated after a warm-up
+pair on one CPU. Both policies certified the native work. The
+outputs matched byte for byte. Each row compares the parent and
+the revised development build. Times are medians per process and
+RSS is the largest observed across the seven samples.
+
+| Work per process | Probe bytes | Time (µs) | RSS (KiB) |
+| --- | ---: | ---: | ---: |
+| 50 imports and exports of three rectangular flashes with tool reuse and area checks, default features | 60,314,584 → 60,323,288 | 268,829 → 272,576 | 23,932 → 23,564 |
+| Two imports and exports of a square with a circular hole, checking one profile and both edge counts, Gerber only | 59,555,464 → 59,564,304 | 793,228 → 796,304 | 24,232 → 24,228 |
+
+These unoptimized controls ran alongside builds. They cannot
+establish a speedup, release size or a bound on exact predicates.
+Recheck repeated polygon flashes when investigating reuse of
+clearance proofs.
+
 ### Gerber declaration order (28 December 2026)
 
 **Keep the order checks.** The
