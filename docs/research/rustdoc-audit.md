@@ -63788,6 +63788,93 @@ Local evidence branch `rustdoc-oracle-line2-20261228` at
 `e0e4998eeccf903a5befc5f6d7c766b75707adc0` retains `docs/evidence/2026-12-28-oracle-line2`
 (112 files, 334,611 bytes, digest `dba96c19386c0b758ad32c15daedf2c15836b54855e3979ad8a2feb11b60c3ef`).
 
+## Segment identity and coplanar candidates (28 December 2026)
+
+At `76e292c80`, reproduced two earlier classification findings through
+the actual geometry predicates under STRICT and APPROXIMATE_512. The
+owning contract covers closed planar segments, 3D segments and forward
+rays against triangles, and consumers of their labels and receipts
+(P6, P8–P10, P12–P15, P35–P37).
+
+Both copies of a singleton and a reversed unit segment yield exact
+`Identical`. The former positive-length helper accepted both. A
+positive-length conclusion requires `CollinearOverlap` or distinct
+endpoints for an identical pair. For the unit XY triangle the segment
+(2,2,0) to (3,2,0) and its positive-x ray miss, while the base and its
+forward ray share an interval. All four classify as coplanar with no
+constructed point. A transverse miss gives Disjoint.
+
+Reviewed the affected declarations and call sites in
+`crates/hyperlimit/src/classify.rs` and `src/predicates/coplanar.rs`.
+Use `is_collinear_overlap_or_identical` for grouping and
+`may_intersect` for both spatial candidate filters. Kept the truth
+tables and predicate order. A forced length test could require an
+additional unresolved comparison even when identity was decidable.
+Updated callers directly, the Hyperlimit README and
+[caller migration](../MIGRATIONS.md#segment-identity-and-coplanar-candidates-2026-12-28).
+No prior spelling remains as an alias.
+
+Traced segment facts and direct dispatch, spatial report producers
+and triangle pair contact. A certified nonzero projected left turn
+excludes a collapsed left edge. Arbitrary labels supplied to the
+reducer lack that proof. Checked relevant branches of Hypertri,
+Hyperpath, Hypermesh and Hypervoxel for downstream interpretation.
+Review credit covers these paths, without extending to entire
+consumer files.
+
+- In Hyperlimit, `tests/classification_contracts.rs` checks the labels,
+  `tests/collinear_segments.rs` checks singleton and reversal receipts
+  with source facts, and `tests/adversarial_props.rs` replays both
+  coplanar cases and excludes Coplanar in the transverse generator.
+  The coplanar unit test separates a repeated corner from a reversed
+  shared base, even for a right triangle of zero area.
+- `crates/hypertri/src/cdt.rs` distinguishes self-loops, repeated sites
+  and a genuine common interval by their exact rejection reasons.
+  `crates/comparisons/tests/geometry_2d.rs` checks the positive-length
+  precondition before comparing dimensions.
+- Reviewed transverse scores in Hyperlimit `benches/predicates.rs`
+  and candidate retention and witness guards in
+  `fuzz/fuzz_targets/predicate_invariants.rs`. The uninstrumented
+  256-run smoke generated short inputs. Executed 32 fixed 69-byte
+  inputs separately. No coverage-guided fuzzing claim.
+
+Parent and changed debug probes matched byte for byte including
+receipt and trace output. Hyperlimit recorded 8 and 9 calls for the
+two identities and 20 for each coplanar segment and ray pair.
+Optimized output matched across revisions with traces inactive.
+Release archive text/data/BSS sums were unchanged at
+1,215,695/4,288/0 and 522,618/10,288/0 bytes for Hyperlimit and
+Hypertri respectively. The stripped probe occupied 2,688,784 bytes
+on each revision. Six benchmark smoke cases passed on each. These
+checks establish neither throughput nor a stack-wide size bound.
+
+Hyperlimit and Hypertri passed 785 all-feature and 461 default tests.
+The selected comparison suites passed 68 with the same three ignored
+upstream discrepancy cases. Hyperpath passed 15 contact tests.
+Checked all targets of Hypermesh, Hyperpath and standalone Hypervoxel.
+Passed formatting, targeted Clippy with warnings denied, four README
+tests, 14 interval and 15 Rustdoc tool tests. The numeric bracket test
+caught an unquoted interval in the new comment. Corrected it and
+rechecked both configurations of the affected target, documentation,
+registration, lint and inventory. Full CI waived for this session.
+
+Private and public all-feature Rustdoc passed link and derived checks
+for both libraries. Hyperlimit had 1,465 declarations and 260 local
+fields, Hypertri 795 and 193. Checked test-mode JSON, the changed
+benchmark and comparison target, and matched 516 registered tests to
+documented expansions across six targets. The fuzz target had 35
+declarations and 19 fields. Building Arbitrary documentation before
+rendering resolved all 12 initial lookup failures among 18 derived
+methods. Inspected the macro-generated input and runner functions
+in expansion separately. Confirmed 115 integration digests, 1,265
+documented block locals, 101,511 literal comments among 103,309
+declarations, 1,795 inner module documents and three README includes.
+These counts leave semantic review open.
+
+Local evidence branch `rustdoc-segment-identity-20261228` at
+`6afeac204cb0e4950dbc6e67448f95d179fe186a` retains `docs/evidence/2026-12-28-segment-identity`
+(112 files, 427,284 bytes, digest `bf08570de06690b77f6619178a689d85d14f6832848e8e12216288c0305b25af`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -63798,11 +63885,11 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [singleton contact](#planar-line-and-segment-observations-28-december-2026)
-into `SegmentIntersection::has_positive_length_overlap` in
-`crates/hyperlimit/src/classify.rs` and all callers, including
-coplanar tests and constrained triangulation. Check identical point
-segments and retain source evidence where dimensions matter. Continue
+actually run for each adapter. Follow [segment identity](#segment-identity-and-coplanar-candidates-28-december-2026)
+into `CircleSegmentRelation` and the classifiers in
+`crates/hyperlimit/src/predicates/distance.rs`. Check endpoint
+partitions, tangency and the retained certainty of direction and
+projection guards across rational and generic paths. Continue
 the planar oracle review with distance and circle queries in
 `crates/comparisons/src/lib.rs`. Revisit the unequal outputs of the two
 inverse workloads before drawing timing comparisons.

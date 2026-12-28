@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Segment identity and coplanar candidates (2026-12-28)
+
+Update these Hyperlimit calls directly. Each replacement accepts the
+same labels as the former method. Retain the predicate outcome to
+distinguish certified results from qualified decisions.
+
+| Type | Former method | Current method |
+| --- | --- | --- |
+| `SegmentIntersection` | `has_positive_length_overlap()` | `is_collinear_overlap_or_identical()` |
+| `SegmentTriangleIntersection` | `intersects()` | `may_intersect()` |
+| `RayTriangleIntersection` | `intersects()` | `may_intersect()` |
+
+For positive length, accept `CollinearOverlap`. For `Identical`, also
+establish that one operand has distinct endpoints. Two copies of the
+same point satisfy the identity test.
+
+For triangle contact, resolve `Coplanar` in the plane using the actual
+segment bounds or forward ray. For example, the triangle with vertices
+(0,0,0), (1,0,0) and (0,1,0) misses the segment from (2,2,0) to
+(3,2,0) and the ray continuing from (2,2,0) in the same direction.
+Both pass the candidate test. Keep using `intersects()` for
+`SegmentIntersection` and `TriangleTriangleIntersection`.
+
 ## Planar line and segment observations (2026-12-28)
 
 Import the standalone comparison queries from

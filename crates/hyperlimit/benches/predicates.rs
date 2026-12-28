@@ -1947,6 +1947,8 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
         });
     });
 
+    // Each vertical fixture crosses the supporting plane. These scores
+    // would also count a coplanar candidate without testing planar contact.
     let triangle_hits = exact_rational_segment_triangle3_cases();
     group.bench_function("triangle3/segment_and_ray_intersections", |b| {
         b.iter(|| {
@@ -1963,7 +1965,7 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
                         APPROX,
                     )
                     .value()
-                    .is_some_and(|relation| relation.intersects()),
+                    .is_some_and(|relation| relation.may_intersect()),
                 );
                 score += i64::from(
                     classify_ray_triangle3_intersection(
@@ -1975,7 +1977,7 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
                         APPROX,
                     )
                     .value()
-                    .is_some_and(|relation| relation.intersects()),
+                    .is_some_and(|relation| relation.may_intersect()),
                 );
             }
             black_box(score)
@@ -1996,7 +1998,7 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
                     )
                     .value()
                     .is_some_and(|report| {
-                        report.relation.intersects() && report.validate(APPROX).is_ok()
+                        report.relation.may_intersect() && report.validate(APPROX).is_ok()
                     }),
                 );
             }
@@ -2019,7 +2021,7 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
                     )
                     .value()
                     .is_some_and(|report| {
-                        report.relation.intersects() && report.validate(APPROX).is_ok()
+                        report.relation.may_intersect() && report.validate(APPROX).is_ok()
                     }),
                 );
             }

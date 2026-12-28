@@ -158,11 +158,13 @@ as the plain predicates.
 | Convex containment | `classify_point_convex_polygon2`, `classify_point_convex_planes3` |
 
 Both segment intersection classifiers compare closed segments. Reversing
-one segment preserves identity. Otherwise, on a common line, one distinct
-shared endpoint means a touch and two mean positive-length overlap. An
-endpoint can lie inside the other segment. The classifiers keep up to four
-endpoint references inline and propagate unresolved comparisons. Scalar
-arithmetic can still allocate.
+one segment preserves identity. Two copies of the same point also pass
+`is_collinear_overlap_or_identical()`. For `Identical`, check for distinct
+endpoints before inferring positive length. For other collinear pairs, one
+distinct shared endpoint means a touch and two mean positive-length
+overlap. An endpoint can lie inside the other segment. The classifiers
+keep up to four endpoint references inline and propagate unresolved
+comparisons. Scalar arithmetic can still allocate.
 
 Use `view.turns(policy)` to check local turn consistency. Use
 `view.report(policy)` when you also need structural edge counts and
@@ -261,9 +263,10 @@ when the common plane is in question.
 In a spatial triangle pair, an edge can lie in the opposite plane
 without meeting the triangle. `TriangleEdgeContact::CoplanarDisjoint`
 and `TriangleEdgeContact::CoplanarContact` preserve the finite test.
-A standalone `SegmentTriangleIntersection::Coplanar` makes only the
-supporting-plane claim. Retain the outer predicate outcome for the
-certainty of the spatial classification.
+For standalone segment or ray queries, `may_intersect()` retains
+`Coplanar` even when the segment or forward ray misses the triangle.
+Resolve contact in the plane and retain the outer predicate outcome
+for the certainty of the spatial classification.
 
 For the exact magnitude of twice the signed projected area, use
 `projected_polygon_area2_value(points, projection).abs()`. Oppositely

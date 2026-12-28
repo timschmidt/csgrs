@@ -485,9 +485,9 @@ fn predicate_invariants(input: Input) {
     );
     if let Some(segment_relation) = segment_triangle {
         assert_eq!(
-            ray_triangle.map(|relation| relation.intersects()),
-            Some(segment_relation.intersects()),
-            "ray from the segment start toward the segment end must preserve endpoint-triangle incidence"
+            ray_triangle.map(|relation| relation.may_intersect()),
+            Some(segment_relation.may_intersect()),
+            "segment and forward ray at a triangle vertex must retain the same contact candidate"
         );
     }
     if let Some(report) =
@@ -501,7 +501,7 @@ fn predicate_invariants(input: Input) {
         report
             .validate_against_sources(&p, &q, &p, &r, &s, APPROX)
             .expect("segment/triangle report must replay against exact sources");
-        if report.relation.intersects()
+        if report.relation.may_intersect()
             && report.relation != hyperlimit::SegmentTriangleIntersection::Coplanar
         {
             assert!(
@@ -521,7 +521,7 @@ fn predicate_invariants(input: Input) {
         report
             .validate_against_sources(&p, &ray_direction, &p, &r, &s, APPROX)
             .expect("ray/triangle report must replay against exact sources");
-        if report.relation.intersects()
+        if report.relation.may_intersect()
             && report.relation != hyperlimit::RayTriangleIntersection::Coplanar
         {
             assert!(

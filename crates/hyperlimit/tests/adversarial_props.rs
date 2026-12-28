@@ -343,7 +343,7 @@ proptest! {
     /// Classify vertical segments and rays against the triangle's three closed halfplanes.
     ///
     /// Integer probes in `[-5, 45]^2` include its interior, boundary and exterior.
-    /// Check zero plane distance at an intersection.
+    /// Check transverse contact against closed membership and zero plane distance.
     #[test]
     fn generated_vertical_segment_and_ray_match_closed_triangle_membership(
         x in -5_i32..=45,
@@ -358,16 +358,17 @@ proptest! {
         let direction = p3(0.0, 0.0, 1.0);
         let intersects = x >= 0 && y >= 0 && x + y <= 40;
 
-        prop_assert_eq!(
-            certified(classify_segment_triangle3_intersection(&below, &above, &a, &b, &c, APPROX))
-                .intersects(),
-            intersects
-        );
-        prop_assert_eq!(
-            certified(classify_ray_triangle3_intersection(&below, &direction, &a, &b, &c, APPROX))
-                .intersects(),
-            intersects
-        );
+        let segment = certified(classify_segment_triangle3_intersection(
+            &below, &above, &a, &b, &c, APPROX,
+        ));
+        let ray = certified(classify_ray_triangle3_intersection(
+            &below, &direction, &a, &b, &c, APPROX,
+        ));
+        // The z component is nonzero, so candidate retention here proves contact.
+        prop_assert_ne!(segment, hyperlimit::SegmentTriangleIntersection::Coplanar);
+        prop_assert_ne!(ray, hyperlimit::RayTriangleIntersection::Coplanar);
+        prop_assert_eq!(segment.may_intersect(), intersects);
+        prop_assert_eq!(ray.may_intersect(), intersects);
         if intersects {
             prop_assert_eq!(
                 certified(compare_point_plane_distance_squared(
@@ -564,5 +565,62 @@ proptest! {
                 APPROX,
             ))
         );
+    }
+}
+
+/// On the plane of the unit right triangle, y = 2 misses the entire
+/// triangle while `[0, 1]` on y = 0 is its base. Extending either segment
+/// along positive x preserves this distinction. Both classifiers stop at
+/// the supporting plane and leave the planar contact question open.
+#[test]
+fn coplanar_candidates_include_misses_and_shared_edges() {
+    use hyperlimit::{
+        PredicatePolicy, RayTriangleIntersection, SegmentTriangleIntersection,
+        classify_ray_triangle3_intersection_report, classify_segment_triangle3_intersection_report,
+    };
+    let a = p3(0., 0., 0.);
+    let b = p3(1., 0., 0.);
+    let c = p3(0., 1., 0.);
+    let direction = p3(1., 0., 0.);
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        for (p, q) in [(p3(2., 2., 0.), p3(3., 2., 0.)), (a.clone(), b.clone())] {
+            #[cfg(feature = "dispatch-trace")]
+            let recording = {
+                hyperreal::dispatch_trace::reset();
+                hyperreal::dispatch_trace::recording_scope()
+            };
+            let segment = certified(classify_segment_triangle3_intersection_report(
+                &p, &q, &a, &b, &c, policy,
+            ));
+            let ray = certified(classify_ray_triangle3_intersection_report(
+                &p, &direction, &a, &b, &c, policy,
+            ));
+            assert_eq!(segment.relation, SegmentTriangleIntersection::Coplanar);
+            assert_eq!(ray.relation, RayTriangleIntersection::Coplanar);
+            assert!(segment.relation.may_intersect());
+            assert!(ray.relation.may_intersect());
+            assert!(!segment.has_candidate_point());
+            assert!(!ray.has_candidate_point());
+            #[cfg(feature = "dispatch-trace")]
+            {
+                drop(recording);
+                let calls = hyperreal::dispatch_trace::take_trace();
+                for (operation, path, count) in [
+                    ("segment_triangle3_report", "plane-event-replay", 1),
+                    ("ray_triangle3_report", "ray-plane-replay", 1),
+                    ("orient3d", "exact-word-rational-det3-filter", 2),
+                    ("real_op", "sub-ref", 14),
+                    ("resolve_real_sign_direct", "structural-real-facts", 2),
+                ] {
+                    assert_eq!(calls.path_count("hyperlimit", operation, path), count);
+                }
+                assert_eq!(calls.layer_count("hyperlimit"), 20);
+            }
+            segment
+                .validate_against_sources(&p, &q, &a, &b, &c, policy)
+                .unwrap();
+            ray.validate_against_sources(&p, &direction, &a, &b, &c, policy)
+                .unwrap();
+        }
     }
 }

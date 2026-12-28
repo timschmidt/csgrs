@@ -1643,8 +1643,11 @@ fn validate_constraint_geometry(
     Ok(())
 }
 
-/// Return the first proper crossing or positive-length overlap among indexed
-/// segments. Repeated edges count as identical. Other pairs sharing an endpoint
+/// Return the first proper crossing, collinear overlap or identical pair.
+/// Repeated index pairs count as identical before any coordinate check.
+/// Interpreting identity as a common interval requires noncollapsed edges,
+/// established for input constraints by distinct indices and unique sites
+/// and for triangle edges by nonzero turns. Other pairs sharing an endpoint
 /// are skipped; callers check nonincident sites separately to detect a segment
 /// passing through a vertex. One strictly separated projected axis excludes a pair.
 pub(super) fn crossing_or_overlap(
@@ -1676,7 +1679,8 @@ pub(super) fn crossing_or_overlap(
                 &points[b.from],
                 &points[b.to],
             )?;
-            if intersection.is_proper_crossing() || intersection.has_positive_length_overlap() {
+            if intersection.is_proper_crossing() || intersection.is_collinear_overlap_or_identical()
+            {
                 return Ok(Some(intersection));
             }
         }
@@ -2588,6 +2592,44 @@ mod tests {
                 constraints
                     .iter()
                     .all(|constraint| triangulation_has_edge(&outcome.value, *constraint))
+            );
+        }
+    }
+
+    /// Reject zero-length input before testing pairwise overlap. Different
+    /// indices do not guarantee different sites. A genuine common interval
+    /// with four distinct endpoints must still fail the geometry check.
+    #[test]
+    fn constraint_collapse_precedes_overlap_classification() {
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = TriangulationContext::new(policy);
+            let points = [p(0, 0), p(3, 0), p(1, 0), p(4, 0), p(0, 3)];
+            let pairs = [Constraint::new(0, 1), Constraint::new(2, 3)];
+            let invalid = |sites: &[ExactPoint], edges: &[Constraint]| {
+                constrained_delaunay_convex_hull(&context, sites, edges).unwrap_err()
+            };
+            assert_eq!(
+                invalid(&points, &[Constraint::new(0, 0)]),
+                Error::InvalidInput {
+                    reason: "constraint endpoints must differ"
+                }
+            );
+            let mut duplicate = points.clone();
+            duplicate[1] = duplicate[0].clone();
+            assert_eq!(
+                invalid(&duplicate, &pairs),
+                Error::InvalidInput {
+                    reason: "duplicate points are not supported"
+                }
+            );
+            assert_eq!(
+                invalid(&points, &pairs),
+                Error::InvalidInput {
+                    reason: "overlapping constraints are not supported"
+                }
             );
         }
     }

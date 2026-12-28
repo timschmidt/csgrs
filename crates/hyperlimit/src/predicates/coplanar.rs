@@ -855,8 +855,10 @@ fn dot2(left: &Point2, right: &Point2) -> Real {
 /// prefix cannot establish disjointness. Proper crossings, common intervals
 /// and inside vertices imply overlap. Endpoint and vertex boundary contacts
 /// imply touch unless overlap wins. Outside and degenerate locations add
-/// nothing. Identical point segments also count as identical edges. This
-/// reducer checks presence only and cannot certify the supplied facts.
+/// nothing. A certified nonzero left turn ensures every projected left
+/// edge has distinct endpoints. In that context an identical edge spans
+/// a common interval. This reducer checks presence only and also groups
+/// identical point-segments as overlap for arbitrary supplied labels.
 pub fn derive_coplanar_triangle_relation(
     edge_intersections: &[Option<SegmentIntersection>; 9],
     right_vertices_in_left: [Option<TriangleLocation>; 3],
@@ -866,7 +868,8 @@ pub fn derive_coplanar_triangle_relation(
     let mut saw_overlap = false;
     for edge in edge_intersections {
         let relation = edge.ok_or(CoplanarTriangleValidationError::MissingEdgeIntersections)?;
-        saw_overlap |= relation.is_proper_crossing() || relation.has_positive_length_overlap();
+        saw_overlap |=
+            relation.is_proper_crossing() || relation.is_collinear_overlap_or_identical();
         saw_touch |= relation.is_endpoint_touch();
     }
     for location in right_vertices_in_left
@@ -1159,6 +1162,41 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// With a proper left triangle, a collapsed right edge at a corner
+    /// touches. Reversing the left base gives an identical edge with a
+    /// common interval even when the right triangle has no area.
+    #[test]
+    fn projected_edge_identity_requires_the_whole_left_edge() {
+        let points = [p3(0, 0, 0), p3(4, 0, 0), p3(0, 4, 0)];
+        let left = [0, 1, 2];
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            for (right, edge, relation) in [
+                (
+                    [0, 0, 0],
+                    SegmentIntersection::EndpointTouch,
+                    CoplanarTriangleRelation::Touching,
+                ),
+                (
+                    [1, 0, 0],
+                    SegmentIntersection::Identical,
+                    CoplanarTriangleRelation::Overlapping,
+                ),
+            ] {
+                let report =
+                    crate::classify_coplanar_triangles(&points, left, right, policy).unwrap();
+                assert!(matches!(
+                    report.certainty,
+                    Certainty::Exact | Certainty::Filtered
+                ));
+                assert_eq!(report.edge_intersections[0], Some(edge));
+                assert_eq!(report.relation, relation);
+                report
+                    .validate_against_sources(&points, left, right, policy)
+                    .unwrap();
+            }
+        }
     }
 
     /// Check three planar contact labels, their replay, and rejection of changed sources.

@@ -401,13 +401,13 @@ impl SegmentIntersection {
         matches!(self, Self::EndpointTouch)
     }
 
-    /// Return true for CollinearOverlap or Identical.
+    /// Group partial collinear overlap with equality in either traversal.
     ///
-    /// This proves positive-length overlap only when identical point-segments
-    /// have been excluded separately. The enum does not retain segment length,
-    /// so Identical returns true even for two equal zero-length inputs. Preserve
-    /// source degeneracy evidence before using this helper as a dimension test.
-    pub const fn has_positive_length_overlap(self) -> bool {
+    /// Two identical point-segments satisfy this test. For positive length,
+    /// require [`Self::CollinearOverlap`] or establish that at least one
+    /// segment in an [`Self::Identical`] pair has distinct endpoints.
+    /// Keep the original predicate receipt with either conclusion.
+    pub const fn is_collinear_overlap_or_identical(self) -> bool {
         matches!(self, Self::CollinearOverlap | Self::Identical)
     }
 }
@@ -443,20 +443,16 @@ pub enum SegmentTriangleIntersection {
     /// The segment touches a triangle edge, vertex, or touches the triangle at
     /// one of the segment endpoints.
     BoundaryTouch,
-    /// The segment lies on the triangle's supporting plane. Coplanar
-    /// segment/triangle overlap needs a planar arrangement predicate owned by a
-    /// higher crate, so `hyperlimit` reports the exact coplanar relation
-    /// explicitly instead of using a tolerance projection.
-    /// Coplanarity alone does not imply any shared point.
+    /// Both endpoints tested on the supporting plane. The classifier
+    /// stops before testing contact within that plane.
     Coplanar,
 }
 
 impl SegmentTriangleIntersection {
-    /// Return true for every relation except Disjoint, retaining coplanar candidates.
-    ///
-    /// Coplanar returns true even when the segment lies outside the triangle.
-    /// A planar overlap decision is still required to establish intersection.
-    pub const fn intersects(self) -> bool {
+    /// Keep every candidate except [`Self::Disjoint`]. A coplanar segment
+    /// can miss the triangle entirely. Resolve that case in the plane
+    /// before claiming contact. The label carries no certainty receipt.
+    pub const fn may_intersect(self) -> bool {
         !matches!(self, Self::Disjoint)
     }
 }
@@ -477,11 +473,10 @@ pub enum RayTriangleIntersection {
 }
 
 impl RayTriangleIntersection {
-    /// Return true for every relation except Disjoint, retaining coplanar candidates.
-    ///
-    /// Coplanar is not an intersection witness; a separate planar ray/triangle
-    /// query must decide whether any common point exists.
-    pub const fn intersects(self) -> bool {
+    /// Keep every candidate except [`Self::Disjoint`]. A coplanar ray
+    /// can point away from the triangle. Test the forward half-line in
+    /// the plane before claiming contact and retain the predicate receipt.
+    pub const fn may_intersect(self) -> bool {
         !matches!(self, Self::Disjoint)
     }
 }
@@ -706,14 +701,14 @@ mod tests {
     use super::SegmentIntersection;
 
     #[test]
-    /// Check helper truth tables, including Identical's unconditional overlap flag.
+    /// Include both kinds of identity in the same endpoint-pair grouping.
     fn segment_intersection_policy_helpers_cover_identical_overlap() {
         assert!(SegmentIntersection::Disjoint.is_disjoint());
         assert!(!SegmentIntersection::Disjoint.intersects());
         assert!(SegmentIntersection::Proper.is_proper_crossing());
         assert!(SegmentIntersection::EndpointTouch.is_endpoint_touch());
-        assert!(SegmentIntersection::CollinearOverlap.has_positive_length_overlap());
-        assert!(SegmentIntersection::Identical.has_positive_length_overlap());
+        assert!(SegmentIntersection::CollinearOverlap.is_collinear_overlap_or_identical());
+        assert!(SegmentIntersection::Identical.is_collinear_overlap_or_identical());
         assert!(SegmentIntersection::Identical.intersects());
     }
 }

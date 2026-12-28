@@ -299,7 +299,13 @@ fn segment_intersection_topology_matches() {
         let core_dimension = segment2_reported_dimension(coordinates).unwrap();
         assert!((-1..=1).contains(&core_dimension));
         assert_eq!(core_dimension != -1, hyper.intersects());
-        assert_eq!(core_dimension == 1, hyper.has_positive_length_overlap());
+        // These table entries have nonzero lengths, including the reversal.
+        assert_ne!(a, b);
+        assert_ne!(c, d);
+        assert_eq!(
+            core_dimension == 1,
+            hyper.is_collinear_overlap_or_identical()
+        );
         assert_eq!(
             segment2_coincident(coordinates).unwrap(),
             hyper == SegmentIntersection::Identical
@@ -456,7 +462,7 @@ proptest! {
         let core = segment2_reported_dimension(coordinates).unwrap();
         prop_assert!((-1..=1).contains(&core));
         prop_assert_eq!(core != -1, hyper.intersects());
-        prop_assert_eq!(core == 1, hyper.has_positive_length_overlap());
+        prop_assert_eq!(core == 1, hyper.is_collinear_overlap_or_identical());
     }
 }
 

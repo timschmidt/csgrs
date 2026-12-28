@@ -121,7 +121,7 @@ fn inclusive_classification_helpers_cover_every_variant() {
         (SegmentTriangleIntersection::BoundaryTouch, true),
         (SegmentTriangleIntersection::Coplanar, true),
     ] {
-        assert_eq!(value.intersects(), expected);
+        assert_eq!(value.may_intersect(), expected);
     }
 
     for (value, expected) in [
@@ -130,7 +130,7 @@ fn inclusive_classification_helpers_cover_every_variant() {
         (RayTriangleIntersection::BoundaryTouch, true),
         (RayTriangleIntersection::Coplanar, true),
     ] {
-        assert_eq!(value.intersects(), expected);
+        assert_eq!(value.may_intersect(), expected);
     }
 
     for (value, expected) in [
@@ -193,10 +193,8 @@ fn inclusive_classification_helpers_cover_every_variant() {
     }
 }
 
-/// Check five segment-label helper tables, including Identical as overlap.
-///
-/// The positive-length helper also returns true for Identical; these enum-only
-/// assertions do not distinguish identical point-segments from nonzero segments.
+/// Check five segment-label helpers. The overlap-or-identity group
+/// includes equal point-segments regardless of their zero length.
 #[test]
 fn segment_classification_helpers_cover_every_variant() {
     for value in [
@@ -217,7 +215,7 @@ fn segment_classification_helpers_cover_every_variant() {
             value == SegmentIntersection::EndpointTouch
         );
         assert_eq!(
-            value.has_positive_length_overlap(),
+            value.is_collinear_overlap_or_identical(),
             matches!(
                 value,
                 SegmentIntersection::CollinearOverlap | SegmentIntersection::Identical

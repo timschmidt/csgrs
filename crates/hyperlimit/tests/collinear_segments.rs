@@ -207,3 +207,51 @@ fn collinear_dispatch_keeps_membership_and_equality_work() {
         }
     }
 }
+
+/// The identity label groups both traversals and both dimensions. Only
+/// the source facts distinguish a common singleton from a common interval.
+#[test]
+fn identical_pairs_retain_length_only_in_their_sources() {
+    for (row, collapsed) in [([2, 2, 2, 2], true), ([0, 1, 1, 0], false)] {
+        let [a, b, c, d] = row.map(planar);
+        let first = segment2_facts(&a, &b);
+        let second = segment2_facts(&c, &d);
+        assert_eq!(first.known_degenerate(), Some(collapsed));
+        assert_eq!(second.known_degenerate(), Some(collapsed));
+        for policy in POLICIES {
+            let query = || classify_segment_intersection(&a, &b, &c, &d, policy);
+            let direct = query();
+            assert_eq!(
+                direct,
+                PredicateOutcome::decided(
+                    SegmentIntersection::Identical,
+                    Certainty::Exact,
+                    Escalation::Exact
+                )
+            );
+            assert!(receipt::certified(direct).is_collinear_overlap_or_identical());
+            assert_eq!(
+                receipt::certified(classify_segment_intersection_with_facts(
+                    &a, &b, &c, &d, first, second, policy,
+                )),
+                SegmentIntersection::Identical
+            );
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                let grouped = trace::with_recording(|| {
+                    receipt::certified(query()).is_collinear_overlap_or_identical()
+                });
+                let calls = trace::take_trace();
+                assert!(grouped);
+                let comparisons = if collapsed { 4 } else { 5 };
+                assert_eq!(
+                    calls.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    comparisons
+                );
+                assert_eq!(calls.layer_count("hyperlimit"), comparisons + 4);
+            }
+        }
+    }
+}
