@@ -177,8 +177,8 @@ fn check_reservations<T: std::fmt::Debug + PartialEq>(
 #[test]
 fn input_and_output_refusals_are_recoverable() {
     use exactcore_hyper_comparison::{
-        complex::{self, Binary},
-        polynomial_eval, rational_compare, rational_parts,
+        complex, polynomial_eval,
+        rational::{self, Binary, Unary},
     };
     check_reservations(
         "polynomial_eval",
@@ -189,14 +189,31 @@ fn input_and_output_refusals_are_recoverable() {
     check_reservations(
         "rational_parts",
         3,
-        || rational_parts("7/13"),
+        || rational::parts("7/13"),
         ("7".into(), "13".into()),
     );
-    check_reservations("rational_compare", 2, || rational_compare("1", "2"), -1);
+    check_reservations(
+        "rational_compare",
+        2,
+        || rational::compare("1", "2"),
+        std::cmp::Ordering::Less,
+    );
+    check_reservations(
+        "rational_binary",
+        3,
+        || rational::binary(Binary::Divide, "-2", "3"),
+        "-2/3".into(),
+    );
+    check_reservations(
+        "rational_unary",
+        2,
+        || rational::unary(Unary::Reciprocal, "-2/3"),
+        "-3/2".into(),
+    );
     check_reservations(
         "complex_binary",
         6,
-        || complex::binary(Binary::Add, ("1", "2"), ("3", "4")),
+        || complex::binary(complex::Binary::Add, ("1", "2"), ("3", "4")),
         ("4".into(), "6".into()),
     );
     check_reservations(

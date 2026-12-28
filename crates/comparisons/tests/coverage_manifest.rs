@@ -221,6 +221,14 @@ fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
             query.id()
         );
     }
+    assert!(benchmark_source.contains("for query in RATIONAL_BENCHMARKS"));
+    for query in exactcore_hyper_comparison::rational_benchmark::RATIONAL_BENCHMARKS {
+        assert!(
+            benchmark_ids.insert(query.id().to_owned()),
+            "duplicate rational case {}",
+            query.id()
+        );
+    }
     let memory_ids = COMPARABLE_OPERATION_IDS
         .iter()
         .map(|id| (*id).to_owned())
@@ -287,6 +295,40 @@ fn every_hyper_crate_has_an_explicit_audit_disposition() {
     );
 }
 
+/// Find the named test in a suite or an indented unit-test module.
+/// Only adjacent attributes and documentation belong to this function.
+fn has_active_regression(source: &str, witness: &str) -> bool {
+    let Some((before, _)) = source.split_once(&format!("fn {witness}()")) else {
+        return false;
+    };
+    let attributes = before
+        .trim_end_matches([' ', '\t'])
+        .lines()
+        .rev()
+        .map(str::trim)
+        .take_while(|line| line.starts_with("#[") || line.starts_with("///"))
+        .collect::<Vec<_>>();
+    attributes.contains(&"#[test]") && !attributes.iter().any(|line| line.starts_with("#[ignore"))
+}
+
+/// Indentation must preserve the test attribute and any ignore reason.
+/// A test attribute on a different function cannot qualify a helper.
+#[test]
+fn nested_regression_attributes_stay_attached() {
+    for indent in ["", "    ", "\t"] {
+        let case = format!("#[test]\n{indent}/// Example.\n{indent}fn witness() {{}}");
+        assert!(has_active_regression(&case, "witness"));
+        assert!(!has_active_regression(
+            &format!("#[ignore = \"known failure\"]\n{indent}{case}"),
+            "witness"
+        ));
+        assert!(!has_active_regression(
+            &format!("{case}\n{indent}fn helper() {{}}"),
+            "helper"
+        ));
+    }
+}
+
 /// Check unique operation IDs, declared owners, suite paths and the status of preserved regression cases.
 #[test]
 fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
@@ -346,6 +388,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         }
         // These active regressions check the distinct outcomes directly.
         let active_witness = match identifier.as_str() {
+            "rational-unary" => Some("negative_reciprocal_needs_normalization"),
             "path-contained-segment" => {
                 Some("disk_penetration_preserves_distinct_segment_boundary_contacts")
             }
@@ -360,17 +403,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
             assert!(
                 listed_paths(&row[6]).any(|path| {
                     let source = fs::read_to_string(root.join(path)).expect("read path regression");
-                    let Some((before, _)) = source.split_once(&format!("fn {witness}()")) else {
-                        return false;
-                    };
-                    let attributes = before
-                        .lines()
-                        .rev()
-                        .map(str::trim)
-                        .take_while(|line| line.starts_with("#[") || line.starts_with("///"))
-                        .collect::<Vec<_>>();
-                    attributes.contains(&"#[test]")
-                        && !attributes.iter().any(|line| line.starts_with("#[ignore"))
+                    has_active_regression(&source, witness)
                 }),
                 "missing active regression {witness} for {identifier}"
             );
@@ -417,6 +450,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
     }
 
     let expected_divergences = [
+        "rational-unary",
         "matrix-determinant",
         "matrix-adjugate-inverse",
         "line-relations-2d",
@@ -483,6 +517,11 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
             "query.hyper_runner()",
         ),
         (
+            "for query in RATIONAL_BENCHMARKS {",
+            "rational_benchmark",
+            "query.hyper_runner()",
+        ),
+        (
             "for query in VECTOR_PROJECTIONS {",
             "vector_benchmark",
             "query.hyper_runner()",
@@ -509,6 +548,10 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     benches.push_str(body);
     for symbol in declared {
         let wrappers: &[&str] = match symbol.as_str() {
+            "ec_rational_binary" => &["rational::binary"],
+            "ec_rational_unary" => &["rational::unary"],
+            "ec_rational_compare" => &["rational::compare"],
+            "ec_rational_parts" => &["rational::parts"],
             "ec_complex_binary" => &["complex::binary"],
             "ec_complex_norm_squared" => &["complex::norm_squared"],
             "ec_bivariate_resultant" => &["bivariate_resultant_eval"],
@@ -766,7 +809,20 @@ fn checked_fixtures_replace_the_unchecked_runs() {
     ] {
         assert!(COMPARABLE_OPERATION_IDS.contains(&id));
     }
-    assert_eq!(count, 36);
+    for id in [
+        "rational.add.checked",
+        "rational.subtract.checked",
+        "rational.multiply.checked",
+        "rational.divide.checked",
+        "rational.negate.checked",
+        "rational.absolute.checked",
+        "rational.reciprocal.checked",
+        "rational.compare.checked",
+        "rational.parts.checked",
+    ] {
+        assert!(COMPARABLE_OPERATION_IDS.contains(&id));
+    }
+    assert_eq!(count, 45);
 }
 
 /// Cross-check the August suite rows, historical counterexamples and headline.

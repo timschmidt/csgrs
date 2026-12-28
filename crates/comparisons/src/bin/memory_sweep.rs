@@ -1340,7 +1340,7 @@ struct SweepOptions {
 
 /// Thirteen retained cases selected by quick mode, one per operation family.
 const QUICK_OPERATION_IDS: &[&str] = &[
-    "rational.multiply",
+    "rational.multiply.checked",
     "real.sqrt",
     "complex.multiply.checked",
     "vector3.cross_projection",

@@ -64723,6 +64723,97 @@ Local evidence branch `rustdoc-complex-arithmetic-20261228` at
 `c3c966ef755cc1a4922f8335b73300c6a6d77823` retains `docs/evidence/2026-12-28-complex-arithmetic`
 (118 files, 430,296 bytes, digest `d22eaae506726c9fd426bbeeb7f6b4c8bf52a2c1f25c9974ca7af6af0c75e0a7`).
 
+## Rational arithmetic and ordering (28 December 2026)
+
+Followed [Cartesian arithmetic](#cartesian-complex-arithmetic-28-december-2026)
+through the exact rational queries and nine retained workloads.
+Under P6, P28–30 and P35–37, the comparison harness owns the
+validation, exact results, failure codes and measurement claims.
+The domain here is small GMP base-zero rationals queried serially.
+
+**Reproduction.** On `4e6607104`, the four binary operations,
+three unary operations, comparison and parts agreed with independent
+fraction arithmetic on the timing inputs. Bad selectors with invalid
+operands reported parse failure. A refused allocation while comparing
+valid fractions gave the same status as invalid text. The one-shot
+path normalized the reciprocal of −2/3. CORE's raw numerator and
+denominator were 3 and −2 and its sign was positive. The positive
+retained fixture did not expose this defect. One manifest and two
+Node tests failed before correcting the classifications.
+
+Reviewed all of `crates/comparisons/src/rational.rs`, the affected
+calls in `crates/comparisons/src/lib.rs`, and the rational operations
+in `crates/comparisons/cpp/exactcore_oracle.cpp` and
+`crates/comparisons/cpp/exactcore_oracle.h`. The Rust comparison
+returns an ordering on success. Both tiers now share
+`crates/comparisons/cpp/rational_inputs.h`, including the parser
+formerly in `crates/comparisons/cpp/complex_inputs.h`. Checked
+reduced parts and continued arithmetic in `crates/comparisons/tests/scalars.rs`,
+refused input and result reservations in
+`crates/comparisons/tests/oracle_storage.rs` and native refusal,
+selector precedence and retry in `crates/comparisons/tests/native_allocations.cpp`.
+Native process termination is outside this failure contract.
+
+Reviewed all of `crates/comparisons/src/rational_benchmark.rs`
+including its test expansions. Followed division, inverse, ordering
+and magnitude access in `crates/hyperreal/src/rational/arithmetic/ops.rs`,
+`crates/hyperreal/src/rational/arithmetic/construction.rs`,
+`crates/hyperreal/src/rational/arithmetic/comparison.rs` and
+`crates/hyperreal/src/rational/arithmetic/queries_conversion.rs`.
+Checked retained construction and result validation in
+`crates/comparisons/cpp/exactcore_bench.cpp` and
+`crates/comparisons/cpp/exactcore_bench.h`. Compared the
+[setup peaks](feature-tradeoffs.md#rational-arithmetic-and-ordering-28-december-2026)
+before and after shortening the lifetime of parsed targets.
+
+Checked [caller changes](../MIGRATIONS.md#rational-comparison-queries-2026-12-28)
+against `crates/comparisons/benches/comparable.rs`,
+`crates/comparisons/src/memory_operations.rs`,
+`crates/comparisons/src/operation_catalog.rs` and
+`crates/comparisons/src/bin/memory_sweep.rs`. The manifest lookup in
+`crates/comparisons/tests/coverage_manifest.rs` missed the indented
+unit test. Added controls for ignored tests and adjacent functions.
+Checked `crates/comparisons/coverage/comparable-api.tsv` and
+`crates/comparisons/COMPARISON_REPORT.md` against the new active
+witness and the 56 oracle and ten fixture calls. Verified
+`crates/comparisons/scripts/measurement-status.mjs` and
+`crates/comparisons/scripts/test-analyze-criterion.mjs` on both
+timing tiers and both memory reports. The [guide](../../crates/comparisons/INTEGRATION.md#rational-arithmetic)
+distinguishes normalized output from the raw reciprocal.
+
+**Upstream record.** Rebuilt the embedded C++ program from
+`crates/comparisons/CORE_BUG_REPORT.md` against
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838` without the adapter.
+Q1 compares reciprocal and inversion, Q2 compares text construction
+and assignment, and Q3 asks about the input precondition when
+malformed text yields 0/1. The program reported 40 discrepancies
+including contract questions and four passing controls. Q3 is
+printed separately. Reproduced three negative compilations, two
+process exits for invalid circle inputs and the separate owner
+count failure. Multiple observations can share one cause.
+
+**Validation.** Serialized comparison tests passed 222 with 18
+ignored under all features and 180 with 13 ignored by default.
+Targeted release tests passed 110 with one ignored. Passed 417
+benchmark smoke cases, all 13 quick workloads on both sides,
+20 Node and 26 Python tests including an optimized repeat,
+all-target all-feature comparison Clippy with warnings denied,
+formatting, 14 interval and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 534 library declarations, 46 fields, 46 private and 36
+public derived methods and links on 371 private and 213 public
+pages. Checked 152 worker declarations, 49 fields, 19 derived
+methods and links on 76 pages. Checked test and benchmark JSON
+and matched 125 registrations across six targets. Matched 115
+integration digests and 1,265 documented block locals. Of
+103,523 parsed declarations, 101,713 had literal documentation,
+1,807 used inner module documentation and three included READMEs.
+Semantic review remains open.
+
+Local evidence branch `rustdoc-rational-arithmetic-20261228` at
+`4fae8f4c344d932128af8a00a286cd64d2ff78f1` retains `docs/evidence/2026-12-28-rational-arithmetic`
+(127 files, 570,721 bytes, digest `f19c56689fc29d7f17221a9f68dc880e9730fc9dc4e6bb1dfd971b5f0b3139e9`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64733,9 +64824,9 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [Cartesian arithmetic](#cartesian-complex-arithmetic-28-december-2026)
-into rational and real scalar queries, including shared storage,
-exact outputs and retained operations in `crates/comparisons/src/lib.rs`,
+actually run for each adapter. Follow [rational arithmetic](#rational-arithmetic-and-ordering-28-december-2026)
+into real scalar operations, including domain checks, power,
+integer rounding and projected values in `crates/comparisons/src/lib.rs`,
 `crates/comparisons/cpp/exactcore_oracle.cpp` and
 `crates/comparisons/cpp/exactcore_bench.cpp`. Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)

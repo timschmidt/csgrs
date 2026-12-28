@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational arithmetic and ordering (28 December 2026)
+
+**Keep exact answers and shorten target lifetimes.**
+The [rational audit](rustdoc-audit.md#rational-arithmetic-and-ordering-28-december-2026)
+found a wrong sign in an unnormalized CORE reciprocal. The nine
+checked workloads retain independent answers. Extracting the order
+code or integer parts before building the native operands avoids
+keeping the parsed target alive during fixture construction.
+
+Tracked payload bytes from isolated debug workers follow. Live
+figures compare `4e6607104` with the final checked fixture. Both
+checked versions have identical live payloads. The setup peak
+column compares the first checked version to the final one.
+
+| Workload | CORE live | Hyper live | CORE setup peak |
+| --- | --- | --- | --- |
+| Four binary operations | 176 → 256 | 232 → 344 | 256 → 256 |
+| Three unary operations | 176 → 176 | 120 → 232 | 176 → 176 |
+| Compare | 176 → 176 | 224 → 232 | 264 → 176 |
+| Parts | 176 → 168 | 112 → 224 | 240 → 168 |
+
+Operation traffic including reallocations and peak growth matched
+in all three versions for each library and workload over eight
+iterations. All residuals were zero. GCC 14.2.0 development object
+text grew 158 bytes in the oracle and fell 1,441 bytes in the
+benchmark against the parent. The final benchmark used 548 more
+text bytes than the first checked version. The additional checks
+change the workload. Short timing samples support no speed claim.
+Revisit fixture costs when extending the retained input domain.
+
 ### Cartesian complex arithmetic (28 December 2026)
 
 **Keep the exact targets and independent component copies.**

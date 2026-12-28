@@ -21,6 +21,9 @@ export function measurementWarning(operation, tier = "retained") {
   // Checked fixtures add result validation and retain all Rust inputs.
   // The family limitations also apply to the archived measurements.
   operation = operation.replace(/\.checked$/, "");
+  // The positive fixture passes. CORE reports the wrong sign after
+  // raw inversion of a negative fraction until normalized.
+  if (operation === "rational.reciprocal") return "divergent-family";
   // ComplexT supplies the modulus. Its square is composed from BigRat components.
   if (operation === "complex.norm_squared") return "adapted";
   if (operation === "geometry2.circle_line" || operation === "geometry2.circle_segment" ||

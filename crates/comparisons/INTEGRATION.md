@@ -77,6 +77,40 @@ contract questions distinct. Record any later successful retest
 beside the affected ID with its revision. Adapter errors and timing
 mismatches belong in the comparison records.
 
+## Rational arithmetic
+
+[The Rust oracle](src/rational.rs) accepts small GMP base-zero
+fractions. [Both native paths](cpp/rational_inputs.h) check parse
+status and a nonzero denominator before normalization. For example,
+`6/-9` becomes −2/3. Taking the reciprocal of that value exposes a
+difference between the two paths.
+
+- The text query normalizes again before formatting. It returns
+  `-3/2`. The [round-trip test](tests/scalars.rs) compares the
+  result with zero, checks the two parts, multiplies by the source
+  and inverts it again.
+- The retained CORE loop checks the raw fraction against a canonical
+  target. CORE gives 3 over −2 and reports a positive sign. The
+  [negative witness](src/rational_benchmark.rs) requires a failed
+  iteration even on retry. The [CORE report](CORE_BUG_REPORT.md#arithmetic)
+  reproduces this directly under Q1. It also compares string
+  construction with assignment under Q2.
+
+The [nine checked cases](../../docs/MIGRATIONS.md#rational-comparison-queries-2026-12-28)
+use the original positive left operand 123456789/1000003. That
+choice exercises the positive absolute-value branch and produces
+a valid reciprocal. The four binary cases and comparison use
+−987654321/1000033 on the right. The parts case checks both
+integer magnitudes and the sign. The order case checks trichotomy.
+The other cases check completed rational results. Hyper can retain
+arithmetic results between iterations. The memory worker's quick
+selection includes the product.
+
+The [storage tests](tests/oracle_storage.rs) exercise each Rust
+reservation and [native refusals](tests/native_allocations.cpp).
+A refused comparison is distinct from invalid input and from all
+three orderings. These checks do not cover GMP process termination.
+
 ## Cartesian complex arithmetic
 
 [The oracle](src/complex.rs) takes rational pairs in real, imaginary
@@ -309,7 +343,7 @@ The one-shot oracle formats integers and fractions with CORE's decimal
 conversion after checking its signed buffer length. A failed stream
 insertion can leave a plausible prefix, so the adapter avoids stream
 formatting. [The C receiver](cpp/exactcore_oracle.h) borrows complete
-byte ranges from the same query. For `rational_parts` they hold the
+byte ranges from the same query. For `rational::parts` they hold the
 numerator and denominator. For `complex::binary` they hold the real
 and imaginary parts. All other decimal queries supply one range.
 

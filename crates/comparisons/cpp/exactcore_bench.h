@@ -37,6 +37,17 @@ ec_benchmark_fixture *ec_benchmark_vector_projection_new(size_t count, const int
                                                         const int64_t *right,
                                                         double low, double high);
 
+/* Borrow GMP base-zero strings for setup. Add (0), subtract (1),
+ * multiply (2), divide (3) and compare (7) require both operands.
+ * Negate (4), absolute (5), reciprocal (6) and parts (8) require
+ * null right. Expected is the fraction to match, including both
+ * reduced parts for 8, or -1, 0 or 1 for 7. Invalid setup gives null.
+ * Each iteration checks the raw answer before any normalization. */
+ec_benchmark_fixture *ec_benchmark_rational_new(int operation,
+                                                const char *left,
+                                                const char *right,
+                                                const char *expected);
+
 /* Lend count NUL-terminated GMP base-zero rational strings for setup.
  * Add (0), subtract (1), multiply (2) and divide (3) require six entries
  * for left, right and expected Cartesian pairs, real components first.

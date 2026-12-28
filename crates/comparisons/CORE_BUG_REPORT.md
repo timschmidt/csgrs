@@ -6,7 +6,7 @@ the end uses the upstream C++ API directly. It requires no Rust
 code or comparison adapter.
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
-the serial reproducer found 35 failed checks and passed two
+the serial reproducer found 40 failed checks and passed four
 controls. Several checks exercise the same underlying problem.
 A separate allocation probe found a reference count of 1 for two owners.
 Three separate template instantiations failed to compile. Two
@@ -60,6 +60,22 @@ an invalid use of the member function when comparing
 `PolarComplexT<double>(1.0)` with `1.0`. Use the
 `CHECK_POLAR_EQUAL` command below to isolate the instantiation.
 
+**Q1.** On the nonzero input −2/3, `BigRat::reciprocal()`
+returns numerator 3 and denominator −2. Its `sgn()` reports +1.
+The in-place destination form `b.inv(a)` returns −3/2 and reports
+−1. In `inc/CORE/BigRat.h:217–222`, the reciprocal swaps the two
+integers without restoring a positive denominator. Consider using
+the same inversion as `inv` for nonzero values. The reproducer
+reads the parts and sign before any further arithmetic.
+
+**Q2.** Constructing a `BigRat` from `"6/8"` gives 3/4. Assignment
+from the same text leaves 6/8. Assignment from
+`std::string("6/-8")` leaves 6/−8 and the reported sign is
+positive. The assignment overloads at `inc/CORE/BigRat.h:289–294`
+call `set` without the canonicalization performed by the string
+constructor in `inc/CORE/Gmpq.h`. Should both assignments restore
+canonical form on valid input?
+
 **A1.** In the default reference-counted build,
 `inc/CORE/RefCounting.h:48–52` decrements the shared count before
 allocating a copy. If that allocation throws, two live `BigRat`
@@ -90,6 +106,13 @@ Intersection dimensions below use −1 for empty, 0 for a point,
 | T3 | A distant coplanar segment and a triangle in a separate parallel plane both miss the unit triangle | Both `do_intersect` calls return true. `triangle3d.cpp:92–106,168–181` treats dimension −1 as true. |
 
 ## Contract questions
+
+- **Q3**. The `Gmpq` constructor ignores the return from
+  `mpq_set_str`. On this build `BigRat("bad")` silently produces
+  0/1 while `set("bad")` returns −1. Is valid syntax a documented
+  precondition? A checked constructor would distinguish malformed
+  text from a genuine zero. The probe prints this observation
+  separately from the failed checks.
 
 - **L2**. With (0,0) → (1,0) and query (0,1), the free orientation
   returns +1 and the line member returns −1. Is the reversed sign
@@ -158,6 +181,7 @@ g++ "${flags[@]}" -DCHECK_POLAR_EQUAL -fsyntax-only core.cpp
 #include <cmath>
 #include <cstdlib>
 #include <new>
+#include <string>
 #include <iostream>
 #include <CORE/CORE.h>
 #include <CORE/ComplexT.h>
@@ -226,6 +250,24 @@ int main(int argc, char**) {
         Circle2d invalid(o, x, argc == 2 ? Point2d(2,0) : o);
         return 0;
     }
+
+    const R minus("-2/3"), swapped = minus.reciprocal();
+    check("Q1 denominator", swapped.denominator().get_si(), 2);
+    check("Q1 sign", swapped.sgn(), -1);
+    R inverse;
+    inverse.inv(minus);
+    check("Q1 inv control", inverse.sgn(), -1);
+    R q("6/8");
+    check("Q2 construction control", q.denominator().get_si(), 4);
+    q = "6/8";
+    check("Q2 assignment", q.denominator().get_si(), 4);
+    q = std::string("6/-8");
+    check("Q2 string denominator", q.denominator().get_si(), 4);
+    check("Q2 string sign", q.sgn(), -1);
+    const R malformed("bad");
+    R checked;
+    std::cout << "Q3 bad constructor " << malformed.numerator() << "/"
+              << malformed.denominator() << " set " << checked.set("bad") << '\n';
 
     const double pi = std::acos(-1.0);
     const double third = ComplexT<double>(-1,-1).arg();

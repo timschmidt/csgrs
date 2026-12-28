@@ -23,8 +23,13 @@ typedef struct {
 /* Text queries return zero on success. Errors include invalid arguments
  * (-1), invalid fractions or other exceptions (-4), caught allocation
  * failures (-5) and unrepresentable lengths (-6). Use live NUL-terminated
- * GMP base-zero inputs. Comparison uses -2 for exceptions, preserving
- * -1 for strictly less. */
+ * GMP base-zero inputs. Binary selectors are add (0), subtract (1),
+ * multiply (2), divide (3). Unary selectors are negate (0), absolute
+ * value (1), reciprocal (2). Invalid selectors give -1 before parsing.
+ * Division by zero and reciprocal of zero give -3. Parts delivers
+ * the signed numerator first and the positive denominator second.
+ * Comparison returns -1, 0 or 1 in ascending order, -5 for caught
+ * allocation failures and -2 for invalid input or other exceptions. */
 int ec_rational_binary(int operation, const char *left, const char *right, OracleTextReceiver out);
 int ec_rational_unary(int operation, const char *value, OracleTextReceiver out);
 int ec_rational_compare(const char *left, const char *right);

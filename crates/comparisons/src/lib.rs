@@ -45,7 +45,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 mod text;
-use text::{TextReceiver, c_string, text_output, text_pair};
+use text::{TextReceiver, c_string, text_output};
 
 pub mod complex;
 pub mod complex_benchmark;
@@ -67,6 +67,8 @@ mod operation_catalog;
 pub mod path_benchmark;
 pub mod planar_benchmark;
 pub mod polynomial_benchmark;
+pub mod rational;
+pub mod rational_benchmark;
 /// Checked planar and spatial relations shared across measurement paths.
 mod relation_benchmark;
 pub mod spatial;
@@ -161,19 +163,6 @@ unsafe extern "C" {
     /// Delete the unique native allocation and its captured inputs.
     fn ec_benchmark_fixture_free(fixture: *mut NativeBenchmarkFixture);
 
-    /// Parse two C strings and write canonical fraction text. A zero divisor returns −3.
-    fn ec_rational_binary(
-        operation: c_int,
-        left: *const c_char,
-        right: *const c_char,
-        out: TextReceiver,
-    ) -> c_int;
-    /// Write a canonical unary fraction result. Reciprocating zero returns −3.
-    fn ec_rational_unary(operation: c_int, value: *const c_char, out: TextReceiver) -> c_int;
-    /// Order two fractions as −1, 0 or 1, with −2 for a caught exception.
-    fn ec_rational_compare(left: *const c_char, right: *const c_char) -> c_int;
-    /// Write separate reduced numerator and denominator strings, stopping on error.
-    fn ec_rational_parts(value: *const c_char, out: TextReceiver) -> c_int;
     /// Approximate one rational-based expression. Invalid text, degree or domain gives NaN.
     fn ec_expr_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_double;
     /// Parse both strings, using the separate signed exponent for integer power.
@@ -317,6 +306,8 @@ impl PreparedBenchmark {
                 )
             };
             (native, "ec_benchmark_triangle_new")
+        } else if let Some(query) = rational_benchmark::RationalBenchmark::find(operation_id) {
+            (query.native(), "ec_benchmark_rational_new")
         } else if let Some(query) = complex_benchmark::ComplexBenchmark::find(operation_id) {
             (query.native(), "ec_benchmark_complex_new")
         } else if let Some(query) = vector_benchmark::VectorProjection::find(operation_id) {
@@ -421,32 +412,6 @@ fn status_result(status: i32, operation: &'static str) -> Result<(), OracleError
     }
 }
 
-/// Rational arithmetic operations shared by CORE `BigRat` and Hyperreal `Rational`.
-#[derive(Clone, Copy, Debug)]
-#[repr(i32)]
-pub enum RationalBinary {
-    /// Addition.
-    Add = 0,
-    /// Subtraction.
-    Subtract = 1,
-    /// Multiplication.
-    Multiply = 2,
-    /// Division.
-    Divide = 3,
-}
-
-/// Unary exact-rational operations.
-#[derive(Clone, Copy, Debug)]
-#[repr(i32)]
-pub enum RationalUnary {
-    /// Negation.
-    Negate = 0,
-    /// Absolute value.
-    Absolute = 1,
-    /// Reciprocal.
-    Reciprocal = 2,
-}
-
 /// Exact-real unary operations common to `Expr` and `Real`.
 #[derive(Clone, Copy, Debug)]
 #[repr(i32)]
@@ -505,54 +470,6 @@ pub enum ExprBinary {
     Divide = 3,
     /// Raise the left expression to the separate integer exponent. Both inputs are parsed.
     IntegerPower = 4,
-}
-
-/// Evaluates one exact rational operation in CORE and returns canonical text.
-pub fn rational_binary(
-    operation: RationalBinary,
-    left: &str,
-    right: &str,
-) -> Result<String, OracleError> {
-    let left = c_string(left, "rational_binary", -4)?;
-    let right = c_string(right, "rational_binary", -4)?;
-    text_output("rational_binary", |out| {
-        // SAFETY: all terminated inputs live through the synchronous call.
-        unsafe { ec_rational_binary(operation as i32, left.as_ptr(), right.as_ptr(), out) }
-    })
-}
-
-/// Evaluates one unary exact-rational operation in CORE.
-pub fn rational_unary(operation: RationalUnary, value: &str) -> Result<String, OracleError> {
-    let value = c_string(value, "rational_unary", -4)?;
-    text_output("rational_unary", |out| {
-        // SAFETY: all terminated inputs live through the synchronous call.
-        unsafe { ec_rational_unary(operation as i32, value.as_ptr(), out) }
-    })
-}
-
-/// Compares two exact rationals, returning `-1`, `0`, or `1`.
-pub fn rational_compare(left: &str, right: &str) -> Result<i32, OracleError> {
-    let left = c_string(left, "rational_compare", -2)?;
-    let right = c_string(right, "rational_compare", -2)?;
-    // SAFETY: both C strings live through the call.
-    let status = unsafe { ec_rational_compare(left.as_ptr(), right.as_ptr()) };
-    if (-1..=1).contains(&status) {
-        Ok(status)
-    } else {
-        Err(OracleError {
-            status,
-            operation: "rational_compare",
-        })
-    }
-}
-
-/// Returns CORE's reduced numerator and denominator.
-pub fn rational_parts(value: &str) -> Result<(String, String), OracleError> {
-    let value = c_string(value, "rational_parts", -4)?;
-    text_pair("rational_parts", |out| {
-        // SAFETY: all terminated inputs live through the synchronous call.
-        unsafe { ec_rational_parts(value.as_ptr(), out) }
-    })
 }
 
 /// Recognize exact zeros on rational inputs before constructing the unary
@@ -1202,7 +1119,7 @@ mod smoke_tests {
     #[test]
     fn native_oracle_links_and_runs() {
         assert_eq!(
-            rational_binary(RationalBinary::Add, "1/3", "1/6").unwrap(),
+            rational::binary(rational::Binary::Add, "1/3", "1/6").unwrap(),
             "1/2"
         );
         assert_eq!(determinants::orientation2([0, 0, 1, 0, 0, 1]), Ok(1));

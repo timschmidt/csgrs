@@ -17,9 +17,10 @@ use crate::linear_benchmark::LinearProjection;
 use crate::matrix_benchmark::{self as matrices, matrix3, matrix4};
 use crate::vector_benchmark::VectorProjection;
 use crate::{
-    COMPARABLE_OPERATION_IDS, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
-    cubic_benchmark, curve_benchmark, mesh_benchmark, mesh_benchmark::p3, path_benchmark,
-    planar_benchmark, planar_benchmark::point as p2, polynomial_benchmark as poly,
+    COMPARABLE_OPERATION_IDS, ExprBinary, ExprUnary, cubic_benchmark, curve_benchmark,
+    mesh_benchmark, mesh_benchmark::p3, path_benchmark, planar_benchmark,
+    planar_benchmark::point as p2, polynomial_benchmark as poly,
+    rational_benchmark::RationalBenchmark,
 };
 
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
@@ -45,7 +46,8 @@ impl HyperMemoryOperation {
         if !COMPARABLE_OPERATION_IDS.contains(&id) {
             return Err(format!("unknown comparable operation {id}"));
         }
-        let runner = rational_runner(id)
+        let runner = RationalBenchmark::find(id)
+            .map(RationalBenchmark::hyper_runner)
             .or_else(|| real_runner(id))
             .or_else(|| ComplexBenchmark::find(id).map(ComplexBenchmark::hyper_runner))
             .or_else(|| linear_runner(id))
@@ -85,67 +87,6 @@ fn real(text: &str) -> Real {
 /// Lift one signed integer coefficient or coordinate exactly.
 fn r(value: i64) -> Real {
     Real::from(value)
-}
-
-/// Retain nonzero fractions for arithmetic, ordering and cloning numerator and
-/// denominator. The positive absolute-value fixture takes the clone branch.
-fn rational_runner(id: &str) -> Option<Runner> {
-    let binary = match id {
-        "rational.add" => Some(RationalBinary::Add),
-        "rational.subtract" => Some(RationalBinary::Subtract),
-        "rational.multiply" => Some(RationalBinary::Multiply),
-        "rational.divide" => Some(RationalBinary::Divide),
-        _ => None,
-    };
-    if let Some(operation) = binary {
-        let left = rational("123456789/1000003");
-        let right = rational("-987654321/1000033");
-        return Some(Box::new(move || match operation {
-            RationalBinary::Add => drop(black_box(&left + &right)),
-            RationalBinary::Subtract => drop(black_box(&left - &right)),
-            RationalBinary::Multiply => drop(black_box(&left * &right)),
-            RationalBinary::Divide => drop(black_box(&left / &right)),
-        }));
-    }
-
-    let unary = match id {
-        "rational.negate" => Some(RationalUnary::Negate),
-        "rational.absolute" => Some(RationalUnary::Absolute),
-        "rational.reciprocal" => Some(RationalUnary::Reciprocal),
-        _ => None,
-    };
-    if let Some(operation) = unary {
-        let value = rational("123456789/1000003");
-        return Some(Box::new(move || match operation {
-            RationalUnary::Negate => drop(black_box(-&value)),
-            RationalUnary::Absolute => {
-                let output = if value.is_negative() {
-                    -&value
-                } else {
-                    value.clone()
-                };
-                drop(black_box(output));
-            }
-            RationalUnary::Reciprocal => drop(black_box(value.clone().inverse().unwrap())),
-        }));
-    }
-
-    match id {
-        "rational.compare" => {
-            let left = rational("123456789/1000003");
-            let right = rational("-987654321/1000033");
-            Some(Box::new(move || {
-                black_box(left.partial_cmp(black_box(&right)));
-            }))
-        }
-        "rational.parts" => {
-            let value = rational("123456789/1000003");
-            Some(Box::new(move || {
-                black_box((value.numerator().clone(), value.denominator().clone()));
-            }))
-        }
-        _ => None,
-    }
 }
 
 /// Retain the rational arguments of symbolic operations. Unary probes use 1/3,

@@ -2,12 +2,10 @@
 //! Floating-point agreement on the sampled elementary values supplies no
 //! proof of expression equality. Run the native calls serially.
 
-use std::cmp::Ordering;
-
 use exactcore_hyper_comparison::{
-    ExprBinary, ExprUnary, OracleError, RationalBinary, RationalUnary, expr_binary, expr_constant,
-    expr_floor_ceil, expr_sign_unary, expr_unary, rational_binary, rational_compare,
-    rational_parts, rational_unary,
+    ExprBinary, ExprUnary, OracleError, expr_binary, expr_constant, expr_floor_ceil,
+    expr_sign_unary, expr_unary,
+    rational::{self, Binary, Unary},
 };
 use hyperreal::{Problem, Rational, Real, RealSign};
 use proptest::prelude::*;
@@ -67,7 +65,7 @@ fn rational_construction_reduction_parts_and_queries_match() {
     for (numerator, denominator) in cases {
         let text = rational_text(numerator, denominator);
         let hyper = rational(&text);
-        let (core_numerator, core_denominator) = rational_parts(&text).unwrap();
+        let (core_numerator, core_denominator) = rational::parts(&text).unwrap();
         let core = rational(&format!("{core_numerator}/{core_denominator}"));
 
         assert_eq!(hyper, core, "normalization mismatch for {text}");
@@ -101,22 +99,18 @@ fn rational_arithmetic_and_comparison_tables_match() {
         let left = rational(left_text);
         let right = rational(right_text);
         let expected = [
-            (RationalBinary::Add, &left + &right),
-            (RationalBinary::Subtract, &left - &right),
-            (RationalBinary::Multiply, &left * &right),
-            (RationalBinary::Divide, &left / &right),
+            (Binary::Add, &left + &right),
+            (Binary::Subtract, &left - &right),
+            (Binary::Multiply, &left * &right),
+            (Binary::Divide, &left / &right),
         ];
         for (operation, hyper) in expected {
-            let core = oracle_rational(rational_binary(operation, left_text, right_text).unwrap());
+            let core = oracle_rational(rational::binary(operation, left_text, right_text).unwrap());
             assert_eq!(core, hyper, "{operation:?}({left_text}, {right_text})");
         }
 
-        let core_ordering = rational_compare(left_text, right_text).unwrap();
-        let hyper_ordering = match left.partial_cmp(&right).unwrap() {
-            Ordering::Less => -1,
-            Ordering::Equal => 0,
-            Ordering::Greater => 1,
-        };
+        let core_ordering = rational::compare(left_text, right_text).unwrap();
+        let hyper_ordering = left.partial_cmp(&right).unwrap();
         assert_eq!(
             core_ordering, hyper_ordering,
             "cmp({left_text}, {right_text})"
@@ -130,10 +124,10 @@ fn rational_unary_operations_match() {
     for text in ["1", "-1", "7/11", "-123456789/97"] {
         let value = rational(text);
 
-        let negated = oracle_rational(rational_unary(RationalUnary::Negate, text).unwrap());
+        let negated = oracle_rational(rational::unary(Unary::Negate, text).unwrap());
         assert_eq!(negated, -&value, "negate({text})");
 
-        let absolute = oracle_rational(rational_unary(RationalUnary::Absolute, text).unwrap());
+        let absolute = oracle_rational(rational::unary(Unary::Absolute, text).unwrap());
         let hyper_absolute = if value.is_negative() {
             -&value
         } else {
@@ -141,8 +135,32 @@ fn rational_unary_operations_match() {
         };
         assert_eq!(absolute, hyper_absolute, "abs({text})");
 
-        let reciprocal = oracle_rational(rational_unary(RationalUnary::Reciprocal, text).unwrap());
+        let reciprocal = oracle_rational(rational::unary(Unary::Reciprocal, text).unwrap());
         assert_eq!(reciprocal, value.inverse().unwrap(), "inverse({text})");
+    }
+}
+
+/// Reuse the actual decimal result across every rational query.
+/// The native reciprocal alone can put the sign on the denominator.
+#[test]
+fn negative_reciprocal_round_trip() {
+    use std::cmp::Ordering;
+    for input in ["-2/3", "6/-9", "-02/0x3"] {
+        let inverse = rational::unary(Unary::Reciprocal, input).unwrap();
+        assert_eq!(inverse, "-3/2");
+        assert_eq!(rational::compare(&inverse, "0"), Ok(Ordering::Less));
+        assert_eq!(rational::compare(&inverse, "6/-4"), Ok(Ordering::Equal));
+        assert_eq!(rational::compare("0", &inverse), Ok(Ordering::Greater));
+        let (n, d) = rational::parts(&inverse).unwrap();
+        assert_eq!((n.as_str(), d.as_str()), ("-3", "2"));
+        assert_eq!(
+            rational::binary(Binary::Multiply, &inverse, input).unwrap(),
+            "1"
+        );
+        assert_eq!(
+            rational::unary(Unary::Reciprocal, &inverse).unwrap(),
+            "-2/3"
+        );
     }
 }
 
@@ -163,11 +181,11 @@ proptest! {
         let right = rational(&right_text);
 
         for (operation, hyper) in [
-            (RationalBinary::Add, &left + &right),
-            (RationalBinary::Subtract, &left - &right),
-            (RationalBinary::Multiply, &left * &right),
+            (Binary::Add, &left + &right),
+            (Binary::Subtract, &left - &right),
+            (Binary::Multiply, &left * &right),
         ] {
-            let core = oracle_rational(rational_binary(operation, &left_text, &right_text).unwrap());
+            let core = oracle_rational(rational::binary(operation, &left_text, &right_text).unwrap());
             prop_assert_eq!(
                 core,
                 hyper,
@@ -180,7 +198,7 @@ proptest! {
 
         if !right.is_zero() {
             let core = oracle_rational(
-                rational_binary(RationalBinary::Divide, &left_text, &right_text).unwrap()
+                rational::binary(Binary::Divide, &left_text, &right_text).unwrap()
             );
             prop_assert_eq!(
                 core,
@@ -191,12 +209,8 @@ proptest! {
             );
         }
 
-        let core_ordering = rational_compare(&left_text, &right_text).unwrap();
-        let hyper_ordering = match left.partial_cmp(&right).unwrap() {
-            Ordering::Less => -1,
-            Ordering::Equal => 0,
-            Ordering::Greater => 1,
-        };
+        let core_ordering = rational::compare(&left_text, &right_text).unwrap();
+        let hyper_ordering = left.partial_cmp(&right).unwrap();
         prop_assert_eq!(core_ordering, hyper_ordering);
     }
 }
@@ -361,7 +375,7 @@ fn exact_real_sign_floor_and_ceil_match() {
 fn rational_zero_divisors_preserve_the_failure() {
     for numerator in ["0", "-7/11"] {
         assert_eq!(
-            rational_binary(RationalBinary::Divide, numerator, "0/5"),
+            rational::binary(Binary::Divide, numerator, "0/5"),
             Err(OracleError {
                 operation: "rational_binary",
                 status: -3
@@ -373,7 +387,7 @@ fn rational_zero_divisors_preserve_the_failure() {
         );
     }
     assert_eq!(
-        rational_unary(RationalUnary::Reciprocal, "0/5"),
+        rational::unary(Unary::Reciprocal, "0/5"),
         Err(OracleError {
             operation: "rational_unary",
             status: -3
@@ -474,25 +488,21 @@ fn native_unary_zeros_follow_the_exact_input() {
 /// Keep GMP's base detection, signed denominators and legitimate zeros.
 #[test]
 fn rational_text_must_parse_before_normalization() {
-    use exactcore_hyper_comparison::complex::{self, Binary};
+    use exactcore_hyper_comparison::complex;
     for bad in ["x", "", "1x", "1/", "0/0", "4/00", "7/-0", "1\0", "1\0/2"] {
-        assert_eq!(rational_parts(bad).unwrap_err().status, -4, "{bad:?}");
-        assert_eq!(rational_compare("0", bad).unwrap_err().status, -2);
+        assert_eq!(rational::parts(bad).unwrap_err().status, -4, "{bad:?}");
+        assert_eq!(rational::compare("0", bad).unwrap_err().status, -2);
         assert_eq!(
-            rational_binary(RationalBinary::Add, "1", bad)
-                .unwrap_err()
-                .status,
+            rational::binary(Binary::Add, "1", bad).unwrap_err().status,
             -4
         );
         assert_eq!(
-            rational_unary(RationalUnary::Absolute, bad)
-                .unwrap_err()
-                .status,
+            rational::unary(Unary::Absolute, bad).unwrap_err().status,
             -4
         );
         assert_eq!(expr_floor_ceil(false, bad).unwrap_err().status, -4);
         assert_eq!(
-            complex::binary(Binary::Add, ("0", "0"), (bad, "1"))
+            complex::binary(complex::Binary::Add, ("0", "0"), (bad, "1"))
                 .unwrap_err()
                 .status,
             -4
@@ -502,9 +512,12 @@ fn rational_text_must_parse_before_normalization() {
         assert!(expr_binary(ExprBinary::IntegerPower, "2", bad, 2).is_nan());
         assert_eq!(expr_sign_unary(ExprUnary::Sin, bad, 0), -2);
     }
-    assert_eq!(rational_parts("0x10/02").unwrap(), ("8".into(), "1".into()));
-    assert_eq!(rational_parts("3/-9").unwrap(), ("-1".into(), "3".into()));
-    assert_eq!(rational_parts("0/7").unwrap(), ("0".into(), "1".into()));
+    assert_eq!(
+        rational::parts("0x10/02").unwrap(),
+        ("8".into(), "1".into())
+    );
+    assert_eq!(rational::parts("3/-9").unwrap(), ("-1".into(), "3".into()));
+    assert_eq!(rational::parts("0/7").unwrap(), ("0".into(), "1".into()));
 }
 
 /// Reject rational inputs outside the real operation's domain before
@@ -538,15 +551,15 @@ fn native_expression_domain_checks_precede_construction() {
 fn decimal_output_keeps_every_digit_across_the_old_limit() {
     for digits in [1_000, 65_535, 65_536] {
         let seven = "7".repeat(digits);
-        let integer = rational_unary(RationalUnary::Absolute, &seven).unwrap();
+        let integer = rational::unary(Unary::Absolute, &seven).unwrap();
         assert_eq!(integer, seven);
-        let fraction = rational_unary(RationalUnary::Reciprocal, &integer).unwrap();
+        let fraction = rational::unary(Unary::Reciprocal, &integer).unwrap();
         assert_eq!(fraction, format!("1/{seven}"));
-        let (num, den) = rational_parts(&fraction).unwrap();
+        let (num, den) = rational::parts(&fraction).unwrap();
         assert_eq!(num, "1");
         assert_eq!(den, seven);
         assert_eq!(
-            rational_binary(RationalBinary::Multiply, &fraction, &den).unwrap(),
+            rational::binary(Binary::Multiply, &fraction, &den).unwrap(),
             "1"
         );
     }

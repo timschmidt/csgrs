@@ -20,11 +20,11 @@ use exactcore_hyper_comparison::metrics::{
     plane3_point_distance_projection, point2_distance_projection, point3_distance_projection,
     segment2_point_distance_projection, segment3_point_distance_projection,
 };
+use exactcore_hyper_comparison::rational_benchmark::RATIONAL_BENCHMARKS;
 use exactcore_hyper_comparison::vector_benchmark::{self as vectors, VECTOR_PROJECTIONS};
 use exactcore_hyper_comparison::{
-    ExprBinary, ExprUnary, RELATION_BENCHMARKS, RationalBinary, RationalUnary, RealRootCount,
-    TriangleBenchmark, bivariate_eval, bivariate_resultant_eval, cubic_benchmark,
-    determinant_benchmark as checks,
+    ExprBinary, ExprUnary, RELATION_BENCHMARKS, RealRootCount, TriangleBenchmark, bivariate_eval,
+    bivariate_resultant_eval, cubic_benchmark, determinant_benchmark as checks,
     determinants::{
         determinant2_projection, determinant3_projection, incircle2, orientation2, orientation3,
     },
@@ -32,8 +32,7 @@ use exactcore_hyper_comparison::{
     polynomial_binary_eval, polynomial_derivative_eval, polynomial_discriminant, polynomial_eval,
     polynomial_gcd_degree, polynomial_resultant, polynomial_root_count,
     polynomial_root_count_interval, polynomial_root_interval_projections,
-    polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
-    rational_unary,
+    polynomial_square_free_degree,
 };
 use hyperlattice::Point3;
 use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
@@ -80,62 +79,14 @@ fn p3(x: i64, y: i64, z: i64) -> Point3 {
 /// constants, sign refinement of sin(1/3) to −128 and certified integer rounding.
 /// Some oracle calls include text or floating-point conversion.
 fn scalar_benchmarks(criterion: &mut Criterion) {
-    let left_text = "123456789/1000003";
-    let right_text = "-987654321/1000033";
-    let left = rational(left_text);
-    let right = rational(right_text);
-    for (id, operation) in [
-        ("rational.add", RationalBinary::Add),
-        ("rational.subtract", RationalBinary::Subtract),
-        ("rational.multiply", RationalBinary::Multiply),
-        ("rational.divide", RationalBinary::Divide),
-    ] {
+    for query in RATIONAL_BENCHMARKS {
         pair(
             criterion,
-            id,
-            || rational_binary(operation, black_box(left_text), black_box(right_text)).unwrap(),
-            || match operation {
-                RationalBinary::Add => black_box(&left + &right),
-                RationalBinary::Subtract => black_box(&left - &right),
-                RationalBinary::Multiply => black_box(&left * &right),
-                RationalBinary::Divide => black_box(&left / &right),
-            },
+            query.id(),
+            || query.oracle(),
+            query.hyper_runner(),
         );
     }
-    for (id, operation) in [
-        ("rational.negate", RationalUnary::Negate),
-        ("rational.absolute", RationalUnary::Absolute),
-        ("rational.reciprocal", RationalUnary::Reciprocal),
-    ] {
-        pair(
-            criterion,
-            id,
-            || rational_unary(operation, black_box(left_text)).unwrap(),
-            || match operation {
-                RationalUnary::Negate => -&left,
-                RationalUnary::Absolute => {
-                    if left.is_negative() {
-                        -&left
-                    } else {
-                        left.clone()
-                    }
-                }
-                RationalUnary::Reciprocal => left.clone().inverse().unwrap(),
-            },
-        );
-    }
-    pair(
-        criterion,
-        "rational.compare",
-        || rational_compare(black_box(left_text), black_box(right_text)).unwrap(),
-        || left.partial_cmp(black_box(&right)),
-    );
-    pair(
-        criterion,
-        "rational.parts",
-        || rational_parts(black_box(left_text)).unwrap(),
-        || (left.numerator().clone(), left.denominator().clone()),
-    );
 
     let unary_input = "1/3";
     let input = real(unary_input);

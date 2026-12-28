@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Rational comparison queries (2026-12-28)
+
+In the comparison crate, import `exactcore_hyper_comparison::rational`.
+Use the module's `Binary` and `Unary` selectors. The new functions
+are `rational::binary`, `rational::unary`, `rational::compare` and
+`rational::parts`. Handle the comparison result as
+`Result<std::cmp::Ordering, OracleError>`. For example, test a
+successful comparison with `.is_lt()` after propagating the error.
+
+In C, `ec_rational_compare` returns −5 on a caught allocation
+failure. Invalid text still gives −2. Invalid arithmetic selectors
+return −1 before parsing operands.
+
+Append `.checked` to the nine `rational.` operation IDs for timing
+and memory requests. Native fixture callers use
+`ec_benchmark_rational_new` with the inputs and targets in the
+[table](../crates/comparisons/src/rational_benchmark.rs).
+The [guide](../crates/comparisons/INTEGRATION.md#rational-arithmetic)
+explains why the reciprocal family carries a warning.
+
 ## Cartesian complex arithmetic (2026-12-28)
 
 In the comparison crate, import `exactcore_hyper_comparison::complex`.

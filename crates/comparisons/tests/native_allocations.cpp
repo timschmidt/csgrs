@@ -66,6 +66,40 @@ int main() {
     }
     assert(failures > 0 && expected.calls == 1);
 
+    // Selectors are checked before input conversion. A refusal in
+    // comparison must be distinguishable from invalid text or ordering.
+    expected.calls = 0;
+    assert(ec_rational_binary(4, nullptr, "1", out) == -1);
+    assert(ec_rational_unary(-1, "bad", out) == -1);
+    assert(ec_rational_binary(3, "1", "0/7", out) == -3);
+    assert(ec_rational_unary(2, "0/7", out) == -3);
+    assert(ec_rational_unary(2, "1/0", out) == -4);
+    assert(expected.calls == 0);
+    assert(ec_rational_compare(nullptr, "1") == -2);
+    for (int i = 0; i < 2; ++i) {
+        remaining = i;
+        assert(ec_rational_compare("1", "2") == -5 && remaining == -1);
+        assert(ec_rational_compare("1", "2") == -1);
+        assert(ec_rational_compare("1", "2/2") == 0);
+        assert(ec_rational_compare("2", "1") == 1);
+    }
+    // Force failures when either argument or the result is being built.
+    // For parts, both formatted values must survive a successful retry.
+    for (int op = 0; op < 2; ++op) {
+        expected = {text, op == 0 ? nullptr : "1", 0, 0};
+        failures = 0;
+        for (int i = 0; i < 32; ++i) {
+            remaining = i;
+            const int status = op == 0 ? ec_rational_binary(3, text, "1", out)
+                                       : ec_rational_parts(text, out);
+            remaining = -1;
+            if (status == 0) break;
+            assert(status == -5 && expected.calls == 0);
+            ++failures;
+        }
+        assert(failures > 0 && expected.calls == 1);
+    }
+
     // Refusals apply to both components. Retrying must deliver both again.
     expected = {"3", "1009", 0, 255};
     assert(ec_rational_parts("3/1009", out) == 255 && expected.calls == 1);

@@ -44,7 +44,7 @@ require both exact identity products on every iteration.
 
 The same review date includes a [planar segment correction](INTEGRATION.md#planar-line-and-segment-observations).
 A collapsed operand inside another segment exposed a dimension error.
-The headline counts include this divergence and all nine entry points
+The headline counts include this divergence and all ten entry points
 in the [retained fixture header](cpp/exactcore_bench.h).
 
 The [planar metrics](INTEGRATION.md#planar-metrics) review reproduced
@@ -74,14 +74,19 @@ and Hypertri's separate rejection. The ignored equality control below
 continues to identify that domain difference. Older one-shot timings
 include the former worst-case reservation and extra copies.
 
+The [rational review](INTEGRATION.md#rational-arithmetic) separates
+the raw reciprocal from its normalized decimal result. CORE reports
+a positive sign on the raw reciprocal of −2/3. The positive timing
+case still passes. Both timing and memory reports flag the family.
+
 ## Executive conclusion
 
 There is a substantial, useful common kernel. exactCore and Hyper agree throughout
-the tested domains for exact rational arithmetic, the shared elementary real
+the tested domains for normalized rational text, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 42 match
-directly, 8 match through explicit adapters, 14 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 41 match
+directly, 8 match through explicit adapters, 15 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -111,11 +116,11 @@ The historical counterexample table below identifies later changes in test statu
 | Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
 | Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 42 (64.6% of all rows) |
+| Direct matches | 41 (63.1% of all rows) |
 | Adapted/convention matches | 8 (12.3%) |
-| Known divergences | 14 (21.5%) |
+| Known divergences | 15 (23.1%) |
 | Unsafe blocked family | 1 (1.5%) |
-| Native exactCore C ABI entry points | 65 (56 oracle + 9 benchmark-fixture) |
+| Native exactCore C ABI entry points | 66 (56 oracle + 10 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
 | Ignored counterexample tests | 19 |
 | Paired benchmark cases | 160 (480 Criterion functions across three tiers) |
@@ -196,7 +201,7 @@ correctness results therefore use the serialized command shown below.
 | Facility | exactCore surface | Comparison / limitation |
 |---|---|---|
 | Integers | `BigInt`, GMP-backed arbitrary precision | Foundational carrier; no separate row for constructors/formatting |
-| Rationals | `BigRat`, canonicalization, arithmetic, inverse, shifts, comparison, numerator/denominator/sign/bit queries | Direct overlap with `hyperreal::Rational`; core arithmetic and representation all match |
+| Rationals | `BigRat`, canonicalization, arithmetic, inverse, shifts, comparison, numerator/denominator/sign/bit queries | Direct overlap with `hyperreal::Rational`; see the [negative reciprocal and text assignment findings](CORE_BUG_REPORT.md#arithmetic) |
 | Arbitrary-precision floats | `BigFloat`, `BigFloat2`, MPFR wrappers and directed/precision-aware operations | Used beneath evaluation and isolation; not treated as a direct replacement for Hyper's lazy `Real` contract |
 | Intervals and filters | `BFInterval`, `IntervalT`, filters, root bounds and approximation policies | Infrastructure for exact decisions/refinement; Hyper expresses related knowledge through `Real` facts and predicate policies |
 | Lazy reals | `Expr`, expression nodes, exact algebraic roots, approximation and certified sign | Directly compared with `hyperreal::Real` for the shared function subset |
@@ -325,7 +330,7 @@ Evidence: [`tests/scalars.rs`](tests/scalars.rs) and the scalar groups in
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
 | `rational-binary` | matched | `BigRat + - * /` | `Rational` operators | Canonical reduced outputs agree for signed tables and 256 randomized fraction cases. The bridge and checked division reject zero divisors. |
-| `rational-unary` | matched | negation, absolute value, inverse | `Rational` negation, magnitude by sign and inverse | Exact outputs and zero inverse rejection agree |
+| `rational-unary` | divergent | negation, absolute value, inverse | `Rational` negation, magnitude by sign and inverse | The raw reciprocal of −2/3 has a negative denominator and reports a positive sign. The text adapter normalizes it. Both reject zero in the comparison. |
 | `rational-order` | matched | `BigRat` comparison | `Rational::partial_cmp` | Exact trichotomy agrees |
 | `rational-representation` | matched | canonical numerator, denominator, sign, zero/one queries | normalized parts and queries | Reduction, denominator sign and large integer parts agree |
 | `real-unary` | matched | negation, absolute value, roots, exponentials, logarithms, trigonometry and inverse trigonometry | shared `Real` elementary functions | Sampled projections agree. The adapter rejects degree zero. Negative square root, log of zero and out-of-range arcsine errors are checked on Hyperreal only. |
@@ -479,7 +484,8 @@ Enabled by feature `path`. Evidence: [`tests/paths.rs`](tests/paths.rs) and
 
 The [running CORE bug report](CORE_BUG_REPORT.md) rechecks findings
 against an identified revision without the adapter. It also covers
-plane distances, constructors, vector template failures, polar
+plane distances, constructors, rational assignment and inversion,
+vector template failures, polar
 arithmetic and shared rational ownership after allocation failure.
 [Cartesian arithmetic](INTEGRATION.md#cartesian-complex-arithmetic)
 checks every component. The squared norm is an adapter calculation
@@ -589,7 +595,7 @@ the observations remain reviewable even though that checkout has no commit ID.
 ### Source-only exactCore hazards outside the differential count
 
 These observations were found while tracing the compared implementations. They
-are not included among the 14 divergent rows because the harness has no safe,
+are not included among the 15 divergent rows because the harness has no safe,
 same-contract pair for them. They have not been repaired in either subject tree.
 
 - **`Circle2d` object lifetime and initialization.** In

@@ -3,19 +3,9 @@
 
 // Include after CORE's scalar macros have been removed. The one-shot
 // text adapter and retained fixtures use exactly the same input grammar.
-#include <stdexcept>
+#include "rational_inputs.h"
 
 namespace comparison_input {
-inline CORE::BigRat rational(const char *text) {
-    // The pinned string constructor discards the parse status and calls
-    // canonicalize even on a zero denominator. Keep its GMP base detection.
-    CORE::BigRat value;
-    if (!text || value.set(text, 0) != 0 || mpz_sgn(mpq_denref(value.mp())) == 0)
-        throw std::invalid_argument("invalid rational input");
-    value.canonicalize();
-    return value;
-}
-
 using Cartesian = ComplexT<CORE::BigRat>;
 
 // CORE RefCounting.h drops an owner before a throwing copy allocation.

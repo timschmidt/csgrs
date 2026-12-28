@@ -1,5 +1,10 @@
 # exactCorelib / Hyper complete memory-sweep results
 
+The archived rational workloads used a positive reciprocal input
+and omitted the [current exact checks](INTEGRATION.md#rational-arithmetic).
+CORE can give a wrong sign for negative inputs before normalization.
+The original aggregates retain the old classification.
+
 Archived Cartesian workloads omitted the per-iteration checks
 in the [current runs](INTEGRATION.md#cartesian-complex-arithmetic).
 The squared norm uses CORE rational products and a sum in the

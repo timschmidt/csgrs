@@ -30,6 +30,7 @@
 #include "exactcore_oracle.h"
 #include "linear_inputs.h"
 #include "line2_inputs.h"
+#include "rational_inputs.h"
 #include "triangle_query.h"
 
 namespace {
@@ -152,19 +153,11 @@ extern "C" int ec_rational_binary(
     const char *right,
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
+        if (operation < 0 || operation > 3) return -1;
         const CORE::BigRat a = rational(left);
         const CORE::BigRat b = rational(right);
-        CORE::BigRat result;
-        switch (operation) {
-            case 0: result = a + b; break;
-            case 1: result = a - b; break;
-            case 2: result = a * b; break;
-            case 3:
-                if (b == 0) return -3;
-                result = a / b;
-                break;
-            default: return -1;
-        }
+        if (operation == 3 && b == 0) return -3;
+        auto result = comparison_input::binary(operation, a, b);
         result.canonicalize();
         return publish(out, render(result));
     });
@@ -175,17 +168,10 @@ extern "C" int ec_rational_unary(
     const char *text,
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
+        if (operation < 0 || operation > 2) return -1;
         const CORE::BigRat value = rational(text);
-        CORE::BigRat result;
-        switch (operation) {
-            case 0: result = -value; break;
-            case 1: result.abs(value); break;
-            case 2:
-                if (value == 0) return -3;
-                result = value.reciprocal();
-                break;
-            default: return -1;
-        }
+        if (operation == 2 && value == 0) return -3;
+        auto result = comparison_input::unary(operation, value);
         result.canonicalize();
         return publish(out, render(result));
     });
@@ -195,7 +181,9 @@ extern "C" int ec_rational_compare(const char *left, const char *right) {
     try {
         const CORE::BigRat a = rational(left);
         const CORE::BigRat b = rational(right);
-        return a < b ? -1 : (a > b ? 1 : 0);
+        return comparison_input::order(a, b);
+    } catch (const std::bad_alloc &) {
+        return -5;
     } catch (...) {
         return -2;
     }

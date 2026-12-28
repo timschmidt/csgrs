@@ -8,6 +8,7 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #define CORE_LEVEL 3
@@ -28,6 +29,7 @@
 #include "exactcore_bench.h"
 #include "linear_inputs.h"
 #include "line2_inputs.h"
+#include "rational_inputs.h"
 #include "triangle_query.h"
 
 /*
@@ -147,79 +149,26 @@ bivariate(const std::vector<std::int64_t> &coefficients, std::size_t x_count,
   return CORE::BiPoly<CORE::BigInt>(rows);
 }
 
-struct RationalState {
-  CORE::BigRat left;
-  CORE::BigRat right;
+// Keep only the requested observation. The parsed fraction dies
+// before constructing the remaining inputs and the callable.
+int order_target(const CORE::BigRat &target) {
+  const int sign = target.sgn();
+  if (target.cmp(sign, 1) != 0)
+    throw std::invalid_argument("invalid comparison target");
+  return sign;
+}
 
-  RationalState()
-      : left(rational(123456789, 1000003)),
-        right(rational(-987654321, 1000033)) {}
-};
+std::pair<CORE::BigInt, CORE::BigInt> parts_target(const CORE::BigRat &target) {
+  return std::make_pair(target.numerator(), target.denominator());
+}
 
-ec_benchmark_fixture *rational_fixture(const std::string &id) {
-  if (!begins_with(id, "rational."))
-    return 0;
-  const std::shared_ptr<RationalState> state(new RationalState());
-  if (is(id, "rational.add")) {
-    return fixture([state]() {
-      const CORE::BigRat result = state->left + state->right;
-      benchmark_observe(result);
-    });
-  }
-  if (is(id, "rational.subtract")) {
-    return fixture([state]() {
-      const CORE::BigRat result = state->left - state->right;
-      benchmark_observe(result);
-    });
-  }
-  if (is(id, "rational.multiply")) {
-    return fixture([state]() {
-      const CORE::BigRat result = state->left * state->right;
-      benchmark_observe(result);
-    });
-  }
-  if (is(id, "rational.divide")) {
-    return fixture([state]() {
-      const CORE::BigRat result = state->left / state->right;
-      benchmark_observe(result);
-    });
-  }
-  if (is(id, "rational.negate")) {
-    return fixture([state]() {
-      const CORE::BigRat result = -state->left;
-      benchmark_observe(result);
-    });
-  }
-  if (is(id, "rational.absolute")) {
-    return fixture([state]() {
-      CORE::BigRat result;
-      result.abs(state->left);
-      benchmark_observe(result);
-    });
-  }
-  if (is(id, "rational.reciprocal")) {
-    return fixture([state]() {
-      const CORE::BigRat result = state->left.reciprocal();
-      benchmark_observe(result);
-    });
-  }
-  if (is(id, "rational.compare")) {
-    return fixture([state]() {
-      const int result = state->left < state->right
-                             ? -1
-                             : (state->left > state->right ? 1 : 0);
-      benchmark_observe(result);
-    });
-  }
-  if (is(id, "rational.parts")) {
-    return fixture([state]() {
-      const CORE::BigInt numerator = state->left.numerator();
-      const CORE::BigInt denominator = state->left.denominator();
-      benchmark_observe(numerator);
-      benchmark_observe(denominator);
-    });
-  }
-  return 0;
+// Require the canonical numerator and denominator, including their
+// signs. In particular, never feed a raw negative denominator into
+// arithmetic or ordering that assumes canonical GMP operands.
+void observe_fraction(const CORE::BigRat &value, const CORE::BigRat &target) {
+  if (mpz_sgn(mpq_denref(value.mp())) <= 0 || !value.equal(target))
+    throw std::runtime_error("unexpected rational result");
+  benchmark_observe(value);
 }
 
 struct ExprState {
@@ -1271,8 +1220,6 @@ ec_benchmark_fixture *path_fixture(const std::string &id) {
 }
 
 ec_benchmark_fixture *make_fixture(const std::string &id) {
-  if (ec_benchmark_fixture *result = rational_fixture(id))
-    return result;
   if (ec_benchmark_fixture *result = expr_fixture(id))
     return result;
   if (is(id, "vector2.wedge_projection")) {
@@ -1365,6 +1312,52 @@ ec_benchmark_vector_projection_new(std::size_t count, const std::int64_t *left,
     const auto b = comparison_linear::vector(right, n);
     return fixture([a, b, check]() {
       check(comparison_linear::dot_projection(a, b));
+    });
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+extern "C" ec_benchmark_fixture *
+ec_benchmark_rational_new(int op, const char *left, const char *right,
+                          const char *expected) {
+  if (op < 0 || op > 8 || (op < 4 || op == 7) != (right != nullptr))
+    return nullptr;
+  try {
+    if (op == 7) {
+      const int wanted = order_target(comparison_input::rational(expected));
+      const auto a = comparison_input::rational(left);
+      const auto b = comparison_input::rational(right);
+      return fixture([a, b, wanted]() {
+        const int order = comparison_input::order(a, b);
+        if (order != wanted) throw std::runtime_error("unexpected rational order");
+        benchmark_observe(order);
+      });
+    }
+    if (op == 8) {
+      const auto parts = parts_target(comparison_input::rational(expected));
+      const auto a = comparison_input::rational(left);
+      return fixture([a, parts]() {
+        const auto num = a.numerator();
+        const auto den = a.denominator();
+        if (num != parts.first || den != parts.second)
+          throw std::runtime_error("unexpected rational parts");
+        benchmark_observe(num);
+        benchmark_observe(den);
+      });
+    }
+    const auto a = comparison_input::rational(left);
+    const auto target = comparison_input::rational(expected);
+    if (op < 4) {
+      const auto b = comparison_input::rational(right);
+      if (op == 3 && b == 0) return nullptr;
+      return fixture([op, a, b, target]() {
+        observe_fraction(comparison_input::binary(op, a, b), target);
+      });
+    }
+    if (op == 6 && a == 0) return nullptr;
+    return fixture([op, a, target]() {
+      observe_fraction(comparison_input::unary(op - 4, a), target);
     });
   } catch (...) {
     return nullptr;

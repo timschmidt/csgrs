@@ -1,5 +1,10 @@
 # exactCorelib / Hyper retained-native benchmark comparison
 
+The archived rational workloads used a positive reciprocal input
+and omitted the [current exact checks](INTEGRATION.md#rational-arithmetic).
+CORE can give a wrong sign for negative inputs before normalization.
+The original aggregates retain the old classification.
+
 Archived Cartesian workloads omitted the per-iteration checks
 in the [current runs](INTEGRATION.md#cartesian-complex-arithmetic).
 The squared norm uses CORE rational products and a sum in the
@@ -434,7 +439,7 @@ explicitly as the fourth argument when desired.
 | `rational.multiply` | matched | 108.29 ns [103.10 ns, 112.61 ns] | 14.32 ns [14.24 ns, 14.36 ns] | Hyper 7.56× | hyper |
 | `rational.negate` | matched | 28.06 ns [28.01 ns, 28.12 ns] | 10.45 ns [10.41 ns, 10.52 ns] | Hyper 2.68× | hyper |
 | `rational.parts` | matched | 35.03 ns [35.00 ns, 35.10 ns] | 4.20 ns [4.20 ns, 4.20 ns] | Hyper 8.34× | hyper |
-| `rational.reciprocal` | matched | 30.76 ns [30.74 ns, 30.86 ns] | 7.65 ns [7.64 ns, 7.67 ns] | Hyper 4.02× | hyper |
+| `rational.reciprocal` | divergent-family | 30.76 ns [30.74 ns, 30.86 ns] | 7.65 ns [7.64 ns, 7.67 ns] | Hyper 4.02× | hyper |
 | `rational.subtract` | matched | 67.25 ns [67.16 ns, 67.50 ns] | 8.52 ns [8.51 ns, 8.55 ns] | Hyper 7.89× | hyper |
 | `real.absolute` | matched | 1.26 ns [1.26 ns, 1.26 ns] | 39.04 ns [37.92 ns, 40.15 ns] | exactCore 30.93× | exactCore |
 | `real.acos` | matched | 528.98 ns [528.15 ns, 529.47 ns] | 148.99 ns [148.39 ns, 149.42 ns] | Hyper 3.55× | hyper |

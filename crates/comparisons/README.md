@@ -145,9 +145,9 @@ cargo bench --features mesh --bench meshes -- --test
 cargo bench --features path --bench paths -- --test
 ```
 
-Known contract defects are executable, ignored regression tests. They are left
-ignored because they intentionally fail against the mathematically expected
-contract; run a named test with `--ignored --exact` when investigating one.
+Active regressions check observed differences. Some expected-equality
+tests remain ignored because they deliberately fail on the pinned
+revision. Run a named test with `--ignored --exact` to investigate it.
 The coplanar `Triangle3d` clipping defect is documented but deliberately not
 executed because the exactCore implementation can dereference objects owned by
 a destroyed temporary and terminate the process.
@@ -280,6 +280,11 @@ study: output richness, lazy evaluation, caching, precision policy, and
 algorithmic contracts can differ, as detailed in the retained report.
 
 ## Findings captured as regressions
+
+The [rational oracle](INTEGRATION.md#rational-arithmetic) returns
+canonical decimal text and compares fractions with `Ordering`.
+The raw CORE reciprocal of a negative value can report a positive
+sign. The text query restores a positive denominator.
 
 Use [Cartesian queries](INTEGRATION.md#cartesian-complex-arithmetic)
 for exact rational complex arithmetic. Both measurement tiers check
