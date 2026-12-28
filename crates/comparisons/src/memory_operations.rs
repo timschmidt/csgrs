@@ -7,7 +7,7 @@
 use std::cmp::Ordering;
 use std::hint::black_box;
 
-use hyperlattice::Complex;
+use crate::complex_benchmark::ComplexBenchmark;
 use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
 use hypermesh::MeshContext;
 use hyperreal::{Rational, Real, RealSign};
@@ -17,7 +17,7 @@ use crate::linear_benchmark::LinearProjection;
 use crate::matrix_benchmark::{self as matrices, matrix3, matrix4};
 use crate::vector_benchmark::VectorProjection;
 use crate::{
-    COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
+    COMPARABLE_OPERATION_IDS, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
     cubic_benchmark, curve_benchmark, mesh_benchmark, mesh_benchmark::p3, path_benchmark,
     planar_benchmark, planar_benchmark::point as p2, polynomial_benchmark as poly,
 };
@@ -47,7 +47,7 @@ impl HyperMemoryOperation {
         }
         let runner = rational_runner(id)
             .or_else(|| real_runner(id))
-            .or_else(|| complex_runner(id))
+            .or_else(|| ComplexBenchmark::find(id).map(ComplexBenchmark::hyper_runner))
             .or_else(|| linear_runner(id))
             .or_else(|| relation_runner(id))
             .or_else(|| geometry2_runner(id))
@@ -247,35 +247,6 @@ fn real_runner(id: &str) -> Option<Runner> {
         }
         _ => None,
     }
-}
-
-/// Retain complex rational components for binary arithmetic or squared norm.
-/// The fixed divisor is nonzero and division failure aborts the run.
-fn complex_runner(id: &str) -> Option<Runner> {
-    let binary = match id {
-        "complex.add" => Some(ComplexBinary::Add),
-        "complex.subtract" => Some(ComplexBinary::Subtract),
-        "complex.multiply" => Some(ComplexBinary::Multiply),
-        "complex.divide" => Some(ComplexBinary::Divide),
-        _ => None,
-    };
-    if let Some(operation) = binary {
-        let left = Complex::new(real("7/13"), real("-11/17"));
-        let right = Complex::new(real("19/23"), real("29/31"));
-        return Some(Box::new(move || match operation {
-            ComplexBinary::Add => drop(black_box(&left + &right)),
-            ComplexBinary::Subtract => drop(black_box(&left - &right)),
-            ComplexBinary::Multiply => drop(black_box(&left * &right)),
-            ComplexBinary::Divide => drop(black_box((&left / &right).unwrap())),
-        }));
-    }
-    if id == "complex.norm_squared" {
-        let value = Complex::new(real("7/13"), real("-11/17"));
-        return Some(Box::new(move || {
-            drop(black_box(value.norm_squared()));
-        }));
-    }
-    None
 }
 
 /// Use the timing closures for every projected vector or matrix result.

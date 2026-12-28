@@ -77,6 +77,42 @@ contract questions distinct. Record any later successful retest
 beside the affected ID with its revision. Adapter errors and timing
 mismatches belong in the comparison records.
 
+## Cartesian complex arithmetic
+
+[The oracle](src/complex.rs) takes rational pairs in real, imaginary
+order. For example, dividing (8, 10) by (0, −2) gives (−5, 4).
+A valid zero divisor gives −3. An invalid fraction such as `1/0`
+gives −4 even in the divisor. The adapter checks the operation
+selector before parsing and publishes both outputs together.
+
+[Both native paths](cpp/complex_inputs.h) call CORE's Cartesian
+operators. Addition and subtraction use compound assignment on
+fresh components. With default reference counting, the binary
+operators would mutate a shared copy. If detaching that copy
+throws, CORE drops one reference too early. See A1 in the
+[upstream report](CORE_BUG_REPORT.md). The [allocation tests](tests/native_allocations.cpp)
+exercise refused allocations in the one-shot queries and retry on
+the same retained addition and subtraction fixtures. These checks
+cover throwing C++ allocations. GMP failures can terminate the
+process. The rest of CORE may also use shared copies.
+
+The [fixture table](src/complex_benchmark.rs) records reduced
+fractions for all five [checked workloads](../../docs/MIGRATIONS.md#cartesian-complex-arithmetic-2026-12-28).
+For a product of (a, b) and (c, d), expect (ac − bd, ad + bc).
+For a quotient, divide (ac + bd, bc − ad) by c² + d².
+The one-shot adapter compares canonical text. Retained CORE
+compares rational values and Hyper checks exact rational normal
+forms. Neither input preparation nor fraction parsing occurs
+inside the retained loops. Quick memory mode includes the product.
+
+The squared norm a² + b² is an adapter calculation in both the
+archived and current runs. CORE's modulus would take a square
+root. For (1, 1) that would change the rational 2 to √2.
+The [linear tests](tests/linear_algebra.rs) also check a conjugate
+pair, signed denominators and recovery after invalid divisors.
+Polar functions are outside the Cartesian comparison. Z1 and Z2
+in the report exercise them directly.
+
 ## Linear projections
 
 Use [the linear module](src/linear.rs) for small, serial differential
@@ -274,7 +310,7 @@ conversion after checking its signed buffer length. A failed stream
 insertion can leave a plausible prefix, so the adapter avoids stream
 formatting. [The C receiver](cpp/exactcore_oracle.h) borrows complete
 byte ranges from the same query. For `rational_parts` they hold the
-numerator and denominator. For `complex_binary` they hold the real
+numerator and denominator. For `complex::binary` they hold the real
 and imaginary parts. All other decimal queries supply one range.
 
 The [Rust adapter](src/text.rs) validates each range, reserves the

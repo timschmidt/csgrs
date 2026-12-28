@@ -474,7 +474,7 @@ fn native_unary_zeros_follow_the_exact_input() {
 /// Keep GMP's base detection, signed denominators and legitimate zeros.
 #[test]
 fn rational_text_must_parse_before_normalization() {
-    use exactcore_hyper_comparison::{ComplexBinary, complex_binary, complex_norm_squared};
+    use exactcore_hyper_comparison::complex::{self, Binary};
     for bad in ["x", "", "1x", "1/", "0/0", "4/00", "7/-0", "1\0", "1\0/2"] {
         assert_eq!(rational_parts(bad).unwrap_err().status, -4, "{bad:?}");
         assert_eq!(rational_compare("0", bad).unwrap_err().status, -2);
@@ -492,12 +492,12 @@ fn rational_text_must_parse_before_normalization() {
         );
         assert_eq!(expr_floor_ceil(false, bad).unwrap_err().status, -4);
         assert_eq!(
-            complex_binary(ComplexBinary::Add, ("0", "0"), (bad, "1"))
+            complex::binary(Binary::Add, ("0", "0"), (bad, "1"))
                 .unwrap_err()
                 .status,
             -4
         );
-        assert_eq!(complex_norm_squared("1", bad).unwrap_err().status, -4);
+        assert_eq!(complex::norm_squared(("1", bad)).unwrap_err().status, -4);
         assert!(expr_unary(ExprUnary::Negate, bad, 0).is_nan());
         assert!(expr_binary(ExprBinary::IntegerPower, "2", bad, 2).is_nan());
         assert_eq!(expr_sign_unary(ExprUnary::Sin, bad, 0), -2);

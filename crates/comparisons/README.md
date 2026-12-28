@@ -281,6 +281,11 @@ algorithmic contracts can differ, as detailed in the retained report.
 
 ## Findings captured as regressions
 
+Use [Cartesian queries](INTEGRATION.md#cartesian-complex-arithmetic)
+for exact rational complex arithmetic. Both measurement tiers check
+the real and imaginary parts or the rational sum of squares.
+Polar conversions remain outside this comparison.
+
 The [CORE bug report](CORE_BUG_REPORT.md) is a standalone document
 for upstream maintainers. It includes a C++ reproducer, the tested
 revision, observed results and questions about the intended contracts.

@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Cartesian complex arithmetic (2026-12-28)
+
+In the comparison crate, import `exactcore_hyper_comparison::complex`.
+Use `complex::binary(complex::Binary::Add, left, right)` in place of
+`complex_binary(ComplexBinary::Add, left, right)`. Pass a single pair
+to `complex::norm_squared((real, imag))`. The C oracle now rejects
+unknown selectors before reading the component strings.
+
+Append `.checked` to `complex.add`, `complex.subtract`,
+`complex.multiply`, `complex.divide` and `complex.norm_squared`
+in Criterion filters and memory requests. Native fixture callers
+use `ec_benchmark_complex_new` with the operands and targets from
+the [table](../crates/comparisons/src/complex_benchmark.rs).
+The [measurement guide](../crates/comparisons/INTEGRATION.md#cartesian-complex-arithmetic)
+explains the component checks and squared norm classification.
+
 ## Vector and matrix output checks (2026-12-28)
 
 In the comparison crate, pass 3 as the first argument to

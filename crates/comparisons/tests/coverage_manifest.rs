@@ -213,6 +213,14 @@ fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
             query.id()
         );
     }
+    assert!(benchmark_source.contains("for query in COMPLEX_BENCHMARKS"));
+    for query in exactcore_hyper_comparison::complex_benchmark::COMPLEX_BENCHMARKS {
+        assert!(
+            benchmark_ids.insert(query.id().to_owned()),
+            "duplicate Cartesian case {}",
+            query.id()
+        );
+    }
     let memory_ids = COMPARABLE_OPERATION_IDS
         .iter()
         .map(|id| (*id).to_owned())
@@ -399,7 +407,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         "the independently checked three-root cubic must be recorded in the manifest"
     );
 
-    for family in ["vector-dot", "vector-norm"] {
+    for family in ["complex-norm", "vector-dot", "vector-norm"] {
         assert!(
             comparison_rows
                 .iter()
@@ -470,6 +478,11 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
             "query.hyper_runner()",
         ),
         (
+            "for query in COMPLEX_BENCHMARKS {",
+            "complex_benchmark",
+            "query.hyper_runner()",
+        ),
+        (
             "for query in VECTOR_PROJECTIONS {",
             "vector_benchmark",
             "query.hyper_runner()",
@@ -496,6 +509,8 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     benches.push_str(body);
     for symbol in declared {
         let wrappers: &[&str] = match symbol.as_str() {
+            "ec_complex_binary" => &["complex::binary"],
+            "ec_complex_norm_squared" => &["complex::norm_squared"],
             "ec_bivariate_resultant" => &["bivariate_resultant_eval"],
             "ec_triangle3_relation" => &[
                 "triangles::coplanar",
@@ -618,6 +633,26 @@ fn exhaustive_report_mentions_every_manifest_row_and_crate() {
     }
 }
 
+/// Count the two documented C surfaces from their headers. The
+/// fixture type and references to oracle calls are not constructors.
+#[test]
+fn report_counts_the_declared_oracle_and_fixture_calls() {
+    let root = project_root();
+    let oracle = fs::read_to_string(root.join("cpp/exactcore_oracle.h")).unwrap();
+    let fixtures = fs::read_to_string(root.join("cpp/exactcore_bench.h")).unwrap();
+    let report = fs::read_to_string(root.join("COMPARISON_REPORT.md")).unwrap();
+    let queries = c_oracle_symbols(&oracle).len();
+    let calls = c_oracle_symbols(&fixtures)
+        .into_iter()
+        .filter(|s| s.starts_with("ec_benchmark_") && s != "ec_benchmark_fixture")
+        .count();
+    let row = format!(
+        "| Native exactCore C ABI entry points | {} ({queries} oracle + {calls} benchmark-fixture) |",
+        queries + calls
+    );
+    assert!(report.lines().any(|line| line == row), "missing {row}");
+}
+
 /// Ensure archived measurements cannot be replayed under different contracts.
 /// Invoke the new retained checks twice to catch state changes between calls.
 #[test]
@@ -694,7 +729,7 @@ fn checked_workloads_replace_archived_ids() {
 /// Retired probes did not check results or used different setup boundaries.
 /// Reusing a name would mix distinct contracts in one measurement directory.
 #[test]
-fn checked_geometry_fixtures_replace_the_unchecked_runs() {
+fn checked_fixtures_replace_the_unchecked_runs() {
     let mut count = 0;
     for &id in COMPARABLE_OPERATION_IDS {
         if let Some(archive) = id.strip_suffix(".checked") {
@@ -722,7 +757,16 @@ fn checked_geometry_fixtures_replace_the_unchecked_runs() {
     ] {
         assert!(COMPARABLE_OPERATION_IDS.contains(&id));
     }
-    assert_eq!(count, 31);
+    for id in [
+        "complex.add.checked",
+        "complex.subtract.checked",
+        "complex.multiply.checked",
+        "complex.divide.checked",
+        "complex.norm_squared.checked",
+    ] {
+        assert!(COMPARABLE_OPERATION_IDS.contains(&id));
+    }
+    assert_eq!(count, 36);
 }
 
 /// Cross-check the August suite rows, historical counterexamples and headline.

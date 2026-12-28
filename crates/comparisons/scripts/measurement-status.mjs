@@ -21,6 +21,8 @@ export function measurementWarning(operation, tier = "retained") {
   // Checked fixtures add result validation and retain all Rust inputs.
   // The family limitations also apply to the archived measurements.
   operation = operation.replace(/\.checked$/, "");
+  // ComplexT supplies the modulus. Its square is composed from BigRat components.
+  if (operation === "complex.norm_squared") return "adapted";
   if (operation === "geometry2.circle_line" || operation === "geometry2.circle_segment" ||
       operation === "curve.line_side" || operation.startsWith("mesh.triangle_") ||
       operation === "path.circle_segment_intersection") return "divergent-family";

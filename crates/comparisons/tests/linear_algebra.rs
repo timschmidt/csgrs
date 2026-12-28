@@ -10,7 +10,8 @@ use exactcore_hyper_comparison::linear::{
 };
 use exactcore_hyper_comparison::matrix_benchmark::{self as matrices, matrix3, matrix4};
 use exactcore_hyper_comparison::{
-    ComplexBinary, complex_binary, complex_norm_squared, determinants::determinant2_projection,
+    complex::{self, Binary},
+    determinants::determinant2_projection,
 };
 use hyperlattice::{Complex, Matrix3, Matrix4, Rational, Real, Vector2, Vector3, Vector4};
 use proptest::prelude::*;
@@ -78,6 +79,8 @@ fn complex_cartesian_arithmetic_and_norm_match() {
     let cases = [
         (("1/3", "-2/5"), ("7/11", "13/17")),
         (("0", "1"), ("1", "0")),
+        (("8", "10"), ("0", "-2")),
+        (("1", "1"), ("1", "-1")),
         (("123/97", "-41/53"), ("-19/29", "23/31")),
     ];
 
@@ -85,21 +88,46 @@ fn complex_cartesian_arithmetic_and_norm_match() {
         let a = Complex::new(rr(left.0), rr(left.1));
         let b = Complex::new(rr(right.0), rr(right.1));
         let operations = [
-            (ComplexBinary::Add, &a + &b),
-            (ComplexBinary::Subtract, &a - &b),
-            (ComplexBinary::Multiply, &a * &b),
-            (ComplexBinary::Divide, (&a / &b).unwrap()),
+            (Binary::Add, &a + &b),
+            (Binary::Subtract, &a - &b),
+            (Binary::Multiply, &a * &b),
+            (Binary::Divide, (&a / &b).unwrap()),
         ];
 
         for (operation, hyper) in operations {
-            let (core_re, core_im) = complex_binary(operation, left, right).unwrap();
+            let (core_re, core_im) = complex::binary(operation, left, right).unwrap();
             assert_exact_text(&hyper.re, &core_re, &format!("{operation:?}.re"));
             assert_exact_text(&hyper.im, &core_im, &format!("{operation:?}.im"));
         }
 
-        let core_norm = complex_norm_squared(left.0, left.1).unwrap();
+        let core_norm = complex::norm_squared(left).unwrap();
         assert_exact_text(&a.norm_squared(), &core_norm, "complex norm squared");
     }
+}
+
+/// Check denominator rejection before complex zero detection, then
+/// exercise exact base conversion and division on the imaginary axis.
+#[test]
+fn cartesian_divisors_and_normalization() {
+    let a = ("010", "0xA");
+    for (b, status) in [(("0", "0/2"), -3), (("0", "1/0"), -4), (("0", "2\0"), -4)] {
+        let error = complex::binary(Binary::Divide, a, b).unwrap_err();
+        assert_eq!((error.operation, error.status), ("complex_binary", status));
+        assert_eq!(
+            complex::binary(Binary::Divide, a, ("0", "-2")).unwrap(),
+            ("-5".into(), "4".into())
+        );
+    }
+    assert_eq!(complex::norm_squared(("0", "0")).unwrap(), "0");
+    assert_eq!(complex::norm_squared(("1", "1")).unwrap(), "2");
+    assert_eq!(
+        complex::binary(Binary::Multiply, ("1", "1"), ("1", "-1")).unwrap(),
+        ("2".into(), "0".into())
+    );
+    assert_eq!(
+        complex::binary(Binary::Add, ("6/-4", "0"), ("0", "0")).unwrap(),
+        ("-3/2".into(), "0".into())
+    );
 }
 
 #[test]

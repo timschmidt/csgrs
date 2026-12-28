@@ -1342,7 +1342,7 @@ struct SweepOptions {
 const QUICK_OPERATION_IDS: &[&str] = &[
     "rational.multiply",
     "real.sqrt",
-    "complex.multiply",
+    "complex.multiply.checked",
     "vector3.cross_projection",
     "matrix4.inverse_products",
     "geometry2.line_intersection.checked",

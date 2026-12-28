@@ -1,6 +1,7 @@
 // Isolate operator new interposition from the Rust test runner and from
 // the memory profiler. The integer fixture must deliver every digit.
 #include "exactcore_oracle.h"
+#include "exactcore_bench.h"
 #include <cassert>
 #include <climits>
 #include <cstdlib>
@@ -72,6 +73,59 @@ int main() {
     assert(ec_complex_binary(0, "1", "999", "2", "1", out) == -5 && expected.calls == 1);
     expected.calls = expected.status = 0;
     assert(ec_complex_binary(0, "1", "999", "2", "1", out) == 0 && expected.calls == 1);
+    // Bad selectors never parse input. Invalid components and zero
+    // divisors must not send either half of a pair to the receiver.
+    expected.calls = 0;
+    assert(ec_complex_binary(4, "invalid", "2", "3", "4", out) == -1);
+    assert(ec_complex_binary(-1, nullptr, nullptr, nullptr, nullptr, out) == -1);
+    assert(ec_complex_binary(1, "1", "2", nullptr, "4", out) == -4);
+    assert(ec_complex_binary(3, "1", "2", "0", "0/2", out) == -3);
+    assert(ec_complex_binary(3, "1", "2", "0", "1/0", out) == -4);
+    assert(ec_complex_norm_squared("2", nullptr, out) == -4);
+    assert(expected.calls == 0);
+    // Refuse every successive allocation, including the second render.
+    // Only a retry that delivers both complete decimal strings can pass.
+    for (int op = 0; op < 4; ++op) {
+        expected = {text, text, 0, 0};
+        failures = 0;
+        for (int i = 0; i < 64; ++i) {
+            remaining = i;
+            const int status = ec_complex_binary(op, text, text, op < 2 ? "0" : "1", "0", out);
+            remaining = -1;
+            if (status == 0) break;
+            assert(status == -5 && expected.calls == 0);
+            ++failures;
+        }
+        assert(failures > 0 && expected.calls == 1);
+    }
+    expected = {"25", nullptr, 0, 255};
+    assert(ec_complex_norm_squared("-3", "4", out) == 255 && expected.calls == 1);
+    expected.calls = expected.status = 0;
+    for (int i = 0; i < 32; ++i) {
+        remaining = i;
+        const int status = ec_complex_norm_squared("-3", "4", out);
+        remaining = -1;
+        if (status == 0) break;
+        assert(status == -5 && expected.calls == 0);
+    }
+    assert(expected.calls == 1);
+    expected.calls = 0;
+    assert(ec_complex_norm_squared("-3", "4", out) == 0 && expected.calls == 1);
+
+    // Retained compound assignments must leave both operands usable
+    // after a refused copy. Retry on the very same fixture each time.
+    const char *parts[] = {"3", "4", "0", "0", "3", "4"};
+    for (int op = 0; op < 2; ++op) {
+        ec_benchmark_fixture *f = ec_benchmark_complex_new(op, 6, parts);
+        assert(f);
+        for (int i = 0; i < 2; ++i) {
+            remaining = i;
+            assert(ec_benchmark_fixture_run(f, 1) == -2);
+            assert(remaining == -1);
+            assert(ec_benchmark_fixture_run(f, 2) == 0);
+        }
+        ec_benchmark_fixture_free(f);
+    }
     assert(ec_rational_parts("1/2", {nullptr, check}) == -1);
     assert(ec_rational_parts("1/2", {&expected, nullptr}) == -1);
     assert(ec_polynomial_eval(nullptr, 1, 0, out) == -1);

@@ -44,7 +44,7 @@ require both exact identity products on every iteration.
 
 The same review date includes a [planar segment correction](INTEGRATION.md#planar-line-and-segment-observations).
 A collapsed operand inside another segment exposed a dimension error.
-The headline counts include this divergence and all seven entry points
+The headline counts include this divergence and all nine entry points
 in the [retained fixture header](cpp/exactcore_bench.h).
 
 The [planar metrics](INTEGRATION.md#planar-metrics) review reproduced
@@ -80,8 +80,8 @@ There is a substantial, useful common kernel. exactCore and Hyper agree througho
 the tested domains for exact rational arithmetic, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 43 match
-directly, 7 match through explicit adapters, 14 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 42 match
+directly, 8 match through explicit adapters, 14 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -111,11 +111,11 @@ The historical counterexample table below identifies later changes in test statu
 | Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
 | Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 43 (66.2% of all rows) |
-| Adapted/convention matches | 7 (10.8%) |
+| Direct matches | 42 (64.6% of all rows) |
+| Adapted/convention matches | 8 (12.3%) |
 | Known divergences | 14 (21.5%) |
 | Unsafe blocked family | 1 (1.5%) |
-| Native exactCore C ABI entry points | 63 (56 oracle + 7 benchmark-fixture) |
+| Native exactCore C ABI entry points | 65 (56 oracle + 9 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
 | Ignored counterexample tests | 19 |
 | Paired benchmark cases | 160 (480 Criterion functions across three tiers) |
@@ -349,8 +349,8 @@ compares every projected entry against its expected integer.
 
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
-| `complex-binary` | matched | `ComplexT + - * /` | `Complex` operators | Exact rational real and imaginary components agree |
-| `complex-norm` | matched | squared modulus | `Complex::norm_squared` | Exact rational result agrees |
+| `complex-binary` | matched | `ComplexT += -= * /` | `Complex` operators | Exact rational real and imaginary components agree |
+| `complex-norm` | adapted | BigRat component products and sum | `Complex::norm_squared` | Exact rational result agrees |
 | `vector-dot` | adapted | rational product sum | `Vector2/3/4::dot` | The pinned dot templates are ambiguous. The adapter projects the sum once. |
 | `vector-binary` | matched | vector addition/subtraction | fixed-vector operators | Components agree in dimensions 2, 3 and 4 |
 | `vector-cross` | matched | 3D cross product | `Vector3::cross` | Projected components agree on the fixed triples |
@@ -479,7 +479,11 @@ Enabled by feature `path`. Evidence: [`tests/paths.rs`](tests/paths.rs) and
 
 The [running CORE bug report](CORE_BUG_REPORT.md) rechecks findings
 against an identified revision without the adapter. It also covers
-plane distances and constructors and the vector template failures.
+plane distances, constructors, vector template failures, polar
+arithmetic and shared rational ownership after allocation failure.
+[Cartesian arithmetic](INTEGRATION.md#cartesian-complex-arithmetic)
+checks every component. The squared norm is an adapter calculation
+in both the original measurements and the checked runs.
 The dossier below records the original comparison scope.
 
 Impact labels describe likely mathematical/API consequences, not a security score.
@@ -715,7 +719,7 @@ binding for exactCore.
 | **Total** | all features | **160** | **Each case has adapter exactCore, retained exactCore, and Hyper functions** |
 
 After the inventory audit, all 160 pairs were measured in two pinned Criterion
-campaigns. The original
+campaigns. The following totals use the original classifications. The original
 [`adapter benchmark report`](BENCHMARK_REPORT.md) includes one-shot C-ABI
 parsing, native input construction, serialization, and per-operation FFI. Hyper
 won 122 of its 123 semantically matched rows. The upgraded

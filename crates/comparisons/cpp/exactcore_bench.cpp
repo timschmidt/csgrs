@@ -23,6 +23,7 @@
 #undef double
 #undef long
 
+#include "complex_inputs.h"
 #include "empty_circle_complex.h"
 #include "exactcore_bench.h"
 #include "linear_inputs.h"
@@ -386,46 +387,9 @@ ec_benchmark_fixture *expr_fixture(const std::string &id) {
   return 0;
 }
 
-struct ComplexState {
-  ComplexT<CORE::BigRat> left;
-  ComplexT<CORE::BigRat> right;
-
-  ComplexState()
-      : left(rational(7, 13), rational(-11, 17)),
-        right(rational(19, 23), rational(29, 31)) {}
-};
-
-ec_benchmark_fixture *complex_fixture(const std::string &id) {
-  if (!begins_with(id, "complex."))
-    return 0;
-  const std::shared_ptr<ComplexState> state(new ComplexState());
-  if (is(id, "complex.add"))
-    return fixture([state]() {
-      const ComplexT<CORE::BigRat> result = state->left + state->right;
-      benchmark_observe(result);
-    });
-  if (is(id, "complex.subtract"))
-    return fixture([state]() {
-      const ComplexT<CORE::BigRat> result = state->left - state->right;
-      benchmark_observe(result);
-    });
-  if (is(id, "complex.multiply"))
-    return fixture([state]() {
-      const ComplexT<CORE::BigRat> result = state->left * state->right;
-      benchmark_observe(result);
-    });
-  if (is(id, "complex.divide"))
-    return fixture([state]() {
-      const ComplexT<CORE::BigRat> result = state->left / state->right;
-      benchmark_observe(result);
-    });
-  if (is(id, "complex.norm_squared"))
-    return fixture([state]() {
-      const CORE::BigRat result = state->left.re() * state->left.re() +
-                                  state->left.im() * state->left.im();
-      benchmark_observe(result);
-    });
-  return 0;
+// Each pair is real first. The checked constructor validates arity.
+comparison_input::Cartesian cartesian(const char *const *parts) {
+  return {comparison_input::rational(parts[0]), comparison_input::rational(parts[1])};
 }
 
 // Construct the operands in their final storage. Copying a lambda that
@@ -1311,8 +1275,6 @@ ec_benchmark_fixture *make_fixture(const std::string &id) {
     return result;
   if (ec_benchmark_fixture *result = expr_fixture(id))
     return result;
-  if (ec_benchmark_fixture *result = complex_fixture(id))
-    return result;
   if (is(id, "vector2.wedge_projection")) {
     static const std::int64_t wedge[] = {0, 0, 3, -4, 7, 11};
     return determinant2_fixture(wedge, 61);
@@ -1403,6 +1365,35 @@ ec_benchmark_vector_projection_new(std::size_t count, const std::int64_t *left,
     const auto b = comparison_linear::vector(right, n);
     return fixture([a, b, check]() {
       check(comparison_linear::dot_projection(a, b));
+    });
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+extern "C" ec_benchmark_fixture *
+ec_benchmark_complex_new(int operation, std::size_t count, const char *const *parts) {
+  if (!parts || operation < 0 || operation > 4 || count != (operation == 4 ? 3u : 6u))
+    return nullptr;
+  try {
+    const auto a = cartesian(parts);
+    if (operation == 4) {
+      const auto expected = comparison_input::rational(parts[2]);
+      return fixture([a, expected]() {
+        const auto result = comparison_input::norm_squared(a);
+        if (result != expected)
+          throw std::runtime_error("unexpected squared norm");
+        benchmark_observe(result);
+      });
+    }
+    const auto b = cartesian(parts + 2);
+    if (operation == 3 && b == CORE::BigRat(0)) return nullptr;
+    const auto expected = cartesian(parts + 4);
+    return fixture([a, b, operation, expected]() {
+      const auto result = comparison_input::combine(operation, a, b);
+      if (result != expected)
+        throw std::runtime_error("unexpected Cartesian result");
+      benchmark_observe(result);
     });
   } catch (...) {
     return nullptr;

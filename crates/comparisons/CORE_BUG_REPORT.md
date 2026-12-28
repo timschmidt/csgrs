@@ -6,9 +6,10 @@ the end uses the upstream C++ API directly. It requires no Rust
 code or comparison adapter.
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
-the serial reproducer found 31 failed checks and passed two
+the serial reproducer found 35 failed checks and passed two
 controls. Several checks exercise the same underlying problem.
-Two separate template instantiations failed to compile. Two
+A separate allocation probe found a reference count of 1 for two owners.
+Three separate template instantiations failed to compile. Two
 invalid-input probes exited the calling process. The table IDs
 match the program output. The counts include the contract questions
 below. All results refer to the pinned revision.
@@ -42,6 +43,33 @@ uses the enclosing scalar type for the return value. The free
 template uses its own type parameter. This also breaks
 `VectorT<CORE::Expr>::norm()` at line 304. The two compile-only
 commands below isolate the calls.
+
+**Z1.** `ComplexT<double>::arg()` in `inc/CORE/ComplexT.h:78–89`
+loses the quadrant when it takes the arctangent of the ratio.
+For −1−i it gives π/4 instead of 5π/4. For 1−i it gives 3π/4
+instead of 7π/4. The polar conversion at lines 201–204 uses that
+angle. Converting −1 to polar and back gives +1. Even subtracting
+the positive real polar values 1 and 2 produces a real part of
++1. The subtraction at lines 287–294 goes through Cartesian form
+and then converts the negative answer back. The checks below use
+quadrant bounds and signs, so they tolerate ordinary rounding.
+
+**Z2.** The polar equality overload for a scalar at
+`inc/CORE/ComplexT.h:305–307` uses `mod` as a value. GCC reports
+an invalid use of the member function when comparing
+`PolarComplexT<double>(1.0)` with `1.0`. Use the
+`CHECK_POLAR_EQUAL` command below to isolate the instantiation.
+
+**A1.** In the default reference-counted build,
+`inc/CORE/RefCounting.h:48–52` decrements the shared count before
+allocating a copy. If that allocation throws, two live `BigRat`
+objects still point at the same representation with count 1.
+Destruction of either can leave the other dangling. This surfaced
+in `ComplexT<BigRat>` addition with a refused allocation. The
+separate probe below exercises just the scalar and exits before
+destruction on failure. A possible fix is to allocate the copy
+first, then decrement the original count and install the new
+pointer. A retry should change only the requesting value.
 
 ## Geometry
 
@@ -113,19 +141,26 @@ g++ "${flags[@]}" core.cpp "${sources[@]}" -lmpfr -lgmp -o core-check
 Run the following commands individually in the same shell.
 The ordinary test returns 1 if any check fails. Run the two
 constructor probes separately because the process exits inside
-CORE. The last two commands should compile on a corrected build.
+CORE. The last three commands should compile on a corrected build.
 
 ```bash
 ./core-check
 ./core-check flat
 ./core-check repeat point
+g++ "${flags[@]}" -DCHECK_COPY core.cpp "${sources[@]}" -lmpfr -lgmp -o copy-check
+./copy-check
 g++ "${flags[@]}" -DCHECK_DOT -fsyntax-only core.cpp
 g++ "${flags[@]}" -DCHECK_NORM -fsyntax-only core.cpp
+g++ "${flags[@]}" -DCHECK_POLAR_EQUAL -fsyntax-only core.cpp
 ```
 
 ```cpp
+#include <cmath>
+#include <cstdlib>
+#include <new>
 #include <iostream>
 #include <CORE/CORE.h>
+#include <CORE/ComplexT.h>
 #include <CORE/geometry2d.h>
 #include <CORE/geometry3d.h>
 #include <CORE/linearAlgebraT.h>
@@ -133,6 +168,33 @@ g++ "${flags[@]}" -DCHECK_NORM -fsyntax-only core.cpp
 #undef double
 #undef long
 
+#ifdef CHECK_COPY
+static bool refuse = false;
+void *operator new(std::size_t size) {
+    if (refuse) {
+        refuse = false;
+        throw std::bad_alloc();
+    }
+    if (void *p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { std::free(p); }
+
+int main() {
+    CORE::BigRat a(3), b(a);
+    if (a.get_rc() != 2) return 2;
+    refuse = true;
+    try {
+        b += a;
+        return 2;
+    } catch (const std::bad_alloc&) {
+        std::cout << "A1 owners " << a.get_rc() << " expected 2" << std::endl;
+        if (a.get_rc() != 2 || b.get_rc() != 2) std::_Exit(1);
+    }
+    b += a;
+    return a == 3 && b == 6 ? 0 : 1;
+}
+#else
 static int failures = 0;
 
 template<class T>
@@ -148,6 +210,9 @@ int main(int argc, char**) {
     using M = MatrixT<R>;
     using Z = CORE::BigInt;
     using P = CORE::Polynomial<Z>;
+#ifdef CHECK_POLAR_EQUAL
+    (void)(PolarComplexT<double>(1.0) == 1.0);
+#endif
 #ifdef CHECK_DOT
     VectorT<R> a(3), b(3);
     (void)dotProduct(a,b);
@@ -161,6 +226,16 @@ int main(int argc, char**) {
         Circle2d invalid(o, x, argc == 2 ? Point2d(2,0) : o);
         return 0;
     }
+
+    const double pi = std::acos(-1.0);
+    const double third = ComplexT<double>(-1,-1).arg();
+    const double fourth = ComplexT<double>(1,-1).arg();
+    check("Z1 third quadrant", third > pi && third < 1.5*pi, 1);
+    check("Z1 fourth quadrant", fourth > 1.5*pi && fourth < 2*pi, 1);
+    const PolarComplexT<double> negative(ComplexT<double>(-1,0));
+    check("Z1 negative real round trip", negative.re() < 0, 1);
+    const PolarComplexT<double> one(1.), two(2.);
+    check("Z1 polar subtraction", (one-two).re() < 0, 1);
 
     R entries[] = {0,0,-1, 0,1,0, 1,0,0};
     M a3(3,3,entries), b3(3);
@@ -227,4 +302,5 @@ int main(int argc, char**) {
     std::cout << failures << " failed checks\n";
     return failures != 0;
 }
+#endif
 ```

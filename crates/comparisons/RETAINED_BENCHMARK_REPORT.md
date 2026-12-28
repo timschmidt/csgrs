@@ -1,5 +1,10 @@
 # exactCorelib / Hyper retained-native benchmark comparison
 
+Archived Cartesian workloads omitted the per-iteration checks
+in the [current runs](INTEGRATION.md#cartesian-complex-arithmetic).
+The squared norm uses CORE rational products and a sum in the
+adapter. Historical aggregates retain the original classification.
+
 Archived vector sums, differences, cross products and matrix
 arithmetic, transposes and determinants projected only the one-shot
 CORE result. Both retained loops stopped at native objects.
@@ -320,7 +325,7 @@ explicitly as the fourth argument when desired.
 | `complex.add` | matched | 146.08 ns [145.87 ns, 146.32 ns] | 50.30 ns [50.18 ns, 50.45 ns] | Hyper 2.90× | hyper |
 | `complex.divide` | matched | 909.34 ns [907.94 ns, 911.13 ns] | 234.33 ns [234.08 ns, 234.92 ns] | Hyper 3.88× | hyper |
 | `complex.multiply` | matched | 495.85 ns [494.43 ns, 497.57 ns] | 440.41 ns [439.83 ns, 445.51 ns] | Hyper 1.13× | hyper |
-| `complex.norm_squared` | matched | 147.31 ns [147.15 ns, 147.60 ns] | 99.69 ns [99.47 ns, 99.89 ns] | Hyper 1.48× | hyper |
+| `complex.norm_squared` | adapted | 147.31 ns [147.15 ns, 147.60 ns] | 99.69 ns [99.47 ns, 99.89 ns] | Hyper 1.48× | hyper |
 | `complex.subtract` | matched | 151.77 ns [151.61 ns, 151.89 ns] | 49.98 ns [49.69 ns, 53.21 ns] | Hyper 3.04× | hyper |
 | `curve.circle_circle_relation` | adapted | 295.43 ns [294.73 ns, 296.29 ns] | 545.60 ns [542.46 ns, 551.30 ns] | exactCore 1.85× | exactCore |
 | `curve.circle_point_distance` | matched | 124.73 ns [124.61 ns, 124.93 ns] | 503.30 ns [501.36 ns, 534.41 ns] | exactCore 4.04× | exactCore |

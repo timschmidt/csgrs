@@ -25,6 +25,7 @@
 #undef double
 #undef long
 
+#include "complex_inputs.h"
 #include "empty_circle_complex.h"
 #include "exactcore_oracle.h"
 #include "linear_inputs.h"
@@ -70,15 +71,7 @@ int text_query(OracleTextReceiver out, Query query) {
     }
 }
 
-CORE::BigRat rational(const char *text) {
-    // The pinned string constructor discards the parse status and calls
-    // canonicalize even on a zero denominator. Keep its GMP base detection.
-    CORE::BigRat value;
-    if (!text || value.set(text, 0) != 0 || mpz_sgn(mpq_denref(value.mp())) == 0)
-        throw std::invalid_argument("invalid rational input");
-    value.canonicalize();
-    return value;
-}
+using comparison_input::rational;
 
 CORE::Expr expression(const char *text) {
     return CORE::Expr(rational(text));
@@ -369,19 +362,11 @@ extern "C" int ec_complex_binary(
     const char *bi,
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
-        const ComplexT<CORE::BigRat> a(rational(ar), rational(ai));
-        const ComplexT<CORE::BigRat> b(rational(br), rational(bi));
-        ComplexT<CORE::BigRat> result;
-        switch (operation) {
-            case 0: result = a + b; break;
-            case 1: result = a - b; break;
-            case 2: result = a * b; break;
-            case 3:
-                if (b == CORE::BigRat(0)) return -3;
-                result = a / b;
-                break;
-            default: return -1;
-        }
+        if (operation < 0 || operation > 3) return -1;
+        const comparison_input::Cartesian a(rational(ar), rational(ai));
+        const comparison_input::Cartesian b(rational(br), rational(bi));
+        if (operation == 3 && b == CORE::BigRat(0)) return -3;
+        const auto result = comparison_input::combine(operation, a, b);
         const std::string real = render(result.re());
         return publish(out, real, render(result.im()));
     });
@@ -392,9 +377,8 @@ extern "C" int ec_complex_norm_squared(
     const char *imag,
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
-        const CORE::BigRat re = rational(real);
-        const CORE::BigRat im = rational(imag);
-        return publish(out, render(re * re + im * im));
+        const comparison_input::Cartesian z(rational(real), rational(imag));
+        return publish(out, render(comparison_input::norm_squared(z)));
     });
 }
 

@@ -17,6 +17,12 @@ test("polynomial and geometric eligibility survives Criterion report generation"
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "csgrs-criterion-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const expected = {
+    "complex.norm_squared": "adapted",
+    "complex.norm_squared.checked": "adapted",
+    "complex.add.checked": "matched",
+    "complex.subtract.checked": "matched",
+    "complex.multiply.checked": "matched",
+    "complex.divide.checked": "matched",
     "matrix3.inverse": "historical-mismatch",
     "matrix4.inverse": "historical-mismatch",
     "matrix3.determinant": "divergent-family",
@@ -166,6 +172,7 @@ test("both memory tables qualify archived polynomial and geometry workloads", ()
     check("matrix" + order + ".determinant", "divergent-family");
   }
   for (const id of arrays) check(id, "historical-proxy");
+  check("complex.norm_squared", "adapted");
   check("polynomial.derivative", "historical-proxy");
   check("polynomial.gcd", "historical-proxy");
   check("polynomial.square_free", "historical-proxy");

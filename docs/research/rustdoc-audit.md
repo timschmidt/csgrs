@@ -64632,6 +64632,97 @@ Local evidence branch `rustdoc-linear-projections-20261228` at
 `7752004ae189ead6082261a56a2d8f9f69a5f145` retains `docs/evidence/2026-12-28-linear-projections`
 (118 files, 613,212 bytes, digest `0501adc607a9a55990bdd2071397a35f335d212c679df291ce73d7ebc504bdb4`).
 
+## Cartesian complex arithmetic (28 December 2026)
+
+Followed [linear output checks](#vector-and-matrix-output-checks-28-december-2026)
+through the Cartesian oracle, both measurement tiers and the
+allocation boundary. Under P6, P28–30 and P35–37, the comparison
+harness owns exact fraction transport, refusal handling, target
+checks and workload descriptions. The domain here is small pairs
+of GMP rational strings used serially.
+
+**Reproduction.** On `da70d77fb`, the four binary operations and
+sum of squares agreed with independent fraction arithmetic. An
+invalid selector was masked by malformed input. The native
+allocation probe aborted after refusing a shared copy during
+addition. Two manifest tests and two Node cases failed on
+squared norm classification and the ABI inventory.
+
+Reviewed all of `crates/comparisons/src/complex.rs` and
+`crates/comparisons/src/text.rs`, the former wrappers and fixture
+dispatch in `crates/comparisons/src/lib.rs`, and Cartesian calls in
+`crates/comparisons/cpp/exactcore_oracle.cpp` and
+`crates/comparisons/cpp/exactcore_oracle.h`. The C entry rejects
+unknown operations before reading operands. Both tiers use
+`crates/comparisons/cpp/complex_inputs.h` for parsing, validation,
+independent writable components and arithmetic. The [caller changes](../MIGRATIONS.md#cartesian-complex-arithmetic-2026-12-28)
+use one pair per operand. Checked the affected cases in
+`crates/comparisons/tests/scalars.rs`,
+`crates/comparisons/tests/linear_algebra.rs`,
+`crates/comparisons/tests/oracle_storage.rs` and
+`crates/comparisons/tests/native_allocations.cpp`. Covered
+imaginary divisors, conjugation, signed denominators, cancellation
+to zero, malformed fractions, refusal of each successive allocation
+in the text calls and retry on the same retained inputs. GMP
+termination remains outside the contract.
+
+Reviewed all of `crates/comparisons/src/complex_benchmark.rs`,
+including intentionally corrupted targets and test expansions.
+Followed the operations through `crates/hyperlattice/src/complex.rs`
+and exact fraction observation in
+`crates/hyperreal/src/real/arithmetic/facts.rs`. Checked retained
+construction in `crates/comparisons/cpp/exactcore_bench.cpp` and
+`crates/comparisons/cpp/exactcore_bench.h`, both registrations in
+`crates/comparisons/benches/comparable.rs` and
+`crates/comparisons/src/memory_operations.rs`, and IDs in
+`crates/comparisons/src/operation_catalog.rs` and
+`crates/comparisons/src/bin/memory_sweep.rs`.
+The [measurement record](feature-tradeoffs.md#cartesian-complex-arithmetic-28-december-2026)
+separates retained target costs from operation traffic.
+
+Checked `crates/comparisons/tests/coverage_manifest.rs` against
+`crates/comparisons/coverage/comparable-api.tsv` and
+`crates/comparisons/COMPARISON_REPORT.md`. Counted 56 oracle and
+nine fixture calls from the headers. Checked timing and memory
+output with `crates/comparisons/scripts/measurement-status.mjs`
+and `crates/comparisons/scripts/test-analyze-criterion.mjs`.
+The squared norm uses rational products and a sum in the adapter.
+Qualified the archived rows and retained the original aggregates.
+See the [guide](../../crates/comparisons/INTEGRATION.md#cartesian-complex-arithmetic).
+
+**Upstream record.** Rebuilt the embedded C++ program from
+`crates/comparisons/CORE_BUG_REPORT.md` against
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838` without the adapter.
+Added Z1 for angle quadrants, round trip and polar subtraction,
+Z2 for scalar equality failing to compile and A1 for a failed
+copy reducing the reported owner count from two to one. Reviewed
+the relevant CORE templates and reference counting. Recorded 35
+failed observations including contract questions and two passing
+controls, three negative compilations, two process exits on
+invalid circle inputs and the separate owner count probe.
+
+**Validation.** Serialized comparison tests passed 217 with 18
+ignored under all features and 175 with 13 ignored by default.
+Targeted release tests passed 105 with one ignored. Passed 417
+benchmark smoke cases, all 13 quick workloads on both sides,
+20 Node and 26 Python tests including an optimized repeat,
+all-target all-feature comparison Clippy with warnings denied,
+formatting, 14 interval and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 512 library declarations, 41 fields, 44 private and 35
+public derived methods and links on 364 private and 209 public
+pages. Checked 152 worker declarations, 49 fields, 19 derived
+methods and links on 76 pages. Checked test and benchmark JSON
+and matched 120 registrations across six targets. Matched 115
+integration digests and 1,265 documented block locals. Of
+103,493 parsed declarations, 101,685 had literal documentation,
+1,805 used inner module documentation and three included READMEs.
+Semantic review remains open.
+
+Local evidence branch `rustdoc-complex-arithmetic-20261228` at
+`c3c966ef755cc1a4922f8335b73300c6a6d77823` retains `docs/evidence/2026-12-28-complex-arithmetic`
+(118 files, 430,296 bytes, digest `d22eaae506726c9fd426bbeeb7f6b4c8bf52a2c1f25c9974ca7af6af0c75e0a7`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64642,9 +64733,9 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [linear output checks](#vector-and-matrix-output-checks-28-december-2026)
-into complex arithmetic, including parsing, division by zero,
-paired output and retained operations in `crates/comparisons/src/lib.rs`,
+actually run for each adapter. Follow [Cartesian arithmetic](#cartesian-complex-arithmetic-28-december-2026)
+into rational and real scalar queries, including shared storage,
+exact outputs and retained operations in `crates/comparisons/src/lib.rs`,
 `crates/comparisons/cpp/exactcore_oracle.cpp` and
 `crates/comparisons/cpp/exactcore_bench.cpp`. Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)

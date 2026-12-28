@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Cartesian complex arithmetic (28 December 2026)
+
+**Keep the exact targets and independent component copies.**
+The [Cartesian review](rustdoc-audit.md#cartesian-complex-arithmetic-28-december-2026)
+reproduced a native abort after a failed shared copy. Separate
+components allow retry. Both libraries now check the expected
+fraction for each result component on every iteration.
+
+Tracked live fixture bytes in isolated debug workers changed as
+follows from `da70d77fb` to the checked workloads. The four binary
+operations have identical setup sizes within each implementation.
+
+| Workload | CORE | Hyper |
+| --- | --- | --- |
+| Binary operations | 304 → 496 | 616 → 840 |
+| Squared norm | 304 → 248 | 304 → 416 |
+
+The native norm fixture now omits the second operand. Over eight
+iterations of each case, operation allocation and reallocation
+traffic, peak growth and residual bytes were unchanged on each
+side. Native residuals were zero. Hyper residuals ranged from
+312 to 1,952 bytes. The two development objects for the oracle
+and retained loop decreased in text by 1,209 and 2,052 bytes
+respectively with GCC 14.2.0. These are different workloads.
+The short Criterion runs check reporting and support no speed
+claim. Revisit setup storage if the fixture domain grows.
+
 ### Vector and matrix output checks (28 December 2026)
 
 **Keep shared binary inputs.** The [linear review](rustdoc-audit.md#vector-and-matrix-output-checks-28-december-2026)

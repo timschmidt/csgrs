@@ -8,8 +8,8 @@ real-binary	matched	Expr + - * / integer power	Real arithmetic and powi_i64	hype
 real-constants	matched	CORE pi and e	Real::pi and Real::e	hyperreal	ec_expr_constant	tests/scalars.rs	benches/comparable.rs	Evaluated at common tolerance
 real-sign	matched	Expr sign with rational zero witnesses	Real refine_sign_until	hyperreal	ec_expr_sign_unary	tests/scalars.rs	benches/comparable.rs	Signed underflow regression and explicit refusal on conditional native zero
 real-integer-rounding	matched	floor and ceil of Expr	Real floor_certified and ceil_certified	hyperreal	ec_expr_floor_ceil	tests/scalars.rs	benches/comparable.rs	Exact integer text output
-complex-binary	matched	ComplexT + - * /	Complex operator traits	hyperlattice	ec_complex_binary	tests/linear_algebra.rs	benches/comparable.rs	Exact rational real and imaginary parts
-complex-norm	matched	ComplexT norm squared	Complex::norm_squared	hyperlattice	ec_complex_norm_squared	tests/linear_algebra.rs	benches/comparable.rs	Exact rational output
+complex-binary	matched	ComplexT += -= * /	Complex operator traits	hyperlattice	ec_complex_binary	tests/linear_algebra.rs	benches/comparable.rs	Exact rational real and imaginary parts
+complex-norm	adapted	BigRat component products and sum	Complex::norm_squared	hyperlattice	ec_complex_norm_squared	tests/linear_algebra.rs	benches/comparable.rs	Exact rational output
 vector-dot	adapted	Rational dot product composed from VectorT components	Vector2 Vector3 Vector4 dot	hyperlattice	ec_vector_dot_projection	tests/linear_algebra.rs	benches/comparable.rs	Ambiguous CORE dotProduct templates. The adapter projects the completed rational sum.
 vector-binary	matched	Vector + and -	Vector2 Vector3 Vector4 operator traits	hyperlattice	ec_vector_binary_projection	tests/linear_algebra.rs	benches/comparable.rs	Check every projected component in dimensions 2, 3 and 4
 vector-cross	matched	Vector cross product	Vector3::cross	hyperlattice	ec_vector_cross3_projection	tests/linear_algebra.rs	benches/comparable.rs	Check all three projected entries of left cross right

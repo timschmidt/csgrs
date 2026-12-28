@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 use std::hint::black_box;
 
 use criterion::Criterion;
+use exactcore_hyper_comparison::complex_benchmark::COMPLEX_BENCHMARKS;
 use exactcore_hyper_comparison::linear::{InverseCheck, bareiss_inverse_projection};
 use exactcore_hyper_comparison::linear_benchmark::LINEAR_PROJECTIONS;
 use exactcore_hyper_comparison::lines::{
@@ -21,9 +22,9 @@ use exactcore_hyper_comparison::metrics::{
 };
 use exactcore_hyper_comparison::vector_benchmark::{self as vectors, VECTOR_PROJECTIONS};
 use exactcore_hyper_comparison::{
-    ComplexBinary, ExprBinary, ExprUnary, RELATION_BENCHMARKS, RationalBinary, RationalUnary,
-    RealRootCount, TriangleBenchmark, bivariate_eval, bivariate_resultant_eval, complex_binary,
-    complex_norm_squared, cubic_benchmark, determinant_benchmark as checks,
+    ExprBinary, ExprUnary, RELATION_BENCHMARKS, RationalBinary, RationalUnary, RealRootCount,
+    TriangleBenchmark, bivariate_eval, bivariate_resultant_eval, cubic_benchmark,
+    determinant_benchmark as checks,
     determinants::{
         determinant2_projection, determinant3_projection, incircle2, orientation2, orientation3,
     },
@@ -34,7 +35,7 @@ use exactcore_hyper_comparison::{
     polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
     rational_unary,
 };
-use hyperlattice::{Complex, Point3};
+use hyperlattice::Point3;
 use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
 use hyperreal::{Rational, Real, RealSign};
 
@@ -243,32 +244,14 @@ fn scalar_benchmarks(criterion: &mut Criterion) {
 /// through four and square matrices of orders three and four. Inverse cases
 /// require a completed inverse and two exact products on each path.
 fn linear_algebra_benchmarks(criterion: &mut Criterion) {
-    let complex_left = Complex::new(real("7/13"), real("-11/17"));
-    let complex_right = Complex::new(real("19/23"), real("29/31"));
-    for (id, operation) in [
-        ("complex.add", ComplexBinary::Add),
-        ("complex.subtract", ComplexBinary::Subtract),
-        ("complex.multiply", ComplexBinary::Multiply),
-        ("complex.divide", ComplexBinary::Divide),
-    ] {
+    for query in COMPLEX_BENCHMARKS {
         pair(
             criterion,
-            id,
-            || complex_binary(operation, ("7/13", "-11/17"), ("19/23", "29/31")).unwrap(),
-            || match operation {
-                ComplexBinary::Add => &complex_left + &complex_right,
-                ComplexBinary::Subtract => &complex_left - &complex_right,
-                ComplexBinary::Multiply => &complex_left * &complex_right,
-                ComplexBinary::Divide => (&complex_left / &complex_right).unwrap(),
-            },
+            query.id(),
+            || query.oracle(),
+            query.hyper_runner(),
         );
     }
-    pair(
-        criterion,
-        "complex.norm_squared",
-        || complex_norm_squared("7/13", "-11/17").unwrap(),
-        || complex_left.norm_squared(),
-    );
 
     for query in VECTOR_PROJECTIONS {
         pair(

@@ -41,6 +41,11 @@ double ec_expr_constant(int operation);
 int ec_expr_sign_unary(int operation, const char *value, uint32_t root_degree);
 int ec_expr_floor_ceil(int operation, const char *value, OracleTextReceiver out);
 
+/* Read real and imaginary rational components in that order. Binary
+ * selectors are add (0), subtract (1), multiply (2) and divide (3).
+ * Reject other selectors before parsing (-1). Division by 0 + 0i gives
+ * -3 after parsing. Publish both components together. Squared norm
+ * publishes one rational sum of squares without a square root. */
 int ec_complex_binary(int operation, const char *ar, const char *ai, const char *br, const char *bi,
                       OracleTextReceiver out);
 int ec_complex_norm_squared(const char *real, const char *imag, OracleTextReceiver out);

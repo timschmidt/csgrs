@@ -1,5 +1,10 @@
 # exactCorelib / Hyper comprehensive memory comparison
 
+Archived Cartesian workloads omitted the per-iteration checks
+in the [current runs](INTEGRATION.md#cartesian-complex-arithmetic).
+The squared norm uses CORE rational products and a sum in the
+adapter. Historical aggregates retain the original classification.
+
 Archived vector sums, differences, cross products and matrix
 arithmetic, transposes and determinants projected only the one-shot
 CORE result. Both retained loops stopped at native objects.

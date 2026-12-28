@@ -37,6 +37,15 @@ ec_benchmark_fixture *ec_benchmark_vector_projection_new(size_t count, const int
                                                         const int64_t *right,
                                                         double low, double high);
 
+/* Lend count NUL-terminated GMP base-zero rational strings for setup.
+ * Add (0), subtract (1), multiply (2) and divide (3) require six entries
+ * for left, right and expected Cartesian pairs, real components first.
+ * Squared norm (4) needs three entries for the input pair and target.
+ * Return null on invalid input, zero divisor or construction failure.
+ * Each iteration compares every rational component exactly. */
+ec_benchmark_fixture *ec_benchmark_complex_new(int operation, size_t count,
+                                              const char *const *parts);
+
 /* Copy count integers per operand and outputs expected entries.
  * Vectors have 2 to 4 entries. Squares have 9 or 16 in row order.
  * Add (0) and subtract (1) accept either. Cross (2) needs two triples.

@@ -47,6 +47,8 @@ use std::rc::Rc;
 mod text;
 use text::{TextReceiver, c_string, text_output, text_pair};
 
+pub mod complex;
+pub mod complex_benchmark;
 pub mod cubic_benchmark;
 #[cfg(feature = "curve")]
 pub mod curve_benchmark;
@@ -187,21 +189,6 @@ unsafe extern "C" {
     fn ec_expr_sign_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_int;
     /// Write integer text after floor for selector zero or ceiling otherwise.
     fn ec_expr_floor_ceil(operation: c_int, value: *const c_char, out: TextReceiver) -> c_int;
-    /// Read two pairs of fraction strings and write real and imaginary outputs.
-    fn ec_complex_binary(
-        operation: c_int,
-        ar: *const c_char,
-        ai: *const c_char,
-        br: *const c_char,
-        bi: *const c_char,
-        out: TextReceiver,
-    ) -> c_int;
-    /// Write the rational sum of the squares of the two Cartesian components.
-    fn ec_complex_norm_squared(
-        real: *const c_char,
-        imag: *const c_char,
-        out: TextReceiver,
-    ) -> c_int;
     /// Write the integer value of an ascending coefficient array at x.
     fn ec_polynomial_eval(
         coefficients: *const i64,
@@ -330,6 +317,8 @@ impl PreparedBenchmark {
                 )
             };
             (native, "ec_benchmark_triangle_new")
+        } else if let Some(query) = complex_benchmark::ComplexBenchmark::find(operation_id) {
+            (query.native(), "ec_benchmark_complex_new")
         } else if let Some(query) = vector_benchmark::VectorProjection::find(operation_id) {
             (query.native(), "ec_benchmark_vector_projection_new")
         } else if let Some(query) = linear_benchmark::LinearProjection::find(operation_id) {
@@ -518,20 +507,6 @@ pub enum ExprBinary {
     IntegerPower = 4,
 }
 
-/// Cartesian complex arithmetic operations.
-#[derive(Clone, Copy, Debug)]
-#[repr(i32)]
-pub enum ComplexBinary {
-    /// Add corresponding Cartesian components.
-    Add = 0,
-    /// Subtract right components from left components.
-    Subtract = 1,
-    /// Use complex multiplication with rational components.
-    Multiply = 2,
-    /// Divide by a nonzero complex number.
-    Divide = 3,
-}
-
 /// Evaluates one exact rational operation in CORE and returns canonical text.
 pub fn rational_binary(
     operation: RationalBinary,
@@ -643,41 +618,6 @@ pub fn expr_floor_ceil(ceil: bool, value: &str) -> Result<String, OracleError> {
     text_output("expr_floor_ceil", |out| {
         // SAFETY: all terminated inputs live through the synchronous call.
         unsafe { ec_expr_floor_ceil(i32::from(ceil), value.as_ptr(), out) }
-    })
-}
-
-/// Computes one exact Cartesian complex operation.
-pub fn complex_binary(
-    operation: ComplexBinary,
-    left: (&str, &str),
-    right: (&str, &str),
-) -> Result<(String, String), OracleError> {
-    let ar = c_string(left.0, "complex_binary", -4)?;
-    let ai = c_string(left.1, "complex_binary", -4)?;
-    let br = c_string(right.0, "complex_binary", -4)?;
-    let bi = c_string(right.1, "complex_binary", -4)?;
-    text_pair("complex_binary", |out| {
-        // SAFETY: all terminated inputs live through the synchronous call.
-        unsafe {
-            ec_complex_binary(
-                operation as i32,
-                ar.as_ptr(),
-                ai.as_ptr(),
-                br.as_ptr(),
-                bi.as_ptr(),
-                out,
-            )
-        }
-    })
-}
-
-/// Computes `re² + im²` with CORE exact rationals.
-pub fn complex_norm_squared(real: &str, imag: &str) -> Result<String, OracleError> {
-    let real = c_string(real, "complex_norm_squared", -4)?;
-    let imag = c_string(imag, "complex_norm_squared", -4)?;
-    text_output("complex_norm_squared", |out| {
-        // SAFETY: all terminated inputs live through the synchronous call.
-        unsafe { ec_complex_norm_squared(real.as_ptr(), imag.as_ptr(), out) }
     })
 }
 
