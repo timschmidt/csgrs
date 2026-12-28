@@ -226,9 +226,9 @@ pub use classify::Aabb3Intersection;
 /// Separates box boundary membership from strict interior membership.
 ///
 pub use classify::Aabb3PointLocation;
-/// Compares the nearest box distance with the ball radius, including equality.
+/// Compares center distance with the sum of the radii of two closed balls.
 ///
-pub use classify::AabbSphereIntersection;
+pub use classify::BallIntersection;
 /// Distinguishes a collapsed line definition from ordinary circle contact.
 ///
 pub use classify::CircleLineRelation;
@@ -283,12 +283,6 @@ pub use classify::SegmentIntersection;
 /// Distinguishes proper hits and boundary contact from the coplanar case.
 ///
 pub use classify::SegmentTriangleIntersection;
-/// Compares center separation with the sum of radii for closed balls.
-///
-pub use classify::SphereIntersection;
-/// Locates a query by its radial distance from the given center.
-///
-pub use classify::SpherePointLocation;
 /// Reports conservative plane separation from retained directional bounds.
 ///
 pub use classify::SupportDopPlaneRelation;
@@ -646,21 +640,18 @@ pub use predicates::coplanar::projected_segment_parameter3_with_policy as projec
 /// Forms an unnormalized planar displacement from spatial endpoints.
 ///
 pub use predicates::coplanar::projected_vector3;
-/// Compares a squared radius with the squared distance to the closest box point.
+/// Classifies two closed balls, rejecting a negative radius by operand index.
 ///
-pub use predicates::distance::classify_aabb3_sphere_intersection_with_policy as classify_aabb3_sphere_intersection;
+pub use predicates::distance::classify_ball3_intersection;
 /// Tests infinite-line contact using a squared radius and handles coincident inputs.
 ///
 pub use predicates::distance::classify_circle_line2_with_policy as classify_circle_line2;
-/// Uses endpoint distances to classify segment contact with a circle boundary.
+/// Uses endpoints and, for two outside endpoints, minimum distance to the center.
 ///
 pub use predicates::distance::classify_circle_segment2_with_policy as classify_circle_segment2;
-/// Compares the query's squared radial distance with a supplied squared radius.
+/// Compares minimum squared distance from a point to a closed box with a threshold.
 ///
-pub use predicates::distance::classify_point_sphere3_with_policy as classify_point_sphere3;
-/// Tests two closed balls using their radii and returns unknown for negative input.
-///
-pub use predicates::distance::classify_sphere3_intersection_with_policy as classify_sphere3_intersection;
+pub use predicates::distance::compare_point_aabb3_distance_squared;
 /// Scales a squared threshold by the direction norm squared for a spatial line.
 ///
 pub use predicates::distance::compare_point_line3_distance_squared_with_policy as compare_point_line3_distance_squared;
@@ -679,6 +670,9 @@ pub use predicates::distance::compare_point_triangle3_distance_squared_with_poli
 /// Orders two planar distances from one anchor using only squared quantities.
 ///
 pub use predicates::distance::compare_point2_distance_squared_with_policy as compare_point2_distance_squared;
+/// Compares squared spatial point separation with a scalar threshold.
+///
+pub use predicates::distance::compare_point3_distance_squared_to_threshold;
 /// Orders two spatial distances from the same point without taking square roots.
 ///
 pub use predicates::distance::compare_point3_distance_squared_with_policy as compare_point3_distance_squared;

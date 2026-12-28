@@ -5,6 +5,43 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Closed balls and spatial distance thresholds (2026-12-28)
+
+Update the Hyperlimit calls and their argument order. In this table
+`r` and `s` are ordinary radii, `r2` is a squared radius and `p`
+is the query point. Pass the predicate policy last in every call.
+
+| Former call | Current call |
+| --- | --- |
+| `classify_sphere3_intersection(a, r, b, s, policy)` | `classify_ball3_intersection(a, r, b, s, policy)` |
+| `classify_point_sphere3(c, r2, p, policy)` | `compare_point3_distance_squared_to_threshold(c, p, r2, policy)` |
+| `classify_aabb3_sphere_intersection(lo, hi, c, r2, policy)` | `compare_point_aabb3_distance_squared(c, lo, hi, r2, policy)` |
+
+Handle the outer `Result` of the ball query first. A negative radius
+gives `PredicateError::NegativeRadius { operand }`, indexed from zero.
+An unresolved first sign still stops evaluation before the second
+radius. Match the inner `PredicateOutcome` to retain that distinction
+and the certainty of each decision. Replace `SphereIntersection` with
+`BallIntersection` and its `Touching` and `Overlapping` cases with
+`ExternalContact` and `StrictOverlap`. `Disjoint` keeps its meaning.
+The test compares center distance with the sum of the radii. For
+example, concentric balls of radii 1 and 3 overlap strictly even
+though their boundary spheres are disjoint.
+
+The point and box queries now return `PredicateOutcome<Ordering>`.
+Any real threshold is valid. Before interpreting it as a squared
+radius, establish nonnegativity and preserve that evidence.
+
+| Ordering | Former `SpherePointLocation` | Former `AabbSphereIntersection` |
+| --- | --- | --- |
+| `Less` | `Inside` | `Overlapping` |
+| `Equal` | `On` | `Touching` |
+| `Greater` | `Outside` | `Disjoint` |
+
+Use `order.is_le()` for closed-ball incidence. A zero-radius center
+inside the box gives equality. A singleton box can give less. For
+strict containment of an entire box, also check its farthest corner.
+
 ## Circle contacts and distance receipts (2026-12-28)
 
 Update matches on Hyperlimit's `CircleSegmentRelation`, including

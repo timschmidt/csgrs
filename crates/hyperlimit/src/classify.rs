@@ -151,17 +151,6 @@ pub enum TetrahedronLocation {
     OnVertex,
 }
 
-/// Location of a point relative to an explicit 3D sphere.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SpherePointLocation {
-    /// The point lies outside the sphere.
-    Outside,
-    /// The point lies on the sphere.
-    On,
-    /// The point lies inside the sphere.
-    Inside,
-}
-
 /// Relation between a 2D circle boundary and an infinite line.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CircleLineRelation {
@@ -301,48 +290,25 @@ impl SupportDopPlaneRelation {
     }
 }
 
-/// Intersection relation between two closed 3D balls, including their interiors.
+/// Relation of two closed balls by center distance and sum of radii.
 ///
-/// The producer compares center-distance squared with the squared sum of the
-/// nonnegative radii. It does not classify intersection of surface spheres or
-/// distinguish containment and internal tangency.
+/// This includes both interiors. A ball contained in another can have
+/// disjoint boundary spheres. Keep the predicate receipt with this label.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SphereIntersection {
-    /// The closed spheres have no point in common.
+pub enum BallIntersection {
+    /// The center distance exceeds the sum of the radii.
     Disjoint,
-    /// Center distance equals the sum of radii (external contact, including zero-radius cases).
-    Touching,
-    /// Center distance is less than the sum of radii, including contained overlap.
-    /// A contained zero-radius ball need not give positive intersection volume.
-    Overlapping,
+    /// The distance equals the sum. The balls share one point, including
+    /// the case of two coincident balls of radius zero.
+    ExternalContact,
+    /// The distance is strictly less than the sum. This includes containment
+    /// and internal tangency. Positive intersection volume also requires
+    /// both radii to be positive.
+    StrictOverlap,
 }
 
-impl SphereIntersection {
-    /// Returns whether the closed spheres intersect inclusively.
-    pub const fn intersects(self) -> bool {
-        !matches!(self, Self::Disjoint)
-    }
-}
-
-/// Nearest-distance relation between a closed 3D AABB and a closed ball.
-///
-/// The producer compares the center's squared distance to the box with the
-/// squared radius. Degenerate boxes and zero radius make the labels unsuitable
-/// for inferring intersection dimension or positive volume.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AabbSphereIntersection {
-    /// The box and sphere have no point in common.
-    Disjoint,
-    /// Nearest squared distance equals squared radius.
-    /// This also labels a zero-radius ball whose center is anywhere in the box.
-    Touching,
-    /// Nearest squared distance is less than squared radius.
-    /// At least one box point is in the ball's interior; the box may have zero volume.
-    Overlapping,
-}
-
-impl AabbSphereIntersection {
-    /// Returns whether the closed box and closed sphere intersect inclusively.
+impl BallIntersection {
+    /// Include every common point, even a singleton intersection.
     pub const fn intersects(self) -> bool {
         !matches!(self, Self::Disjoint)
     }

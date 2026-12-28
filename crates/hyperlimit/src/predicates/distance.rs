@@ -9,10 +9,8 @@
 
 use core::cmp::Ordering;
 
-use crate::classify::{
-    AabbSphereIntersection, CircleLineRelation, CircleSegmentRelation, SphereIntersection,
-    SpherePointLocation,
-};
+use crate::classify::{BallIntersection, CircleLineRelation, CircleSegmentRelation};
+use crate::error::PredicateError;
 use crate::geometry::{Point2, Point3};
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, PredicatePolicy, RefinementNeed};
 use crate::predicates::decision::{
@@ -255,12 +253,9 @@ pub fn compare_point_line3_distance_squared_with_policy(
         compare_reals_with_policy(&direction_norm, &0.into(), policy),
         &mut trace,
     ) {
-        Ok(Ordering::Equal) => compare_point3_distance_squared_to_threshold_with_policy(
-            point,
-            a,
-            threshold_squared,
-            policy,
-        ),
+        Ok(Ordering::Equal) => {
+            compare_point3_distance_with_rational_dispatch(point, a, threshold_squared, policy)
+        }
         Ok(_) => {
             let offset = vector3_between(a, point);
             let cross = cross3(&offset, &direction);
@@ -329,12 +324,7 @@ pub fn compare_point_segment3_distance_squared_with_policy(
     let direction_norm = norm_squared3(&direction);
     let mut trace = DecisionTrace::default();
     let endpoint_distance = |endpoint| {
-        compare_point3_distance_squared_to_threshold_with_policy(
-            point,
-            endpoint,
-            threshold_squared,
-            policy,
-        )
+        compare_point3_distance_with_rational_dispatch(point, endpoint, threshold_squared, policy)
     };
     let outcome = match decided(
         compare_reals_with_policy(&direction_norm, &0.into(), policy),
@@ -520,206 +510,141 @@ pub fn compare_point_plane_distance_squared_with_policy(
     merge_distance_outcome(outcome, trace.certainty, trace.stage)
 }
 
-/// Classify intersection of two closed balls using radii, not squared radii.
+/// Classify the intersection of two closed balls using ordinary radii.
 ///
-/// Checks each radius against zero in order. A negative radius returns
-/// Unknown(Unsupported, Undecided); unresolved radius checks propagate. Otherwise
-/// compares center-distance squared with `(first_radius + second_radius)^2`.
-/// Less/equal/greater means Overlapping/Touching/Disjoint, including containment
-/// and zero-radius cases; it does not classify intersection of surface spheres.
+/// Check the radii in argument order, stopping at the first negative
+/// or unresolved sign. A negative radius gives [`PredicateError::NegativeRadius`].
+/// An unresolved test returns `Ok(PredicateOutcome::Unknown { .. })`.
 ///
-/// Both radius checks contribute to the final receipt. A qualified
-/// nonnegative decision leaves the intersection claim qualified too.
-pub fn classify_sphere3_intersection_with_policy(
+/// Compare squared center distance with `(first_radius + second_radius)^2`.
+/// The receipt includes both radius checks and this comparison. A qualified
+/// sign leaves the result qualified. Containment and internal tangency
+/// both give [`BallIntersection::StrictOverlap`]. To determine whether the
+/// boundary spheres meet, the difference of radii also matters.
+pub fn classify_ball3_intersection(
     first_center: &Point3,
     first_radius: &Real,
     second_center: &Point3,
     second_radius: &Real,
     policy: PredicatePolicy,
-) -> PredicateOutcome<SphereIntersection> {
+) -> crate::error::Result<PredicateOutcome<BallIntersection>> {
     let mut trace = DecisionTrace::default();
-    for radius in [first_radius, second_radius] {
+    for (operand, radius) in [first_radius, second_radius].into_iter().enumerate() {
         match decided(
             compare_reals_with_policy(radius, &0.into(), policy),
             &mut trace,
         ) {
-            Ok(Ordering::Less) => {
-                return PredicateOutcome::unknown(
-                    RefinementNeed::Unsupported,
-                    Escalation::Undecided,
-                );
-            }
+            Ok(Ordering::Less) => return Err(PredicateError::NegativeRadius { operand }),
             Ok(_) => {}
-            Err(unknown) => return unknown.into_outcome(),
+            Err(unknown) => return Ok(unknown.into_outcome()),
         }
     }
     let radius_sum = add_ref(first_radius, second_radius);
     let radius_sum_squared = mul_ref(&radius_sum, &radius_sum);
-    let distance = compare_point3_distance_squared_to_threshold_with_policy(
+    let distance = compare_point3_distance_with_rational_dispatch(
         first_center,
         second_center,
         &radius_sum_squared,
         policy,
     );
     let relation = match decided(distance, &mut trace) {
-        Ok(Ordering::Less) => SphereIntersection::Overlapping,
-        Ok(Ordering::Equal) => SphereIntersection::Touching,
-        Ok(Ordering::Greater) => SphereIntersection::Disjoint,
+        Ok(Ordering::Less) => BallIntersection::StrictOverlap,
+        Ok(Ordering::Equal) => BallIntersection::ExternalContact,
+        Ok(Ordering::Greater) => BallIntersection::Disjoint,
+        Err(unknown) => return Ok(unknown.into_outcome()),
+    };
+    Ok(PredicateOutcome::decided(
+        relation,
+        trace.certainty,
+        trace.stage,
+    ))
+}
+
+/// Compare minimum squared distance from a point to a closed axis-aligned
+/// box with a scalar threshold. Each pair of corner coordinates may be
+/// reversed or equal. A negative threshold is a valid comparison operand.
+///
+/// For a nonnegative squared radius, Less or Equal means the box meets
+/// the closed ball. Equal includes a zero-radius center anywhere in the
+/// box. Less can hold for a singleton box. Neither case establishes
+/// positive intersection volume or classifies the entire box.
+///
+/// Order and clamp each axis in x, y, z order, then sum the squared
+/// displacements without taking a square root. The receipt retains all
+/// comparisons reached. The first unresolved test stops the query.
+pub fn compare_point_aabb3_distance_squared(
+    point: &Point3,
+    first: &Point3,
+    second: &Point3,
+    threshold_squared: &Real,
+    policy: PredicatePolicy,
+) -> PredicateOutcome<Ordering> {
+    let mut trace = DecisionTrace::default();
+    let mut delta = |value, a, b| outside_interval_delta(value, a, b, policy, &mut trace);
+    let dx = match delta(&point.x, &first.x, &second.x) {
+        Ok(v) => v,
         Err(unknown) => return unknown.into_outcome(),
     };
-    PredicateOutcome::decided(relation, trace.certainty, trace.stage)
-}
-
-/// Compare a ball's squared radius with its center's minimum squared distance to a box.
-///
-/// Each pair of corner coordinates may be reversed: sorts them under policy,
-/// then clamps the center on x, y, z in order. Sums squared outside-axis distances
-/// and compares with radius_squared, combining all consumed decision receipts.
-/// An encountered Unknown stops the query. No square root is constructed.
-///
-/// Requires a nonnegative squared radius, without checking it. Zero-width boxes
-/// are accepted. Touching means equality of the two squared quantities, including
-/// a zero-radius ball centered anywhere in the box; Overlapping does not promise
-/// positive intersection volume for degenerate inputs.
-pub fn classify_aabb3_sphere_intersection_with_policy(
-    min: &Point3,
-    max: &Point3,
-    center: &Point3,
-    radius_squared: &Real,
-    policy: PredicatePolicy,
-) -> PredicateOutcome<AabbSphereIntersection> {
-    let mut trace = (Certainty::Exact, Escalation::Structural);
-    let distance_squared = {
-        let dx = match outside_interval_delta(&center.x, &min.x, &max.x, policy, &mut trace) {
-            Ok(delta) => delta,
-            Err(outcome) => return outcome,
-        };
-        let dy = match outside_interval_delta(&center.y, &min.y, &max.y, policy, &mut trace) {
-            Ok(delta) => delta,
-            Err(outcome) => return outcome,
-        };
-        let dz = match outside_interval_delta(&center.z, &min.z, &max.z, policy, &mut trace) {
-            Ok(delta) => delta,
-            Err(outcome) => return outcome,
-        };
-        Real::signed_product_sum([true; 3], [[&dx, &dx], [&dy, &dy], [&dz, &dz]])
+    let dy = match delta(&point.y, &first.y, &second.y) {
+        Ok(v) => v,
+        Err(unknown) => return unknown.into_outcome(),
     };
-    match compare_reals_with_policy(&distance_squared, radius_squared, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => {
-            let relation = match value {
-                Ordering::Less => AabbSphereIntersection::Overlapping,
-                Ordering::Equal => AabbSphereIntersection::Touching,
-                Ordering::Greater => AabbSphereIntersection::Disjoint,
-            };
-            PredicateOutcome::decided(
-                relation,
-                max_certainty(trace.0, certainty),
-                max_stage(trace.1, stage),
-            )
-        }
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+    let dz = match delta(&point.z, &first.z, &second.z) {
+        Ok(v) => v,
+        Err(unknown) => return unknown.into_outcome(),
+    };
+    let distance_squared =
+        Real::signed_product_sum([true; 3], [[&dx, &dx], [&dy, &dy], [&dz, &dz]]);
+    merge_distance_outcome(
+        compare_reals_with_policy(&distance_squared, threshold_squared, policy),
+        trace.certainty,
+        trace.stage,
+    )
 }
 
-/// Map squared center-to-point distance versus squared radius to Inside, On, or Outside.
+/// Compare squared Euclidean distance between two spatial points with
+/// any scalar threshold, including negative values. For a nonnegative
+/// squared radius, Less, Equal and Greater locate a query inside, on
+/// or outside the sphere centered at the other point.
 ///
-/// Uses Real squared-distance expressions and retains the comparison receipt or
-/// Unknown. Nonnegative radius_squared is a caller precondition and is not checked;
-/// there is no separate rational-kernel dispatch at this entrypoint.
-pub fn classify_point_sphere3_with_policy(
-    center: &Point3,
-    radius_squared: &Real,
-    point: &Point3,
+/// Build the squared distance as a Real expression and forward the
+/// policy comparison with its certainty and stage or unresolved reason.
+pub fn compare_point3_distance_squared_to_threshold(
+    first: &Point3,
+    second: &Point3,
+    threshold_squared: &Real,
     policy: PredicatePolicy,
-) -> PredicateOutcome<SpherePointLocation> {
-    let distance_squared = squared_distance3(center, point);
-    match compare_reals_with_policy(&distance_squared, radius_squared, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => {
-            let location = match value {
-                Ordering::Less => SpherePointLocation::Inside,
-                Ordering::Equal => SpherePointLocation::On,
-                Ordering::Greater => SpherePointLocation::Outside,
-            };
-            PredicateOutcome::decided(location, certainty, stage)
-        }
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+) -> PredicateOutcome<Ordering> {
+    let distance_squared = squared_distance3(first, second);
+    compare_reals_with_policy(&distance_squared, threshold_squared, policy)
 }
 
-/// Compute distance to the interval spanned by two endpoints, accumulating decision receipts.
-///
-/// Orders endpoints first, then compares with the lower bound; a strict lower
-/// violation returns immediately. Otherwise checks the upper bound and returns its
-/// violation or zero for inclusive membership. Unknown stops with the AABB/ball
-/// outcome type. Successful earlier decisions remain in trace even on later failure.
+/// Compute distance to the closed interval between two endpoints.
+/// Order them first, then test the lower bound. A strict lower violation
+/// skips the upper test. A contained value contributes zero. Record each
+/// decided comparison and return the first unresolved reason unchanged.
 #[inline(always)]
 fn outside_interval_delta(
     value: &Real,
     first: &Real,
     second: &Real,
     policy: PredicatePolicy,
-    trace: &mut (Certainty, Escalation),
-) -> Result<Real, PredicateOutcome<AabbSphereIntersection>> {
-    let (min, max) = match compare_reals_with_policy(first, second, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => {
-            trace.0 = max_certainty(trace.0, certainty);
-            trace.1 = max_stage(trace.1, stage);
-            if value == Ordering::Greater {
-                (second, first)
-            } else {
-                (first, second)
-            }
-        }
-        PredicateOutcome::Unknown { needed, stage } => {
-            return Err(PredicateOutcome::unknown(needed, stage));
-        }
+    trace: &mut DecisionTrace,
+) -> Result<Real, UnknownDecision> {
+    let (min, max) = match decided(compare_reals_with_policy(first, second, policy), trace)? {
+        Ordering::Greater => (second, first),
+        _ => (first, second),
     };
-    match compare_reals_with_policy(value, min, policy) {
-        PredicateOutcome::Decided {
-            value: ordering,
-            certainty,
-            stage,
-        } => {
-            trace.0 = max_certainty(trace.0, certainty);
-            trace.1 = max_stage(trace.1, stage);
-            if ordering == Ordering::Less {
-                return Ok(sub_ref(min, value));
-            }
-        }
-        PredicateOutcome::Unknown { needed, stage } => {
-            return Err(PredicateOutcome::unknown(needed, stage));
-        }
+    if decided(compare_reals_with_policy(value, min, policy), trace)? == Ordering::Less {
+        return Ok(sub_ref(min, value));
     }
-    match compare_reals_with_policy(value, max, policy) {
-        PredicateOutcome::Decided {
-            value: ordering,
-            certainty,
-            stage,
-        } => {
-            trace.0 = max_certainty(trace.0, certainty);
-            trace.1 = max_stage(trace.1, stage);
-            Ok(if ordering == Ordering::Greater {
-                sub_ref(value, max)
-            } else {
-                Real::from(0)
-            })
-        }
-        PredicateOutcome::Unknown { needed, stage } => {
-            Err(PredicateOutcome::unknown(needed, stage))
-        }
-    }
+    Ok(
+        if decided(compare_reals_with_policy(value, max, policy), trace)? == Ordering::Greater {
+            sub_ref(value, max)
+        } else {
+            Real::from(0)
+        },
+    )
 }
 
 /// Compare the minimum of three closed-edge squared distances with the threshold.
@@ -810,7 +735,7 @@ fn merge_distance_outcome(
 /// A borrowed nondyadic rational threshold first enables the all-rational kernel;
 /// otherwise compares the constructed squared-distance expression. Returns the
 /// selected comparison receipt, without validating threshold nonnegativity.
-fn compare_point3_distance_squared_to_threshold_with_policy(
+fn compare_point3_distance_with_rational_dispatch(
     point: &Point3,
     target: &Point3,
     threshold_squared: &Real,
@@ -822,8 +747,7 @@ fn compare_point3_distance_squared_to_threshold_with_policy(
     {
         return outcome;
     }
-    let distance_squared = squared_distance3(point, target);
-    compare_reals_with_policy(&distance_squared, threshold_squared, policy)
+    compare_point3_distance_squared_to_threshold(point, target, threshold_squared, policy)
 }
 
 /// Compare planar point distance with an arbitrary scalar threshold under policy.
@@ -1770,21 +1694,39 @@ mod tests {
 
     /// Check Inside, On, and Outside values for a ball of squared radius 25.
     #[test]
-    fn point_sphere3_classifier_uses_squared_radius() {
+    fn spatial_point_distance_compares_with_squared_radius() {
         let center = p3(0, 0, 0);
         let radius_squared = hyperreal::Real::from(25);
 
         assert_eq!(
-            crate::classify_point_sphere3(&center, &radius_squared, &p3(1, 2, 2), APPROX).value(),
-            Some(SpherePointLocation::Inside)
+            crate::compare_point3_distance_squared_to_threshold(
+                &center,
+                &p3(1, 2, 2),
+                &radius_squared,
+                APPROX
+            )
+            .value(),
+            Some(Ordering::Less)
         );
         assert_eq!(
-            crate::classify_point_sphere3(&center, &radius_squared, &p3(3, 4, 0), APPROX).value(),
-            Some(SpherePointLocation::On)
+            crate::compare_point3_distance_squared_to_threshold(
+                &center,
+                &p3(3, 4, 0),
+                &radius_squared,
+                APPROX
+            )
+            .value(),
+            Some(Ordering::Equal)
         );
         assert_eq!(
-            crate::classify_point_sphere3(&center, &radius_squared, &p3(6, 0, 0), APPROX).value(),
-            Some(SpherePointLocation::Outside)
+            crate::compare_point3_distance_squared_to_threshold(
+                &center,
+                &p3(6, 0, 0),
+                &radius_squared,
+                APPROX
+            )
+            .value(),
+            Some(Ordering::Greater)
         );
     }
 
@@ -2152,94 +2094,234 @@ mod tests {
 
     /// Check closed-ball disjoint, external-contact, and overlap values, plus no value for a negative radius.
     #[test]
-    fn sphere3_intersection_uses_radius_sum_squared() {
+    fn ball3_intersection_uses_radius_sum_squared() {
         let first = p3(0, 0, 0);
         let second = p3(3, 4, 0);
 
         assert_eq!(
-            crate::classify_sphere3_intersection(
+            crate::classify_ball3_intersection(
                 &first,
                 &Real::from(2),
                 &second,
                 &Real::from(2),
                 APPROX
             )
+            .unwrap()
             .value(),
-            Some(SphereIntersection::Disjoint)
+            Some(BallIntersection::Disjoint)
         );
         assert_eq!(
-            crate::classify_sphere3_intersection(
+            crate::classify_ball3_intersection(
                 &first,
                 &Real::from(2),
                 &second,
                 &Real::from(3),
                 APPROX
             )
+            .unwrap()
             .value(),
-            Some(SphereIntersection::Touching)
+            Some(BallIntersection::ExternalContact)
         );
         assert_eq!(
-            crate::classify_sphere3_intersection(
+            crate::classify_ball3_intersection(
                 &first,
                 &Real::from(4),
                 &second,
                 &Real::from(3),
                 APPROX
             )
+            .unwrap()
             .value(),
-            Some(SphereIntersection::Overlapping)
+            Some(BallIntersection::StrictOverlap)
         );
-        assert!(
-            crate::classify_sphere3_intersection(
+        assert_eq!(
+            crate::classify_ball3_intersection(
                 &first,
                 &Real::from(-1),
                 &second,
                 &Real::from(3),
                 APPROX
-            )
-            .value()
-            .is_none()
+            ),
+            Err(PredicateError::NegativeRadius { operand: 0 })
         );
+    }
+
+    /// Keep contained, internally tangent and crossing boundary spheres
+    /// in the same strict ball relation. Compare with external contact
+    /// and with a point ball in the interior, on the boundary and outside.
+    #[test]
+    fn closed_balls_use_the_sum_even_for_containment_and_singletons() {
+        use BallIntersection::{Disjoint, ExternalContact, StrictOverlap};
+        let a = p3(0, 0, 0);
+        for (x, r1, r2, expected) in [
+            (0, 3, 1, StrictOverlap),
+            (2, 3, 1, StrictOverlap),
+            (3, 3, 1, StrictOverlap),
+            (4, 3, 1, ExternalContact),
+            (5, 3, 1, Disjoint),
+            (0, 3, 0, StrictOverlap),
+            (3, 3, 0, ExternalContact),
+            (4, 3, 0, Disjoint),
+            (0, 0, 0, ExternalContact),
+            (1, 0, 0, Disjoint),
+        ] {
+            let b = p3(x, 0, 0);
+            let (r1, r2) = (Real::from(r1), Real::from(r2));
+            for (p, r, q, s) in [(&a, &r1, &b, &r2), (&b, &r2, &a, &r1)] {
+                for policy in [PredicatePolicy::STRICT, APPROX] {
+                    #[cfg(feature = "dispatch-trace")]
+                    let _recording = {
+                        hyperreal::dispatch_trace::reset();
+                        hyperreal::dispatch_trace::recording_scope()
+                    };
+                    let result = crate::classify_ball3_intersection(p, r, q, s, policy);
+                    assert_eq!(
+                        result,
+                        Ok(PredicateOutcome::decided(
+                            expected,
+                            Certainty::Exact,
+                            Escalation::Exact
+                        ))
+                    );
+                    #[cfg(feature = "dispatch-trace")]
+                    {
+                        let calls = hyperreal::dispatch_trace::take_trace();
+                        assert_eq!(calls.layer_count("hyperlimit"), 13);
+                        assert_eq!(
+                            calls.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                            3
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reject the first proved negative radius, including when both are
+    /// invalid. A strict unresolved first radius stops before the second.
+    #[test]
+    fn radius_failure_preserves_argument_order_and_reason() {
+        let origin = p3(0, 0, 0);
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            for (first, second, operand) in [(-1, 2, 0), (2, -1, 1), (-1, -1, 0)] {
+                #[cfg(feature = "dispatch-trace")]
+                let _recording = {
+                    hyperreal::dispatch_trace::reset();
+                    hyperreal::dispatch_trace::recording_scope()
+                };
+                let actual = crate::classify_ball3_intersection(
+                    &origin,
+                    &first.into(),
+                    &origin,
+                    &second.into(),
+                    policy,
+                );
+                assert_eq!(actual, Err(PredicateError::NegativeRadius { operand }));
+                #[cfg(feature = "dispatch-trace")]
+                assert_eq!(
+                    hyperreal::dispatch_trace::take_trace().layer_count("hyperlimit"),
+                    1 + operand as u64
+                );
+            }
+        }
+        assert_eq!(
+            crate::classify_ball3_intersection(
+                &origin,
+                &terminal_zero(),
+                &origin,
+                &(-1).into(),
+                PredicatePolicy::STRICT
+            ),
+            Ok(PredicateOutcome::unknown(
+                RefinementNeed::RealRefinement,
+                Escalation::Undecided
+            ))
+        );
+    }
+
+    /// A singleton box and its point have the same distance. A negative
+    /// scalar is below even zero. Each outcome keeps the original path.
+    #[test]
+    fn point_and_singleton_box_compare_even_negative_thresholds() {
+        let origin = p3(0, 0, 0);
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            for (limit, expected) in [
+                (-1, Ordering::Greater),
+                (0, Ordering::Equal),
+                (1, Ordering::Less),
+            ] {
+                let limit = Real::from(limit);
+                let outcome =
+                    PredicateOutcome::decided(expected, Certainty::Exact, Escalation::Exact);
+                #[cfg(feature = "dispatch-trace")]
+                let _recording = {
+                    hyperreal::dispatch_trace::reset();
+                    hyperreal::dispatch_trace::recording_scope()
+                };
+                assert_eq!(
+                    crate::compare_point3_distance_squared_to_threshold(
+                        &origin, &origin, &limit, policy
+                    ),
+                    outcome
+                );
+                #[cfg(feature = "dispatch-trace")]
+                assert_eq!(
+                    hyperreal::dispatch_trace::take_trace().layer_count("hyperlimit"),
+                    9
+                );
+                assert_eq!(
+                    crate::compare_point_aabb3_distance_squared(
+                        &origin, &origin, &origin, &limit, policy
+                    ),
+                    outcome
+                );
+                #[cfg(feature = "dispatch-trace")]
+                assert_eq!(
+                    hyperreal::dispatch_trace::take_trace().layer_count("hyperlimit"),
+                    10
+                );
+            }
+        }
     }
 
     /// Check finite box/ball disjoint, equality-contact, and interior-center overlap values.
     #[test]
-    fn aabb3_sphere_intersection_uses_closest_box_point_distance() {
+    fn point_aabb3_distance_uses_closest_box_point() {
         let min = p3(0, 0, 0);
         let max = p3(2, 2, 2);
 
         assert_eq!(
-            crate::classify_aabb3_sphere_intersection(
+            crate::compare_point_aabb3_distance_squared(
+                &p3(5, 2, 2),
                 &min,
                 &max,
-                &p3(5, 2, 2),
                 &Real::from(4),
                 APPROX
             )
             .value(),
-            Some(AabbSphereIntersection::Disjoint)
+            Some(Ordering::Greater)
         );
         assert_eq!(
-            crate::classify_aabb3_sphere_intersection(
+            crate::compare_point_aabb3_distance_squared(
+                &p3(5, 2, 2),
                 &min,
                 &max,
-                &p3(5, 2, 2),
                 &Real::from(9),
                 APPROX
             )
             .value(),
-            Some(AabbSphereIntersection::Touching)
+            Some(Ordering::Equal)
         );
         assert_eq!(
-            crate::classify_aabb3_sphere_intersection(
+            crate::compare_point_aabb3_distance_squared(
+                &p3(1, 1, 1),
                 &min,
                 &max,
-                &p3(1, 1, 1),
                 &Real::from(1),
                 APPROX
             )
             .value(),
-            Some(AabbSphereIntersection::Overlapping)
+            Some(Ordering::Less)
         );
     }
 
@@ -2361,32 +2443,38 @@ mod tests {
         );
 
         assert_eq!(
-            crate::classify_point_sphere3(&anchor3, &Real::from(25), &shifted3(3, 4, 0), APPROX,)
-                .value(),
-            Some(SpherePointLocation::On)
+            crate::compare_point3_distance_squared_to_threshold(
+                &anchor3,
+                &shifted3(3, 4, 0),
+                &Real::from(25),
+                APPROX
+            )
+            .value(),
+            Some(Ordering::Equal)
         );
         assert_eq!(
-            crate::classify_sphere3_intersection(
+            crate::classify_ball3_intersection(
                 &anchor3,
                 &Real::from(2),
                 &shifted3(3, 4, 0),
                 &Real::from(3),
                 APPROX,
             )
+            .unwrap()
             .value(),
-            Some(SphereIntersection::Touching)
+            Some(BallIntersection::ExternalContact)
         );
 
         assert_eq!(
-            crate::classify_aabb3_sphere_intersection(
+            crate::compare_point_aabb3_distance_squared(
+                &shifted3(-1, -2, -2),
                 &shifted3(2, 2, 2),
                 &shifted3(0, 0, 0),
-                &shifted3(-1, -2, -2),
                 &Real::from(9),
-                APPROX,
+                APPROX
             )
             .value(),
-            Some(AabbSphereIntersection::Touching)
+            Some(Ordering::Equal)
         );
     }
 
@@ -2563,7 +2651,7 @@ mod tests {
 
     /// Check selected unresolved source/radius inputs remain Unknown under STRICT.
     ///
-    /// Also checks a negative second radius under APPROX yields Unknown; does not assert
+    /// Also checks that a negative second radius under APPROX identifies its operand. Omits
     /// specific unresolved reasons or stages.
     #[test]
     fn strict_distance_predicates_preserve_unresolved_input() {
@@ -2613,41 +2701,41 @@ mod tests {
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
-            crate::classify_point_sphere3(
+            crate::compare_point3_distance_squared_to_threshold(
+                &p3(0, 0, 0),
                 &p3(0, 0, 0),
                 &zero,
-                &p3(0, 0, 0),
-                PredicatePolicy::STRICT,
+                PredicatePolicy::STRICT
             ),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
-            crate::classify_sphere3_intersection(
+            crate::classify_ball3_intersection(
                 &p3(0, 0, 0),
                 &zero,
                 &p3(1, 0, 0),
                 &Real::from(1),
                 PredicatePolicy::STRICT,
             ),
-            PredicateOutcome::Unknown { .. }
+            Ok(PredicateOutcome::Unknown { .. })
         ));
         assert!(matches!(
-            crate::classify_sphere3_intersection(
+            crate::classify_ball3_intersection(
                 &p3(0, 0, 0),
                 &Real::from(1),
                 &p3(1, 0, 0),
                 &Real::from(-1),
                 APPROX,
             ),
-            PredicateOutcome::Unknown { .. }
+            Err(PredicateError::NegativeRadius { operand: 1 })
         ));
         assert!(matches!(
-            crate::classify_aabb3_sphere_intersection(
+            crate::compare_point_aabb3_distance_squared(
+                &p3(0, 0, 0),
                 &p3(0, 0, 0),
                 &uncertain3,
-                &p3(0, 0, 0),
                 &Real::from(1),
-                PredicatePolicy::STRICT,
+                PredicatePolicy::STRICT
             ),
             PredicateOutcome::Unknown { .. }
         ));
@@ -2749,22 +2837,22 @@ mod tests {
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
-            classify_sphere3_intersection_with_policy(
+            classify_ball3_intersection(
                 &p3(0, 0, 0),
                 &Real::from(0),
                 &Point3::new(unresolved.clone(), 0.into(), 0.into()),
                 &Real::from(0),
                 PredicatePolicy::STRICT,
             ),
-            PredicateOutcome::Unknown { .. }
+            Ok(PredicateOutcome::Unknown { .. })
         ));
         assert!(matches!(
-            classify_aabb3_sphere_intersection_with_policy(
+            compare_point_aabb3_distance_squared(
+                &p3(0, 0, 0),
                 &p3(0, 0, 0),
                 &p3(1, 1, 1),
-                &p3(0, 0, 0),
                 &unresolved,
-                PredicatePolicy::STRICT,
+                PredicatePolicy::STRICT
             ),
             PredicateOutcome::Unknown { .. }
         ));
@@ -2773,11 +2861,11 @@ mod tests {
     /// Check all three axes and three interval branches across STRICT/APPROX/STRICT calls.
     ///
     /// Rebuilds inputs for each policy, so this is not a retained-object cache transition
-    /// test. Requires strict Unknown and approximate Overlapping/Approximate/Refined.
+    /// test. Requires strict Unknown and approximate Less/Approximate/Refined.
     /// With dispatch-trace, checks 10 comparisons for completed approximate queries
     /// and the expected strict prefix count at the first unresolved decision.
     #[test]
-    fn aabb3_sphere_preserves_approximate_axis_decisions() {
+    fn point_aabb3_preserves_approximate_axis_decisions() {
         let mut failures = Vec::new();
         for axis in 0..3 {
             for branch in ["lower", "upper", "endpoints"] {
@@ -2807,10 +2895,10 @@ mod tests {
                         hyperreal::dispatch_trace::reset();
                         hyperreal::dispatch_trace::recording_scope()
                     };
-                    let outcome = crate::classify_aabb3_sphere_intersection(
+                    let outcome = crate::compare_point_aabb3_distance_squared(
+                        &center,
                         &min,
                         &max,
-                        &center,
                         &4.into(),
                         policy,
                     );
@@ -2846,7 +2934,7 @@ mod tests {
                         matches!(
                             outcome,
                             PredicateOutcome::Decided {
-                                value: AabbSphereIntersection::Overlapping,
+                                value: Ordering::Less,
                                 certainty: Certainty::Approximate,
                                 stage: Escalation::Refined,
                             }
@@ -2866,7 +2954,7 @@ mod tests {
     /// Varies both policies, corner order, axis, center coordinate, and squared radius;
     /// asserts each complete Exact/Exact relation, including zero-radius equality.
     #[test]
-    fn aabb3_sphere_rational_relations_and_receipts_survive_axis_ordering() {
+    fn point_aabb3_rational_relations_and_receipts_survive_axis_ordering() {
         for policy in [PredicatePolicy::STRICT, APPROX] {
             for reversed in [false, true] {
                 let (min, max) = if reversed {
@@ -2888,18 +2976,14 @@ mod tests {
                             0
                         };
                         for radius_squared in [0, 1, 4] {
-                            let expected = match (distance * distance).cmp(&radius_squared) {
-                                Ordering::Less => AabbSphereIntersection::Overlapping,
-                                Ordering::Equal => AabbSphereIntersection::Touching,
-                                Ordering::Greater => AabbSphereIntersection::Disjoint,
-                            };
+                            let expected = (distance * distance).cmp(&radius_squared);
                             assert_eq!(
-                                crate::classify_aabb3_sphere_intersection(
+                                crate::compare_point_aabb3_distance_squared(
+                                    &center,
                                     &min,
                                     &max,
-                                    &center,
                                     &radius_squared.into(),
-                                    policy,
+                                    policy
                                 ),
                                 PredicateOutcome::decided(
                                     expected,
@@ -2926,9 +3010,9 @@ mod tests {
                 &Real::from(0),
                 &Real::from(1),
                 PredicatePolicy::STRICT,
-                &mut (Certainty::Exact, Escalation::Structural),
+                &mut DecisionTrace::default(),
             ),
-            Err(PredicateOutcome::Unknown { .. })
+            Err(UnknownDecision { .. })
         ));
         assert!(matches!(
             outside_interval_delta(
@@ -2936,9 +3020,9 @@ mod tests {
                 &Real::from(0),
                 &Real::from(1),
                 PredicatePolicy::STRICT,
-                &mut (Certainty::Exact, Escalation::Structural),
+                &mut DecisionTrace::default(),
             ),
-            Err(PredicateOutcome::Unknown { .. })
+            Err(UnknownDecision { .. })
         ));
 
         assert!(matches!(
@@ -3235,7 +3319,7 @@ mod tests {
             Some(Ordering::Less)
         );
         assert_eq!(
-            compare_point3_distance_squared_to_threshold_with_policy(
+            compare_point3_distance_with_rational_dispatch(
                 &p3(0, 0, 0),
                 &p3(0, 0, 0),
                 &third,

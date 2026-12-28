@@ -40,21 +40,23 @@ use hyperlimit::{
 };
 use hyperlimit::{
     Plane3, Point2, Point3, PredicatePolicy, Real, affine_independent_d, certified_interval_sign,
-    classify_aabb3_intersection, classify_ball_sign, classify_circle_line2,
-    classify_circle_segment2, classify_halfspace_feasibility3, classify_plane_aabb3,
-    classify_point_aabb3, classify_point_convex_planes3, classify_point_convex_polygon2,
-    classify_point_line_with_orientation, classify_point_oriented_plane_with_evidence,
-    classify_point_plane, classify_point_ring_even_odd, classify_point_segment,
-    classify_point_sphere3, classify_point_tetrahedron, classify_point_triangle,
-    classify_point_triangle3, classify_ray_triangle3_intersection, classify_real_closed_interval,
-    classify_real_sign, classify_segment_intersection, classify_segment_triangle3_intersection,
-    classify_segment3_intersection, classify_sphere3_intersection, classify_triangle_triangle3,
-    compare_point_plane_distance_squared, compare_point_segment3_distance_squared,
-    compare_point2_distance_squared, compare_point3_distance_squared, compare_reals, incircle2,
-    incircle2_evidence, incircle2_with_evidence, insphere_d, insphere3, insphere3_evidence,
-    insphere3_with_evidence, intersect_segment_with_plane, intersect_supporting_lines2,
-    intersect_three_planes, line2_orientation, orient_d, orient2, orient2_batch, orient3,
-    oriented_plane3_evidence, reciprocal_real, ring_area_sign, support_dop3_from_points,
+    classify_aabb3_intersection, classify_ball_sign, classify_ball3_intersection,
+    classify_circle_line2, classify_circle_segment2, classify_halfspace_feasibility3,
+    classify_plane_aabb3, classify_point_aabb3, classify_point_convex_planes3,
+    classify_point_convex_polygon2, classify_point_line_with_orientation,
+    classify_point_oriented_plane_with_evidence, classify_point_plane,
+    classify_point_ring_even_odd, classify_point_segment, classify_point_tetrahedron,
+    classify_point_triangle, classify_point_triangle3, classify_ray_triangle3_intersection,
+    classify_real_closed_interval, classify_real_sign, classify_segment_intersection,
+    classify_segment_triangle3_intersection, classify_segment3_intersection,
+    classify_triangle_triangle3, compare_point_plane_distance_squared,
+    compare_point_segment3_distance_squared, compare_point2_distance_squared,
+    compare_point3_distance_squared, compare_point3_distance_squared_to_threshold, compare_reals,
+    incircle2, incircle2_evidence, incircle2_with_evidence, insphere_d, insphere3,
+    insphere3_evidence, insphere3_with_evidence, intersect_segment_with_plane,
+    intersect_supporting_lines2, intersect_three_planes, line2_orientation, orient_d, orient2,
+    orient2_batch, orient3, oriented_plane3_evidence, reciprocal_real, ring_area_sign,
+    support_dop3_from_points,
 };
 #[cfg(feature = "parallel")]
 use hyperlimit::{insphere3_batch_parallel, orient2_batch_parallel};
@@ -2851,7 +2853,7 @@ fn composite_2d(atlas: &mut Atlas) {
 ///
 /// Uses KINDS (no Integer recipe), ordinarily levels 0..96 by fours plus the
 /// sentinel; point/plane and homogeneous/plane stop at 72, sphere distance ordering
-/// at 92, and sphere intersection, lexicographic ordering, and two box rows at 44.
+/// at 92, and ball intersection, lexicographic ordering, and two box rows at 44.
 /// The plane/box row also uses 72. These are nominal input axes, not certified
 /// Euclidean proximity bounds or guarantees that all samples complete.
 ///
@@ -2869,7 +2871,7 @@ fn composite_2d(atlas: &mut Atlas) {
 ///
 /// Sphere distance ordering compares an on-sphere site with the generated query.
 /// Point/sphere perturbs the squared radius while retaining an on-sphere site;
-/// sphere/sphere uses ordinary radii R/3 and R-R/3, perturbing the second by a
+/// ball/ball uses ordinary radii R/3 and R-R/3, perturbing the second by a
 /// relative_delta at k+2. R is divisible by three, so their unperturbed sum equals
 /// the center separation R. The called API classifies closed balls using ordinary
 /// radii. These last two rows select an additional on-sphere site directly and
@@ -3082,7 +3084,7 @@ fn composite_3d(atlas: &mut Atlas) {
 
     atlas.operation(
         "3D composites",
-        "classify_point_sphere3",
+        "compare_point3_distance_squared_to_threshold",
         DEGENERACY,
         "Point on a sphere of squared radius R^2 classified against R^2 perturbed by ≈2^-k (relative).",
     );
@@ -3103,14 +3105,16 @@ fn composite_3d(atlas: &mut Atlas) {
             }
         },
         |v| geo::<Point3>(v, 2, 0),
-        |g, pol| classify_point_sphere3(&g.p[0], &g.s[0], &g.p[1], pol).staged(),
+        |g, pol| {
+            compare_point3_distance_squared_to_threshold(&g.p[0], &g.p[1], &g.s[0], pol).staged()
+        },
     );
 
     atlas.operation(
         "3D composites",
-        "classify_sphere3_intersection",
+        "classify_ball3_intersection",
         DEGENERACY,
-        "Two spheres whose radii sum to the center distance up to ≈2^-k (relative, k ≤ 44); degenerate is external tangency.",
+        "Two closed balls whose radii sum to the center distance up to ≈2^-k (relative, k ≤ 44); degenerate is external tangency.",
     );
     derived(
         atlas,
@@ -3130,7 +3134,11 @@ fn composite_3d(atlas: &mut Atlas) {
             }
         },
         |v| geo::<Point3>(v, 2, 0),
-        |g, pol| classify_sphere3_intersection(&g.p[0], &g.s[0], &g.p[1], &g.s[1], pol).staged(),
+        |g, pol| {
+            classify_ball3_intersection(&g.p[0], &g.s[0], &g.p[1], &g.s[1], pol)
+                .expect("positive generated radii")
+                .staged()
+        },
     );
 
     atlas.operation(

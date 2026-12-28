@@ -1,18 +1,17 @@
 //! Truth-table regressions for classification labels and predicate error text.
 //!
-//! These fixtures construct labels and report metadata directly. They verify
-//! helper mappings rather than the geometric predicates that produce those labels.
+//! Most fixtures construct labels and report metadata directly. The closed-ball
+//! box check also exercises the geometric predicate and its receipt.
 //! Candidate-retention booleans, such as Coplanar segment/ray retention and support
 //! DOP overlap, must not be read as newly proved geometric intersections.
 
 use hyperlimit::error::PredicateError;
 use hyperlimit::{
-    Aabb2Intersection, Aabb2PointLocation, Aabb3Intersection, Aabb3PointLocation,
-    AabbSphereIntersection, Certainty, ClosedIntervalIntersection, ConvexPointLocation,
-    CoplanarTriangleRelation, LineSide, PlaneSide, PointSegmentLocation, RayTriangleIntersection,
-    RealIntervalLocation, RingEvenOddEdgeReport, RingPointLocation, SegmentIntersection,
-    SegmentTriangleIntersection, Sign, SignKnowledge, SphereIntersection, SupportDopPlaneRelation,
-    SupportDopRelation, TriangleTriangleIntersection,
+    Aabb2Intersection, Aabb2PointLocation, Aabb3Intersection, Aabb3PointLocation, BallIntersection,
+    Certainty, ClosedIntervalIntersection, ConvexPointLocation, CoplanarTriangleRelation, LineSide,
+    PlaneSide, PointSegmentLocation, RayTriangleIntersection, RealIntervalLocation,
+    RingEvenOddEdgeReport, RingPointLocation, SegmentIntersection, SegmentTriangleIntersection,
+    Sign, SignKnowledge, SupportDopPlaneRelation, SupportDopRelation, TriangleTriangleIntersection,
 };
 
 /// Check all three sign-to-line/plane-side mappings and sign reversal.
@@ -57,7 +56,7 @@ fn sign_knowledge_exposes_only_concrete_known_signs() {
 
 /// Check explicit boolean tables for the listed location and intersection enums.
 ///
-/// The tables include conservative support-DOP candidates, interval/box/sphere
+/// The tables include conservative support-DOP candidates, interval/box/ball
 /// labels, and Coplanar segment/ray retention. AABB3 overlap and narrow-phase
 /// selection share the same table. No source geometry or predicate receipt is
 /// constructed, so true does not independently establish intersection.
@@ -91,17 +90,9 @@ fn inclusive_classification_helpers_cover_every_variant() {
     }
 
     for (value, expected) in [
-        (SphereIntersection::Disjoint, false),
-        (SphereIntersection::Touching, true),
-        (SphereIntersection::Overlapping, true),
-    ] {
-        assert_eq!(value.intersects(), expected);
-    }
-
-    for (value, expected) in [
-        (AabbSphereIntersection::Disjoint, false),
-        (AabbSphereIntersection::Touching, true),
-        (AabbSphereIntersection::Overlapping, true),
+        (BallIntersection::Disjoint, false),
+        (BallIntersection::ExternalContact, true),
+        (BallIntersection::StrictOverlap, true),
     ] {
         assert_eq!(value.intersects(), expected);
     }
@@ -308,13 +299,15 @@ fn coplanar_and_ring_evidence_helpers_cover_all_states() {
     assert!(!non_straddling.is_y_straddling());
 }
 
-/// Check both predicate-error display prefixes with sample payloads.
+/// Check both diagnostic prefixes and the rejected ball index.
 ///
 /// With `std`, also require neither string-backed variant to expose a source error.
 #[test]
 fn predicate_errors_have_stable_human_readable_messages() {
     let capability = PredicateError::CapabilityUnavailable("exact sign");
     let real = PredicateError::Real("refinement aborted");
+    let invalid = PredicateError::NegativeRadius { operand: 1 };
+    assert_eq!(invalid.to_string(), "ball operand 1 has a negative radius");
 
     assert_eq!(
         capability.to_string(),
@@ -325,5 +318,40 @@ fn predicate_errors_have_stable_human_readable_messages() {
     {
         assert!(std::error::Error::source(&capability).is_none());
         assert!(std::error::Error::source(&real).is_none());
+        assert!(std::error::Error::source(&invalid).is_none());
+    }
+}
+
+/// A closed ball reaches a box exactly when the center's minimum
+/// squared distance is at most the validated squared radius. Exercise
+/// all three orderings against a box with two zero-width axes.
+#[test]
+fn closed_ball_box_incidence_includes_equality() {
+    use core::cmp::Ordering;
+    use hyperlimit::{
+        Point3, PredicateOutcome, PredicatePolicy, compare_point_aabb3_distance_squared,
+    };
+    let origin = Point3::new(0.into(), 0.into(), 0.into());
+    let corner = Point3::new(1.into(), 0.into(), 0.into());
+    for (x, order, expected) in [
+        (3, Ordering::Greater, false),
+        (2, Ordering::Equal, true),
+        (1, Ordering::Less, true),
+    ] {
+        let center = Point3::new(x.into(), 0.into(), 0.into());
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let result =
+                compare_point_aabb3_distance_squared(&center, &corner, &origin, &1.into(), policy);
+            let PredicateOutcome::Decided {
+                value,
+                certainty: Certainty::Exact,
+                ..
+            } = result
+            else {
+                panic!("integer box distance must certify: {result:?}");
+            };
+            assert_eq!(value, order);
+            assert_eq!(value.is_le(), expected);
+        }
     }
 }

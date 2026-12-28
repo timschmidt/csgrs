@@ -63954,6 +63954,83 @@ Local evidence branch `rustdoc-circle-segment-20261228` at
 `c73dda925568665240b498ccb862e91d5fcebfc7` retains `docs/evidence/2026-12-28-circle-segment`
 (121 files, 442,800 bytes, digest `6a274459b3c5d7b32f9073a39801ea5216d5a86abb14c73f2146f2fb3191963e`).
 
+## Closed balls and spatial thresholds (28 December 2026)
+
+Followed the [distance review](#distance-receipts-and-circle-contacts-28-december-2026)
+at `f009472a6`. Reproduced the claims on closed 3D balls, spatial
+points and axis-aligned boxes under STRICT and APPROXIMATE_512
+(P6, P8–P11). The affected decisions belong to Hyperlimit.
+HyperSDF owns primitive domain validation and whole-cell claims.
+
+Concentric balls of radii 3 and 1, internally tangent balls with
+centers 2 apart and balls with crossing boundaries 3 apart all
+returned Overlapping. A point ball at the center of the larger
+one also returned Overlapping. Boundary spheres can be disjoint
+and the intersection can have zero volume. Ordinary negative
+radii returned Unknown/Unsupported. At squared radius −1 a point
+at the center returned Outside and a box containing the center
+returned Disjoint. A zero-radius center inside the box gave
+Touching, while a point box inside a positive-radius ball gave
+Overlapping.
+
+Reviewed affected items in `crates/hyperlimit/src/classify.rs`,
+`src/error.rs`, `src/lib.rs` and `src/predicates/distance.rs`.
+The [caller migration](../MIGRATIONS.md#closed-balls-and-spatial-distance-thresholds-2026-12-28)
+replaces the sphere pair name with `classify_ball3_intersection`.
+A negative radius identifies its zero-based operand. An unresolved
+sign remains a predicate outcome and stops the query in argument
+order. Retain the inner receipt, including any approximate domain
+decision. The point and box queries compare squared distance with
+any real threshold. Interpret them as incidence only after validating
+the squared radius. The box order and clamp tests now use the shared
+decision trace. The composite point-distance path keeps its
+nondyadic rational dispatch ahead of the direct expression.
+
+In `crates/hypersdf/src/primitive.rs` and `src/sdf.rs`, followed
+the domain check, point comparison, nearest distance and farthest
+corner comparison through their report consumers. Reviewed the
+affected branches and reused one ordering-to-location mapping.
+`tests/adversarial.rs` checks strict containment, external and
+internal contact, reversed corners, flat and singleton cells,
+zero radius and invalid primitive domains.
+
+Hyperlimit unit and integration controls in the distance module,
+`tests/classification_contracts.rs`, `tests/composite_policy.rs`
+and `tests/adversarial_props.rs` cover argument order, both invalid
+positions, containment, collapsed inputs, all three orderings,
+qualification and dispatch. Updated the README, historical
+performance reference, `benches/predicates.rs`, the two operation
+registrations in `examples/perf_atlas.rs` and
+`fuzz/fuzz_targets/predicate_invariants.rs`. No legacy aliases.
+Review credit covers these paths and the caller changes.
+
+**Validation.** Both crates together passed 753 all-feature and
+657 default tests. Targeted Clippy passed with warnings denied.
+Hyperlimit checked without default features. Its atlas example
+passed 15 tests in each of two configurations. Quick release
+reports contained 52 ball and 104 point samples, all Exact.
+All 46 paired queries retained dispatch counts and paths across
+debug and optimized builds. Four release benchmark smoke cases
+passed on both revisions. See [size measurements](feature-tradeoffs.md#closed-balls-and-spatial-thresholds-28-december-2026).
+Ran and decoded 32 fixed fuzz inputs without a sanitizer or
+coverage claim. Full CI waived for this session.
+
+Private and public all-feature documentation passed field, derived
+method and link checks. Counted 1,463 declarations and 261 local
+fields in Hyperlimit and 1,052 and 307 in HyperSDF. Checked links
+on 1,417 private and 802 public pages. Matched 460 registrations
+across six targets to documented test expansions. Checked test,
+example, benchmark and fuzz JSON. Passed formatting and 14 interval
+and 15 Rustdoc tool tests. Verified 115 integration digests and
+1,265 documented block locals. Among 103,318 parsed declarations
+101,520 used literal documentation, 1,795 used inner module
+documentation and three included READMEs. Repository-wide semantic
+review remains open.
+
+Local evidence branch `rustdoc-closed-balls-20261228` at
+`16db7efededd2320ad21d715b6c1391ee3f74772` retains `docs/evidence/2026-12-28-closed-balls`
+(96 files, 577,930 bytes, digest `aefd21fd63fee6cab3f7187fac3e306c8f2adf58625132b3a26cc9e574d6dbde`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -63964,11 +64041,11 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [distance receipts](#distance-receipts-and-circle-contacts-28-december-2026)
-into `SphereIntersection` and `AabbSphereIntersection`, including
-the public names, zero radii, degenerate boxes, containment and
-negative radii. Separate closed-ball incidence from surface
-intersection and from positive volume. Continue
+actually run for each adapter. Follow [closed balls](#closed-balls-and-spatial-thresholds-28-december-2026)
+into the nonnegative squared-radius precondition of the planar
+circle queries in `crates/hyperlimit/src/predicates/distance.rs`.
+Check scalar, batch and consumer behavior for invalid and
+unresolved radii, including zero and collapsed inputs. Continue
 the planar oracle review with distance and circle queries in
 `crates/comparisons/src/lib.rs`. Revisit the unequal outputs of the two
 inverse workloads before drawing timing comparisons.

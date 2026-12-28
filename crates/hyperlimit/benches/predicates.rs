@@ -34,7 +34,7 @@ use hyperlimit::{
     CoplanarProjection, CoplanarTriangleRelation, LineSide, Plane3, PlaneSide, Point2, Point3,
     PredicateOutcome, Segment3Intersection, SegmentPlaneRelation, Sign, SupportDopRelation,
     TriangleDegeneracy, TriangleTriangleIntersection, affine_independent_d, certified_ball_sign,
-    classify_aabb2_intersection, classify_aabb3_intersection, classify_aabb3_sphere_intersection,
+    classify_aabb2_intersection, classify_aabb3_intersection, classify_ball3_intersection,
     classify_circle_line2, classify_circle_segment2, classify_coplanar_triangles,
     classify_halfspace_feasibility3, classify_homogeneous_point_plane, classify_plane_aabb3_report,
     classify_plane_segment, classify_plane_triangle, classify_point_aabb3,
@@ -42,17 +42,18 @@ use hyperlimit::{
     classify_point_line_with_orientation, classify_point_oriented_plane,
     classify_point_oriented_plane_with_evidence, classify_point_plane,
     classify_point_plane_with_evidence, classify_point_ring_even_odd_report,
-    classify_point_segment_with_facts, classify_point_segment3, classify_point_sphere3,
+    classify_point_segment_with_facts, classify_point_segment3,
     classify_point_triangle_with_orientation, classify_point_triangle3_with_orientation,
     classify_ray_triangle3_intersection, classify_ray_triangle3_intersection_report,
     classify_real_sign, classify_real_sign_pair, classify_segment_intersection_with_facts,
     classify_segment_triangle3_intersection, classify_segment_triangle3_intersection_report,
-    classify_segment3_intersection, classify_sphere3_intersection,
-    classify_triangle_against_oriented_plane, classify_triangle_triangle3,
-    classify_triangle3_degeneracy, compare_point_line3_distance_squared,
+    classify_segment3_intersection, classify_triangle_against_oriented_plane,
+    classify_triangle_triangle3, classify_triangle3_degeneracy,
+    compare_point_aabb3_distance_squared, compare_point_line3_distance_squared,
     compare_point_plane_distance_squared, compare_point_segment3_distance_squared,
     compare_point_triangle3_distance_squared, compare_point2_distance_squared,
-    compare_point3_distance_squared, incircle2 as incircle2d, incircle2_evidence,
+    compare_point3_distance_squared, compare_point3_distance_squared_to_threshold,
+    incircle2 as incircle2d, incircle2_evidence,
     incircle2_with_evidence as incircle2d_with_evidence, insphere_d, insphere3 as insphere3d,
     insphere3_evidence, insphere3_with_evidence as insphere3d_with_evidence,
     intersect_segment_with_oriented_plane, intersect_three_planes, intersect_two_planes,
@@ -410,7 +411,14 @@ fn bench_explicit_sphere_immediate(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("explicit_sphere_immediate");
     group.bench_function("point", |bench| {
-        bench.iter(|| classify_point_sphere3(&center, &radius_squared, black_box(&query), APPROX))
+        bench.iter(|| {
+            compare_point3_distance_squared_to_threshold(
+                &center,
+                black_box(&query),
+                &radius_squared,
+                APPROX,
+            )
+        })
     });
     group.bench_function("point2_distance_ordering_dyadic", |bench| {
         let anchor = rational_point2(0, 1, 0, 1);
@@ -1850,26 +1858,27 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
                     APPROX,
                 )));
                 score += i64::from(
-                    black_box(classify_sphere3_intersection(
+                    black_box(classify_ball3_intersection(
                         black_box(a),
                         black_box(&threshold),
                         black_box(b),
                         black_box(&threshold),
                         APPROX,
                     ))
+                    .expect("nonnegative fixture radii")
                     .value()
                     .is_some_and(|relation| relation.intersects()),
                 );
                 score += i64::from(
-                    black_box(classify_aabb3_sphere_intersection(
+                    black_box(compare_point_aabb3_distance_squared(
+                        black_box(point),
                         black_box(a),
                         black_box(b),
-                        black_box(point),
                         black_box(&threshold),
                         APPROX,
                     ))
                     .value()
-                    .is_some_and(|relation| relation.intersects()),
+                    .is_some_and(core::cmp::Ordering::is_le),
                 );
             }
             black_box(score)

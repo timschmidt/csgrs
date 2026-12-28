@@ -1145,7 +1145,7 @@ fn planar_distance_guards_survive_circle_and_batch_classification() {
 fn spatial_distance_guards_survive_edge_minima_and_radius_validation() {
     use core::cmp::Ordering::{Greater, Less};
     use hyperlimit::{
-        SphereIntersection, classify_sphere3_intersection, compare_point_line3_distance_squared,
+        BallIntersection, classify_ball3_intersection, compare_point_line3_distance_squared,
         compare_point_plane_distance_squared, compare_point_segment3_distance_squared,
         compare_point_triangle3_distance_squared,
     };
@@ -1179,11 +1179,11 @@ fn spatial_distance_guards_survive_edge_minima_and_radius_validation() {
         check_distance_guard(policy, Greater, [50, 68], || {
             compare_point_triangle3_distance_squared(&c, &a, &u, &u, &r, policy)
         });
-        check_distance_guard(policy, SphereIntersection::Overlapping, [3, 15], || {
-            classify_sphere3_intersection(&a, &z, &a, &r, policy)
+        check_distance_guard(policy, BallIntersection::StrictOverlap, [3, 15], || {
+            classify_ball3_intersection(&a, &z, &a, &r, policy).unwrap()
         });
-        check_distance_guard(policy, SphereIntersection::Overlapping, [4, 15], || {
-            classify_sphere3_intersection(&a, &r, &a, &z, policy)
+        check_distance_guard(policy, BallIntersection::StrictOverlap, [4, 15], || {
+            classify_ball3_intersection(&a, &r, &a, &z, policy).unwrap()
         });
     }
 }

@@ -3,13 +3,13 @@
 //! [`Sdf`] retains an expression and its structural facts so immediate queries
 //! can report exact evidence instead of collapsing results to primitive floats.
 //! The cell routines deliberately use stronger primitive predicates when
-//! available, including the exact AABB/plane and AABB/sphere tests from
+//! available, including the plane and point-to-box distance queries from
 //! classical box culling.
 
 use hyperlimit::{
-    Aabb3Intersection, AabbSphereIntersection, Certainty, Escalation, PlaneAabbRelation, Point3,
-    PredicateOutcome, classify_aabb3_intersection, classify_aabb3_sphere_intersection,
-    classify_plane_aabb3, classify_point_aabb3,
+    Aabb3Intersection, Certainty, Escalation, PlaneAabbRelation, Point3, PredicateOutcome,
+    classify_aabb3_intersection, classify_plane_aabb3, classify_point_aabb3,
+    compare_point_aabb3_distance_squared,
 };
 use std::cmp::Ordering;
 
@@ -603,10 +603,10 @@ fn classify_primitive_cell(
             radius_squared,
         } => crate::policy::in_valid_domain(radius_squared_domain(radius_squared), || {
             map_sphere_aabb(
-                classify_aabb3_sphere_intersection(
+                compare_point_aabb3_distance_squared(
+                    center,
                     min,
                     max,
-                    center,
                     radius_squared,
                     FINAL_PREDICATE_POLICY,
                 ),
@@ -665,10 +665,12 @@ fn map_plane_aabb(
     }
 }
 
-/// For overlapping cells, strict inclusion requires even the farthest corner
-/// to lie inside the sphere. Tangency receives the boundary label.
+/// Compare the nearest box point with the validated squared radius.
+/// Equality covers tangency and a zero-radius center anywhere in the box.
+/// For a strict minimum below the threshold, check the farthest corner
+/// before declaring the entire cell inside. Retain both decisions.
 fn map_sphere_aabb(
-    outcome: PredicateOutcome<AabbSphereIntersection>,
+    outcome: PredicateOutcome<Ordering>,
     min: &Point3,
     max: &Point3,
     center: &Point3,
@@ -680,13 +682,13 @@ fn map_sphere_aabb(
             certainty,
             stage,
         } => match value {
-            AabbSphereIntersection::Disjoint => {
+            Ordering::Greater => {
                 PredicateOutcome::decided(SdfCellLocation::ConservativeOutside, certainty, stage)
             }
-            AabbSphereIntersection::Touching => {
+            Ordering::Equal => {
                 PredicateOutcome::decided(SdfCellLocation::Boundary, certainty, stage)
             }
-            AabbSphereIntersection::Overlapping => {
+            Ordering::Less => {
                 let (farthest, farthest_certainty, farthest_stage) =
                     match farthest_squared_distance3_to_aabb(center, min, max) {
                         PredicateOutcome::Decided {

@@ -7,16 +7,16 @@
 //! checks that scalar and batch calls return identical stages and certainty.
 
 use hyperlimit::{
-    AabbSphereIntersection, CircleLineRelation, CircleSegmentRelation, ConvexPointLocation, Plane3,
-    PlaneSide, Point2, Point3, Sign, SphereIntersection, classify_aabb3_sphere_intersection,
-    classify_circle_line2, classify_circle_segment2, classify_homogeneous_point_plane,
-    classify_point_convex_planes3, classify_point_convex_polygon2, classify_point_line,
-    classify_point_plane, classify_ray_triangle3_intersection,
-    classify_segment_triangle3_intersection, classify_segment3_intersection,
-    classify_sphere3_intersection, compare_point_line3_distance_squared,
-    compare_point_plane_distance_squared, compare_point_segment2_distance_squared,
-    compare_point_segment3_distance_squared, compare_point_triangle3_distance_squared, incircle2,
-    intersect_three_planes, intersect_two_planes, orient2, orient2_batch, orient3,
+    BallIntersection, CircleLineRelation, CircleSegmentRelation, ConvexPointLocation, Plane3,
+    PlaneSide, Point2, Point3, Sign, classify_ball3_intersection, classify_circle_line2,
+    classify_circle_segment2, classify_homogeneous_point_plane, classify_point_convex_planes3,
+    classify_point_convex_polygon2, classify_point_line, classify_point_plane,
+    classify_ray_triangle3_intersection, classify_segment_triangle3_intersection,
+    classify_segment3_intersection, compare_point_aabb3_distance_squared,
+    compare_point_line3_distance_squared, compare_point_plane_distance_squared,
+    compare_point_segment2_distance_squared, compare_point_segment3_distance_squared,
+    compare_point_triangle3_distance_squared, incircle2, intersect_three_planes,
+    intersect_two_planes, orient2, orient2_batch, orient3,
 };
 use proptest::prelude::*;
 #[path = "support/certified.rs"]
@@ -299,10 +299,10 @@ proptest! {
         );
     }
 
-    /// Require zero-distance values at incident points and Touching for two collapsed solids.
+    /// Require zero-distance values at incident points and external contact for coincident point balls.
     ///
     /// Checks cover planar/spatial segments, a spatial line, and a horizontal plane,
-    /// plus coincident zero-radius spheres and a point box against a zero-radius
+    /// plus coincident zero-radius balls and a point box against a zero-radius
     /// sphere. Each classification must be certified.
     #[test]
     fn zero_distance_feature_comparisons_remain_exact_on_incidence(
@@ -331,12 +331,12 @@ proptest! {
             std::cmp::Ordering::Equal
         );
         prop_assert_eq!(
-            certified(classify_sphere3_intersection(&a, &zero, &a, &zero, APPROX)),
-            SphereIntersection::Touching
+            certified(classify_ball3_intersection(&a, &zero, &a, &zero, APPROX).unwrap()),
+            BallIntersection::ExternalContact
         );
         prop_assert_eq!(
-            certified(classify_aabb3_sphere_intersection(&a, &a, &a, &zero, APPROX)),
-            AabbSphereIntersection::Touching
+            certified(compare_point_aabb3_distance_squared(&a,&a,&a,&zero,APPROX)),
+            core::cmp::Ordering::Equal
         );
     }
 

@@ -183,7 +183,7 @@ a match from an invalid record or a source mismatch. A boundary result
 covers only the visited prefix. Keep the original classification receipt
 separately, even when strict replay succeeds.
 
-### AABBs, distances, circles, and spheres
+### AABBs, distances, circles and closed balls
 
 | Task | API |
 | --- | --- |
@@ -193,7 +193,8 @@ separately, even when strict replay succeeds.
 | Box structure and triangle bounds | `aabb2_facts`, `point_in_triangle2_aabb` |
 | Compare squared distances | `compare_point2_distance_squared`, `compare_point3_distance_squared`, `compare_point_segment2_distance_squared`, `compare_point_line3_distance_squared`, `compare_point_segment3_distance_squared`, `compare_point_triangle3_distance_squared`, `compare_point_plane_distance_squared` |
 | Circle relations | `classify_circle_line2`, `classify_circle_segment2` |
-| Sphere relations | `classify_point_sphere3`, `classify_sphere3_intersection`, `classify_aabb3_sphere_intersection` |
+| Compare with a squared threshold | `compare_point3_distance_squared_to_threshold`, `compare_point_aabb3_distance_squared` |
+| Intersect closed balls | `classify_ball3_intersection` |
 
 For 2D boxes, pass the four current corners and a policy to
 `classify_aabb2_intersection`. Either corner order works. The classifier
@@ -201,6 +202,17 @@ orders x first and stops at the first separation or unresolved comparison.
 A point or segment strictly inside another box counts as `Touching`. Only
 a certified `Overlapping` result proves positive intersection area.
 Use `aabb2_facts` separately to inspect the structural extent of one box.
+
+For two closed balls, pass the centers and ordinary radii to
+`classify_ball3_intersection`. A negative radius identifies the invalid
+operand. An unresolved sign remains an unknown predicate. Strict
+overlap includes a smaller ball wholly inside a larger one, even
+when their boundary spheres never meet.
+
+For a point or a box, compare squared distance from the center with
+a nonnegative squared radius. Less or equal establishes closed-ball
+incidence on a certified result. For a box, this comparison uses its
+nearest point. It leaves full containment open.
 
 For `classify_circle_segment2`, supply a nonnegative squared radius.
 The relation describes the endpoints in either traversal and uses the

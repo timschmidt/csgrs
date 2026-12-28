@@ -1,9 +1,9 @@
 //! Error types for predicate evaluation.
 //!
-//! This public diagnostic vocabulary is separate from the [`crate::PredicateOutcome`]
-//! returned by the main classifiers. Unknown predicate outcomes are not
-//! automatically converted into these errors. Messages are static strings;
-//! these variants do not retain a typed scalar cause or a resource receipt.
+//! A proved domain error can prevent a predicate from running. For example,
+//! [`crate::classify_ball3_intersection`] rejects a negative radius but
+//! returns an unresolved sign through [`crate::PredicateOutcome::Unknown`].
+//! The static capability and scalar messages carry no underlying source.
 
 use core::fmt;
 
@@ -13,6 +13,11 @@ pub type Result<T> = core::result::Result<T, PredicateError>;
 /// Errors that can occur while evaluating a predicate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PredicateError {
+    /// A closed ball requires a nonnegative radius.
+    NegativeRadius {
+        /// Zero-based position of the first rejected ball in argument order.
+        operand: usize,
+    },
     /// Strict predicate escalation requires a Real predicate capability that is unavailable.
     CapabilityUnavailable(
         /// Name or explanation of the missing capability, supplied by the producer.
@@ -26,9 +31,12 @@ pub enum PredicateError {
 }
 
 impl fmt::Display for PredicateError {
-    /// Prefix the stored message with its capability or scalar-error category.
+    /// Identify the invalid operand or prefix the capability or scalar diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NegativeRadius { operand } => {
+                write!(f, "ball operand {operand} has a negative radius")
+            }
             Self::CapabilityUnavailable(capability) => {
                 write!(f, "predicate capability unavailable: {capability}")
             }

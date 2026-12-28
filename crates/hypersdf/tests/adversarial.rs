@@ -1180,3 +1180,39 @@ fn rounding_a_preview_value_leaves_the_query_point_exact() {
         assert!(preview.is_self_consistent());
     }
 }
+
+/// Nearest distance proves disjointness or contact. Only the farthest
+/// distance can prove strict containment. Include singleton, flat and
+/// reversed cells, a zero-radius center and a rejected squared radius.
+#[test]
+fn ball_cells_keep_domain_and_both_distance_extrema() {
+    use SdfCellLocation::{Boundary, ConservativeInside, ConservativeOutside, Unknown};
+    let center = p(0, 0, 0);
+    let ball = Sdf::new(SdfExpr::sphere(center.clone(), r(4)));
+    for (a, b, location) in [
+        (center.clone(), center.clone(), ConservativeInside),
+        (p(-1, -1, 0), p(1, 1, 0), ConservativeInside),
+        (center.clone(), p(2, 0, 0), Boundary),
+        (p(-3, 0, 0), p(3, 0, 0), Boundary),
+        (p(2, 0, 0), p(3, 1, 1), Boundary),
+        (p(2, 1, 0), p(3, 2, 1), ConservativeOutside),
+    ] {
+        for (first, second) in [(&a, &b), (&b, &a)] {
+            let report = ball.classify_cell(first, second);
+            assert_eq!(report.location, location);
+            assert!(report.evidence.is_certified());
+        }
+    }
+    let point = Sdf::new(SdfExpr::sphere(center.clone(), r(0)));
+    let report = point.classify_cell(&p(-1, -1, -1), &p(1, 1, 1));
+    assert_eq!(report.location, Boundary);
+    assert!(report.evidence.is_certified());
+    let invalid = Sdf::new(SdfExpr::sphere(center.clone(), r(-1)));
+    assert_eq!(invalid.facts().domain_status, SdfDomainStatus::Invalid);
+    let sample = invalid.classify_point(&center);
+    assert_eq!(sample.location, SdfPointLocation::Unknown);
+    assert!(!sample.evidence.is_certified());
+    let cell = invalid.classify_cell(&center, &center);
+    assert_eq!(cell.location, Unknown);
+    assert!(!cell.evidence.is_certified());
+}

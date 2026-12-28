@@ -146,8 +146,10 @@ campaign replayed 1,215 inputs and reached 8,297 counters.
 ## Immediate explicit-sphere API gate
 
 `PreparedExplicitSphere3` stored only borrowed center and squared-radius
-references and forwarded its sole point query. The immediate
-`classify_point_sphere3` API now carries that operation directly.
+references and forwarded its sole point query. At the time of this
+measurement the immediate API was `classify_point_sphere3`. The
+[current query](../../docs/MIGRATIONS.md#closed-balls-and-spatial-distance-thresholds-2026-12-28)
+returns the squared-distance ordering.
 
 A paired Criterion gate kept a transition row beside an unchanged immediate
 control. The transition measured 113.73 ns through the former wrapper and

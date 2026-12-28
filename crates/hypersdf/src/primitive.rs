@@ -2,12 +2,12 @@
 //!
 //! The primitive carriers keep their authored structure instead of lowering
 //! immediately into a generic scalar expression. This lets `hypersdf` replay
-//! topology decisions through `hyperlimit`
-//! predicates such as point-plane, point-sphere, and AABB/sphere classifiers.
+//! topology decisions through `hyperlimit` plane predicates and squared
+//! distance comparisons after checking the primitive domain.
 
 use hyperlimit::{
-    Aabb3PointLocation, Plane3, PlaneSide, Point3, PredicateOutcome, SpherePointLocation,
-    classify_point_aabb3, classify_point_plane, classify_point_sphere3,
+    Aabb3PointLocation, Plane3, PlaneSide, Point3, PredicateOutcome, classify_point_aabb3,
+    classify_point_plane, compare_point3_distance_squared_to_threshold,
 };
 use hyperreal::Real;
 use std::cmp::Ordering;
@@ -292,10 +292,10 @@ impl SdfPrimitive {
                 center,
                 radius_squared,
             } => crate::policy::in_valid_domain(radius_squared_domain(radius_squared), || {
-                map_sphere_point(classify_point_sphere3(
+                comparison_to_location(compare_point3_distance_squared_to_threshold(
                     center,
-                    radius_squared,
                     point,
+                    radius_squared,
                     FINAL_PREDICATE_POLICY,
                 ))
             }),
@@ -402,7 +402,16 @@ pub(crate) fn classify_scalar_value(
         Ok(value) => value,
         Err(error) => return error.unknown_outcome(),
     };
-    match compare_reals_for_final_decision(value, &Real::zero()) {
+    comparison_to_location(compare_reals_for_final_decision(value, &Real::zero()))
+}
+
+/// For either a signed value against zero or squared distance against
+/// a validated squared radius, retain the comparison receipt and map
+/// strict less, equality and strict greater to the three field locations.
+fn comparison_to_location(
+    outcome: PredicateOutcome<Ordering>,
+) -> PredicateOutcome<SdfPointLocation> {
+    match outcome {
         PredicateOutcome::Decided {
             value,
             certainty,
@@ -433,29 +442,6 @@ fn map_plane_point(
                 PlaneSide::Below => SdfPointLocation::Inside,
                 PlaneSide::On => SdfPointLocation::Boundary,
                 PlaneSide::Above => SdfPointLocation::Outside,
-            };
-            hyperlimit::PredicateOutcome::decided(location, certainty, stage)
-        }
-        hyperlimit::PredicateOutcome::Unknown { needed, stage } => {
-            hyperlimit::PredicateOutcome::unknown(needed, stage)
-        }
-    }
-}
-
-/// Translate radial relation to field location and retain the predicate receipt.
-fn map_sphere_point(
-    outcome: hyperlimit::PredicateOutcome<SpherePointLocation>,
-) -> hyperlimit::PredicateOutcome<SdfPointLocation> {
-    match outcome {
-        hyperlimit::PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => {
-            let location = match value {
-                SpherePointLocation::Inside => SdfPointLocation::Inside,
-                SpherePointLocation::On => SdfPointLocation::Boundary,
-                SpherePointLocation::Outside => SdfPointLocation::Outside,
             };
             hyperlimit::PredicateOutcome::decided(location, certainty, stage)
         }

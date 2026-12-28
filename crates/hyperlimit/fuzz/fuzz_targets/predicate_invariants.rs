@@ -30,26 +30,26 @@
 
 use arbitrary::Arbitrary;
 use hyperlimit::{
-    AabbSphereIntersection, CoplanarProjection, LineSide, Plane3, Point2, Point3, PredicateOutcome,
-    PredicatePolicy, SegmentPlaneRelation, Sign, SphereIntersection, SupportDop3,
-    SupportDopPlaneRelation, SupportDopRelation, SupportSlab3, TriangleDegeneracy,
-    certified_ball_sign, certified_interval_sign, classify_aabb3_sphere_intersection,
-    classify_circle_line2, classify_circle_line2_batch, classify_circle_line2_batch_parallel,
-    classify_circle_segment2, classify_circle_segment2_batch,
-    classify_circle_segment2_batch_parallel, classify_coplanar_triangles,
-    classify_halfspace_feasibility3, classify_homogeneous_point_plane, classify_plane_aabb3_report,
-    classify_point_convex_planes3, classify_point_convex_polygon2, classify_point_line,
-    classify_point_line_batch, classify_point_line_batch_parallel, classify_point_ring_even_odd,
-    classify_point_ring_even_odd_report, classify_ray_triangle3_intersection,
-    classify_ray_triangle3_intersection_batch, classify_ray_triangle3_intersection_batch_parallel,
-    classify_ray_triangle3_intersection_report, classify_segment_triangle3_intersection,
-    classify_segment_triangle3_intersection_batch,
+    BallIntersection, CoplanarProjection, LineSide, Plane3, Point2, Point3, PredicateOutcome,
+    PredicatePolicy, SegmentPlaneRelation, Sign, SupportDop3, SupportDopPlaneRelation,
+    SupportDopRelation, SupportSlab3, TriangleDegeneracy, certified_ball_sign,
+    certified_interval_sign, classify_ball3_intersection, classify_circle_line2,
+    classify_circle_line2_batch, classify_circle_line2_batch_parallel, classify_circle_segment2,
+    classify_circle_segment2_batch, classify_circle_segment2_batch_parallel,
+    classify_coplanar_triangles, classify_halfspace_feasibility3, classify_homogeneous_point_plane,
+    classify_plane_aabb3_report, classify_point_convex_planes3, classify_point_convex_polygon2,
+    classify_point_line, classify_point_line_batch, classify_point_line_batch_parallel,
+    classify_point_ring_even_odd, classify_point_ring_even_odd_report,
+    classify_ray_triangle3_intersection, classify_ray_triangle3_intersection_batch,
+    classify_ray_triangle3_intersection_batch_parallel, classify_ray_triangle3_intersection_report,
+    classify_segment_triangle3_intersection, classify_segment_triangle3_intersection_batch,
     classify_segment_triangle3_intersection_batch_parallel,
     classify_segment_triangle3_intersection_report, classify_segment3_intersection,
     classify_segment3_intersection_batch, classify_segment3_intersection_batch_parallel,
-    classify_sphere3_intersection, classify_triangle_triangle3, classify_triangle3_degeneracy,
-    compare_point_line3_distance_squared, compare_point_plane_distance_squared,
-    compare_point_segment3_distance_squared, incircle2 as incircle2d, incircle2_evidence,
+    classify_triangle_triangle3, classify_triangle3_degeneracy,
+    compare_point_aabb3_distance_squared, compare_point_line3_distance_squared,
+    compare_point_plane_distance_squared, compare_point_segment3_distance_squared,
+    incircle2 as incircle2d, incircle2_evidence,
     incircle2_with_evidence as incircle2d_with_evidence, insphere3 as insphere3d,
     insphere3_evidence, insphere3_with_evidence as insphere3d_with_evidence,
     intersect_segment_with_oriented_plane, intersect_three_planes, intersect_two_planes,
@@ -427,13 +427,15 @@ fn predicate_invariants(input: Input) {
         "a coordinate-plane source point has zero squared distance to its plane"
     );
     assert_eq!(
-        classify_sphere3_intersection(&p, &zero, &p, &zero, APPROX).value(),
-        Some(SphereIntersection::Touching),
-        "equal zero-radius spheres touch exactly at their shared center"
+        classify_ball3_intersection(&p, &zero, &p, &zero, APPROX)
+            .unwrap()
+            .value(),
+        Some(BallIntersection::ExternalContact),
+        "equal zero-radius balls touch exactly at their shared center"
     );
     assert_eq!(
-        classify_aabb3_sphere_intersection(&p, &p, &p, &zero, APPROX).value(),
-        Some(AabbSphereIntersection::Touching),
+        compare_point_aabb3_distance_squared(&p, &p, &p, &zero, APPROX).value(),
+        Some(core::cmp::Ordering::Equal),
         "zero-volume AABB and zero-radius sphere touch exactly at their shared point"
     );
     if let Some(report) = classify_plane_aabb3_report(&z_plane, &p, &p, APPROX).value() {

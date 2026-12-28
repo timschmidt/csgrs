@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Closed balls and spatial thresholds (28 December 2026)
+
+**Keep the typed radius failure and scalar comparisons.** The
+[ball review](rustdoc-audit.md#closed-balls-and-spatial-thresholds-28-december-2026)
+distinguishes invalid input from unresolved signs and separates
+closed-ball incidence from threshold comparisons. All 46 paired
+queries retained their dispatch paths and counts in debug and
+optimized builds.
+
+Relative to `f009472a6`, all-feature release archive text fell from
+1,216,362 to 1,215,304 bytes in Hyperlimit and rose from 613,314 to
+613,344 bytes in HyperSDF on this x86-64 host. Data stayed at 4,288
+and 8,264 bytes respectively. The stripped development probe fell
+from 2,503,240 to 2,499,544 bytes. Its output includes the changed
+diagnostic formatting. These measurements leave shipped size,
+throughput and peak memory open. Recheck at the next coordinated
+release or if the distance dispatch changes.
+
 ### Distance receipts and circle contacts (28 December 2026)
 
 **Keep the guard evidence and distinguish endpoint positions.**
