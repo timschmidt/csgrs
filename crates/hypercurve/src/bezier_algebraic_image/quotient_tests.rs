@@ -17,7 +17,7 @@ fn quadratic() -> RationalQuadraticBezier2 {
 fn resolved_image() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let image = RationalBezierAlgebraicPointImage2::from_parametric_source(
-            quadratic().into(),
+            RationalBezier2::try_from(&quadratic()).unwrap(),
             sqrt_half_parameter(),
             &policy,
         )
@@ -65,7 +65,7 @@ fn cached_conic_point() {
 /// The promoted representation observes the same rule as the conic.
 #[test]
 fn cached_general_point() {
-    let curve = RationalBezier2::from(quadratic());
+    let curve = RationalBezier2::try_from(&quadratic()).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let root = sqrt_half_parameter();
         check_cache(|| curve.point_at_algebraic_parameter(&root, &policy));
@@ -85,7 +85,7 @@ fn cached_conic_jet() {
 /// A cached derivative prefix has the same resource contract as a fresh one.
 #[test]
 fn cached_general_jet() {
-    let curve = RationalBezier2::from(quadratic());
+    let curve = RationalBezier2::try_from(&quadratic()).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let root = sqrt_half_parameter();
         check_cache(|| curve.derivatives_at_algebraic_parameter(&root, 2, &policy));
@@ -398,7 +398,7 @@ fn preview_cannot_seed_coordinate_caches() {
         crate::CurvePreviewOptions::try_approximate_512(0.0, 0.0).unwrap(),
     ] {
         let conic = quadratic();
-        let general = RationalBezier2::from(conic.clone());
+        let general = RationalBezier2::try_from(&conic).unwrap();
         let root = sqrt_half_parameter();
         let evaluate = |policy: &CurveContext| {
             decided_ok(conic.point_at_algebraic_parameter(&root, policy));

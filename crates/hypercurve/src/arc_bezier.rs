@@ -552,7 +552,7 @@ pub(crate) fn rational_quadratic_circular_arc(
     curve: &RationalQuadraticBezier2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<CircularArc2>>> {
-    let promoted = match RationalBezier2::promote_rational_quadratic(curve) {
+    let promoted = match RationalBezier2::try_from(curve) {
         Ok(promoted) => promoted,
         Err(CurveError::StorageUnavailable) => {
             return Ok(Classification::Uncertain(
@@ -888,7 +888,7 @@ mod tests {
                 .rational_bezier_decomposition_with_policy(&policy)
                 .unwrap()
                 .into_value();
-            let source = RationalBezier2::from(decomposition.spans()[0].curve().clone());
+            let source = RationalBezier2::try_from(decomposition.spans()[0].curve()).unwrap();
             for degree in [2, 3, 5] {
                 let elevated = source.elevated_to_degree(degree).unwrap();
                 for reversed in [false, true] {

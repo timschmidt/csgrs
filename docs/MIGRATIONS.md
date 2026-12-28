@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Weighted quadratic promotion (2026-12-27)
+
+For a `hypercurve::RationalQuadraticBezier2` named `span`, replace
+`RationalBezier2::from(span)` and the corresponding `.into()` with
+`RationalBezier2::try_from(&span)?` in a function returning
+`CurveResult`. The borrowed conversion preserves the parameter,
+weight signs and available circle evidence. It leaves `span` available
+for retry after `CurveError::StorageUnavailable` or interrupted work.
+Successful conversion alone does not rule out a denominator zero
+inside the interval.
+
 ## Rational Bézier similarities (2026-12-27)
 
 `hypercurve::RationalBezier2::transform_similarity` returns

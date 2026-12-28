@@ -590,7 +590,10 @@ impl<'a> CurveCornerChain2<'a> {
             let start = span.start().clone().into();
             let end = span.end().clone().into();
             cells.push(BezierSelectedFiberFragment2::new(
-                BezierSelectedFiberSource2::Rational(span.into()),
+                BezierSelectedFiberSource2::Rational(
+                    RationalBezier2::try_from(&span)
+                        .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?,
+                ),
                 CurveParameterRange2::new_validated(Real::zero().into(), Real::one().into()),
                 start,
                 end,
@@ -753,8 +756,8 @@ impl<'a> CurveCornerChain2<'a> {
     /// Lift a finite chart cover to the rational evaluators used by
     /// the incident-point inverse. Preserve chart order and the shared
     /// conic evidence. Refused storage blocks the circular source.
-    fn circle_evaluators(
-        spans: impl ExactSizeIterator<Item = crate::RationalQuadraticBezier2>,
+    fn circle_evaluators<'span>(
+        spans: impl ExactSizeIterator<Item = &'span crate::RationalQuadraticBezier2>,
         operation: CurveOperation2,
     ) -> ExactCurveResult<Vec<RationalBezier2>> {
         let mut charts = decided_corner(
@@ -762,7 +765,11 @@ impl<'a> CurveCornerChain2<'a> {
             operation,
             CurveFamily2::CircularArc,
         )?;
-        charts.extend(spans.map(RationalBezier2::from));
+        for span in spans {
+            charts.push(RationalBezier2::try_from(span).map_err(|cause| {
+                ExactCurveError::invalid(operation, CurveFamily2::CircularArc, cause)
+            })?);
+        }
         Ok(charts)
     }
 
@@ -807,10 +814,7 @@ impl<'a> CurveCornerChain2<'a> {
             operation,
         )?;
         let charts = Self::circle_evaluators(
-            decomposition
-                .spans()
-                .iter()
-                .map(|span| span.curve().clone()),
+            decomposition.spans().iter().map(|span| span.curve()),
             operation,
         )?;
         let zero: CurveParameter2 = Real::zero().into();
@@ -1526,10 +1530,7 @@ impl<'a> CurveCornerChain2<'a> {
                 };
                 (
                     Self::circle_evaluators(
-                        decomposition
-                            .spans()
-                            .iter()
-                            .map(|span| span.curve().clone()),
+                        decomposition.spans().iter().map(|span| span.curve()),
                         CurveOperation2::Fillet,
                     )?,
                     index,
@@ -1544,7 +1545,7 @@ impl<'a> CurveCornerChain2<'a> {
                         CurveFamily2::CircularArc,
                         policy,
                     )?
-                    .into_iter(),
+                    .iter(),
                     CurveOperation2::Fillet,
                 )?,
                 index,
@@ -1725,10 +1726,7 @@ impl<'a> CurveCornerChain2<'a> {
                 }
             };
             Self::circle_evaluators(
-                decomposition
-                    .spans()
-                    .iter()
-                    .map(|span| span.curve().clone()),
+                decomposition.spans().iter().map(|span| span.curve()),
                 CurveOperation2::Fillet,
             )?
         };
@@ -1859,7 +1857,7 @@ impl<'a> CurveCornerChain2<'a> {
                     CurveFamily2::CircularArc,
                     policy,
                 )?
-                .into_iter(),
+                .iter(),
                 CurveOperation2::Fillet,
             )?;
             selected = select_contact(&spans, false)?;
@@ -4154,6 +4152,25 @@ mod tests {
     fn fillet_fragment_refusal_keeps_the_cached_semicircle() {
         let arc = CircularArc2::try_from_center(pt!(1, 0), pt!(-1, 0), pt!(0, 0), false).unwrap();
         let charts = arc.rational_bezier_decomposition().unwrap();
+        let solve = || {
+            CurveCornerChain2::circle_evaluators(
+                charts.spans().iter().map(|span| span.curve()),
+                CurveOperation2::Fillet,
+            )
+        };
+        let denied = crate::storage::interrupt_workspace_for::<Point2, _>(3, 1, None, solve);
+        assert_eq!(
+            denied.err(),
+            Some(ExactCurveError::blocked(
+                CurveOperation2::Fillet,
+                CurveFamily2::CircularArc,
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        let evaluators = solve().unwrap();
+        assert_eq!(evaluators.len(), 2);
+        assert_eq!(evaluators[0].end(), &pt!(0, 1));
+        assert_eq!(evaluators[1].start(), &pt!(0, 1));
         let fragments = || {
             CurveCornerChain2::materialized_corner_arc_fragments(
                 &arc,
@@ -4482,7 +4499,7 @@ mod tests {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let charts = upper.rational_bezier_decomposition().unwrap();
             let spans = CurveCornerChain2::circle_evaluators(
-                charts.spans().iter().map(|span| span.curve().clone()),
+                charts.spans().iter().map(|span| span.curve()),
                 op,
             )
             .unwrap();

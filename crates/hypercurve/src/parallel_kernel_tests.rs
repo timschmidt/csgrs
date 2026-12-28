@@ -2316,18 +2316,20 @@ fn analytic_parallel_intersects_independently_parameterized_circles_exactly() {
                 if major && !outward {
                     continue;
                 }
-                let circle: RationalBezier2 = RationalQuadraticBezier2::try_unit_end_weights(
-                    scaled(p(1, 1)),
-                    scaled(p(2, 1)),
-                    scaled(p(2, 2)),
-                    if major {
-                        -&half_sqrt_two
-                    } else {
-                        half_sqrt_two.clone()
-                    },
+                let circle: RationalBezier2 = RationalBezier2::try_from(
+                    &RationalQuadraticBezier2::try_unit_end_weights(
+                        scaled(p(1, 1)),
+                        scaled(p(2, 1)),
+                        scaled(p(2, 2)),
+                        if major {
+                            -&half_sqrt_two
+                        } else {
+                            half_sqrt_two.clone()
+                        },
+                    )
+                    .unwrap(),
                 )
-                .unwrap()
-                .into();
+                .unwrap();
                 let intersections = match parallel.intersections(&circle, &policy).unwrap() {
                     Classification::Decided(intersections) => intersections,
                     Classification::Uncertain(reason) => {
@@ -2375,14 +2377,16 @@ fn analytic_parallel_circle_tangency_retains_zero_cross_evidence() {
                     if reverse_circle {
                         controls.reverse();
                     }
-                    let circle: RationalBezier2 = RationalQuadraticBezier2::try_unit_end_weights(
-                        controls[0].clone(),
-                        controls[1].clone(),
-                        controls[2].clone(),
-                        half_sqrt_two.clone(),
+                    let circle: RationalBezier2 = RationalBezier2::try_from(
+                        &RationalQuadraticBezier2::try_unit_end_weights(
+                            controls[0].clone(),
+                            controls[1].clone(),
+                            controls[2].clone(),
+                            half_sqrt_two.clone(),
+                        )
+                        .unwrap(),
                     )
-                    .unwrap()
-                    .into();
+                    .unwrap();
                     let intersections = match parallel.intersections(&circle, &policy).unwrap() {
                         Classification::Decided(intersections) => intersections,
                         Classification::Uncertain(reason) => {
@@ -2443,10 +2447,11 @@ fn analytic_parallel_circle_tangency_retains_zero_cross_evidence() {
 fn analytic_parallel_circle_fast_path_excludes_other_support_contacts() {
     let source = QuadraticBezier2::new(p(-2, -1), p(0, -1), p(2, -1));
     let half_sqrt_two = (Real::from(2_i8).sqrt().unwrap() / Real::from(2_i8)).unwrap();
-    let circle: RationalBezier2 =
-        RationalQuadraticBezier2::try_unit_end_weights(p(1, 0), p(1, 1), p(0, 1), half_sqrt_two)
-            .unwrap()
-            .into();
+    let circle: RationalBezier2 = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_unit_end_weights(p(1, 0), p(1, 1), p(0, 1), half_sqrt_two)
+            .unwrap(),
+    )
+    .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let parallel = source.parallel_left(Real::one()).unwrap();
         let intersections = match parallel.intersections(&circle, &policy).unwrap() {

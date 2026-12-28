@@ -1769,7 +1769,8 @@ fn unified_region_corners_preserve_circular_geometry_across_representations() {
     .spans()[0]
         .curve()
         .clone();
-    let elevated = RationalBezier2::from(conic.clone())
+    let elevated = RationalBezier2::try_from(&conic)
+        .unwrap()
         .elevated_to_degree(5)
         .unwrap();
     let carriers = [Curve2::from(conic), Curve2::from(elevated)];
@@ -1877,7 +1878,8 @@ fn retained_circular_regions_chamfer_over_the_full_support() {
     .spans()[0]
         .curve()
         .clone();
-    let elevated = RationalBezier2::from(conic.clone())
+    let elevated = RationalBezier2::try_from(&conic)
+        .unwrap()
         .elevated_to_degree(5)
         .unwrap();
     let carriers = [Curve2::from(conic), Curve2::from(elevated)];

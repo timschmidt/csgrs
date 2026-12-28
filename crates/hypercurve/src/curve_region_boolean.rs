@@ -2287,7 +2287,22 @@ impl<'a> CurveRegionBooleanContext<'a> {
         // A finite traversal equal to its own reverse has zero winding
         // contribution. Remove it before asking a self-intersection solver
         // to enumerate its positive-dimensional retracing relation.
-        carriers.retain(|carrier| !carrier_is_symmetric_zero_chain(carrier, policy));
+        // Compact in order so a failed proof can stop the scan immediately.
+        let mut kept = 0;
+        for index in 0..carriers.len() {
+            let carrier = &carriers[index];
+            if !ExactCurveError::decided_for(
+                CurveOperation2::Boolean,
+                carrier.family,
+                carrier_is_symmetric_zero_chain(carrier, policy),
+            )? {
+                if kept != index {
+                    carriers.swap(kept, index);
+                }
+                kept += 1;
+            }
+        }
+        carriers.truncate(kept);
         let carrier_count = carriers.len();
         let authored_carrier_pair_count =
             carrier_count.saturating_mul(carrier_count.saturating_add(1)) / 2;
@@ -5054,48 +5069,59 @@ fn authored_carriers_are_adjacent_in_set(
 /// A reversal identity certifies a zero oriented boundary chain, even when
 /// the image is curved. This is a filled-set reduction, not a curve-image
 /// simplification: open curve queries must retain every parameter visit.
-fn carrier_is_symmetric_zero_chain(carrier: &RegionCarrier, policy: &CurveContext) -> bool {
+/// An unproved finite domain leaves the carrier in place. A resource
+/// refusal during promotion or denominator certification stops the scan.
+fn carrier_is_symmetric_zero_chain(
+    carrier: &RegionCarrier,
+    policy: &CurveContext,
+) -> Classification<bool> {
     if carrier.start.scalar() != Some(&Real::zero()) || carrier.end.scalar() != Some(&Real::one()) {
-        return false;
+        return Classification::Decided(false);
     }
     let CurveSupport2::Bezier(curve) = &carrier.geometry else {
-        return false;
+        return Classification::Decided(false);
     };
     let equal =
         |first: &Real, second: &Real| compare_reals(first, second, policy) == Some(Ordering::Equal);
     let same_point = |first: &crate::Point2, second: &crate::Point2| {
         equal(first.x(), second.x()) && equal(first.y(), second.y())
     };
-    match curve {
-        BezierSubcurve2::Quadratic(curve) => same_point(curve.start(), curve.end()),
-        BezierSubcurve2::Cubic(curve) => {
-            same_point(curve.start(), curve.end()) && same_point(curve.control1(), curve.control2())
-        }
-        BezierSubcurve2::RationalQuadratic(curve) => {
-            same_point(curve.start(), curve.end())
-                && equal(curve.start_weight(), curve.end_weight())
-                && matches!(
-                    RationalBezier2::from(curve.clone())
-                        .denominator_sign(&CurveParameterRange2::unit()),
-                    Classification::Decided(RealSign::Positive | RealSign::Negative)
-                )
-        }
-        BezierSubcurve2::Rational(curve) => {
-            curve
-                .homogeneous_controls()
-                .iter()
-                .zip(curve.homogeneous_controls().iter().rev())
-                .all(|(first, second)| {
-                    equal(first.x(), second.x())
-                        && equal(first.y(), second.y())
-                        && equal(first.weight(), second.weight())
-                })
-                && matches!(
-                    curve.denominator_sign(&CurveParameterRange2::unit()),
-                    Classification::Decided(RealSign::Positive | RealSign::Negative)
-                )
-        }
-    }
+    let finite = |span: &RationalBezier2| {
+        crate::policy::optional_predicate(span.denominator_sign(&CurveParameterRange2::unit()))
+            .map(|sign| matches!(sign, Some(RealSign::Positive | RealSign::Negative)))
+    };
+    crate::policy::classify_with_work(|| {
+        Classification::Decided(match curve {
+            BezierSubcurve2::Quadratic(curve) => same_point(curve.start(), curve.end()),
+            BezierSubcurve2::Cubic(curve) => {
+                same_point(curve.start(), curve.end())
+                    && same_point(curve.control1(), curve.control2())
+            }
+            BezierSubcurve2::RationalQuadratic(curve) => {
+                if !same_point(curve.start(), curve.end())
+                    || !equal(curve.start_weight(), curve.end_weight())
+                {
+                    return Classification::Decided(false);
+                }
+                return match RationalBezier2::try_from(curve) {
+                    Ok(span) => finite(&span),
+                    Err(cause) => crate::policy::projection_failure(cause),
+                };
+            }
+            BezierSubcurve2::Rational(curve) => {
+                curve
+                    .homogeneous_controls()
+                    .iter()
+                    .zip(curve.homogeneous_controls().iter().rev())
+                    .all(|(first, second)| {
+                        equal(first.x(), second.x())
+                            && equal(first.y(), second.y())
+                            && equal(first.weight(), second.weight())
+                    })
+                    && decided!(finite(curve))
+            }
+        })
+    })
 }
 
 /// Test output pieces in order. An empty output or a missing fit

@@ -1696,7 +1696,8 @@ fn retained_circular_conics_share_the_native_corner_kernel() {
     let conic = native_arc.rational_bezier_decomposition().unwrap().spans()[0]
         .curve()
         .clone();
-    let elevated = RationalBezier2::from(conic.clone())
+    let elevated = RationalBezier2::try_from(&conic)
+        .unwrap()
         .elevated_to_degree(5)
         .unwrap();
     let carriers = [
@@ -1893,7 +1894,12 @@ fn retained_circular_conic_pairs_extend_on_native_supports() {
             .curve()
             .clone();
         if elevated {
-            Curve2::from(RationalBezier2::from(conic).elevated_to_degree(5).unwrap())
+            Curve2::from(
+                RationalBezier2::try_from(&conic)
+                    .unwrap()
+                    .elevated_to_degree(5)
+                    .unwrap(),
+            )
         } else {
             Curve2::from(conic)
         }
@@ -2824,7 +2830,12 @@ fn represented_line_bezier_corners_use_the_general_incidence_kernel() {
         ),
         (
             CurveFamily2::RationalBezier,
-            Curve2::from(RationalBezier2::from(conic).elevated_to_degree(5).unwrap()),
+            Curve2::from(
+                RationalBezier2::try_from(&conic)
+                    .unwrap()
+                    .elevated_to_degree(5)
+                    .unwrap(),
+            ),
         ),
     ];
     let expected_center = Point2::new(-q(39, 16), q(15, 4));
@@ -3718,7 +3729,12 @@ fn represented_arc_bezier_fillets_use_circle_incidence() {
         ),
         (
             CurveFamily2::RationalBezier,
-            Curve2::from(RationalBezier2::from(conic).elevated_to_degree(5).unwrap()),
+            Curve2::from(
+                RationalBezier2::try_from(&conic)
+                    .unwrap()
+                    .elevated_to_degree(5)
+                    .unwrap(),
+            ),
         ),
     ];
     let expected_center = Point2::new(-q(7, 16), q(9, 4));

@@ -76,6 +76,31 @@ fn projective_owner_refusal_keeps_the_construction_cause() {
     assert_eq!(used, None);
 }
 
+/// Refuse each shared owner during public promotion. The weighted conic
+/// must still evaluate at its midpoint after the allocator recovers.
+#[test]
+fn borrowed_quadratic_promotion_preserves_the_source() {
+    use hypercurve::{Point2, RationalBezier2, RationalQuadraticBezier2, Real};
+    let span = RationalQuadraticBezier2::try_unit_end_weights(
+        Point2::from_values(0, 0),
+        Point2::from_values(1, 3),
+        Point2::from_values(2, 0),
+        Real::from(2),
+    )
+    .unwrap();
+    let promote = || RationalBezier2::try_from(&span);
+    for layout in rational_owner_layouts() {
+        assert_eq!(
+            refuse(Some(layout), 0, promote).unwrap_err(),
+            CurveError::StorageUnavailable
+        );
+    }
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let expected = Point2::from_values(1, 2);
+    assert_eq!(span.point_at(half.clone()).unwrap(), expected);
+    assert_eq!(promote().unwrap().point_at(&half).unwrap(), expected);
+}
+
 /// A failed second elevation must leave the first cached on every clone.
 /// Either child can fail to acquire its owner during subdivision. Only a
 /// complete retry may publish the pair and its common endpoint.
@@ -187,7 +212,7 @@ fn circle_membership_retries_the_single_parameter_allocation() {
     )
     .unwrap();
     let decomposition = arc.rational_bezier_decomposition().unwrap();
-    let curve = RationalBezier2::from(decomposition.spans()[0].curve().clone());
+    let curve = RationalBezier2::try_from(decomposition.spans()[0].curve()).unwrap();
     let middle = Point2::new(
         (Real::from(3) / Real::from(5)).unwrap(),
         (Real::from(4) / Real::from(5)).unwrap(),
@@ -472,6 +497,14 @@ fn check_disk_owner_refusal(
     }
 }
 
+/// The offset walk reserves the output loop before visiting a specific
+/// conic. Refusal at that point belongs to the region as a whole.
+#[test]
+fn disk_offset_loop_refusal_precedes_the_first_conic() {
+    let layout = std::alloc::Layout::new::<hypercurve::CurveRegionBoundaryLoop2>();
+    check_disk_owner_refusal(layout, 0, 1, None);
+}
+
 /// The first quarter circle of a radius-two disk needs four coefficients
 /// for each horizontal tangent product and five for each turn product.
 /// Deny both rows of each pair on a cold source and check that the same
@@ -487,6 +520,11 @@ fn offset_polynomial_products_preserve_the_storage_cause() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for count in [4, 5] {
             let layout = std::alloc::Layout::array::<Real>(count).unwrap();
+            // The one-loop output table can share a product's layout.
+            // Skip exactly that reservation when the size and alignment match.
+            let first_product = usize::from(
+                layout == std::alloc::Layout::new::<hypercurve::CurveRegionBoundaryLoop2>(),
+            );
             for skip in 0..2 {
                 let disk = radius_two_disk();
                 let dilate = || {
@@ -496,7 +534,7 @@ fn offset_polynomial_products_preserve_the_storage_cause() {
                     .certified()
                     .unwrap()
                 };
-                let denied = refuse(Some(layout), skip, dilate).unwrap_err();
+                let denied = refuse(Some(layout), first_product + skip, dilate).unwrap_err();
                 assert!(matches!(&denied, ExactCurveError::Blocked(b)
                     if b.operation() == CurveOperation2::Offset
                         && b.family() == Some(CurveFamily2::RationalQuadraticBezier)

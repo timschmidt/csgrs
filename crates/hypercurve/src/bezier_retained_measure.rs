@@ -270,6 +270,7 @@ impl CurveEnvelopeAccumulator {
 
     /// Require an enclosure of the entire active fragment before extending
     /// the union. Only an ordinary proof decline licenses a coarser query.
+    /// A refused mixed-weight promotion leaves the accumulated bounds intact.
     fn include_fragment(
         &mut self,
         fragment: &BezierSplitFragment2,
@@ -304,7 +305,10 @@ impl CurveEnvelopeAccumulator {
                                 .common_nonzero_weight_sign(&CurveContext::STRICT)
                                 .is_none()
                         {
-                            let rational = crate::RationalBezier2::from(conic.clone());
+                            let rational = match crate::RationalBezier2::try_from(conic) {
+                                Ok(span) => span,
+                                Err(cause) => return crate::policy::projection_failure(cause),
+                            };
                             if decided!(rational.denominator_sign(&range))
                                 == hyperreal::RealSign::Zero
                             {
@@ -886,6 +890,12 @@ mod tests {
                     end_image: None,
                 };
                 let mut scan = CurveEnvelopeAccumulator::default();
+                assert_eq!(
+                    crate::storage::refuse_workspace_for::<crate::Point2, _>(3, || scan
+                        .include_fragment(&fragment(r!(1 / 6)), &policy)),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                assert!(scan.envelope.is_none());
                 assert_eq!(
                     scan.include_fragment(&fragment(r!(1)), &policy),
                     Classification::Uncertain(UncertaintyReason::Boundary)

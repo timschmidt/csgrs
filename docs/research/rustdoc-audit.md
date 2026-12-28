@@ -62377,6 +62377,135 @@ Local evidence branch `rustdoc-circle-witnesses-20261227` at
 `c093c41a6fd9b9e0b02e51aad91fa31cd431b231` retains `docs/evidence/2026-12-27-circle-witnesses`
 (226 files, 681,557 bytes, digest `c6ceb3a5760952d1b69c26440f317c8f2b8b7be7de29c3a8faf5ba5966873879`).
 
+## Borrowed quadratic promotion and line contacts (27 December 2026)
+
+**Manual scope.** On `c74bcc356`, followed P6, P10, P14–P20 and
+P30 through weighted quadratic promotion, supporting-line contacts,
+the finite denominator proof, circle cell ownership and exact consumers.
+Checked the changed branches, fixture conversions and failure assertions
+across the 42 Rust paths in `paths.txt`. The migration covers explicit
+and implicit conversions, including the benchmark and selected-location
+callers. This records a review of the affected operations. It does not
+extend a line-by-line claim to every enclosing file.
+
+The circle path in `crates/hypercurve/src/rational_bezier.rs` collected
+affine points and weights unchecked. The ordinary path copied its three
+signed Bernstein distances unchecked. Both tests missed their intended
+reservations. Seven additional probes panicked on refused promotion.
+See `red.log` and `extraReproduced.log`. The affected operations were public
+conversion, flattening, retained bounds, regularization, projective
+fillet cells, evaluation of a contact constraint and the incident
+circle inverse.
+
+**Contract.** Use `RationalBezier2::try_from(&span)?` for a weighted
+quadratic. The borrowed conversion owns the row and lineage checks and
+the work checks before construction and publication. Removed the
+panicking by-value conversion and the separate private promotion helper.
+The source remains available for retry. The same Bernstein controls and
+signed weights define a fresh unit chart with the available implicit
+and circular evidence. A denominator zero remains excluded. The line
+query uses this promotion when both certificates are present. Its
+general branch reserves three slots only after the coincidence and
+permitted control-hull shortcuts, then moves the sign-adjusted distances.
+
+Traced the error through the parallel circle inverse, materialized
+offset, point-image intersection, retained bounds, subdivision, fillet
+centers and corner chain. Authored and complementary fillet cells now
+reserve their combined table and stop on a refused lift. A semicircle
+test checks all four spans, their endpoints and ownership of each seam.
+The unary Boolean scan compacts carriers in order. Removing a retraced
+rational span requires reversal symmetry and a finite denominator.
+A geometric decline retains the carrier. A resource refusal stops
+regularization with the affected family before pair construction.
+This local change does not bound scalar allocations or make reversal
+and lazy affine caches fallible.
+
+**Permanent witnesses.** The line probe uses the ordinate 2t−1 and
+both signs of a common radical gauge. It requires one upward crossing
+at 1/2. The major-arc probe denies each promotion row before certifying
+disjointness. The new public allocator test refuses both shared owners
+and retries the midpoint (1, 2). The unit tests also check cancellation
+at the homogeneous row, earlier denied work, a mixed-weight flattening,
+a restricted envelope, an empty regularized retracing and both axes of
+a fillet request. All nine new or strengthened unit cases passed in
+default and all-feature debug, release and all-feature WASI runs.
+
+The root storage suite independently exposed a stale fault selector.
+Reproduced the failed disk test on the untouched parent in
+`parentStorage.log`. The first request matching four scalar slots
+was a one-loop output table on this build. Both layouts were 192 bytes
+with alignment eight. Traced the table and both pairs of polynomial
+products under each policy in `collisions.log`. Test the table separately
+and skip that one reservation only on a layout match. Preserve the
+family, exact cause chain and radius-three retry assertions for every
+product. The corrected root suite passed 45 curve-only, 46 default and
+48 all-feature cases.
+
+**Completion checks.** Passed 517 distinct all-feature debug and 200
+release unit cases (628 distinct overall), 174 Hypercurve integration
+cases, 16 HyperBREP face cases and 21 Hypercurve doctests. The release
+selection includes the selected-fiber overlap and retained circular
+chamfer extension. Both retained quadratic and degree-five circular
+chamfer and fillet lanes produced six curves in two test-profile
+iterations each. Independent and shared elevated-circle Booleans both
+reported fragment counts [8, 4, 6, 12] and checksum 30 over three
+iterations. These counts do not certify the geometry by themselves.
+
+A standalone debug caller checked weights (2, m, 2) under both
+global signs for m equal to 4, −1 and −2. Checked five parameters
+against integer Bernstein evaluation and required failure at the
+genuine midpoint pole for −2. Three calls per case under each policy
+gave equal request counts and payload bytes in all 36 paired samples
+against the parent, keeping the source in both programs. See the
+two cost logs and `sizes.log`. No general performance, memory or
+binary size claim follows.
+
+**Documentation.** Inspected the conversion and example on both
+types in public and private HTML and seven private consumer passages.
+All 32 Hypercurve feature sets matched 12,647 minimal named positions
+plus 651 additions. The initial browser comparison ran ahead of its
+native input. Repeated it with the complete inventories. Browser minimal
+and full and WASI full agreed with Linux. Paired native and WASI guides,
+annotated copies and indexes passed. Both raw reports still identify
+45 hidden equality methods without direct prose. Ordinary pages
+passed checks on 2,320 private and 671 public derived methods.
+Hypercurve and HyperBREP links passed in both views.
+
+The library and test views cover all 328 Hypercurve sources under
+`src`. Counted 13,126 library and 14,299 test declarations and
+3,465 and 3,487 fields respectively. Matched documented test
+registrations for 3,407 native default, 3,509 native all-feature and
+3,503 WASI tests. Registration counts are separate from executions.
+
+The 26 root libraries each passed private inventory checks including
+hidden items. Only Hypercurve changed coverage digests. The default
+and all-feature builds had 51,344 and 61,739 declarations, 15,978
+and 20,141 fields, and 1,558 and 2,192 direct trait implementation
+members excluding derives. No missing prose outside derives, blank
+unnamed exports or field errors appeared. Missing direct derived
+prose remains on 10,996 of 10,996 and 14,292 of 14,388 members.
+Passed ten workspace HTML checks and sibling links on 7,451 public
+and 20,196 private pages without rewrites.
+Nested library inventories were outside this rerun.
+
+Across tracked Rust sources 101,334 of 103,129 declarations had
+literal docs. The rest use 1,792 inner comments and three README
+inclusions. All 1,257 block-local declarations had literal docs.
+Verified 115 integration digests and refreshed 98 interval locations
+without changing the 4,882 candidates or the 3,526-line suffix.
+Inventories alone cannot establish full semantic coverage.
+
+Passed workspace formatting and all-target all-feature checking,
+warning-denied Hypercurve Clippy and root storage test Clippy,
+the separate UI and fuzz target checks, 15 registrar fixtures, 14
+interval tests and 104 repository checks. Cargo reported the two
+root documentation dependencies as unused. Verified the embedded
+PNG and 14 generated class descriptors. Full CI was waived.
+
+Local evidence branch `rustdoc-quadratic-line-contacts-20261227` at
+`fe804c34f04b9544e77f45079da70ac286f5563e` retains `docs/evidence/2026-12-27-quadratic-line-contacts`
+(260 files, 854,520 bytes, digest `f81217f521ff9ea2a21f8cb12cecc718a0c365eeb41162e32c7f23211ebd98a0`).
+
 ## Next work
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
@@ -62902,9 +63031,10 @@ In `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`,
 trace resource refusals during component projection and residual branch
 selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
-In `crates/hypercurve/src/rational_bezier.rs`, check the two collected
-rows for circle promotion and the weighted distance copy in line
-relations against `RationalBezier2::promote_rational_quadratic`.
+Follow [borrowed promotion](#borrowed-quadratic-promotion-and-line-contacts-27-december-2026)
+into the unchecked append in `push_unique_real` in
+`crates/hypercurve/src/bezier_retained_measure.rs`. Preserve strict
+deduplication and distinguish a refused second axis from an empty one.
 Check the remaining scaled coordinate and dot product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
 Apply the pre-release rule to every crate. The annotated deprecations
 are removed. Audit remaining unannotated convenience projections before
@@ -63014,8 +63144,9 @@ signed cusp numerator in the parallel kernel. Check the corresponding
 rational parametric tangent construction. Follow
 [rational shared storage](#rational-shared-storage-23-december-2026)
 and [circular chart storage](#circular-chart-storage-23-december-2026)
-through infallible conversion, reversal, transforms, circle tangent
-slices and retained arc facts. Follow [intersection report storage](#intersection-report-storage-23-december-2026)
+through reversal and retained arc facts. Check both the homogeneous
+and populated affine rows in `RationalBezier2::reversed`.
+Follow [intersection report storage](#intersection-report-storage-23-december-2026)
 into mixed-weight subdivision, overlap correspondences and path-wide
 shared results. Follow [rational tangent certificates](#rational-tangent-certificates-23-december-2026)
 through scalar and specialized contacts, root owners and parallel

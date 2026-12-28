@@ -418,12 +418,14 @@ impl FlattenableBezier for BezierSubcurve2 {
         ))
     }
 
-    /// Requires a positive or negative denominator throughout each rational unit span.
+    /// Require a strictly signed denominator throughout each rational unit span.
+    /// A failed promotion blocks flattening before the first vertex is emitted.
     fn certify_finite_domain(&self) -> Result<(), UncertaintyReason> {
         let sign = match self {
             Self::Quadratic(_) | Self::Cubic(_) => return Ok(()),
-            Self::RationalQuadratic(curve) => crate::RationalBezier2::from(curve.clone())
-                .denominator_sign(&crate::CurveParameterRange2::unit()),
+            Self::RationalQuadratic(curve) => crate::RationalBezier2::try_from(curve)
+                .map(|span| span.denominator_sign(&crate::CurveParameterRange2::unit()))
+                .unwrap_or_else(projection_failure),
             Self::Rational(curve) => curve.denominator_sign(&crate::CurveParameterRange2::unit()),
         };
         match sign {
@@ -717,6 +719,22 @@ mod tests {
             let half = r!(1 / 2);
             let options =
                 BezierFlatteningOptions::try_new_with_policy(half.clone(), 12, &policy).unwrap();
+            let quadratic = BezierSubcurve2::RationalQuadratic(
+                crate::RationalQuadraticBezier2::try_unit_end_weights(
+                    point(0, 0),
+                    point(1, 1),
+                    point(2, 0),
+                    -&half,
+                )
+                .unwrap(),
+            );
+            let flatten = || quadratic.flatten_certified_with_policy(&options, &policy);
+            assert!(matches!(
+                crate::storage::refuse_workspace_for::<Point2, _>(3, flatten),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            let native = crate::test_support::decided(flatten());
+            assert!(native.points().contains(&point(1, -1)));
             let curve = crate::RationalBezier2::try_new(
                 vec![point(0, 0), point(1, 1), point(2, 0)],
                 vec![Real::one(), -half, Real::one()],

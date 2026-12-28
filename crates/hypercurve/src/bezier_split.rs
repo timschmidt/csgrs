@@ -1991,7 +1991,7 @@ impl BezierSubcurve2 {
             Self::Cubic(curve) => Classification::Decided(Self::Cubic(
                 curve.subcurve_between_affine_exact(start, end, policy)?,
             )),
-            Self::RationalQuadratic(curve) => RationalBezier2::promote_rational_quadratic(curve)?
+            Self::RationalQuadratic(curve) => RationalBezier2::try_from(curve)?
                 .subcurve_between_affine_exact(start, end, policy)?
                 .map(Self::Rational),
             Self::Rational(curve) => curve
@@ -3190,7 +3190,7 @@ mod finite_conic_split_regression {
                 for (general, source) in [
                     (
                         true,
-                        crate::Curve2::from(RationalBezier2::from(conic.clone())),
+                        crate::Curve2::from(RationalBezier2::try_from(&conic).unwrap()),
                     ),
                     (false, crate::Curve2::from(conic.clone())),
                 ] {

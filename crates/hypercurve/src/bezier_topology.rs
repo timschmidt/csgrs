@@ -1584,7 +1584,8 @@ mod tests {
                                             if family == 2 {
                                                 conic.certified_bounds()
                                             } else {
-                                                RationalBezier2::from(conic)
+                                                RationalBezier2::try_from(&conic)
+                                                    .unwrap()
                                                     .certified_bounds_classified()
                                             }
                                         }

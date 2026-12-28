@@ -673,7 +673,7 @@ impl RationalQuadraticBezier2 {
     /// Construction alone does not prove regularity on the whole span.
     pub fn parallel_left(&self, distance: Real) -> CurveResult<BezierParallel2> {
         Ok(BezierParallel2::from_source(
-            BezierParallelSource2::Rational(RationalBezier2::promote_rational_quadratic(self)?),
+            BezierParallelSource2::Rational(RationalBezier2::try_from(self)?),
             distance,
         ))
     }

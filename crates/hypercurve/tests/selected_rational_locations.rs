@@ -304,7 +304,9 @@ fn parallel_source_point(
             vec![Real::one(); 3],
         )
         .unwrap(),
-        hypercurve::CurveGeometry2::RationalQuadraticBezier(source) => source.into(),
+        hypercurve::CurveGeometry2::RationalQuadraticBezier(source) => {
+            RationalBezier2::try_from(&source).unwrap()
+        }
         other => panic!("unexpected source span: {:?}", other.family()),
     };
     let source = source.parallel_left(distance).unwrap();

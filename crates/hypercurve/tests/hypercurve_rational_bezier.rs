@@ -186,7 +186,8 @@ fn rational_quadratic_monotone_root_retains_exact_transcendental_endpoint() {
         vec![Real::one()]
     );
     // The rational endpoint derivative is 2*w1/w2 times the final control edge.
-    let tangent = RationalBezier2::from(curve)
+    let tangent = RationalBezier2::try_from(&curve)
+        .unwrap()
         .derivative_at(&Real::one())
         .unwrap();
     for (actual, expected) in [

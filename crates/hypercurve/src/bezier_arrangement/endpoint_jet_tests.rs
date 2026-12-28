@@ -18,7 +18,8 @@ fn retained_regular_intervals_do_not_require_regular_unit_endpoints() {
         BezierSubcurve2::Quadratic(quadratic),
         BezierSubcurve2::RationalQuadratic(rational.clone()),
         BezierSubcurve2::Rational(
-            crate::RationalBezier2::from(rational)
+            crate::RationalBezier2::try_from(&rational)
+                .unwrap()
                 .elevated_to_degree(4)
                 .unwrap(),
         ),

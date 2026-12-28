@@ -685,7 +685,8 @@ fn bench_retained_circle_corner_solvers(iterations: u32) -> CurveResult<()> {
         .spans()[0]
         .curve()
         .clone();
-    let elevated = RationalBezier2::from(conic.clone())
+    let elevated = RationalBezier2::try_from(&conic)
+        .unwrap()
         .elevated_to_degree(5)
         .expect("retained-circle fixture elevation must remain exact");
     let rational_quadratic_path =

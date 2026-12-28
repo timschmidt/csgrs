@@ -844,7 +844,8 @@ fn symbolic_elevated_circle(center_x: Real, policy: &PredicatePolicy) -> CurveRe
             .unwrap()
             .into_value();
         for span in decomposition.spans() {
-            let general = RationalBezier2::from(span.curve().clone())
+            let general = RationalBezier2::try_from(span.curve())
+                .unwrap()
                 .elevated_to_degree(3)
                 .unwrap();
             curves.push(Curve2::from(general));

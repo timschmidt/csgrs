@@ -19,7 +19,7 @@ fn rational_point_images_require_finite_affine_coordinates() {
     let conic =
         RationalQuadraticBezier2::try_new(pt!(0, 0), pt!(1, 1), pt!(2, 0), r!(1), r!(-1), r!(1))
             .unwrap();
-    let general = RationalBezier2::from(conic.clone());
+    let general = RationalBezier2::try_from(&conic).unwrap();
     let pole = strict_parameter(vec![r!(-1), r!(2)], r!(2 / 5), r!(3 / 5));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for _ in 0..2 {
@@ -235,7 +235,7 @@ fn rational_derivative_images_require_finite_affine_domain() {
     let conic =
         RationalQuadraticBezier2::try_new(pt!(0, 0), pt!(1, 1), pt!(2, 0), r!(1), r!(-1), r!(1))
             .unwrap();
-    let general = RationalBezier2::from(conic.clone());
+    let general = RationalBezier2::try_from(&conic).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let pole = strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1));
         for _ in 0..2 {

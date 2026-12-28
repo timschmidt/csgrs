@@ -395,7 +395,7 @@ fn rational_algebraic_boundary_with_zero_denominator_returns_explicit_uncertaint
     let curve =
         RationalQuadraticBezier2::try_unit_end_weights(pt!(0, 0), pt!(1, 1), pt!(2, 0), r!(-1))
             .unwrap();
-    let general_curve = crate::RationalBezier2::from(curve.clone());
+    let general_curve = crate::RationalBezier2::try_from(&curve).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for general in [false, true] {
             let retained = algebraic_cubic_midpoint_interval();

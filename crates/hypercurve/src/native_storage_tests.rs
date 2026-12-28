@@ -220,3 +220,104 @@ fn native_arc_storage_retry() {
         );
     }
 }
+
+/// Denying a promoted semicircle chart must leave neither a partial authored
+/// sweep nor a partial extension. Only the first authored cell owns the start.
+#[test]
+fn arc_cell_promotion() {
+    let arc = CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false).unwrap();
+    let family = CurveFamily2::CircularArc;
+    let expected = ExactCurveError::blocked(
+        CurveOperation2::Fillet,
+        family,
+        crate::UncertaintyReason::StorageUnavailable,
+    );
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let cells = || {
+            retained_arc_fillet_projective_cells(
+                &arc,
+                CurveCornerMode2::TrimOrExtend,
+                family,
+                &policy,
+            )
+        };
+        /// Evaluator, two endpoint ownership bits and authored or extension chart.
+        type Cell = (RationalBezier2, bool, bool, RetainedArcFilletContactCell2);
+        let refused = crate::storage::refuse_workspace_for::<Cell, _>(4, cells);
+        assert_eq!(refused.err(), Some(expected.clone()));
+        for skip in 0..4 {
+            let denied = crate::storage::interrupt_workspace_for::<Point2, _>(3, skip, None, cells);
+            assert_eq!(denied.err(), Some(expected.clone()));
+        }
+        let result = cells().unwrap();
+        assert_eq!(result.len(), 4);
+        let points = [p(1, 0), p(0, 1), p(-1, 0), p(0, -1), p(1, 0)];
+        for (index, (span, left, right, source)) in result.iter().enumerate() {
+            assert_eq!(span.start(), &points[index]);
+            assert_eq!(span.end(), &points[index + 1]);
+            assert_eq!((*left, *right), (index == 0, index != 3));
+            match source {
+                RetainedArcFilletContactCell2::Authored(i) => assert_eq!(*i, index),
+                RetainedArcFilletContactCell2::Complement(i) => assert_eq!(*i + 2, index),
+            }
+        }
+    }
+}
+
+/// Deny work, cancel the homogeneous lift and refuse each row. The midpoint remains
+/// (1, 2/3) after a failed attempt and a fresh promotion.
+#[test]
+fn quadratic_promotion_storage() {
+    let conic = crate::RationalQuadraticBezier2::try_unit_end_weights(
+        p(0, 0),
+        p(1, 1),
+        p(2, 0),
+        Real::from(2),
+    )
+    .unwrap();
+    let promote = || RationalBezier2::try_from(&conic);
+    crate::test_support::after_denial(|| {
+        assert_eq!(
+            promote().unwrap_err(),
+            CurveError::UncertainFiniteCurveProjection {
+                reason: crate::UncertaintyReason::BudgetExhausted,
+            }
+        );
+    });
+    let token = crate::CancellationToken::new();
+    let interrupted = crate::evaluate_with_cancellable_budget(
+        CurveContext::STRICT.predicate_policy(),
+        crate::WorkBudget::UNLIMITED,
+        &token,
+        || {
+            let result = crate::storage::interrupt_workspace_for::<crate::HomogeneousControl2, _>(
+                3,
+                0,
+                Some(token.clone()),
+                promote,
+            );
+            assert_eq!(
+                result.unwrap_err(),
+                CurveError::UncertainFiniteCurveProjection {
+                    reason: crate::UncertaintyReason::BudgetExhausted,
+                }
+            );
+        },
+    );
+    assert_eq!(
+        interrupted.result.unwrap_err().kind(),
+        crate::WorkKind::Cancellation
+    );
+    for attempt in [
+        crate::storage::refuse_workspace_for::<Point2, _>(3, promote),
+        crate::storage::refuse_workspace_for::<Real, _>(3, promote),
+        crate::storage::refuse_workspace_for::<crate::HomogeneousControl2, _>(3, promote),
+    ] {
+        assert_eq!(attempt.unwrap_err(), CurveError::StorageUnavailable);
+    }
+    let image = promote().unwrap();
+    assert_eq!(
+        image.point_at(&ratio(1, 2)).unwrap(),
+        Point2::new(Real::one(), ratio(2, 3))
+    );
+}

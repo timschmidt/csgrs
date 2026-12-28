@@ -79,7 +79,8 @@ fn elevated_circle(center_x: i32, policy: &PredicatePolicy) -> CurveRegion2 {
             .spans()
         {
             curves.push(Curve2::from(
-                RationalBezier2::from(span.curve().clone())
+                RationalBezier2::try_from(span.curve())
+                    .unwrap()
                     .elevated_to_degree(3)
                     .unwrap(),
             ));

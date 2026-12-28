@@ -93,7 +93,8 @@ fn general_rational_path_keeps_degree_controls_and_checked_circle() {
         let Some(CurveGeometry2::RationalQuadraticBezier(conic)) = curve.geometry() else {
             unreachable!()
         };
-        let general = crate::RationalBezier2::from(conic.clone())
+        let general = crate::RationalBezier2::try_from(conic)
+            .unwrap()
             .elevated_to_degree(4)
             .unwrap();
         let path = CurvePath2::try_new(vec![general.clone().into()]).unwrap();
@@ -241,7 +242,7 @@ fn homogeneous_circle_fidelity_round_trip() {
     let Some(CurveGeometry2::RationalQuadraticBezier(conic)) = source.geometry() else {
         unreachable!()
     };
-    let source = Curve2::from(crate::RationalBezier2::from(conic.clone()));
+    let source = Curve2::from(crate::RationalBezier2::try_from(conic).unwrap());
     assert_eq!(retained_circle(&source), Some((point(0, 0), r!(1))));
     let path = CurvePath2::try_new(vec![source]).unwrap();
     let options = crate::BezierParallelVerificationOptions::try_new(r!(1 / 20), 12).unwrap();

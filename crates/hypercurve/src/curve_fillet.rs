@@ -215,6 +215,7 @@ impl FilletConstraintBinding2<'_> {
 
     /// Evaluate a requested contact in its authored chart for point matching. Direct
     /// rational evaluators support extension parameters subject to denominator checks.
+    /// Attribute failed promotion to the original fillet support.
     fn parameter_point(
         &self,
         axis: usize,
@@ -242,7 +243,9 @@ impl FilletConstraintBinding2<'_> {
                 Some(rationalize(BezierSubcurve2::Cubic(curve.clone()))?)
             }
             Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
-                Some(RationalBezier2::from(curve.clone()))
+                Some(RationalBezier2::try_from(curve).map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Fillet, source.family(), cause)
+                })?)
             }
             Some(CurveGeometry2::RationalBezier(curve)) => Some(curve.clone()),
             _ => match source.retained_fragment() {
@@ -3055,6 +3058,46 @@ fn fillet_corner_from_cuts(
 mod tests {
     use super::*;
     use crate::test_support::{assert_same_point as same, ratio as q};
+
+    /// A refused chart cannot disprove a fillet constraint. At t=1/2
+    /// the weighted ordinate is 1/(3/2) on either incident side.
+    #[test]
+    fn fillet_parameter_promotion() {
+        let conic = crate::RationalQuadraticBezier2::try_unit_end_weights(
+            pt!(0, 0),
+            pt!(1, 1),
+            pt!(2, 0),
+            r!(2),
+        )
+        .unwrap();
+        let input = Curve2::from(conic);
+        let request = CurveFillet2::new(Real::one());
+        let binding = FilletConstraintBinding2 {
+            request: &request,
+            sources: [&input, &input],
+            maps: [None, None],
+            charts: [FilletContactChart2::Parameter; 2],
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for axis in 0..2 {
+                let run = || binding.parameter_point(axis, &q(1, 2).into(), &policy);
+                let denied = crate::storage::refuse_workspace_for::<Point2, _>(3, run);
+                assert_eq!(
+                    denied.err(),
+                    Some(ExactCurveError::blocked(
+                        CurveOperation2::Fillet,
+                        input.family(),
+                        crate::UncertaintyReason::StorageUnavailable
+                    ))
+                );
+                same(
+                    &run().unwrap(),
+                    &Point2::new(Real::one(), q(2, 3)).into(),
+                    &policy,
+                );
+            }
+        }
+    }
 
     /// The retraced quadratic x=(2t−1)² reaches (1,0) at both
     /// endpoints. A failed list insertion cannot turn a point constraint

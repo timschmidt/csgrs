@@ -895,27 +895,18 @@ impl RationalQuadraticBezier2 {
     /// circle-aware predicate. For a finite mixed-weight chart, the denominator
     /// sign orients the crossing and the Cartesian control hull is inapplicable.
     /// Denied work blocks even a collinearity or control hull shortcut.
+    /// Failed circle promotion or distance storage blocks the whole query
+    /// before any contact or no-contact result can be published.
     pub(crate) fn relation_to_line_with_contacts(
         &self,
         line: &LineSeg2,
         policy: &CurveContext,
     ) -> Classification<BezierLineContactRelation> {
         crate::policy::classify_with_work(|| {
-            if let (Some(implicit_conic), Some(circular_conic)) = (
-                self.retained_implicit_quadratic_conic(),
-                self.retained_circular_conic(),
-            ) {
-                let promoted = RationalBezier2::try_new(
-                    self.control_points().into_iter().cloned().collect(),
-                    self.weights().into_iter().cloned().collect(),
-                )
-                .map(|curve| {
-                    curve.with_implicit_quadratic_conic(
-                        implicit_conic.clone(),
-                        Some(circular_conic.clone()),
-                    )
-                });
-                return match promoted {
+            if self.retained_implicit_quadratic_conic().is_some()
+                && self.retained_circular_conic().is_some()
+            {
+                return match RationalBezier2::try_from(self) {
                     Ok(promoted) => promoted.relation_to_line_with_contacts(line, policy),
                     Err(error) => crate::policy::projection_failure(error),
                 };
@@ -956,10 +947,9 @@ impl RationalQuadraticBezier2 {
             } else {
                 weighted_distances
             };
-            exact_line_contact_relation_from_bernstein_distances(
-                weighted_distances.to_vec(),
-                policy,
-            )
+            let mut distances = decided!(crate::storage::workspace(weighted_distances.len()));
+            distances.extend(weighted_distances);
+            exact_line_contact_relation_from_bernstein_distances(distances, policy)
         })
     }
 
@@ -1047,7 +1037,7 @@ impl RationalQuadraticBezier2 {
                 }
                 return Aabb2::from_points(self.control_points());
             }
-            match RationalBezier2::promote_rational_quadratic(self) {
+            match RationalBezier2::try_from(self) {
                 Ok(curve) => curve.certified_bounds_classified(),
                 Err(error) => crate::policy::projection_failure(error),
             }
@@ -1604,6 +1594,44 @@ mod tests {
         }
     }
 
+    /// A signed radical gauge cancels from the affine image y=2t−1.
+    /// Refuse the three Bernstein distances before the low-degree solve.
+    #[test]
+    fn quadratic_line_storage() {
+        let axis = LineSeg2::try_new(pt!(-2, 0), pt!(3, 0)).unwrap();
+        let scale = r!(2).sqrt().unwrap();
+        for gauge in [&scale, &-&scale] {
+            let curve = RationalQuadraticBezier2::try_new(
+                pt!(0, -1),
+                pt!(1, 0),
+                pt!(2, 1),
+                gauge.clone(),
+                gauge.clone(),
+                gauge.clone(),
+            )
+            .unwrap();
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                let query = || curve.relation_to_line_with_contacts(&axis, &policy);
+                assert_eq!(
+                    crate::storage::refuse_workspace_for::<Real, _>(3, query),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                let BezierLineContactRelation::Contacts { contacts } =
+                    crate::test_support::decided(query())
+                else {
+                    panic!("one crossing")
+                };
+                assert_eq!(contacts.len(), 1);
+                assert_eq!(contacts[0].parameter(), &r!(1 / 2));
+                assert_eq!(contacts[0].kind(), crate::BezierLineContactKind::Crossing);
+                assert_eq!(
+                    contacts[0].crossing_direction(),
+                    Some(crate::BezierLineCrossingDirection::NegativeToPositive)
+                );
+            }
+        }
+    }
+
     /// Check the disjoint line y=3 against a unit major arc centered at (−1, 1)
     /// through both the native circle certificate and its promoted span.
     #[test]
@@ -1628,10 +1656,21 @@ mod tests {
         assert_eq!(support.radius_squared_ref(), &Real::one());
         let (implicit, circular) = crate::arc_bezier::circular_conic_provenance(&support).unwrap();
         let conic = conic.with_retained_conic_provenance(Some(implicit), Some(circular));
-        let promoted = RationalBezier2::from(conic.clone());
+        let promoted = RationalBezier2::try_from(&conic).unwrap();
         let disjoint = LineSeg2::try_new(point(-2, 3), point(2, 3)).unwrap();
 
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let native = || conic.relation_to_line_with_contacts(&disjoint, &policy);
+            for blocked in [
+                crate::storage::refuse_workspace_for::<Point2, _>(3, native),
+                crate::storage::refuse_workspace_for::<Real, _>(3, native),
+                crate::storage::refuse_workspace_for::<crate::HomogeneousControl2, _>(3, native),
+            ] {
+                assert_eq!(
+                    blocked,
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+            }
             assert_eq!(
                 conic.relation_to_line_with_contacts(&disjoint, &policy),
                 Classification::Decided(BezierLineContactRelation::NoContact),

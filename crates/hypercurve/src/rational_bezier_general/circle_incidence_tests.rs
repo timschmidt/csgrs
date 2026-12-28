@@ -24,7 +24,7 @@ fn cone_arc_excludes_other_points_on_its_circle() {
     .unwrap();
     let query = pt!(5, 0);
     for span in arc.rational_bezier_decomposition().unwrap().spans() {
-        let curve = RationalBezier2::from(span.curve().clone());
+        let curve = RationalBezier2::try_from(span.curve()).unwrap();
         assert!(!curve.contains_point(&query).unwrap());
     }
     let curve = crate::Curve2::from(arc);
@@ -340,7 +340,7 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
     )
     .unwrap()
     .with_retained_conic_provenance(Some(circle.implicit_coefficients().unwrap()), Some(circle));
-    let rational = RationalBezier2::from(conic.clone());
+    let rational = RationalBezier2::try_from(&conic).unwrap();
     for entries in [[3, -4, 4, 3, 7, -2], [3, 4, 4, -3, 1, 5]] {
         let [a, b, c, d, x, y] = entries.map(Real::from);
         let transform = crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap();

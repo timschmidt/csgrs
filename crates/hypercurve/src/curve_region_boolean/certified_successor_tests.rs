@@ -194,7 +194,8 @@ fn interior_circular_split_preserves_major_sweep_through_native_recovery() {
         for source in [
             BezierSubcurve2::RationalQuadratic(quadratic.clone()),
             BezierSubcurve2::Rational(
-                RationalBezier2::from(quadratic.clone())
+                RationalBezier2::try_from(&quadratic)
+                    .unwrap()
                     .elevated_to_degree(4)
                     .unwrap(),
             ),
@@ -2980,14 +2981,14 @@ fn parallel_arc_contacts_use_the_requested_exterior_range() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let empty = CurveRegion2::empty();
         let context = CurveRegionBooleanContext::try_new_unary(&empty, &policy).unwrap();
-        let curve = RationalBezier2::from(
+        let curve = RationalBezier2::try_from(
             arc.rational_bezier_decomposition_with_policy(&policy)
                 .unwrap()
                 .into_value()
                 .spans()[0]
-                .curve()
-                .clone(),
-        );
+                .curve(),
+        )
+        .unwrap();
         for reversed in [false, true] {
             let curve = BezierSubcurve2::Rational(if reversed {
                 curve.reversed()
@@ -3043,14 +3044,14 @@ fn represented_parallel_arc_tangencies_retain_certified_crossing_evidence() {
             .unwrap();
     let arc = crate::CircularArc2::try_from_center(pt!(0, 1), pt!(1, 2), pt!(0, 2), false).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let curve = RationalBezier2::from(
+        let curve = RationalBezier2::try_from(
             arc.rational_bezier_decomposition_with_policy(&policy)
                 .unwrap()
                 .into_value()
                 .spans()[0]
-                .curve()
-                .clone(),
-        );
+                .curve(),
+        )
+        .unwrap();
         for reversed in [false, true] {
             for parallel_is_first in [false, true] {
                 let curve = BezierSubcurve2::Rational(if reversed {
@@ -3128,7 +3129,8 @@ fn parallel_arc_contacts_retain_conic_parameters_across_elevation_and_reversal()
         // Reverse the retained chart itself: a fresh decomposition of
         // the reversed arc chooses different rational endpoint weights.
         let reversed = decided(
-            RationalBezier2::from(conic.clone())
+            RationalBezier2::try_from(&conic)
+                .unwrap()
                 .reversed()
                 .materialized_quadratic_representative(&policy)
                 .unwrap(),
@@ -3143,7 +3145,8 @@ fn parallel_arc_contacts_retain_conic_parameters_across_elevation_and_reversal()
             (true, false, RealSign::Positive),
         ] {
             let conic = conics[usize::from(reversed)].clone();
-            let elevated = RationalBezier2::from(conic.clone())
+            let elevated = RationalBezier2::try_from(&conic)
+                .unwrap()
                 .elevated_to_degree(4)
                 .unwrap();
             for curve in [
@@ -3287,10 +3290,11 @@ fn extended_conic_retains_certified_tangency_in_its_interior() {
                 ),
             ]))),
         });
-        let curve = RationalBezier2::from(base.clone().with_retained_conic_provenance(
+        let curve = RationalBezier2::try_from(&base.clone().with_retained_conic_provenance(
             base.retained_implicit_quadratic_conic().cloned(),
             Some(circle),
-        ));
+        ))
+        .unwrap();
         // The old start is now the interior parameter 1/3. The support
         // certificate survives extension, but cannot decide span ownership.
         let extended = decided(
@@ -5927,6 +5931,7 @@ fn regularization_removes_symmetric_polynomial_and_rational_retracing() {
             ),
         ];
         for curve in curves {
+            let native_conic = matches!(curve, BezierSubcurve2::RationalQuadratic(_));
             let fragment = BezierSplitFragment2::Materialized {
                 start: BezierParameter2::Exact(Real::zero()),
                 end: BezierParameter2::Exact(Real::one()),
@@ -5939,6 +5944,19 @@ fn regularization_removes_symmetric_polynomial_and_rational_retracing() {
                 vec![crate::bezier_region::CurveBoundaryInteriorSide2::Left],
             )
             .unwrap();
+            if native_conic {
+                let denied = crate::storage::refuse_workspace_for::<crate::Point2, _>(3, || {
+                    region.regularized_region_with_policy(&policy)
+                });
+                assert_eq!(
+                    denied.err(),
+                    Some(ExactCurveError::blocked(
+                        CurveOperation2::Boolean,
+                        CurveFamily2::RationalQuadraticBezier,
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                );
+            }
             let normalized = region.regularized_region_with_policy(&policy).unwrap();
             assert_eq!(normalized.certainty, crate::CurveCertainty::Certified);
             assert!(normalized.value.is_empty());
@@ -10480,7 +10498,7 @@ fn retained_parallel_tangent_refusal_and_retry() {
                 .curve()
                 .clone();
             assert_eq!(span.retained_circular_conic(), Some(&image));
-            let rational = RationalBezier2::from(span.clone());
+            let rational = RationalBezier2::try_from(&span).unwrap();
             let a = crate::Curve2::try_analytic_parallel(
                 parallel.clone(),
                 BezierParameterRange2::from_exact(Real::zero(), Real::one()),
@@ -10804,7 +10822,7 @@ fn circular_vertex_matching_stops_on_a_refused_inverse() {
     let carriers = [(pt!(0, 0), pt!(0, 1)), (pt!(2, 0), pt!(2, -1))].map(|(center, end)| {
         let arc = crate::CircularArc2::try_from_center(point.clone(), end, center, false).unwrap();
         let decomposition = arc.rational_bezier_decomposition().unwrap();
-        let curve = RationalBezier2::from(decomposition.spans()[0].curve().clone());
+        let curve = RationalBezier2::try_from(decomposition.spans()[0].curve()).unwrap();
         let fragment = BezierSplitFragment2::Materialized {
             start: BezierParameter2::Exact(Real::zero()),
             end: BezierParameter2::Exact(Real::one()),

@@ -1561,7 +1561,13 @@ impl Pair<'_> {
                         Some(source.clone())
                     }
                     CurveSupport2::Bezier(BezierSubcurve2::RationalQuadratic(source)) => {
-                        Some(source.clone().into())
+                        Some(crate::RationalBezier2::try_from(source).map_err(|cause| {
+                            ExactCurveError::invalid(
+                                CurveOperation2::Intersection,
+                                span.support.family(),
+                                cause,
+                            )
+                        })?)
                     }
                     CurveSupport2::Parallel(parallel) => match parallel.source() {
                         crate::BezierParallelSource2::Rational(source) => Some(source.clone()),

@@ -6091,7 +6091,8 @@ fn selected_circle_neighbor_region(
                     | SelectedCircleFilletNeighbor2::ElevatedMajorRationalArc(_)
             ) {
                 BezierSubcurve2::Rational(
-                    RationalBezier2::from(arc)
+                    RationalBezier2::try_from(&arc)
+                        .unwrap()
                         .elevated_to_degree(5)
                         .expect("the circular conic elevates exactly"),
                 )
@@ -14124,7 +14125,8 @@ fn nonrepresented_chord_rational_arc_corner_region(
     };
     let arc = if elevated {
         BezierSubcurve2::Rational(
-            RationalBezier2::from(arc)
+            RationalBezier2::try_from(&arc)
+                .unwrap()
                 .elevated_to_degree(5)
                 .expect("the authored circular conic elevates exactly"),
         )

@@ -773,7 +773,7 @@ fn native_quadratic_ordering_agrees_with_rational_carriers() {
             if family == 1 {
                 BezierSubcurve2::RationalQuadratic(conic)
             } else {
-                BezierSubcurve2::Rational(RationalBezier2::from(conic))
+                BezierSubcurve2::Rational(RationalBezier2::try_from(&conic).unwrap())
             }
         }
     }
@@ -909,7 +909,7 @@ fn mixed_native_and_selected_endpoints_share_tangent_ordering() {
             if family == 1 {
                 BezierSubcurve2::RationalQuadratic(conic)
             } else {
-                BezierSubcurve2::Rational(RationalBezier2::from(conic))
+                BezierSubcurve2::Rational(RationalBezier2::try_from(&conic).unwrap())
             }
         }
     }

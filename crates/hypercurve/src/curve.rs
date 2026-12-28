@@ -5165,10 +5165,8 @@ impl RetainedRationalCornerArc2 {
             .materialized_quadratic_representative(policy)
             .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
         {
-            Classification::Decided(Some(quadratic)) => {
-                RationalBezier2::promote_rational_quadratic(&quadratic)
-                    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))
-            }
+            Classification::Decided(Some(quadratic)) => RationalBezier2::try_from(&quadratic)
+                .map_err(|cause| ExactCurveError::invalid(operation, family, cause)),
             Classification::Decided(None) => Ok(evaluator),
             Classification::Uncertain(reason) => {
                 Err(ExactCurveError::blocked(operation, family, reason))
@@ -5658,7 +5656,8 @@ pub(crate) fn retained_arc_complement_projective_spans(
 /// Builds the one authoritative projective-cell cover used by both arc
 /// center solving and retained fillet publication. Shared authored-cell
 /// boundaries belong to the earlier cell; complementary endpoints are
-/// excluded because the authored sweep already owns them.
+/// excluded because the authored sweep already owns them. A failed table
+/// reservation or chart promotion blocks the fillet on its input family.
 fn retained_arc_fillet_projective_cells(
     support: &CircularArc2,
     mode: CurveCornerMode2,
@@ -5684,23 +5683,32 @@ fn retained_arc_fillet_projective_cells(
         Vec::new()
     };
     let complement_count = complement.len();
-    let mut cells = Vec::with_capacity(authored.spans().len() + complement_count);
-    cells.extend(authored.spans().iter().enumerate().map(|(index, span)| {
-        (
-            RationalBezier2::from(span.curve().clone()),
+    // Each sweep consists of at most one revolution in finite charts.
+    let mut cells = decided_corner(
+        crate::storage::workspace(authored.spans().len().saturating_add(complement_count)),
+        CurveOperation2::Fillet,
+        family,
+    )?;
+    let promote = |span: &RationalQuadraticBezier2| {
+        RationalBezier2::try_from(span)
+            .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))
+    };
+    for (index, span) in authored.spans().iter().enumerate() {
+        cells.push((
+            promote(span.curve())?,
             index == 0,
             true,
             RetainedArcFilletContactCell2::Authored(index),
-        )
-    }));
-    cells.extend(complement.into_iter().enumerate().map(|(index, span)| {
-        (
-            RationalBezier2::from(span),
+        ));
+    }
+    for (index, span) in complement.iter().enumerate() {
+        cells.push((
+            promote(span)?,
             false,
             index + 1 != complement_count,
             RetainedArcFilletContactCell2::Complement(index),
-        )
-    }));
+        ));
+    }
     Ok(cells)
 }
 

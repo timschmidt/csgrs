@@ -1021,7 +1021,7 @@ pub(super) fn exact_offset_spans_from_materialized_curve(
         BezierSubcurve2::Quadratic(curve) => BezierParallelSource2::Quadratic(curve.clone()),
         BezierSubcurve2::Cubic(curve) => BezierParallelSource2::Cubic(curve.clone()),
         BezierSubcurve2::RationalQuadratic(curve) => {
-            BezierParallelSource2::Rational(curve.clone().into())
+            BezierParallelSource2::Rational(crate::RationalBezier2::try_from(curve)?)
         }
         BezierSubcurve2::Rational(curve) => BezierParallelSource2::Rational(curve.clone()),
     };

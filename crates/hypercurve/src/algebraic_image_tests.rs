@@ -310,7 +310,7 @@ fn conic_point_images_reuse_exact_evaluation_across_weight_charts() {
                         weights[2].clone(),
                     )
                     .unwrap();
-                    let promoted = RationalBezier2::from(conic.clone());
+                    let promoted = RationalBezier2::try_from(&conic).unwrap();
                     for t in [
                         r!(1 / 2),
                         (r!(1) / Real::pi()).unwrap(),

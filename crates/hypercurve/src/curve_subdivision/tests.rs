@@ -1544,7 +1544,7 @@ fn circular_parallel_chart(weights: [Real; 3], source_scale: i32, distance: i32)
     )
     .unwrap();
     let parallel = crate::BezierParallel2::from_source(
-        crate::BezierParallelSource2::Rational(source.into()),
+        crate::BezierParallelSource2::Rational(crate::RationalBezier2::try_from(&source).unwrap()),
         Real::from(distance),
     );
     Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(
@@ -1676,8 +1676,8 @@ fn exterior_circular_intervals_retain_complete_corner_contacts() {
                 for (source_scale, distance) in
                     [(1, None), (1, Some(0)), (2, Some(1)), (-1, Some(2))]
                 {
-                    let base = RationalBezier2::from(
-                        RationalQuadraticBezier2::try_new(
+                    let base = RationalBezier2::try_from(
+                        &RationalQuadraticBezier2::try_new(
                             p(source_scale, 0),
                             p(source_scale, source_scale),
                             p(0, source_scale),
@@ -1686,7 +1686,8 @@ fn exterior_circular_intervals_retain_complete_corner_contacts() {
                             Real::one(),
                         )
                         .unwrap(),
-                    );
+                    )
+                    .unwrap();
                     let source = decided(
                         base.subcurve_between_affine_exact(
                             &Real::from(-shift),

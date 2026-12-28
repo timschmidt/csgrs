@@ -1682,18 +1682,52 @@ fn copy_control_row<T: Clone, const N: usize>(entries: [&T; N]) -> CurveResult<V
     Ok(row)
 }
 
-impl From<RationalQuadraticBezier2> for RationalBezier2 {
-    /// Promote validated weighted controls and carry any retained implicit
-    /// conic with its accompanying circle evidence into the general span.
+/// Embed a weighted quadratic in the same unit chart without normalizing
+/// its weights. Keep the original span available for reuse or retry.
+impl TryFrom<&RationalQuadraticBezier2> for RationalBezier2 {
+    /// Storage or work refusal, or failure to validate the affine net.
+    type Error = CurveError;
+
+    /// Copy the three controls and weights in Bernstein order, sharing any
+    /// retained implicit equation and its circle witnesses. The new span
+    /// starts a fresh lineage. A pole inside the chart remains a pole.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// This conversion panics if it cannot reserve the affine controls,
-    /// weights, homogeneous controls or shared owners. Native curve queries can
-    /// report a storage blocker while promoting the same span.
-    fn from(curve: RationalQuadraticBezier2) -> Self {
-        Self::promote_rational_quadratic(&curve)
-            .expect("infallible quadratic conversion requires storage for the promoted net")
+    /// Returns [`CurveError::StorageUnavailable`] if a row or shared owner
+    /// cannot be reserved. Interrupted work returns
+    /// [`CurveError::UncertainFiniteCurveProjection`]. Validation rejects
+    /// a known zero weight. No partial chart is returned.
+    ///
+    /// ```
+    /// use hypercurve::{Point2, RationalBezier2, RationalQuadraticBezier2, Real};
+    /// # fn main() -> hypercurve::CurveResult<()> {
+    /// let span = RationalQuadraticBezier2::try_unit_end_weights(
+    ///     Point2::from_values(0, 0), Point2::from_values(1, 1),
+    ///     Point2::from_values(2, 0), Real::from(2),
+    /// )?;
+    /// let general = RationalBezier2::try_from(&span)?;
+    /// assert_eq!(general.start(), span.start());
+    /// assert_eq!(general.weights()[1], Real::from(2));
+    /// # Ok(())
+    /// # }
+    /// ```
+    fn try_from(curve: &RationalQuadraticBezier2) -> CurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            let control_points = copy_control_row(curve.control_points())?;
+            let weights = copy_control_row(curve.weights())?;
+            let implicit_quadratic_conic = curve.retained_implicit_quadratic_conic().cloned();
+            let circular_conic = curve.retained_circular_conic().cloned();
+            match implicit_quadratic_conic {
+                Some(implicit_quadratic_conic) => {
+                    Self::try_new(control_points, weights).map(|curve| {
+                        curve
+                            .with_implicit_quadratic_conic(implicit_quadratic_conic, circular_conic)
+                    })
+                }
+                None => Self::try_new(control_points, weights),
+            }
+        })
     }
 }
 
@@ -1734,23 +1768,6 @@ impl RationalBezier2 {
         }
     }
 
-    /// Promote a weighted quadratic without losing its implicit or circular
-    /// witnesses. Fallible consumers can propagate a refused control buffer.
-    pub(crate) fn promote_rational_quadratic(
-        curve: &RationalQuadraticBezier2,
-    ) -> CurveResult<Self> {
-        let control_points = copy_control_row(curve.control_points())?;
-        let weights = copy_control_row(curve.weights())?;
-        let implicit_quadratic_conic = curve.retained_implicit_quadratic_conic().cloned();
-        let circular_conic = curve.retained_circular_conic().cloned();
-        match implicit_quadratic_conic {
-            Some(implicit_quadratic_conic) => Self::try_new(control_points, weights).map(|curve| {
-                curve.with_implicit_quadratic_conic(implicit_quadratic_conic, circular_conic)
-            }),
-            None => Self::try_new(control_points, weights),
-        }
-    }
-
     /// A missing rational specialization permits another geometric proof.
     /// Propagate resource refusal before searching for another witness.
     pub(crate) fn optional_from_subcurve(curve: &BezierSubcurve2) -> Classification<Option<Self>> {
@@ -1768,7 +1785,7 @@ impl RationalBezier2 {
                 copy_control_row(curve.control_points())?,
                 copy_control_row([&Real::one(); 4])?,
             ),
-            BezierSubcurve2::RationalQuadratic(curve) => Self::promote_rational_quadratic(curve),
+            BezierSubcurve2::RationalQuadratic(curve) => Self::try_from(curve),
             BezierSubcurve2::Rational(curve) => Ok(curve.clone()),
         }
     }
@@ -12331,7 +12348,7 @@ mod tests {
         .unwrap();
         for source in [
             crate::BezierSubcurve2::RationalQuadratic(curve.clone()),
-            crate::BezierSubcurve2::Rational(curve.into()),
+            crate::BezierSubcurve2::Rational(RationalBezier2::try_from(&curve).unwrap()),
         ] {
             for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
                 let result = source.split_at_parameters_refined(
@@ -12693,7 +12710,7 @@ mod tests {
             let [span] = decomposition.spans() else {
                 panic!("an exact quarter circle must have one rational span");
             };
-            let curve = RationalBezier2::from(span.curve().clone());
+            let curve = RationalBezier2::try_from(span.curve()).unwrap();
             let line =
                 LineSeg2::try_new(Point2::from_values(-2, -2), Point2::from_values(2, 2)).unwrap();
 

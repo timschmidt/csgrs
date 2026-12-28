@@ -405,11 +405,11 @@ impl BezierParallel2 {
         let [canonical_span] = decomposition.spans() else {
             return Ok(no_fast_path());
         };
-        let canonical_conic = canonical_span.curve().clone();
+        let canonical_conic = canonical_span.curve();
         let maps = self.circle_rational_quadratic_parameter_maps(
             support.center(),
             support.radius_squared_ref(),
-            &canonical_conic,
+            canonical_conic,
             tangent_field,
             parameters.iter().map(|(parameter, _)| parameter),
             policy,
@@ -423,8 +423,8 @@ impl BezierParallel2 {
             reduce_exact_rational_parameter_map(end_n, end_d)?,
         ];
 
-        let authored_conic: RationalBezier2 = conic.into();
-        let rational_conic: RationalBezier2 = canonical_conic.into();
+        let authored_conic = RationalBezier2::try_from(&conic)?;
+        let rational_conic = RationalBezier2::try_from(canonical_conic)?;
         let source = self.source_power_basis()?;
         let conic_power = rational_conic.homogeneous_power_basis()?;
         let [conic_tangent_x, conic_tangent_y] =

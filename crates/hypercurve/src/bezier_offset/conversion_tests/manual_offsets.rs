@@ -193,8 +193,8 @@ pub(super) fn nonendpoint_rational_mapped_cap() {
         } else {
             Real::one()
         };
-        RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(x.clone(), Real::zero()),
                 Point2::new(x, Real::one()),
                 Point2::new(Real::zero(), Real::one()),
@@ -204,6 +204,7 @@ pub(super) fn nonendpoint_rational_mapped_cap() {
             )
             .unwrap(),
         )
+        .unwrap()
     };
     let algebraic_cut = algebraic_parameter(vec![r!(-1 / 2), Real::zero(), Real::one()]);
     let mapped_cut = |carrier: &RationalBezier2| {
@@ -272,8 +273,8 @@ pub(super) fn nonendpoint_rational_mapped_cap() {
     )
     .unwrap();
 
-    let analytic_source = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let analytic_source = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(Real::from(2_i8), Real::zero()),
             Point2::new(Real::from(2_i8), Real::from(2_i8)),
             Point2::new(Real::zero(), Real::from(2_i8)),
@@ -282,7 +283,8 @@ pub(super) fn nonendpoint_rational_mapped_cap() {
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let analytic_parallel = analytic_source.parallel_left(Real::one()).unwrap();
     assert!(analytic_parallel.data.certified_ph_offset.set(None).is_ok());
     let Classification::Decided(BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {

@@ -4836,7 +4836,7 @@ fn exact_radial_chord_replays_a_retained_circle_endpoint_contact() {
         let [span] = decomposition.spans() else {
             panic!("an exact quarter circle must have one rational span");
         };
-        let source = RationalBezier2::from(span.curve().clone());
+        let source = RationalBezier2::try_from(span.curve()).unwrap();
         let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
             CurvePoint2::from(pt!(0, 0)),
             CurvePoint2::from(pt!(0, 2)),
@@ -4966,13 +4966,12 @@ fn nonuniform_rational_cusp_parallel_intersects_round_join_quarter() {
             ),
         ]))),
     });
-    let curve: RationalBezier2 = base
-        .clone()
-        .with_retained_conic_provenance(
+    let curve: RationalBezier2 =
+        RationalBezier2::try_from(&base.clone().with_retained_conic_provenance(
             base.retained_implicit_quadratic_conic().cloned(),
             Some(circle),
-        )
-        .into();
+        ))
+        .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let result = parallel
@@ -5360,8 +5359,8 @@ fn general_analytic_circle_overlap(
     BezierAlgebraicCuspSemicircleMappedOverlap2,
 ) {
     let semicircle = synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), policy);
-    let source = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let source = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(Real::from(2_i8), Real::zero()),
             Point2::new(Real::from(2_i8), Real::from(2_i8)),
             Point2::new(Real::zero(), Real::from(2_i8)),
@@ -5370,7 +5369,8 @@ fn general_analytic_circle_overlap(
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let parallel = source.parallel_left(Real::one()).unwrap();
     assert!(parallel.data.certified_ph_offset.set(None).is_ok());
     let Classification::Decided(BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
@@ -5482,8 +5482,8 @@ fn selected_fiber_rational_quarter(
     )
     .parallel_left(Real::zero())
     .unwrap();
-    let quarter = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let quarter = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(half.clone(), Real::one()),
             Point2::new(-half.clone(), Real::one()),
             Point2::new(-half.clone(), Real::zero()),
@@ -5492,7 +5492,8 @@ fn selected_fiber_rational_quarter(
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let Classification::Decided(polynomial) =
         BezierParameterPolynomial::try_new_power_basis_with_policy(
             if exact_center {
@@ -5887,8 +5888,8 @@ fn selected_fiber_circle_overlap_does_not_prove_source_parameter_identity() {
 #[test]
 fn selected_fiber_rational_component_publishes_its_isolated_endpoint() {
     let half = r!(1 / 2);
-    let opposite_quarter = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let opposite_quarter = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(half.clone(), Real::one()),
             Point2::new(&half + Real::one(), Real::one()),
             Point2::new(&half + Real::one(), Real::zero()),
@@ -5897,7 +5898,8 @@ fn selected_fiber_rational_component_publishes_its_isolated_endpoint() {
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     for exact_center in [false, true] {
         for (policy, consume_terminal) in [
             (CurveContext::STRICT, false),
@@ -6045,8 +6047,8 @@ fn selected_fiber_rational_component_rejects_the_conjugate_circle() {
                     } else {
                         -distance.clone()
                     };
-                    let quarter = RationalBezier2::from(
-                        RationalQuadraticBezier2::try_new(
+                    let quarter = RationalBezier2::try_from(
+                        &RationalQuadraticBezier2::try_new(
                             Point2::new(half.clone(), &source_y + Real::one()),
                             Point2::new(-half.clone(), &source_y + Real::one()),
                             Point2::new(-half.clone(), source_y),
@@ -6055,7 +6057,8 @@ fn selected_fiber_rational_component_rejects_the_conjugate_circle() {
                             Real::from(2_i8),
                         )
                         .unwrap(),
-                    );
+                    )
+                    .unwrap();
                     for circle in [circle.clone(), circle.reversed()] {
                         for source in [quarter.clone(), quarter.reversed()] {
                             let outcome =
@@ -7225,8 +7228,8 @@ fn mapped_circle_diameter_cache_preserves_consumed_policy() {
         unit_radial: [one, zero],
         signed_radius: Real::one(),
     };
-    let curve = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let curve = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(Real::one(), Real::zero()),
             Point2::new(Real::one(), Real::one()),
             Point2::new(Real::zero(), Real::one()),
@@ -7235,7 +7238,8 @@ fn mapped_circle_diameter_cache_preserves_consumed_policy() {
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let half = r!(1 / 2);
     let parameter = BezierParameter2::Exact(half.clone());
     let cache = BezierAlgebraicCuspSemicircleParameterCache2::default();
@@ -13976,8 +13980,8 @@ fn pair_radial_circle_extends_over_the_regular_analytic_incident_ray() {
 fn pair_radial_incident_circle_retains_its_component() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let circle = independent_pair_radial_unit_circle(&policy);
-        let source = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let source = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 pt!(2, 0),
                 pt!(2, 2),
                 pt!(0, 2),
@@ -13986,7 +13990,8 @@ fn pair_radial_incident_circle_retains_its_component() {
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let parallel = source.parallel_left(Real::one()).unwrap();
         let range = BezierParameterRange2::new_validated(
             BezierParameter2::Exact(Real::zero()),
@@ -14019,8 +14024,8 @@ fn pair_radial_incident_circle_retains_its_component() {
 fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let semicircle = synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy);
-        let source = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let source = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(Real::from(2_i8), Real::zero()),
                 Point2::new(Real::from(2_i8), Real::from(2_i8)),
                 Point2::new(Real::zero(), Real::from(2_i8)),
@@ -14029,7 +14034,8 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let cached_parallel = source.parallel_left(Real::one()).unwrap();
         assert!(matches!(
             cached_parallel
@@ -14329,8 +14335,8 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         // The historical standalone rational coincident-circle sentinel
         // must now enter the same overlap, clipping, and Boolean graph as
         // the analytic-parallel component above.
-        let rational_quarter = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let rational_quarter = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(Real::one(), Real::zero()),
                 Point2::new(Real::one(), Real::one()),
                 Point2::new(Real::zero(), Real::one()),
@@ -14339,7 +14345,8 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps: rational_source_overlaps,
             contacts: unexpected_contacts,
@@ -14469,8 +14476,8 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
                 Classification::Decided(_)
             ));
         }
-        let reflected_rational_quarter = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let reflected_rational_quarter = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(Real::from(-1_i8), Real::zero()),
                 Point2::new(Real::from(-1_i8), Real::one()),
                 Point2::new(Real::zero(), Real::one()),
@@ -14479,7 +14486,8 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps: reflected_rational_overlaps,
             contacts: unexpected_contacts,
@@ -14722,8 +14730,8 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         // of materializing its cusp coordinate or assuming equal native
         // parameters. For t^2=1/2, s is the selected unit root of
         // 7s^2-2s-1.
-        let projective_rational_quarter = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let projective_rational_quarter = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(Real::one(), Real::zero()),
                 Point2::new(Real::one(), Real::one()),
                 Point2::new(Real::zero(), Real::one()),
@@ -14732,7 +14740,8 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
                 Real::from(8_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps: projective_rational_overlaps,
             contacts: unexpected_contacts,
@@ -16369,8 +16378,8 @@ fn transverse_chamfer_cut_inverts_by_radial_incidence() {
         vec![Real::one(), Real::one()],
     )
     .unwrap();
-    let rational_quarter = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let rational_quarter = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             pt!(1, 0),
             pt!(1, 1),
             pt!(0, 1),
@@ -16379,7 +16388,8 @@ fn transverse_chamfer_cut_inverts_by_radial_incidence() {
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let (semicircle, _, analytic_overlap) = general_analytic_circle_overlap(&policy);
@@ -17190,8 +17200,8 @@ fn transverse_mapped_cut_inverts_by_point_on_all_overlap_carriers() {
     )
     .parallel_left(Real::zero())
     .unwrap();
-    let rational_quarter = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let rational_quarter = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             pt!(1, 0),
             pt!(1, 1),
             pt!(0, 1),
@@ -17200,7 +17210,8 @@ fn transverse_mapped_cut_inverts_by_point_on_all_overlap_carriers() {
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let (semicircle, _, analytic_overlap) = general_analytic_circle_overlap(&policy);
@@ -17852,8 +17863,8 @@ fn nonrepresented_center_rational_quarter() -> (Real, RationalBezier2) {
 /// Supply the radius-two quarter about (center_x, 0) from its rightmost
 /// point to its top. Its left unit offset traces the concentric unit arc.
 fn nonrepresented_center_analytic_quarter_source(center_x: &Real) -> RationalBezier2 {
-    RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(center_x + Real::from(2_i8), Real::zero()),
             Point2::new(center_x + Real::from(2_i8), Real::from(2_i8)),
             Point2::new(center_x.clone(), Real::from(2_i8)),
@@ -17863,6 +17874,7 @@ fn nonrepresented_center_analytic_quarter_source(center_x: &Real) -> RationalBez
         )
         .unwrap(),
     )
+    .unwrap()
 }
 
 /// Require an oriented shared span between independent encodings of a circle without a
@@ -18666,8 +18678,8 @@ fn algebraic_cusp_semicircle_reoffsets_two_analytic_parallel_mapped_cuts() {
                 let semicircle =
                     synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy);
                 let quarter_source = |x: i8| {
-                    RationalBezier2::from(
-                        RationalQuadraticBezier2::try_new(
+                    RationalBezier2::try_from(
+                        &RationalQuadraticBezier2::try_new(
                             Point2::new(Real::from(2_i8 * x), Real::zero()),
                             Point2::new(Real::from(2_i8 * x), Real::from(2_i8)),
                             Point2::new(Real::zero(), Real::from(2_i8)),
@@ -18677,6 +18689,7 @@ fn algebraic_cusp_semicircle_reoffsets_two_analytic_parallel_mapped_cuts() {
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 };
                 let right = quarter_source(1).parallel_left(Real::one()).unwrap();
                 let left_source = quarter_source(-1);
@@ -19032,8 +19045,8 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
             Classification::Decided(BezierAlgebraicCuspSemicircleParameterBracket2::Interval(_))
         ));
 
-        let rational_quarter = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let rational_quarter = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(Real::one(), Real::zero()),
                 Point2::new(Real::one(), Real::one()),
                 Point2::new(Real::zero(), Real::one()),
@@ -19042,7 +19055,8 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             contacts: rational_contacts,
             overlaps: unexpected_overlaps,
@@ -19097,8 +19111,8 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
             Classification::Decided(true),
         );
 
-        let analytic_source = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let analytic_source = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(Real::from(2_i8), Real::zero()),
                 Point2::new(Real::from(2_i8), Real::from(2_i8)),
                 Point2::new(Real::zero(), Real::from(2_i8)),
@@ -19107,7 +19121,8 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let analytic_quarter = analytic_source.parallel_left(Real::one()).unwrap();
         assert!(analytic_quarter.data.certified_ph_offset.set(None).is_ok());
         let Classification::Decided(BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
@@ -19268,8 +19283,8 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
             Classification::Decided(true),
         );
 
-        let second_rational_quarter = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let second_rational_quarter = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(Real::zero(), Real::zero()),
                 Point2::new(Real::zero(), Real::one()),
                 Point2::new(Real::one(), Real::one()),
@@ -19278,7 +19293,8 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             contacts: second_rational_contacts,
             overlaps: unexpected_overlaps,
@@ -19822,8 +19838,7 @@ fn algebraic_cusp_semicircle_reoffsets_nested_chord_mapped_cap() {
                         Classification::Decided(std::cmp::Ordering::Less),
                     );
                 }
-                let rational_quarter = RationalBezier2::from(
-                    RationalQuadraticBezier2::try_new(
+                let rational_quarter = RationalBezier2::try_from(&RationalQuadraticBezier2::try_new(
                         Point2::new(Real::one(), Real::zero()),
                         Point2::new(Real::one(), Real::one()),
                         Point2::new(Real::zero(), Real::one()),
@@ -19831,8 +19846,7 @@ fn algebraic_cusp_semicircle_reoffsets_nested_chord_mapped_cap() {
                         Real::one(),
                         Real::from(2_i8),
                     )
-                    .unwrap(),
-                );
+                    .unwrap()).unwrap();
                 let Classification::Decided(
                     BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped { overlaps: rational_overlaps, contacts: unexpected_contacts },
                 ) = target.rational_intersections(&rational_quarter, &crate::CurveParameterRange2::unit(), &policy)?
@@ -20944,8 +20958,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
                 transform.transform_point(&Point2::new(Real::zero(), half.clone())),
             );
         }
-        let rational_wide_arc = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let rational_wide_arc = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(three_fifths.clone(), four_fifths.clone()),
                 Point2::new(Real::zero(), r!(5 / 4)),
                 Point2::new(-three_fifths.clone(), four_fifths.clone()),
@@ -20954,7 +20968,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
                 Real::from(20_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps: wide_overlaps,
             contacts: unexpected_contacts,
@@ -21105,8 +21120,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
             Classification::Decided(true),
         );
 
-        let analytic_wide_source = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let analytic_wide_source = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(
                     Real::from(2_i8) * &three_fifths,
                     Real::from(2_i8) * &four_fifths,
@@ -21121,7 +21136,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
                 Real::from(20_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let analytic_wide_arc = analytic_wide_source.parallel_left(Real::one()).unwrap();
         assert!(analytic_wide_arc.data.certified_ph_offset.set(None).is_ok());
         let Classification::Decided(BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
@@ -23810,8 +23826,8 @@ fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
     let two_fifths = Real::from(2_i8) * &fifth;
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let upper = synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy);
-        let rational_quarter = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let rational_quarter = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(Real::one(), Real::zero()),
                 Point2::new(Real::one(), Real::one()),
                 Point2::new(Real::zero(), Real::one()),
@@ -23820,7 +23836,8 @@ fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps,
             contacts: unexpected_contacts,
@@ -28269,12 +28286,13 @@ fn rank_independent_chord_normal_circle_publishes_rational_overlap() {
 
         for (circle, reversed) in [(circle.clone(), false), (circle.reversed(), true)] {
             for weight_sign in [1_i8, -1_i8] {
-                let quarter = RationalBezier2::from(rational_unit_circle_quarter(
+                let quarter = RationalBezier2::try_from(&rational_unit_circle_quarter(
                     pt!(0, 1),
                     pt!(1, 1),
                     pt!(1, 0),
                     weight_sign,
-                ));
+                ))
+                .unwrap();
                 let Classification::Decided(frame) =
                     circle.represented_circle_frame(&policy).unwrap()
                 else {
@@ -28372,12 +28390,13 @@ fn rank_independent_chord_normal_circle_partitions_rational_overlap() {
             "independent chord-normal partial overlap anchor",
         );
         for weight_sign in [1_i8, -1_i8] {
-            let quarter = RationalBezier2::from(rational_unit_circle_quarter(
+            let quarter = RationalBezier2::try_from(&rational_unit_circle_quarter(
                 pt!(-1, 0),
                 pt!(-1, 1),
                 pt!(0, 1),
                 weight_sign,
-            ));
+            ))
+            .unwrap();
 
             for (other, reversed) in [(quarter.clone(), false), (quarter.reversed(), true)] {
                 let result = circle
@@ -30315,8 +30334,8 @@ fn dense_chord_normal_circle_extends_over_an_independent_analytic_speed() {
 fn dense_chord_normal_incident_circle_retains_its_component() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let circle = dense_chord_normal_unit_semicircle(&policy);
-        let source = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let source = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 pt!(2, 0),
                 pt!(2, 2),
                 pt!(0, 2),
@@ -30325,7 +30344,8 @@ fn dense_chord_normal_incident_circle_retains_its_component() {
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let parallel = source.parallel_left(Real::one()).unwrap();
         let range = BezierParameterRange2::new_validated(
             BezierParameter2::Exact(Real::zero()),
@@ -30461,8 +30481,8 @@ fn dense_chord_normal_retains_rational_contacts_and_circle_components() {
         vec![Real::one(), Real::one()],
     )
     .unwrap();
-    let quarter_circle = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let quarter_circle = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             pt!(1, 0),
             pt!(1, 1),
             pt!(0, 1),
@@ -30471,7 +30491,8 @@ fn dense_chord_normal_retains_rational_contacts_and_circle_components() {
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let circle = dense_chord_normal_unit_semicircle(&policy);
         let Classification::Decided((
@@ -34452,12 +34473,13 @@ fn recursively_pair_radial_rational_circle_component_maps_both_directions_exactl
         ),
     ]
     .map(|(start, control, end)| {
-        RationalBezier2::from(
-            rational_unit_circle_quarter(start, control, end, 1).with_retained_conic_provenance(
+        RationalBezier2::try_from(
+            &rational_unit_circle_quarter(start, control, end, 1).with_retained_conic_provenance(
                 Some(triomphe::Arc::clone(&implicit_conic)),
                 Some(triomphe::Arc::clone(&circular_conic)),
             ),
         )
+        .unwrap()
     });
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -37562,8 +37584,8 @@ fn pair_radial_circle_retains_rational_circle_components() {
     // quadrant of the unit circle. The pair-radial unit semicircle starts
     // at angle 225 degrees and traverses counterclockwise, so the retained
     // overlap ends at angle 45 degrees, u=sqrt(2)-1.
-    let quarter_circle = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let quarter_circle = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             pt!(1, 0),
             pt!(1, 1),
             pt!(0, 1),
@@ -37572,7 +37594,8 @@ fn pair_radial_circle_retains_rational_circle_components() {
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     // v=4u(1-u) folds the same supporting quarter at u=1/2 and must
     // publish two regular cells with opposite parameter orientations.
     let eleven = Real::from(11_i8);
@@ -38494,8 +38517,8 @@ fn algebraic_cusp_circle_degenerate_projection_is_filtered_at_the_selected_root(
     // This rational reparameterization has homogeneous Bernstein controls
     // X=[1,1,0], Y=[0,1,2], W=[1,1,2], hence
     // x=(1-u^2)/(1+u^2), y=2u/(1+u^2) with rational coefficients.
-    let quarter_circle = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let quarter_circle = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(Real::one(), Real::zero()),
             Point2::new(Real::one(), Real::one()),
             Point2::new(Real::zero(), Real::one()),
@@ -38504,7 +38527,8 @@ fn algebraic_cusp_circle_degenerate_projection_is_filtered_at_the_selected_root(
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let foreign_component =
             synthetic_reducible_cusp_semicircle((1, 4), ((1, 5), (1, 3)), &policy);
@@ -38703,8 +38727,8 @@ fn algebraic_cusp_circle_degenerate_projection_is_filtered_at_the_selected_root(
             );
         }
 
-        let lower_quarter = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let lower_quarter = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(Real::one(), Real::zero()),
                 Point2::new(Real::one(), Real::from(-1_i8)),
                 Point2::new(Real::zero(), Real::from(-1_i8)),
@@ -38713,7 +38737,8 @@ fn algebraic_cusp_circle_degenerate_projection_is_filtered_at_the_selected_root(
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             contacts: lower_contacts,
             overlaps: unexpected_overlaps,
@@ -38930,17 +38955,20 @@ fn exact_parallel_distances_reuse_the_certified_source_speed() {
                 pt!(2, 1),
                 pt!(2, 3),
             )),
-            BezierParallelSource2::Rational(RationalBezier2::from(
-                RationalQuadraticBezier2::try_new(
-                    pt!(1, 0),
-                    pt!(1, 1),
-                    pt!(0, 1),
-                    Real::one(),
-                    Real::one(),
-                    Real::from(2_i8),
+            BezierParallelSource2::Rational(
+                RationalBezier2::try_from(
+                    &RationalQuadraticBezier2::try_new(
+                        pt!(1, 0),
+                        pt!(1, 1),
+                        pt!(0, 1),
+                        Real::one(),
+                        Real::one(),
+                        Real::from(2_i8),
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
-            )),
+            ),
         ];
         for source in sources {
             let parallel = BezierParallel2::from_source(source, half.clone());
@@ -41115,7 +41143,7 @@ fn parallel_circle_intersections_retain_exceptional_inverse_fibers() {
         let [span] = decomposition.spans() else {
             panic!("one finite circular chart")
         };
-        let conic: RationalBezier2 = span.curve().clone().into();
+        let conic = RationalBezier2::try_from(span.curve()).unwrap();
         // The source normal projection is nonconstant, but vanishes at
         // t=1/4 and t=3/4. Both are genuine supporting-circle contacts;
         // only the latter belongs to this finite first-quadrant chart.
@@ -41303,8 +41331,8 @@ fn algebraic_parallel_incident_domain_bridges_and_stops_at_speed_barrier() {
 fn selected_circle_parallel_incident_coincidence_is_positive_dimensional() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let circle = synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy);
-        let source = RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        let source = RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 Point2::new(Real::from(2_i8), Real::zero()),
                 Point2::new(Real::from(2_i8), Real::from(2_i8)),
                 Point2::new(Real::zero(), Real::from(2_i8)),
@@ -41313,7 +41341,8 @@ fn selected_circle_parallel_incident_coincidence_is_positive_dimensional() {
                 Real::from(2_i8),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let parallel = source.parallel_left(Real::one()).unwrap();
         let range = BezierParameterRange2::new_validated(
             BezierParameter2::Exact(Real::zero()),
@@ -46055,7 +46084,7 @@ fn selected_parallel_normal_tangent_replay_accepts_an_exact_center_parameter() {
         let [span] = decomposition.spans() else {
             panic!("the minor circular support must have one projective cell");
         };
-        let rational = RationalBezier2::from(span.curve().clone());
+        let rational = RationalBezier2::try_from(span.curve()).unwrap();
         let Classification::Decided(Some(circle)) =
             BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
                 center_support.clone(),
@@ -46571,8 +46600,8 @@ fn tangent_inverse_retains_exterior_selected_domain_evidence() {
 fn finite_circle_tangent_inverse_replays_independent_cuts() {
     use crate::curve_intersection::CurveCircleOverlap2 as Overlap;
     let half = r!(1 / 2);
-    let quarter = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let quarter = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             pt!(1, 0),
             pt!(1, 1),
             pt!(0, 1),
@@ -46581,7 +46610,8 @@ fn finite_circle_tangent_inverse_replays_independent_cuts() {
             Real::from(2),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let cutter = RationalBezier2::try_new(
         vec![
             Point2::new(Real::zero(), half.clone()),
@@ -47753,16 +47783,18 @@ fn finite_circle_component_inverse_charts(
 /// Parameterize the first quadrant by (1−t²,2t)/(1+t²), with positive
 /// weight throughout the finite real chart.
 fn finite_chart_unit_quarter() -> RationalBezier2 {
-    RationalQuadraticBezier2::try_new(
-        pt!(1, 0),
-        pt!(1, 1),
-        pt!(0, 1),
-        Real::one(),
-        Real::one(),
-        Real::from(2),
+    RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
+            pt!(1, 0),
+            pt!(1, 1),
+            pt!(0, 1),
+            Real::one(),
+            Real::one(),
+            Real::from(2),
+        )
+        .unwrap(),
     )
     .unwrap()
-    .into()
 }
 
 /// Invert quarter-arc cuts on exterior charts of both a one-field
@@ -52225,8 +52257,8 @@ fn selected_parallel_normal_circle_retains_general_rational_overlaps_in_one_fibe
     )
     .parallel_left(Real::zero())
     .unwrap();
-    let quarter_circle = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let quarter_circle = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(half.clone(), Real::one()),
             Point2::new(-half.clone(), Real::one()),
             Point2::new(-half.clone(), Real::zero()),
@@ -52235,7 +52267,8 @@ fn selected_parallel_normal_circle_retains_general_rational_overlaps_in_one_fibe
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     // v=4u(1-u) folds the same quarter-circle image at u=1/2.
     // The component replay must retain both monotone cells and their
     // opposite orientations.
@@ -52260,8 +52293,8 @@ fn selected_parallel_normal_circle_retains_general_rational_overlaps_in_one_fibe
         ],
     )
     .unwrap();
-    let opposite_quarter = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let opposite_quarter = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(half.clone(), Real::one()),
             Point2::new(&half + Real::one(), Real::one()),
             Point2::new(&half + Real::one(), Real::zero()),
@@ -52270,7 +52303,8 @@ fn selected_parallel_normal_circle_retains_general_rational_overlaps_in_one_fibe
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let Classification::Decided(polynomial) =
@@ -52619,8 +52653,8 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
     )
     .parallel_left(Real::zero())
     .unwrap();
-    let analytic_quarter = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let analytic_quarter = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(half.clone(), Real::from(2_i8)),
             Point2::new(half.clone() - Real::from(2_i8), Real::from(2_i8)),
             Point2::new(half.clone() - Real::from(2_i8), Real::zero()),
@@ -52630,10 +52664,11 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
         )
         .unwrap(),
     )
+    .unwrap()
     .parallel_left(Real::one())
     .unwrap();
-    let opposite_analytic_quarter = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let opposite_analytic_quarter = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(half.clone(), Real::from(2_i8)),
             Point2::new(&half + Real::from(2_i8), Real::from(2_i8)),
             Point2::new(&half + Real::from(2_i8), Real::zero()),
@@ -52643,6 +52678,7 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
         )
         .unwrap(),
     )
+    .unwrap()
     .parallel_left(Real::from(-1_i8))
     .unwrap();
 
@@ -53145,8 +53181,8 @@ fn selected_parallel_normal_incident_circle_selects_the_positive_speed_component
     )
     .parallel_left(Real::zero())
     .unwrap();
-    let carrier = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let carrier = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             Point2::new(half.clone(), Real::from(2_i8)),
             Point2::new(half.clone() - Real::from(2_i8), Real::from(2_i8)),
             Point2::new(half.clone() - Real::from(2_i8), Real::zero()),
@@ -53156,6 +53192,7 @@ fn selected_parallel_normal_incident_circle_selects_the_positive_speed_component
         )
         .unwrap(),
     )
+    .unwrap()
     .parallel_left(Real::one())
     .unwrap();
     let range = BezierParameterRange2::new_validated(
@@ -54369,8 +54406,8 @@ fn selected_fiber_fixed_distance_descends_from_conjugate_circle_component() {
     // counterclockwise. Its negative middle weight keeps the denominator
     // positive while placing the selected 45-degree point and its
     // radius-two, chord-two mate on one finite chart.
-    let source = RationalBezier2::from(
-        RationalQuadraticBezier2::try_new(
+    let source = RationalBezier2::try_from(
+        &RationalQuadraticBezier2::try_new(
             pt!(1, 0),
             pt!(1, -1),
             pt!(0, -1),
@@ -54379,7 +54416,8 @@ fn selected_fiber_fixed_distance_descends_from_conjugate_circle_component() {
             Real::from(2_i8),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     // A right unit parallel of the CCW unit circle has radius two. The
     // opposite center-speed sheet collapses at the origin, so its radius-
     // two circle contains the complete target component and makes the
@@ -55294,8 +55332,8 @@ fn selected_fiber_analytic_circle_overlaps_complete_region_booleans() {
     .parallel_left(Real::zero())
     .unwrap();
     let analytic_quarter = |start: Point2, control: Point2, end: Point2| {
-        RationalBezier2::from(
-            RationalQuadraticBezier2::try_new(
+        RationalBezier2::try_from(
+            &RationalQuadraticBezier2::try_new(
                 start,
                 control,
                 end,
@@ -55305,6 +55343,7 @@ fn selected_fiber_analytic_circle_overlaps_complete_region_booleans() {
             )
             .unwrap(),
         )
+        .unwrap()
         .parallel_left(Real::one())
         .unwrap()
     };
@@ -63627,12 +63666,13 @@ fn recursive_rational_diameter_requires_live_work() {
 fn represented_quarter_replay_preserves_work_refusal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let circle = synthetic_independent_unit_cusp_semicircle(&policy);
-        let quarter = RationalBezier2::from(rational_unit_circle_quarter(
+        let quarter = RationalBezier2::try_from(&rational_unit_circle_quarter(
             pt!(1, 0),
             pt!(1, 1),
             pt!(0, 1),
             -1,
-        ));
+        ))
+        .unwrap();
         let Classification::Decided(frame) = circle.represented_circle_frame(&policy).unwrap()
         else {
             panic!("unit frame")

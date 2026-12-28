@@ -80,7 +80,8 @@ fn circles_preserve_exact_line_fit_across_active_images() {
                 Classification::Decided(BezierLineImageFitRelation::NotLine)
             ));
             for degree in [2, 3, 5] {
-                let source = RationalBezier2::from(native.clone())
+                let source = RationalBezier2::try_from(&native)
+                    .unwrap()
                     .elevated_to_degree(degree)
                     .unwrap();
                 for (a, b) in [
@@ -130,7 +131,7 @@ fn circles_preserve_exact_line_fit_across_active_images() {
 #[test]
 fn collapsed_circle_provenance_keeps_point_fitting() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let source = RationalBezier2::from(native_circle(-7));
+        let source = RationalBezier2::try_from(&native_circle(-7)).unwrap();
         let Classification::Decided(curve) = source
             .subcurve_between_exact_with_policy(&q(1, 2), &q(1, 2), &policy)
             .unwrap()
@@ -236,7 +237,7 @@ fn mixed_weights_and_singular_circle_charts_keep_typed_declines() {
     )
     .unwrap()
     .with_retained_conic_provenance(Some(implicit.clone()), Some(circle.clone()));
-    let finite = RationalBezier2::from(native.clone());
+    let finite = RationalBezier2::try_from(&native).unwrap();
     // Multiply (1-t²,2t,1+t²) by (1-2t), leaving a common zero at t=1/2.
     let pole = RationalBezier2::from_homogeneous_controls(vec![
         HomogeneousControl2::new(Real::one(), Real::zero(), Real::one()),
@@ -277,7 +278,7 @@ fn similarity_and_ordinary_line_controls_preserve_continuation() {
         Real::from(-1),
     )
     .unwrap();
-    let source = RationalBezier2::from(native_circle(1));
+    let source = RationalBezier2::try_from(&native_circle(1)).unwrap();
     let transformed = source.transform_similarity(&transform).unwrap();
     drop(source);
     let line = RationalBezier2::try_new(
@@ -334,7 +335,8 @@ fn native_arc_producers_preserve_nonconstant_tiny_circle_images() {
                     Classification::Decided(BezierLineImageFitRelation::NotLine)
                 ));
                 for degree in [2, 3, 5] {
-                    let curve = RationalBezier2::from(native.clone())
+                    let curve = RationalBezier2::try_from(native)
+                        .unwrap()
                         .elevated_to_degree(degree)
                         .unwrap();
                     assert!(matches!(
@@ -369,7 +371,7 @@ fn unresolved_collapsed_circle_keeps_policy_qualification() {
     )
     .unwrap()
     .with_retained_conic_provenance(Some(implicit), Some(circle));
-    let general = RationalBezier2::from(native.clone());
+    let general = RationalBezier2::try_from(&native).unwrap();
     for policy in [
         CurveContext::STRICT,
         CurveContext::APPROXIMATE_512,

@@ -5310,7 +5310,7 @@ mod native_dispatch_tests {
             .rational_bezier_decomposition_with_policy(&CurveContext::STRICT)
             .unwrap()
             .into_value();
-        let curve = RationalBezier2::from(spans.spans()[0].curve().clone());
+        let curve = RationalBezier2::try_from(spans.spans()[0].curve()).unwrap();
         let endpoint = Point2::new(
             Real::one(),
             crate::test_support::terminally_unresolved_zero(),
@@ -5367,7 +5367,7 @@ mod native_dispatch_tests {
             .rational_bezier_decomposition_with_policy(&policy)
             .unwrap()
             .into_value();
-        let curve = RationalBezier2::from(spans.spans()[0].curve().clone());
+        let curve = RationalBezier2::try_from(spans.spans()[0].curve()).unwrap();
         let endpoint = curve.start();
         let mut batch = CurveIntersectionBatchCache::default();
         for warm in [false, true] {
@@ -5455,7 +5455,7 @@ mod native_dispatch_tests {
                 CircularArc2::try_from_center(point(x + 1, 0), point(x, 1), point(x, 0), false)
                     .unwrap();
             let spans = arc.rational_bezier_decomposition().unwrap();
-            RationalBezier2::from(spans.spans()[0].curve().clone())
+            RationalBezier2::try_from(spans.spans()[0].curve()).unwrap()
         };
         let a = quarter(2);
         let b = quarter(0);
@@ -5576,7 +5576,7 @@ mod native_dispatch_tests {
         let arc =
             CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), false).unwrap();
         let decomposition = arc.rational_bezier_decomposition().unwrap();
-        let source = RationalBezier2::from(decomposition.spans()[0].curve().clone());
+        let source = RationalBezier2::try_from(decomposition.spans()[0].curve()).unwrap();
         let relation = CircleCircleRelation::Secant {
             first_point: point(0, 1),
             second_point: point(1, 0),

@@ -484,7 +484,7 @@ mod tests {
                 Real::from(2),
             )
             .unwrap();
-            let general = RationalBezier2::from(conic.clone());
+            let general = RationalBezier2::try_from(&conic).unwrap();
             for endpoint in [
                 BezierAlgebraicEndpointImage2::rational_quadratic(&conic, &parameter, &policy),
                 BezierAlgebraicEndpointImage2::rational(&general, &parameter, &policy),
@@ -539,7 +539,7 @@ mod tests {
         };
         let sources = [
             BezierSubcurve2::RationalQuadratic(conic(1)),
-            BezierSubcurve2::Rational(RationalBezier2::from(conic(1))),
+            BezierSubcurve2::Rational(RationalBezier2::try_from(&conic(1)).unwrap()),
         ];
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let polynomial = crate::tests::decided(

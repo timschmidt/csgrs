@@ -1943,6 +1943,7 @@ pub(super) fn retained_fillet_pair_contact_rational_point(
 /// rational chart of one supporting half circle. The circle-pair map remains
 /// the sole root authority; this inverse chart only chooses the compact
 /// one-field point carrier used by the retained CurveRegion boundary.
+/// A failed chart promotion blocks the fillet before another chart is tried.
 pub(super) fn retained_fillet_pair_contact_rational_point_on_arc(
     arc: &CircularArc2,
     parameter_map: &crate::bezier_offset::BezierAlgebraicCuspSemicirclePairParameterMap2,
@@ -1965,7 +1966,8 @@ pub(super) fn retained_fillet_pair_contact_rational_point_on_arc(
         }
     };
     for span in decomposition.spans() {
-        let curve: RationalBezier2 = span.curve().clone().into();
+        let curve = RationalBezier2::try_from(span.curve())
+            .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))?;
         let points = match parameter_map
             .rational_point_evidence_for_contact(contact, first, &curve, false, policy)
             .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))?
