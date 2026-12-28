@@ -141,13 +141,18 @@ blocks before an algorithm is selected.
   `2^1024` by `2^-1024` gives a weighted estimate of one even though the
   unweighted value overflows. An unavailable weighted estimate stops
   the dense solver with `EvaluationFailed` and retains the exact rows.
-- A projection checks the scalar's abort flag before and after conversion,
-  including cache hits. A weighted row also checks its immediate operands.
-  Keep a stop request set until return. Interrupted estimates report
-  `DenseEstimateError::Cancelled`. If the solver needs that estimate, it
-  stops with `ConvergenceReason::Cancelled`. Clear the flag and retry
-  from the original state. These checks do not poll every operand of an
-  exact expression or interrupt the linear backend.
+- After exact replay, each active row checks its original scalar constants
+  and current symbol bindings around numerical projection. This includes
+  terms such as `x - x` that coefficient extraction can eliminate. A stopped
+  source leaf cancels both estimates. A stopped weight alone cancels just
+  the weighted estimate. Unused bindings and inactive constraints have no
+  effect. Symbolic Jacobians also check the source when differentiation
+  eliminates a binding.
+- Keep a scalar stop request set until return, including on cache hits.
+  Interrupted estimates report `DenseEstimateError::Cancelled`. A solver
+  that needs one stops with `ConvergenceReason::Cancelled`. Clear the flag
+  and replay from the original state. The checks do not interrupt every
+  arithmetic step or the linear backend.
 
 ### Expression programs and work budgets
 

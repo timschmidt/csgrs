@@ -14,6 +14,47 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Source signals in dense replay (28 December 2026)
+
+Keep the source checks because direct and analyzed replay at `c2fe3806a`
+disagreed on a stopped rational binding. Borrowing a single leaf across
+both checks cut the added cost of looking it up twice. Compound expressions
+still require a traversal on either side of successful projection. Measure
+larger expression trees before deciding whether to retain signal references.
+
+On the same workloads as the dense projection study with an unset stop
+flag, nine alternating release pairs on a shared CPU measured these
+median batch times in µs.
+The first implementation walked even single leaves twice. Its separate
+parent run is in `2026-12-28-replay-signals/walk-timing.log`.
+
+| Operation | Rows | Calls | Parent | Single leaf borrowed once |
+| --- | ---: | ---: | ---: | ---: |
+| Replay | 1 | 12,000 | 5,811 | 6,282 |
+| Replay | 32 | 375 | 5,339 | 5,770 |
+| Solve | 1 | 1,200 | 6,731 | 6,733 |
+| Solve | 32 | 37 | 2,762 | 2,826 |
+
+The requested bytes and peak additional live requests matched the
+[dense projection measurements](#dense-projection-outcomes-28-december-2026).
+The development timing binary grew from 7,624,416 to 7,626,312 bytes.
+These samples exclude stack and allocator overhead. See the evidence
+archive's `2026-12-28-replay-signals/paired.log`.
+
+For `(x + y)^2 - 2x` at (3, 2) with two distinct unset flags, the same
+batch counts gave median replay times of 12,779 → 15,076 µs for one row
+and 12,521 → 14,722 µs for 32 rows. Solve times were 22,537 → 22,420
+and 15,856 → 16,278 µs. The extra traversals cost about 18% for this
+replay. Both projections returned 19. See `compound.log` and
+`comparisons.log` in the same record.
+
+One warmup call left additional allocations during the first batch.
+On both builds, live requested bytes grew by 352 for one-row replay
+and 528 for one-row solving between warmups 1 and 64. After 64 warmups
+all timed batches returned to their starting live counts. Requested
+traffic and peak live increases matched between builds. These figures
+exclude stack and allocator overhead.
+
 ### Dense projection outcomes (28 December 2026)
 
 Keep the typed errors and signal checks. At `a6318a046`, cancellation
@@ -9231,7 +9272,7 @@ memory bound or release size effect.
 
 ### Hypercurve straight butt strokes (20 December 2026)
 
-Keep the [direct rectangle proof](rustdoc-audit.md#straight-butt-stroke-regularization-20-december-2026).
+Keep the [direct rectangle proof](rustdoc-audit.part-5.md#straight-butt-stroke-regularization-20-december-2026).
 For a directed nonzero segment with certified positive half-width,
 the constructed traversal already proves a simple filled-left
 rectangle. Reusing it preserves the four sources and avoids unary
@@ -9258,7 +9299,7 @@ Concurrent work and host load varied. Recheck the margin against the
 
 ### HyperDRC decimal straight tracks (20 December 2026)
 
-Keep the [exact butt stroke](rustdoc-audit.md#kicad-track-bodies-and-inherited-usb-limits-20-december-2026).
+Keep the [exact butt stroke](rustdoc-audit.part-5.md#kicad-track-bodies-and-inherited-usb-limits-20-december-2026).
 A translated 0.11 mm track used to violate a 0.11 mm threshold and a
 unit diagonal had too little area. The importer now pays for native
 offsets and their proofs. The four HyperDRC production sources grew

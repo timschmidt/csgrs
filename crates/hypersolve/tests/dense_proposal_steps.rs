@@ -797,3 +797,235 @@ fn unweighted_overflow_still_allows_a_finite_weighted_residual() {
         assert_eq!(rows[0].weighted_dense_solver_estimate, Ok(1.0));
     }
 }
+
+/// Coefficient collection and arithmetic may discard a binding's signal.
+/// The original expression still demands that leaf, even in a cancelled term.
+#[test]
+fn source_signals_survive_affine_quadratic_and_nonlinear_replay() {
+    use hypersolve::jacobian::{
+        FiniteDifferenceConfig, finite_difference_jacobian, symbolic_jacobian,
+        symbolic_jacobian_with_analysis,
+    };
+    use hypersolve::{DenseEstimateError, EvalError, context_from_problem, evaluate_residuals};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut binding = Real::from(3);
+    binding.abort(stop.clone());
+    let mut problem = Problem::default();
+    problem.add_variable("x", binding);
+    problem.add_variable("y", Real::from(2));
+    let x = Expr::symbol(SymbolId(0), "x");
+    let y = Expr::symbol(SymbolId(1), "y");
+    let ctx = context_from_problem(&problem);
+    for (label, expr, expected) in [
+        ("identity", x.clone(), 3),
+        ("affine", x.clone() + y.clone(), 5),
+        ("product", x.clone() * y.clone(), 6),
+        ("quadratic", x.clone().powi(2), 9),
+        ("cancelled term", x.clone() - x.clone(), 0),
+        ("nonlinear", (x.clone() + Expr::int(1)).sqrt(), 2),
+    ] {
+        stop.store(false, Ordering::Relaxed);
+        problem.constraints.clear();
+        problem.add_constraint(Constraint::equality(label, expr));
+        let analysis = problem.analyze();
+        stop.store(true, Ordering::Relaxed);
+        let raw = analysis.evaluate_constraint_residual(0, &ctx).unwrap();
+        assert_eq!(raw, Real::from(expected));
+        let direct = evaluate_residuals(&problem, &ctx).unwrap();
+        let analyzed = analysis.evaluate_residuals(&ctx).unwrap();
+        for row in [&direct[0], &analyzed[0]] {
+            assert_eq!(row.value, Real::from(expected));
+            assert_eq!(
+                row.dense_solver_estimate,
+                Err(DenseEstimateError::Cancelled),
+                "{label}"
+            );
+            assert_eq!(
+                row.weighted_dense_solver_estimate,
+                Err(DenseEstimateError::Cancelled),
+                "{label}"
+            );
+        }
+        for matrix in [
+            finite_difference_jacobian(&problem, &ctx, FiniteDifferenceConfig::default()),
+            symbolic_jacobian(&problem, &ctx),
+            symbolic_jacobian_with_analysis(&analysis, &ctx),
+        ] {
+            assert_eq!(matrix, Err(EvalError::Cancelled), "{label}");
+        }
+        let report = solve_damped_least_squares(SolverState {
+            problem: problem.clone(),
+            config: SolverConfig {
+                residual_tolerance: Real::from(10),
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.reason, ConvergenceReason::Cancelled, "{label}");
+        assert_eq!(report.residuals.len(), 1);
+        assert!(report.linear_reports.is_empty());
+        stop.store(false, Ordering::Relaxed);
+        for rows in [
+            evaluate_residuals(&problem, &ctx).unwrap(),
+            analysis.evaluate_residuals(&ctx).unwrap(),
+        ] {
+            assert_eq!(rows[0].dense_solver_estimate, Ok(f64::from(expected)));
+            assert_eq!(
+                rows[0].weighted_dense_solver_estimate,
+                Ok(f64::from(expected))
+            );
+        }
+        assert_eq!(
+            analyzed[0].dense_solver_estimate,
+            Err(DenseEstimateError::Cancelled)
+        );
+    }
+}
+
+/// Projection cancellation belongs to each source occurrence. An unused
+/// model column, inactive constraint or superseded binding cannot veto a row.
+#[test]
+fn source_signals_follow_constants_and_current_bindings_only() {
+    use hypersolve::{DenseEstimateError, context_from_problem, evaluate_residuals};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut coefficient = Real::from(4);
+    coefficient.abort(stop.clone());
+    let mut problem = Problem::default();
+    problem.add_variable("x", coefficient.clone());
+    problem.add_variable("y", Real::from(2));
+    let x = Expr::symbol(SymbolId(0), "x");
+    let y = Expr::symbol(SymbolId(1), "y");
+    let mut inactive = Constraint::equality("inactive", Expr::real(coefficient.clone()));
+    inactive.active = false;
+    problem.add_constraint(inactive);
+    problem.add_constraint(Constraint::equality("y", y.clone()));
+    problem.add_constraint(Constraint::equality("square", x.powi(2)));
+    problem.add_constraint(Constraint::equality(
+        "constant",
+        y * Expr::real(coefficient),
+    ));
+    let analysis = problem.analyze();
+    let mut ctx = context_from_problem(&problem);
+    stop.store(true, Ordering::Relaxed);
+    for square in [Err(DenseEstimateError::Cancelled), Ok(9.0)] {
+        for rows in [
+            evaluate_residuals(&problem, &ctx).unwrap(),
+            analysis.evaluate_residuals(&ctx).unwrap(),
+        ] {
+            assert_eq!(rows.len(), 3);
+            assert_eq!(rows[0].dense_solver_estimate, Ok(2.0));
+            assert_eq!(rows[1].dense_solver_estimate, square);
+            assert_eq!(
+                rows[2].dense_solver_estimate,
+                Err(DenseEstimateError::Cancelled)
+            );
+            assert_eq!(rows[2].value, Real::from(8));
+        }
+        ctx.bind(SymbolId(0), Real::from(3));
+    }
+    stop.store(false, Ordering::Relaxed);
+    assert_eq!(
+        analysis.evaluate_residuals(&ctx).unwrap()[2].dense_solver_estimate,
+        Ok(8.0)
+    );
+}
+
+/// A symbolic derivative can be a constant even when the source replay
+/// used a stopped binding. Both matrix entry points must respect that stop.
+#[test]
+fn source_signals_prevent_simplified_derivative_publication() {
+    use hypersolve::jacobian::{symbolic_jacobian, symbolic_jacobian_with_analysis};
+    use hypersolve::{EvalError, context_from_problem};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut v = Real::from(1).sin();
+    v.abort(stop.clone());
+    let mut problem = Problem::default();
+    problem.add_variable("x", v);
+    problem.add_constraint(Constraint::equality(
+        "shift",
+        Expr::symbol(SymbolId(0), "x") + Expr::int(1),
+    ));
+    let ctx = context_from_problem(&problem);
+    let analysis = problem.analyze();
+    stop.store(true, Ordering::Relaxed);
+    assert_eq!(symbolic_jacobian(&problem, &ctx), Err(EvalError::Cancelled));
+    assert_eq!(
+        symbolic_jacobian_with_analysis(&analysis, &ctx),
+        Err(EvalError::Cancelled)
+    );
+    stop.store(false, Ordering::Relaxed);
+    assert_eq!(symbolic_jacobian(&problem, &ctx).unwrap(), [vec![1.0]]);
+    assert_eq!(
+        symbolic_jacobian_with_analysis(&analysis, &ctx).unwrap(),
+        [vec![1.0]]
+    );
+}
+
+/// Projection checks and dependency queries share the original leaves.
+/// Repeated labels, guarded powers and factors multiplied by zero still
+/// contribute their binding IDs before any explicit simplification.
+#[test]
+fn source_signals_keep_every_expression_dependency() {
+    use std::collections::BTreeSet;
+    let x = Expr::symbol(SymbolId(8), "x");
+    let z = Expr::anonymous_symbol(SymbolId(2));
+    for operand in [
+        -x.clone(),
+        x.clone().powi(0),
+        x.clone().sqrt(),
+        x.clone().sin(),
+        x.clone().cos(),
+        x.clone().ln(),
+        x.clone().log10(),
+        x.clone().asin(),
+        x.clone().acos(),
+        x.clone().acosh(),
+        x.clone().atanh(),
+    ] {
+        let tree =
+            Expr::zero() * operand + Expr::symbol(SymbolId(2), "second") - Expr::int(1) / z.clone();
+        assert_eq!(
+            tree.dependencies(),
+            BTreeSet::from([SymbolId(2), SymbolId(8)])
+        );
+    }
+}
+
+/// Projection polling follows successful exact replay. A stopped leaf
+/// cannot mask a missing binding elsewhere in the same expression.
+#[test]
+fn source_signals_preserve_missing_operand_errors() {
+    use hypersolve::{EvalError, ExprEvalError, context_from_problem, evaluate_residuals};
+    use std::sync::{Arc, atomic::AtomicBool};
+    let mut p = Problem::default();
+    let mut stopped = Real::from(3);
+    stopped.abort(Arc::new(AtomicBool::new(true)));
+    p.add_variable("x", stopped);
+    let ctx = context_from_problem(&p);
+    p.add_variable("y", Real::one());
+    p.add_constraint(Constraint::equality(
+        "sum",
+        Expr::anonymous_symbol(SymbolId(0)) + Expr::symbol(SymbolId(1), "source y"),
+    ));
+    for result in [
+        evaluate_residuals(&p, &ctx),
+        p.analyze().evaluate_residuals(&ctx),
+    ] {
+        let Err(EvalError::Expr(ExprEvalError::UnboundSymbol(reference))) = result else {
+            panic!("expected missing y")
+        };
+        assert_eq!(reference.id, SymbolId(1));
+        assert_eq!(reference.name.as_deref(), Some("source y"));
+    }
+}

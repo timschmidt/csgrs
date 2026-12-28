@@ -88,7 +88,10 @@ pub fn finite_difference_jacobian(
 /// The matrix includes derivatives with respect to fixed variables. Solvers
 /// exclude those directions when proposing a step. Derivatives are weighted before binary64 projection. Expression and projection
 /// failures propagate. A cancelled projection stops the matrix with
-/// [`EvalError::Cancelled`]. Entries can underflow to signed zero.
+/// [`EvalError::Cancelled`]. After replaying each active source expression,
+/// check its original constants and bindings for cancellation even if
+/// simplification removes them from the derivative. Hold stop flags until
+/// return. Entries can underflow to signed zero.
 pub fn symbolic_jacobian(
     problem: &Problem,
     context: &EvaluationContext,
@@ -153,6 +156,10 @@ fn symbolic_jacobian_with_sparsity(
             continue;
         }
         let residual = constraint.residual.eval_real(context.bindings())?;
+        let cancelled = context.projection_check(&constraint.residual);
+        if cancelled() {
+            return Err(EvalError::Cancelled);
+        }
         let active = match constraint.kind {
             ConstraintKind::Equality | ConstraintKind::Soft => true,
             ConstraintKind::LessOrEqual => !matches!(
@@ -197,6 +204,9 @@ fn symbolic_jacobian_with_sparsity(
                 ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan
             ) && (estimate != 0.0 || !weighted.definitely_zero());
             row.push(if reverse { -estimate } else { estimate });
+        }
+        if cancelled() {
+            return Err(EvalError::Cancelled);
         }
         rows.push(row);
     }

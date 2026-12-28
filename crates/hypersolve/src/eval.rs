@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use hyperreal::{Real, RealSign};
 
 use crate::model::{Constraint, ConstraintKind, Problem};
-use crate::symbolic::{ExprEvalError, SymbolId};
+use crate::symbolic::{Expr, ExprEvalError, SymbolId};
 
 /// Exact symbol values for one evaluation point. Cloning copies its bindings and revision.
 #[derive(Clone, Debug, Default)]
@@ -31,6 +31,37 @@ impl EvaluationContext {
     /// Borrow the exact values used during expression replay.
     pub fn bindings(&self) -> &HashMap<SymbolId, Real> {
         &self.bindings
+    }
+
+    /// Check the original leaves after successful exact replay. Coefficient
+    /// extraction, evaluation, hinge selection and differentiation can each
+    /// remove a signal from the scalar about to be projected. Look up only
+    /// referenced symbols, using the current context even on analyzed paths.
+    /// For a single leaf, borrow it once across both checks. Neither the
+    /// context nor the expression can change during this borrow.
+    pub(crate) fn projection_check<'a>(&'a self, source: &'a Expr) -> impl Fn() -> bool + 'a {
+        let leaf = match source {
+            Expr::Symbol(reference) => self.bindings.get(&reference.id),
+            Expr::Constant(value) => Some(value),
+            _ => None,
+        };
+        move || {
+            if let Some(value) = leaf {
+                return check_projection(value).is_err();
+            }
+            let mut binding_stopped = false;
+            let mut constant_stopped = false;
+            source.visit_leaves(
+                &mut |id| {
+                    binding_stopped |= self
+                        .bindings
+                        .get(&id)
+                        .is_some_and(|value| check_projection(value).is_err());
+                },
+                &mut |value| constant_stopped |= check_projection(value).is_err(),
+            );
+            binding_stopped || constant_stopped
+        }
     }
 }
 
@@ -117,21 +148,35 @@ pub struct ResidualEvaluation {
 impl ResidualEvaluation {
     /// Apply the hinge before the weight. Compute both projections independently
     /// so an unweighted overflow can still have a usable scaled estimate.
-    pub(crate) fn from_value(constraint: &Constraint, value: Real) -> Self {
+    pub(crate) fn from_value(
+        constraint: &Constraint,
+        value: Real,
+        context: &EvaluationContext,
+    ) -> Self {
         let signed = match constraint.kind {
             ConstraintKind::Equality | ConstraintKind::Soft => value,
             ConstraintKind::LessOrEqual => positive_part(value),
             ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan => positive_part(-value),
         };
         let facts = signed.structural_facts();
-        let weighted = signed.clone() * constraint.weight.clone();
+        let cancelled = context.projection_check(&constraint.residual);
+        let stopped = Err(DenseEstimateError::Cancelled);
+        let (unweighted, weighted) = if cancelled() {
+            (stopped, stopped)
+        } else {
+            let product = signed.clone() * constraint.weight.clone();
+            let unweighted = dense_estimate(&signed, &[]);
+            let weighted = dense_estimate(&product, &[&signed, &constraint.weight]);
+            if cancelled() {
+                (stopped, stopped)
+            } else {
+                (unweighted, weighted)
+            }
+        };
         Self {
             name: constraint.name.clone(),
-            dense_solver_estimate: dense_estimate(&signed, &[]),
-            weighted_dense_solver_estimate: dense_estimate(
-                &weighted,
-                &[&signed, &constraint.weight],
-            ),
+            dense_solver_estimate: unweighted,
+            weighted_dense_solver_estimate: weighted,
             sign: facts.sign,
             value: signed,
         }
@@ -213,8 +258,12 @@ pub fn context_from_problem(problem: &Problem) -> EvaluationContext {
 /// Keep an attached scalar stop flag set until replay returns. A stopped
 /// projection records [`DenseEstimateError::Cancelled`] in its row. Clear
 /// the flag and replay for fresh estimates. A later request does not change
-/// a completed row. These checks apply to projected values and row weights,
-/// without polling every source operand during exact expression evaluation.
+/// a completed row. After exact replay, each row checks its source constants
+/// and bound symbols before and after the pair of projections. A stop on
+/// either kind of leaf cancels both estimates even if the term cancels
+/// algebraically. A stopped weight alone affects only the weighted result.
+/// Unused bindings and inactive rows do not participate. This does not
+/// interrupt every arithmetic step or inspect opaque scalar internals.
 /// Both greater-than conventions use the same hinge, which vanishes at equality.
 pub fn evaluate_residuals(
     problem: &Problem,
@@ -226,7 +275,7 @@ pub fn evaluate_residuals(
             continue;
         }
         let value = constraint.residual.eval_real(context.bindings())?;
-        residuals.push(ResidualEvaluation::from_value(constraint, value));
+        residuals.push(ResidualEvaluation::from_value(constraint, value, context));
     }
     Ok(residuals)
 }

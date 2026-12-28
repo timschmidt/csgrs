@@ -286,7 +286,12 @@ impl Expr {
     /// Collect distinct symbol keys in sorted order, including occurrences used only by a domain guard.
     pub fn dependencies(&self) -> BTreeSet<SymbolId> {
         let mut deps = BTreeSet::new();
-        self.collect_dependencies(&mut deps);
+        self.visit_leaves(
+            &mut |id| {
+                deps.insert(id);
+            },
+            &mut |_| {},
+        );
         deps
     }
 
@@ -308,19 +313,23 @@ impl Expr {
         }
     }
 
-    /// Insert the ID of every symbol leaf, descending through both operands even when their values could cancel.
-    fn collect_dependencies(&self, deps: &mut BTreeSet<SymbolId>) {
+    /// Visit each occurrence in evaluation order, including both operands of
+    /// a product and terms that can cancel during coefficient extraction.
+    /// The walk borrows the tree and uses stack space proportional to depth.
+    pub(crate) fn visit_leaves(
+        &self,
+        symbol: &mut impl FnMut(SymbolId),
+        constant: &mut impl FnMut(&Real),
+    ) {
         match self {
-            Self::Constant(_) => {}
-            Self::Symbol(symbol) => {
-                deps.insert(symbol.id);
-            }
+            Self::Constant(value) => constant(value),
+            Self::Symbol(reference) => symbol(reference.id),
             Self::Add(left, right)
             | Self::Sub(left, right)
             | Self::Mul(left, right)
             | Self::Div(left, right) => {
-                left.collect_dependencies(deps);
-                right.collect_dependencies(deps);
+                left.visit_leaves(symbol, constant);
+                right.visit_leaves(symbol, constant);
             }
             Self::Neg(value)
             | Self::PowI(value, _)
@@ -332,7 +341,7 @@ impl Expr {
             | Self::Asin(value)
             | Self::Acos(value)
             | Self::Acosh(value)
-            | Self::Atanh(value) => value.collect_dependencies(deps),
+            | Self::Atanh(value) => value.visit_leaves(symbol, constant),
         }
     }
 

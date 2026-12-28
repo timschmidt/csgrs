@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Source cancellation during dense replay (2026-12-28)
+
+Keep scalar stop flags clear on every constant and binding referenced
+by the active source expression when requesting numerical estimates.
+Affine and quadratic replay can eliminate a term from the computed value.
+The original term still participates in cancellation, including when a
+symbolic derivative becomes constant. A stopped source cancels both
+estimates in its row. After successful expression evaluation the exact
+row remains available. Clear the flags and replay for fresh estimates.
+
 ## Dense projection outcomes (2026-12-28)
 
 Use `hypersolve::ResidualEvaluation` for both Hypersolve and Hyperphysics

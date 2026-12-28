@@ -443,7 +443,7 @@ impl<'a> ProblemAnalysis<'a> {
                 continue;
             }
             let value = self.evaluate_constraint_residual(constraint_index, context)?;
-            residuals.push(ResidualEvaluation::from_value(constraint, value));
+            residuals.push(ResidualEvaluation::from_value(constraint, value, context));
         }
         Ok(residuals)
     }
