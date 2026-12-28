@@ -394,9 +394,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   pivot, and replay signs keep the requested refinement bound as their fast
   path, then use the strict exact predicate cascade; unsupported identities
   remain explicit rather than becoming approximate sparse decisions.
-- `analyze_exact_affine_rank` compares coefficient and augmented ranks
-  for affine equalities and soft rows. It visits one minor at a time.
-  Searching all minors of a given order can still take combinatorial work.
+- `analyze_exact_affine_rank` treats active equalities and soft rows as
+  equations, including fixed variable columns. Multiple stored rational
+  rows share one rectangular elimination. Other inputs use a minor search
+  that can take combinatorial work. An open augmented sign preserves the
+  coefficient rank and homogeneous nullity. Check the status before using
+  nullity as a solution dimension or removing a redundant equation.
 - `find_equality_substitutions` extracts unit-difference equations.
   Use `validate_equality_substitutions` for diagnostics. Pass all equations
   together to `equality_substitution_classes` to validate their offsets

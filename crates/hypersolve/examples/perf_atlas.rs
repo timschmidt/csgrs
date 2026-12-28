@@ -2134,6 +2134,28 @@ fn linear_algebra(atlas: &mut Atlas) {
     }
 }
 
+/// Check the ranks promised by the atlas generator. Its strictly diagonally
+/// dominant matrix has independent rows. The deficient family repeats the
+/// first floor(n/2) rows, with a zero row at n = 1.
+fn check_planted_rank(problem: &Problem, deficient: bool) -> Result<(), String> {
+    let n = problem.variables.len();
+    let rank = if deficient { n / 2 } else { n };
+    let report = analyze_exact_affine_rank(&problem.analyze(), MIN_PRECISION);
+    completed(report.status, &[ExactAffineRankStatus::Certified]).map_err(|e| format!("{e:?}"))?;
+    let ranks = (
+        report.coefficient_rank,
+        report.augmented_rank,
+        report.degrees_of_freedom,
+    );
+    if ranks != (Some(rank), Some(rank), Some(n - rank)) {
+        return Err(format!(
+            "expected rank {rank} in both matrices and nullity {}, got {ranks:?}",
+            n - rank
+        ));
+    }
+    Ok(())
+}
+
 /// Measure candidate and box decisions, rank analysis and numerical solver termination for planted systems.
 fn certification(atlas: &mut Atlas) {
     let group = "certification";
@@ -2271,11 +2293,13 @@ fn certification(atlas: &mut Atlas) {
         group,
         "exact affine rank",
         "number of variables",
-        "Exact rank analysis of the affine rows of a problem.",
+        "Require the planted coefficient and augmented ranks and homogeneous nullity of a consistent rational system.",
     );
     for (kind, deficient) in [("full rank", false), ("rank n/2 (duplicated rows)", true)] {
-        // Rank certification may enumerate many minors on duplicated rows.
-        let deficient_dims = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+        // Keep every original duplicated-row size and extend to the full-rank endpoint.
+        let deficient_dims = [
+            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0, 16.0, 24.0, 32.0,
+        ];
         atlas.sweep(
             kind,
             if deficient {
@@ -2284,12 +2308,7 @@ fn certification(atlas: &mut Atlas) {
                 &dims[..]
             },
             |m, rng| affine_system(m as usize, deficient, &Real::zero(), rng).0,
-            |problem| {
-                completed(
-                    analyze_exact_affine_rank(&problem.analyze(), MIN_PRECISION).status,
-                    &[ExactAffineRankStatus::Certified],
-                )
-            },
+            |problem| check_planted_rank(problem, deficient),
         );
     }
 

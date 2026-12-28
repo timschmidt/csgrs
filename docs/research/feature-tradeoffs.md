@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rectangular affine rank (28 December 2026)
+
+Keep one rectangular Bareiss pass for multiple stored rational rows.
+The algorithm skips zero columns, pivots only on coefficient entries
+and checks remaining constants for inconsistency. Symbolic systems and
+single rows retain the descending minor search. They borrow source
+rows and keep the first unresolved selection per order.
+
+Compared `0521c021b` and the edited library using prepared cyclic unit
+rows with zero constants, starting at x₀. Both optimized executables
+checked status, both ranks and nullity and dropped the report. Nine
+pairs alternated order on shared CPU 3 after one warmup per case.
+Bytes are requested per call and times are median batch microseconds.
+
+| Rows × columns | Calls | Total bytes before → after | Extra live peak before → after | µs before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 1 × 1 | 12,000 | 656 → 240 | 520 → 152 | 11,374 → 7,965 |
+| 3 × 3 | 1,200 | 4,912 → 712 | 2,824 → 712 | 7,096 → 932 |
+| 2 × 5 | 1,500 | 3,472 → 688 | 2,312 → 688 | 5,420 → 1,003 |
+| 8 × 16 | 150 | 45,184 → 6,912 | 26,312 → 6,848 | 6,795 → 828 |
+| 10 × 20 | 90 | 70,736 → 10,768 | 40,872 → 10,576 | 6,823 → 759 |
+| 16 × 8 | 1 | 117,111,120 → 7,744 | 28,504 → 7,552 | 181,670 → 8 |
+
+The [tall search](#affine-pivot-evidence-and-rank-storage-28-december-2026)
+at 20 × 10 was measured separately in one pair. Cumulative requests
+fell from 2,458,969,440 to 12,000 bytes and peak from 43,832 to
+11,552. The observed times were 4,038,945 and 13 µs. Small timings
+have microsecond resolution. The linked development harnesses grew by
+14,872 and 14,904 bytes. These results exclude setup, stack and
+allocator overhead. They do not bound shipped sizes, arbitrary
+coefficient growth or the remaining symbolic search.
+
 ### Quadratic alpha comparison evidence (28 December 2026)
 
 Keep the scaled order and open point requests. For both predicate

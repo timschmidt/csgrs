@@ -114,7 +114,7 @@ fn sparse_replay_requires_the_planted_solution() {
 /// The deficient sweep promises floor(n/2) independent rows, including its one-variable endpoint.
 #[test]
 fn planted_affine_ranks_match_the_axis() {
-    for n in [1, 2, 3, 4, 5] {
+    for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 24, 32] {
         for deficient in [true, false] {
             let (problem, _) = affine_system(n, deficient, &Real::zero(), &mut Rng::new(13));
             let report = analyze_exact_affine_rank(&problem.analyze(), MIN_PRECISION);
@@ -122,6 +122,8 @@ fn planted_affine_ranks_match_the_axis() {
             assert_eq!(report.status, ExactAffineRankStatus::Certified);
             assert_eq!(report.coefficient_rank, rank);
             assert_eq!(report.augmented_rank, rank);
+            check_planted_rank(&problem, deficient).unwrap();
+            assert!(check_planted_rank(&problem, !deficient).is_err());
         }
     }
 }

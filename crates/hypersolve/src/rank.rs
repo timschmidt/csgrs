@@ -1,75 +1,99 @@
-//! Certify the rank and nullity of the active affine equality and soft rows.
-//! Compare the coefficient and augmented ranks to detect inconsistent equations.
-//! Rank is the largest order with a provably nonzero minor once all larger
-//! minors have been proved zero. Each pair of index selections uses linear
-//! storage in the minor order. The number of determinants can still be
-//! combinatorial. The precision floor governs sign refinement alone.
+//! Diagnose consistency and homogeneous nullity of active affine equality and soft rows.
+//!
+//! Stored rational systems with multiple rows share a rectangular elimination.
+//! Other systems use descending minors. An unresolved minor can block a rank
+//! proof only after every other minor of that order has been tried.
 
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
+use crate::affine::AffineResidual;
 use crate::analysis::ProblemAnalysis;
-use crate::bareiss::{BareissError, determinant_bareiss};
+use crate::bareiss::{BareissError, bareiss_update, determinant_bareiss};
+use crate::integer_interpolation::primitive_integer_polynomial;
 use crate::model::ConstraintKind;
+use crate::work_budget::check_work;
 
-/// Status for exact affine rank diagnostics.
+/// Conclusion for the equality system, independent of candidate values and variable bounds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExactAffineRankStatus {
-    /// Coefficient and augmented ranks were certified.
+    /// Both ranks are certified and equal. The affine equations are consistent.
     Certified,
-    /// The augmented rank is larger than the coefficient rank.
+    /// The augmented rank is larger by one. No joint solution exists.
     Inconsistent,
-    /// At least one active equality-like row was not affine.
+    /// At least one active equality or soft row lacked a retained affine form.
     UnsupportedNonAffineRows,
-    /// A determinant sign or exact Bareiss step could not be decided.
-    Undecided,
+    /// No nonzero minor was certified at this order. The first unresolved
+    /// determinant sign prevents descent to a smaller order. The row and
+    /// column lists have equal length and describe that determinant in full.
+    UndecidedMinor {
+        /// Constraint indices in the source problem, omitting skipped rows.
+        constraint_indices: Vec<usize>,
+        /// Variable positions in the source problem. Position `variable_count`
+        /// denotes the constant column of the augmented system.
+        columns: Vec<usize>,
+        /// Requested binary refinement floor for the determinant sign.
+        min_precision: i32,
+    },
+    /// Elimination, a determinant construction or the active work scope stopped the search.
+    Stopped(
+        /// Original kernel error, including the receipt on work denial.
+        BareissError,
+    ),
 }
 
-/// Exact affine rank/DOF report for active equality-like rows.
+/// Rank evidence for active equality-like rows. Inspect the status before
+/// using nullity as the dimension of an affine solution set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactAffineRankReport {
-    /// Final diagnostic status.
+    /// Consistency decision or the obstruction to completing it.
     pub status: ExactAffineRankStatus,
-    /// Number of source variables.
+    /// Number of source variables, including fixed ones.
     pub variable_count: usize,
     /// Number of active equality or soft rows with a retained affine form.
     pub equality_row_count: usize,
-    /// Active non-equality rows skipped by this equality-rank diagnostic.
+    /// Active inequalities skipped by this equality-rank diagnostic.
     pub skipped_non_equality_rows: usize,
     /// Source constraint indices of active equality or soft rows without affine forms.
     pub unsupported_rows: Vec<usize>,
-    /// Certified rank of the coefficient matrix, when available.
+    /// Certified coefficient rank, retained if only the augmented sign search is open.
     pub coefficient_rank: Option<usize>,
-    /// Certified rank of the augmented matrix `[A | c]`, when available.
+    /// Certified rank of `[A | c]` when both ranks are available.
     pub augmented_rank: Option<usize>,
-    /// Nullity of the coefficient matrix. On an inconsistent system this is the
-    /// homogeneous nullity even though the affine solution set is empty.
+    /// Dimension of the kernel of A whenever its rank is known. The affine
+    /// solution set may still be empty or its consistency undecided.
     pub degrees_of_freedom: Option<usize>,
-    /// Bareiss diagnostic that blocked the rank search. An unresolved minor sign
-    /// records its order minus one in `UndecidedPivot::pivot`.
-    pub error: Option<BareissError>,
 }
 
-/// Compute the coefficient and augmented ranks of the analyzed affine equations.
+/// Compare the ranks of A and `[A | c]` for residuals `Ax + c`.
 ///
-/// Active equality and soft rows are treated as equality-like equations.
-/// Active inequalities are skipped because their rank contribution depends on
-/// active-set certification. All variable columns participate, including fixed
-/// ones. A missing affine form withholds both ranks. Search each matrix in
-/// descending minor order, trying row selections first and varying columns
-/// within each selection. Only the current minor and its two index lists are
-/// needed for enumeration. The source matrices and determinant workspace
-/// still require separate storage. A determinant error stops the search.
-/// An unknown sign allows further minors of the same order to settle rank.
+/// Treat active soft rows as equations and skip active inequalities. Include
+/// fixed variables as columns. A missing affine form withholds both ranks.
+/// Empty systems have rank zero. A nonzero constant can prove inconsistency
+/// even when there are no variable columns.
+///
+/// For multiple stored rational rows, one rectangular Bareiss pass uses
+/// at most `O(m n²)` scalar updates for m rows and n variable columns.
+/// Otherwise visit coefficient minors, then augmented minors, in descending
+/// order with column selections varying first. Only the current minor and
+/// its indices, the first unresolved selection and determinant scratch
+/// are needed in addition to row references. This can take combinatorial
+/// work. A nonzero minor supersedes open signs at its order. A determinant
+/// error stops immediately.
+///
+/// The binary refinement floor applies only to sign queries. Work denial
+/// withholds both ranks, including for empty systems. Polls before and
+/// after the search and between elimination rows or minors do not bound
+/// coefficient growth, scalar work or allocation.
 pub fn analyze_exact_affine_rank(
     analysis: &ProblemAnalysis<'_>,
     min_precision: i32,
 ) -> ExactAffineRankReport {
-    let mut coefficients = Vec::new();
-    let mut augmented = Vec::new();
+    use ExactAffineRankStatus as Status;
+    let n = analysis.problem().variables.len();
+    let mut rows = Vec::new();
     let mut unsupported_rows = Vec::new();
-    let mut skipped_non_equality_rows = 0_usize;
-
-    for (row_index, constraint) in analysis.problem().constraints.iter().enumerate() {
+    let mut skipped_non_equality_rows = 0;
+    for (i, constraint) in analysis.problem().constraints.iter().enumerate() {
         if !constraint.active {
             continue;
         }
@@ -78,114 +102,141 @@ pub fn analyze_exact_affine_rank(
             ConstraintKind::Equality | ConstraintKind::Soft
         ) {
             skipped_non_equality_rows += 1;
-            continue;
-        }
-        let Some(affine) = &analysis.affine_residuals()[row_index] else {
-            unsupported_rows.push(row_index);
-            continue;
-        };
-        let row = affine.coefficients().to_vec();
-        let mut augmented_row = row.clone();
-        augmented_row.push(affine.constant().clone());
-        coefficients.push(row);
-        augmented.push(augmented_row);
-    }
-
-    if !unsupported_rows.is_empty() {
-        return ExactAffineRankReport {
-            status: ExactAffineRankStatus::UnsupportedNonAffineRows,
-            variable_count: analysis.problem().variables.len(),
-            equality_row_count: coefficients.len(),
-            skipped_non_equality_rows,
-            unsupported_rows,
-            coefficient_rank: None,
-            augmented_rank: None,
-            degrees_of_freedom: None,
-            error: None,
-        };
-    }
-
-    let coefficient_rank = match exact_matrix_rank(&coefficients, min_precision) {
-        Ok(rank) => rank,
-        Err(error) => {
-            return undecided_report(
-                analysis,
-                coefficients.len(),
-                skipped_non_equality_rows,
-                error,
-            );
-        }
-    };
-    let augmented_rank = match exact_matrix_rank(&augmented, min_precision) {
-        Ok(rank) => rank,
-        Err(error) => {
-            return undecided_report(
-                analysis,
-                coefficients.len(),
-                skipped_non_equality_rows,
-                error,
-            );
-        }
-    };
-    let degrees_of_freedom = analysis
-        .problem()
-        .variables
-        .len()
-        .saturating_sub(coefficient_rank);
-    ExactAffineRankReport {
-        status: if augmented_rank > coefficient_rank {
-            ExactAffineRankStatus::Inconsistent
+        } else if let Some(affine) = &analysis.affine_residuals()[i] {
+            rows.push((i, affine));
         } else {
-            ExactAffineRankStatus::Certified
-        },
-        variable_count: analysis.problem().variables.len(),
-        equality_row_count: coefficients.len(),
+            unsupported_rows.push(i);
+        }
+    }
+
+    let mut report = ExactAffineRankReport {
+        status: Status::UnsupportedNonAffineRows,
+        variable_count: n,
+        equality_row_count: rows.len(),
         skipped_non_equality_rows,
         unsupported_rows,
-        coefficient_rank: Some(coefficient_rank),
-        augmented_rank: Some(augmented_rank),
-        degrees_of_freedom: Some(degrees_of_freedom),
-        error: None,
-    }
-}
-
-/// Keep row counts and the blocking determinant error while withholding both ranks.
-fn undecided_report(
-    analysis: &ProblemAnalysis<'_>,
-    equality_row_count: usize,
-    skipped_non_equality_rows: usize,
-    error: BareissError,
-) -> ExactAffineRankReport {
-    ExactAffineRankReport {
-        status: ExactAffineRankStatus::Undecided,
-        variable_count: analysis.problem().variables.len(),
-        equality_row_count,
-        skipped_non_equality_rows,
-        unsupported_rows: Vec::new(),
         coefficient_rank: None,
         augmented_rank: None,
         degrees_of_freedom: None,
-        error: Some(error),
+    };
+    if let Err(receipt) = check_work() {
+        report.status = Status::Stopped(BareissError::WorkDenied(receipt));
+        return report;
     }
+    if !report.unsupported_rows.is_empty() {
+        return report;
+    }
+
+    let result = if rows.len() > 1 && rows.iter().all(|(_, row)| row.is_exact_rational()) {
+        rational_ranks(&rows, n).map_err(Status::Stopped)
+    } else {
+        exact_matrix_rank(&rows, n, min_precision).and_then(|rank| {
+            report.coefficient_rank = Some(rank);
+            exact_matrix_rank(&rows, n + 1, min_precision).map(|augmented| (rank, augmented))
+        })
+    };
+    if let Err(receipt) = check_work() {
+        report.status = Status::Stopped(BareissError::WorkDenied(receipt));
+        report.coefficient_rank = None;
+        return report;
+    }
+    report.status = match result {
+        Ok((rank, augmented)) => {
+            report.coefficient_rank = Some(rank);
+            report.augmented_rank = Some(augmented);
+            if augmented > rank {
+                Status::Inconsistent
+            } else {
+                Status::Certified
+            }
+        }
+        Err(status) => status,
+    };
+    report.degrees_of_freedom = report.coefficient_rank.map(|rank| n - rank);
+    report
 }
 
-/// Search square minors in descending order. One nonzero minor settles an order.
-/// Moving down requires proof that every minor at the current order vanishes.
-fn exact_matrix_rank(matrix: &[Vec<Real>], min_precision: i32) -> Result<usize, BareissError> {
-    let row_count = matrix.len();
-    let column_count = matrix.first().map(Vec::len).unwrap_or(0);
-    let max_rank = row_count.min(column_count);
-    if max_rank == 0 {
-        return Ok(0);
+/// Clear fractional row denominators by positive scaling, then pivot only
+/// in the coefficient columns. At each pivot the active suffix undergoes
+/// invertible row operations. A skipped column vanishes below the pivot
+/// prefix. After the last column, a nonzero remaining constant increases
+/// the rank by one. Earlier columns are never read again. The previous
+/// pivot divides each cross difference by the Bareiss minor identity
+/// applied to the chosen pivot columns, even after skips and row swaps.
+/// The caller verifies that each row including its constant has stored
+/// rational entries. Positive row scaling and the exact integer updates
+/// preserve that representation.
+fn rational_ranks(
+    rows: &[(usize, &AffineResidual)],
+    n: usize,
+) -> Result<(usize, usize), BareissError> {
+    let mut work = Vec::with_capacity(rows.len());
+    for &(_, row) in rows {
+        check_work().map_err(BareissError::WorkDenied)?;
+        let mut values = Vec::with_capacity(n + 1);
+        values.extend_from_slice(row.coefficients());
+        values.push(row.constant().clone());
+        if row.coefficient_exact().exact_integer_count != values.len() {
+            values =
+                primitive_integer_polynomial(&values).expect("all entries are stored rationals");
+        }
+        work.push(values);
     }
 
-    for size in (1..=max_rank).rev() {
-        let mut unresolved_minor = false;
+    let nonzero = |v: &Real| {
+        !v.exact_rational_ref()
+            .expect("integer Bareiss entry")
+            .is_zero()
+    };
+    let mut rank = 0;
+    let mut previous = Real::one();
+    for column in 0..n {
+        check_work().map_err(BareissError::WorkDenied)?;
+        let Some(pivot) = (rank..work.len()).find(|&i| nonzero(&work[i][column])) else {
+            continue;
+        };
+        work.swap(rank, pivot);
+        let (basis, rest) = work.split_at_mut(rank + 1);
+        let pivot_row = &basis[rank];
+        let pivot = &pivot_row[column];
+        for row in rest {
+            check_work().map_err(BareissError::WorkDenied)?;
+            // Scaling is still required for a zero eliminand unless it is the identity.
+            if !nonzero(&row[column]) && pivot == &previous {
+                continue;
+            }
+            for j in column + 1..=n {
+                row[j] = bareiss_update(pivot, &row[j], &row[column], &pivot_row[j], &previous)
+                    .ok_or(BareissError::UnsupportedDivision { pivot: column })?;
+            }
+        }
+        rank += 1;
+        if rank == rows.len() {
+            return Ok((rank, rank));
+        }
+        previous = pivot.clone();
+    }
+    let inconsistent = work[rank..].iter().any(|row| nonzero(&row[n]));
+    Ok((rank, rank + usize::from(inconsistent)))
+}
+
+/// Search square minors of the indicated column prefix in descending order.
+/// One nonzero minor settles an order. Moving down requires proof that
+/// every minor at the current order vanishes.
+fn exact_matrix_rank(
+    matrix: &[(usize, &AffineResidual)],
+    column_count: usize,
+    min_precision: i32,
+) -> Result<usize, ExactAffineRankStatus> {
+    let row_count = matrix.len();
+    for size in (1..=row_count.min(column_count)).rev() {
+        let mut unresolved_minor = None;
         let mut rows: Vec<_> = (0..size).collect();
         let mut columns: Vec<_> = (0..size).collect();
         loop {
             let minor = minor_matrix(matrix, &rows, &columns);
-            let determinant = determinant_bareiss(&minor, min_precision)?;
+            let determinant = determinant_bareiss(&minor, min_precision)
+                .map_err(ExactAffineRankStatus::Stopped)?;
             match determinant.determinant.certified_sign_until(min_precision) {
                 CertifiedRealSign::Known {
                     sign: RealSign::Negative | RealSign::Positive,
@@ -195,26 +246,44 @@ fn exact_matrix_rank(matrix: &[Vec<Real>], min_precision: i32) -> Result<usize, 
                     sign: RealSign::Zero,
                     ..
                 } => {}
-                CertifiedRealSign::Unknown { .. } => unresolved_minor = true,
+                CertifiedRealSign::Unknown { min_precision } => {
+                    unresolved_minor.get_or_insert_with(|| ExactAffineRankStatus::UndecidedMinor {
+                        constraint_indices: rows.iter().map(|&i| matrix[i].0).collect(),
+                        columns: columns.clone(),
+                        min_precision,
+                    });
+                }
             }
             if !advance_minor(&mut rows, &mut columns, row_count, column_count) {
                 break;
             }
         }
-        if unresolved_minor {
-            return Err(BareissError::UndecidedPivot { pivot: size - 1 });
+        if let Some(status) = unresolved_minor {
+            return Err(status);
         }
     }
     Ok(0)
 }
 
-/// Copy the selected rows and columns in their original order for the determinant kernel.
-fn minor_matrix(matrix: &[Vec<Real>], rows: &[usize], columns: &[usize]) -> Vec<Vec<Real>> {
+/// Copy one selected square, interpreting the column after the coefficient
+/// vector as the original residual constant.
+fn minor_matrix(
+    matrix: &[(usize, &AffineResidual)],
+    rows: &[usize],
+    columns: &[usize],
+) -> Vec<Vec<Real>> {
     rows.iter()
-        .map(|row| {
+        .map(|&row| {
+            let affine = matrix[row].1;
             columns
                 .iter()
-                .map(|column| matrix[*row][*column].clone())
+                .map(|&column| {
+                    if column == affine.coefficients().len() {
+                        affine.constant().clone()
+                    } else {
+                        affine.coefficients()[column].clone()
+                    }
+                })
                 .collect()
         })
         .collect()

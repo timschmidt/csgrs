@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Affine rank evidence (2026-12-28)
+
+Replace `ExactAffineRankStatus::Undecided` and the report's optional
+`error` field with a match on `status`. `Stopped(error)` carries the
+original Bareiss error, including work denial. `UndecidedMinor` records
+the first open sign at the blocking order. Its constraint indices
+refer to the original problem. Column `variable_count` is the residual
+constant. Use the column count of this minor for its order. The old
+synthetic pivot index was one less than that order.
+
+If only the augmented sign remains unresolved, `coefficient_rank` and
+`degrees_of_freedom` now retain the homogeneous result. Require
+`Certified` for affine consistency. `Inconsistent` still supplies both
+ranks and the dimension of the homogeneous kernel.
+
 ## Quadratic alpha comparisons (2026-12-28)
 
 Use `UnivariateQuadraticAlphaStatus::is_certified()` for the inclusive

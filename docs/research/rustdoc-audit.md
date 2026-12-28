@@ -65589,6 +65589,72 @@ Local evidence branch `rustdoc-alpha-requests-20261228` at
 `f7bdef64777899cdf9dac512298389782f94b240` retains `docs/evidence/2026-12-28-alpha-requests`
 (102 files, 366,361 bytes, digest `5dd671f6b9cabefb6675efd6b268b053329b3da165a7dfe9db8280944e566888`).
 
+## Rectangular affine rank and unresolved minors (28 December 2026)
+
+Followed [alpha comparisons](#quadratic-alpha-comparisons-and-point-evidence-28-december-2026)
+back to the [tall search](#affine-pivots-and-minor-search-28-december-2026)
+on `0521c021b`. Read `crates/hypersolve/src/rank.rs` throughout.
+Reviewed affine extraction and rational facts, primitive integer scaling,
+Bareiss updates and determinant fallback, work checks and the redundancy
+gate in `crates/hypersolve/src/failed_constraints.rs`. Traced the
+performance atlas generator and both dimensions of its rank claim
+(P3, P4, P6, P8, P9, P11, P19, P30, P35–P37).
+
+Reproduced three failures in `crates/hypersolve/tests/affine_rank.rs`.
+Two copies of six unit rows needed 8,987 structural sign queries.
+A masked constant in x = 0 and x + h = 0 discarded the certified
+coefficient rank and nullity. A cancelled empty system still published
+a rank. The [new reports](../MIGRATIONS.md#affine-rank-evidence-2026-12-28)
+retain the first blocking minor, including original constraint indices,
+column positions and requested floor. A finer proof establishes
+inconsistency in the masked case. Cancellation or prior exhaustion
+retains the original receipt and withholds both ranks.
+
+Multiple stored rational rows share one rectangular elimination with
+positive fractional row scaling. A nonzero pivot and preceding nonzero
+divisor give invertible row operations, including the required scaling
+of zero eliminands. Skipped columns are zero below the basis. Only
+a nonzero residual constant in a remaining row raises augmented rank.
+Single rows and symbolic inputs use the prior minor order. Ten symbolic
+traces and eight single-row or direct solver traces matched. Four
+multirow rational rank traces changed with the new algorithm.
+The [measurements](feature-tradeoffs.md#rectangular-affine-rank-28-december-2026)
+separate the repeated cases and the 20 × 10 observation.
+
+Read the new test file in full and checked affected witnesses in
+`crates/hypersolve/tests/bareiss_singularity.rs`, the storage observer,
+removal diagnostics and `crates/hypersolve/examples/perf_atlas/tests.rs`.
+Checked 729 signed ternary fractional row pairs against cross products,
+swaps, a skipped column, soft equations, constants without variables
+and retry. The atlas now checks both ranks and homogeneous nullity
+through dimension 32 including deliberately incorrect expectations.
+
+Passed 47 focused checks, 1,118 feature checks, 411 optimized checks,
+11 guide and consumer checks and 1,578 in the broader selection with
+doctests, hyperphysics, hyperdynamics, hyperpath and the atlas. Counts
+overlap. Eleven benchmark smoke cases, dispatch, two fuzz target builds,
+formatting and all-target Clippy for the three selected crates passed.
+Full CI waived for this worktree.
+
+Checked public and private pages, fields, derived members and links for
+default, all features and dispatch tracing in hypersolve and default
+and all features in hyperphysics. The three solver inventories covered
+9,454 distinct span keys in 124 files. Checked 1,482 documented tests
+across 24 expanded harnesses, both benches and two examples. The source
+scan found literal comments on 102,382 of 104,203 declarations and
+all 1,265 block-local items. Resolved the remaining 1,821 through
+1,818 inner comments and three README inclusions. All 115 integration
+digests matched. Updated interval candidates. Repository-wide semantic
+review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-tall-rank-20261228` at
+`8e68dc8d85aebb9dcdd5b6cf42ce2f1e4fb10a71` retains `docs/evidence/2026-12-28-tall-rank`
+(108 files, 380,175 bytes, digest `4b59f1bda221063b52caf7a14dd290d60fb40afff1c5259d5013592245a3e9bc`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66330,10 +66396,9 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [alpha comparisons](#quadratic-alpha-comparisons-and-point-evidence-28-december-2026),
-return to `crates/hypersolve/src/rank.rs` and measure the
-remaining cost of tall augmented rank searches. Check selected source
-identity in recursive field axis merging and retention of optional
+After [rectangular rank](#rectangular-affine-rank-and-unresolved-minors-28-december-2026),
+check selected source identity when joining axes in
+`crates/hypersolve/src/recursive_quadratic_field.rs` and retention of optional
 point witnesses across retries. Continue reconciling partial reviews
 with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain

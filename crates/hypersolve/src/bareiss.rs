@@ -275,7 +275,10 @@ fn bareiss_quotient(numerator: Real, previous_pivot: &Real) -> Option<Real> {
 }
 
 /// Compute (pivot × value − eliminand × pivot-row entry) / divisor, with a fused integer fast path.
-fn bareiss_update(
+/// Use the preceding nonzero pivot, or one before the first step. If the
+/// fused path declines, try the exact scalar quotient. Return `None` when
+/// neither division nor a reciprocal under the nonzero proof is available.
+pub(crate) fn bareiss_update(
     pivot: &Real,
     value: &Real,
     eliminand: &Real,

@@ -97,8 +97,15 @@ fn rank_requires_one_nonzero_minor_at_the_highest_possible_order() {
     );
     problem.add_constraint(Constraint::equality("independent", y));
     let rank = analyze_exact_affine_rank(&problem.analyze(), -64);
-    assert_eq!(rank.status, ExactAffineRankStatus::Undecided);
-    assert_eq!(rank.error, Some(BareissError::UndecidedPivot { pivot: 1 }));
+    assert_eq!(
+        rank.status,
+        ExactAffineRankStatus::UndecidedMinor {
+            constraint_indices: vec![0, 1],
+            columns: vec![0, 1],
+            min_precision: -64
+        }
+    );
+    assert_eq!(rank.degrees_of_freedom, None);
     assert_eq!((rank.coefficient_rank, rank.augmented_rank), (None, None));
 }
 
