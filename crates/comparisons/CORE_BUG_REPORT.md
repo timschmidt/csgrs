@@ -12,9 +12,11 @@ A separate allocation probe found a reference count of 1 for two owners.
 Three separate template instantiations failed to compile. Two
 invalid-input probes exited the calling process. Separate probes
 timed out on four arccosines and observed a zero sign with an
-escape warning on a positive logarithm. The polynomial probes
-cover padding, ownership, sparse division, integer conversion
-and signed overflow.
+escape warning on a positive logarithm. The separate `quotient`
+run failed three checks and passed five (R7). The polynomial
+probes also cover padding, ownership, integer conversion and
+signed overflow.
+
 The table IDs match the program output. The counts include the contract questions
 below. All results refer to the pinned revision.
 
@@ -56,10 +58,15 @@ can then repeat without reducing the true degree. Using
 `tmpB.degree()` for the guard and the loop would also detect a
 padded zero divisor before indexing its contracted coefficients.
 
-**R4. Pseudo-division allocations.** LeakSanitizer found leaked
-storage in one unpadded division. The scale initialization at
-`Poly.h:683` dereferences a freshly allocated one and loses the
-pointer. Assigning the value directly would remove that allocation.
+**R4. Pseudo-division allocations.** On this build, one unpadded
+division of x² − 1 by x − 1 leaked 144 bytes in eight allocations.
+LeakSanitizer traced 24 direct bytes to the coefficient array at
+`PolyBase.h:130` and eight direct bytes to `Poly.h:683`. The other
+112 bytes were indirect leaks across six allocations.
+
+The scale initialization at `Poly.h:683` dereferences a freshly
+allocated one and loses the pointer. Assigning the value directly
+would remove that allocation.
 The trace also includes coefficient storage through `contract()`
 and `reduceStep()`. When contraction sets the degree to −1,
 the pointer overload of `set` in `PolyBase.h:115–134` skips
