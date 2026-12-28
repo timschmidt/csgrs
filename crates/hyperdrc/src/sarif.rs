@@ -112,8 +112,8 @@ fn results(report: &Report) -> Vec<Value> {
 }
 
 /// Attach a primary artifact and all logical layers. Keep geometry and subjects in
-/// properties. Both legacy fingerprints repeat the display ID, with the evidence
-/// digest exposed separately.
+/// properties. Use the display ID for the partial fingerprint and keep the
+/// evidence digest separate. Neither key uniquely identifies an occurrence.
 fn result(violation: &Violation) -> Value {
     json!({
         "ruleId": violation.check,
@@ -136,13 +136,11 @@ fn result(violation: &Violation) -> Value {
         }],
         "partialFingerprints": {
             "hyperdrcStableId": violation.id,
-            "hyperdrcGeometryHash": violation.id,
         },
         "properties": {
             "hyperdrcId": violation.id,
             "evidenceId": violation.evidence_id,
             "subjects": violation.subjects,
-            "geometryHash": violation.id,
             "layers": violation.layers,
             "islandIndex": violation.island_index,
             "totalArea": violation.total_area,
@@ -178,7 +176,7 @@ mod tests {
 
     use super::report_to_sarif;
 
-    /// Exercise physical and package findings, legacy fingerprints and coordinate
+    /// Exercise physical and package findings, display and evidence identifiers and coordinate
     /// properties.
     #[test]
     fn sarif_report_contains_rules_results_and_geometry_properties() {
@@ -228,13 +226,17 @@ mod tests {
             sarif["runs"][0]["results"][0]["partialFingerprints"]["hyperdrcStableId"],
             report.violations[0].id
         );
-        assert_eq!(
-            sarif["runs"][0]["results"][0]["partialFingerprints"]["hyperdrcGeometryHash"],
-            report.violations[0].id
+        let result = &sarif["runs"][0]["results"][0];
+        assert!(
+            result["partialFingerprints"]
+                .get("hyperdrcGeometryHash")
+                .is_none()
         );
+        assert!(result["properties"].get("geometryHash").is_none());
+        assert_eq!(result["properties"]["hyperdrcId"], report.violations[0].id);
         assert_eq!(
-            sarif["runs"][0]["results"][0]["properties"]["geometryHash"],
-            report.violations[0].id
+            result["properties"]["evidenceId"],
+            report.violations[0].evidence_id
         );
         assert_eq!(
             sarif["runs"][0]["results"][0]["properties"]["locations"][0][0],

@@ -7,15 +7,16 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::report::{Diagnostic, Report, Violation};
 
 /// Create or replace a run in a dedicated report database, creating missing parent
-/// directories. Upgrade supported legacy tables and replace all rows in one
-/// transaction. Query `run_summary.coverage_json` for ordered check outcomes. Use
-/// `rowid` to distinguish repeated occurrences within a run. The `geometry_hash`
-/// column repeats the display ID.
+/// directories. Replace all rows in one transaction. Existing report tables
+/// must have the definitions emitted by this writer. Use a fresh database if
+/// a definition differs. The display ID and evidence digest can both repeat.
+/// Query `findings` by `rowid` for individual occurrences and
+/// `run_summary.coverage_json` for ordered check outcomes.
 ///
 /// # Errors
 ///
@@ -42,47 +43,12 @@ pub fn write_report_sqlite(report: &Report, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Remove the obsolete unique display key only when rewriting a recognized report.
-/// Refuse extra columns, triggers, additional indexes and incoming foreign keys
-/// before dropping the table. The caller must replace all rows in this transaction.
-fn replace_legacy_findings(connection: &rusqlite::Transaction<'_>) -> Result<()> {
-    let legacy: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('findings') WHERE name='id' AND pk=1)",
-        [],
-        |row| row.get(0),
-    )?;
-    if legacy {
-        let columns: String = connection.query_row(
-            "SELECT group_concat(name, ',' ORDER BY cid) FROM pragma_table_xinfo('findings') WHERE name <> 'geometry_hash'",
-            [],
-            |row| row.get(0),
-        )?;
-        let custom: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE tbl_name='findings'
-             AND (type='trigger' OR (type='index' AND name NOT IN
-             ('sqlite_autoindex_findings_1','idx_findings_check','idx_findings_geometry_hash','idx_findings_waived'))))
-             OR EXISTS(SELECT 1 FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS fk
-             WHERE s.type='table' AND fk.[table]='findings' COLLATE NOCASE)",
-            [], |row| row.get(0),
-        )?;
-        anyhow::ensure!(
-            !custom
-                && columns
-                    == "id,waived,check_name,severity,layers_json,island_index,total_area,polygons_json,locations_json,message",
-            "unrecognized legacy findings schema, write to a new report file"
-        );
-        connection.execute("DROP TABLE findings", [])?;
-    }
-    Ok(())
-}
-
-/// Create report tables and lookup indexes after removing a legacy display key
-/// constraint. Add missing run metadata columns to older databases.
-fn create_schema(connection: &rusqlite::Transaction<'_>) -> Result<()> {
-    replace_legacy_findings(connection)?;
-    connection.execute_batch(
-        r#"
-CREATE TABLE IF NOT EXISTS run_summary (
+/// Current table definitions for a single report. SQLite stores each
+/// statement without the terminating semicolon in its schema catalog.
+const REPORT_TABLES: [(&str, &str); 4] = [
+    (
+        "run_summary",
+        "CREATE TABLE run_summary (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     violation_count INTEGER NOT NULL,
     waived_count INTEGER NOT NULL,
@@ -91,8 +57,11 @@ CREATE TABLE IF NOT EXISTS run_summary (
     summary_json TEXT NOT NULL,
     coverage_json TEXT,
     files_json TEXT
-);
-CREATE TABLE IF NOT EXISTS inputs (
+)",
+    ),
+    (
+        "inputs",
+        "CREATE TABLE inputs (
     id INTEGER PRIMARY KEY,
     adapter TEXT NOT NULL,
     role TEXT NOT NULL,
@@ -101,18 +70,23 @@ CREATE TABLE IF NOT EXISTS inputs (
     source_units TEXT,
     normalized_units TEXT,
     source_json TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS diagnostics (
+)",
+    ),
+    (
+        "diagnostics",
+        "CREATE TABLE diagnostics (
     id INTEGER PRIMARY KEY,
     source TEXT NOT NULL,
     line INTEGER,
     severity TEXT NOT NULL,
     code TEXT NOT NULL,
     message TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS findings (
+)",
+    ),
+    (
+        "findings",
+        "CREATE TABLE findings (
     id TEXT NOT NULL,
-    geometry_hash TEXT NOT NULL,
     waived INTEGER NOT NULL,
     check_name TEXT NOT NULL,
     severity TEXT NOT NULL,
@@ -124,27 +98,38 @@ CREATE TABLE IF NOT EXISTS findings (
     message TEXT,
     evidence_id TEXT NOT NULL,
     subjects_json TEXT NOT NULL
-);
+)",
+    ),
+];
+
+/// Install missing tables and indexes. Require the writer's own table
+/// definitions before clearing any run, even if no findings will be inserted.
+fn create_schema(connection: &rusqlite::Transaction<'_>) -> Result<()> {
+    for (name, definition) in REPORT_TABLES {
+        let existing: Option<String> = connection
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type='table' AND name=?1 COLLATE NOCASE",
+                [name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(existing) = existing {
+            anyhow::ensure!(
+                existing == definition,
+                "unexpected {name} table definition, write to a new report file"
+            );
+        } else {
+            connection.execute(definition, [])?;
+        }
+    }
+    connection.execute_batch(
+        r#"
 CREATE INDEX IF NOT EXISTS idx_findings_id ON findings(id);
 CREATE INDEX IF NOT EXISTS idx_findings_check ON findings(check_name);
-CREATE INDEX IF NOT EXISTS idx_findings_geometry_hash ON findings(geometry_hash);
 CREATE INDEX IF NOT EXISTS idx_findings_waived ON findings(waived);
 CREATE INDEX IF NOT EXISTS idx_diagnostics_code ON diagnostics(code);
 "#,
     )?;
-    for column in ["coverage_json", "files_json"] {
-        let present: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('run_summary') WHERE name=?1)",
-            [column],
-            |row| row.get(0),
-        )?;
-        if !present {
-            connection.execute(
-                &format!("ALTER TABLE run_summary ADD COLUMN {column} TEXT"),
-                [],
-            )?;
-        }
-    }
     Ok(())
 }
 
@@ -220,11 +205,10 @@ fn insert_diagnostic(connection: &Connection, diagnostic: &Diagnostic) -> Result
 fn insert_violation(connection: &Connection, violation: &Violation, waived: bool) -> Result<()> {
     connection.execute(
         "INSERT INTO findings
-         (id, geometry_hash, waived, check_name, severity, layers_json, island_index, total_area,
+         (id, waived, check_name, severity, layers_json, island_index, total_area,
           polygons_json, locations_json, message, evidence_id, subjects_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
-            violation.id.as_str(),
             violation.id.as_str(),
             i64::from(waived),
             violation.check.as_str(),
@@ -242,7 +226,7 @@ fn insert_violation(connection: &Connection, violation: &Violation, waived: bool
     Ok(())
 }
 
-/// Query freshly written and migrated databases and exercise transaction rollback.
+/// Query fresh reports and check replacement, schema rejection and transaction rollback.
 #[cfg(test)]
 mod tests {
 
@@ -255,7 +239,7 @@ mod tests {
 
     use super::write_report_sqlite;
 
-    /// Count both waiver states, display key aliases, inputs and diagnostics through
+    /// Count both waiver states, finding identities, inputs and diagnostics through
     /// SQL.
     #[test]
     fn writes_queryable_sqlite_report() {
@@ -329,26 +313,42 @@ mod tests {
         let diagnostic_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM diagnostics", [], |row| row.get(0))
             .unwrap();
-        let geometry_hash_count: i64 = connection
-            .query_row(
-                "SELECT COUNT(*) FROM findings WHERE geometry_hash = id",
-                [],
-                |row| row.get(0),
-            )
+        let mut statement = connection
+            .prepare("SELECT id, evidence_id FROM findings ORDER BY waived")
             .unwrap();
+        let identities = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        drop(statement);
+        let expected = report
+            .violations
+            .iter()
+            .chain(&report.waived_violations)
+            .map(|finding| (finding.id.clone(), finding.evidence_id.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(identities, expected);
 
         assert_eq!(active_count, 1);
         assert_eq!(waived_count, 1);
         assert_eq!(input_count, 1);
         assert_eq!(diagnostic_count, 1);
-        assert_eq!(geometry_hash_count, 2);
+        assert!(
+            connection
+                .prepare("SELECT geometry_hash FROM findings")
+                .is_err()
+        );
         connection.close().unwrap();
         fixture.close().unwrap();
     }
 
-    /// Opening a pre-hash database must install the column before its index.
+    /// A table keyed by display ID cannot retain repeated observations.
+    /// Reject the database with or without a custom index and keep its rows.
     #[test]
-    fn upgrades_legacy_findings_and_replaces_run() {
+    fn rejects_incompatible_tables_without_migrating_them() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("legacy.sqlite");
         let db = Connection::open(&path).unwrap();
@@ -373,9 +373,54 @@ mod tests {
             .unwrap();
         assert_eq!(old, 9);
         db.execute("DROP INDEX custom_review", []).unwrap();
+        assert!(write_report_sqlite(&report, &path).is_err());
+        let still_old: i64 = db
+            .query_row("SELECT violation_count FROM run_summary", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(still_old, 9);
+        assert!(db.prepare("SELECT coverage_json FROM run_summary").is_err());
+    }
+
+    /// Even an empty replacement must detect incompatible finding columns
+    /// before deleting the previous report.
+    #[test]
+    fn empty_run_cannot_clear_an_incompatible_findings_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("review.sqlite");
+        let mut report = crate::report::review_fixture();
         write_report_sqlite(&report, &path).unwrap();
+        let db = Connection::open(&path).unwrap();
+        db.execute("ALTER TABLE findings ADD COLUMN extra TEXT", [])
+            .unwrap();
+        report.violations.clear();
+        report.waived_violations.clear();
+        report.violation_count = 0;
+        report.waived_count = 0;
+        report.summary = report_summary(&[], 0);
+        assert!(write_report_sqlite(&report, &path).is_err());
+        let rows: i64 = db
+            .query_row("SELECT count(*) FROM findings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 3);
+    }
+
+    /// Overwrite a current report without accumulating rows or losing
+    /// coverage. The ID index must admit repeated findings.
+    #[test]
+    fn replaces_current_run_with_indexed_occurrences() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("review.sqlite");
+        let report = crate::report::review_fixture();
         write_report_sqlite(&report, &path).unwrap();
-        let rows: i64 = db.query_row("SELECT count(*) FROM findings INDEXED BY idx_findings_geometry_hash WHERE geometry_hash = id", [], |r|r.get(0)).unwrap();
+        let db = Connection::open(&path).unwrap();
+        write_report_sqlite(&report, &path).unwrap();
+        let rows: i64 = db
+            .query_row(
+                "SELECT count(*) FROM findings INDEXED BY idx_findings_id WHERE id IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(rows, 3);
         let coverage: String = db
             .query_row("SELECT coverage_json FROM run_summary", [], |r| r.get(0))

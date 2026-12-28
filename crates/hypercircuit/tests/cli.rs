@@ -3,9 +3,8 @@
 #![cfg(all(feature = "drc", feature = "interchange"))]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use hypercircuit::{
     AdapterKind, BoardId, BoardOutline, Circuit, CircuitId, DifferentialPair, DifferentialPairId,
@@ -170,15 +169,6 @@ fn differential_impedance_project_fixture() -> SemanticDocument {
         .unwrap()
 }
 
-/// Choose a process- and timestamp-qualified temporary path for a project fixture.
-fn temporary_directory() -> PathBuf {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    std::env::temp_dir().join(format!("hypercircuit-cli-{}-{nonce}", std::process::id()))
-}
-
 /// Launch the compiled CLI in the given directory and capture stdout, stderr and status.
 fn invoke_in(directory: &Path, arguments: &[&Path]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hypercircuit"));
@@ -200,11 +190,64 @@ fn assert_success(output: &Output) {
     );
 }
 
+/// An existing design in the subcommand position must never start a build.
+/// Argument errors leave both the release destination and the design alone.
+#[test]
+fn release_requires_an_explicit_subcommand() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let design = root.join("board.json");
+    let json = project_fixture().to_json_pretty().unwrap();
+    fs::write(&design, &json).unwrap();
+    let destination = root.join("artifacts");
+    let release = Path::new("release");
+    let result = invoke_in(root, &[release, &design, &destination]);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("unknown release subcommand"));
+    assert!(!destination.exists());
+    assert_eq!(fs::read_to_string(&design).unwrap(), json);
+
+    let missing = invoke_in(root, &[release]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("release subcommand required"));
+    let help = invoke_in(root, &[Path::new("--help")]);
+    assert_success(&help);
+    let usage = String::from_utf8(help.stdout).unwrap();
+    assert!(usage.contains("hypercircuit release build "));
+    assert!(!usage.contains("hypercircuit release <"));
+}
+
+/// A retired spelling must not replace a file supplied as snapshot output.
+#[test]
+fn only_snapshot_writes_the_semantic_document() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let design = root.join("board.json");
+    let output = root.join("snapshot.json");
+    fs::write(&design, project_fixture().to_json_pretty().unwrap()).unwrap();
+    fs::write(&output, "preserve").unwrap();
+    let result = invoke_in(
+        root,
+        &[Path::new("ir"), &design, Path::new("--out"), &output],
+    );
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("unknown command"));
+    assert_eq!(fs::read_to_string(&output).unwrap(), "preserve");
+    assert_success(&invoke_in(
+        root,
+        &[Path::new("snapshot"), &design, Path::new("--out"), &output],
+    ));
+    assert_eq!(
+        SemanticDocument::from_json(&fs::read_to_string(&output).unwrap()).unwrap(),
+        project_fixture()
+    );
+}
+
 /// Check direct and project input, export files, verify the release directory and ZIP, and compare their cores after signing.
 #[test]
 fn retained_project_cli_checks_exports_and_releases_one_document() {
-    let directory = temporary_directory();
-    fs::create_dir_all(&directory).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let directory = fixture.path();
     let document = directory.join("design.json");
     fs::write(
         &document,
@@ -230,7 +273,7 @@ command = ["cat", "design.json"]
     let nested = directory.join("nested");
     fs::create_dir(&nested).unwrap();
 
-    let check = invoke_in(&directory, &[Path::new("check"), &document]);
+    let check = invoke_in(directory, &[Path::new("check"), &document]);
     assert_success(&check);
     assert!(String::from_utf8_lossy(&check.stdout).contains("0 release blocker(s)"));
 
@@ -238,34 +281,34 @@ command = ["cat", "design.json"]
     assert_success(&project_check);
     assert!(String::from_utf8_lossy(&project_check.stdout).contains("0 release blocker(s)"));
 
-    let provider_ir = directory.join("provider-ir.json");
+    let named_snapshot = directory.join("named-snapshot.json");
     assert_success(&invoke_in(
-        &directory,
+        directory,
         &[
-            Path::new("ir"),
+            Path::new("snapshot"),
             Path::new("main"),
             Path::new("--out"),
-            &provider_ir,
+            &named_snapshot,
         ],
     ));
     assert_eq!(
-        SemanticDocument::from_json(&fs::read_to_string(&provider_ir).unwrap()).unwrap(),
+        SemanticDocument::from_json(&fs::read_to_string(&named_snapshot).unwrap()).unwrap(),
         project_fixture()
     );
 
     let snapshot = directory.join("snapshot.json");
     assert_success(&invoke_in(
-        &directory,
+        directory,
         &[Path::new("snapshot"), Path::new("--out"), &snapshot],
     ));
     assert_eq!(
-        fs::read(&provider_ir).unwrap(),
+        fs::read(&named_snapshot).unwrap(),
         fs::read(&snapshot).unwrap()
     );
 
     let bom = directory.join("provider-bom.csv");
     assert_success(&invoke_in(
-        &directory,
+        directory,
         &[Path::new("bom"), Path::new("--out"), &bom],
     ));
     assert_eq!(
@@ -275,7 +318,7 @@ command = ["cat", "design.json"]
 
     let board = directory.join("review.kicad_pcb");
     let kicad = invoke_in(
-        &directory,
+        directory,
         &[Path::new("export-kicad"), Path::new("main"), &board],
     );
     assert_success(&kicad);
@@ -283,15 +326,20 @@ command = ["cat", "design.json"]
 
     let preview = directory.join("review.svg");
     assert_success(&invoke_in(
-        &directory,
+        directory,
         &[Path::new("export-svg"), Path::new("main"), &preview],
     ));
     assert!(fs::read_to_string(&preview).unwrap().contains("<svg"));
 
     let release_directory = directory.join("release");
     let release = invoke_in(
-        &directory,
-        &[Path::new("release"), Path::new("main"), &release_directory],
+        directory,
+        &[
+            Path::new("release"),
+            Path::new("build"),
+            Path::new("main"),
+            &release_directory,
+        ],
     );
     assert_success(&release);
     assert!(release_directory.join("assembly/bom.csv").is_file());
@@ -316,7 +364,7 @@ command = ["cat", "design.json"]
                 .ends_with("-manifest.json"))
     );
     let verify = invoke_in(
-        &directory,
+        directory,
         &[
             Path::new("release"),
             Path::new("verify"),
@@ -326,7 +374,7 @@ command = ["cat", "design.json"]
     assert_success(&verify);
     assert!(String::from_utf8_lossy(&verify.stdout).contains("verified sha256:"));
     let compare = invoke_in(
-        &directory,
+        directory,
         &[
             Path::new("release"),
             Path::new("compare"),
@@ -337,7 +385,7 @@ command = ["cat", "design.json"]
     assert_success(&compare);
     assert!(String::from_utf8_lossy(&compare.stdout).contains("identical releases"));
     let inspect = invoke_in(
-        &directory,
+        directory,
         &[
             Path::new("release"),
             Path::new("inspect"),
@@ -357,7 +405,7 @@ command = ["cat", "design.json"]
     assert_eq!(inspected.core.digest().unwrap(), inspected.core_digest);
     let release_zip = directory.join("release.zip");
     assert_success(&invoke_in(
-        &directory,
+        directory,
         &[
             Path::new("release"),
             Path::new("build"),
@@ -367,13 +415,13 @@ command = ["cat", "design.json"]
     ));
     assert!(release_zip.is_file());
     assert_success(&invoke_in(
-        &directory,
+        directory,
         &[Path::new("release"), Path::new("verify"), &release_zip],
     ));
     let signing_seed = directory.join("release-signing-seed.hex");
     fs::write(&signing_seed, "07".repeat(32)).unwrap();
     let sign = invoke_in(
-        &directory,
+        directory,
         &[
             Path::new("release"),
             Path::new("sign"),
@@ -387,11 +435,11 @@ command = ["cat", "design.json"]
     assert_success(&sign);
     assert!(String::from_utf8_lossy(&sign.stdout).contains("signed sha256:"));
     assert_success(&invoke_in(
-        &directory,
+        directory,
         &[Path::new("release"), Path::new("verify"), &release_zip],
     ));
     let archive_compare = invoke_in(
-        &directory,
+        directory,
         &[
             Path::new("release"),
             Path::new("compare"),
@@ -401,8 +449,6 @@ command = ["cat", "design.json"]
     );
     assert_success(&archive_compare);
     assert!(String::from_utf8_lossy(&archive_compare.stdout).contains("identical release cores"));
-
-    fs::remove_dir_all(directory).unwrap();
 }
 
 /// A release with missing material evidence is readable but not ready.
@@ -454,8 +500,8 @@ fn blocked_release_transport_preserves_readiness() {
 /// original scalar diagnostic for a malformed material value in the project manifest.
 #[test]
 fn project_cli_uses_manifest_material_evidence_for_controlled_impedance_release() {
-    let directory = temporary_directory();
-    fs::create_dir_all(&directory).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let directory = fixture.path();
     let document = directory.join("controlled.json");
     fs::write(
         &document,
@@ -491,18 +537,23 @@ condition = "1 MHz nominal"
     )
     .unwrap();
 
-    let direct_check = invoke_in(&directory, &[Path::new("check"), &document]);
+    let direct_check = invoke_in(directory, &[Path::new("check"), &document]);
     assert_eq!(direct_check.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&direct_check.stdout).contains("DrcHandoffOmissions(2)"));
 
-    let project_check = invoke_in(&directory, &[Path::new("check")]);
+    let project_check = invoke_in(directory, &[Path::new("check")]);
     assert_success(&project_check);
     assert!(String::from_utf8_lossy(&project_check.stdout).contains("0 release blocker(s)"));
 
     let release_directory = directory.join("controlled-release");
     let release = invoke_in(
-        &directory,
-        &[Path::new("release"), Path::new("main"), &release_directory],
+        directory,
+        &[
+            Path::new("release"),
+            Path::new("build"),
+            Path::new("main"),
+            &release_directory,
+        ],
     );
     assert_success(&release);
     assert!(String::from_utf8_lossy(&release.stdout).contains("0 release blocker(s)"));
@@ -511,7 +562,7 @@ condition = "1 MHz nominal"
     let mut mismatched = controlled_impedance_project_fixture();
     mismatched.pcb.as_mut().unwrap().routes[0].width = (Real::from(8) / Real::from(100)).unwrap();
     fs::write(&document, mismatched.to_json_pretty().unwrap().as_bytes()).unwrap();
-    let mismatch_check = invoke_in(&directory, &[Path::new("check")]);
+    let mismatch_check = invoke_in(directory, &[Path::new("check")]);
     assert_eq!(mismatch_check.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&mismatch_check.stdout).contains("DrcErrors(1)"));
 
@@ -523,14 +574,14 @@ condition = "1 MHz nominal"
             .as_bytes(),
     )
     .unwrap();
-    let direct_differential_check = invoke_in(&directory, &[Path::new("check"), &document]);
+    let direct_differential_check = invoke_in(directory, &[Path::new("check"), &document]);
     assert_eq!(direct_differential_check.status.code(), Some(2));
     let direct_differential_stdout = String::from_utf8_lossy(&direct_differential_check.stdout);
     assert!(
         direct_differential_stdout.contains("DrcHandoffOmissions(2)"),
         "{direct_differential_stdout}"
     );
-    let project_differential_check = invoke_in(&directory, &[Path::new("check")]);
+    let project_differential_check = invoke_in(directory, &[Path::new("check")]);
     assert_success(&project_differential_check);
     assert!(
         String::from_utf8_lossy(&project_differential_check.stdout)
@@ -538,9 +589,10 @@ condition = "1 MHz nominal"
     );
     let differential_release_directory = directory.join("differential-release");
     let differential_release = invoke_in(
-        &directory,
+        directory,
         &[
             Path::new("release"),
+            Path::new("build"),
             Path::new("main"),
             &differential_release_directory,
         ],
@@ -554,7 +606,7 @@ condition = "1 MHz nominal"
     mismatched.pcb.as_mut().unwrap().rules.differential_pairs[0].impedance_tolerance_ohms =
         Some(Real::from(2));
     fs::write(&document, mismatched.to_json_pretty().unwrap().as_bytes()).unwrap();
-    let mismatch_check = invoke_in(&directory, &[Path::new("check")]);
+    let mismatch_check = invoke_in(directory, &[Path::new("check")]);
     assert_eq!(mismatch_check.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&mismatch_check.stdout).contains("DrcErrors(1)"));
 
@@ -563,7 +615,7 @@ condition = "1 MHz nominal"
         .unwrap()
         .replace("21/5", "1/0");
     fs::write(manifest, invalid).unwrap();
-    let failed = invoke_in(&directory, &[Path::new("check")]);
+    let failed = invoke_in(directory, &[Path::new("check")]);
     assert_eq!(failed.status.code(), Some(1));
     let diagnostic = String::from_utf8(failed.stderr).unwrap();
     for evidence in [
@@ -574,8 +626,6 @@ condition = "1 MHz nominal"
     ] {
         assert!(diagnostic.contains(evidence), "{diagnostic}");
     }
-
-    fs::remove_dir_all(directory).unwrap();
 }
 
 /// A power declaration without a source must block both CLI modes after native replay.

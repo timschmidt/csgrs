@@ -28,9 +28,8 @@ hypercircuit — validate and release retained circuit projects
 
 USAGE:
     hypercircuit check [design.json | design-name]
-    hypercircuit ir [design-name] [--out design.json]
-    hypercircuit snapshot [design-name] [--out snapshot.json]
-    hypercircuit bom [design-name] [--out bom.csv]
+    hypercircuit snapshot [design.json | design-name] [--out snapshot.json]
+    hypercircuit bom [design.json | design-name] [--out bom.csv]
     hypercircuit export-kicad <design.json | design-name> <board.kicad_pcb>
     hypercircuit export-svg <design.json | design-name> <board.svg>
     hypercircuit release build <design.json | design-name> <output-directory-or-zip>
@@ -38,7 +37,6 @@ USAGE:
     hypercircuit release compare <release-a> <release-b>
     hypercircuit release inspect <release-directory-or-zip>
     hypercircuit release sign <release-directory-or-zip> --key-id <id> --seed-file <hex-file>
-    hypercircuit release <design.json | design-name> <output-directory-or-zip>  # legacy alias
     hypercircuit --help
     hypercircuit --version
 
@@ -46,13 +44,14 @@ When a design argument is omitted or is not an existing file, HyperCircuit
 searches the current directory and its ancestors for `hypercircuit.toml`, then
 executes the selected command or Cargo provider. An omitted name selects the
 manifest's `default-design`. Source-attributed `[[pcb-materials]]` declarations
-in that manifest are applied to controlled-impedance `check` and `release`.
+in that manifest are applied to controlled-impedance `check` and `release build`.
 Direct JSON paths receive no implicit material catalog.
 
 `check` validates semantic JSON and, for PCB documents, runs the complete
 electrical, placement, geometry, HyperDRC, CAM, and assembly release gates.
-`release` writes audited fabrication and assembly files even when reviewable
-gate findings remain, and exits with status 2 in that case.
+`snapshot` writes the semantic document as JSON to stdout or the chosen file.
+`release build` writes audited fabrication and assembly files even when
+reviewable gate findings remain, and exits with status 2 in that case.
 ";
 
 /// Map clean completion to status 0, reported blockers or empty invocation to 2, and command errors to 1.
@@ -86,7 +85,7 @@ fn run(arguments: Vec<String>) -> Result<bool, String> {
             expect_arity_range(&arguments, 1, 2)?;
             check(&load_design(arguments.get(1).map(String::as_str))?)
         }
-        "ir" | "snapshot" => {
+        "snapshot" => {
             let (design, output) = design_and_output(&arguments[1..])?;
             emit_semantic_document(&load_design(design)?.document, output.as_deref())
         }
@@ -113,12 +112,13 @@ fn run(arguments: Vec<String>) -> Result<bool, String> {
     }
 }
 
-/// Dispatch build, verification, inspection, comparison and signing, including the historical build alias.
+/// Resolve the release subcommand before looking up a design or opening a bundle.
+/// Only an explicit build can start a design provider.
 fn release_command(arguments: &[String]) -> Result<bool, String> {
     match arguments.get(1).map(String::as_str) {
         Some("build") => {
             expect_arity(arguments, 4)?;
-            release(&load_design(Some(&arguments[2]))?, Path::new(&arguments[3]))
+            build_release(&load_design(Some(&arguments[2]))?, Path::new(&arguments[3]))
         }
         Some("verify") => {
             expect_arity(arguments, 3)?;
@@ -169,10 +169,8 @@ fn release_command(arguments: &[String]) -> Result<bool, String> {
             Ok(true)
         }
         Some("sign") => sign_release(arguments),
-        _ => {
-            expect_arity(arguments, 3)?;
-            release(&load_design(Some(&arguments[1]))?, Path::new(&arguments[2]))
-        }
+        Some(other) => Err(format!("unknown release subcommand `{other}`\n\n{USAGE}")),
+        None => Err(format!("release subcommand required\n\n{USAGE}")),
     }
 }
 
@@ -501,7 +499,7 @@ fn export_svg(document: &SemanticDocument, output: &Path) -> Result<bool, String
 }
 
 /// Build and write the default unsigned bundle and report every retained release blocker.
-fn release(loaded: &LoadedDesign, output: &Path) -> Result<bool, String> {
+fn build_release(loaded: &LoadedDesign, output: &Path) -> Result<bool, String> {
     let options = ManufacturingReleaseOptions::for_document(&loaded.document);
     let bundle = loaded
         .document

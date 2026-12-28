@@ -145,13 +145,13 @@ pub fn report_to_html(report: &Report) -> String {
     out
 }
 
-/// Display one active or waived occurrence, both keys and a geometry summary. The
-/// legacy geometry hash label refers to the display key.
+/// Display the finding ID and evidence digest for one active or waived occurrence.
+/// Multiple cards can have the same finding ID, including on the same layer.
 fn finding_card(violation: &Violation, state: &str) -> String {
     let severity = violation.severity.label();
     let mut out = String::new();
     out.push_str(&format!(
-        "<article class=\"finding {severity} {state}\" data-state=\"{}\" {} data-geometry-hash=\"{}\">\n",
+        "<article class=\"finding {severity} {state}\" data-state=\"{}\" {} data-finding-id=\"{}\">\n",
         escape_html_attr(state),
         svg_overlay::layer_attributes(&violation.layers),
         escape_html_attr(&violation.id)
@@ -162,10 +162,6 @@ fn finding_card(violation: &Violation, state: &str) -> String {
         escape_html(state),
         escape_html(&violation.id),
         escape_html(&violation.layers.join(", "))
-    ));
-    out.push_str(&format!(
-        "<p class=\"meta\">Geometry hash: <code>{}</code></p>\n",
-        escape_html(&violation.id)
     ));
     out.push_str(&format!(
         "<p class=\"meta\">Evidence ID: <code>{}</code></p>\n",
@@ -420,8 +416,15 @@ mod tests {
         assert!(html.contains("data-state-toggle=\"waived\""));
         assert!(html.contains("data-layers=\"F.Mask\""));
         assert!(html.contains("data-state=\"waived\""));
-        assert!(html.contains("data-geometry-hash=\""));
-        assert!(html.contains("Geometry hash: <code>"));
+        assert!(!html.contains("data-geometry-hash="));
+        assert!(!html.contains("Geometry hash:"));
+        for finding in [&report.violations[0], &report.waived_violations[0]] {
+            assert!(html.contains(&format!("data-finding-id=\"{}\"", finding.id)));
+            assert!(html.contains(&format!(
+                "Evidence ID: <code>{}</code>",
+                finding.evidence_id
+            )));
+        }
         assert!(html.contains("mask&lt;sliver&gt;"));
         assert!(html.contains("opening crosses R1 &amp; C1"));
         assert!(html.contains("1 waived"));

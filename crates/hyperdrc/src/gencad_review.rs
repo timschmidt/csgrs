@@ -175,13 +175,12 @@ fn push_findings(text: &mut String, report: &Report) {
     text.push_str("$ENDHYPERDRC_FINDINGS\n\n");
 }
 
-/// Write the display ID, its legacy alias, evidence digest and status. List indexed
+/// Write the display ID, evidence digest and status. List indexed
 /// locations after the summary. Polygon geometry is reduced to its count and total
 /// area.
 fn push_finding(text: &mut String, status: &str, violation: &Violation) {
     text.push_str(&format!(
-        "FINDING {} GEOMETRY_HASH {} EVIDENCE_ID {} STATUS {} CHECK {} SEVERITY {:?} LAYERS {} LOCATIONS {} POLYGONS {} AREA {:.6} MESSAGE {}\n",
-        quote(&violation.id),
+        "FINDING {} EVIDENCE_ID {} STATUS {} CHECK {} SEVERITY {:?} LAYERS {} LOCATIONS {} POLYGONS {} AREA {:.6} MESSAGE {}\n",
         quote(&violation.id),
         quote(&violation.evidence_id),
         quote(status),
@@ -366,7 +365,13 @@ mod tests {
         assert!(text.contains("NET \"GND\""));
         assert!(text.contains("NET \"VCC\""));
         assert!(text.contains("$HYPERDRC_FINDINGS"));
-        assert!(text.contains("GEOMETRY_HASH"));
+        assert!(!text.contains("GEOMETRY_HASH"));
+        for finding in [&report.violations[0], &report.waived_violations[0]] {
+            assert!(text.contains(&format!(
+                "FINDING \"{}\" EVIDENCE_ID \"{}\"",
+                finding.id, finding.evidence_id
+            )));
+        }
         assert!(text.contains("STATUS \"ACTIVE\""));
         assert!(text.contains("STATUS \"WAIVED\""));
         assert!(text.contains("CHECK \"testpoint-accessibility-readiness\""));

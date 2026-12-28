@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit CLI and HyperDRC finding IDs (2026-12-27)
+
+Replace `hypercircuit release DESIGN OUTPUT` with
+`hypercircuit release build DESIGN OUTPUT`. The release subcommand is
+required. Replace `hypercircuit ir` with `hypercircuit snapshot`, keeping
+the design selector and optional `--out` argument.
+
+In HyperDRC finding exports, use the display ID wherever a geometry-hash
+field used to repeat that ID. Preserve repeated findings. Select columns
+by name because removing the duplicate shifts later positions.
+
+| Output | Where to read the display ID |
+| --- | --- |
+| JSON Lines | `violation.id` |
+| SQLite | `findings.id` via the nonunique `idx_findings_id` index |
+| Arrow IPC and Parquet | `id` on finding rows |
+| SARIF | `properties.hyperdrcId` or `partialFingerprints.hyperdrcStableId` |
+| GitHub annotations and JUnit | `id` in the annotation or failure body |
+| HTML | `data-finding-id` on the finding card |
+| GenCAD review | First value after `FINDING` |
+| IPC-D-356 review | `ID` on `FINDING` and `DIFF_FINDING` |
+| IPC-2581 review | Annotation `id` attribute |
+
+Write a fresh SQLite file if the report tables differ from the current
+definitions. The writer rejects mismatches before replacing rows.
+The separate evidence digest, baseline and waiver-stub `geometry_hash`
+fingerprints and review metadata retain their meanings. None of these
+keys proves equality of exact geometry.
+
 ## Planar box intersection (2026-12-27)
 
 Replace `hyperlimit::classify_aabb2_intersection_with_facts(a, b, c, d, first, second, policy)`

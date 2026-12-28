@@ -6,8 +6,8 @@ use crate::report::{OverlayBounds, Report, ReviewError, Violation};
 
 /// Write counts, ordered check outcomes with reasons, active annotations and a
 /// separate waived section when present. Coordinates and areas use at most six
-/// decimal places. The geometry hash attribute repeats the display key. Each
-/// annotation also carries the evidence digest.
+/// decimal places. Each annotation carries a display ID and a separate
+/// evidence digest. Repeated occurrences can share both values.
 ///
 /// Return [`ReviewError::NonFinite`] for nonfinite geometry in either finding list.
 /// This in-memory view omits source spans, detailed diagnostics and input metadata.
@@ -67,7 +67,6 @@ pub fn report_to_ipc2581_review(report: &Report) -> Result<String, ReviewError> 
 fn push_violation(text: &mut String, violation: &Violation) {
     text.push_str("    <Annotation");
     push_attr(text, "id", &violation.id);
-    push_attr(text, "geometryHash", &violation.id);
     push_attr(text, "evidenceId", &violation.evidence_id);
     if let Some(index) = violation.island_index {
         push_attr(text, "islandIndex", &index.to_string());
@@ -168,7 +167,7 @@ mod tests {
 
     use super::report_to_ipc2581_review;
 
-    /// Verify the root, summary, key alias, layer geometry and escaped message.
+    /// Verify the root, summary, both identifiers, layer geometry and escaped message.
     #[test]
     fn ipc2581_review_writes_xml_annotations_and_escapes_values() {
         let violations = vec![Violation::new(
@@ -202,7 +201,12 @@ mod tests {
         assert!(xml.contains("<HyperDRCIPC2581Review version=\"1\">"));
         assert!(xml.contains("activeFindings=\"1\""));
         assert!(xml.contains("check=\"drill-to-copper-clearance\""));
-        assert!(xml.contains("geometryHash=\""));
+        assert!(!xml.contains("geometryHash="));
+        let finding = &report.violations[0];
+        assert!(xml.contains(&format!(
+            "id=\"{}\" evidenceId=\"{}\"",
+            finding.id, finding.evidence_id
+        )));
         assert!(xml.contains("severity=\"error\""));
         assert!(xml.contains("message=\"clearance &lt; limit &amp; review\""));
         assert!(xml.contains("<Location x=\"0.5\" y=\"0.25\"/>"));

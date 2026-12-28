@@ -58,12 +58,12 @@ fn run_record(report: &Report) -> Value {
     })
 }
 
-/// Include the complete finding and waiver state. The geometry_hash column is the legacy alias for its ID, distinct from the baseline fingerprint.
+/// Keep the display ID and evidence digest inside the complete finding.
+/// Waiver state belongs to the occurrence and lives alongside the finding.
 fn violation_record(violation: &Violation, waived: bool) -> Value {
     json!({
         "kind": "violation",
         "waived": waived,
-        "geometry_hash": violation.id,
         "violation": violation,
     })
 }
@@ -79,7 +79,7 @@ mod tests {
     use super::report_to_jsonl;
 
     #[test]
-    /// Check section order, native diagnostic line, waiver flags, legacy hash aliases and the active location through JSON decoding.
+    /// Check section order, native diagnostic line, waiver flags, finding identities and the active location through JSON decoding.
     fn jsonl_report_emits_run_input_and_violation_records() {
         let violations = vec![Violation::new(
             "board-edge-clearance",
@@ -135,11 +135,24 @@ mod tests {
         assert_eq!(records[2]["diagnostic"]["line"], 7);
         assert_eq!(records[3]["kind"], "violation");
         assert_eq!(records[3]["waived"], false);
-        assert_eq!(records[3]["geometry_hash"], records[3]["violation"]["id"]);
+        assert!(records[3].get("geometry_hash").is_none());
+        assert_eq!(records[3]["violation"]["id"], report.violations[0].id);
+        assert_eq!(
+            records[3]["violation"]["evidence_id"],
+            report.violations[0].evidence_id
+        );
         assert_eq!(records[3]["violation"]["locations"][0][0], 4.0);
         assert_eq!(records[4]["kind"], "violation");
         assert_eq!(records[4]["waived"], true);
-        assert_eq!(records[4]["geometry_hash"], records[4]["violation"]["id"]);
+        assert!(records[4].get("geometry_hash").is_none());
+        assert_eq!(
+            records[4]["violation"]["id"],
+            report.waived_violations[0].id
+        );
+        assert_eq!(
+            records[4]["violation"]["evidence_id"],
+            report.waived_violations[0].evidence_id
+        );
     }
 
     /// Keep coverage in the header and reject geometry that JSON would silently null.

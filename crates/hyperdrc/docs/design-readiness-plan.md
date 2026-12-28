@@ -1901,21 +1901,20 @@ well-maintained exporter.
   soldermask/access-side evidence, and active drill/net/test-related HyperDRC
   findings. It also emits a stable key-value `DIFF_*` comment block with source
   counts plus active and waived drill/net/test-related findings for downstream
-  scripts; both human and machine finding records include explicit
-  `GEOMETRY_HASH` fields for waiver and baseline joins. Remaining work: emit a
+  scripts. Both finding views include the display `ID`. Remaining work: emit a
   full replacement IPC-D-356 netlist once expected test access can be generated
   from native board semantics.
 - IPC-2581 or ODB++ export: `--ipc2581-review-output` emits an IPC-2581-style
   XML manufacturing review companion with embedded HyperDRC DRC/DFM annotations,
   locations, region summaries with area, vertex, hole, and bounding-box
-  attributes, explicit geometry-hash attributes, and waived-review context.
+  attributes, display IDs, evidence digests and waived-review context.
   Remaining work: generate a full IPC-2581 replacement package or ODB++ package
   with embedded fabrication objects once library/tool support matures.
 - GenCAD output: `--gencad-review-output` emits a GenCAD-style review companion
   with sectioned HyperDRC summary data, IPC-D-356-derived net names, component
   references, testpoint/testpin records, and active/waived
   DFT/fixture/manufacturing findings for test engineering tooling, including
-  explicit geometry-hash fields, finding point coordinates plus polygon and area
+  display IDs, evidence digests, finding coordinates plus polygon and area
   counts. Remaining work: emit a full GenCAD replacement/export once route,
   package, and fixture semantics are available from a richer importer.
 - DXF/SVG/PDF overlays: SVG, initial DXF, and initial single-page PDF overlays
@@ -1925,22 +1924,17 @@ well-maintained exporter.
   embedded SVG overlay, source manifest, summary table, finding cards, and
   layer toggles that filter both finding cards and overlay geometry. Active and
   waived finding cards can also be filtered independently. Finding cards expose
-  the stable geometry hash as visible text and a `data-geometry-hash` attribute
-  for review and waiver workflows.
-- SARIF/JUnit/GitHub annotations: SARIF output is implemented with stable
-  finding IDs, a `geometryHash` property/fingerprint alias, and PCB geometry
-  properties; GitHub Actions annotation output is implemented for CI log
-  annotations; JUnit XML output is implemented for CI systems with test-report
-  publishers. GitHub and JUnit messages also include explicit geometry-hash
-  labels so CI logs line up with waiver and structured report terminology.
-- JSON Lines / SQLite / Arrow / Parquet: JSON Lines output is implemented for
-  streaming analytics, `--sqlite-report` writes a queryable SQLite database,
-  `--arrow-report` writes an Arrow IPC file, and `--parquet-report` writes a
-  Parquet file with summary, input, diagnostic, active finding, waived finding,
-  and geometry JSON columns. JSON Lines emits active and waived finding records
-  with explicit `geometry_hash` fields, and SQLite stores `geometry_hash` as a
-  first-class indexed finding column. Arrow and Parquet expose the same
-  `geometry_hash` column in their shared finding schema.
+  the display ID as visible text and a `data-finding-id` attribute.
+  Repeated cards can share this ID and their evidence digest.
+- SARIF/JUnit/GitHub annotations: SARIF records the display ID in
+  `properties.hyperdrcId` and `partialFingerprints.hyperdrcStableId`.
+  The evidence digest and PCB geometry are separate properties. GitHub
+  annotations and JUnit failures include the display ID in the text.
+- JSON Lines / SQLite / Arrow / Parquet: JSON Lines records retain
+  `violation.id` and `violation.evidence_id`. SQLite stores one run with a
+  nonunique index on `findings.id`. Use `rowid` for occurrences within a run.
+  Existing report tables must match the writer's definitions. Arrow IPC and
+  Parquet share a schema with separate `id` and `evidence_id` columns.
   These structured sinks support analysis across many boards, vendors,
   revisions, and rule decks.
 - Waiver and baseline update sinks: proposed waiver stubs, active-finding

@@ -118,7 +118,7 @@ impl NetAccessSummary {
     }
 }
 
-/// Write active electrical findings in report order. The legacy geometry hash repeats the finding ID.
+/// Write the display ID and context of each active electrical finding in report order.
 fn push_finding_summary(text: &mut String, report: &Report) {
     for violation in report
         .violations
@@ -126,8 +126,7 @@ fn push_finding_summary(text: &mut String, report: &Report) {
         .filter(|violation| electrical_test_relevant_check(&violation.check))
     {
         text.push_str(&format!(
-            "C FINDING ID={} GEOMETRY_HASH={} CHECK={} SEVERITY={:?} LAYERS={} LOCATIONS={} MESSAGE={}\n",
-            sanitize(&violation.id),
+            "C FINDING ID={} CHECK={} SEVERITY={:?} LAYERS={} LOCATIONS={} MESSAGE={}\n",
             sanitize(&violation.id),
             sanitize(&violation.check),
             violation.severity,
@@ -183,9 +182,8 @@ fn push_machine_diff(text: &mut String, report: &Report, ipc356_reports: &[Ipc35
                 .map(|location| format!("{:.6},{:.6}", location[0], location[1]))
                 .unwrap_or_else(|| "none".to_string());
             text.push_str(&format!(
-                "C DIFF_FINDING STATUS={} ID={} GEOMETRY_HASH={} CHECK={} SEVERITY={:?} LAYERS={} POLYGONS={} LOCATIONS={} FIRST_LOCATION={} AREA_MM2={:.6}\n",
+                "C DIFF_FINDING STATUS={} ID={} CHECK={} SEVERITY={:?} LAYERS={} POLYGONS={} LOCATIONS={} FIRST_LOCATION={} AREA_MM2={:.6}\n",
                 status,
-                sanitize(&violation.id),
                 sanitize(&violation.id),
                 sanitize(&violation.check),
                 violation.severity,
@@ -293,7 +291,16 @@ mod tests {
         assert!(text.contains("C NET VCC POINTS=1"));
         assert!(text.contains("MISSING_ACCESS_SIDE=1"));
         assert!(text.contains("C FINDING"));
-        assert!(text.contains("GEOMETRY_HASH="));
+        assert!(!text.contains("GEOMETRY_HASH="));
+        let active_id = &report.violations[0].id;
+        let waived_id = &report.waived_violations[0].id;
+        assert!(text.contains(&format!("C FINDING ID={active_id} CHECK=")));
+        assert!(text.contains(&format!(
+            "C DIFF_FINDING STATUS=ACTIVE ID={active_id} CHECK="
+        )));
+        assert!(text.contains(&format!(
+            "C DIFF_FINDING STATUS=WAIVED ID={waived_id} CHECK="
+        )));
         assert!(text.contains("CHECK=drill-table-consistency"));
         assert!(!text.contains("silkscreen-clearance"));
         assert!(text.contains("C BEGIN_HYPERDRC_IPC356_DIFF FORMAT=key-value VERSION=1"));

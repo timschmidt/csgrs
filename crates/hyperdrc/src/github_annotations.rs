@@ -40,11 +40,10 @@ fn annotation(violation: &Violation) -> String {
     )
 }
 
-/// Join the finding ID, its historical geometry_hash alias and human-readable context. The baseline fingerprint uses a separate encoding.
+/// Join the display ID, message or fallback description and available geometry summaries.
 fn message(violation: &Violation) -> String {
     let mut parts = vec![
         format!("id {}", violation.id),
-        format!("geometry_hash {}", violation.id),
         violation
             .message
             .clone()
@@ -128,7 +127,8 @@ mod tests {
 
         assert!(annotations.starts_with("::warning file=top%2Csilk.gbr"));
         assert!(annotations.contains("legend crosses pad: U1%0Areview"));
-        assert!(annotations.contains("geometry_hash"));
+        assert!(!annotations.contains("geometry_hash"));
+        assert!(annotations.contains(&format!("id {}", report.violations[0].id)));
         assert!(annotations.contains("locations (1.250000, 2.500000)"));
     }
 }

@@ -276,6 +276,11 @@ JSON, JSON Lines, GeoJSON, SARIF, GitHub annotations, HTML, JUnit, SQLite,
 Arrow IPC, and Parquet. Review companions include SVG, Gerber, Excellon, DXF,
 PDF, KiCad markers/rules, IPC-D-356, GenCAD, and IPC-2581 projections.
 
+A finding's `id` is a display and waiver key. Its `evidence_id` covers
+quantized evidence and any bound context. Preserve individual occurrences
+even if both keys repeat. Baselines and generated waiver stubs carry a
+separate `geometry_hash` for comparing reported geometry.
+
 ### Straight-track load failures
 
 The KiCad loader now rejects malformed straight-track `start`, `end`, and

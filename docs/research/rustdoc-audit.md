@@ -62729,6 +62729,65 @@ Local evidence branch `rustdoc-aabb-inputs-20261227` at
 `86e50fd6c46555e3186fd7cc4d2b53046a7318ab` retains `docs/evidence/2026-12-27-aabb-inputs`
 (105 files, 339,768 bytes, digest `20ca6faf110e7d02135ff24efa83f8140521138921e2265ba701703c382ab4a6`).
 
+## Hypercircuit commands and HyperDRC finding IDs (27 December 2026)
+
+**Contract.** Reviewed the command dispatcher, project and direct document
+loaders, release consumers, report sinks and identification tests on
+`3775b7624` under P6, P19–20, P29–30 and P35–37. The owner retired
+pre-release aliases across the stack. A command error must precede provider
+execution and output. Display IDs can repeat. Preserve occurrences, evidence
+and waiver provenance without implying an exact geometry comparison.
+
+**Commands.** All five existing CLI cases passed at the parent. Two new
+process cases reproduced a build from a valid design in the subcommand
+position and a write through `ir`. Require `release build DESIGN OUTPUT`
+and use `snapshot` for semantic JSON. Updated callers, help and examples.
+Both cases now check the output boundary. Temporary projects have drop
+guards. With a command provider named `buidl`, only the explicit build
+started the provider in both feature configurations. Its deliberately
+empty output produced an error before bundle publication.
+
+**Reports.** The original selection passed 51 cases. Fourteen of the
+53 revised cases failed with the old writers. Removed copies of the
+display ID labeled as geometry hashes from the
+[listed outputs](../MIGRATIONS.md#hypercircuit-cli-and-hyperdrc-finding-ids-2026-12-27).
+Arrow and Parquet share a schema. SQLite accepts its own stored table
+definitions, creates absent tables and rejects differences before clearing
+rows, even for an empty run. No upgrade path remains. Tested current
+replacement, repeated IDs, rollback and incompatible tables including
+an extra column and an indexed prior schema. A public consumer emitted
+three occurrences with one display ID and two evidence digests. Verified
+the separate versioned geometry fingerprint across baseline and waiver
+stub and inspected the exported records. No geometry algorithm changed.
+
+**Checks.** Passed all 53 selected writer and report tests, 25 circuit
+DRC tests and seven CLI tests. Passed 62 Hypercircuit integration cases
+including those seven, eight HyperDRC integration cases and six doctests.
+The `drc,interchange` build passed seven CLI and 14 workflow cases.
+Formatting and all-target, all-feature Clippy with warnings denied passed
+for the affected crates. Workspace checking passed with the existing
+unused `csgrs-wasm-docs` and `doc-image-embed` manifest warnings.
+Full CI waived for this session. No performance or size claim.
+
+**Documentation.** Warning-denied nightly Rustdoc, inventory and field
+checks covered the libraries, test builds and CLI. Isolated output trees
+because Cargo warns about the shared Hypercircuit library and binary
+filename. Checked the binary source, help and 24 linked pages in each
+configuration. Compared 90 HyperDRC and 838 Hypercircuit public root
+items by kind and name. The library checks found 4,342 and 9,696 ordinary
+declarations and 1,492 and 4,699 fields respectively. Verified 2,008 and
+1,707 private pages, 654 and 876 public pages and their derived method
+checks. Matched 2,405 and 114 expanded library test registrations plus
+seven CLI tests. Passed 15 registrar and 14 interval fixtures. Refreshed
+one interval location and the migration review digest. Rechecked 115
+integration digests and 1,257 block-local declarations. Of 103,136 parsed
+declarations, 101,341 had literal docs, 1,792 inner docs and three README
+sources. Inventories do not complete the semantic audit.
+
+Local evidence branch `rustdoc-circuit-aliases-20261227` at
+`3ad8bb1c85a46f4513750cc49f9bd78f6aacf665` retains `docs/evidence/2026-12-27-circuit-aliases`
+(92 files, 312,261 bytes, digest `6425e618ebb6a65a4906169a030fb04e96295d1d696473b2a08d26ec40c42956`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -62738,8 +62797,10 @@ Follow [native DRC inputs](#native-drc-check-inputs-27-december-2026)
 into `crates/hyperdrc/src/kicad/model.rs`. Distinguish the fallible
 binary64 report projections from compatibility names. Trace ownership
 and allocation failures in `covers_by_size` and both handoff feature lists.
-Check the historical Hypercircuit release command and report ID aliases
-separately from policy compatibility and external format obligations.
+Trace the retired handoff in `crates/hypercircuit/src/legacy_csgrs.rs`
+into its consumers and fixtures. Check `FabricationPackageError::NonFiniteDrill`
+and the schematic `NonFiniteScalar` against their current scalar domains.
+Separate retired API names from external format obligations.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

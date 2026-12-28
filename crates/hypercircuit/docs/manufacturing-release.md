@@ -11,6 +11,10 @@ DFT plan, or proprietary adapter:
 ## Paths and exit status
 
 Build the `hypercircuit` command with the `drc` and `interchange` features.
+Use `hypercircuit release build board.json board.zip` to build from
+a document, or supply a project design name in place of `board.json`.
+A missing or unknown release subcommand fails before provider selection.
+
 The CLI and the bundle's path methods select the transport by the final
 extension, ignoring ASCII case. Both `board.zip` and `board.ZiP` select a
 ZIP archive. A filename consisting solely of `.zip` has no extension and
@@ -28,6 +32,7 @@ Verification rejects an unlisted artifact in the bundle.
 | `release verify` | Checks the bundle and returns 0 for a clean release or 2 for retained blockers. |
 | `release inspect` | Prints the verified manifest and returns 0 even with blockers. Read `core.release_clean` and `core.release_blockers` for readiness. |
 | `release compare` | Reports the difference between two readable bundles and returns 0 even when they differ. |
+| `release sign` | Verifies and signs the bundle in place. Returns 0 for a clean release or 2 when blockers remain. |
 
 A command error, such as a missing archive, returns 1.
 

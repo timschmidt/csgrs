@@ -250,8 +250,9 @@
   project manifests, edit history with undo and redo, KiCad library import,
   IPC-2581 inspection, and an EasyEDA/LCEDA Pro adapter.
 - `hypercircuit` command-line tool (requires `drc` and `interchange`) with
-  `check`, `ir`, `snapshot`, `bom`, `export-kicad`, `export-svg`, and
-  `release build`/`release verify` commands.
+  `check`, `snapshot`, `bom`, `export-kicad`, `export-svg`, and
+  `release` subcommands for building, verifying, inspecting, comparing and
+  signing bundles.
 - `dispatch-trace` feature, which forwards `hyperreal`'s exact-dispatch
   instrumentation.
 

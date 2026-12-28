@@ -54,7 +54,6 @@ pub(crate) fn report_schema() -> Schema {
     Schema::new(vec![
         Field::new("record_type", DataType::Utf8, false),
         Field::new("id", DataType::Utf8, true),
-        Field::new("geometry_hash", DataType::Utf8, true),
         Field::new("waived", DataType::Boolean, true),
         Field::new("adapter", DataType::Utf8, true),
         Field::new("role", DataType::Utf8, true),
@@ -113,8 +112,6 @@ struct Rows {
     record_type: StringBuilder,
     /// Use `summary` for the run and the display key for each finding.
     id: StringBuilder,
-    /// Historical alias for the finding ID, distinct from the baseline fingerprint.
-    geometry_hash: StringBuilder,
     /// Distinguish active and suppressed finding occurrences.
     waived: BooleanBuilder,
     /// Debug spelling of the input loader.
@@ -162,7 +159,6 @@ impl Rows {
         Self {
             record_type: StringBuilder::with_capacity(rows, rows * 12),
             id: StringBuilder::with_capacity(rows, rows * 16),
-            geometry_hash: StringBuilder::with_capacity(rows, rows * 16),
             waived: BooleanBuilder::with_capacity(rows),
             adapter: StringBuilder::with_capacity(rows, rows * 12),
             role: StringBuilder::with_capacity(rows, rows * 16),
@@ -189,7 +185,6 @@ impl Rows {
     fn push_summary(&mut self, report: &Report) -> Result<()> {
         append_string(&mut self.record_type, "summary")?;
         append_string(&mut self.id, "summary")?;
-        self.geometry_hash.append_null();
         self.waived.append_null();
         self.adapter.append_null();
         self.role.append_null();
@@ -222,7 +217,6 @@ impl Rows {
     fn push_input(&mut self, input: &crate::io::SourceRecord) -> Result<()> {
         append_string(&mut self.record_type, "input")?;
         self.id.append_null();
-        self.geometry_hash.append_null();
         self.waived.append_null();
         append_string(&mut self.adapter, format!("{:?}", input.adapter))?;
         append_string(&mut self.role, format!("{:?}", input.role))?;
@@ -249,7 +243,6 @@ impl Rows {
     fn push_diagnostic(&mut self, diagnostic: &Diagnostic) -> Result<()> {
         append_string(&mut self.record_type, "diagnostic")?;
         self.id.append_null();
-        self.geometry_hash.append_null();
         self.waived.append_null();
         self.adapter.append_null();
         self.role.append_null();
@@ -277,7 +270,6 @@ impl Rows {
     fn push_violation(&mut self, violation: &Violation, waived: bool) -> Result<()> {
         append_string(&mut self.record_type, "finding")?;
         append_string(&mut self.id, violation.id.as_str())?;
-        append_string(&mut self.geometry_hash, violation.id.as_str())?;
         self.waived.append_value(waived);
         self.adapter.append_null();
         self.role.append_null();
@@ -321,7 +313,6 @@ impl Rows {
         vec![
             Arc::new(self.record_type.finish()),
             Arc::new(self.id.finish()),
-            Arc::new(self.geometry_hash.finish()),
             Arc::new(self.waived.finish()),
             Arc::new(self.adapter.finish()),
             Arc::new(self.role.finish()),
@@ -377,6 +368,7 @@ fn append_u64(builder: &mut UInt64Builder, value: Option<usize>) {
 pub(crate) fn assert_review_batch(batch: &RecordBatch, report: &Report) {
     use arrow_array::StringArray;
     assert_eq!(batch.num_rows(), 4);
+    assert!(batch.column_by_name("geometry_hash").is_none());
     let strings = |name: &str| {
         batch
             .column_by_name(name)
@@ -385,6 +377,14 @@ pub(crate) fn assert_review_batch(batch: &RecordBatch, report: &Report) {
             .downcast_ref::<StringArray>()
             .unwrap()
     };
+    for (index, finding) in report
+        .violations
+        .iter()
+        .chain(&report.waived_violations)
+        .enumerate()
+    {
+        assert_eq!(strings("id").value(index + 1), finding.id);
+    }
     assert_eq!(strings("message").value(1), "first");
     assert_eq!(strings("message").value(2), "second");
     assert_eq!(strings("files_json").value(0), r#"["board.gbr"]"#);
@@ -428,7 +428,7 @@ mod tests {
 
     use super::write_report_arrow;
 
-    /// Check all row kinds and the nullable legacy display key through IPC decoding.
+    /// Check all row kinds and the nullable display key through IPC decoding.
     #[test]
     fn writes_readable_arrow_report() {
         let active = vec![Violation::new(
@@ -484,7 +484,7 @@ mod tests {
         let reader = FileReader::try_new(file, None).unwrap();
         let schema = reader.schema();
         assert!(schema.field_with_name("record_type").is_ok());
-        assert!(schema.field_with_name("geometry_hash").is_ok());
+        assert!(schema.field_with_name("geometry_hash").is_err());
         assert!(schema.field_with_name("geometry_json").is_ok());
         let batches: Vec<_> = reader.map(Result::unwrap).collect();
         assert_eq!(batches.len(), 1);
@@ -500,21 +500,17 @@ mod tests {
         assert_eq!(record_type.value(2), "diagnostic");
         assert_eq!(record_type.value(3), "finding");
         assert_eq!(record_type.value(4), "finding");
-        let geometry_hash = batches[0]
-            .column_by_name("geometry_hash")
-            .unwrap()
-            .as_any()
-            .downcast_ref::<StringArray>()
-            .unwrap();
         let id = batches[0]
             .column_by_name("id")
             .unwrap()
             .as_any()
             .downcast_ref::<StringArray>()
             .unwrap();
-        assert!(geometry_hash.is_null(0));
-        assert_eq!(geometry_hash.value(3), id.value(3));
-        assert_eq!(geometry_hash.value(4), id.value(4));
+        assert_eq!(id.value(0), "summary");
+        assert!(id.is_null(1));
+        assert!(id.is_null(2));
+        assert_eq!(id.value(3), report.violations[0].id);
+        assert_eq!(id.value(4), report.waived_violations[0].id);
     }
 
     /// Read the physical file and retain repeated findings and uncertain coverage.

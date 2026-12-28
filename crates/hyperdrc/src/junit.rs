@@ -79,11 +79,10 @@ fn failure_message(violation: &Violation) -> String {
         .unwrap_or_else(|| format!("{} on {}", violation.check, violation.layers.join(" + ")))
 }
 
-/// Render the finding ID, its legacy geometry-hash alias, check, severity, layers and available point or polygon summary.
+/// Render the finding ID, check, severity, layers and available point or polygon summary.
 fn failure_body(violation: &Violation) -> String {
     let mut body = vec![
         format!("id: {}", violation.id),
-        format!("geometry hash: {}", violation.id),
         format!("check: {}", violation.check),
         format!("severity: {}", severity_name(violation.severity)),
         format!("layers: {}", violation.layers.join(", ")),
@@ -165,7 +164,8 @@ mod tests {
         assert!(junit.contains("<property name=\"waived\" value=\"1\"/>"));
         assert!(junit.contains("hyperdrc.copper&lt;overlap&gt;"));
         assert!(junit.contains("overlap at U1 &amp; U2"));
-        assert!(junit.contains("geometry hash:"));
+        assert!(!junit.contains("geometry hash:"));
+        assert!(junit.contains(&format!("id: {}", report.violations[0].id)));
         assert!(junit.contains("locations: (3.000000, 4.000000)"));
     }
     /// XML 1.0 permits tab, CR, LF and supplementary Unicode. Forbidden

@@ -412,8 +412,10 @@ Available with `interchange` unless noted:
 
 The `hypercircuit` binary requires `drc` and `interchange`. It reads
 a direct `SemanticDocument` or selects a provider via `hypercircuit.toml`.
-The commands include `check`, `ir`, `snapshot`, `bom`, `export-kicad`,
-`export-svg` and `release`. Run the built-in help for their arguments.
+Use `check` for validation and `snapshot` to write the resolved semantic
+document as JSON. Use `bom`, `export-kicad` and `export-svg` for individual
+outputs. Build a bundle with `release build`. Run the built-in help for
+arguments and the other release subcommands.
 
 ```sh
 cargo run -p hypercircuit --features drc,interchange --bin hypercircuit -- --help
