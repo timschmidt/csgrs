@@ -6,10 +6,7 @@
 
 use std::cmp::Ordering;
 
-use exactcore_hyper_comparison::{
-    line3_point_distance, line3_relation, orientation3, plane3_point_distance, plane3_relation,
-    point3_distance, segment3_point_distance, segment3_relation, triangle3_relation, volume3,
-};
+use exactcore_hyper_comparison::{metrics, orientation3, spatial, triangle3_relation, volume3};
 use hyperlattice::{Matrix3, Point3, Real};
 use hyperlimit::{
     Plane3, PlaneSegmentRelation, PlaneSide, PointSegmentLocation, PredicatePolicy,
@@ -181,10 +178,13 @@ fn line3_incidence_parallel_skew_and_intersection_dimension_match() {
             .expect("integer line coplanarity")
             != Sign::Zero;
 
-        assert_eq!(line3_relation(1, &coordinates), i32::from(parallel));
-        assert_eq!(line3_relation(2, &coordinates), i32::from(skew));
-        assert_eq!(line3_relation(4, &coordinates), i32::from(coincident));
-        assert_eq!(line3_relation(3, &coordinates), expected_dimension);
+        assert_eq!(spatial::line3_parallel(coordinates).unwrap(), parallel);
+        assert_eq!(spatial::line3_skew(coordinates).unwrap(), skew);
+        assert_eq!(spatial::line3_coincident(coordinates).unwrap(), coincident);
+        assert_eq!(
+            spatial::line3_reported_dimension(coordinates).unwrap(),
+            expected_dimension
+        );
 
         assert_eq!(
             expected_dimension,
@@ -198,8 +198,8 @@ fn line3_incidence_parallel_skew_and_intersection_dimension_match() {
         );
     }
 
-    let point_case = [0, 0, 0, 4, 0, 0, 9, 0, 0, 0, 0, 0];
-    assert_eq!(line3_relation(0, &point_case), 1);
+    let point_case = [0, 0, 0, 4, 0, 0, 9, 0, 0];
+    assert!(spatial::line3_contains(point_case).unwrap());
 }
 
 #[test]
@@ -225,23 +225,9 @@ fn segment3_point_and_intersection_topology_match() {
             .value()
             .unwrap();
         assert_eq!(hyper, expected);
-        let padded = [
-            coordinates[0],
-            coordinates[1],
-            coordinates[2],
-            coordinates[3],
-            coordinates[4],
-            coordinates[5],
-            coordinates[6],
-            coordinates[7],
-            coordinates[8],
-            0,
-            0,
-            0,
-        ];
         assert_eq!(
-            segment3_relation(0, &padded),
-            i32::from(point_on_segment3(&a, &b, &query, POLICY).value().unwrap()),
+            spatial::segment3_contains(coordinates).unwrap(),
+            point_on_segment3(&a, &b, &query, POLICY).value().unwrap(),
         );
     }
 
@@ -282,14 +268,17 @@ fn segment3_point_and_intersection_topology_match() {
             Segment3Intersection::Proper | Segment3Intersection::EndpointTouch => 0,
             Segment3Intersection::CollinearOverlap | Segment3Intersection::Identical => 1,
         };
-        assert_eq!(segment3_relation(1, &coordinates), dimension);
         assert_eq!(
-            segment3_relation(2, &coordinates),
-            i32::from(hyper == Segment3Intersection::Identical)
+            spatial::segment3_reported_dimension(coordinates).unwrap(),
+            dimension
         );
         assert_eq!(
-            segment3_relation(3, &coordinates),
-            i32::from(hyper != Segment3Intersection::SkewDisjoint)
+            spatial::segment3_coincident(coordinates).unwrap(),
+            hyper == Segment3Intersection::Identical
+        );
+        assert_eq!(
+            spatial::segment3_coplanar(coordinates).unwrap(),
+            hyper != Segment3Intersection::SkewDisjoint
         );
     }
 }
@@ -301,15 +290,18 @@ fn plane_point_line_segment_and_plane_relations_match() {
     let plane = plane_from_points(&plane_points[0], &plane_points[1], &plane_points[2]);
     for [x, y, z] in [[1, 1, -3], [2, 2, 0], [1, 1, 5]] {
         let query = p(x, y, z);
-        let coordinates = [0, 0, 0, 4, 0, 0, 0, 4, 0, x, y, z, 0, 0, 0, 0, 0, 0];
+        let coordinates = [0, 0, 0, 4, 0, 0, 0, 4, 0, x, y, z];
         let hyper = classify_point_plane(&query, &plane, POLICY)
             .value()
             .unwrap();
         assert_eq!(
-            plane3_relation(0, &coordinates),
-            i32::from(hyper == PlaneSide::On)
+            spatial::plane3_contains_point(coordinates).unwrap(),
+            hyper == PlaneSide::On
         );
-        assert_eq!(plane3_relation(1, &coordinates), plane_side_number(hyper));
+        assert_eq!(
+            spatial::plane3_side(coordinates).unwrap(),
+            plane_side_number(hyper)
+        );
 
         let oriented = classify_point_oriented_plane(
             &plane_points[0],
@@ -335,18 +327,20 @@ fn plane_point_line_segment_and_plane_relations_match() {
         let start_point = p(start[0], start[1], start[2]);
         let end_point = p(end[0], end[1], end[2]);
         let coordinates = [
-            0, 0, 0, 4, 0, 0, 0, 4, 0, start[0], start[1], start[2], end[0], end[1], end[2], 0, 0,
-            0,
+            0, 0, 0, 4, 0, 0, 0, 4, 0, start[0], start[1], start[2], end[0], end[1], end[2],
         ];
         let hyper = classify_plane_segment(&plane, &start_point, &end_point, POLICY)
             .value()
             .unwrap();
         assert_eq!(hyper, expected);
         assert_eq!(
-            plane3_relation(2, &coordinates),
-            i32::from(hyper == PlaneSegmentRelation::Coplanar),
+            spatial::plane3_contains_line(coordinates).unwrap(),
+            hyper == PlaneSegmentRelation::Coplanar,
         );
-        assert_eq!(plane3_relation(3, &coordinates), core_dimension);
+        assert_eq!(
+            spatial::plane3_line_reported_dimension(coordinates).unwrap(),
+            core_dimension
+        );
     }
 
     let segment_cases = [
@@ -359,27 +353,32 @@ fn plane_point_line_segment_and_plane_relations_match() {
         let start_point = p(start[0], start[1], start[2]);
         let end_point = p(end[0], end[1], end[2]);
         let coordinates = [
-            0, 0, 0, 4, 0, 0, 0, 4, 0, start[0], start[1], start[2], end[0], end[1], end[2], 0, 0,
-            0,
+            0, 0, 0, 4, 0, 0, 0, 4, 0, start[0], start[1], start[2], end[0], end[1], end[2],
         ];
         let hyper = classify_plane_segment(&plane, &start_point, &end_point, POLICY)
             .value()
             .unwrap();
         assert_eq!(hyper, expected);
         assert_eq!(
-            plane3_relation(4, &coordinates),
-            i32::from(hyper == PlaneSegmentRelation::Coplanar)
+            spatial::plane3_contains_segment(coordinates).unwrap(),
+            hyper == PlaneSegmentRelation::Coplanar
         );
-        assert_eq!(plane3_relation(5, &coordinates), core_dimension);
+        assert_eq!(
+            spatial::plane3_segment_reported_dimension(coordinates).unwrap(),
+            core_dimension
+        );
     }
 
     let parallel_distinct = [0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 1, 4, 0, 1, 0, 4, 1];
-    assert_eq!(plane3_relation(6, &parallel_distinct), 1);
-    assert_eq!(plane3_relation(7, &parallel_distinct), -1);
+    assert!(spatial::plane3_parallel(parallel_distinct).unwrap());
+    assert_eq!(
+        spatial::plane3_reported_dimension(parallel_distinct).unwrap(),
+        -1
+    );
 
     let transverse = [0, 0, 0, 4, 0, 0, 0, 4, 0, 1, 0, 0, 1, 4, 0, 1, 0, 4];
-    assert_eq!(plane3_relation(6, &transverse), 0);
-    assert_eq!(plane3_relation(7, &transverse), 1);
+    assert!(!spatial::plane3_parallel(transverse).unwrap());
+    assert_eq!(spatial::plane3_reported_dimension(transverse).unwrap(), 1);
 }
 
 #[test]
@@ -387,7 +386,7 @@ fn plane_point_line_segment_and_plane_relations_match() {
 fn point_line_segment_and_plane_distances_match_with_predicates() {
     let point_coordinates = [0, 0, 0, 3, 4, 12];
     assert_close(
-        point3_distance(point_coordinates),
+        metrics::point3_distance_projection(point_coordinates).unwrap(),
         point_distance_hyper(&p(0, 0, 0), &p(3, 4, 12)),
         "point3 distance",
     );
@@ -397,7 +396,7 @@ fn point_line_segment_and_plane_distances_match_with_predicates() {
     let line_end = p(0, 0, 5);
     let line_query = p(3, 4, 2);
     assert_close(
-        line3_point_distance(line_coordinates),
+        metrics::line3_point_distance_projection(line_coordinates).unwrap(),
         line_distance_hyper(&line_start, &line_end, &line_query),
         "line3-point distance",
     );
@@ -416,7 +415,7 @@ fn point_line_segment_and_plane_distances_match_with_predicates() {
     let segment_coordinates = [0, 0, 0, 0, 0, 5, 3, 4, 5];
     let segment_query = p(3, 4, 5);
     assert_close(
-        segment3_point_distance(segment_coordinates),
+        metrics::segment3_point_distance_projection(segment_coordinates).unwrap(),
         segment_distance_hyper(&line_start, &line_end, &segment_query),
         "segment3-point distance",
     );
@@ -436,7 +435,7 @@ fn point_line_segment_and_plane_distances_match_with_predicates() {
     let plane = plane_from_points(&p(0, 0, 0), &p(4, 0, 0), &p(0, 4, 0));
     let plane_query = p(3, 4, 7);
     assert_close(
-        plane3_point_distance(plane_coordinates),
+        metrics::plane3_point_distance_projection(plane_coordinates).unwrap(),
         plane_distance_hyper(&plane, &plane_query),
         "plane3-point distance",
     );
@@ -620,7 +619,7 @@ proptest! {
 /// Retain the expected two-dimensional intersection of identical coordinate planes.
 fn exactcore_identical_planes_do_not_report_coincidence() {
     let coordinates = [0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0];
-    assert_eq!(plane3_relation(7, &coordinates), 2);
+    assert_eq!(spatial::plane3_reported_dimension(coordinates).unwrap(), 2);
 }
 
 #[test]
@@ -630,7 +629,7 @@ fn exactcore_transverse_origin_planes_report_wrong_dimension() {
     let minimal = [0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4];
     let archived = [0, 0, 0, 13, 0, 0, 0, 17, 0, 4, 5, -2, 4, 5, 19, 0, 0, 7];
     assert_eq!(
-        [minimal, archived].map(|points| plane3_relation(7, &points)),
+        [minimal, archived].map(|points| spatial::plane3_reported_dimension(points).unwrap()),
         [1, 1]
     );
 }
@@ -657,9 +656,15 @@ fn exactcore_disjoint_triangles_report_intersection() {
 #[test]
 fn plane_benchmark_distinguishes_a_line_from_its_positive_height_segment() {
     let coordinates = [0, 0, 0, 13, 0, 0, 0, 17, 0, 4, 5, 2, 4, 5, 19, 4, 0, 7];
-    assert_eq!(plane3_relation(3, &coordinates), 0);
-    assert_eq!(plane3_relation(5, &coordinates), -1);
-    assert_eq!(plane3_relation(7, &coordinates), 1);
+    assert_eq!(
+        spatial::plane3_line_reported_dimension(coordinates[..15].try_into().unwrap()).unwrap(),
+        0
+    );
+    assert_eq!(
+        spatial::plane3_segment_reported_dimension(coordinates[..15].try_into().unwrap()).unwrap(),
+        -1
+    );
+    assert_eq!(spatial::plane3_reported_dimension(coordinates).unwrap(), 1);
     for id in [
         "geometry3.plane_line_dimension",
         "geometry3.plane_segment_dimension",
@@ -670,4 +675,144 @@ fn plane_benchmark_distinguishes_a_line_from_its_positive_height_segment() {
             .run_iterations(2)
             .unwrap();
     }
+}
+
+/// Repeated endpoints and a collinear plane previously made CORE divide
+/// by zero. Only the closed segment still defines a distance.
+#[test]
+fn spatial_metrics_check_support_before_native_division() {
+    let collapsed = [3, 4, 12, 3, 4, 12, 0, 0, 0];
+    assert_eq!(
+        metrics::line3_point_distance_projection(collapsed)
+            .unwrap_err()
+            .status,
+        -3
+    );
+    assert_eq!(spatial::line3_contains(collapsed).unwrap_err().status, -3);
+    assert_eq!(
+        metrics::segment3_point_distance_projection(collapsed),
+        Ok(13.0)
+    );
+    assert_eq!(spatial::segment3_contains(collapsed), Ok(false));
+    assert_eq!(
+        spatial::segment3_contains([3, 4, 12, 3, 4, 12, 3, 4, 12]),
+        Ok(true)
+    );
+    let collinear = [0, 0, 0, 1, 2, 3, 2, 4, 6, 0, 0, 1];
+    assert_eq!(
+        metrics::plane3_point_distance_projection(collinear)
+            .unwrap_err()
+            .status,
+        -3
+    );
+    assert_eq!(
+        spatial::plane3_contains_point(collinear)
+            .unwrap_err()
+            .status,
+        -3
+    );
+    assert_eq!(spatial::plane3_side(collinear).unwrap_err().status, -3);
+    for pair in [
+        [0, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0],
+        [1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0],
+    ] {
+        assert_eq!(
+            spatial::line3_reported_dimension(pair).unwrap_err().status,
+            -3
+        );
+    }
+    let invalid = [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 2, 3, 1, 2, 3, 2, 4, 6];
+    let line = invalid[..15].try_into().unwrap();
+    assert_eq!(spatial::plane3_contains_line(line).unwrap_err().status, -3);
+    assert_eq!(
+        spatial::plane3_line_reported_dimension(line)
+            .unwrap_err()
+            .status,
+        -3
+    );
+    assert_eq!(spatial::plane3_parallel(invalid).unwrap_err().status, -3);
+    assert_eq!(
+        spatial::plane3_reported_dimension(invalid)
+            .unwrap_err()
+            .status,
+        -3
+    );
+}
+
+/// The XY determinant m(m−2) − (m−1)² is exactly −1 even though all
+/// three positive coordinates round to the same binary64 value.
+#[test]
+fn spatial_projections_keep_small_normals_and_round_ties_to_even() {
+    let m = i64::MAX;
+    let plane = [0, 0, 0, m, m - 1, 0, m - 1, m - 2, 0, 0, 0, 7];
+    assert_eq!(spatial::plane3_side(plane), Ok(-1));
+    assert_eq!(metrics::plane3_point_distance_projection(plane), Ok(7.0));
+    assert_eq!(
+        metrics::line3_point_distance_projection([0, 0, 0, 0, 0, 1, 3, 4, 7]),
+        Ok(5.0)
+    );
+    let b = 1_i64 << 53;
+    for (x, rounded) in [(b + 1, b), (b + 3, b + 4)] {
+        assert_eq!(
+            metrics::point3_distance_projection([0, 0, 0, x, 0, 0]),
+            Ok(rounded as f64)
+        );
+    }
+    // The cross product with the query has unit length.
+    assert_eq!(
+        metrics::line3_point_distance_projection([0, 0, 0, b, 1, 0, 1, 0, 0]),
+        Ok(1.0 / b as f64)
+    );
+}
+
+/// The only shared point is (1,0,0). In either operand order, CORE
+/// assigns positive length to this zero-dimensional intersection.
+#[test]
+fn singleton_spatial_segment_reports_excess_dimension() {
+    for (coordinates, expected) in [
+        (
+            [1, 0, 0, 1, 0, 0, 0, 0, 0, 3, 0, 0],
+            Segment3Intersection::EndpointTouch,
+        ),
+        (
+            [0, 0, 0, 3, 0, 0, 1, 0, 0, 1, 0, 0],
+            Segment3Intersection::EndpointTouch,
+        ),
+        (
+            [1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0],
+            Segment3Intersection::Identical,
+        ),
+    ] {
+        let [a, b, c, d] = points4(coordinates);
+        assert_eq!(
+            classify_segment3_intersection(&a, &b, &c, &d, POLICY)
+                .value()
+                .unwrap(),
+            expected
+        );
+        assert_eq!(spatial::segment3_reported_dimension(coordinates), Ok(1));
+    }
+    let plane = plane_from_points(&p(0, 0, 0), &p(1, 0, 0), &p(0, 1, 0));
+    let q = p(1, 0, 0);
+    assert_eq!(
+        classify_plane_segment(&plane, &q, &q, POLICY)
+            .value()
+            .unwrap(),
+        PlaneSegmentRelation::Coplanar
+    );
+    let pair = [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0];
+    assert_eq!(spatial::plane3_contains_segment(pair), Ok(true));
+    assert_eq!(spatial::plane3_segment_reported_dimension(pair), Ok(1));
+}
+
+/// Keep the native responses visible alongside the ignored geometric
+/// expectations. The XY plane meets itself in a plane and YZ in a line.
+#[test]
+fn native_plane_dimensions_reverse_origin_coincidence() {
+    let same = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0];
+    let crossing = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1];
+    assert_eq!(spatial::plane3_parallel(same), Ok(true));
+    assert_eq!(spatial::plane3_reported_dimension(same), Ok(-1));
+    assert_eq!(spatial::plane3_parallel(crossing), Ok(false));
+    assert_eq!(spatial::plane3_reported_dimension(crossing), Ok(2));
 }

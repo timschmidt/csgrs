@@ -1,7 +1,7 @@
 //! Strict Hypermesh triangle and plane comparisons against integer geometry
 //! and the exactCorelib C++ adapter. Ignored cases retain known oracle differences.
 
-use exactcore_hyper_comparison::{plane3_relation, triangle3_relation};
+use exactcore_hyper_comparison::{spatial, triangle3_relation};
 use hyperlattice::HomogeneousPoint3;
 use hypermesh::{
     Classification, ConvexPolygon, MeshCertainty, MeshContext, PairwiseIntersection, Plane, Point3,
@@ -84,17 +84,17 @@ fn plane_construction_expression_and_classification_match() {
 
     for [x, y, z] in [[1, -2, 3], [7, 1, 4], [-3, 6, 2], [2, 3, 11], [-5, 0, -7]] {
         let query = p(x, y, z);
-        let coordinates = [1, -2, 3, 7, 1, 4, -3, 6, 2, x, y, z, 0, 0, 0, 0, 0, 0];
+        let coordinates = [1, -2, 3, 7, 1, 4, -3, 6, 2, x, y, z];
         let classification = hypermesh::classify_point(&CONTEXT, &query, &plane)
             .unwrap()
             .into_value();
         assert_eq!(
-            plane3_relation(1, &coordinates),
+            spatial::plane3_side(coordinates).unwrap(),
             classification_sign(classification)
         );
         assert_eq!(
-            plane3_relation(0, &coordinates),
-            i32::from(classification == Classification::On)
+            spatial::plane3_contains_point(coordinates).unwrap(),
+            classification == Classification::On
         );
         let expression_sign = match plane
             .expression_at_point(&query)
@@ -125,11 +125,11 @@ fn inverted_plane_matches_reversed_core_support_orientation() {
         .into_value();
     assert_eq!(classification_sign(reverse), -classification_sign(forward));
 
-    let forward_coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, 1, 1, 5, 0, 0, 0, 0, 0, 0];
-    let reverse_coordinates = [0, 0, 0, 0, 6, 0, 6, 0, 0, 1, 1, 5, 0, 0, 0, 0, 0, 0];
+    let forward_coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, 1, 1, 5];
+    let reverse_coordinates = [0, 0, 0, 0, 6, 0, 6, 0, 0, 1, 1, 5];
     assert_eq!(
-        plane3_relation(1, &reverse_coordinates),
-        -plane3_relation(1, &forward_coordinates)
+        spatial::plane3_side(reverse_coordinates).unwrap(),
+        -spatial::plane3_side(forward_coordinates).unwrap()
     );
 }
 

@@ -2,7 +2,7 @@
 //! are exact integers. Each Rust call requires certified completion.
 
 use criterion::Criterion;
-use exactcore_hyper_comparison::{plane3_relation, triangle3_relation};
+use exactcore_hyper_comparison::{spatial, triangle3_relation};
 use hypermesh::{MeshContext, PredicatePolicy};
 
 /// Permit the −512 terminal during construction and subsequent mesh operations.
@@ -24,7 +24,10 @@ fn mesh_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "mesh.plane_point_classification.checked",
-        checked(|| plane3_relation(1, &point_coordinates), 0),
+        checked(
+            || spatial::plane3_side(point_coordinates[..12].try_into().unwrap()).unwrap(),
+            0,
+        ),
         mesh_benchmark::plane_point_classification(CONTEXT),
     );
     pair(

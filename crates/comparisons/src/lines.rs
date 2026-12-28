@@ -12,7 +12,7 @@
 //! A successful report can reproduce a native defect. Arithmetic cost
 //! and native process aborts remain outside the adapter's control.
 
-use super::{OracleError, signed_result};
+use super::{OracleError, boolean_result, signed_result};
 use std::ffi::c_int;
 
 unsafe extern "C" {
@@ -44,15 +44,6 @@ pub enum Line2IntersectionProjection {
         /// The finite x and y observations in that order.
         [f64; 2],
     ),
-}
-
-/// Accept only native Boolean reports, preserving all unexpected codes.
-fn boolean_result(operation: &'static str, status: i32) -> Result<bool, OracleError> {
-    match status {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err(OracleError { status, operation }),
-    }
 }
 
 /// Whether B lies strictly between A and C. CORE requires collinearity

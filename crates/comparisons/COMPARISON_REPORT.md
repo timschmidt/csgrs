@@ -50,6 +50,12 @@ four process exits on collapsed supports. The counts now include a
 singleton segment adapter and separate calls for the two signs and
 two circle-related projections.
 
+The [spatial review](INTEGRATION.md#spatial-comparison-queries)
+reproduced three further exits on collapsed supports. The counts
+include point distance for a singleton segment as an adaptation and
+the dimension of its intersection with a longer segment as a divergence.
+Mesh classification fixtures exercise plane sidedness only.
+
 **Qualification update, 2026-12-18.** The August inventory lists 70
 passing tests and 19 ignored witnesses. Its original headline said 71
 passes, but the eleven suite rows account for 70. These historical totals
@@ -72,8 +78,8 @@ There is a substantial, useful common kernel. exactCore and Hyper agree througho
 the tested domains for exact rational arithmetic, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 47 match
-directly, 4 match after an explicit convention adapter, 13 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 45 match
+directly, 5 match after an explicit convention adapter, 14 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -103,9 +109,9 @@ The historical counterexample table below identifies later changes in test statu
 | Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
 | Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 47 (72.3% of all rows) |
-| Adapted/convention matches | 4 (6.2%) |
-| Known divergences | 13 (20.0%) |
+| Direct matches | 45 (69.2% of all rows) |
+| Adapted/convention matches | 5 (7.7%) |
+| Known divergences | 14 (21.5%) |
 | Unsafe blocked family | 1 (1.5%) |
 | Native exactCore C ABI entry points | 61 (56 oracle + 5 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
@@ -393,12 +399,12 @@ checks in [`tests/meshes.rs`](tests/meshes.rs).
 | `orientation-3d` | matched | `orientation3d` | `orient3` | Both windings, coplanarity and 256 randomized integer tetrahedra agree |
 | `signed-volume-3d` | matched | `volume3` | determinant of tetrahedron offsets | Signed six-times-volume convention agrees |
 | `line-relations-3d` | matched | incidence, parallel, coplanar, skew and intersection dimension | cross products and `orient3` | The extension point is on the supporting line and outside its finite segment |
-| `segment-relations-3d` | matched | containment, coincidence, coplanarity and intersections | `classify_point_segment3`, segment intersection classifier | Point, crossing, touch, overlap and disjoint topology agree |
-| `plane-relations-3d` | divergent | point/line/segment/plane side, containment and intersection | `Plane3` predicates and `hypermesh::Plane` | Point/line/segment basics agree; `Plane3d::isCoincident` is inverted, breaking equal and transverse plane relations |
+| `segment-relations-3d` | divergent | containment, coincidence, coplanarity and intersections | `classify_point_segment3`, segment intersection classifier | [A singleton within a segment](INTEGRATION.md#spatial-comparison-queries) produces dimension one instead of zero. |
+| `plane-relations-3d` | divergent | point/line/segment/plane side, containment and intersection | `Plane3` predicates and `hypermesh::Plane` | CORE misclassifies equal and transverse planes and reports dimension one for a contained singleton. |
 | `point-distance-3d` | matched | `Point3d::distance` | `Point3` displacement norm | Euclidean distances agree |
 | `line-point-distance-3d` | matched | `Line3d::distance` | cross-product line metric | Distinct endpoints agree. Collapse gives an error. |
-| `segment-point-distance-3d` | matched | `Segment3d::distance` | projection-clamped segment metric | Endpoint, interior and off-support cases agree |
-| `plane-point-distance-3d` | matched | absolute plane expression over normal norm | `Plane3` expression metric | Values and zero-set classification agree |
+| `segment-point-distance-3d` | adapted | `Segment3d::distance` | projection-clamped segment metric | Equal endpoints use point distance. CORE otherwise divides by zero. |
+| `plane-point-distance-3d` | matched | absolute plane expression over normal norm | `Plane3` expression metric | A zero normal gives an error. Mesh fixtures exercise sidedness separately. |
 | `triangle-relations-3d` | divergent | point/segment/line/triangle containment and intersections | triangle classifiers and `hypermesh::ConvexPolygon` | [Named cases](INTEGRATION.md#spatial-triangle-workloads) check planar membership and transverse hits. The oracle accepts off-plane and beyond-edge points and converts disjoint dimension `-1` to boolean `true` in several paths |
 
 ### Univariate and bivariate polynomials (13 families)
@@ -568,7 +574,7 @@ the observations remain reviewable even though that checkout has no commit ID.
 ### Source-only exactCore hazards outside the differential count
 
 These observations were found while tracing the compared implementations. They
-are not included among the 13 divergent rows because the harness has no safe,
+are not included among the 14 divergent rows because the harness has no safe,
 same-contract pair for them. They have not been repaired in either subject tree.
 
 - **`Circle2d` object lifetime and initialization.** In

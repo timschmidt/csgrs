@@ -1,8 +1,8 @@
 //! Integer witnesses for discrete line, segment and plane comparisons.
 //!
 //! Each ID fixes a coordinate sequence and one expected result. The one-shot
-//! planar adapter takes only the prefix required by its predicate. The retained
-//! and Hyper fixtures build all four points outside the timed loop.
+//! adapter and retained spatial constructor use the prefix required by each
+//! query. Hyper and retained fixtures prepare geometry outside the timed loop.
 //! Scalar signs and orientations use −1, 0 and 1. A dimension of −1 denotes the
 //! empty intersection. Native exceptions have distinct statuses and cannot pass
 //! the result check. These fixtures use nonzero directions and proper planes.
@@ -16,10 +16,7 @@ use hyperlimit::{
 };
 use hyperreal::Real;
 
-use crate::{
-    NativeBenchmarkFixture, certified, ec_benchmark_relation_new, line3_relation, lines,
-    plane3_relation, segment3_relation,
-};
+use crate::{NativeBenchmarkFixture, certified, ec_benchmark_relation_new, lines, spatial};
 
 /// Retained constructor discriminator. Within each family, operation codes
 /// are those of the matching one-shot C function.
@@ -259,14 +256,21 @@ impl RelationBenchmark {
     /// Copy the fixed inputs into a native fixture. The caller takes ownership
     /// of a non-null result and must release it via the fixture destructor.
     pub(super) fn native(self) -> *mut NativeBenchmarkFixture {
+        let count = match (self.family, self.operation) {
+            (Family::Line3 | Family::Segment3, 0) => 9,
+            (Family::Plane, 0 | 1) => 12,
+            (Family::Plane, 2..=5) => 15,
+            _ => self.coordinates.len(),
+        };
+        let inputs = &self.coordinates[..count];
         // SAFETY: the packed slice is live, and C++ checks its exact length
         // for this family before constructing any point.
         unsafe {
             ec_benchmark_relation_new(
                 self.family as i32,
                 self.operation,
-                self.coordinates.as_ptr(),
-                self.coordinates.len(),
+                inputs.as_ptr(),
+                inputs.len(),
                 self.expected,
             )
         }
@@ -295,9 +299,38 @@ impl RelationBenchmark {
                 3 => i32::from(lines::segment2_parallel(c.try_into().unwrap()).unwrap()),
                 _ => unreachable!("fixed Segment2 selector"),
             },
-            Family::Line3 => line3_relation(self.operation, c),
-            Family::Segment3 => segment3_relation(self.operation, c),
-            Family::Plane => plane3_relation(self.operation, c),
+            Family::Line3 => match self.operation {
+                0 => i32::from(spatial::line3_contains(c[..9].try_into().unwrap()).unwrap()),
+                1 => i32::from(spatial::line3_parallel(c[..12].try_into().unwrap()).unwrap()),
+                2 => i32::from(spatial::line3_skew(c[..12].try_into().unwrap()).unwrap()),
+                3 => spatial::line3_reported_dimension(c[..12].try_into().unwrap()).unwrap(),
+                4 => i32::from(spatial::line3_coincident(c[..12].try_into().unwrap()).unwrap()),
+                _ => unreachable!("fixed Line3 selector"),
+            },
+            Family::Segment3 => match self.operation {
+                0 => i32::from(spatial::segment3_contains(c[..9].try_into().unwrap()).unwrap()),
+                1 => spatial::segment3_reported_dimension(c[..12].try_into().unwrap()).unwrap(),
+                2 => i32::from(spatial::segment3_coincident(c[..12].try_into().unwrap()).unwrap()),
+                3 => i32::from(spatial::segment3_coplanar(c[..12].try_into().unwrap()).unwrap()),
+                _ => unreachable!("fixed Segment3 selector"),
+            },
+            Family::Plane => match self.operation {
+                0 => {
+                    i32::from(spatial::plane3_contains_point(c[..12].try_into().unwrap()).unwrap())
+                }
+                1 => spatial::plane3_side(c[..12].try_into().unwrap()).unwrap(),
+                2 => i32::from(spatial::plane3_contains_line(c[..15].try_into().unwrap()).unwrap()),
+                3 => spatial::plane3_line_reported_dimension(c[..15].try_into().unwrap()).unwrap(),
+                4 => i32::from(
+                    spatial::plane3_contains_segment(c[..15].try_into().unwrap()).unwrap(),
+                ),
+                5 => {
+                    spatial::plane3_segment_reported_dimension(c[..15].try_into().unwrap()).unwrap()
+                }
+                6 => i32::from(spatial::plane3_parallel(c[..18].try_into().unwrap()).unwrap()),
+                7 => spatial::plane3_reported_dimension(c[..18].try_into().unwrap()).unwrap(),
+                _ => unreachable!("fixed Plane selector"),
+            },
         };
         assert_eq!(result, self.expected, "{}", self.id);
         result

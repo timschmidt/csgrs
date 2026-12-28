@@ -64170,6 +64170,68 @@ Local evidence branch `rustdoc-planar-oracle-20261228` at
 `89f632444f2daaa46ba0ad030ecf4c0b3275cfe6` retains `docs/evidence/2026-12-28-planar-oracle`
 (102 files, 330,846 bytes, digest `c8fc396a3acdf938a40be7e81bc43ee06f759e14861179e75af1f5ef8c33f999`).
 
+## Spatial comparison queries (28 December 2026)
+
+Followed [planar metrics](#planar-comparison-metrics-28-december-2026)
+into the standalone spatial oracle at `699ea05ef`. P6, P28–30 and
+P35–37 govern native errors, integer inputs, projected observations
+and the limits of comparisons. The adapter has no modeling authority.
+
+Repeated (3,4,12) as both endpoints with query (0,0,0). Line and
+segment distance each terminated the process with division by zero.
+The same happened for the plane through (0,0,0), (1,2,3) and (2,4,6).
+The parent reported membership on the collapsed line and zero side
+on the invalid plane. Both invalid fixtures survived construction.
+Reviewed the spatial calls in `crates/comparisons/src/lib.rs`, the
+new `crates/comparisons/src/spatial.rs`, the shared Boolean reader
+from `crates/comparisons/src/lines.rs` and distance extensions in
+`crates/comparisons/src/metrics.rs`. Followed the declarations and
+definitions through `crates/comparisons/cpp/exactcore_oracle.h`, `crates/comparisons/cpp/exactcore_oracle.cpp`,
+`crates/comparisons/cpp/spatial_inputs.h`, `crates/comparisons/cpp/exactcore_bench.h` and
+`crates/comparisons/cpp/exactcore_bench.cpp` in the same package.
+
+The [named queries](../MIGRATIONS.md#spatial-comparison-queries-2026-12-28)
+take exact XYZ counts. Both native paths reject zero directions
+and zero normals. A closed singleton uses point distance. Checked
+typed failures, allocation retry in `crates/comparisons/tests/native_allocations.cpp`,
+a normal of length one after cancellation at the signed integer
+limit, ties at 2⁵³ and small positive distances. All 960 projection
+samples agreed with independent 160-digit decimal calculations.
+See the [object sizes](feature-tradeoffs.md#spatial-comparison-queries-28-december-2026).
+
+**Dimension evidence.** CORE reports one for a singleton inside a
+segment in either order, for equal singletons and for a singleton in
+a plane. The first pair gives Hyperlimit endpoint contact. Active
+[regressions](../../crates/comparisons/tests/geometry_3d.rs)
+also preserve both inverted plane-pair results. The ignored plane
+expectations still failed in isolation. Updated
+`crates/comparisons/coverage/comparable-api.tsv`,
+`crates/comparisons/INTEGRATION.md` and
+`crates/comparisons/COMPARISON_REPORT.md`, removing point-to-plane distance
+credit from mesh classification. Followed the affected callers in
+`crates/comparisons/src/relation_benchmark.rs`, `crates/comparisons/tests/geometry_3d.rs`,
+`crates/comparisons/tests/meshes.rs`, `crates/comparisons/tests/coverage_manifest.rs`, `crates/comparisons/benches/comparable.rs`
+and `crates/comparisons/benches/meshes.rs` in the comparison package.
+
+**Validation.** Serialized tests passed 191 with 18 ignored under all
+features and 150 with 13 ignored by default. The targeted release run
+passed 83 with seven ignored. Passed 432 benchmark smoke cases, 26
+comparison tool tests including the optimized repeat, all-target
+all-feature comparison Clippy with warnings denied, formatting,
+14 interval tests and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 405 library declarations and 24 fields, 37 private and 30
+public derived methods, links on 307 private and 165 public pages,
+test and benchmark JSON and 86 registrations across four targets.
+Matched 115 integration digests and 1,265 documented block locals.
+Of 103,357 parsed declarations 101,557 used literal documentation,
+1,797 used inner module documentation and three included READMEs.
+Semantic review remains open.
+
+Local evidence branch `rustdoc-spatial-oracle-20261228` at
+`3fe8e8b7f60b9b9108c4fccbfdb1f30d8af6daac` retains `docs/evidence/2026-12-28-spatial-oracle`
+(78 files, 238,323 bytes, digest `1008f6bc6c3ecf944b8a79a38d90bcbd1438c5d56c331701a9738188734c779f`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64180,8 +64242,8 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [planar comparison metrics](#planar-comparison-metrics-28-december-2026)
-into the spatial oracle review of directions, planes and distances in
+actually run for each adapter. Follow [spatial comparison queries](#spatial-comparison-queries-28-december-2026)
+into triangle incidence, operand degeneracy and native failures in
 `crates/comparisons/src/lib.rs`. Revisit the unequal outputs of the two
 inverse workloads before drawing timing comparisons.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)

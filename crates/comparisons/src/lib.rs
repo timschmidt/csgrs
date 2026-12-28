@@ -21,8 +21,8 @@
 //! exactness and may be NaN on native failure. Integer relations can include
 //! negative geometric outcomes as well as adapter errors. No common sign test
 //! distinguishes the two. See [`linear`] for the limitations of matrix
-//! and vector observations. [`lines`] separates native planar relation
-//! failures from signed observations. [`metrics`] checks planar distance
+//! and vector observations. [`lines`] and [`spatial`] separate native
+//! relation failures from signed observations. [`metrics`] checks distance
 //! domains and keeps metric signs separate from projections.
 //! Integer powers require an exponent magnitude
 //! that fits C++ long.
@@ -59,6 +59,7 @@ pub mod planar_benchmark;
 pub mod polynomial_benchmark;
 /// Checked planar and spatial relations shared across measurement paths.
 mod relation_benchmark;
+pub mod spatial;
 /// Shared spatial triangle inputs and checked Boolean projections.
 mod triangle_benchmark;
 
@@ -179,20 +180,6 @@ unsafe extern "C" {
     fn ec_orientation3(coordinates: *const i64) -> c_int;
     /// Multiply the tetrahedral volume determinant magnitude by its orientation.
     fn ec_volume3(coordinates: *const i64) -> c_double;
-    /// Use four XYZ triples for membership, parallelism, skew, dimension or coincidence.
-    fn ec_line3_relation(operation: c_int, coordinates: *const i64) -> c_int;
-    /// Read four XYZ triples for membership, dimension, coincidence or coplanarity.
-    fn ec_segment3_relation(operation: c_int, coordinates: *const i64) -> c_int;
-    /// Read up to six XYZ triples for point, line, segment or second-plane relations.
-    fn ec_plane3_relation(operation: c_int, coordinates: *const i64) -> c_int;
-    /// Convert the distance between two XYZ triples to binary64.
-    fn ec_point3_distance(coordinates: *const i64) -> c_double;
-    /// Measure the third XYZ triple against the infinite line of the first two.
-    fn ec_line3_point_distance(coordinates: *const i64) -> c_double;
-    /// Measure the third XYZ triple against the finite segment of the first two.
-    fn ec_segment3_point_distance(coordinates: *const i64) -> c_double;
-    /// Measure the fourth XYZ triple against the plane of the first three.
-    fn ec_plane3_point_distance(coordinates: *const i64) -> c_double;
     /// Read up to six XYZ triples and return a Boolean or a negative adapter status.
     fn ec_triangle3_relation(operation: c_int, coordinates: *const i64) -> c_int;
     /// Write the integer value of an ascending coefficient array at x.
@@ -379,6 +366,15 @@ impl fmt::Display for OracleError {
 }
 
 impl std::error::Error for OracleError {}
+
+/// Accept only native Boolean reports, preserving all unexpected codes.
+fn boolean_result(operation: &'static str, status: i32) -> Result<bool, OracleError> {
+    match status {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(OracleError { status, operation }),
+    }
+}
 
 /// For signs and dimensions, −1 is a geometric observation.
 fn signed_result(operation: &'static str, status: i32) -> Result<i32, OracleError> {
@@ -684,56 +680,6 @@ pub fn orientation3(coordinates: [i64; 12]) -> i32 {
 pub fn volume3(coordinates: [i64; 12]) -> f64 {
     // SAFETY: the C++ adapter reads twelve elements.
     unsafe { ec_volume3(coordinates.as_ptr()) }
-}
-
-/// Read four XYZ triples. Selectors 0–4 test point membership, parallelism,
-/// skew, intersection dimension and coincidence. Panics on short input.
-pub fn line3_relation(operation: i32, coordinates: &[i64]) -> i32 {
-    assert!(coordinates.len() >= 12);
-    // SAFETY: operation-specific input has at least twelve elements.
-    unsafe { ec_line3_relation(operation, coordinates.as_ptr()) }
-}
-
-/// Read four XYZ triples. Selectors 0–3 test point membership, intersection
-/// dimension, coincidence and coplanarity. Panics on short input.
-pub fn segment3_relation(operation: i32, coordinates: &[i64]) -> i32 {
-    assert!(coordinates.len() >= 12);
-    // SAFETY: operation-specific input has at least twelve elements.
-    unsafe { ec_segment3_relation(operation, coordinates.as_ptr()) }
-}
-
-/// Read six XYZ triples. For the first plane ABC, selectors 0–1 query point
-/// D, 2–3 line DE, 4–5 segment DE and 6–7 plane DEF. Each pair tests
-/// containment and side or intersection dimension, except the last pair
-/// which tests parallelism and dimension. Panics on short input.
-pub fn plane3_relation(operation: i32, coordinates: &[i64]) -> i32 {
-    assert!(coordinates.len() >= 18);
-    // SAFETY: operation-specific input has at least eighteen elements.
-    unsafe { ec_plane3_relation(operation, coordinates.as_ptr()) }
-}
-
-/// CORE 3D point-to-point distance.
-pub fn point3_distance(coordinates: [i64; 6]) -> f64 {
-    // SAFETY: the C++ adapter reads six elements.
-    unsafe { ec_point3_distance(coordinates.as_ptr()) }
-}
-
-/// CORE 3D point-to-line distance.
-pub fn line3_point_distance(coordinates: [i64; 9]) -> f64 {
-    // SAFETY: the C++ adapter reads nine elements.
-    unsafe { ec_line3_point_distance(coordinates.as_ptr()) }
-}
-
-/// CORE 3D point-to-segment distance.
-pub fn segment3_point_distance(coordinates: [i64; 9]) -> f64 {
-    // SAFETY: the C++ adapter reads nine elements.
-    unsafe { ec_segment3_point_distance(coordinates.as_ptr()) }
-}
-
-/// CORE 3D point-to-plane distance.
-pub fn plane3_point_distance(coordinates: [i64; 12]) -> f64 {
-    // SAFETY: the C++ adapter reads twelve elements.
-    unsafe { ec_plane3_point_distance(coordinates.as_ptr()) }
 }
 
 /// Invokes a CORE 3D triangle relation on six packed XYZ triples. Panics for

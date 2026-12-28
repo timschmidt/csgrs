@@ -17,20 +17,20 @@ use exactcore_hyper_comparison::lines::{
 };
 use exactcore_hyper_comparison::metrics::{
     circle2_point_excess_projection, circle2_segment_excess_sign, disk2_gap_projection,
-    disk2_line_gap_sign, line2_point_distance_projection, point2_distance_projection,
-    segment2_point_distance_projection,
+    disk2_line_gap_sign, line2_point_distance_projection, line3_point_distance_projection,
+    plane3_point_distance_projection, point2_distance_projection, point3_distance_projection,
+    segment2_point_distance_projection, segment3_point_distance_projection,
 };
 use exactcore_hyper_comparison::{
     ComplexBinary, ExprBinary, ExprUnary, RELATION_BENCHMARKS, RationalBinary, RationalUnary,
     RealRootCount, TriangleBenchmark, area2, bivariate_eval, bivariate_resultant_eval,
     complex_binary, complex_norm_squared, cubic_benchmark, expr_binary, expr_constant,
-    expr_floor_ceil, expr_sign_unary, expr_unary, incircle2, line3_point_distance, orientation2,
-    orientation3, plane3_point_distance, point3_distance, polynomial_binary_eval,
-    polynomial_derivative_eval, polynomial_discriminant, polynomial_eval, polynomial_gcd_degree,
-    polynomial_resultant, polynomial_root_count, polynomial_root_count_interval,
-    polynomial_root_interval_projections, polynomial_square_free_degree, rational_binary,
-    rational_compare, rational_parts, rational_unary, segment3_point_distance, triangle3_relation,
-    volume3,
+    expr_floor_ceil, expr_sign_unary, expr_unary, incircle2, orientation2, orientation3,
+    polynomial_binary_eval, polynomial_derivative_eval, polynomial_discriminant, polynomial_eval,
+    polynomial_gcd_degree, polynomial_resultant, polynomial_root_count,
+    polynomial_root_count_interval, polynomial_root_interval_projections,
+    polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
+    rational_unary, triangle3_relation, volume3,
 };
 use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4};
 use hyperlimit::{
@@ -625,13 +625,13 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "geometry3.point_distance",
-        || point3_distance([0, 0, 0, 3, 4, 12]),
+        || point3_distance_projection([0, 0, 0, 3, 4, 12]).unwrap(),
         || (&p3(0, 0, 0) - &p3(3, 4, 12)).norm(),
     );
     pair(
         criterion,
         "geometry3.line_point_distance",
-        || line3_point_distance([0, 0, 0, 13, 2, 1, 3, 17, -2]),
+        || line3_point_distance_projection([0, 0, 0, 13, 2, 1, 3, 17, -2]).unwrap(),
         || {
             let direction = &b - &a;
             (direction.cross(&(&c - &a)).norm() / direction.norm()).unwrap()
@@ -640,7 +640,7 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "geometry3.segment_point_distance",
-        || segment3_point_distance([0, 0, 0, 13, 2, 1, 3, 17, -2]),
+        || segment3_point_distance_projection([0, 0, 0, 13, 2, 1, 3, 17, -2]).unwrap(),
         || {
             let direction = &b - &a;
             let offset = &c - &a;
@@ -665,7 +665,7 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "geometry3.plane_point_distance",
-        || plane3_point_distance([0, 0, 0, 13, 0, 0, 0, 17, 0, 3, 4, 12]),
+        || plane3_point_distance_projection([0, 0, 0, 13, 0, 0, 0, 17, 0, 3, 4, 12]).unwrap(),
         || {
             (point_plane_value(&plane, &p3(3, 4, 12)).abs() / plane.normal.to_vector().norm())
                 .unwrap()

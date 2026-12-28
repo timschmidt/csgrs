@@ -29,6 +29,7 @@
 #include "exactcore_oracle.h"
 #include "linear_inputs.h"
 #include "line2_inputs.h"
+#include "spatial_inputs.h"
 
 namespace {
 
@@ -793,8 +794,10 @@ extern "C" double ec_volume3(const std::int64_t *coordinates) {
     }
 }
 
-extern "C" int ec_line3_relation(int operation, const std::int64_t *coordinates) {
-    try {
+extern "C" int ec_line3_relation(int operation, std::size_t count, const std::int64_t *coordinates) {
+    if (!coordinates || !count || count != comparison_spatial::line_count(operation)) return -2;
+    if (!comparison_spatial::lines(operation, coordinates)) return -3;
+    return checked_query([&]() -> int {
         const ::Line3d first(point3(coordinates), point3(coordinates + 3));
         const ::Point3d third = point3(coordinates + 6);
         if (operation == 0) return first.contains(third) ? 1 : 0;
@@ -804,15 +807,14 @@ extern "C" int ec_line3_relation(int operation, const std::int64_t *coordinates)
             case 2: return first.isSkew(second) ? 1 : 0;
             case 3: return first.intersects(second);
             case 4: return first.isCoincident(second) ? 1 : 0;
-            default: return -3;
+            default: return -2;
         }
-    } catch (...) {
-        return -2;
-    }
+    });
 }
 
-extern "C" int ec_segment3_relation(int operation, const std::int64_t *coordinates) {
-    try {
+extern "C" int ec_segment3_relation(int operation, std::size_t count, const std::int64_t *coordinates) {
+    if (!coordinates || !count || count != comparison_spatial::segment_count(operation)) return -2;
+    return checked_query([&]() -> int {
         const ::Segment3d first(point3(coordinates), point3(coordinates + 3));
         const ::Point3d third = point3(coordinates + 6);
         if (operation == 0) return first.contains(third) ? 1 : 0;
@@ -821,16 +823,17 @@ extern "C" int ec_segment3_relation(int operation, const std::int64_t *coordinat
             case 1: return first.intersects(second);
             case 2: return first.isCoincident(second) ? 1 : 0;
             case 3: return first.isCoplanar(second) ? 1 : 0;
-            default: return -3;
+            default: return -2;
         }
-    } catch (...) {
-        return -2;
-    }
+    });
 }
 
-extern "C" int ec_plane3_relation(int operation, const std::int64_t *coordinates) {
-    try {
+extern "C" int ec_plane3_relation(int operation, std::size_t count, const std::int64_t *coordinates) {
+    if (!coordinates || !count || count != comparison_spatial::plane_count(operation)) return -2;
+    if ((operation == 2 || operation == 3) && !comparison_spatial::direction(coordinates + 9)) return -3;
+    return checked_query([&]() -> int {
         const ::Plane3d first(point3(coordinates), point3(coordinates + 3), point3(coordinates + 6));
+        if (first.normal().isZero()) return -3;
         const ::Point3d fourth = point3(coordinates + 9);
         if (operation == 0) return first.contains(fourth) ? 1 : 0;
         if (operation == 1) {
@@ -843,46 +846,52 @@ extern "C" int ec_plane3_relation(int operation, const std::int64_t *coordinates
         if (operation == 4) return first.contains(::Segment3d(fourth, fifth)) ? 1 : 0;
         if (operation == 5) return first.intersects(::Segment3d(fourth, fifth));
         const ::Plane3d second(fourth, fifth, point3(coordinates + 15));
+        if (second.normal().isZero()) return -3;
         if (operation == 6) return first.isParallel(second) ? 1 : 0;
         if (operation == 7) return first.intersects(second);
-        return -3;
-    } catch (...) {
         return -2;
-    }
+    });
 }
 
-extern "C" double ec_point3_distance(const std::int64_t *coordinates) {
-    try {
-        return numeric(point3(coordinates).distance(point3(coordinates + 3)));
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_point3_distance_projection(
+    std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 6 || !out) return -2;
+    return checked_query([&]() -> int {
+        return project_metric(point3(coordinates).distance(point3(coordinates + 3)), out);
+    });
 }
 
-extern "C" double ec_line3_point_distance(const std::int64_t *coordinates) {
-    try {
-        return numeric(::Line3d(point3(coordinates), point3(coordinates + 3)).distance(point3(coordinates + 6)));
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_line3_point_distance_projection(
+    std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 9 || !out) return -2;
+    if (!comparison_spatial::direction(coordinates)) return -3;
+    return checked_query([&]() -> int {
+        const ::Line3d line(point3(coordinates), point3(coordinates + 3));
+        return project_metric(line.distance(point3(coordinates + 6)), out);
+    });
 }
 
-extern "C" double ec_segment3_point_distance(const std::int64_t *coordinates) {
-    try {
-        return numeric(::Segment3d(point3(coordinates), point3(coordinates + 3))
-                           .distance(point3(coordinates + 6)));
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_segment3_point_distance_projection(
+    std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 9 || !out) return -2;
+    return checked_query([&]() -> int {
+        const auto start = point3(coordinates);
+        const auto query = point3(coordinates + 6);
+        // A collapsed native segment would project onto a zero direction.
+        if (!comparison_spatial::direction(coordinates))
+            return project_metric(start.distance(query), out);
+        return project_metric(::Segment3d(start, point3(coordinates + 3)).distance(query), out);
+    });
 }
 
-extern "C" double ec_plane3_point_distance(const std::int64_t *coordinates) {
-    try {
-        return numeric(::Plane3d(point3(coordinates), point3(coordinates + 3), point3(coordinates + 6))
-                           .distance(point3(coordinates + 9)));
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_plane3_point_distance_projection(
+    std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 12 || !out) return -2;
+    return checked_query([&]() -> int {
+        const ::Plane3d plane(point3(coordinates), point3(coordinates + 3), point3(coordinates + 6));
+        if (plane.normal().isZero()) return -3;
+        return project_metric(plane.distance(point3(coordinates + 9)), out);
+    });
 }
 
 extern "C" int ec_triangle3_relation(int operation, const std::int64_t *coordinates) {

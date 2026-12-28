@@ -116,4 +116,13 @@ int main() {
     assert(ec_circle2_segment_excess_sign(3, 6, cross) == -5);
     assert(remaining == -1);
     assert(ec_circle2_segment_excess_sign(3, 6, cross) == 1);
+    const int64_t plane[] = {0,0,0, 1,0,0, 0,1,0, 0,0,7};
+    remaining = 0;
+    assert(ec_line3_relation(0, 9, plane) == -5);
+    assert(remaining == -1);
+    assert(ec_line3_relation(0, 9, plane) == 0);
+    remaining = 0;
+    assert(ec_plane3_point_distance_projection(12, plane, &scalar) == -5);
+    assert(remaining == -1 && scalar == 5);
+    assert(ec_plane3_point_distance_projection(12, plane, &scalar) == 0 && scalar == 7);
 }

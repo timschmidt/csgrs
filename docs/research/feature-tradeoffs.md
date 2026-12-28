@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Spatial comparison queries (28 December 2026)
+
+**Keep support checks before native construction and division.** The
+[review](rustdoc-audit.md#spatial-comparison-queries-28-december-2026)
+reproduced three process exits on the parent. Retained spatial
+queries now build only the requested operands. Plane checks evaluate
+the exact normal. The comparison oracle and benchmark objects gained
+2,393 and 3,925 text bytes respectively against `699ea05ef` with the
+same x86-64 C++ release flags. Benchmark object data fell by 240 bytes.
+These are unlinked development objects. The comparison package is
+outside the shipped workspace. No latency or peak memory conclusion
+follows from these sizes. Revisit the checks if the external oracle
+changes its handling of collapsed geometry.
+
 ### Planar comparison metrics (28 December 2026)
 
 **Keep checked projections and singleton handling.** The

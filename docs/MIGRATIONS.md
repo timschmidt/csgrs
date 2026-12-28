@@ -5,6 +5,37 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Spatial comparison queries (2026-12-28)
+
+Replace the comparison harness's numeric Rust selectors with named
+calls from `exactcore_hyper_comparison::spatial`. Pass the indicated
+XYZ triples by value in a flat integer array. All queries return
+`Result<_, OracleError>`. Incidence predicates return a Boolean.
+Side and reported dimension return signed integers.
+
+| Former call and selector | New calls in selector order | Points |
+| --- | --- | --- |
+| `line3_relation` 0 | `line3_contains` | ABC |
+| 1–4 | `line3_parallel`, `line3_skew`, `line3_reported_dimension`, `line3_coincident` | ABCD |
+| `segment3_relation` 0 | `segment3_contains` | ABC |
+| 1–3 | `segment3_reported_dimension`, `segment3_coincident`, `segment3_coplanar` | ABCD |
+| `plane3_relation` 0–1 | `plane3_contains_point`, `plane3_side` | ABCD |
+| 2–5 | `plane3_contains_line`, `plane3_line_reported_dimension`, `plane3_contains_segment`, `plane3_segment_reported_dimension` | ABCDE |
+| 6–7 | `plane3_parallel`, `plane3_reported_dimension` | ABCDEF |
+
+Move `point3_distance`, `line3_point_distance`, `segment3_point_distance`
+and `plane3_point_distance` to `metrics` and append `_projection` to
+each name. Handle the result before using the binary64 value.
+A missing line direction or plane normal gives status −3. Equal
+segment endpoints use point distance.
+
+[C relation queries](../crates/comparisons/cpp/exactcore_oracle.h)
+take the exact scalar count between the selector and the coordinates.
+Remove padding from retained spatial fixtures too. For distance calls
+use the new names prefixed with `ec_` and pass count, coordinates and
+output pointer. Read the output only on status zero. See the
+[known dimension discrepancies](../crates/comparisons/INTEGRATION.md#spatial-comparison-queries).
+
 ## Planar comparison metrics (2026-12-28)
 
 In the standalone comparison harness import the named calls from

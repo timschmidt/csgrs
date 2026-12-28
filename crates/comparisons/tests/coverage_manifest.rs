@@ -325,6 +325,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
             "path-contained-segment" => {
                 Some("disk_penetration_preserves_distinct_segment_boundary_contacts")
             }
+            "segment-relations-3d" => Some("singleton_spatial_segment_reports_excess_dimension"),
             "segment-relations-2d" => Some("singleton_segment_contact_has_zero_dimension"),
             "matrix-adjugate-inverse" => Some("pivoted_observations_cannot_decide_singularity"),
             _ => None,
@@ -388,6 +389,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         "line-relations-2d",
         "segment-relations-2d",
         "circle-line-segment-2d",
+        "segment-relations-3d",
         "plane-relations-3d",
         "triangle-relations-3d",
         "polynomial-resultant",
@@ -442,6 +444,29 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     for symbol in declared {
         let wrappers: &[&str] = match symbol.as_str() {
             "ec_bivariate_resultant" => &["bivariate_resultant_eval"],
+            "ec_line3_relation" => &[
+                "line3_contains",
+                "line3_parallel",
+                "line3_skew",
+                "line3_reported_dimension",
+                "line3_coincident",
+            ],
+            "ec_segment3_relation" => &[
+                "segment3_contains",
+                "segment3_reported_dimension",
+                "segment3_coincident",
+                "segment3_coplanar",
+            ],
+            "ec_plane3_relation" => &[
+                "plane3_contains_point",
+                "plane3_side",
+                "plane3_contains_line",
+                "plane3_line_reported_dimension",
+                "plane3_contains_segment",
+                "plane3_segment_reported_dimension",
+                "plane3_parallel",
+                "plane3_reported_dimension",
+            ],
             "ec_line2_relation" => &[
                 "line2_orientation",
                 "line2_contains",
@@ -655,11 +680,11 @@ fn august_suite_inventory_reconciles_with_the_headline() {
 }
 
 /// A call in another suite cannot justify credit for a particular file.
-/// Each planar metric has one direct Rust wrapper named after the C
+/// Each metric has one direct Rust wrapper named after the C
 /// entry point. Check those calls in every listed test and benchmark
 /// source. This textual check does not establish runtime correctness.
 #[test]
-fn planar_metrics_are_called_in_each_credited_source() {
+fn metrics_are_called_in_each_credited_source() {
     let root = project_root();
     let metrics = c_oracle_symbols(&fs::read_to_string(root.join("src/metrics.rs")).unwrap());
     assert!(!metrics.is_empty());

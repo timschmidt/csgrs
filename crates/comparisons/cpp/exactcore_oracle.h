@@ -117,13 +117,30 @@ int ec_segment2_point_distance_projection(size_t count, const int64_t *coordinat
 
 int ec_orientation3(const int64_t *coordinates);
 double ec_volume3(const int64_t *coordinates);
-int ec_line3_relation(int operation, const int64_t *coordinates);
-int ec_segment3_relation(int operation, const int64_t *coordinates);
-int ec_plane3_relation(int operation, const int64_t *coordinates);
-double ec_point3_distance(const int64_t *coordinates);
-double ec_line3_point_distance(const int64_t *coordinates);
-double ec_segment3_point_distance(const int64_t *coordinates);
-double ec_plane3_point_distance(const int64_t *coordinates);
+/* Consecutive XYZ triples. Count is the exact number of integers.
+ * Line AB with C (9) tests membership (0). With CD (12) test
+ * parallelism (1), skew (2), dimension (3) or coincidence (4).
+ * Segment AB with C (9) tests membership (0). With CD (12) test
+ * dimension (1), coincidence (2) or coplanarity (3).
+ * Plane ABC with D (12) tests membership (0) or side (1). With
+ * line DE (15), test containment (2) or dimension (3). With segment
+ * DE (15), test containment (4) or dimension (5). With plane DEF
+ * (18), test parallelism (6) or dimension (7).
+ * Booleans are 0 or 1. A side can also be -1. Native dimensions
+ * range from -1 to 2 and can misreport singletons or plane pairs.
+ * Invalid pointer/count/selector -2, zero direction or normal -3,
+ * exception -4, caught allocation failure -5.
+ * Distances take two points (6), endpoints then query (9), or
+ * plane triple then query (12). Singleton segments use their sole
+ * point. Only status 0 writes a finite double. Nonfinite projection
+ * gives -7 and unresolved nearest-even rounding gives -8. */
+int ec_line3_relation(int operation, size_t count, const int64_t *coordinates);
+int ec_segment3_relation(int operation, size_t count, const int64_t *coordinates);
+int ec_plane3_relation(int operation, size_t count, const int64_t *coordinates);
+int ec_point3_distance_projection(size_t count, const int64_t *coordinates, double *out);
+int ec_line3_point_distance_projection(size_t count, const int64_t *coordinates, double *out);
+int ec_segment3_point_distance_projection(size_t count, const int64_t *coordinates, double *out);
+int ec_plane3_point_distance_projection(size_t count, const int64_t *coordinates, double *out);
 int ec_triangle3_relation(int operation, const int64_t *coordinates);
 
 int ec_polynomial_eval(const int64_t *coefficients, size_t coefficient_count, int64_t x, OracleTextReceiver out);

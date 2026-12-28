@@ -397,6 +397,37 @@ enclosure outside this bound gives −8. The adapter writes neither
 coordinate until both succeed. Finite nonzero projections can still
 lose information, as shown by the distinct lines x = 2⁵³ and x = 2⁵³+1.
 
+## Spatial comparison queries
+
+Use [spatial](src/spatial.rs) for incidence, side and intersection
+dimension and [metrics](src/metrics.rs) for binary64 distance samples.
+Pass integer XYZ triples in order. A line needs two distinct points.
+A plane needs three points whose exact cross product is nonzero.
+For example, the XY vectors (M,M−1) and (M−1,M−2) with M = 2⁶³ − 1
+give a negative unit normal along Z. Converting first to binary64
+would lose that plane. Both one-shot and retained queries check each
+requested support. They accept only the coordinate count for the query.
+
+Three old distance calls terminated the process on division by zero.
+The [regressions](tests/geometry_3d.rs) use (3,4,12) twice and the
+origin as query. Line distance now fails with status −3. Closed segment
+distance uses the sole endpoint and returns 13. The third input uses
+the origin, (1,2,3) and (2,4,6) for a plane. Both distance and incidence
+return −3. Distances follow the [same enclosure and error
+rules](#planar-metrics) as planar projections. Prepared benchmark
+distance fixtures use fixed proper supports and observe the native
+expression directly.
+
+Keep dimension observations separate from geometric expectations.
+For (1,0,0) as a singleton inside the closed segment from the origin
+to (3,0,0), the only common point has dimension zero. Hyperlimit
+classifies endpoint contact in either order. CORE reports dimension
+one in both orders, for equal singletons and for a singleton in the
+XY plane. It also reports −1 for identical planes and 2 for the XY
+and YZ planes through the origin. The active tests preserve those
+observations alongside the ignored plane equality checks. Do not
+use these comparisons to certify topology.
+
 ## Planar metrics
 
 The [metric adapter](src/metrics.rs) borrows consecutive integer XY

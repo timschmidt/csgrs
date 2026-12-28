@@ -26,6 +26,7 @@
 #include "exactcore_bench.h"
 #include "linear_inputs.h"
 #include "line2_inputs.h"
+#include "spatial_inputs.h"
 
 /*
  * This file is deliberately benchmark-specific. The correctness oracle keeps
@@ -958,174 +959,118 @@ ec_benchmark_fixture *volume3_fixture(const std::int64_t *coordinates) {
   });
 }
 
-struct Lines3 {
-  ::Point3d a;
-  ::Point3d b;
-  ::Point3d c;
-  ::Point3d d;
-  ::Line3d first;
-  ::Line3d second;
-
-  explicit Lines3(const std::int64_t *coordinates)
-      : a(point3(coordinates[0], coordinates[1], coordinates[2])),
-        b(point3(coordinates[3], coordinates[4], coordinates[5])),
-        c(point3(coordinates[6], coordinates[7], coordinates[8])),
-        d(point3(coordinates[9], coordinates[10], coordinates[11])),
-        first(a, b), second(c, d) {}
-};
+// Spatial fixtures capture only the operands consumed by the selector.
+// The callers validate the integer count before entering these constructors.
+::Point3d point3(const std::int64_t *p) {
+  return point3(p[0], p[1], p[2]);
+}
 
 ec_benchmark_fixture *line3_relation_fixture(int operation,
-                                             const std::int64_t *coordinates,
+                                             const std::int64_t *p,
                                              int expected) {
-  const std::shared_ptr<Lines3> state(new Lines3(coordinates));
-  switch (operation) {
-  case 0:
-    return fixture([state, expected]() {
-      const bool result = state->first.contains(state->c);
-      observe_relation(result, expected);
+  if (!comparison_spatial::lines(operation, p)) return 0;
+  const ::Line3d first(point3(p), point3(p + 3));
+  const auto c = point3(p + 6);
+  if (operation == 0)
+    return fixture([first, c, expected]() {
+      observe_relation(first.contains(c), expected);
     });
+  const ::Line3d second(c, point3(p + 9));
+  switch (operation) {
   case 1:
-    return fixture([state, expected]() {
-      const bool result = state->first.isParallel(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.isParallel(second), expected);
     });
   case 2:
-    return fixture([state, expected]() {
-      const bool result = state->first.isSkew(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.isSkew(second), expected);
     });
   case 3:
-    return fixture([state, expected]() {
-      const int result = state->first.intersects(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.intersects(second), expected);
     });
   case 4:
-    return fixture([state, expected]() {
-      const bool result = state->first.isCoincident(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.isCoincident(second), expected);
     });
   default:
     return 0;
   }
 }
 
-struct Segments3 {
-  ::Point3d a;
-  ::Point3d b;
-  ::Point3d c;
-  ::Point3d d;
-  ::Segment3d first;
-  ::Segment3d second;
-
-  explicit Segments3(const std::int64_t *coordinates)
-      : a(point3(coordinates[0], coordinates[1], coordinates[2])),
-        b(point3(coordinates[3], coordinates[4], coordinates[5])),
-        c(point3(coordinates[6], coordinates[7], coordinates[8])),
-        d(point3(coordinates[9], coordinates[10], coordinates[11])),
-        first(a, b), second(c, d) {}
-};
-
-ec_benchmark_fixture *
-segment3_relation_fixture(int operation, const std::int64_t *coordinates,
-                          int expected) {
-  const std::shared_ptr<Segments3> state(new Segments3(coordinates));
-  switch (operation) {
-  case 0:
-    return fixture([state, expected]() {
-      const bool result = state->first.contains(state->c);
-      observe_relation(result, expected);
+ec_benchmark_fixture *segment3_relation_fixture(int operation,
+                                                const std::int64_t *p,
+                                                int expected) {
+  const ::Segment3d first(point3(p), point3(p + 3));
+  const auto c = point3(p + 6);
+  if (operation == 0)
+    return fixture([first, c, expected]() {
+      observe_relation(first.contains(c), expected);
     });
+  const ::Segment3d second(c, point3(p + 9));
+  switch (operation) {
   case 1:
-    return fixture([state, expected]() {
-      const int result = state->first.intersects(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.intersects(second), expected);
     });
   case 2:
-    return fixture([state, expected]() {
-      const bool result = state->first.isCoincident(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.isCoincident(second), expected);
     });
   case 3:
-    return fixture([state, expected]() {
-      const bool result = state->first.isCoplanar(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.isCoplanar(second), expected);
     });
   default:
     return 0;
   }
 }
-
-struct Plane3State {
-  ::Point3d a;
-  ::Point3d b;
-  ::Point3d c;
-  ::Point3d d;
-  ::Point3d e;
-  ::Point3d f;
-  ::Plane3d first;
-  ::Line3d line;
-  ::Segment3d segment;
-  ::Plane3d second;
-
-  explicit Plane3State(const std::int64_t *coordinates)
-      : a(point3(coordinates[0], coordinates[1], coordinates[2])),
-        b(point3(coordinates[3], coordinates[4], coordinates[5])),
-        c(point3(coordinates[6], coordinates[7], coordinates[8])),
-        d(point3(coordinates[9], coordinates[10], coordinates[11])),
-        e(point3(coordinates[12], coordinates[13], coordinates[14])),
-        f(point3(coordinates[15], coordinates[16], coordinates[17])),
-        first(a, b, c), line(d, e), segment(d, e), second(d, e, f) {}
-};
 
 ec_benchmark_fixture *plane3_relation_fixture(int operation,
-                                              const std::int64_t *coordinates,
+                                              const std::int64_t *p,
                                               int expected) {
-  const std::shared_ptr<Plane3State> state(new Plane3State(coordinates));
-  switch (operation) {
-  case 0:
-    return fixture([state, expected]() {
-      const bool result = state->first.contains(state->d);
-      observe_relation(result, expected);
+  const ::Plane3d first(point3(p), point3(p + 3), point3(p + 6));
+  if (first.normal().isZero()) return 0;
+  const auto d = point3(p + 9);
+  if (operation == 0)
+    return fixture([first, d, expected]() {
+      observe_relation(first.contains(d), expected);
     });
-  case 1:
-    return fixture([state, expected]() {
-      const CORE::Expr value = state->first.apply(state->d);
-      const int result = CORE::sign(value);
-      observe_relation(result, expected);
+  if (operation == 1)
+    return fixture([first, d, expected]() {
+      observe_relation(CORE::sign(first.apply(d)), expected);
     });
-  case 2:
-    return fixture([state, expected]() {
-      const bool result = state->first.contains(state->line);
-      observe_relation(result, expected);
+  const auto e = point3(p + 12);
+  if (operation == 2 || operation == 3) {
+    if (!comparison_spatial::direction(p + 9)) return 0;
+    const ::Line3d line(d, e);
+    if (operation == 2)
+      return fixture([first, line, expected]() {
+        observe_relation(first.contains(line), expected);
+      });
+    return fixture([first, line, expected]() {
+      observe_relation(first.intersects(line), expected);
     });
-  case 3:
-    return fixture([state, expected]() {
-      const int result = state->first.intersects(state->line);
-      observe_relation(result, expected);
-    });
-  case 4:
-    return fixture([state, expected]() {
-      const bool result = state->first.contains(state->segment);
-      observe_relation(result, expected);
-    });
-  case 5:
-    return fixture([state, expected]() {
-      const int result = state->first.intersects(state->segment);
-      observe_relation(result, expected);
-    });
-  case 6:
-    return fixture([state, expected]() {
-      const bool result = state->first.isParallel(state->second);
-      observe_relation(result, expected);
-    });
-  case 7:
-    return fixture([state, expected]() {
-      const int result = state->first.intersects(state->second);
-      observe_relation(result, expected);
-    });
-  default:
-    return 0;
   }
+  if (operation == 4 || operation == 5) {
+    const ::Segment3d segment(d, e);
+    if (operation == 4)
+      return fixture([first, segment, expected]() {
+        observe_relation(first.contains(segment), expected);
+      });
+    return fixture([first, segment, expected]() {
+      observe_relation(first.intersects(segment), expected);
+    });
+  }
+  const ::Plane3d second(d, e, point3(p + 15));
+  if (second.normal().isZero()) return 0;
+  if (operation == 6)
+    return fixture([first, second, expected]() {
+      observe_relation(first.isParallel(second), expected);
+    });
+  return fixture([first, second, expected]() {
+    observe_relation(first.intersects(second), expected);
+  });
 }
 
 struct Triangle3State {
@@ -1206,29 +1151,12 @@ ec_benchmark_fixture *point3_distance_fixture(const std::int64_t *coordinates) {
   });
 }
 
-ec_benchmark_fixture *
-line3_point_distance_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<Lines3> state(new Lines3(coordinates));
-  return fixture([state]() {
-    const CORE::Expr result = state->first.distance(state->c);
-    benchmark_observe(result);
-  });
-}
-
-ec_benchmark_fixture *
-segment3_point_distance_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<Segments3> state(new Segments3(coordinates));
-  return fixture([state]() {
-    const CORE::Expr result = state->first.distance(state->c);
-    benchmark_observe(result);
-  });
-}
-
-ec_benchmark_fixture *
-plane3_point_distance_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<Plane3State> state(new Plane3State(coordinates));
-  return fixture([state]() {
-    const CORE::Expr result = state->first.distance(state->d);
+// Fixed distance fixtures below use a nonzero direction or normal.
+template <typename Support>
+ec_benchmark_fixture *point_distance_fixture(const Support &support,
+                                             const ::Point3d &query) {
+  return fixture([support, query]() {
+    const CORE::Expr result = support.distance(query);
     benchmark_observe(result);
   });
 }
@@ -1238,9 +1166,9 @@ ec_benchmark_fixture *geometry3_fixture(const std::string &id) {
                                              3, 17, -2, 4,  5, 19};
   static const std::int64_t points[] = {0, 0, 0, 3, 4, 12};
   static const std::int64_t line_distance[] = {0, 0,  0,  13, 2, 1,
-                                               3, 17, -2, 0,  0, 0};
+                                               3, 17, -2};
   static const std::int64_t plane_distance[] = {0, 0, 0,  13, 0, 0, 0, 17, 0,
-                                                3, 4, 12, 0,  0, 0, 0, 0,  0};
+                                                3, 4, 12};
 
   if (is(id, "geometry3.orientation"))
     return orientation3_fixture(tetrahedron);
@@ -1249,13 +1177,16 @@ ec_benchmark_fixture *geometry3_fixture(const std::string &id) {
   if (is(id, "geometry3.point_distance"))
     return point3_distance_fixture(points);
   if (is(id, "geometry3.line_point_distance")) {
-    return line3_point_distance_fixture(line_distance);
+    const auto *p = line_distance;
+    return point_distance_fixture(::Line3d(point3(p), point3(p + 3)), point3(p + 6));
   }
   if (is(id, "geometry3.segment_point_distance")) {
-    return segment3_point_distance_fixture(line_distance);
+    const auto *p = line_distance;
+    return point_distance_fixture(::Segment3d(point3(p), point3(p + 3)), point3(p + 6));
   }
   if (is(id, "geometry3.plane_point_distance")) {
-    return plane3_point_distance_fixture(plane_distance);
+    const auto *p = plane_distance;
+    return point_distance_fixture(::Plane3d(point3(p), point3(p + 3), point3(p + 6)), point3(p + 9));
   }
   return 0;
 }
@@ -1612,11 +1543,14 @@ ec_benchmark_relation_new(int family, int operation,
     case 2:
       return count == 8 ? segment2_relation_fixture(operation, coordinates, expected) : 0;
     case 3:
-      return count == 12 ? line3_relation_fixture(operation, coordinates, expected) : 0;
+      if (!count || count != comparison_spatial::line_count(operation)) return 0;
+      return line3_relation_fixture(operation, coordinates, expected);
     case 4:
-      return count == 12 ? segment3_relation_fixture(operation, coordinates, expected) : 0;
+      if (!count || count != comparison_spatial::segment_count(operation)) return 0;
+      return segment3_relation_fixture(operation, coordinates, expected);
     case 5:
-      return count == 18 ? plane3_relation_fixture(operation, coordinates, expected) : 0;
+      if (!count || count != comparison_spatial::plane_count(operation)) return 0;
+      return plane3_relation_fixture(operation, coordinates, expected);
     default:
       return 0;
     }
