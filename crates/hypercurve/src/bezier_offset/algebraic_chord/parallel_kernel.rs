@@ -12,6 +12,8 @@ impl BezierAlgebraicChord2 {
     /// zero, so the authored endpoint is the complete finite contact set.
     /// Endpoint and tangent boxes are only sufficient certificates: an
     /// unresolved enclosure falls through to the general incidence kernel.
+    /// A resource failure in the recursive direction frame or tangent
+    /// coefficient lifts stops the proof before any geometric fallback.
     pub(crate) fn parallel_tangent_cross_sign_on_region_range(
         &self,
         parallel: &BezierParallel2,
@@ -692,33 +694,19 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             let mut recursive_cross = None;
             let mut source_sign = represented_source_sign;
             if source_sign.is_none()
-                && let Classification::Decided(Some(frame)) =
+                && let Some(frame) = decided!(crate::policy::optional_specialization(
                     direction_authority.recursive_projective_endpoints_with_direction(strict)?
+                ), Ok)
             {
                 let [start, end] = frame.direction_endpoints;
-                let Some((direction_x, direction_y, _)) = end.difference_numerators(&start) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
-                let field = direction_x.field();
-                let Some(tangent_x) =
-                    recursive_quadratic_real_polynomial(&field, tangent_x_coefficients)
-                else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
-                let Some(tangent_y) =
-                    recursive_quadratic_real_polynomial(&field, tangent_y_coefficients)
-                else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
-                let Some(cross) = recursive_quadratic_polynomial_scale(&tangent_y, &direction_x)
-                    .and_then(|first| {
-                        recursive_quadratic_polynomial_scale(&tangent_x, &direction_y).and_then(
-                            |second| recursive_quadratic_polynomial_combine(&first, &second, true),
-                        )
-                    })
-                else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
+                let field = start.denominator.field();
+                let (direction_x, direction_y, _) =
+                    decided!(chord_product(&field, end.difference_numerators(&start)), Ok);
+                let tangent_x = decided!(recursive_quadratic_real_polynomial(&field, tangent_x_coefficients), Ok);
+                let tangent_y = decided!(recursive_quadratic_real_polynomial(&field, tangent_y_coefficients), Ok);
+                let first = decided!(chord_product(&field, recursive_quadratic_polynomial_scale(&tangent_y, &direction_x)), Ok);
+                let second = decided!(chord_product(&field, recursive_quadratic_polynomial_scale(&tangent_x, &direction_y)), Ok);
+                let cross = decided!(recursive_linear_coefficient(recursive_quadratic_polynomial_combine(&first, &second, true)), Ok);
                 if unit_covers_range {
                     source_sign = decided!(recursive_quadratic_open_unit_bernstein_sign(&cross),Ok);
                 }
@@ -1373,9 +1361,12 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         // reduced axis degree, while products can require another division.
         let (incidence, source_weight, tangent_cross, tangent_dot, coordinate_differences) =
             match (|| {
-                let real = |coefficients: &[Real]| {
-                    recursive_quadratic_real_polynomial(&field, coefficients)
-                        .ok_or(UncertaintyReason::StorageUnavailable)
+                let real = |coefficients: &[Real]| match recursive_quadratic_real_polynomial(
+                    &field,
+                    coefficients,
+                ) {
+                    Classification::Decided(row) => Ok(row),
+                    Classification::Uncertain(reason) => Err(reason),
                 };
                 let add = |first: &[RecursiveQuadraticValue],
                            second: &[RecursiveQuadraticValue]| {

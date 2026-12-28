@@ -5399,6 +5399,51 @@ text attributed to HyperBREP fell by 4,560–4,867 bytes across three
 probes. These are development binaries. Recheck scalar allocation
 and dispatch after changes to basis or root isolation storage.
 
+### Recursive coefficient lifts (28 December 2026)
+
+Keep the [typed coefficient lifts](rustdoc-audit.md#recursive-coefficient-lifts-28-december-2026).
+The rational weight and squared speed can both be constant. Failure
+to reserve either row says nothing about whether an exact contact
+exists. The projective image also needs fallible storage for its
+leading term. Four unchanged fixtures covering tangent signs, trimmed
+chords, fixed distances and circle overlap had identical dispatch
+records against `beca2d42b` under both policies.
+
+In the six-step `successive_operations` extruded L profile control,
+all 60 alternating pairs retained the same certified checks, geometry,
+3,382,267 allocated bytes and 19,426 allocation calls per chain.
+Median chain times moved from 33.24 to 33.41 ms over the first
+20 pairs and 33.52 to 34.09 ms over the next 40 on CPU 3 during
+concurrent builds. This polygon control does not measure recursive
+lift cost. GNU text for this development client grew from 19,072,238
+to 19,076,594 bytes. Shipped size and a timing bound for deep
+coefficient towers remain unmeasured. Revisit the extra work checks
+when measuring those towers.
+
+### Tangents at odd crossings (28 December 2026)
+
+Keep the separate [derivative proof](rustdoc-audit.md#recursive-coefficient-lifts-28-december-2026).
+A triple root formerly supplied a false transversality certificate.
+Even contacts and crossings of degree at most two use the existing
+evidence. Higher-degree crossings share one derivative per line
+query. The new proof needs temporary real coefficients and can
+report unavailable storage. Reconsider sharing the signed polynomial
+with root isolation if high-degree workloads warrant it.
+
+The combined build retained the same four dispatch traces as
+`beca2d42b`. GNU text in the development chain client reached
+19,081,066 bytes. A first comparison found four extra live bytes
+before each step. Holding the executable fixed and adding four
+characters to the raw output path reproduced all four bytes.
+Changing just the executable name did not affect the measurement.
+
+With equal-length output paths, all six steps matched in geometry,
+certification, allocation counts, traffic, live bytes and peak growth.
+Median parent and combined times were 19.50 and 19.42 ms over
+20 alternating pairs and 19.51 and 19.39 ms over 40 more.
+Compare within each run only. Background load varied between
+runs and the polygon control cannot measure tangent proof cost.
+
 ### Recursive polynomial storage (28 December 2026)
 
 Keep the [fallible coefficient rows and Bernstein controls](rustdoc-audit.md#recursive-polynomial-storage-and-sign-proofs-28-december-2026).

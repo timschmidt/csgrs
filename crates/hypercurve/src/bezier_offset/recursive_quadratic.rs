@@ -318,23 +318,28 @@ pub(super) fn recursive_quadratic_closed_unit_bernstein_sign(
     })
 }
 
-/// Lift real power coefficients as field constants. An empty input denotes the singleton zero
-/// polynomial. A refused row or unavailable constant gives `None`.
+/// Embed ascending real powers as constants in the selected field, keeping
+/// trailing zeros. Empty input denotes one zero coefficient. Each constant
+/// belongs to this field by construction. A refused row or constant reports
+/// unavailable storage, and interrupted work takes precedence over either.
 pub(super) fn recursive_quadratic_real_polynomial(
     field: &RecursiveQuadraticField,
     coefficients: &[Real],
-) -> Option<Vec<RecursiveQuadraticValue>> {
-    let Classification::Decided(mut row) = crate::storage::workspace(coefficients.len().max(1))
-    else {
-        return None;
-    };
-    if coefficients.is_empty() {
-        row.push(field.constant(Real::zero())?);
-    }
-    for coefficient in coefficients {
-        row.push(field.constant(coefficient.clone())?);
-    }
-    Some(row)
+) -> Classification<Vec<RecursiveQuadraticValue>> {
+    crate::policy::classify_with_work(|| {
+        let mut row = decided!(crate::storage::workspace(coefficients.len().max(1)));
+        if coefficients.is_empty() {
+            row.push(decided!(recursive_linear_coefficient(
+                field.constant(Real::zero())
+            )));
+        }
+        for coefficient in coefficients {
+            row.push(decided!(recursive_linear_coefficient(
+                field.constant(coefficient.clone())
+            )));
+        }
+        Classification::Decided(row)
+    })
 }
 
 /// Scale each coefficient in its own field, preserving order, trailing
@@ -2385,7 +2390,8 @@ pub(super) fn recursive_projective_polynomial_parameters(
 /// retained recursive projective point coordinate. Collinear range clipping
 /// uses the chord's certified monotone axis, so this single coordinate
 /// equation is sufficient and avoids constructing independent Cartesian
-/// images for a deep endpoint.
+/// images for a deep endpoint. A refused coordinate or weight lift
+/// stops the projection before the optional candidate search.
 pub(crate) fn recursive_projective_point_rational_axis_parameters(
     point: &CurvePoint2,
     source: &RationalBezier2,
@@ -2430,15 +2436,17 @@ pub(crate) fn recursive_projective_point_rational_axis_parameters(
         Axis2::X => &point.x,
         Axis2::Y => &point.y,
     };
-    let Some((mut equation, mut weight)) = (|| {
-        let source_axis = recursive_quadratic_real_polynomial(&field, source_axis)?;
-        let weight = recursive_quadratic_real_polynomial(&field, &source.weight)?;
-        let equation = recursive_quadratic_polynomial_combine(
+    let source_axis = decided!(recursive_quadratic_real_polynomial(&field, source_axis), Ok);
+    let mut weight = decided!(
+        recursive_quadratic_real_polynomial(&field, &source.weight),
+        Ok
+    );
+    let Some(mut equation) = (|| {
+        recursive_quadratic_polynomial_combine(
             &recursive_quadratic_polynomial_scale(&source_axis, &point.denominator)?,
             &recursive_quadratic_polynomial_scale(&weight, point_axis)?,
             true,
-        )?;
-        Some((equation, weight))
+        )
     })() else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };

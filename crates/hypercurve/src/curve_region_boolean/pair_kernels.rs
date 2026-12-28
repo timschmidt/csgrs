@@ -1882,6 +1882,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         // Each neighboring fragment contributes at most one endpoint.
         let matched = &mut [false; 2][..mapped_endpoints.len()];
         let mut contacts = self.pair_workspace(pair, finite_contacts.len())?;
+        let mut tangent_sign = target.line_contact_tangent_signs(&support_line, &self.data.policy);
         for contact in finite_contacts {
             let mut match_index = None;
             for (index, (parameter, _, _)) in mapped_endpoints.iter().enumerate() {
@@ -1903,10 +1904,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
             };
             matched[match_index] = true;
             let (_, chord_parameter, point) = &mapped_endpoints[match_index];
-            let chord_cross_target = match contact.crossing_direction() {
-                Some(BezierLineCrossingDirection::NegativeToPositive) => RealSign::Positive,
-                Some(BezierLineCrossingDirection::PositiveToNegative) => RealSign::Negative,
-                None => RealSign::Zero,
+            let Some(chord_cross_target) =
+                self.optional_carrier_predicate(pair, target_index, tangent_sign(&contact))?
+            else {
+                return Ok(None);
             };
             let tangent_cross_sign = orient_tangent_cross_sign(chord_cross_target, chord_is_first);
             let target_parameter = CurveParameter2::from(contact.parameter().clone());

@@ -1171,18 +1171,22 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// degree and preserves the sign of the original circle residual.
     /// In particular, an irrational-weight conic retains a quadratic tangent
     /// equation instead of a quartic whose repeated root needs another
-    /// coefficient-field projection.
+    /// coefficient-field projection. A missing circular support or unusable
+    /// weight sign permits general incidence. A resource failure in the
+    /// support test or a refused source lift stops the caller.
     pub(in crate::bezier_offset) fn recursive_rational_circle_incidence_polynomial(
         &self,
         other: &RationalBezier2,
         frame: &BezierRecursiveCircleFrame2,
         policy: &CurveContext,
-    ) -> CurveResult<Option<Vec<RecursiveQuadraticValue>>> {
-        let support = match policy.strict_predicate_pass(|| {
-            crate::arc_bezier::rational_bezier_circular_arc(other, policy)
-        })? {
-            Classification::Decided(Some(support)) => support,
-            Classification::Decided(None) | Classification::Uncertain(_) => return Ok(None),
+    ) -> CurveResult<Classification<Option<Vec<RecursiveQuadraticValue>>>> {
+        let Some(support) = decided!(
+            crate::policy::optional_specialization(policy.strict_predicate_pass(|| {
+                crate::arc_bezier::rational_bezier_circular_arc(other, policy)
+            })?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
         let field = &frame.field;
         let source = other.homogeneous_power_basis()?;
@@ -1191,9 +1195,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         {
             Some(RealSign::Positive) => Real::one(),
             Some(RealSign::Negative) => Real::from(-1_i8),
-            Some(RealSign::Zero) | None => return Ok(None),
+            Some(RealSign::Zero) | None => return Ok(crate::policy::decided_after_work(None)),
         };
-        Ok((|| {
+        let Some((x_factor, y_factor, constant)) = (|| {
             let two = field.constant(Real::from(2))?;
             let denominator = &frame.center.denominator;
             let denominator_squared = denominator.multiply(denominator)?;
@@ -1218,9 +1222,23 @@ impl BezierAlgebraicCuspSemicircle2 {
                         - support.center().y() * support.center().y()
                         - self.radial_distance() * self.radial_distance(),
                 )?)?)?;
-            let x = recursive_quadratic_real_polynomial(field, &source.x_numerator)?;
-            let y = recursive_quadratic_real_polynomial(field, &source.y_numerator)?;
-            let weight = recursive_quadratic_real_polynomial(field, &source.weight)?;
+            Some((x_factor, y_factor, constant))
+        })() else {
+            return Ok(crate::policy::decided_after_work(None));
+        };
+        let x = decided!(
+            recursive_quadratic_real_polynomial(field, &source.x_numerator),
+            Ok
+        );
+        let y = decided!(
+            recursive_quadratic_real_polynomial(field, &source.y_numerator),
+            Ok
+        );
+        let weight = decided!(
+            recursive_quadratic_real_polynomial(field, &source.weight),
+            Ok
+        );
+        let polynomial = (|| {
             let incidence = recursive_quadratic_polynomial_combine(
                 &recursive_quadratic_polynomial_combine(
                     &recursive_quadratic_polynomial_scale(&x, &x_factor)?,
@@ -1231,7 +1249,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                 false,
             )?;
             recursive_quadratic_polynomial_scale_real(&incidence, &weight_sign)
-        })())
+        })();
+        Ok(crate::policy::decided_after_work(polynomial))
     }
 
     /// Proves that the supporting circles have only one common point.
@@ -2506,7 +2525,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         let field = frame.field.clone();
         let circular_incidence =
             if unit_target_speed && let BezierParallelSource2::Rational(curve) = other.source() {
-                self.recursive_rational_circle_incidence_polynomial(curve, &frame, policy)?
+                decided!(
+                    self.recursive_rational_circle_incidence_polynomial(curve, &frame, policy)?,
+                    Ok
+                )
             } else {
                 None
             };
@@ -2518,17 +2540,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "circular-radical-axis",
             );
         }
-        let Some((
-            base,
-            projection,
-            circle,
-            selected_half_plane,
-            diameter,
-            radius_squared_denominator,
-            tangent_cross_source,
-            tangent_dot_source,
-            weight,
-        )) = (|| {
+        let Some(assembled) = (|| {
             let real =
                 |coefficients: &[Real]| recursive_quadratic_real_polynomial(&field, coefficients);
             let add = |first: &[RecursiveQuadraticValue], second: &[RecursiveQuadraticValue]| {
@@ -2550,13 +2562,13 @@ impl BezierAlgebraicCuspSemicircle2 {
                 recursive_quadratic_polynomial_scale(polynomial, scale)
             };
 
-            let x = real(source.x_numerator)?;
-            let y = real(source.y_numerator)?;
-            let weight = real(source_weight)?;
-            let tangent_x = real(&differential.tangent_x)?;
-            let tangent_y = real(&differential.tangent_y)?;
+            let x = decided!(real(source.x_numerator), Some);
+            let y = decided!(real(source.y_numerator), Some);
+            let weight = decided!(real(source_weight), Some);
+            let tangent_x = decided!(real(&differential.tangent_x), Some);
+            let tangent_y = decided!(real(&differential.tangent_y), Some);
             let speed_squared: Arc<[_]> = if unit_target_speed {
-                real(&[Real::one()])?
+                decided!(real(&[Real::one()]), Some)
             } else {
                 add(
                     &multiply(&tangent_x, &tangent_x)?,
@@ -2670,7 +2682,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             let radius_squared_scale =
                 &radius_squared * &frame.normal_denominator * &frame.normal_denominator;
             let radius_squared_denominator = BezierRecursiveQuadraticParallelExpression2::new(
-                real(&[Real::zero()])?,
+                decided!(real(&[Real::zero()]), Some),
                 scale(
                     &scale_value(&weight_squared_denominator, &anchor_denominator)?,
                     &radius_squared_scale,
@@ -2705,7 +2717,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 )?,
                 speed_squared.clone(),
             );
-            Some((
+            Some(Classification::Decided((
                 base,
                 projection,
                 circle,
@@ -2715,11 +2727,21 @@ impl BezierAlgebraicCuspSemicircle2 {
                 tangent_cross_source,
                 tangent_dot_source,
                 weight,
-            ))
-        })()
-        else {
+            )))
+        })() else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
+        let (
+            base,
+            projection,
+            circle,
+            selected_half_plane,
+            diameter,
+            radius_squared_denominator,
+            tangent_cross_source,
+            tangent_dot_source,
+            weight,
+        ) = decided!(assembled, Ok);
         let direct_pair_fast_path = if unit_target_speed || !self.uses_selected_radial_frame() {
             None
         } else {

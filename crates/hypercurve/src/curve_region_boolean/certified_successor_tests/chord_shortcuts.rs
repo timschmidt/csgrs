@@ -601,3 +601,85 @@ fn owned_chord_endpoint_keeps_residual_root() {
         assert_same_point(owned.point.as_ref().unwrap(), &pt!(0, 0).into(), &policy);
     }
 }
+
+/// The loop follows (4t, 4t³(t−1)) and returns along y=0. The first
+/// contact has parallel tangents despite the odd root. The second is
+/// transverse and reverses its cross sign when operands are exchanged.
+#[test]
+fn shared_image_endpoints_distinguish_simple_and_triple_roots() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided_ok(crate::BezierAlgebraicChord2::try_new(
+            pt!(4, 0).into(),
+            pt!(0, 0).into(),
+            &policy,
+        ));
+        let target = RationalBezier2::try_new(
+            vec![pt!(0, 0), pt!(1, 0), pt!(2, 0), pt!(3, -1), pt!(4, 0)],
+            vec![Real::one(); 5],
+        )
+        .unwrap();
+        let cap = material_loop(
+            &policy,
+            vec![
+                BezierSplitFragment2::Materialized {
+                    start: BezierParameter2::Exact(Real::zero()),
+                    end: BezierParameter2::Exact(Real::one()),
+                    curve: BezierSubcurve2::Rational(target.clone()),
+                },
+                BezierSplitFragment2::AlgebraicChord(chord.clone()),
+            ],
+        );
+        let context = CurveRegionBooleanContext::try_new(&cap, &cap, &policy).unwrap();
+        for (first, second, chord_index, arc_index) in [(0, 3, 3, 0), (1, 2, 1, 2)] {
+            let pair = context
+                .data
+                .pairs
+                .iter()
+                .find(|p| p.first_carrier_index == first && p.second_carrier_index == second)
+                .unwrap();
+            let query = || {
+                policy.strict_predicate_pass(|| {
+                    context.algebraic_chord_shared_image_endpoint_pair_result(
+                        pair,
+                        &chord,
+                        chord_index,
+                        &target,
+                        arc_index,
+                    )
+                })
+            };
+            let result = retry(query, "shared-image-endpoints").unwrap().unwrap();
+            assert!(result.blockers.is_empty() && result.overlaps.is_empty());
+            assert_eq!(result.contacts.len(), 2);
+            let arc = &context.data.carriers[arc_index];
+            for (parameter, expected) in [
+                (&arc.start, RealSign::Zero),
+                (
+                    &arc.end,
+                    if first == chord_index {
+                        RealSign::Negative
+                    } else {
+                        RealSign::Positive
+                    },
+                ),
+            ] {
+                let contact = result
+                    .contacts
+                    .iter()
+                    .find(|c| {
+                        if first == arc_index {
+                            &c.first_parameter == parameter
+                        } else {
+                            &c.second_parameter == parameter
+                        }
+                    })
+                    .unwrap();
+                assert_eq!(contact.tangent_cross_sign, Some(expected));
+                assert_eq!(
+                    contact.is_certified_transverse(),
+                    expected != RealSign::Zero
+                );
+            }
+        }
+    }
+}

@@ -66185,6 +66185,85 @@ Local evidence branch `rustdoc-recursive-rows-20261228` at
 `edbc8f1d9754dd08299d9f7cee548a9e2e9956f4` retains `docs/evidence/2026-12-28-recursive-rows`
 (176 files, 890,569 bytes, digest `93db27533e9f23d1998f2cbd64728165ce802c4ea028c926e0a7bb33cc8fd355`).
 
+## Recursive coefficient lifts (28 December 2026)
+
+At `beca2d42b`, refusing the single unit-weight row of the rational
+zero-offset fixed-distance system lost the storage reason. Reviewed
+Hypercurve under P6, P8–9, P14–20 and P35–37. A real coefficient
+embeds as a constant in any selected field. The lift now reports
+storage refusal and checks for stopped work before publishing a row.
+The empty polynomial still supplies one zero. Other rows keep all
+trailing zeros. Both fixed-distance branches, coordinate projection,
+point incidence, circle and chord equations, tangent signs, monotone
+queries and inverse projective charts consume that result directly.
+No public signature changed.
+
+Read `crates/hypercurve/src/bezier_offset/algebraic_chord/rational_kernel.rs`
+throughout. Followed retained supports and orientation, weight and
+control-hull guards, the quadratic crossing bracket, endpoint exclusion,
+collinearity, finite clipping, tangent evidence and exact line replay.
+A strict sign change implies a simple root for a nonzero polynomial
+of degree at most two. The same inference fails on a general rational
+chart. The source (3t, (2t−1)³) crosses y = 0 at t = 1/2 with tangent
+(3, 0). The exact-line path reported a positive cross product there.
+The archived cubic reproducer failed after the lift repair.
+
+For the unit chart write H for the oriented homogeneous line equation
+normalized by the sign of the weight W. At an incidence root the
+derivative of H/|W| is H′/|W|. For higher-degree crossings sign H′
+strictly at the selected parameter, preparing its coefficients once
+per line query. Preserve the sign transition for winding. The chord
+and shared endpoint paths request the actual tangent sign. An
+inconclusive optional proof on a rational pair leaves transversality
+uncertified. Resource failures remain terminal. The derivative test
+assumes a pole-free chart and a contact on that same oriented line.
+
+Added regressions for chord reversal, negative gauges, a simple and a
+triple crossing on one quartic, the unit root of 5(2t²−1)³, and both
+operand orders of a closed quartic with one tangent endpoint. Checked
+storage refusal on both coefficient tables, exhaustion after preparing
+the derivative and exact retry. For coefficient lifts exercised a
+cancelled reservation, both fixed-distance branches, a trimmed chord,
+extended tangent range, the four initial projective rows and a radical
+axis. The first new circle assertion checked structural zero. Corrected
+the test to check all three coefficient signs in the selected field
+and retained the exact overlap and traversal checks.
+
+Other reviews are partial. In `bezier_offset.rs` checked the parallel
+point visitor and the chord contact fields. In `bezier_offset/` reviewed
+the lift and axis equation in `recursive_quadratic.rs`, fixed distances
+in `parallel.rs`, chart conversion and signs in `recursive_field.rs`,
+the tangent fallback and parallel assembly in
+`algebraic_chord/parallel_kernel.rs`, and radical-axis and target
+assembly in `cusp_semicircle/rational_kernel.rs`. Checked their fixtures
+in `conversion_tests.rs`. Traced line incidence and contact replay
+through `bezier_parameter.rs`, `bezier_topology.rs`,
+`rational_bezier_general.rs`, `rational_bezier_general/intersections.rs`,
+`curve_region_boolean/pair_kernels.rs` and the endpoint cases in
+`curve_region_boolean/certified_successor_tests/chord_shortcuts.rs`.
+This does not resolve all optional arithmetic or all contact consumers.
+
+The combined revision passed 141 focused default tests, 145 all-feature
+debug tests and 150 all-feature release tests, 21 doctests and 26
+downstream HyperBRep tests. The groups overlap. All four original
+dispatch traces matched. See the [profile comparisons](feature-tradeoffs.md#tangents-at-odd-crossings-28-december-2026)
+for the path-length control, timings and development size. Checked
+formatting, Hypercurve all-target all-feature Clippy and default and
+all-feature public and private Rustdoc with warnings denied. The
+expanded library harness documented 3,545 of 3,545 tests. The entire
+source scan found literal docs on 102,476 of 104,297 declarations,
+plus 1,818 inner module docs and three README inclusions. Checked
+1,265 block-local declarations, updated interval locations and
+verified 115 integration digests. Full semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived sources, commands, 40 failed checks, four controls
+and separate probes. No fresh upstream execution or new CORE finding.
+
+Local evidence branch `rustdoc-lift-20261228` at
+`6f6667f5059dd4e88bcc916c48d7bfb099bb0c45` retains `docs/evidence/2026-12-28-lift`
+(166 files, 907,255 bytes, digest `eb30b35fad09283a3bbbc9dfcc0b78dc9732c5e4b38ecb55c31d863abcabb858`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66926,14 +67005,14 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [recursive polynomial storage](#recursive-polynomial-storage-and-sign-proofs-28-december-2026),
-follow refused real lifts through the tangent-cross fallback in
-`algebraic_chord/parallel_kernel.rs` and the fixed-distance branches in
-`bezier_offset/parallel.rs`. Check temporary polynomial arithmetic in
-the monotone pullback before the coefficient lift. Preserve the actual
-reduction error from Hypersolve products over symbolic leading
-coefficients through the optional side predicate. Check repeated
-speed reduction when building joint bases.
+After [recursive coefficient lifts](#recursive-coefficient-lifts-28-december-2026),
+check crossing direction versus tangent evidence on analytic parallels
+in `curve_region_boolean/pair_kernels.rs` and `bezier_offset/parallel.rs`.
+Review the unchecked real control and contact buffers in the chord
+rational kernel and temporary polynomial arithmetic before the monotone
+lift. Preserve the actual reduction error from Hypersolve products over
+symbolic leading coefficients through optional side predicates and
+projective Horner products. Check repeated speed reduction in joint bases.
 Continue reconciling partial reviews
 with whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain

@@ -1219,6 +1219,16 @@ fn chord_parallel_monotonicity_covers_the_retained_parameter_range() {
         .unwrap() else {
             panic!("the exact horizontal chord must construct");
         };
+        let extended =
+            CurveParameterRange2::new_validated(Real::one().into(), Real::from(3).into());
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, || {
+                chord
+                    .parallel_tangent_cross_sign_on_region_range(&parallels[0], &extended, &policy)
+                    .unwrap()
+            }),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
         for (chord, orientation) in [
             (chord.clone(), RealSign::Positive),
             (chord.reversed(), RealSign::Negative),
@@ -4000,14 +4010,42 @@ fn recursive_row_bernstein_refusal() {
 fn recursive_row_real_refusal() {
     let field = crate::test_support::decided(recursive_rational_base(vec![])).unwrap();
     let empty = || recursive_quadratic_real_polynomial(&field, &[]);
-    assert!(crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(1, empty).is_none());
-    let zero = empty().unwrap();
+    assert!(matches!(
+        crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(1, empty),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
+    let zero = crate::test_support::decided(empty());
     assert_eq!(zero.len(), 1);
     assert!(zero[0].field().same_field(&field) && zero[0].is_coefficientwise_stored_zero());
     let lift =
         || recursive_quadratic_real_polynomial(&field, &[-r!(1 / 2), Real::one(), Real::zero()]);
-    assert!(crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, lift).is_none());
-    let row = lift().unwrap();
+    assert!(matches!(
+        crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, lift),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
+    crate::test_support::after_denial(|| {
+        assert!(matches!(
+            lift(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        ));
+    });
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let cancel = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
+        assert!(matches!(
+            crate::storage::interrupt_workspace_for::<RecursiveQuadraticValue, _>(
+                3,
+                0,
+                Some(cancel.clone()),
+                lift
+            ),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        ));
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let row = crate::test_support::decided(lift());
     let scale = || recursive_quadratic_polynomial_scale_real(&row, &Real::from(-2));
     assert!(crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, scale).is_none());
     let scaled = scale().unwrap();
@@ -4085,10 +4123,14 @@ fn recursive_row_pipeline() {
         let minus_two = field.constant(Real::from(-2)).unwrap();
         let pipeline = || {
             crate::evaluate_under(policy, || {
-                let x = recursive_quadratic_real_polynomial(&field, &[Real::one(), -Real::one()])
-                    .unwrap();
-                let y = recursive_quadratic_real_polynomial(&field, &[Real::zero(), Real::one()])
-                    .unwrap();
+                let x = crate::test_support::decided(recursive_quadratic_real_polynomial(
+                    &field,
+                    &[Real::one(), -Real::one()],
+                ));
+                let y = crate::test_support::decided(recursive_quadratic_real_polynomial(
+                    &field,
+                    &[Real::zero(), Real::one()],
+                ));
                 let row = compose_bivariate_homogeneous_polynomial(
                     &p,
                     &x,
@@ -25653,11 +25695,10 @@ fn analytic_axis_predicates_replay_local_polynomial_roots() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let Classification::Decided(parameters) = recursive_projective_polynomial_parameters(
             &field,
-            recursive_quadratic_real_polynomial(
+            crate::test_support::decided(recursive_quadratic_real_polynomial(
                 &field,
                 &[-half.clone(), Real::zero(), Real::zero(), Real::one()],
-            )
-            .unwrap(),
+            )),
             SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
             &policy,
         )
@@ -25754,11 +25795,11 @@ fn recursive_circle_queries_preserve_tangent_scale_and_local_roots() {
                     Arc::get_mut(&mut system).unwrap().direct_pair_fast_path = None;
                 }
                 let parameter = if local_parameter {
-                    let defining = recursive_quadratic_real_polynomial(
-                        &system.field,
-                        &[Real::from(-2_i8), Real::zero(), Real::one()],
-                    )
-                    .unwrap();
+                    let defining =
+                        crate::test_support::decided(recursive_quadratic_real_polynomial(
+                            &system.field,
+                            &[Real::from(-2_i8), Real::zero(), Real::one()],
+                        ));
                     let mut parameters = policy
                         .bounded_exact_predicate_pass(|| {
                             recursive_quadratic_polynomial_local_parameters(
@@ -26155,7 +26196,10 @@ fn recursive_parallel_expression_signs_keep_the_selected_speed_sheet() {
         assert!(!system.unit_target_speed);
         assert!(system.projection.is_none());
         let polynomial = |coefficients: &[Real]| {
-            recursive_quadratic_real_polynomial(&system.field, coefficients).unwrap()
+            crate::test_support::decided(recursive_quadratic_real_polynomial(
+                &system.field,
+                coefficients,
+            ))
         };
         let defining = polynomial(&[
             Real::from(-1_i8),
@@ -26364,7 +26408,10 @@ fn recursive_parallel_expression_signs_reject_poles_and_zero_speed() {
             else {
                 panic!("the formal field does not consume the query parameter")
             };
-            let defining = recursive_quadratic_real_polynomial(&system.field, &defining).unwrap();
+            let defining = crate::test_support::decided(recursive_quadratic_real_polynomial(
+                &system.field,
+                &defining,
+            ));
             let parameters = policy
                 .bounded_exact_predicate_pass(|| {
                     recursive_quadratic_polynomial_local_parameters(
@@ -26430,9 +26477,10 @@ fn recursive_polynomial_predicates_reuse_the_retained_field_relation() {
         field.constant(Real::zero()).unwrap(),
         field.constant(Real::one()).unwrap(),
     ];
-    let multiplier =
-        recursive_quadratic_real_polynomial(&field, &[Real::one(), Real::from(2_i8), Real::one()])
-            .unwrap();
+    let multiplier = crate::test_support::decided(recursive_quadratic_real_polynomial(
+        &field,
+        &[Real::one(), Real::from(2_i8), Real::one()],
+    ));
     let multiple = recursive_quadratic_polynomial_multiply(&relation, &multiplier).unwrap();
     let tiny = Real::from(2_i8).powi_i64(-600).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -26537,8 +26585,10 @@ fn recursive_polynomial_queries_reuse_a_selected_proper_factor() {
         field.constant(Real::zero()).unwrap(),
         field.constant(Real::one()).unwrap(),
     ];
-    let outside_factor =
-        recursive_quadratic_real_polynomial(&field, &[Real::from(-2_i8), Real::one()]).unwrap();
+    let outside_factor = crate::test_support::decided(recursive_quadratic_real_polynomial(
+        &field,
+        &[Real::from(-2_i8), Real::one()],
+    ));
     let defining = recursive_quadratic_polynomial_multiply(&factor, &outside_factor).unwrap();
     let tiny = Real::from(2_i8).powi_i64(-600).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -26558,6 +26608,28 @@ fn recursive_polynomial_queries_reuse_a_selected_proper_factor() {
             };
             let root = parameter.as_recursive_projective().unwrap();
             assert!(root.polynomial_authority().is_some());
+            // For v=t, the inverse chart is (-v)/(-1). Clearing the
+            // denominator of a quartic retains every coefficient unchanged.
+            let authority = root.polynomial_authority().unwrap();
+            let identity = || {
+                authority.projective_image_coefficients(
+                    &[Real::zero(), Real::one()],
+                    &[Real::one(), Real::zero()],
+                )
+            };
+            for (len, skip) in [(2, 0), (2, 1), (1, 0), (1, 1)] {
+                assert!(matches!(
+                    crate::storage::interrupt_workspace_for::<RecursiveQuadraticValue, _>(
+                        len, skip, None, identity
+                    ),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ));
+            }
+            let image = crate::test_support::decided(identity());
+            assert_eq!(image.len(), authority.coefficients.len());
+            for (actual, expected) in image.iter().zip(authority.coefficients.iter()) {
+                assert!(actual.subtract(expected).unwrap().is_structurally_zero());
+            }
             let denied = hypersolve::work_budget::with_budget(crate::WorkBudget::ZERO, || {
                 hypersolve::work_budget::consume(crate::WorkKind::RootRefinement, 1).unwrap_err();
                 for sign in [
@@ -26889,8 +26961,10 @@ fn recursive_polynomial_refinement_reuses_certified_bounds_and_identity() {
             &CurveContext::STRICT,
         )
         .unwrap();
-        let query =
-            recursive_quadratic_real_polynomial(&extended, &[-midpoint, Real::one()]).unwrap();
+        let query = crate::test_support::decided(recursive_quadratic_real_polynomial(
+            &extended,
+            &[-midpoint, Real::one()],
+        ));
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
         let embedded_query = || current.recursive_polynomial_sign_joined(&query, &policy);
@@ -27803,9 +27877,9 @@ fn recursive_polynomial_crossing_signs_survive_exact_midpoint_collapse() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for gauge in [Real::one(), Real::from(-1_i8)] {
             for already_collapsed in [false, true] {
-                let coefficients =
-                    recursive_quadratic_real_polynomial(&field, &[-&half * &gauge, gauge.clone()])
-                        .unwrap();
+                let coefficients = crate::test_support::decided(
+                    recursive_quadratic_real_polynomial(&field, &[-&half * &gauge, gauge.clone()]),
+                );
                 let (start_sign, end_sign) = if gauge == Real::one() {
                     (RealSign::Negative, RealSign::Positive)
                 } else {
@@ -33981,6 +34055,11 @@ fn trimmed_chord_rational_system_preserves_refusal_and_retries() {
                     ));
                 });
                 assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+                // The vertical target needs a linear homogeneous y row.
+                assert!(matches!(
+                    crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(2, prepare),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ));
                 let Classification::Decided(Some(system)) = prepare() else {
                     panic!("the target and support admit a shared field");
                 };
@@ -37823,6 +37902,26 @@ fn pair_radial_circle_retains_rational_circle_components() {
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let circle = independent_pair_radial_unit_circle(&policy);
+        let frame =
+            crate::test_support::decided(circle.recursive_circle_frame_authority(&policy).unwrap())
+                .unwrap();
+        let axis = || {
+            circle
+                .recursive_rational_circle_incidence_polynomial(&quarter_circle, &frame, &policy)
+                .unwrap()
+        };
+        // On the same supporting circle, the radical axis equation
+        // vanishes identically. A refused quadratic lift cannot prove that.
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, axis),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        let equation = crate::test_support::decided(axis()).unwrap();
+        assert_eq!(equation.len(), 3);
+        assert_eq!(
+            recursive_quadratic_polynomial_is_identically_zero(&equation, &policy).unwrap(),
+            Classification::Decided(true)
+        );
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps,
             contacts: unexpected_contacts,
@@ -50498,7 +50597,8 @@ fn local_parallel_endpoint_clipping_reuses_a_coefficient_root() {
             one,
         ))
         .unwrap();
-        let coefficients = recursive_quadratic_real_polynomial(&field, &polynomial).unwrap();
+        let coefficients =
+            crate::test_support::decided(recursive_quadratic_real_polynomial(&field, &polynomial));
         let RecursiveQuadraticField::Base(base) = &field else {
             unreachable!();
         };
@@ -50776,11 +50876,10 @@ fn recursive_parameter_projection_preserves_refusal_before_cache_publication_and
     let field =
         crate::test_support::decided(RecursiveQuadraticField::base(vec![], unit.clone(), unit))
             .unwrap();
-    let polynomial = recursive_quadratic_real_polynomial(
+    let polynomial = crate::test_support::decided(recursive_quadratic_real_polynomial(
         &field,
         &[Real::from(-1_i8), Real::zero(), Real::from(2_i8)],
-    )
-    .unwrap();
+    ));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let roots = recursive_quadratic_polynomial_local_parameters(
             &field,
@@ -50879,11 +50978,10 @@ fn recursive_parameter_projection_preserves_roots_through_refinement_and_charts(
         .into_iter()
         .flat_map(|policy| gauges.iter().map(move |gauge| (policy, gauge)))
     {
-        let polynomial = recursive_quadratic_real_polynomial(
+        let polynomial = crate::test_support::decided(recursive_quadratic_real_polynomial(
             &field,
             &[-&half * gauge, Real::zero(), gauge.clone()],
-        )
-        .unwrap();
+        ));
         let roots = recursive_quadratic_polynomial_local_parameters(
             &field,
             &polynomial,
@@ -51070,9 +51168,10 @@ fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries(
         one,
     ))
     .unwrap();
-    let polynomial =
-        recursive_quadratic_real_polynomial(&field, &[-half.clone(), Real::zero(), Real::one()])
-            .unwrap();
+    let polynomial = crate::test_support::decided(recursive_quadratic_real_polynomial(
+        &field,
+        &[-half.clone(), Real::zero(), Real::one()],
+    ));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let roots = recursive_quadratic_polynomial_local_parameters(
             &field,
@@ -52270,6 +52369,36 @@ fn recursive_projective_center_projects_complete_nonlinear_fixed_distance() {
             else {
                 panic!("the shallow recursive center must construct");
             };
+            // Both rational charts have unit weight. The zero offset uses a unit
+            // speed placeholder, while the displaced line has speed² = (1+2t)².
+            let system = || {
+                parallel
+                    .recursive_fixed_distance_system(
+                        &parallel,
+                        &center_parameter,
+                        &setback_squared,
+                        &CurveParameterRange2::unit(),
+                        &policy,
+                    )
+                    .unwrap()
+            };
+            let speed = if parallel.distance() == &Real::zero() {
+                (1, 1)
+            } else {
+                (3, 0)
+            };
+            for (len, skip) in [(1, 0), speed] {
+                assert!(
+                    matches!(
+                        crate::storage::interrupt_workspace_for::<RecursiveQuadraticValue, _>(
+                            len, skip, None, system,
+                        ),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    ),
+                    "distance {} row {len} skip {skip}",
+                    parallel.distance()
+                );
+            }
             let endpoint = CurveParameter2::from_recursive_projective(center_parameter.clone());
             let Classification::Decided(cuts) = parallel
                 .fixed_distance_incidence_from_recursive_parameter(
@@ -64316,6 +64445,49 @@ fn point_equation_faces() {
                 assert_eq!(snapshot.correlation_summary().approximation_events, 0);
             }
             assert_eq!(run(), Classification::Decided(Some(expected)));
+        }
+    }
+}
+
+/// The regular cubic (3t,(2t−1)³) crosses y=0 at t=1/2. Its
+/// derivative (3,0) is parallel to the chord in both traversals.
+#[test]
+fn cubic_chord_crossing_preserves_parallel_tangents() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = crate::test_support::decided_ok(BezierAlgebraicChord2::try_new(
+            pt!(0, 0).into(),
+            pt!(3, 0).into(),
+            &policy,
+        ));
+        for gauge in [Real::one(), Real::from(-3)] {
+            let source = RationalBezier2::try_new(
+                vec![pt!(0, -1), pt!(1, 1), pt!(2, -1), pt!(3, 1)],
+                vec![gauge; 4],
+            )
+            .unwrap();
+            for chord in [chord.clone(), chord.reversed()] {
+                let intersections = crate::test_support::decided_ok(chord.rational_intersections(
+                    &source,
+                    &CurveParameterRange2::unit(),
+                    None,
+                    &policy,
+                ));
+                let BezierAlgebraicChordRationalIntersections2::Contacts(contacts) = intersections
+                else {
+                    panic!("one isolated intersection");
+                };
+                let [contact] = contacts.as_slice() else {
+                    panic!("one isolated intersection");
+                };
+                assert_eq!(
+                    contact
+                        .other_parameter
+                        .same_value(&CurveParameter2::from(r!(1 / 2)), &policy)
+                        .unwrap(),
+                    Classification::Decided(true)
+                );
+                assert_eq!(contact.tangent_cross_sign, RealSign::Zero);
+            }
         }
     }
 }

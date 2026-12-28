@@ -2778,6 +2778,8 @@ impl BezierParallel2 {
     /// center parameter without projecting that center to an ordinary scalar.
     /// The center-speed root is selected once under STRICT; candidate-speed
     /// squaring remains enumeration-only and is replayed for every root.
+    /// Lifting weight and squared speed into the center field preserves
+    /// storage and work failures even for unit polynomials at zero offset.
     pub(super) fn recursive_fixed_distance_system(
         &self,
         center_parallel: &Self,
@@ -2834,13 +2836,11 @@ impl BezierParallel2 {
             let source = self.source_power_basis()?;
             let unit = [Real::one()];
             let source_weight = source.weight.unwrap_or(&unit);
-            let Some(source_weight) = recursive_quadratic_real_polynomial(&field, source_weight)
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let Some(speed_squared) = recursive_quadratic_real_polynomial(&field, &unit) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let source_weight = decided!(
+                recursive_quadratic_real_polynomial(&field, source_weight),
+                Ok
+            );
+            let speed_squared = decided!(recursive_quadratic_real_polynomial(&field, &unit), Ok);
             return Ok(Classification::Decided(
                 BezierRecursiveFixedDistanceSystem2 {
                     field,
@@ -2944,14 +2944,14 @@ impl BezierParallel2 {
         let unit = [Real::one()];
         let source_weight = source.weight.unwrap_or(&unit);
         let candidate_speed_squared = parallel_speed_squared_polynomial(self.differential()?);
-        let Some((source_weight, candidate_speed_squared)) = (|| {
-            Some((
-                recursive_quadratic_real_polynomial(&field, source_weight)?,
-                recursive_quadratic_real_polynomial(&field, &candidate_speed_squared)?,
-            ))
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let source_weight = decided!(
+            recursive_quadratic_real_polynomial(&field, source_weight),
+            Ok
+        );
+        let candidate_speed_squared = decided!(
+            recursive_quadratic_real_polynomial(&field, &candidate_speed_squared),
+            Ok
+        );
         let Some(incidence) = (|| {
             let rational = recursive_quadratic_polynomial_combine(
                 &recursive_quadratic_polynomial_scale(&center_term, &center_speed)?,

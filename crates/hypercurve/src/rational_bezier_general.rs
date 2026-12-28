@@ -2914,6 +2914,53 @@ impl RationalBezier2 {
         exact_line_contact_relation_from_bernstein_distances(weighted_distances, policy)
     }
 
+    /// Sign the oriented line direction crossed with this curve's derivative
+    /// at contacts from `relation_to_line_with_contacts` on the same unit chart.
+    /// Even roots have zero derivative. Odd roots of degree at most two
+    /// are simple, but higher odd multiplicities can also have zero derivative.
+    ///
+    /// Write the oriented line equation as H/|W|. At H = 0 its derivative
+    /// has the sign of H′. Build H′ only for higher-degree crossings and
+    /// reuse it for this line. The derivative sign excludes preview and
+    /// terminal approximations. Failed storage or sign proofs stop the query
+    /// without discarding the separate crossing evidence used for winding.
+    pub(crate) fn line_contact_tangent_signs<'a>(
+        &'a self,
+        line: &'a LineSeg2,
+        policy: &'a CurveContext,
+    ) -> impl FnMut(&crate::BezierLineContact) -> CurveResult<Classification<RealSign>> + 'a {
+        let mut derivative = None;
+        move |contact| {
+            crate::policy::evaluate_carrier_fact(&policy.strict_counterpart(), |policy| {
+                let direction = match (contact.kind(), contact.crossing_direction()) {
+                    (BezierLineContactKind::Tangent, None) => {
+                        return Ok(Classification::Decided(RealSign::Zero));
+                    }
+                    (BezierLineContactKind::Crossing, Some(direction)) => direction,
+                    _ => return Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
+                };
+                if self.degree() <= 2 {
+                    return Ok(Classification::Decided(match direction {
+                        BezierLineCrossingDirection::NegativeToPositive => RealSign::Positive,
+                        BezierLineCrossingDirection::PositiveToNegative => RealSign::Negative,
+                    }));
+                }
+                let coefficients = match &derivative {
+                    Some(row) => row,
+                    None => {
+                        let weight =
+                            decided!(self.denominator_sign(&CurveParameterRange2::unit()), Ok);
+                        let distances =
+                            decided!(self.homogeneous_line_distances(line, weight, policy), Ok);
+                        let powers = bernstein_to_power_coefficients(distances)?;
+                        derivative.insert(decided!(derivative_power_polynomial(&powers), Ok))
+                    }
+                };
+                signed_coefficients_at_parameter(coefficients, contact.parameter(), policy)
+            })
+        }
+    }
+
     /// Form Bernstein coefficients for the oriented line test in homogeneous
     /// coordinates. Normalize by the certified denominator sign so crossing
     /// directions agree with the affine chart. Preserve known line endpoints

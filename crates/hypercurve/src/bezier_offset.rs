@@ -13898,6 +13898,8 @@ impl BezierParallelPointQuery2<'_> {
     /// coefficient field. Homogeneous coordinates preserve their correlation;
     /// the common polynomial factor is the contact proof, and one oriented
     /// normal sign selects the authored offset without adjoining a speed root.
+    /// A failed lift of a weight, coordinate or tangent stops the query
+    /// before the visitor receives any candidates.
     fn visit_point_parameters(
         &self,
         point: &CurvePoint2,
@@ -13947,28 +13949,34 @@ impl BezierParallelPointQuery2<'_> {
                     .unwrap_or((&differential.tangent_x, &differential.tangent_y)),
             )
         };
-        let Some((equations, normal)) = (|| {
+        let Some(assembled) = (|| {
             let real = |values: &[Real]| recursive_quadratic_real_polynomial(&field, values);
             let multiply = recursive_quadratic_polynomial_multiply;
             let scale = recursive_quadratic_polynomial_scale;
             let add = |a: &[_], b: &[_]| recursive_quadratic_polynomial_combine(a, b, false);
             let subtract = |a: &[_], b: &[_]| recursive_quadratic_polynomial_combine(a, b, true);
-            let weight = real(weight)?;
+            let weight = decided!(real(weight), Some);
             // delta = D*W*(point - source), for the retained point (X/D,Y/D).
             let delta_x = subtract(
                 &scale(&weight, &point.x)?,
-                &scale(&real(source.x_numerator)?, &point.denominator)?,
+                &scale(
+                    &decided!(real(source.x_numerator), Some),
+                    &point.denominator,
+                )?,
             )?;
             let delta_y = subtract(
                 &scale(&weight, &point.y)?,
-                &scale(&real(source.y_numerator)?, &point.denominator)?,
+                &scale(
+                    &decided!(real(source.y_numerator), Some),
+                    &point.denominator,
+                )?,
             )?;
             let Some((x, y)) = tangent else {
-                return Some(([delta_x, delta_y], None));
+                return Some(Classification::Decided(([delta_x, delta_y], None)));
             };
             let speed = polynomial_add(&polynomial_multiply(x, x), &polynomial_multiply(y, y));
-            let x = real(x)?;
-            let y = real(y)?;
+            let x = decided!(real(x), Some);
+            let y = decided!(real(y), Some);
             let orthogonality = add(&multiply(&delta_x, &x)?, &multiply(&delta_y, &y)?)?;
             let weighted_distance = recursive_quadratic_polynomial_scale_real(
                 &scale(&weight, &point.denominator)?,
@@ -13985,10 +13993,14 @@ impl BezierParallelPointQuery2<'_> {
                 &subtract(&multiply(&delta_y, &x)?, &multiply(&delta_x, &y)?)?,
                 &weighted_distance,
             )?;
-            Some(([orthogonality, distance], Some((speed, orientation))))
+            Some(Classification::Decided((
+                [orthogonality, distance],
+                Some((speed, orientation)),
+            )))
         })() else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
+        let (equations, normal) = decided!(assembled, Ok);
         let common = match hypersolve::ordered_field_polynomial_gcd(
             &equations[0],
             &equations[1],

@@ -1456,6 +1456,9 @@ impl RationalBezier2 {
                 return Ok(Some(Classification::Uncertain(reason)));
             }
         };
+        // The affine coordinate graph proves the segment chart regular.
+        // A side change alone does not prove that the other tangent crosses it.
+        let mut tangent_sign = self.line_contact_tangent_signs(line.line(), policy);
         for contact in contacts {
             let source_parameter = contact.parameter().clone();
             let parameter = match source_parameter
@@ -1468,7 +1471,43 @@ impl RationalBezier2 {
                 }
                 Classification::Uncertain(_) => source_parameter,
             };
-            let Some(parameter_value) = parameter.scalar() else {
+            let (other_parameter, point) = if let Some(parameter_value) = parameter.scalar() {
+                let point = match self.point_at_classified(parameter_value, policy) {
+                    Classification::Decided(point) => point,
+                    Classification::Uncertain(reason) => {
+                        return Ok(Some(Classification::Uncertain(reason)));
+                    }
+                };
+                let other_parameter = if other.exact_linear_parameterization_line().is_some() {
+                    let coordinate = match parameter_graph.axis {
+                        Axis2::X => point.x(),
+                        Axis2::Y => point.y(),
+                    };
+                    let mapped = ((coordinate - &parameter_graph.origin) / &parameter_graph.scale)?;
+                    match in_closed_unit_interval(&mapped, policy) {
+                        Some(true) => BezierParameter2::Exact(mapped),
+                        Some(false) => continue,
+                        None => {
+                            return Ok(Some(Classification::Uncertain(
+                                UncertaintyReason::Ordering,
+                            )));
+                        }
+                    }
+                } else {
+                    match unique_point_incidence_parameter(other, &point, policy) {
+                        Classification::Decided(Some(parameter)) => parameter,
+                        Classification::Decided(None) => {
+                            return Ok(Some(Classification::Uncertain(
+                                UncertaintyReason::Predicate,
+                            )));
+                        }
+                        Classification::Uncertain(reason) => {
+                            return Ok(Some(Classification::Uncertain(reason)));
+                        }
+                    }
+                };
+                (other_parameter, CurvePoint2::from(point))
+            } else {
                 let root = parameter_root_representation(&parameter, policy)?;
                 let candidate = match conic_parameter_candidate(
                     &root.polynomial_coefficients,
@@ -1509,53 +1548,21 @@ impl RationalBezier2 {
                         }
                     }
                 };
-                replayed.push(RationalBezierIntersectionContact2 {
-                    first_parameter: parameter,
-                    second_parameter: mapped,
-                    point,
-                    certified_transverse: contact.kind() == BezierLineContactKind::Crossing,
-                    tangent_cross_sign: None,
-                });
-                continue;
+                (mapped, point)
             };
-            let point = match self.point_at_classified(parameter_value, policy) {
-                Classification::Decided(point) => point,
+            let sign = match optional_predicate(tangent_sign(&contact)?) {
+                Classification::Decided(sign) => sign,
                 Classification::Uncertain(reason) => {
                     return Ok(Some(Classification::Uncertain(reason)));
-                }
-            };
-            let other_parameter = if other.exact_linear_parameterization_line().is_some() {
-                let coordinate = match parameter_graph.axis {
-                    Axis2::X => point.x(),
-                    Axis2::Y => point.y(),
-                };
-                let mapped = ((coordinate - &parameter_graph.origin) / &parameter_graph.scale)?;
-                match in_closed_unit_interval(&mapped, policy) {
-                    Some(true) => BezierParameter2::Exact(mapped),
-                    Some(false) => continue,
-                    None => {
-                        return Ok(Some(Classification::Uncertain(UncertaintyReason::Ordering)));
-                    }
-                }
-            } else {
-                match unique_point_incidence_parameter(other, &point, policy) {
-                    Classification::Decided(Some(parameter)) => parameter,
-                    Classification::Decided(None) => {
-                        return Ok(Some(Classification::Uncertain(
-                            UncertaintyReason::Predicate,
-                        )));
-                    }
-                    Classification::Uncertain(reason) => {
-                        return Ok(Some(Classification::Uncertain(reason)));
-                    }
                 }
             };
             replayed.push(RationalBezierIntersectionContact2 {
                 first_parameter: parameter,
                 second_parameter: other_parameter,
-                point: CurvePoint2::from(point),
-                certified_transverse: contact.kind() == BezierLineContactKind::Crossing,
-                tangent_cross_sign: None,
+                point,
+                certified_transverse: matches!(sign, Some(RealSign::Negative | RealSign::Positive)),
+                // Zero is independent of line traversal and operand order.
+                tangent_cross_sign: sign.filter(|s| *s == RealSign::Zero),
             });
         }
         Ok(Some(RationalBezierIntersectionContacts2::complete(
@@ -1980,5 +1987,117 @@ fn rational_shortcuts_preserve_an_enclosing_refusal() {
             CurveIntersectionCandidates2::NoIntersection
         );
         check_identity();
+    }
+}
+
+/// On y=2(2t−1)³(4t−1), both unit roots cross the line. Only
+/// t=1/4 is transverse. The signs persist through a negative gauge.
+#[test]
+fn line_crossings_separate_parity_from_tangency() {
+    use crate::test_support::{after_denial, decided, decided_ok};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let line =
+            RationalBezier2::try_new(vec![pt!(0, 0), pt!(4, 0)], vec![Real::one(); 2]).unwrap();
+        let support = line.exact_linear_parameterization_line().unwrap();
+        let source = RationalBezier2::try_new(
+            vec![pt!(0, 2), pt!(1, -3), pt!(2, 4), pt!(3, -5), pt!(4, 6)],
+            vec![Real::from(-2); 5],
+        )
+        .unwrap();
+        let BezierLineContactRelation::Contacts { contacts } =
+            decided(source.relation_to_line_with_contacts(&support, &policy))
+        else {
+            panic!("two crossings");
+        };
+        let [simple, triple] = contacts.as_slice() else {
+            panic!("two crossings")
+        };
+        assert_eq!(
+            simple.crossing_direction(),
+            Some(BezierLineCrossingDirection::PositiveToNegative)
+        );
+        assert_eq!(
+            triple.crossing_direction(),
+            Some(BezierLineCrossingDirection::NegativeToPositive)
+        );
+        let mut sign = source.line_contact_tangent_signs(&support, &policy);
+        for len in [5, 4] {
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<Real, _>(len, || sign(simple).unwrap()),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(decided_ok(sign(simple)), RealSign::Negative);
+        after_denial(|| {
+            assert_eq!(
+                sign(triple).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            )
+        });
+        assert_eq!(decided_ok(sign(triple)), RealSign::Zero);
+        let result = source
+            .exact_line_image_intersection_contacts(&line, &policy, None)
+            .unwrap()
+            .unwrap();
+        let RationalBezierIntersectionContacts2::Contacts(replayed) = decided(result) else {
+            panic!("two replayed contacts")
+        };
+        assert_eq!(replayed.len(), 2);
+        for (contact, t, transverse) in [
+            (&replayed[0], r!(1 / 4), true),
+            (&replayed[1], r!(1 / 2), false),
+        ] {
+            assert_eq!(contact.first_parameter().scalar(), Some(&t));
+            assert_eq!(contact.second_parameter().scalar(), Some(&t));
+            assert_eq!(contact.is_certified_transverse(), transverse);
+        }
+        assert_eq!(replayed[1].tangent_cross_sign(), Some(RealSign::Zero));
+    }
+}
+
+/// The unit root of 5(2t²−1)³ is irrational. Its sign transition
+/// is positive, but the derivative vanishes by the same defining relation.
+#[test]
+fn line_crossings_replay_a_selected_triple_root() {
+    use crate::test_support::{decided, decided_ok};
+    let source = RationalBezier2::try_new(
+        vec![
+            pt!(0, -5),
+            pt!(1, -5),
+            pt!(2, -3),
+            pt!(3, 1),
+            pt!(4, 3),
+            pt!(5, -5),
+            pt!(6, 5),
+        ],
+        vec![Real::one(); 7],
+    )
+    .unwrap();
+    let line = LineSeg2::try_new(pt!(0, 0), pt!(6, 0)).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let BezierLineContactRelation::Contacts { contacts } =
+            decided(source.relation_to_line_with_contacts(&line, &policy))
+        else {
+            panic!("one crossing");
+        };
+        let [contact] = contacts.as_slice() else {
+            panic!("one crossing")
+        };
+        assert_eq!(
+            contact.crossing_direction(),
+            Some(BezierLineCrossingDirection::NegativeToPositive)
+        );
+        assert_eq!(
+            decided_ok(signed_coefficients_at_parameter(
+                &[r!(-1), r!(0), r!(2)],
+                contact.parameter(),
+                &policy
+            )),
+            RealSign::Zero
+        );
+        assert_eq!(
+            decided_ok(source.line_contact_tangent_signs(&line, &policy)(contact)),
+            RealSign::Zero
+        );
     }
 }

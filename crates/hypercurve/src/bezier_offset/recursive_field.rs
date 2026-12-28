@@ -924,10 +924,7 @@ impl BezierRecursiveMonotoneParameter2 {
             composed = polynomial_add(&composed, &term);
         }
         let query = decided!(
-            recursive_linear_coefficient(recursive_quadratic_real_polynomial(
-                &self.system.field,
-                &composed
-            )),
+            recursive_quadratic_real_polynomial(&self.system.field, &composed),
             Ok
         );
         let mut context = RecursiveQuadraticOrderedFieldContext {
@@ -2232,39 +2229,53 @@ impl BezierRecursivePolynomialParameterAuthority2 {
 
     /// Substitute the inverse fractional-linear chart into the defining polynomial and clear
     /// its denominator by homogeneous Horner evaluation. The caller checks chart
-    /// invertibility and selects the finite image root. Empty coefficients or unavailable
-    /// field arithmetic give absence.
+    /// invertibility and selects the finite image root. Preserve refusals
+    /// while lifting the inverse chart and seeding the two Horner rows.
+    /// An empty defining polynomial or unresolved product is unsupported.
     pub(super) fn projective_image_coefficients(
         &self,
         numerator: &[Real; 2],
         denominator: &[Real; 2],
-    ) -> Option<Vec<RecursiveQuadraticValue>> {
+    ) -> Classification<Vec<RecursiveQuadraticValue>> {
         // Inverse of v=(n0+n1*t)/(d0+d1*t):
         // t=(n0-d0*v)/(-n1+d1*v).
-        let inverse_numerator = recursive_quadratic_real_polynomial(
+        let inverse_numerator = decided!(recursive_quadratic_real_polynomial(
             &self.field,
             &[numerator[0].clone(), -denominator[0].clone()],
-        )?;
-        let inverse_denominator = recursive_quadratic_real_polynomial(
+        ));
+        let inverse_denominator = decided!(recursive_quadratic_real_polynomial(
             &self.field,
             &[-numerator[1].clone(), denominator[1].clone()],
-        )?;
-        let mut transformed = vec![self.coefficients.last()?.clone()];
-        let mut denominator_power =
-            recursive_quadratic_real_polynomial(&self.field, std::slice::from_ref(&Real::one()))?;
-        for coefficient in self.coefficients[..self.coefficients.len() - 1]
-            .iter()
-            .rev()
-        {
-            denominator_power =
-                recursive_quadratic_polynomial_multiply(&denominator_power, &inverse_denominator)?;
-            transformed = recursive_quadratic_polynomial_combine(
-                &recursive_quadratic_polynomial_multiply(&transformed, &inverse_numerator)?,
-                &recursive_quadratic_polynomial_scale(&denominator_power, coefficient)?,
-                false,
-            )?;
+        ));
+        let Some((leading, lower)) = self.coefficients.split_last() else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
+        let mut transformed = decided!(crate::policy::classification_after_work(
+            crate::storage::singleton(leading.clone())
+        ));
+        let mut denominator_power = decided!(recursive_quadratic_real_polynomial(
+            &self.field,
+            std::slice::from_ref(&Real::one())
+        ));
+        for coefficient in lower.iter().rev() {
+            let Some(next) = (|| {
+                denominator_power = recursive_quadratic_polynomial_multiply(
+                    &denominator_power,
+                    &inverse_denominator,
+                )?;
+                recursive_quadratic_polynomial_combine(
+                    &recursive_quadratic_polynomial_multiply(&transformed, &inverse_numerator)?,
+                    &recursive_quadratic_polynomial_scale(&denominator_power, coefficient)?,
+                    false,
+                )
+            })() else {
+                return crate::policy::classification_after_work(Classification::Uncertain(
+                    UncertaintyReason::Unsupported,
+                ));
+            };
+            transformed = next;
         }
-        Some(transformed)
+        crate::policy::decided_after_work(transformed)
     }
 }
 
@@ -4100,10 +4111,7 @@ impl BezierRecursiveProjectiveParameter2 {
         };
         if let Some(authority) = self.polynomial_authority() {
             let coefficients = decided!(
-                recursive_linear_coefficient(recursive_quadratic_real_polynomial(
-                    &authority.field,
-                    coefficients
-                )),
+                recursive_quadratic_real_polynomial(&authority.field, coefficients),
                 Ok
             );
             return authority.polynomial_sign_at_parameter(self, &coefficients, policy);
@@ -4137,10 +4145,7 @@ impl BezierRecursiveProjectiveParameter2 {
             return Ok(crate::policy::decided_after_work(None));
         };
         let coefficients = decided!(
-            recursive_linear_coefficient(recursive_quadratic_real_polynomial(
-                &authority.field,
-                coefficients
-            )),
+            recursive_quadratic_real_polynomial(&authority.field, coefficients),
             Ok
         );
         authority.polynomial_vanishes_at_parameter(self, &coefficients, policy)
@@ -5649,11 +5654,10 @@ impl BezierRecursiveProjectiveParameter2 {
             let source_authority = source
                 .polynomial_authority()
                 .expect("a polynomial chart retains its original polynomial root");
-            let Some(coefficients) =
-                source_authority.projective_image_coefficients(&numerator, &denominator)
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let coefficients = decided!(
+                source_authority.projective_image_coefficients(&numerator, &denominator),
+                Ok
+            );
             let field = source_authority.field.clone();
             let projection = Arc::new(BezierRecursiveParameterProjection2 {
                 parameter: OnceLock::new(),

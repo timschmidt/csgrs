@@ -287,7 +287,7 @@ impl BezierAlgebraicChord2 {
         } else {
             Some(RealSign::Positive)
         };
-        let Some((source_x, source_y, source_weight, incidence, tangent_cross)) = (|| {
+        let Some(assembled) = (|| {
             let real =
                 |coefficients: &[Real]| recursive_quadratic_real_polynomial(&field, coefficients);
             let canonical_real = |value: Real| {
@@ -343,21 +343,24 @@ impl BezierAlgebraicChord2 {
                          value: &RecursiveQuadraticValue| {
                 recursive_quadratic_polynomial_scale(polynomial, value)
             };
-            let source_x = real(&source_power.x_numerator)?;
-            let source_y = real(&source_power.y_numerator)?;
-            let source_weight = real(&source_power.weight)?;
-            let tangent_x = real(&tangent_power_x)?;
-            let tangent_y = real(&tangent_power_y)?;
+            let source_x = decided!(real(&source_power.x_numerator), Some);
+            let source_y = decided!(real(&source_power.y_numerator), Some);
+            let source_weight = decided!(real(&source_power.weight), Some);
+            let tangent_x = decided!(real(&tangent_power_x), Some);
+            let tangent_y = decided!(real(&tangent_power_y), Some);
             let direction = direction_endpoints
                 .as_ref()
                 .and_then(|endpoints| endpoints[1].difference_numerators(&endpoints[0]));
             let incidence = if let Some(line) = exact_support_line.as_ref() {
-                real(&exact_line_incidence(
-                    line,
-                    &source_power.x_numerator,
-                    &source_power.y_numerator,
-                    &source_power.weight,
-                ))?
+                decided!(
+                    real(&exact_line_incidence(
+                        line,
+                        &source_power.x_numerator,
+                        &source_power.y_numerator,
+                        &source_power.weight,
+                    )),
+                    Some
+                )
             } else if let Some(line) = support_line.as_ref() {
                 add(
                     &add(&scale(&source_x, &line.x)?, &scale(&source_y, &line.y)?)?,
@@ -390,11 +393,14 @@ impl BezierAlgebraicChord2 {
                 }
             };
             let tangent_cross = if let Some(line) = exact_support_line.as_ref() {
-                real(&exact_line_tangent_cross(
-                    line,
-                    &tangent_power_x,
-                    &tangent_power_y,
-                ))?
+                decided!(
+                    real(&exact_line_tangent_cross(
+                        line,
+                        &tangent_power_x,
+                        &tangent_power_y,
+                    )),
+                    Some
+                )
             } else if let Some(line) = support_line.as_ref() {
                 add(&scale(&tangent_x, &line.x)?, &scale(&tangent_y, &line.y)?)?
             } else {
@@ -404,7 +410,13 @@ impl BezierAlgebraicChord2 {
                     &scale(&tangent_x, direction_y)?,
                 )?
             };
-            Some((source_x, source_y, source_weight, incidence, tangent_cross))
+            Some(Classification::Decided((
+                source_x,
+                source_y,
+                source_weight,
+                incidence,
+                tangent_cross,
+            )))
         })() else {
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
@@ -414,6 +426,7 @@ impl BezierAlgebraicChord2 {
                 Classification::Uncertain(UncertaintyReason::Unsupported),
             ));
         };
+        let (source_x, source_y, source_weight, incidence, tangent_cross) = decided!(assembled, Ok);
         Ok(crate::policy::classification_after_work(
             Classification::Decided(Some(BezierRecursiveProjectiveChordRationalSystem2 {
                 field,
@@ -1272,6 +1285,7 @@ impl BezierAlgebraicChord2 {
                     return Ok(Classification::Uncertain(reason));
                 }
             };
+            let mut tangent_sign = source.line_contact_tangent_signs(&line, policy);
             let mut contacts = Vec::with_capacity(line_contacts.len());
             for contact in line_contacts {
                 let source_parameter = contact.parameter().clone();
@@ -1296,21 +1310,7 @@ impl BezierAlgebraicChord2 {
                             return Ok(Classification::Uncertain(reason));
                         }
                     };
-                let tangent_cross_sign = match (contact.kind(), contact.crossing_direction()) {
-                    (
-                        BezierLineContactKind::Crossing,
-                        Some(BezierLineCrossingDirection::NegativeToPositive),
-                    ) => RealSign::Positive,
-                    (
-                        BezierLineContactKind::Crossing,
-                        Some(BezierLineCrossingDirection::PositiveToNegative),
-                    ) => RealSign::Negative,
-                    (BezierLineContactKind::Tangent, None) => RealSign::Zero,
-                    (BezierLineContactKind::Crossing, None)
-                    | (BezierLineContactKind::Tangent, Some(_)) => {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-                    }
-                };
+                let tangent_cross_sign = decided!(tangent_sign(&contact)?, Ok);
                 contacts.push(BezierAlgebraicChordRationalContact2 {
                     chord_parameter,
                     other_parameter: CurveParameter2::from(source_parameter),
