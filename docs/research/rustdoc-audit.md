@@ -67124,6 +67124,70 @@ Local evidence branch `rustdoc-coverage-identity-20261228` at
 `ef8a810b60f17e4d4e961d0940c2fa8e2fbb6ca8` retains `docs/evidence/2026-12-28-coverage-identity`
 (92 files, 288,252 bytes, digest `f8943f5a547bf36cbaf88f830c8d481c934c5b06856cdba8b4c210cde6067109`).
 
+## Manufacturing finding bindings (28 December 2026)
+
+Followed [readiness evidence](#manufacturing-readiness-evidence-28-december-2026)
+from native profile selection through finding keys, mutable release
+reports and fresh bundle replay. At `0ce257278` the verifier accepted
+eight stale claims after catalog refresh, including a changed profile
+consistent with the core and all coverage records. A live report also
+accepted a blank profile ID and a finding with no policy binding.
+The regressions retain the original ZIP and finite retry after
+nonfinite input. Both release paths now check the profile header,
+profile-bound findings and nonempty labels. A correctly bound
+geometry refusal still needs uncertainty and error severity.
+
+Reviewed the entire new `crates/hyperdrc/src/report/replay.rs`
+and the binding and digest inputs in `crates/hyperdrc/src/report.rs`.
+The generic JSON decoder moved 1000000000.0000025 down one ULP
+from bits `41cdcd6500000015`, changing the quantized key. The reader
+consumes original tokens, checks finite values and recomputes the
+area total and durable key. It regenerates the local display key.
+A standalone caller matched 2,195,660 bytes over 4,096 observations
+and checked replayed bits, identities and rejection of another context.
+See the [cost record](feature-tradeoffs.md#manufacturing-finding-bindings-28-december-2026).
+
+Reviewed the changed paths in `crates/hypercircuit/src/drc.rs`,
+`crates/hypercircuit/src/workflow.rs`,
+`crates/hypercircuit/src/manufacturing_release.rs` and
+`crates/hypercircuit/tests/workflow.rs`. The profile excludes separate
+thresholds, layer selection and severity promotion. A matching digest
+does not authenticate the producer, establish geometric fidelity or
+prove execution. The bundle lacks the profile bytes. A specialized
+label cannot alone identify an emitting selection. See the
+[migration guide](../MIGRATIONS.md#manufacturing-finding-bindings-2026-12-28).
+
+Ran all eight CLI formats on an unpaired paste layer. Zero findings,
+one uncertain check and exit zero. Verified equivalent coverage in
+JSON, JSON Lines, SARIF, SQLite, Arrow IPC and Parquet. Checked the
+text count and HTML reason. JUnit, annotations, GeoJSON and the summary
+lack execution coverage. Documented those boundaries in the README.
+
+Passed 2,462 HyperDRC release library tests, 37 documentation and
+integration cases, 43 HyperCircuit manufacturing and DRC tests, 17
+workflows, six DRC-only workflows and 11 EasyDuino tests. Omitted
+the independent Nano copper aggregate. Focused debug regressions,
+formatting and all-feature all-target Clippy passed in the affected
+scope. The owner waived full workflow checks.
+
+Checked public and private Rustdoc with warnings denied, links,
+generated methods and helper visibility. HyperDRC and HyperCircuit
+had 1,516 and 4,781 library fields and 1,522 and 4,781 test-build
+fields. Matched documented expansions for 2,462, 165 and 17 tests
+including the workflow target. Reconciled 115 integration digests.
+All 1,265 block-local items had literal documentation. Of 104,087
+parsed declarations, 102,268 had literal docs. Other modules resolve
+to 1,816 inner descriptions and three README inclusions. Semantic and
+configuration review continue.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived source, serial counts, controls and leak records.
+No new upstream execution or finding.
+
+Local evidence branch `rustdoc-finding-bindings-20261228` at
+`3eb8664b7fba302d78f70adb3da98848b819d84a` retains `docs/evidence/2026-12-28-finding-bindings`
+(93 files, 305,218 bytes, digest `0fe2e04316075a898a262a6adac2811933f811e0369f0657b4a0e39a0915a4a5`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67724,9 +67788,10 @@ into retained fragments, contour caches and the other paths
 publishing materialized curves. Follow
 [display ownership](#projected-measurements-and-display-ownership-28-december-2026)
 through touching or crossing sampled loops in SVG export.
-Follow [manufacturing readiness evidence](#manufacturing-readiness-evidence-28-december-2026)
-into finding labels, evidence context and profile binding. Trace
-coverage-only failures through side artifacts and CI consumers.
+Follow [finding bindings](#manufacturing-finding-bindings-28-december-2026)
+into the relationship between capability identity, selected layers,
+separate adapter thresholds and target-impedance warning promotion.
+Check each release consumer's interpretation of the policy digest.
 Revisit cold allocation traffic on large sampled drawings and
 repeated collections.
 Follow

@@ -512,6 +512,15 @@ pub struct HyperDrcReadinessReport {
     pub promoted_impedance_findings: usize,
 }
 
+/// Native readiness binds the capability profile before packaging. The
+/// unsigned release digest depends on the findings and cannot be an input.
+pub(crate) fn finding_context(profile_digest: &str) -> EvidenceContext {
+    EvidenceContext {
+        release_digest: None,
+        policy_digest: Some(profile_digest.to_owned()),
+    }
+}
+
 impl HyperDrcReadinessReport {
     /// Require both zero error findings and zero blocking coverage records.
     /// The caller still needs to inspect handoff omissions, the selected
@@ -1340,10 +1349,7 @@ impl HyperDrcHandoff {
                 Ok(CheckRunDisposition::Executed)
             })
             .expect("native readiness check adapter is infallible");
-        let evidence_context = EvidenceContext {
-            release_digest: None,
-            policy_digest: Some(profile_digest.clone()),
-        };
+        let evidence_context = finding_context(&profile_digest);
         for violation in &mut violations {
             violation.bind_evidence_context(&evidence_context);
         }

@@ -1106,44 +1106,32 @@ impl ManufacturingReleaseBundle {
     }
 
     /// Check the profile identity, default plan and contiguous finding batches.
+    /// Verify each reported total and profile-bound quantized finding digest.
     /// Reconcile uncertain or unexplained skipped checks and errors with the core.
     /// The bundle lacks the original profile bytes needed to recompute its digest.
     fn verify_drc_evidence(&self) -> Result<(), ManufacturingReleaseError> {
         let core = &self.manifest.core;
-        if core.capability_profile_id.trim().is_empty()
-            || core.capability_profile_revision.trim().is_empty()
-        {
-            return Err(ManufacturingReleaseError::Evidence(
-                "HyperDRC profile identity is blank".into(),
-            ));
-        }
-        if !core
-            .capability_profile_digest
-            .strip_prefix("sha256:")
-            .is_some_and(|value| {
-                PackageDigest {
-                    algorithm: "sha256".into(),
-                    value: value.into(),
-                }
-                .validate()
-                .is_ok()
-            })
-        {
-            return Err(ManufacturingReleaseError::Evidence(
-                "HyperDRC profile digest is not canonical SHA-256".into(),
-            ));
-        }
+        let context = crate::workflow::release_finding_context(
+            &core.capability_profile_id,
+            &core.capability_profile_revision,
+            &core.capability_profile_digest,
+        )
+        .map_err(ManufacturingReleaseError::Evidence)?;
         let bytes = required_file(&self.files, "evidence/hyperdrc.json")?;
         if PackageDigest::sha256(bytes) != self.manifest.core.drc_report_digest {
             return Err(ManufacturingReleaseError::Evidence(
                 "HyperDRC evidence digest differs from the release core".into(),
             ));
         }
-        let mut evidence: serde_json::Value = serde_json::from_slice(bytes).map_err(|error| {
-            ManufacturingReleaseError::Evidence(format!(
-                "HyperDRC evidence is invalid JSON: {error}"
-            ))
+        // Keep decimals in the original finding tokens until HyperDRC
+        // can round them directly. A generic JSON tree can lose one ULP.
+        let text = std::str::from_utf8(bytes).map_err(|error| {
+            ManufacturingReleaseError::Evidence(format!("invalid HyperDRC text: {error}"))
         })?;
+        let mut evidence =
+            crate::json::parse_with_tokens(text, &[], &["violations"]).map_err(|error| {
+                ManufacturingReleaseError::Evidence(format!("invalid HyperDRC evidence: {error}"))
+            })?;
         for (field, expected) in [
             (
                 "capability_profile_id",
@@ -1178,39 +1166,21 @@ impl ManufacturingReleaseBundle {
             .map_err(|error| {
                 ManufacturingReleaseError::Evidence(format!("invalid HyperDRC coverage: {error}"))
             })?;
-        let violations = evidence["violations"].as_array().ok_or_else(|| {
+        let raw = evidence["violations"].as_str().ok_or_else(|| {
             ManufacturingReleaseError::Evidence("HyperDRC evidence has no violation array".into())
         })?;
-        if !violations.iter().all(|row| row["severity"].is_string()) {
-            return Err(ManufacturingReleaseError::Evidence(
-                "HyperDRC findings require a string severity".into(),
-            ));
-        }
-
-        /// Native finding attributes needed to check the release gates.
-        #[derive(Deserialize)]
-        struct RecordedFinding {
-            /// May specialize the selected check or identify a geometry refusal.
-            check: String,
-            /// Unknown or missing classifications must fail decoding.
-            severity: hyperdrc::Severity,
-        }
-        let findings: Vec<RecordedFinding> = serde_json::from_value(evidence["violations"].take())
-            .map_err(|error| {
+        let findings: Vec<&serde_json::value::RawValue> =
+            serde_json::from_str(raw).map_err(|error| {
                 ManufacturingReleaseError::Evidence(format!("invalid HyperDRC findings: {error}"))
             })?;
-        crate::workflow::validate_release_coverage(
+        let drc_errors = crate::workflow::validate_release_coverage(
             &coverage,
             &core.capability_profile_digest,
-            findings
-                .iter()
-                .map(|row| (row.check.as_str(), row.severity)),
+            findings.into_iter().map(|token| {
+                hyperdrc::Violation::from_json(token.get(), &context).map_err(|e| e.to_string())
+            }),
         )
         .map_err(ManufacturingReleaseError::Evidence)?;
-        let drc_errors = findings
-            .iter()
-            .filter(|row| row.severity == hyperdrc::Severity::Error)
-            .count();
         self.verify_blocker_count("DrcCoverage", coverage.blocking_count())?;
         self.verify_blocker_count("DrcErrors", drc_errors)?;
         Ok(())
@@ -2207,6 +2177,78 @@ mod tests {
         bundle.manifest.core.drc_report_digest = PackageDigest::sha256(&bytes);
         bundle.files.insert("evidence/hyperdrc.json".into(), bytes);
         recatalog(bundle);
+    }
+
+    /// Rebuilding the unsigned catalog cannot repair stale finding evidence.
+    /// A different profile can agree with every coverage record and still
+    /// disagree with the policy used to bind the individual findings.
+    #[test]
+    fn drc_replay_checks_finding_bindings() {
+        use serde_json::{Value, json};
+
+        let mut bundle = verified_board();
+        let original: Value =
+            serde_json::from_slice(&bundle.files["evidence/hyperdrc.json"]).unwrap();
+        // A valid digest alone cannot authorize an anonymous finding
+        // or turn a refused geometry check into an ordinary warning.
+        let context = crate::drc::finding_context(&bundle.manifest.core.capability_profile_digest);
+        for label in [" ", "geometry-uncertainty"] {
+            let mut changed = original.clone();
+            let row = hyperdrc::Violation::new(
+                label,
+                hyperdrc::Severity::Warning,
+                vec![],
+                None,
+                vec![],
+                vec![],
+                None,
+            )
+            .with_evidence_context(&context);
+            changed["violations"][0] = json!(row);
+            replace_drc_evidence(&mut bundle, &changed);
+            assert!(matches!(
+                bundle.verify_drc_evidence(),
+                Err(ManufacturingReleaseError::Evidence(_))
+            ));
+        }
+        let mut accepted = Vec::new();
+        for (field, replacement) in [
+            ("evidence_id", Value::Null),
+            ("check", json!("other-readiness")),
+            ("layers", json!(["stackup:other"])),
+            ("total_area", json!(1.0)),
+            ("locations", json!([[0.25, 0.0]])),
+            ("subjects", json!([{"kind":"net","id":"changed"}])),
+            ("island_index", json!(0)),
+        ] {
+            let mut changed = original.clone();
+            changed["violations"][0][field] = replacement;
+            replace_drc_evidence(&mut bundle, &changed);
+            match bundle.verify_drc_evidence() {
+                Err(ManufacturingReleaseError::Evidence(_)) => {}
+                Ok(()) => accepted.push(field),
+                Err(error) => panic!("{field}: {error}"),
+            }
+        }
+        let mut changed = original.clone();
+        let digest = format!("sha256:{}", "ab".repeat(32));
+        assert_ne!(bundle.manifest.core.capability_profile_digest, digest);
+        bundle
+            .manifest
+            .core
+            .capability_profile_digest
+            .clone_from(&digest);
+        changed["capability_profile_digest"] = json!(digest);
+        for row in changed["coverage"]["checks"].as_array_mut().unwrap() {
+            row["policy_digest"] = json!(digest);
+        }
+        replace_drc_evidence(&mut bundle, &changed);
+        match bundle.verify() {
+            Err(ManufacturingReleaseError::Evidence(_)) => {}
+            Ok(()) => accepted.push("profile"),
+            Err(error) => panic!("{error}"),
+        }
+        assert!(accepted.is_empty(), "accepted stale bindings: {accepted:?}");
     }
 
     /// A complete inventory of files can still contain the wrong plan, a

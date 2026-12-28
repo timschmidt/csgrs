@@ -3,6 +3,7 @@
 //! This module composes the authoritative retained containers and their existing
 //! adapters. It deliberately introduces no alternate circuit or PCB IR.
 
+use std::borrow::Borrow;
 use std::fmt::{Display, Formatter};
 
 use hyperdrc::Severity;
@@ -141,18 +142,44 @@ pub struct ReleaseReport {
     pub assembly_round_trip: AssemblyRoundTripReport,
 }
 
+/// Require a named, revisioned profile and its canonical digest before
+/// trusting any coverage or finding claims. Neither a report nor a bundle
+/// contains the original profile bytes needed to prove the digest itself.
+pub(crate) fn release_finding_context(
+    id: &str,
+    revision: &str,
+    digest: &str,
+) -> Result<hyperdrc::EvidenceContext, String> {
+    if id.trim().is_empty() || revision.trim().is_empty() {
+        return Err("HyperDRC profile identity is blank".into());
+    }
+    if !digest.strip_prefix("sha256:").is_some_and(|value| {
+        crate::PackageDigest {
+            algorithm: "sha256".into(),
+            value: value.into(),
+        }
+        .validate()
+        .is_ok()
+    }) {
+        return Err("HyperDRC profile digest is not canonical SHA-256".into());
+    }
+    Ok(crate::drc::finding_context(digest))
+}
+
 /// Match the native release plan and each selection's contiguous findings.
 /// The native workflow runs the entire registry once, without waiver filtering
 /// or deferred checks. A profiling subset cannot establish release coverage.
-/// The iterator supplies check names and severities in emission order.
+/// Consume profile-checked findings in emission order and count errors.
+/// The live report borrows its findings. Replay can drop each decoded
+/// finding immediately after checking it.
 ///
 /// This replays recorded decisions. Matching counts cannot prove that a
 /// geometric query ran or that its result was correct.
-pub(crate) fn validate_release_coverage<'a>(
+pub(crate) fn validate_release_coverage<T: Borrow<hyperdrc::Violation>>(
     coverage: &hyperdrc::CheckCoverage,
     policy_digest: &str,
-    mut findings: impl ExactSizeIterator<Item = (&'a str, Severity)>,
-) -> Result<(), String> {
+    mut findings: impl ExactSizeIterator<Item = Result<T, String>>,
+) -> Result<usize, String> {
     use hyperdrc::CheckExecutionStatus::{Failed, NotApplicable, Passed, Skipped, Uncertain};
     use hyperdrc::readiness::{CHECK_IMPLEMENTATION_VERSION, CHECK_REGISTRY_VERSION};
 
@@ -170,6 +197,7 @@ pub(crate) fn validate_release_coverage<'a>(
             coverage.checks.len()
         ));
     }
+    let mut errors = 0;
     for (expected, record) in plan.iter().zip(&coverage.checks) {
         let name = expected.slug();
         if record.check != name || record.check_version != CHECK_IMPLEMENTATION_VERSION {
@@ -194,8 +222,15 @@ pub(crate) fn validate_release_coverage<'a>(
         if !consistent || count > findings.len() {
             return Err(format!("inconsistent HyperDRC finding count for {name}"));
         }
-        for (check, severity) in findings.by_ref().take(count) {
-            if check == "geometry-uncertainty"
+        for finding in findings.by_ref().take(count) {
+            let finding = finding.map_err(|error| format!("HyperDRC {name}: {error}"))?;
+            let finding = finding.borrow();
+            let severity = finding.severity();
+            errors += usize::from(severity == Severity::Error);
+            if finding.check().trim().is_empty() {
+                return Err(format!("HyperDRC {name} has an unnamed finding"));
+            }
+            if finding.check() == "geometry-uncertainty"
                 && (record.status != Uncertain || severity != Severity::Error)
             {
                 return Err(format!(
@@ -207,10 +242,32 @@ pub(crate) fn validate_release_coverage<'a>(
     if findings.len() != 0 {
         return Err("HyperDRC evidence contains findings outside the check plan".into());
     }
-    Ok(())
+    Ok(errors)
 }
 
 impl ReleaseReport {
+    /// Recompute each digest before admitting the mutable report as release
+    /// evidence. Error totals remain visible even if the evidence is invalid.
+    fn validate_drc_evidence(&self) -> Result<(), String> {
+        let context = release_finding_context(
+            &self.drc.capability_profile_id,
+            &self.drc.capability_profile_revision,
+            &self.drc.capability_profile_digest,
+        )?;
+        validate_release_coverage(
+            &self.drc.coverage,
+            &self.drc.capability_profile_digest,
+            self.drc.violations.iter().map(|row| {
+                if row.matches_evidence_context(&context) {
+                    Ok(row)
+                } else {
+                    Err(format!("invalid finding evidence for {}", row.check()))
+                }
+            }),
+        )
+        .map(|_| ())
+    }
+
     /// Returns every remaining release gate in deterministic workflow order.
     pub fn release_blockers(&self) -> Vec<ReleaseBlocker> {
         let mut blockers = Vec::new();
@@ -236,14 +293,7 @@ impl ReleaseReport {
         if drc_coverage != 0 {
             blockers.push(ReleaseBlocker::DrcCoverage(drc_coverage));
         }
-        if let Err(reason) = validate_release_coverage(
-            &self.drc.coverage,
-            &self.drc.capability_profile_digest,
-            self.drc
-                .violations
-                .iter()
-                .map(|row| (row.check(), row.severity())),
-        ) {
+        if let Err(reason) = self.validate_drc_evidence() {
             blockers.push(ReleaseBlocker::DrcEvidence(reason));
         }
         if !self.fabrication_integrity.is_empty() {

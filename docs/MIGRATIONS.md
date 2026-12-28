@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Manufacturing finding bindings (2026-12-28)
+
+Use the findings returned by native readiness with their original
+profile and in execution order. Regenerate the report when changing
+the profile, geometry or source subjects. A caller assembling test
+evidence must attach subjects before binding the profile digest.
+See the [release context](../crates/hypercircuit/docs/manufacturing-release.md#readiness-evidence).
+
+Live release checks and bundle replay reject missing or stale finding
+bindings. The JSON layout is unchanged. For separate replay, pass
+the original finding text to `Violation::from_json` with the expected
+context. Compare the portable `evidence_id` across toolchains. The
+display key is recomputed locally.
+
 ## HyperDRC coverage and manufacturing releases (2026-12-28)
 
 `CheckCoverage::default()` now records the current registry version,

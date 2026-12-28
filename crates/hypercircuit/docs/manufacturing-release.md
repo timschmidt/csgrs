@@ -61,6 +61,20 @@ supply finite finding coordinates and areas. Encoding failures return
 `ManufacturingReleaseError::DrcEvidenceJson` with the original JSON error.
 Correct the source and regenerate the report before retrying.
 
+Native readiness binds each finding to the capability profile before
+packaging. Its `EvidenceContext` has `policy_digest` set to the profile
+digest and `release_digest` unset. The unsigned core itself depends on
+the findings. Separate adapter thresholds, selected layers and the
+decision to promote a warning are outside the profile digest.
+
+Both release paths require a nonblank profile ID and revision, a
+canonical SHA-256 digest, and finite findings with nonblank check
+labels and matching [evidence keys](../../hyperdrc/README.md#finding-identity-and-review).
+Bundle verification recomputes the area totals and keys from the
+original JSON number tokens. It reads one finding at a time from the
+retained array. A refreshed file catalog cannot repair an inconsistent
+finding. Regenerate stale results from their source.
+
 Replay checks consistency. The bundle lacks the original profile bytes,
 and verification does not rerun the geometric checks. A specialized
 finding label alone cannot identify its emitting selection.

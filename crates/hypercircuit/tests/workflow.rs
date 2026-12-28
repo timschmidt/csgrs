@@ -1309,7 +1309,26 @@ fn bundle_rejects_nonfinite_drc_geometry() {
         .unwrap();
     assert_eq!(source.to_string(), "nonfinite report coordinate");
     report.drc.violations[index] = marker(1.0);
+    assert!(matches!(
+        report.release_blockers().as_slice(),
+        [ReleaseBlocker::DrcEvidence(_)]
+    ));
+    assert!(matches!(
+        build(&report),
+        Err(hypercircuit::ManufacturingReleaseError::Evidence(_))
+    ));
+    let context = hyperdrc::EvidenceContext {
+        release_digest: None,
+        policy_digest: Some(report.drc.capability_profile_digest.clone()),
+    };
+    report.drc.violations[index].bind_evidence_context(&context);
+    assert!(report.is_release_clean());
     assert!(build(&report).unwrap().manifest.core.release_clean);
+
+    // The JSON tree decoder previously shifted this coordinate one ULP.
+    report.drc.violations[index] = marker(1_000_000_000.000_002_5).with_evidence_context(&context);
+    let bundle = build(&report).unwrap();
+    ManufacturingReleaseBundle::from_zip_bytes(&bundle.zip_bytes().unwrap()).unwrap();
 }
 
 /// Matching malformed metadata across the report and every check cannot
@@ -1332,11 +1351,19 @@ fn bundle_rejects_malformed_profile_identity() {
     };
     let id = std::mem::take(&mut report.drc.capability_profile_id);
     assert!(matches!(
+        report.release_blockers().as_slice(),
+        [ReleaseBlocker::DrcEvidence(_)]
+    ));
+    assert!(matches!(
         build(&report),
         Err(hypercircuit::ManufacturingReleaseError::Evidence(_))
     ));
     report.drc.capability_profile_id = id;
     let revision = std::mem::replace(&mut report.drc.capability_profile_revision, " ".into());
+    assert!(matches!(
+        report.release_blockers().as_slice(),
+        [ReleaseBlocker::DrcEvidence(_)]
+    ));
     assert!(matches!(
         build(&report),
         Err(hypercircuit::ManufacturingReleaseError::Evidence(_))
@@ -1353,6 +1380,10 @@ fn bundle_rejects_malformed_profile_identity() {
         for record in &mut report.drc.coverage.checks {
             record.policy_digest = Some(digest.clone());
         }
+        assert!(matches!(
+            report.release_blockers().as_slice(),
+            [ReleaseBlocker::DrcEvidence(_)]
+        ));
         assert!(
             matches!(
                 build(&report),
@@ -1365,6 +1396,7 @@ fn bundle_rejects_malformed_profile_identity() {
         record.policy_digest = Some(original.clone());
     }
     report.drc.capability_profile_digest = original;
+    assert!(report.is_release_clean());
     build(&report).unwrap().verify().unwrap();
 }
 

@@ -227,6 +227,22 @@ code. For example, if two front copper files prevent automatic paste pairing,
 inspect the layer order and use `--paste-pair PASTE:COPPER` to select the
 intended zero-based indices. An explicit list defines the scope for that role.
 
+A paste file without its copper partner can yield zero findings and
+one uncertain check. A CI gate should verify the expected plan, review
+findings and reject uncertain checks and skips without a nonblank
+reason. `CheckCoverage::blocking_count()` counts those last two cases.
+`is_complete()` also requires that no explained skips remain.
+
+| Output | Where to inspect coverage |
+| --- | --- |
+| JSON and JSON Lines | `coverage.checks` in the report or first run record |
+| SARIF | `runs[0].invocations[0].properties.coverage.checks` |
+| SQLite | `run_summary.coverage_json` |
+| Arrow IPC and Parquet | `coverage_json` on the summary row |
+| HTML | Check, status and reason in the coverage table |
+| Text | Counts of inapplicable and inconclusive checks when either is nonzero |
+| JUnit, GitHub annotations, GeoJSON and `--summary-file` | No execution coverage. Keep a structured run report alongside these outputs. |
+
 For a silkscreen check, two same-side masks make the blocker ambiguous.
 Select one with `--silk-pair SILK:BLOCKER`. Automatic pairing uses copper
 only when that side has no mask. Standalone checks such as mask sliver
@@ -315,6 +331,20 @@ rings and areas. Use `finding.polygons()`, `finding.locations()` and
 `finding.total_area()` to inspect the drawing. Build a fresh finding
 when geometry changes. Attach subjects before binding release or
 policy digests. Replacing subjects resets that binding.
+
+Use `finding.matches_evidence_context(&context)` to check a live
+finding without rebinding it. To check a stored finding, pass the
+original JSON object text and the independently expected context to
+`Violation::from_json`. It checks finite numbers, the sum of reported
+areas and the durable key. It regenerates the display key locally.
+Converting the text through a generic JSON tree first can change a
+coordinate by one binary64 step, enough to cross a rounding boundary.
+
+Derive the expected context from the producing workflow. Use the
+default context only for unbound findings. A digest match says nothing
+about who produced the finding or whether a check ran. Bound the input
+size before reading. Replay holds the geometry and temporary sorted
+digest inputs in memory.
 
 Read the active list through `report.parts().violations` and severity
 counts through `report.summary()`. To change a finished report, move

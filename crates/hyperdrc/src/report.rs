@@ -5,6 +5,8 @@
 //! The same model is used for JSON output and as the source for SARIF, GeoJSON,
 //! JUnit, HTML, SVG, and streaming formats.
 
+mod replay;
+
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -234,7 +236,7 @@ pub struct EvidenceContext {
 }
 
 /// One exact source position supplied by a native authoring system.
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct FindingSourcePosition {
     /// Zero-based byte offset.
     pub byte: u64,
@@ -245,7 +247,7 @@ pub struct FindingSourcePosition {
 }
 
 /// Half-open source range supplied by a native authoring system.
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct FindingSourceSpan {
     /// File path, URI, or registry locator.
     pub uri: String,
@@ -256,7 +258,7 @@ pub struct FindingSourceSpan {
 }
 
 /// Structured semantic subject attached to one finding.
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct FindingSubject {
     /// Stable subject family, such as `net`, `instance`, `pin`, or `role`.
     pub kind: String,
@@ -750,7 +752,20 @@ impl Violation {
 
     /// Rebinds durable identity in place while retaining display geometry/id.
     pub fn bind_evidence_context(&mut self, context: &EvidenceContext) {
-        self.evidence_id = evidence_id(
+        self.evidence_id = self.evidence_id_for(context);
+    }
+
+    /// Check that geometry is finite and recompute the quantized evidence
+    /// key without changing the binding.
+    /// Severity and message do not participate. A match cannot prove the
+    /// check ran, validate geometry or establish who created the finding.
+    pub fn matches_evidence_context(&self, context: &EvidenceContext) -> bool {
+        self.validate_geometry().is_ok() && self.evidence_id == self.evidence_id_for(context)
+    }
+
+    /// Use the same canonical inputs for binding and checking a finding.
+    fn evidence_id_for(&self, context: &EvidenceContext) -> String {
+        evidence_id(
             &self.check,
             &self.layers,
             self.island_index,
@@ -758,7 +773,7 @@ impl Violation {
             &self.locations,
             &self.subjects,
             context,
-        );
+        )
     }
 }
 

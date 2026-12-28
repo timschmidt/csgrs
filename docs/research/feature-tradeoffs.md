@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Manufacturing finding bindings (28 December 2026)
+
+Keep the profile check and per-finding replay. At `0ce257278`, replacing
+the profile digest in the core, DRC header and every coverage row
+could leave the original finding keys attached to a clean bundle.
+Reading original JSON tokens also preserves the binary64 values used
+to compute those keys.
+
+For the same clean `release-board-v1.zip` as the previous entry,
+five alternating debug pairs measured the second verification after
+loading on a single CPU. Median time changed from 4,603,209 to
+4,589,443 µs on a shared host. Requested allocation traffic fell
+from 202,823,832 to 202,821,497 bytes. Peak additional live requests
+remained 3,280,290 bytes. The development probe grew from 83,041,008
+to 83,469,256 bytes. These samples exclude stack and ZIP loading.
+They establish no general speedup or shipped binary size.
+
+The verifier retains the array text and borrows individual records,
+decoding one geometry at a time. Revisit the array copy and canonical
+sorting storage on larger reports. Keep the [binding and rounding
+regressions](rustdoc-audit.md#manufacturing-finding-bindings-28-december-2026)
+when comparing alternatives.
+
 ### Manufacturing readiness evidence (28 December 2026)
 
 Keep the complete default check plan, typed coverage replay and fallible
