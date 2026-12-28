@@ -564,8 +564,11 @@ fn branch_safe_quadratic_seed_root(roots: &[Real], variable: &Variable) -> Optio
     selected.cloned()
 }
 
-/// Validate every class member against its offset, bounds and any fixed value before
-/// updating the free members together.
+/// Seed each nontrivial equality class atomically. Fixed and previously seeded
+/// members already establish their offsets through the representative proof.
+/// Retain their expressions and cancellation signals, check every member's
+/// bounds, then install any missing free coordinates. A rejected class leaves
+/// the proposal and its earlier seeds intact.
 fn apply_modified_newton_substitution_seeds(
     problem: &mut Problem,
     config: &SolverConfig,
@@ -609,12 +612,12 @@ fn apply_modified_newton_substitution_seeds(
                 rejected = true;
                 break;
             };
-            let value = representative_value.clone() + member.offset_from_representative.clone();
             let variable = &problem.variables[variable_index];
-            if variable.fixed && variable.value != value {
-                rejected = true;
-                break;
-            }
+            let value = if variable.fixed || seeded_symbols.contains(&member.symbol) {
+                variable.value.clone()
+            } else {
+                representative_value.clone() + member.offset_from_representative.clone()
+            };
             if value_within_bounds(&value, variable.lower.as_ref(), variable.upper.as_ref())
                 != Some(true)
             {
@@ -641,12 +644,12 @@ fn apply_modified_newton_substitution_seeds(
 
 /// Pick the exact representative value used to seed one substitution class.
 ///
-/// SolveSpace-style substitution treats rows like `x = y + c` as symbolic
-/// pre-Newton construction. Following the exact-geometric-computation model, this helper only
-/// constructs a proposal state; exact residual replay remains the proof of
-/// feasibility. Already exact-seeded or fixed members are preferred anchors so
-/// direct affine/quadratic evidence is not overwritten by arbitrary initial
-/// coordinates.
+/// Each anchor implies `representative = value - offset`. Keep the first
+/// implied value and require every other anchor to agree structurally or
+/// by strict comparison. Both disagreement and undecided equality stop the
+/// seed. Only unanchored classes can fall back from the current representative
+/// to the intersection of translated bounds. Residual replay still determines
+/// feasibility of the resulting proposal.
 fn substitution_representative_seed(
     problem: &Problem,
     symbol_to_variable: &BTreeMap<SymbolId, usize>,
@@ -662,7 +665,10 @@ fn substitution_representative_seed(
             let representative_value =
                 variable.value.clone() - member.offset_from_representative.clone();
             if let Some(existing) = &anchored {
-                if existing != &representative_value {
+                if existing != &representative_value
+                    && strict_compare_reals(existing, &representative_value)
+                        != Some(Ordering::Equal)
+                {
                     return None;
                 }
             } else {
@@ -1092,5 +1098,69 @@ fn interrupted_displacement_preserves_coordinate_and_secant() {
         assert_eq!(result, Err(ConvergenceReason::Cancelled));
         assert_eq!(variable.value, Real::one());
         assert_eq!(secant, 3.0);
+    }
+}
+
+/// A prior free seed retains its own expression and stop flag. Unproved
+/// anchor agreement must leave the offset member and seed set untouched.
+#[test]
+fn substitution_preserves_prior_seed_and_requires_anchor_proof() {
+    use crate::{Constraint, Expr};
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    let a = Real::from(2).sqrt().unwrap();
+    let b = Real::from(3).sqrt().unwrap();
+    let s = Real::one().sin();
+    let c = Real::one().cos();
+    for (left, mut right) in [
+        (&a + &b, &b + &a),
+        (Real::one(), &s * &s + &c * &c),
+        (a.clone(), b.clone()),
+    ] {
+        let stop = Arc::new(AtomicBool::new(false));
+        right.abort(stop.clone());
+        let agrees = strict_compare_reals(&left, &right) == Some(Ordering::Equal);
+        let mut problem = Problem::default();
+        problem.add_variable("x", left.clone());
+        problem.add_variable("y", right.clone());
+        problem.add_variable("z", Real::from(19));
+        problem.variables[0].fixed = true;
+        let x = Expr::anonymous_symbol(SymbolId(0));
+        let y = Expr::anonymous_symbol(SymbolId(1));
+        let z = Expr::anonymous_symbol(SymbolId(2));
+        problem.add_constraint(Constraint::equality("xy", x - y.clone()));
+        problem.add_constraint(Constraint::equality("zy", z - y - Expr::int(1)));
+
+        let mut seeded = BTreeSet::from([SymbolId(1)]);
+        let mut report = ProposalPreprocessingReport::not_requested();
+        apply_modified_newton_substitution_seeds(
+            &mut problem,
+            &SolverConfig {
+                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                ..Default::default()
+            },
+            &mut report,
+            &mut seeded,
+        );
+        assert_eq!(problem.variables[0].value, left);
+        let prior = &problem.variables[1].value;
+        assert_eq!(prior, &right);
+        assert!(Arc::ptr_eq(prior.abort_signal().unwrap(), &stop));
+        assert_eq!(report.substitution_seed_classes, usize::from(agrees));
+        assert_eq!(
+            report.rejected_substitution_seed_classes,
+            usize::from(!agrees)
+        );
+        assert_eq!(
+            report.substitution_seed_assignments,
+            if agrees { 2 } else { 0 }
+        );
+        if agrees {
+            assert_eq!(problem.variables[2].value, left + Real::one());
+            assert_eq!(seeded, BTreeSet::from([SymbolId(1), SymbolId(2)]));
+        } else {
+            assert_eq!(problem.variables[2].value, Real::from(19));
+            assert_eq!(seeded, BTreeSet::from([SymbolId(1)]));
+        }
     }
 }

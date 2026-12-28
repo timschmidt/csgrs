@@ -1029,3 +1029,84 @@ fn source_signals_preserve_missing_operand_errors() {
         assert_eq!(reference.name.as_deref(), Some("source y"));
     }
 }
+
+/// Two fixed coordinates constrain a third through a transitive equality.
+/// A seed must account for both anchors before moving z away from 19.
+fn anchored_chain(left: Real, right: Real) -> Problem {
+    let mut problem = Problem::default();
+    problem.add_variable("x", left);
+    problem.add_variable("y", right);
+    problem.add_variable("z", Real::from(19));
+    problem.variables[0].fixed = true;
+    problem.variables[1].fixed = true;
+    let x = Expr::anonymous_symbol(SymbolId(0));
+    let y = Expr::anonymous_symbol(SymbolId(1));
+    let z = Expr::anonymous_symbol(SymbolId(2));
+    problem.add_constraint(Constraint::equality("xy", x - y.clone()));
+    problem.add_constraint(Constraint::equality("yz", y - z));
+    problem
+}
+
+/// Commuting two summands and multiplying conjugates preserve the value
+/// even when the scalar expressions have different structures.
+#[test]
+fn substitution_seeds_from_provably_equal_anchors() {
+    let a = Real::from(2).sqrt().unwrap();
+    let b = Real::from(3).sqrt().unwrap();
+    let s = Real::one().sin();
+    let c = Real::one().cos();
+    for (left, right) in [
+        (&a + &b, &b + &a),
+        (&s + &c, &c + &s),
+        ((&a + &b) * (&a - &b), Real::from(-1)),
+    ] {
+        assert_ne!(left, right);
+        assert_eq!(left.partial_cmp(&right), Some(std::cmp::Ordering::Equal));
+        let report = solve_damped_least_squares(SolverState {
+            problem: anchored_chain(left, right),
+            config: SolverConfig {
+                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                max_iterations: 1,
+                residual_tolerance: Real::zero(),
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.preprocessing.equality_substitutions, 2);
+        assert_eq!(report.preprocessing.substitution_seed_classes, 1);
+        assert_eq!(report.preprocessing.substitution_seed_assignments, 1);
+        assert_eq!(report.preprocessing.rejected_substitution_seed_classes, 0);
+        assert_eq!(report.reason, ConvergenceReason::Converged);
+        assert!(report.linear_reports.is_empty());
+        assert_eq!(report.residuals.len(), 2);
+        for row in report.residuals {
+            assert_eq!(
+                row.value.partial_cmp(&Real::zero()),
+                Some(std::cmp::Ordering::Equal)
+            );
+        }
+    }
+}
+
+/// A difference below binary64 resolution and a bound on the final member
+/// each prevent the entire seed, even with no iteration budget.
+#[test]
+fn substitution_rejects_distinct_anchors_and_infeasible_members() {
+    let tiny = Real::from(2).powi_i64(-80).unwrap();
+    let unequal = anchored_chain(Real::one(), Real::one() + tiny);
+    let mut bounded = anchored_chain(Real::one(), Real::one());
+    bounded.variables[2].upper = Some(Real::zero());
+    for problem in [unequal, bounded] {
+        let report = solve_damped_least_squares(SolverState {
+            problem,
+            config: SolverConfig {
+                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                max_iterations: 0,
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.preprocessing.substitution_seed_classes, 0);
+        assert_eq!(report.preprocessing.substitution_seed_assignments, 0);
+        assert_eq!(report.preprocessing.rejected_substitution_seed_classes, 1);
+        assert!(report.linear_reports.is_empty());
+    }
+}

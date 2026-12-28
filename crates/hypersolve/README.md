@@ -595,7 +595,11 @@ comparison.
   engine and optional dragged parameters. Each numerical control must have
   a binary64 projection. Exact modified-Newton seeds require certified
   bounds, including exclusion of the other roots when choosing a quadratic
-  branch. Fixed values contribute to residuals. The solver differentiates
+  branch. In an equality class, subtract each fixed or previously seeded
+  member's offset to recover the common representative. If those expressions
+  differ, strict comparison must prove them equal. An undecided comparison
+  skips the class and leaves earlier seeds intact.
+  Fixed values contribute to residuals. The solver differentiates
   only along free coordinates. Cancellation stops the attempt. Other
   derivative failures trigger forward differences. The solver uses the
   same free-coordinate order to compute and measure the step, apply drag

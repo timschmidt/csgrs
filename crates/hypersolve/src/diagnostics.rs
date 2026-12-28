@@ -96,14 +96,14 @@ pub struct ProposalPreprocessingReport {
     pub requested: bool,
     /// Number of exact equality-substitution candidates found.
     pub equality_substitutions: usize,
-    /// Number of equality-substitution classes applied as initial proposal
-    /// seeds, either from an exact anchor or from an exact retained-bound
-    /// intersection when no anchor exists.
+    /// Classes admitted as proposal seeds using agreeing anchors, the current
+    /// representative or a point in the translated bound intersection.
     pub substitution_seed_classes: usize,
-    /// Number of equality-substitution classes rejected before seeding.
+    /// Classes skipped when an anchor, member or bound check failed or was
+    /// undecided. This count alone cannot establish infeasibility.
     pub rejected_substitution_seed_classes: usize,
-    /// Number of exact equality-substitution member assignments written into
-    /// the initial proposal state.
+    /// Free member assignments in admitted classes, including earlier affine
+    /// or quadratic seeds retained with their original expressions.
     pub substitution_seed_assignments: usize,
     /// Number of active one-variable affine equality rows solved exactly.
     pub affine_soluble_alone_rows: usize,

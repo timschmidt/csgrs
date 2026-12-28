@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Modified Newton substitution anchors (28 December 2026)
+
+Keep strict comparison after a structural mismatch. The reordered root
+and trigonometric sums and the conjugate product now seed a third
+coordinate and converge before the first linear solve. At `a07857835`
+they exhausted the one-iteration allowance. Exclude these changes of
+outcome from comparisons of completed work.
+
+Nine alternating release pairs on one shared logical CPU used two fixed
+integer anchors and a chain of equalities. Equal anchors start at a
+solution. Conflicting anchors require one step and hit the iteration
+limit. Both versions gave the same respective outcomes. Times are median
+batch microseconds. Requested bytes per solve and peak additional live
+bytes were identical across revisions.
+
+| Members | Anchors | Solves | Parent µs | Edited µs | Bytes per solve | Peak bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 3 | Equal | 1,200 | 24,960 | 25,004 | 17,124 | 5,748 |
+| 3 | Conflicting | 1,200 | 28,377 | 29,569 | 17,804 | 5,748 |
+| 16 | Equal | 225 | 61,143 | 61,032 | 186,822 | 40,982 |
+| 16 | Conflicting | 225 | 68,371 | 68,308 | 195,502 | 40,982 |
+
+The three-member conflict median rose 4.2%. Sample ranges overlap.
+The development timing executable grew by 112 bytes. These measurements
+exclude stack use and allocator overhead. Recheck the conflict path and
+expensive symbolic mismatches before specializing it. See
+`2026-12-28-substitution-anchors/paired.log` and `timing.log`.
+
 ### Source signals in dense replay (28 December 2026)
 
 Keep the source checks because direct and analyzed replay at `c2fe3806a`

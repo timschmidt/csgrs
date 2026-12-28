@@ -354,8 +354,10 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
 /// Low-degree roots come directly from the coefficients, independent of the
 /// isolating interval's width. A higher-degree source with a retained rational
 /// point can use it directly after strict replay. Otherwise approximation proposes
-/// a rational linear or quadratic factor; exact division and STRICT interval
-/// validation prove it. Quadratic proposals use both zero and the polynomial
+/// a rational linear or quadratic factor. Exact incidence or monic division
+/// and STRICT interval validation prove it. A floating screen may miss a
+/// factor, so absence of a witness cannot establish irreducibility.
+/// Quadratic proposals use both zero and the polynomial
 /// root mean as their center, retaining translated factors without expansion.
 /// A validated genuinely rational witness retains its monic linear equation
 /// so later quotient reduction can eliminate that selected source entirely.
@@ -1273,8 +1275,9 @@ fn exact_cardinal_root_in_interval(
 
 /// Screen optional candidates using finite binary64 Horner values for both
 /// the polynomial and its absolute coefficient scale. A residual larger than
-/// 1e-9 times that scale skips the candidate. Acceptance still requires exact
-/// replay, and skipping a proposal leaves the original algebraic carrier available.
+/// 1e-9 times that scale skips the candidate. Neither outcome certifies a
+/// sign or root. Acceptance still requires exact replay, and skipping a
+/// proposal leaves the original algebraic carrier available.
 fn polynomial_clearly_nonzero_at(coefficients: &[f64], x: f64) -> bool {
     let (mut value, mut scale) = (0.0_f64, 0.0_f64);
     for coefficient in coefficients.iter().rev() {
@@ -1825,6 +1828,21 @@ mod tests {
             compact.exact_point_witness(),
             Some(&(-((real(3) / real(4)).unwrap().sqrt().unwrap())))
         );
+
+        // At either proposed root the new remainder is exactly 2^-80.
+        // The coefficient images still describe the unperturbed cubic.
+        let mut shifted = root.clone();
+        shifted.polynomial_coefficients[0] = real(3) + real(2).powi_i64(-80).unwrap();
+        assert_eq!(shifted.polynomial_coefficients[0].to_f64_lossy(), Some(3.0));
+        assert_eq!(
+            validate_algebraic_root_representation(&shifted, PredicatePolicy::STRICT).status,
+            AlgebraicRootValidationStatus::Valid
+        );
+        assert!(!exact_polynomial_divides(
+            &shifted.polynomial_coefficients,
+            &compact.polynomial_coefficients
+        ));
+        assert!(compact_algebraic_root_low_degree_witness(&shifted).is_none());
 
         let mut nonfactor = root;
         nonfactor.polynomial_coefficients[0] = real(4);

@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Modified Newton equality seeds (2026-12-28)
+
+When comparing proposal traces, allow a class to seed before the first
+linear solve if strict comparison proves differently written anchors equal.
+For example, fixing `x = √2 + √3` and `y = √3 + √2` in `x = y = z` now
+seeds free `z` immediately. The original fixed and previously seeded
+expressions survive. A skipped class can indicate undecided equality or
+bounds. Check the original residuals before declaring a solution.
+
 ## Source cancellation during dense replay (2026-12-28)
 
 Keep scalar stop flags clear on every constant and binding referenced

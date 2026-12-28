@@ -64993,6 +64993,65 @@ Local evidence branch `rustdoc-replay-signals-20261228` at
 `0ac8e17f38cb3e925e476fe9520fd8cf1c1b479b` retains `docs/evidence/2026-12-28-replay-signals`
 (127 files, 408,950 bytes, digest `4c5e5a7b9230a675a8d4cb78eed4ea95da82e657a48a261501788d859a33e310`).
 
+## Modified Newton substitution anchors (28 December 2026)
+
+Followed [source cancellation](#source-cancellation-in-dense-replay-28-december-2026)
+into equality classes at `a07857835` (P1, P4, P6, P19, P30, P35–P37).
+Reviewed class assembly and binding replay in `crates/hypersolve/src/direct.rs`,
+strict comparison in `crates/hypersolve/src/real_interval.rs` and the
+representation test in `crates/hyperreal/src/real/arithmetic/comparison.rs`.
+Checked seed selection, offsets, bounds and application in
+`crates/hypersolve/src/solver.rs`, counts in `crates/hypersolve/src/diagnostics.rs`
+and dense tests in `crates/hypersolve/tests/dense_proposal_steps.rs`.
+
+With two fixed coordinates √2 + √3 and √3 + √2 and a third starting
+at 19, direct substitution applied all three bindings. Modified Newton
+rejected the class and used its only iteration. The new class-count test
+failed on that parent. Compare the representative values strictly after
+a structural mismatch. Keep fixed and prior seed expressions and check
+all member bounds before committing. In paired release probes both
+reordered sums and a conjugate product now converge without a linear
+solve. Two unresolved identities, one conflict and two structurally
+equal controls kept their outcomes. Tests include a retained signal,
+an offset, a bound rejection and anchors separated by 2^-80. Seed
+admission leaves residual certification to the caller.
+
+Reviewed rational and quadratic factor proposals and the cardinal
+fallback in `crates/hypersolve/src/algebraic_tensor_image.rs`. The
+floating screen may skip a factor. Incidence or monic division and
+strict validation protect acceptance. A new 2^-80 perturbation preserves
+the rounded cubic coefficients and a valid source isolator while
+invalidating the proposed quadratic. Traced optional witnesses into
+`crates/hypersolve/src/selected_polynomial_field/witness.rs` and
+`crates/hypersolve/src/recursive_quadratic_field.rs`. The former checks
+the original field equation and open selector. The latter keeps source
+roots when no compact witness is available. These are path reviews.
+
+All 71 focused release tests and 1,209 selected all-feature tests and
+doctests passed, including Hyperphysics and the RK4 caller. Expanded
+discovery matched 790 documented tests. Workspace formatting and
+all-feature all-target Clippy for Hypersolve and Hyperphysics passed.
+[Paired measurements](feature-tradeoffs.md#modified-newton-substitution-anchors-28-december-2026)
+include a 4.2% higher median for the small conflicting case.
+Full CI waived.
+
+Built warning-denied public and private HTML and private JSON for
+Hypersolve with default, all and dispatch-trace features and Hyperphysics
+with default and all features. Checked rendered pages, fields, items,
+derived members and links. All 115 integration digests matched. Updated
+interval locations. All 1,265 block locals and 102,296 of 104,115 parsed
+declarations had literal descriptions. The remainder resolve to 1,816
+inner module descriptions and three README inclusions. Repository-wide
+semantic review continues.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved source, commands, 40 failures, four controls and separate
+probe logs. No new upstream run or finding.
+
+Local evidence branch `rustdoc-substitution-anchors-20261228` at
+`0a53d7c6a9a45fd76fd0cd2653a82e9c655feb2f` retains `docs/evidence/2026-12-28-substitution-anchors`
+(86 files, 292,858 bytes, digest `368c74f496249369b78edac618fbb82264fdda4c664d264cac5cf8419c7cf70a`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65734,11 +65793,12 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Follow [source cancellation](#source-cancellation-in-dense-replay-28-december-2026)
-into structural equality for modified-Newton substitution anchors and
-tentative scalar estimates in `algebraic_tensor_image.rs`. Check where
-the latter must be discarded or validated independently. Continue
-reconciling partial reviews with whole-file records and conditional bodies.
+Follow [substitution anchors](#modified-newton-substitution-anchors-28-december-2026)
+into consistency checks for substituted affine rows, including
+undecided and contradictory offsets. Check selected source identity
+in recursive field axis merging and retention of optional point
+witnesses across retries. Continue reconciling partial reviews with
+whole-file records and conditional bodies.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and independently built targets. Inspect generated and function-local
