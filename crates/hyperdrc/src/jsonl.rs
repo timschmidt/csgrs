@@ -16,30 +16,31 @@ use crate::report::{Report, Violation};
 /// rejects nonfinite geometry before serialization. The header includes ordered
 /// check coverage even when no findings were emitted.
 pub fn report_to_jsonl(report: &Report) -> Result<String> {
+    let parts = report.parts();
     report.validate_export_geometry()?;
     let mut lines = Vec::with_capacity(
-        1 + report.inputs.len()
-            + report.diagnostics.len()
-            + report.violations.len()
-            + report.waived_violations.len(),
+        1 + parts.inputs.len()
+            + parts.diagnostics.len()
+            + parts.violations.len()
+            + parts.waived_violations.len(),
     );
     lines.push(serde_json::to_string(&run_record(report))?);
-    for input in &report.inputs {
+    for input in &parts.inputs {
         lines.push(serde_json::to_string(&json!({
             "kind": "input",
             "input": input,
         }))?);
     }
-    for diagnostic in &report.diagnostics {
+    for diagnostic in &parts.diagnostics {
         lines.push(serde_json::to_string(&json!({
             "kind": "diagnostic",
             "diagnostic": diagnostic,
         }))?);
     }
-    for violation in &report.violations {
+    for violation in &parts.violations {
         lines.push(serde_json::to_string(&violation_record(violation, false))?);
     }
-    for violation in &report.waived_violations {
+    for violation in &parts.waived_violations {
         lines.push(serde_json::to_string(&violation_record(violation, true))?);
     }
 
@@ -48,13 +49,14 @@ pub fn report_to_jsonl(report: &Report) -> Result<String> {
 
 /// Copy the report file list, check coverage and stored summary counts into the initial run row.
 fn run_record(report: &Report) -> Value {
+    let parts = report.parts();
     json!({
         "kind": "run",
-        "files": report.files,
-        "coverage": report.coverage,
-        "violation_count": report.violation_count,
-        "waived_count": report.waived_count,
-        "summary": report.summary,
+        "files": parts.files,
+        "coverage": parts.coverage,
+        "violation_count": parts.violations.len(),
+        "waived_count": parts.waived_violations.len(),
+        "summary": report.summary(),
     })
 }
 
@@ -74,7 +76,7 @@ mod tests {
     use serde_json::Value;
 
     use crate::io::{IoAdapter, IoRole, SourceRecord};
-    use crate::report::{Diagnostic, Report, Severity, Violation, report_summary};
+    use crate::report::{Diagnostic, ReportParts, Severity, Violation};
 
     use super::report_to_jsonl;
 
@@ -99,7 +101,7 @@ mod tests {
             vec![[1.0, 2.0]],
             Some("accepted".to_string()),
         )];
-        let report = Report {
+        let report = ReportParts {
             files: vec!["top.gbr".to_string()],
             inputs: vec![SourceRecord::new(
                 IoAdapter::DirectFile,
@@ -114,13 +116,11 @@ mod tests {
                 code: "parser::sample".to_string(),
                 message: "sample parser warning".to_string(),
             }],
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: waived.len(),
             waived_violations: waived,
-            summary: report_summary(&violations, 1),
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let jsonl = report_to_jsonl(&report).unwrap();
         let records = jsonl
@@ -136,10 +136,13 @@ mod tests {
         assert_eq!(records[3]["kind"], "violation");
         assert_eq!(records[3]["waived"], false);
         assert!(records[3].get("geometry_hash").is_none());
-        assert_eq!(records[3]["violation"]["id"], report.violations[0].id());
+        assert_eq!(
+            records[3]["violation"]["id"],
+            report.parts().violations[0].id()
+        );
         assert_eq!(
             records[3]["violation"]["evidence_id"],
-            report.violations[0].evidence_id()
+            report.parts().violations[0].evidence_id()
         );
         assert_eq!(records[3]["violation"]["locations"][0][0], 4.0);
         assert_eq!(records[4]["kind"], "violation");
@@ -147,18 +150,18 @@ mod tests {
         assert!(records[4].get("geometry_hash").is_none());
         assert_eq!(
             records[4]["violation"]["id"],
-            report.waived_violations[0].id()
+            report.parts().waived_violations[0].id()
         );
         assert_eq!(
             records[4]["violation"]["evidence_id"],
-            report.waived_violations[0].evidence_id()
+            report.parts().waived_violations[0].evidence_id()
         );
     }
 
     /// Keep coverage in the header and reject geometry that JSON would silently null.
     #[test]
     fn review_header_preserves_uncertainty() {
-        let mut report = crate::report::review_fixture();
+        let report = crate::report::review_fixture();
         let lines = report_to_jsonl(&report).unwrap();
         let header: Value = serde_json::from_str(lines.lines().next().unwrap()).unwrap();
         assert_eq!(header["coverage"]["checks"][2]["reason"], "missing stackup");
@@ -167,9 +170,11 @@ mod tests {
             exterior: vec![],
             holes: vec![],
         });
-        report.violations[0] =
+        let mut parts = report.into_parts();
+        parts.violations[0] =
             crate::report::review_fixture_finding("first", overflow.into(), vec![[2., 3.]]);
-        assert_eq!(report.violations[0].total_area(), f64::INFINITY);
+        let report = parts.finish();
+        assert_eq!(report.parts().violations[0].total_area(), f64::INFINITY);
         assert!(report_to_jsonl(&report).is_err());
     }
 }

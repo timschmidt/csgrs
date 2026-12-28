@@ -13,6 +13,7 @@ use crate::report::{OverlayBounds, Report, ReviewError, Violation};
 /// This in-memory view omits source spans, detailed diagnostics and input metadata.
 /// Retain the report for that evidence.
 pub fn report_to_ipc2581_review(report: &Report) -> Result<String, ReviewError> {
+    let parts = report.parts();
     report.validate_export_geometry()?;
     let mut text = String::new();
     text.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -21,21 +22,21 @@ pub fn report_to_ipc2581_review(report: &Report) -> Result<String, ReviewError> 
     push_attr(
         &mut text,
         "activeFindings",
-        &report.violation_count.to_string(),
+        &parts.violations.len().to_string(),
     );
     push_attr(
         &mut text,
         "waivedFindings",
-        &report.waived_count.to_string(),
+        &parts.waived_violations.len().to_string(),
     );
     push_attr(
         &mut text,
         "diagnostics",
-        &report.diagnostics.len().to_string(),
+        &parts.diagnostics.len().to_string(),
     );
     text.push_str("/>\n");
     text.push_str("  <Coverage>\n");
-    for record in &report.coverage.checks {
+    for record in &parts.coverage.checks {
         text.push_str("    <Check");
         push_attr(&mut text, "name", &record.check);
         push_attr(&mut text, "status", &format!("{:?}", record.status));
@@ -46,13 +47,13 @@ pub fn report_to_ipc2581_review(report: &Report) -> Result<String, ReviewError> 
         text.push_str("/>\n");
     }
     text.push_str("  </Coverage>\n  <DFMAnnotations>\n");
-    for violation in &report.violations {
+    for violation in &parts.violations {
         push_violation(&mut text, violation);
     }
     text.push_str("  </DFMAnnotations>\n");
-    if !report.waived_violations.is_empty() {
+    if !parts.waived_violations.is_empty() {
         text.push_str("  <WaivedAnnotations>\n");
-        for violation in &report.waived_violations {
+        for violation in &parts.waived_violations {
             push_violation(&mut text, violation);
         }
         text.push_str("  </WaivedAnnotations>\n");
@@ -167,7 +168,7 @@ fn format_float(value: f64) -> String {
 /// Check annotations, bounds, text encoding and incomplete check evidence.
 #[cfg(test)]
 mod tests {
-    use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
+    use crate::report::{ReportParts, Severity, Violation, ViolationPolygon};
 
     use super::report_to_ipc2581_review;
 
@@ -187,17 +188,11 @@ mod tests {
             vec![[0.5, 0.25]],
             Some("clearance < limit & review".to_string()),
         )];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 0),
+        let report = ReportParts {
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let xml = report_to_ipc2581_review(&report).unwrap();
 
@@ -206,7 +201,7 @@ mod tests {
         assert!(xml.contains("activeFindings=\"1\""));
         assert!(xml.contains("check=\"drill-to-copper-clearance\""));
         assert!(!xml.contains("geometryHash="));
-        let finding = &report.violations[0];
+        let finding = &report.parts().violations[0];
         assert!(xml.contains(&format!(
             "id=\"{}\" evidenceId=\"{}\"",
             finding.id(),
@@ -228,8 +223,8 @@ mod tests {
     /// coordinates and both the finding and check evidence in the XML.
     #[test]
     fn holes_and_coverage_survive_annotation() {
-        let mut report = crate::report::review_fixture();
-        report.violations[0] = crate::report::review_fixture_finding(
+        let mut parts = crate::report::review_fixture().into_parts();
+        parts.violations[0] = crate::report::review_fixture_finding(
             "first",
             vec![ViolationPolygon {
                 area: 15.,
@@ -238,19 +233,21 @@ mod tests {
             }],
             vec![[2., 3.]],
         );
+        let report = parts.finish();
         let xml = report_to_ipc2581_review(&report).unwrap();
         assert!(xml.contains("<Hole>1,1 2,1 2,2 1,2 </Hole>"));
         assert!(xml.contains("missing stackup"));
-        assert!(xml.contains(report.violations[0].evidence_id()));
-        assert!(xml.contains(report.waived_violations[0].evidence_id()));
+        assert!(xml.contains(report.parts().violations[0].evidence_id()));
+        assert!(xml.contains(report.parts().waived_violations[0].evidence_id()));
     }
 
     /// Preserve attribute whitespace across XML normalization. Replace forbidden controls.
     #[test]
     fn attribute_text_stays_on_one_line() {
-        let mut report = crate::report::review_fixture();
-        report.violations[0] =
+        let mut parts = crate::report::review_fixture().into_parts();
+        parts.violations[0] =
             crate::report::review_fixture_finding("one\n\ttwo\r\u{0}", vec![], vec![[2., 3.]]);
+        let report = parts.finish();
         assert!(
             report_to_ipc2581_review(&report)
                 .unwrap()

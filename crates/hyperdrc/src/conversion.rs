@@ -1450,8 +1450,13 @@ fi"#,
         cli.kicad_cli_bin = request.kicad_cli_bin;
         cli.conversion_output_dir = request.output_dir;
         let report = crate::app::run(cli).unwrap().report;
-        assert_eq!(report.inputs.len(), 3, "{:?}", report.inputs);
-        for input in &report.inputs {
+        assert_eq!(
+            report.parts().inputs.len(),
+            3,
+            "{:?}",
+            report.parts().inputs
+        );
+        for input in &report.parts().inputs {
             assert_eq!(input.adapter, crate::io::IoAdapter::Conversion);
             assert_eq!(input.origin.as_deref(), request.input_dir.to_str());
             assert_eq!(
@@ -1464,6 +1469,7 @@ fi"#,
         }
         assert_eq!(
             report
+                .parts()
                 .diagnostics
                 .iter()
                 .filter(|row| row.code == "kicad-drc::fixture")

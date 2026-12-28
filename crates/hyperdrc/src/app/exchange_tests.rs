@@ -1,7 +1,7 @@
 //! Compare GenCAD and IPC-2581 evidence at the package report boundary.
 
 use super::{package_diagnostics as package, package_warning as warning};
-use crate::report::{Report, report_summary};
+use crate::report::{Report, ReportParts};
 use std::path::Path;
 
 /// Read comma-separated counts by whole key and exact value, rejecting
@@ -31,17 +31,7 @@ fn counts(name: &str, text: &str, code: &str, expected: &str) {
 
 /// Supply a valid report without findings for both companion writers.
 fn empty_report() -> Report {
-    Report {
-        files: vec![],
-        inputs: vec![],
-        diagnostics: vec![],
-        coverage: Default::default(),
-        violation_count: 0,
-        waived_count: 0,
-        waived_violations: vec![],
-        summary: report_summary(&[], 0),
-        violations: vec![],
-    }
+    ReportParts::default().finish()
 }
 
 /// Check the in-tree writer and reader together. The identifier follows

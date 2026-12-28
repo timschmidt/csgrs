@@ -62,8 +62,12 @@ def check(report, pages):
         return (index[str(key)] for key in module["inner"]["module"]["items"])
 
     root = index[str(report["root"])]
-    # Writes through either type can detach findings from coverage or waiver IDs.
-    for module_name, type_name in (("report", "Violation"), ("readiness", "FindingSink")):
+    # Direct writes can detach findings from summaries, coverage or waiver IDs.
+    for module_name, type_name in (
+        ("report", "Report"),
+        ("report", "Violation"),
+        ("readiness", "FindingSink"),
+    ):
         module, = (m for m in members(root) if m["name"] == module_name)
         owner, = (m for m in members(module) if m["name"] == type_name)
         for key in owner["inner"]["struct"]["kind"]["plain"]["fields"]:

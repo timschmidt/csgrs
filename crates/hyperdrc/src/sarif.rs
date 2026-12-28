@@ -25,6 +25,7 @@ const SARIF_VERSION: &str = "2.1.0";
 /// measurements in result properties. Reject nonfinite active geometry
 /// before encoding. Paths and ring topology are caller responsibilities.
 pub fn report_to_sarif(report: &Report) -> Result<Value, ReviewError> {
+    let parts = report.parts();
     report.validate_active_geometry()?;
     Ok(json!({
         "$schema": SARIF_SCHEMA,
@@ -40,12 +41,12 @@ pub fn report_to_sarif(report: &Report) -> Result<Value, ReviewError> {
             "invocations": [{
                 "executionSuccessful": true,
                 "properties": {
-                    "violationCount": report.violation_count,
-                    "waivedCount": report.waived_count,
-                    "diagnosticCount": report.diagnostics.len(),
-                    "coverage": report.coverage,
-                    "errorCount": report.summary.errors,
-                    "warningCount": report.summary.warnings,
+                    "violationCount": parts.violations.len(),
+                    "waivedCount": parts.waived_violations.len(),
+                    "diagnosticCount": parts.diagnostics.len(),
+                    "coverage": parts.coverage,
+                    "errorCount": report.summary().errors,
+                    "warningCount": report.summary().warnings,
                 }
             }],
             "artifacts": artifacts(report),
@@ -58,13 +59,14 @@ pub fn report_to_sarif(report: &Report) -> Result<Value, ReviewError> {
 /// tag is review metadata and conveys no geometric guarantee.
 fn rules(report: &Report) -> Vec<Value> {
     let mut checks = report
+        .parts()
         .violations
         .iter()
         .map(|violation| violation.check())
         .collect::<BTreeSet<_>>();
     checks.extend(
         report
-            .summary
+            .summary()
             .checks
             .iter()
             .map(|summary| summary.check.as_str()),
@@ -92,12 +94,19 @@ fn rules(report: &Report) -> Vec<Value> {
 /// order.
 fn artifacts(report: &Report) -> Vec<Value> {
     let mut uris = report
+        .parts()
         .files
         .iter()
         .map(String::as_str)
         .collect::<BTreeSet<_>>();
-    uris.extend(report.inputs.iter().map(|input| input.path.as_str()));
-    for violation in &report.violations {
+    uris.extend(
+        report
+            .parts()
+            .inputs
+            .iter()
+            .map(|input| input.path.as_str()),
+    );
+    for violation in &report.parts().violations {
         uris.extend(violation.layers().iter().map(String::as_str));
     }
 
@@ -109,7 +118,7 @@ fn artifacts(report: &Report) -> Vec<Value> {
 
 /// Emit one result for each active occurrence, retaining repeated IDs.
 fn results(report: &Report) -> Vec<Value> {
-    report.violations.iter().map(result).collect()
+    report.parts().violations.iter().map(result).collect()
 }
 
 /// Attach a primary artifact and all logical layers. Keep geometry and subjects in
@@ -176,7 +185,7 @@ fn primary_uri(violation: &Violation) -> &str {
 #[cfg(test)]
 mod tests {
     use crate::io::{IoAdapter, IoRole, SourceRecord};
-    use crate::report::{Report, Severity, Violation, report_summary};
+    use crate::report::{ReportParts, Severity, Violation};
 
     use super::report_to_sarif;
 
@@ -204,7 +213,7 @@ mod tests {
                 None,
             ),
         ];
-        let report = Report {
+        let report = ReportParts {
             files: vec!["top.gbr".to_string()],
             inputs: vec![SourceRecord::new(
                 IoAdapter::DirectFile,
@@ -212,14 +221,15 @@ mod tests {
                 "top.gbr",
                 Option::<&str>::None,
             )],
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 1,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 1),
+            waived_violations: vec![crate::report::review_fixture_finding(
+                "waived",
+                vec![],
+                vec![],
+            )],
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let sarif = report_to_sarif(&report).unwrap();
 
@@ -228,7 +238,7 @@ mod tests {
         assert_eq!(sarif["runs"][0]["results"][0]["level"], "error");
         assert_eq!(
             sarif["runs"][0]["results"][0]["partialFingerprints"]["hyperdrcStableId"],
-            report.violations[0].id()
+            report.parts().violations[0].id()
         );
         let result = &sarif["runs"][0]["results"][0];
         assert!(
@@ -239,11 +249,11 @@ mod tests {
         assert!(result["properties"].get("geometryHash").is_none());
         assert_eq!(
             result["properties"]["hyperdrcId"],
-            report.violations[0].id()
+            report.parts().violations[0].id()
         );
         assert_eq!(
             result["properties"]["evidenceId"],
-            report.violations[0].evidence_id()
+            report.parts().violations[0].evidence_id()
         );
         assert_eq!(
             sarif["runs"][0]["results"][0]["properties"]["locations"][0][0],
@@ -271,7 +281,7 @@ mod tests {
         );
         assert_eq!(
             run["results"][0]["properties"]["evidenceId"],
-            report.violations[0].evidence_id()
+            report.parts().violations[0].evidence_id()
         );
         assert_eq!(run["results"][0]["properties"]["subjects"][0]["id"], "N1");
     }

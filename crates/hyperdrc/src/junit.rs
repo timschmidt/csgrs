@@ -11,33 +11,34 @@ use crate::report::{Report, Severity, Violation};
 /// including warnings. Waived findings contribute only to the waived summary
 /// property. Invalid XML scalar values in display text render as U+FFFD.
 pub fn report_to_junit(report: &Report) -> String {
+    let parts = report.parts();
     let mut out = String::new();
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     out.push_str(&format!(
         "<testsuite name=\"hyperdrc\" tests=\"{}\" failures=\"{}\" errors=\"0\" skipped=\"0\">\n",
-        report.violations.len(),
-        report.violations.len()
+        parts.violations.len(),
+        parts.violations.len()
     ));
     out.push_str("  <properties>\n");
     out.push_str(&format!(
         "    <property name=\"errors\" value=\"{}\"/>\n",
-        report.summary.errors
+        report.summary().errors
     ));
     out.push_str(&format!(
         "    <property name=\"warnings\" value=\"{}\"/>\n",
-        report.summary.warnings
+        report.summary().warnings
     ));
     out.push_str(&format!(
         "    <property name=\"waived\" value=\"{}\"/>\n",
-        report.waived_count
+        parts.waived_violations.len()
     ));
     out.push_str(&format!(
         "    <property name=\"diagnostics\" value=\"{}\"/>\n",
-        report.diagnostics.len()
+        parts.diagnostics.len()
     ));
     out.push_str("  </properties>\n");
 
-    for violation in &report.violations {
+    for violation in &parts.violations {
         out.push_str(&testcase(violation));
     }
 
@@ -132,7 +133,7 @@ fn escape_text(value: &str) -> String {
 #[cfg(test)]
 /// Case accounting and XML display-text boundary fixtures.
 mod tests {
-    use crate::report::{Report, Severity, Violation, report_summary};
+    use crate::report::{ReportParts, Severity, Violation};
 
     use super::report_to_junit;
 
@@ -148,17 +149,16 @@ mod tests {
             vec![[3.0, 4.0]],
             Some("overlap at U1 & U2".to_string()),
         )];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 1,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 1),
+        let report = ReportParts {
+            waived_violations: vec![crate::report::review_fixture_finding(
+                "waived",
+                vec![],
+                vec![],
+            )],
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let junit = report_to_junit(&report);
 
@@ -168,7 +168,7 @@ mod tests {
         assert!(junit.contains("hyperdrc.copper&lt;overlap&gt;"));
         assert!(junit.contains("overlap at U1 &amp; U2"));
         assert!(!junit.contains("geometry hash:"));
-        assert!(junit.contains(&format!("id: {}", report.violations[0].id())));
+        assert!(junit.contains(&format!("id: {}", report.parts().violations[0].id())));
         assert!(junit.contains("locations: (3.000000, 4.000000)"));
     }
     /// XML 1.0 permits tab, CR, LF and supplementary Unicode. Forbidden

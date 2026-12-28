@@ -23,6 +23,7 @@ pub fn report_to_gencad_review(
     report: &Report,
     ipc356_reports: &[Ipc356Report],
 ) -> Result<String, ReviewError> {
+    let parts = report.parts();
     report.validate_export_geometry()?;
     let mut text = String::new();
     text.push_str("$HEADER\n");
@@ -32,13 +33,16 @@ pub fn report_to_gencad_review(
     text.push_str("$ENDHEADER\n\n");
 
     text.push_str("$HYPERDRC_SUMMARY\n");
-    text.push_str(&format!("ACTIVE_FINDINGS {}\n", report.violation_count));
-    text.push_str(&format!("WAIVED_FINDINGS {}\n", report.waived_count));
-    text.push_str(&format!("DIAGNOSTICS {}\n", report.diagnostics.len()));
+    text.push_str(&format!("ACTIVE_FINDINGS {}\n", parts.violations.len()));
+    text.push_str(&format!(
+        "WAIVED_FINDINGS {}\n",
+        parts.waived_violations.len()
+    ));
+    text.push_str(&format!("DIAGNOSTICS {}\n", parts.diagnostics.len()));
     text.push_str("$ENDHYPERDRC_SUMMARY\n\n");
 
     text.push_str("$HYPERDRC_COVERAGE\n");
-    for record in &report.coverage.checks {
+    for record in &parts.coverage.checks {
         text.push_str(&format!(
             "CHECK {} STATUS {:?} COUNT {} REASON {}\n",
             quote(&record.check),
@@ -166,10 +170,15 @@ fn probe_decimal(value: &crate::Scalar, index: usize) -> Result<String, ReviewEr
 /// order within each group.
 fn push_findings(text: &mut String, report: &Report) {
     text.push_str("$HYPERDRC_FINDINGS\n");
-    for violation in report.violations.iter().filter(is_gencad_relevant) {
+    for violation in report.parts().violations.iter().filter(is_gencad_relevant) {
         push_finding(text, "ACTIVE", violation);
     }
-    for violation in report.waived_violations.iter().filter(is_gencad_relevant) {
+    for violation in report
+        .parts()
+        .waived_violations
+        .iter()
+        .filter(is_gencad_relevant)
+    {
         push_finding(text, "WAIVED", violation);
     }
     text.push_str("$ENDHYPERDRC_FINDINGS\n\n");
@@ -299,7 +308,7 @@ mod tests {
     use std::path::Path;
 
     use crate::ipc356::parse_ipc356_report;
-    use crate::report::{Report, Severity, Violation, report_summary};
+    use crate::report::{ReportParts, Severity, Violation};
 
     use super::report_to_gencad_review;
 
@@ -340,17 +349,12 @@ mod tests {
                 Some("not relevant".to_string()),
             ),
         ];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 1,
+        let report = ReportParts {
             waived_violations: vec![waived],
-            summary: report_summary(&violations, 1),
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let text = report_to_gencad_review(&report, &[ipc]).unwrap();
 
@@ -366,7 +370,10 @@ mod tests {
         assert!(text.contains("NET \"VCC\""));
         assert!(text.contains("$HYPERDRC_FINDINGS"));
         assert!(!text.contains("GEOMETRY_HASH"));
-        for finding in [&report.violations[0], &report.waived_violations[0]] {
+        for finding in [
+            &report.parts().violations[0],
+            &report.parts().waived_violations[0],
+        ] {
             assert!(text.contains(&format!(
                 "FINDING \"{}\" EVIDENCE_ID \"{}\"",
                 finding.id(),
@@ -387,8 +394,8 @@ mod tests {
     /// fixture filter. Keep the reason and individual finding evidence.
     #[test]
     fn unresolved_review_preserves_coverage() {
-        let mut report = crate::report::review_fixture();
-        report.violations[0] = Violation::new(
+        let mut parts = crate::report::review_fixture().into_parts();
+        parts.violations[0] = Violation::new(
             "geometry-uncertainty",
             Severity::Error,
             vec![],
@@ -397,10 +404,11 @@ mod tests {
             vec![],
             Some("point-report-projection".into()),
         );
+        let report = parts.finish();
         let text = report_to_gencad_review(&report, &[]).unwrap();
         assert!(text.contains("missing stackup"));
         assert!(text.contains("point-report-projection"));
-        assert!(text.contains(report.violations[0].evidence_id()));
+        assert!(text.contains(report.parts().violations[0].evidence_id()));
     }
 
     /// IPC-D-356 records carry real scalars. Their general display form can

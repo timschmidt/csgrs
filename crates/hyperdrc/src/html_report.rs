@@ -12,6 +12,7 @@ use crate::svg_overlay;
 /// Filters change visibility without recomputing counts. Use the structured report to
 /// retrieve all coordinates, source ranges and coverage metadata.
 pub fn report_to_html(report: &Report) -> String {
+    let parts = report.parts();
     let mut out = String::new();
     out.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n");
     out.push_str("<meta charset=\"utf-8\">\n");
@@ -26,27 +27,30 @@ pub fn report_to_html(report: &Report) -> String {
     out.push_str("<header>\n<h1>hyperdrc report</h1>\n");
     out.push_str(&format!(
         "<p>{} active finding(s), {} waived, {} error(s), {} warning(s).</p>\n",
-        report.violation_count, report.waived_count, report.summary.errors, report.summary.warnings
+        parts.violations.len(),
+        parts.waived_violations.len(),
+        report.summary().errors,
+        report.summary().warnings
     ));
     out.push_str("</header>\n");
 
     out.push_str("<section>\n<h2>Summary</h2>\n");
     out.push_str("<table><thead><tr><th>Check</th><th>Findings</th></tr></thead><tbody>\n");
-    for check in &report.summary.checks {
+    for check in &report.summary().checks {
         out.push_str(&format!(
             "<tr><td>{}</td><td>{}</td></tr>\n",
             escape_html(&check.check),
             check.count
         ));
     }
-    if report.summary.checks.is_empty() {
+    if report.summary().checks.is_empty() {
         out.push_str("<tr><td colspan=\"2\">No active findings.</td></tr>\n");
     }
     out.push_str("</tbody></table>\n</section>\n");
 
-    if !report.coverage.checks.is_empty() {
+    if !parts.coverage.checks.is_empty() {
         out.push_str("<section>\n<h2>Check coverage</h2>\n<table><thead><tr><th>Check</th><th>Status</th><th>Reason</th></tr></thead><tbody>\n");
-        for record in &report.coverage.checks {
+        for record in &parts.coverage.checks {
             out.push_str(&format!(
                 "<tr><td>{}</td><td>{:?}</td><td>{}</td></tr>\n",
                 escape_html(&record.check),
@@ -58,11 +62,11 @@ pub fn report_to_html(report: &Report) -> String {
     }
 
     out.push_str("<section>\n<h2>Parser Diagnostics</h2>\n");
-    if report.diagnostics.is_empty() {
+    if parts.diagnostics.is_empty() {
         out.push_str("<p>No parser diagnostics were recorded.</p>\n");
     } else {
         out.push_str("<table><thead><tr><th>Severity</th><th>Source</th><th>Line</th><th>Code</th><th>Message</th></tr></thead><tbody>\n");
-        for diagnostic in &report.diagnostics {
+        for diagnostic in &parts.diagnostics {
             out.push_str(&format!(
                 "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
                 escape_html(&format!("{:?}", diagnostic.severity)),
@@ -110,11 +114,11 @@ pub fn report_to_html(report: &Report) -> String {
     }
 
     out.push_str("<section>\n<h2>Inputs</h2>\n");
-    if report.inputs.is_empty() {
+    if parts.inputs.is_empty() {
         out.push_str("<p>No structured input manifest was recorded.</p>\n");
     } else {
         out.push_str("<table><thead><tr><th>Role</th><th>Adapter</th><th>Path</th><th>Origin</th></tr></thead><tbody>\n");
-        for input in &report.inputs {
+        for input in &parts.inputs {
             out.push_str(&format!(
                 "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
                 escape_html(&format!("{:?}", input.role)),
@@ -128,14 +132,14 @@ pub fn report_to_html(report: &Report) -> String {
     out.push_str("</section>\n");
 
     out.push_str("<section>\n<h2>Findings</h2>\n");
-    if report.violations.is_empty() && report.waived_violations.is_empty() {
+    if parts.violations.is_empty() && parts.waived_violations.is_empty() {
         out.push_str("<p>No active findings.</p>\n");
     } else {
         out.push_str("<div class=\"findings\">\n");
-        for violation in &report.violations {
+        for violation in &parts.violations {
             out.push_str(&finding_card(violation, "active"));
         }
-        for violation in &report.waived_violations {
+        for violation in &parts.waived_violations {
             out.push_str(&finding_card(violation, "waived"));
         }
         out.push_str("</div>\n");
@@ -189,11 +193,12 @@ fn finding_card(violation: &Violation, state: &str) -> String {
 
 /// Offer only states present in the report, with active findings first.
 fn finding_states(report: &Report) -> Vec<String> {
+    let parts = report.parts();
     let mut states = Vec::new();
-    if !report.violations.is_empty() {
+    if !parts.violations.is_empty() {
         states.push("active".to_string());
     }
-    if !report.waived_violations.is_empty() {
+    if !parts.waived_violations.is_empty() {
         states.push("waived".to_string());
     }
     states
@@ -203,9 +208,10 @@ fn finding_states(report: &Report) -> Vec<String> {
 fn finding_layers(report: &Report) -> Vec<String> {
     let mut layers = std::collections::BTreeSet::new();
     for violation in report
+        .parts()
         .violations
         .iter()
-        .chain(report.waived_violations.iter())
+        .chain(report.parts().waived_violations.iter())
     {
         for layer in violation.layers() {
             if !layer.is_empty() {
@@ -369,7 +375,7 @@ document.addEventListener("DOMContentLoaded", () => {
 /// Check embedded SVG, report text escaping and shared filter metadata.
 #[cfg(test)]
 mod tests {
-    use crate::report::{Report, Severity, Violation, report_summary};
+    use crate::report::{ReportParts, Severity, Violation};
 
     use super::report_to_html;
 
@@ -394,21 +400,18 @@ mod tests {
             vec![[3.0, 4.0]],
             Some("accepted finding".to_string()),
         )];
-        let report = Report {
+        let report = ReportParts {
             files: vec!["board.gbr".to_string()],
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: waived.len(),
             waived_violations: waived,
-            summary: report_summary(&violations, 2),
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let html = report_to_html(&report);
 
         assert!(html.contains("<!doctype html>"));
+        assert!(html.contains("1 active finding(s), 1 waived, 1 error(s), 0 warning(s)."));
         assert!(html.contains("<svg"));
         assert!(html.contains("data-layer-toggle=\"F.Mask\""));
         assert!(html.contains("data-layer-toggle=\"B.Mask\""));
@@ -418,7 +421,10 @@ mod tests {
         assert!(html.contains("data-state=\"waived\""));
         assert!(!html.contains("data-geometry-hash="));
         assert!(!html.contains("Geometry hash:"));
-        for finding in [&report.violations[0], &report.waived_violations[0]] {
+        for finding in [
+            &report.parts().violations[0],
+            &report.parts().waived_violations[0],
+        ] {
             assert!(html.contains(&format!("data-finding-id=\"{}\"", finding.id())));
             assert!(html.contains(&format!(
                 "Evidence ID: <code>{}</code>",
@@ -436,7 +442,7 @@ mod tests {
         let report = crate::report::review_fixture();
         let html = report_to_html(&report);
         assert!(html.contains("missing stackup"));
-        assert!(html.contains(report.violations[0].evidence_id()));
+        assert!(html.contains(report.parts().violations[0].evidence_id()));
         assert_eq!(html.matches("data-state=\"active\"").count(), 4);
         assert_eq!(
             html.matches(r#"data-layers-json="[&quot;A|B&quot;]""#)

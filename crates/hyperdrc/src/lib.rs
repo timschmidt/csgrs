@@ -32,7 +32,7 @@
 //! # fn main() -> anyhow::Result<()> {
 //! let cli = Cli::try_parse_from(["hyperdrc", "board-F_Cu.gbr"])?;
 //! let outcome = run(cli)?;
-//! println!("{} active finding(s)", outcome.report.violation_count);
+//! println!("{} active finding(s)", outcome.report.parts().violations.len());
 //! # Ok(())
 //! # }
 //! ```
@@ -121,7 +121,7 @@ pub use readiness::{
 /// Associate findings with their input locations and evidence for report sinks.
 pub use report::{
     Diagnostic, EvidenceContext, FindingSourcePosition, FindingSourceSpan, FindingSubject, Report,
-    ReportSummary, Severity, Violation,
+    ReportParts, ReportSummary, Severity, Violation,
 };
 /// Use Hyperreal values for internal rule thresholds and measurements.
 pub use scalar::Scalar;

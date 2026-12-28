@@ -82,7 +82,7 @@ use hyperdrc::ipc356::{
     Ipc356AccessSide, Ipc356FeatureType, Ipc356Point, Ipc356Soldermask, parse_ipc356_report,
 };
 use hyperdrc::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature, load_kicad_pcb};
-use hyperdrc::report::{Report, Severity, Violation, report_summary};
+use hyperdrc::report::{ReportParts, Severity, Violation};
 use hyperdrc::scalar::scalar;
 use hyperdrc::sexp;
 use hyperdrc::waiver::{Waiver, governance_violations};
@@ -3760,17 +3760,11 @@ fn main() {
             )
         })
         .collect::<Vec<_>>();
-    let stub_report = Report {
-        files: Vec::new(),
-        inputs: Vec::new(),
-        diagnostics: Vec::new(),
-        coverage: Default::default(),
-        violation_count: stub_violations.len(),
-        waived_count: 0,
-        waived_violations: Vec::new(),
-        summary: report_summary(&stub_violations, 0),
+    let stub_report = ReportParts {
         violations: stub_violations,
-    };
+        ..Default::default()
+    }
+    .finish();
     let waiver_stub_elapsed = time("waiver_stub_fingerprint_10k", || {
         for _ in iterations(10_000) {
             let _ = report_to_waiver_stubs(&stub_report).expect("finite benchmark geometry");

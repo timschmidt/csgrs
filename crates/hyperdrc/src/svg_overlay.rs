@@ -37,7 +37,7 @@ pub fn report_to_svg(report: &Report) -> String {
     ));
     out.push('\n');
 
-    for violation in &report.violations {
+    for violation in &report.parts().violations {
         let style = style_for(violation.severity());
         let data_layers = layer_attributes(violation.layers());
         for polygon in violation.polygons() {
@@ -99,7 +99,7 @@ pub(crate) fn layer_attributes(layers: &[String]) -> String {
 /// no bounds if any final extremum is nonfinite.
 fn report_bounds(report: &Report) -> Option<Bounds> {
     let mut bounds = Bounds::empty();
-    for violation in &report.violations {
+    for violation in &report.parts().violations {
         for polygon in violation.polygons() {
             for point in &polygon.exterior {
                 bounds.include(*point);
@@ -224,7 +224,7 @@ impl Bounds {
 /// Inspect paths, markers, escaping and empty viewport handling in standalone SVG.
 #[cfg(test)]
 mod tests {
-    use crate::report::{Report, Severity, Violation, report_summary};
+    use crate::report::{ReportParts, Severity, Violation};
 
     use super::report_to_svg;
 
@@ -255,17 +255,11 @@ mod tests {
                 Some("point".to_string()),
             ),
         ];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 0),
+        let report = ReportParts {
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let svg = report_to_svg(&report);
 
@@ -287,17 +281,11 @@ mod tests {
             vec![[0.0, 0.0]],
             Some("contains & < > \" '".to_string()),
         )];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 0),
+        let report = ReportParts {
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let svg = report_to_svg(&report);
 
@@ -311,17 +299,10 @@ mod tests {
     /// Require an SVG root even without a point or polygon.
     #[test]
     fn empty_report_still_renders_valid_svg_root() {
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: 0,
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&[], 0),
-            violations: Vec::new(),
-        };
+        let report = ReportParts {
+            ..Default::default()
+        }
+        .finish();
 
         let svg = report_to_svg(&report);
 
@@ -332,8 +313,8 @@ mod tests {
     /// A hole with the same winding as its exterior must remain transparent.
     #[test]
     fn explicit_holes_use_even_odd_fill() {
-        let mut report = crate::report::review_fixture();
-        report.violations[0] = crate::report::review_fixture_finding(
+        let mut parts = crate::report::review_fixture().into_parts();
+        parts.violations[0] = crate::report::review_fixture_finding(
             "first",
             vec![crate::report::ViolationPolygon {
                 area: 15.0,
@@ -342,6 +323,7 @@ mod tests {
             }],
             vec![[2., 3.]],
         );
+        let report = parts.finish();
         let svg = report_to_svg(&report);
         assert!(svg.contains("fill-rule=\"evenodd\""));
         assert!(svg.contains("Z M 1.000000 1.000000"));

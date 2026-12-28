@@ -114,7 +114,7 @@ pub struct BaselineDiffSummary {
 pub fn report_to_waiver_stubs(report: &Report) -> Result<WaiverStubFile, ReviewError> {
     report.validate_active_geometry()?;
     Ok(WaiverStubFile {
-        waivers: report.violations.iter().map(waiver_stub).collect(),
+        waivers: report.parts().violations.iter().map(waiver_stub).collect(),
     })
 }
 
@@ -123,7 +123,12 @@ pub fn report_to_waiver_stubs(report: &Report) -> Result<WaiverStubFile, ReviewE
 pub fn report_to_baseline(report: &Report) -> Result<BaselineFile, ReviewError> {
     report.validate_active_geometry()?;
     Ok(BaselineFile {
-        findings: report.violations.iter().map(baseline_finding).collect(),
+        findings: report
+            .parts()
+            .violations
+            .iter()
+            .map(baseline_finding)
+            .collect(),
     })
 }
 
@@ -389,7 +394,7 @@ impl GeometryHasher {
 #[cfg(test)]
 /// Baseline, fingerprint and waiver-stub contract witnesses.
 mod tests {
-    use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
+    use crate::report::{Report, ReportParts, Severity, Violation, ViolationPolygon};
 
     use super::{compare_baselines, geometry_hash, report_to_baseline, report_to_waiver_stubs};
 
@@ -576,17 +581,11 @@ mod tests {
             vec![[1.0, 2.0]],
             Some("acute copper vertex below threshold".to_string()),
         )];
-        Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 0),
+        ReportParts {
             violations,
+            ..Default::default()
         }
+        .finish()
     }
 
     /// Build a serialized-row fixture whose check and hash can be varied independently.
@@ -631,8 +630,8 @@ mod tests {
     /// waivers and release evidence, then compare actual baseline rows.
     fn distinct_markers(a: f64, b: f64) {
         let report = |x| {
-            let mut report = sample_report();
-            report.violations[0] = Violation::new(
+            let mut parts = sample_report().into_parts();
+            parts.violations[0] = Violation::new(
                 "marker",
                 Severity::Warning,
                 vec!["A".into()],
@@ -641,7 +640,7 @@ mod tests {
                 vec![[x, 0.]],
                 None,
             );
-            report
+            parts.finish()
         };
         let left = report(a);
         let right = report(b);
@@ -652,12 +651,14 @@ mod tests {
         assert_eq!(diff.summary.resolved_findings, 1);
         assert_eq!(diff.summary.new_findings, 1);
         assert_ne!(
-            left.violations[0].evidence_id(),
-            right.violations[0].evidence_id()
+            left.parts().violations[0].evidence_id(),
+            right.parts().violations[0].evidence_id()
         );
         let waiver: crate::waiver::Waiver =
-            serde_json::from_value(serde_json::json!({"id":left.violations[0].id()})).unwrap();
-        let (active, waived) = crate::waiver::apply_waivers(right.violations, &[waiver]);
+            serde_json::from_value(serde_json::json!({"id":left.parts().violations[0].id()}))
+                .unwrap();
+        let (active, waived) =
+            crate::waiver::apply_waivers(right.into_parts().violations, &[waiver]);
         assert!(waived.is_empty());
         assert_eq!(active.len(), 1);
     }
@@ -749,9 +750,10 @@ mod tests {
     /// Direct serializers must not silently replace coordinates with null.
     #[test]
     fn finding_json_rejects_nonfinite_locations() {
-        let mut report = sample_report();
-        report.violations[0] =
+        let mut parts = sample_report().into_parts();
+        parts.violations[0] =
             crate::report::review_fixture_finding("first", vec![], vec![[f64::NAN, 2.]]);
+        let report = parts.finish();
         assert!(serde_json::to_vec(&report).is_err());
     }
 
@@ -816,8 +818,8 @@ mod tests {
             release_digest: Some("release".into()),
             policy_digest: Some("policy".into()),
         };
-        let mut report = sample_report();
-        let row = &mut report.violations[0];
+        let mut parts = sample_report().into_parts();
+        let row = &mut parts.violations[0];
         assert_eq!(row.severity(), Severity::Warning);
         let unbound = row.evidence_id().to_owned();
         row.bind_evidence_context(&context);
@@ -829,7 +831,8 @@ mod tests {
         assert_eq!(row.id(), id);
         assert_eq!(row.evidence_id(), evidence);
         assert_eq!(row.severity(), Severity::Error);
-        let summary = report_summary(&report.violations, 0);
+        let report = parts.finish();
+        let summary = report.summary();
         assert_eq!((summary.errors, summary.warnings), (1, 0));
         assert_eq!(
             report_to_baseline(&report).unwrap().findings[0].severity,

@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC report assembly (2026-12-28)
+
+Replace `Report` literals with `ReportParts` and call `finish()`.
+Supply the two finding lists, files, inputs, diagnostics and coverage.
+Omit `violation_count`, `waived_count` and `summary`. They previously
+could become stale when a caller edited a list or promoted a warning.
+
+Read `report.parts().violations.len()` and
+`report.parts().waived_violations.len()` for the two counts.
+Read the other run data through `report.parts()` and the aggregate
+counts through `report.summary()`. To edit, consume the finished
+report with `into_parts()` and [finish the edited parts](../crates/hyperdrc/README.md#finding-identity-and-review).
+This preserves execution coverage unless you change it explicitly.
+
+The serialized report keeps its flat layout and field order. The CLI
+now reports building the model before summarizing the findings.
+
 ## HyperDRC readiness callbacks (2026-12-28)
 
 Keep passing `&mut Vec<Violation>` to `ReadinessRunner::run`. Change

@@ -80,25 +80,26 @@ pub(crate) fn report_schema() -> Schema {
 /// in order. Use [`report_schema`] for positional column agreement. Return encoding
 /// and Arrow validation failures.
 pub(crate) fn report_batch(report: &Report, schema: Arc<Schema>) -> Result<RecordBatch> {
+    let parts = report.parts();
     report.validate_export_geometry()?;
     let row_count = 1
-        + report.inputs.len()
-        + report.diagnostics.len()
-        + report.violations.len()
-        + report.waived_violations.len();
+        + parts.inputs.len()
+        + parts.diagnostics.len()
+        + parts.violations.len()
+        + parts.waived_violations.len();
     let mut rows = Rows::with_capacity(row_count);
 
     rows.push_summary(report)?;
-    for input in &report.inputs {
+    for input in &parts.inputs {
         rows.push_input(input)?;
     }
-    for diagnostic in &report.diagnostics {
+    for diagnostic in &parts.diagnostics {
         rows.push_diagnostic(diagnostic)?;
     }
-    for violation in &report.violations {
+    for violation in &parts.violations {
         rows.push_violation(violation, false)?;
     }
-    for violation in &report.waived_violations {
+    for violation in &parts.waived_violations {
         rows.push_violation(violation, true)?;
     }
 
@@ -183,6 +184,7 @@ impl Rows {
 
     /// Serialize the stored counts, file list and coverage on the first row.
     fn push_summary(&mut self, report: &Report) -> Result<()> {
+        let parts = report.parts();
         append_string(&mut self.record_type, "summary")?;
         append_string(&mut self.id, "summary")?;
         self.waived.append_null();
@@ -200,12 +202,12 @@ impl Rows {
         self.source_json.append_null();
         append_string(
             &mut self.summary_json,
-            serde_json::to_string(&report.summary)?,
+            serde_json::to_string(report.summary())?,
         )?;
-        append_string(&mut self.files_json, serde_json::to_string(&report.files)?)?;
+        append_string(&mut self.files_json, serde_json::to_string(&parts.files)?)?;
         append_string(
             &mut self.coverage_json,
-            serde_json::to_string(&report.coverage)?,
+            serde_json::to_string(&parts.coverage)?,
         )?;
         self.evidence_id.append_null();
         self.subjects_json.append_null();
@@ -366,6 +368,7 @@ fn append_u64(builder: &mut UInt64Builder, value: Option<usize>) {
 /// Verify the same columns after independent Arrow IPC and Parquet decoding.
 #[cfg(test)]
 pub(crate) fn assert_review_batch(batch: &RecordBatch, report: &Report) {
+    let parts = report.parts();
     use arrow_array::StringArray;
     assert_eq!(batch.num_rows(), 4);
     assert!(batch.column_by_name("geometry_hash").is_none());
@@ -377,10 +380,10 @@ pub(crate) fn assert_review_batch(batch: &RecordBatch, report: &Report) {
             .downcast_ref::<StringArray>()
             .unwrap()
     };
-    for (index, finding) in report
+    for (index, finding) in parts
         .violations
         .iter()
-        .chain(&report.waived_violations)
+        .chain(&parts.waived_violations)
         .enumerate()
     {
         assert_eq!(strings("id").value(index + 1), finding.id());
@@ -393,11 +396,11 @@ pub(crate) fn assert_review_batch(batch: &RecordBatch, report: &Report) {
     assert_eq!(coverage["checks"][2]["status"], "uncertain");
     assert_eq!(
         strings("evidence_id").value(1),
-        report.violations[0].evidence_id()
+        parts.violations[0].evidence_id()
     );
     assert_eq!(
         strings("evidence_id").value(3),
-        report.waived_violations[0].evidence_id()
+        parts.waived_violations[0].evidence_id()
     );
     assert_eq!(
         strings("subjects_json").value(2),
@@ -422,9 +425,7 @@ mod tests {
     use arrow_ipc::reader::FileReader;
 
     use crate::io::{IoAdapter, IoRole, SourceRecord};
-    use crate::report::{
-        Diagnostic, Report, Severity, Violation, ViolationPolygon, report_summary,
-    };
+    use crate::report::{Diagnostic, ReportParts, Severity, Violation, ViolationPolygon};
 
     use super::write_report_arrow;
 
@@ -453,7 +454,7 @@ mod tests {
             vec![[2.0, 2.0]],
             Some("waived".to_string()),
         )];
-        let report = Report {
+        let report = ReportParts {
             files: vec!["board.gbr".to_string()],
             inputs: vec![SourceRecord::new(
                 IoAdapter::DirectFile,
@@ -468,13 +469,11 @@ mod tests {
                 code: "gerber::example".to_string(),
                 message: "example".to_string(),
             }],
-            coverage: Default::default(),
-            violation_count: active.len(),
-            waived_count: waived.len(),
             waived_violations: waived,
-            summary: report_summary(&active, 1),
             violations: active,
-        };
+            ..Default::default()
+        }
+        .finish();
         let fixture = tempfile::tempdir().unwrap();
         let path = fixture.path().join("hyperdrc-report.arrow");
 
@@ -509,8 +508,8 @@ mod tests {
         assert_eq!(id.value(0), "summary");
         assert!(id.is_null(1));
         assert!(id.is_null(2));
-        assert_eq!(id.value(3), report.violations[0].id());
-        assert_eq!(id.value(4), report.waived_violations[0].id());
+        assert_eq!(id.value(3), report.parts().violations[0].id());
+        assert_eq!(id.value(4), report.parts().waived_violations[0].id());
     }
 
     /// Read the physical file and retain repeated findings and uncertain coverage.

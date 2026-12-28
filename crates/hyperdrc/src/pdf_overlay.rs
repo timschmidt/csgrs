@@ -42,7 +42,7 @@ pub fn report_to_pdf(report: &Report) -> Result<Vec<u8>, ReviewError> {
     let mut content = String::new();
     content.push_str("q\n");
     content.push_str("0.8 w\n");
-    for violation in &report.violations {
+    for violation in &report.parts().violations {
         let style = style_for(violation.severity());
         content.push_str(&format!(
             "{:.3} {:.3} {:.3} rg {:.3} {:.3} {:.3} RG\n",
@@ -214,7 +214,7 @@ fn style_for(severity: Severity) -> Style {
 /// Check the content stream, object indexing, coordinate orientation and page range.
 #[cfg(test)]
 mod tests {
-    use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
+    use crate::report::{ReportParts, Severity, Violation, ViolationPolygon};
 
     use super::report_to_pdf;
 
@@ -245,17 +245,11 @@ mod tests {
                 None,
             ),
         ];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 0),
+        let report = ReportParts {
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let pdf = report_to_pdf(&report).unwrap();
         let text = String::from_utf8_lossy(&pdf);
@@ -271,8 +265,8 @@ mod tests {
     /// A 25.4 mm rise on the board moves the top vertex one inch up in PDF space.
     #[test]
     fn asymmetric_triangle_uses_board_axes() {
-        let mut report = crate::report::review_fixture();
-        report.violations[0] = crate::report::review_fixture_finding(
+        let mut parts = crate::report::review_fixture().into_parts();
+        parts.violations[0] = crate::report::review_fixture_finding(
             "first",
             vec![ViolationPolygon {
                 area: 322.58,
@@ -281,6 +275,7 @@ mod tests {
             }],
             vec![[2., 3.]],
         );
+        let report = parts.finish();
         let pdf = report_to_pdf(&report).unwrap();
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("36.000 36.000 m\n108.000 36.000 l\n108.000 108.000 l"));
@@ -299,12 +294,13 @@ mod tests {
     /// Reject an overflowing page width despite all input coordinates being finite.
     #[test]
     fn finite_endpoints_can_exceed_page_arithmetic() {
-        let mut report = crate::report::review_fixture();
-        report.violations[0] = crate::report::review_fixture_finding(
+        let mut parts = crate::report::review_fixture().into_parts();
+        parts.violations[0] = crate::report::review_fixture_finding(
             "first",
             vec![],
             vec![[f64::MAX, 0.], [-f64::MAX, 0.]],
         );
+        let report = parts.finish();
         assert!(matches!(
             report_to_pdf(&report),
             Err(crate::report::ReviewError::OutOfRange { .. })

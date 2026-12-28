@@ -154,7 +154,7 @@ fn run_kicad_smoke(fixture: &Fixture, package_dir: &Path) -> usize {
                 pcb_path.display()
             )
         });
-        assert!(!outcome.report.inputs.is_empty());
+        assert!(!outcome.report.parts().inputs.is_empty());
     });
     1
 }
@@ -201,7 +201,7 @@ fn run_gerber_smoke(fixture: &Fixture, package_dir: &Path) -> usize {
                 smoke_dir.display()
             )
         });
-        assert!(!outcome.report.inputs.is_empty());
+        assert!(!outcome.report.parts().inputs.is_empty());
     });
     1
 }

@@ -19,12 +19,14 @@ use crate::report::Report;
 /// non-ASCII characters. The diff rounds areas and first locations to
 /// six decimal places. The entire result is built in memory.
 pub fn report_to_ipc356_review(report: &Report, ipc356_reports: &[Ipc356Report]) -> String {
+    let parts = report.parts();
     let mut text = String::new();
     text.push_str("C HyperDRC IPC-D-356 electrical-test review annotations\n");
     text.push_str("C This companion file preserves review evidence; it is not a replacement fabrication netlist.\n");
     text.push_str(&format!(
         "C ACTIVE_FINDINGS TOTAL={} WAIVED={}\n",
-        report.violation_count, report.waived_count
+        parts.violations.len(),
+        parts.waived_violations.len()
     ));
     if ipc356_reports.is_empty() {
         text.push_str("C IPC356_INPUTS COUNT=0 STATUS=missing\n");
@@ -121,6 +123,7 @@ impl NetAccessSummary {
 /// Write the display ID and context of each active electrical finding in report order.
 fn push_finding_summary(text: &mut String, report: &Report) {
     for violation in report
+        .parts()
         .violations
         .iter()
         .filter(|violation| electrical_test_relevant_check(violation.check()))
@@ -139,15 +142,16 @@ fn push_finding_summary(text: &mut String, report: &Report) {
 
 /// Write version-one counts and source rows followed by active then waived findings.
 fn push_machine_diff(text: &mut String, report: &Report, ipc356_reports: &[Ipc356Report]) {
+    let parts = report.parts();
     text.push_str("C BEGIN_HYPERDRC_IPC356_DIFF FORMAT=key-value VERSION=1\n");
     text.push_str(&format!(
         "C DIFF_SUMMARY ACTIVE_RELEVANT={} WAIVED_RELEVANT={} SOURCES={} POINTS={}\n",
-        report
+        parts
             .violations
             .iter()
             .filter(|violation| electrical_test_relevant_check(violation.check()))
             .count(),
-        report
+        parts
             .waived_violations
             .iter()
             .filter(|violation| electrical_test_relevant_check(violation.check()))
@@ -169,8 +173,8 @@ fn push_machine_diff(text: &mut String, report: &Report, ipc356_reports: &[Ipc35
         ));
     }
     for (status, violations) in [
-        ("ACTIVE", report.violations.as_slice()),
-        ("WAIVED", report.waived_violations.as_slice()),
+        ("ACTIVE", parts.violations.as_slice()),
+        ("WAIVED", parts.waived_violations.as_slice()),
     ] {
         for violation in violations
             .iter()
@@ -232,7 +236,7 @@ mod tests {
     use std::path::Path;
 
     use crate::ipc356::parse_ipc356_report;
-    use crate::report::{Report, Severity, Violation, report_summary};
+    use crate::report::{ReportParts, Severity, Violation};
 
     use super::report_to_ipc356_review;
 
@@ -272,17 +276,12 @@ mod tests {
                 Some("not electrical-test relevant".to_string()),
             ),
         ];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 1,
+        let report = ReportParts {
             waived_violations: vec![waived],
-            summary: report_summary(&violations, 1),
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let text = report_to_ipc356_review(&report, &[ipc]);
 
@@ -292,8 +291,8 @@ mod tests {
         assert!(text.contains("MISSING_ACCESS_SIDE=1"));
         assert!(text.contains("C FINDING"));
         assert!(!text.contains("GEOMETRY_HASH="));
-        let active_id = &report.violations[0].id();
-        let waived_id = &report.waived_violations[0].id();
+        let active_id = &report.parts().violations[0].id();
+        let waived_id = &report.parts().waived_violations[0].id();
         assert!(text.contains(&format!("C FINDING ID={active_id} CHECK=")));
         assert!(text.contains(&format!(
             "C DIFF_FINDING STATUS=ACTIVE ID={active_id} CHECK="

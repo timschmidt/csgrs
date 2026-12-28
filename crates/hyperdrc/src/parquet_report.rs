@@ -52,9 +52,7 @@ mod tests {
     use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
     use crate::io::{IoAdapter, IoRole, SourceRecord};
-    use crate::report::{
-        Diagnostic, Report, Severity, Violation, ViolationPolygon, report_summary,
-    };
+    use crate::report::{Diagnostic, ReportParts, Severity, Violation, ViolationPolygon};
 
     use super::write_report_parquet;
 
@@ -84,7 +82,7 @@ mod tests {
             vec![[2.0, 2.0]],
             Some("waived".to_string()),
         )];
-        let report = Report {
+        let report = ReportParts {
             files: vec!["board.gbr".to_string()],
             inputs: vec![SourceRecord::new(
                 IoAdapter::DirectFile,
@@ -99,13 +97,11 @@ mod tests {
                 code: "gerber::example".to_string(),
                 message: "example".to_string(),
             }],
-            coverage: Default::default(),
-            violation_count: active.len(),
-            waived_count: waived.len(),
             waived_violations: waived,
-            summary: report_summary(&active, 1),
             violations: active,
-        };
+            ..Default::default()
+        }
+        .finish();
         let fixture = tempfile::tempdir().unwrap();
         let path = fixture.path().join("hyperdrc-report.parquet");
 

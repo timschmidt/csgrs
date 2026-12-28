@@ -136,6 +136,7 @@ CREATE INDEX IF NOT EXISTS idx_diagnostics_code ON diagnostics(code);
 /// Replace all run rows with the supplied totals, ordered inputs, diagnostics and
 /// both finding lists. Leave commit and failure rollback to the caller.
 fn insert_report(connection: &rusqlite::Transaction<'_>, report: &Report) -> Result<()> {
+    let parts = report.parts();
     connection.execute("DELETE FROM run_summary", [])?;
     connection.execute("DELETE FROM inputs", [])?;
     connection.execute("DELETE FROM diagnostics", [])?;
@@ -145,17 +146,17 @@ fn insert_report(connection: &rusqlite::Transaction<'_>, report: &Report) -> Res
         "INSERT INTO run_summary (id, violation_count, waived_count, errors, warnings, summary_json, coverage_json, files_json)
          VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
-            i64::try_from(report.violation_count)?,
-            i64::try_from(report.waived_count)?,
-            i64::try_from(report.summary.errors)?,
-            i64::try_from(report.summary.warnings)?,
-            serde_json::to_string(&report.summary)?,
-            serde_json::to_string(&report.coverage)?,
-            serde_json::to_string(&report.files)?,
+            i64::try_from(parts.violations.len())?,
+            i64::try_from(parts.waived_violations.len())?,
+            i64::try_from(report.summary().errors)?,
+            i64::try_from(report.summary().warnings)?,
+            serde_json::to_string(report.summary())?,
+            serde_json::to_string(&parts.coverage)?,
+            serde_json::to_string(&parts.files)?,
         ],
     )?;
 
-    for input in &report.inputs {
+    for input in &parts.inputs {
         connection.execute(
             "INSERT INTO inputs
              (adapter, role, path, origin, source_units, normalized_units, source_json)
@@ -172,13 +173,13 @@ fn insert_report(connection: &rusqlite::Transaction<'_>, report: &Report) -> Res
         )?;
     }
 
-    for diagnostic in &report.diagnostics {
+    for diagnostic in &parts.diagnostics {
         insert_diagnostic(connection, diagnostic)?;
     }
-    for violation in &report.violations {
+    for violation in &parts.violations {
         insert_violation(connection, violation, false)?;
     }
-    for violation in &report.waived_violations {
+    for violation in &parts.waived_violations {
         insert_violation(connection, violation, true)?;
     }
     Ok(())
@@ -233,9 +234,7 @@ mod tests {
     use rusqlite::Connection;
 
     use crate::io::{IoAdapter, IoRole, SourceRecord};
-    use crate::report::{
-        Diagnostic, Report, Severity, Violation, ViolationPolygon, report_summary,
-    };
+    use crate::report::{Diagnostic, ReportParts, Severity, Violation, ViolationPolygon};
 
     use super::write_report_sqlite;
 
@@ -265,7 +264,7 @@ mod tests {
             vec![[2.0, 2.0]],
             Some("waived".to_string()),
         )];
-        let report = Report {
+        let report = ReportParts {
             files: vec!["board.gbr".to_string()],
             inputs: vec![SourceRecord::new(
                 IoAdapter::DirectFile,
@@ -280,13 +279,11 @@ mod tests {
                 code: "gerber::example".to_string(),
                 message: "example".to_string(),
             }],
-            coverage: Default::default(),
-            violation_count: active.len(),
-            waived_count: waived.len(),
             waived_violations: waived,
-            summary: report_summary(&active, 1),
             violations: active,
-        };
+            ..Default::default()
+        }
+        .finish();
         let fixture = tempfile::tempdir().unwrap();
         let path = fixture.path().join("hyperdrc-report.sqlite");
 
@@ -325,9 +322,10 @@ mod tests {
             .unwrap();
         drop(statement);
         let expected = report
+            .parts()
             .violations
             .iter()
-            .chain(&report.waived_violations)
+            .chain(&report.parts().waived_violations)
             .map(|finding| (finding.id().to_owned(), finding.evidence_id().to_owned()))
             .collect::<Vec<_>>();
         assert_eq!(identities, expected);
@@ -387,16 +385,15 @@ mod tests {
     fn empty_run_cannot_clear_an_incompatible_findings_table() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("review.sqlite");
-        let mut report = crate::report::review_fixture();
+        let report = crate::report::review_fixture();
         write_report_sqlite(&report, &path).unwrap();
         let db = Connection::open(&path).unwrap();
         db.execute("ALTER TABLE findings ADD COLUMN extra TEXT", [])
             .unwrap();
-        report.violations.clear();
-        report.waived_violations.clear();
-        report.violation_count = 0;
-        report.waived_count = 0;
-        report.summary = report_summary(&[], 0);
+        let mut parts = report.into_parts();
+        parts.violations.clear();
+        parts.waived_violations.clear();
+        let report = parts.finish();
         assert!(write_report_sqlite(&report, &path).is_err());
         let rows: i64 = db
             .query_row("SELECT count(*) FROM findings", [], |r| r.get(0))
@@ -442,7 +439,7 @@ mod tests {
         let messages: Vec<String> = db
             .prepare("SELECT message FROM findings WHERE id=?1 ORDER BY rowid")
             .unwrap()
-            .query_map([&report.violations[0].id()], |r| r.get(0))
+            .query_map([&report.parts().violations[0].id()], |r| r.get(0))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
@@ -454,7 +451,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(id, report.violations[0].evidence_id());
+        assert_eq!(id, report.parts().violations[0].evidence_id());
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&subjects).unwrap()[0]["id"],
             "N1"
@@ -467,16 +464,18 @@ mod tests {
     fn invalid_line_preserves_previous_report() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rollback.sqlite");
-        let mut report = crate::report::review_fixture();
+        let report = crate::report::review_fixture();
         write_report_sqlite(&report, &path).unwrap();
-        report.files.clear();
-        report.diagnostics.push(Diagnostic {
+        let mut parts = report.into_parts();
+        parts.files.clear();
+        parts.diagnostics.push(Diagnostic {
             source: "test".into(),
             line: Some(usize::MAX),
             severity: Severity::Warning,
             code: "test".into(),
             message: "bad line".into(),
         });
+        let report = parts.finish();
         assert!(write_report_sqlite(&report, &path).is_err());
         let files: String = Connection::open(path)
             .unwrap()

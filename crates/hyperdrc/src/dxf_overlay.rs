@@ -24,7 +24,7 @@ pub fn report_to_dxf(report: &Report) -> Result<String, ReviewError> {
     out.push_str("0\nENDTAB\n0\nENDSEC\n");
     out.push_str("0\nSECTION\n2\nENTITIES\n");
 
-    for violation in &report.violations {
+    for violation in &report.parts().violations {
         let layer = match violation.severity() {
             Severity::Error => "HYPERDRC_ERROR",
             Severity::Warning => "HYPERDRC_WARNING",
@@ -88,7 +88,7 @@ fn append_circle(out: &mut String, layer: &str, point: [f64; 2], radius: f64) {
 /// Verify DXF section, layer, entity and vertex-count records.
 #[cfg(test)]
 mod tests {
-    use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
+    use crate::report::{ReportParts, Severity, Violation, ViolationPolygon};
 
     use super::report_to_dxf;
 
@@ -119,17 +119,11 @@ mod tests {
                 None,
             ),
         ];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 0),
+        let report = ReportParts {
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let dxf = report_to_dxf(&report).unwrap();
 
@@ -143,8 +137,8 @@ mod tests {
     /// LWPOLYLINE requires a modern DXF header and the polyline subclass.
     #[test]
     fn modern_reader_can_locate_ring_vertices() {
-        let mut report = crate::report::review_fixture();
-        report.violations[0] = crate::report::review_fixture_finding(
+        let mut parts = crate::report::review_fixture().into_parts();
+        parts.violations[0] = crate::report::review_fixture_finding(
             "first",
             vec![ViolationPolygon {
                 area: 15.,
@@ -153,6 +147,7 @@ mod tests {
             }],
             vec![[2., 3.]],
         );
+        let report = parts.finish();
         let text = report_to_dxf(&report).unwrap();
         assert!(text.contains("$ACADVER\n1\nAC1015\n"));
         assert!(text.contains("TABLE\n2\nLAYER\n5\n1\n100\nAcDbSymbolTable\n"));

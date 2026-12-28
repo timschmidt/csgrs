@@ -54,8 +54,9 @@ silently disappear because an adapter lacked data.
   waiver, reporting, and side-artifact pipeline as the binary without exiting
   the process.
 - `RunOutcome` contains the completed `Report` and elapsed time.
-- `Report` contains source records, parser diagnostics, check coverage,
-  active findings, waived findings, and aggregate counts.
+- `ReportParts` holds source records, parser diagnostics, check coverage,
+  active findings and waived findings. Call `finish()` to compute the
+  summary and create a `Report`.
 - `Violation` is one stable finding with severity, evidence identity, source
   layers, geometry, locations, semantic subjects, and an optional message.
 - `Check` identifies a registered readiness check. Pass its `slug()`
@@ -308,12 +309,26 @@ rings and areas. Use `finding.polygons()`, `finding.locations()` and
 when geometry changes. Attach subjects before binding release or
 policy digests. Replacing subjects resets that binding.
 
-Apply `promote_to_error()` before computing summaries when a release
-policy treats a warning as blocking. It returns true once per promoted
-warning and leaves both keys intact. The enclosing `Report` still
-stores its own counts, summary and coverage. Recompute counts and
-summary after replacing findings. Coverage records describe the
-original check executions.
+Read the active list through `report.parts().violations` and severity
+counts through `report.summary()`. To change a finished report, move
+the data out with `into_parts()`, then finish it again. For example,
+this release policy treats every active warning as blocking.
+
+```rust
+fn promote_warnings(report: hyperdrc::Report) -> hyperdrc::Report {
+    let mut parts = report.into_parts();
+    for finding in &mut parts.violations {
+        finding.promote_to_error();
+    }
+    parts.finish()
+}
+```
+
+Promotion leaves both keys intact. Finishing counts each active
+occurrence once and counts waived rows separately. It preserves the
+original coverage, including uncertain checks and repeated selections.
+The caller remains responsible for matching waivers to the inputs and
+keeping the execution evidence with the findings it describes.
 
 Handle `ReviewError` when exporting active findings to GeoJSON, SARIF,
 waiver stubs or baselines, and when comparing baselines. Nonfinite
@@ -365,7 +380,7 @@ directly when a native authoring system already owns the input model.
 
 ### Reports and evidence
 
-- `report`: `Report`, `Violation`, `Severity`, `Diagnostic`,
+- `report`: `ReportParts`, `Report`, `Violation`, `Severity`, `Diagnostic`,
   `EvidenceContext`, `FindingSubject`, `FindingSourceSpan`,
   `FindingSourcePosition`, `report_summary`, `report_to_geojson`;
 - `baseline`: `report_to_baseline`, `load_baseline`, `compare_baselines`,

@@ -41,7 +41,7 @@ pub fn report_to_excellon(report: &Report) -> Result<String, ReviewError> {
     out.push_str("%\n");
     out.push_str("T01\n");
 
-    for violation in &report.violations {
+    for violation in &report.parts().violations {
         append_violation_comment(&mut out, violation);
         for location in violation.locations() {
             out.push_str(&format!("{}\n", coordinate(*location)?));
@@ -129,7 +129,7 @@ fn comment_text(value: &str) -> String {
 /// Verify tool selection and metric hit values through the Excellon reader.
 #[cfg(test)]
 mod tests {
-    use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
+    use crate::report::{ReportParts, Severity, Violation, ViolationPolygon};
 
     use super::report_to_excellon;
 
@@ -161,17 +161,11 @@ mod tests {
                 Some("poly marker\ncomment".to_string()),
             ),
         ];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 0),
+        let report = ReportParts {
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let excellon = report_to_excellon(&report).unwrap();
 
@@ -188,12 +182,13 @@ mod tests {
     #[test]
     fn submillimeter_hits_reimport_at_the_declared_scale() {
         use crate::scalar::scalar;
-        let mut report = crate::report::review_fixture();
-        report.violations[0] = crate::report::review_fixture_finding(
+        let mut parts = crate::report::review_fixture().into_parts();
+        parts.violations[0] = crate::report::review_fixture_finding(
             "first",
             vec![],
             vec![[0.005, -0.25], [0.0, 0.999]],
         );
+        let report = parts.finish();
         let text = report_to_excellon(&report).unwrap();
         let hits = crate::excellon::parse_excellon(&text);
         assert_eq!(hits.len(), 3);
@@ -205,17 +200,20 @@ mod tests {
     /// Increase the integer width on a decimal carry and refuse saturated conversions.
     #[test]
     fn wide_hits_declare_the_rounded_width() {
-        let mut report = crate::report::review_fixture();
-        report.violations[0] =
+        let mut parts = crate::report::review_fixture().into_parts();
+        parts.violations[0] =
             crate::report::review_fixture_finding("first", vec![], vec![[9999.9999, 0.]]);
+        let report = parts.finish();
         let text = report_to_excellon(&report).unwrap();
         assert!(text.contains(";FILE_FORMAT=5:3"));
         assert_eq!(
             crate::excellon::parse_excellon(&text)[0].location[0],
             crate::Scalar::from(10000)
         );
-        report.violations[0] =
+        let mut parts = report.into_parts();
+        parts.violations[0] =
             crate::report::review_fixture_finding("first", vec![], vec![[f64::MAX, 0.]]);
+        let report = parts.finish();
         assert!(matches!(
             report_to_excellon(&report),
             Err(crate::report::ReviewError::OutOfRange { .. })

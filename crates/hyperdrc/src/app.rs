@@ -56,7 +56,7 @@ use crate::gerber_metadata::{
 };
 use crate::io::{self, SourceRecord};
 use crate::readiness::{CheckCoverage, CheckExecutionStatus, CheckRunDisposition, ReadinessRunner};
-use crate::report::{Diagnostic, Report, Severity, Violation, report_summary, report_to_geojson};
+use crate::report::{Diagnostic, Report, ReportParts, Severity, Violation, report_to_geojson};
 use crate::{LayerMetadata, PcbRegion};
 use crate::{
     baseline, checks, conversion, excellon, github_annotations, html_report, ipc356, jsonl, junit,
@@ -148,7 +148,7 @@ struct PackageInputs {
 
 /// Result of a completed HyperDRC run.
 ///
-/// Returned even when findings remain. Inspect [`Report::coverage`] as well
+/// Returned even when findings remain. Inspect [`ReportParts::coverage`] as well
 /// as the active and waived findings before drawing a release conclusion.
 #[derive(Debug)]
 pub struct RunOutcome {
@@ -166,7 +166,7 @@ pub struct RunOutcome {
 /// requested KiCad copper names without features on a supplied board can
 /// leave coverage uncertain even with no active findings. Checks reading
 /// partial Excellon data also retain that uncertainty. Inspect the
-/// ordered [`Report::coverage`] alongside the findings.
+/// ordered [`ReportParts::coverage`] alongside the findings.
 ///
 /// Prints progress to standard error and the selected
 /// report to standard output. Active findings are returned in [`RunOutcome`].
@@ -498,12 +498,8 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             }
             Ok((violations, waived))
         })?;
-        let summary = status_activity("summarize findings", || {
-            Ok(report_summary(&violations, waived.len()))
-        })?;
-
-        let report = status_activity("build report model", || {
-            Ok(Report {
+        let parts = status_activity("build report model", || {
+            Ok(ReportParts {
                 files: cli
                     .files
                     .iter()
@@ -524,18 +520,16 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
                     &package_inputs,
                 ),
                 coverage,
-                violation_count: violations.len(),
-                waived_count: waived.len(),
                 waived_violations: waived,
-                summary,
                 violations,
             })
         })?;
 
+        let report = status_activity("summarize findings", || Ok(parts.finish()))?;
         report.validate_export_geometry()?;
         if let Some(summary_file) = &cli.summary_file {
             status_activity("write summary file", || {
-                std::fs::write(summary_file, serde_json::to_vec_pretty(&report.summary)?)
+                std::fs::write(summary_file, serde_json::to_vec_pretty(report.summary())?)
                     .with_context(|| format!("failed to write {}", summary_file.display()))
             })?;
         }
@@ -738,8 +732,8 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             let elapsed = run_started.elapsed();
             eprintln!(
                 "hyperdrc: finished run ({} active finding(s), {} waived, {:.3}s)",
-                report.violation_count,
-                report.waived_count,
+                report.parts().violations.len(),
+                report.parts().waived_violations.len(),
                 elapsed.as_secs_f64()
             );
             Ok(RunOutcome { report, elapsed })
@@ -797,7 +791,7 @@ pub fn run_cli(cli: Cli) -> Result<()> {
         .context("failed to install CLI termination handler")?;
     let allow_findings = cli.allow_findings;
     let outcome = run(cli)?;
-    if should_fail_on_findings(allow_findings, outcome.report.violation_count) {
+    if should_fail_on_findings(allow_findings, outcome.report.parts().violations.len()) {
         std::process::exit(1);
     }
     Ok(())
@@ -5377,26 +5371,27 @@ fn local_copper_density_window(min_width: &crate::Scalar) -> crate::Scalar {
 
 /// Report missing coverage before findings so an empty active set cannot imply a clean check.
 fn print_text_report(report: &Report) {
-    let inapplicable = report
+    let parts = report.parts();
+    let inapplicable = parts
         .coverage
         .checks
         .iter()
         .filter(|record| record.status == CheckExecutionStatus::NotApplicable)
         .count();
-    let inconclusive = report.coverage.inconclusive_count();
+    let inconclusive = parts.coverage.inconclusive_count();
     if inapplicable + inconclusive > 0 {
         println!(
             "{inapplicable} inapplicable and {inconclusive} inconclusive check(s) out of {} selected.",
-            report.coverage.checks.len()
+            parts.coverage.checks.len()
         );
     }
-    if report.violations.is_empty() {
-        if report.waived_count == 0 {
+    if parts.violations.is_empty() {
+        if parts.waived_violations.is_empty() {
             println!("No violations found.");
         } else {
             println!(
                 "No active violations found. {} waived.",
-                report.waived_count
+                parts.waived_violations.len()
             );
         }
         print_diagnostics(report);
@@ -5405,9 +5400,10 @@ fn print_text_report(report: &Report) {
 
     println!(
         "{} violation(s) found, {} waived:",
-        report.violation_count, report.waived_count
+        parts.violations.len(),
+        parts.waived_violations.len()
     );
-    for (index, violation) in report.violations.iter().enumerate() {
+    for (index, violation) in parts.violations.iter().enumerate() {
         print_violation(index + 1, violation);
     }
     print_diagnostics(report);
@@ -5415,11 +5411,12 @@ fn print_text_report(report: &Report) {
 
 /// Write parser diagnostics in report order with a source line when present.
 fn print_diagnostics(report: &Report) {
-    if report.diagnostics.is_empty() {
+    let parts = report.parts();
+    if parts.diagnostics.is_empty() {
         return;
     }
-    println!("{} parser diagnostic(s):", report.diagnostics.len());
-    for diagnostic in &report.diagnostics {
+    println!("{} parser diagnostic(s):", parts.diagnostics.len());
+    for diagnostic in &parts.diagnostics {
         let line = diagnostic
             .line
             .map(|line| format!(":{line}"))
@@ -5560,8 +5557,14 @@ pub(crate) mod tests {
         fs::write(&notes, "Review").unwrap();
         let cli = Cli::parse_from(["hyperdrc", "--readme", notes.to_str().unwrap()]);
         let report = run(cli).unwrap().report;
-        assert_eq!(report.coverage.checks.len(), crate::default_checks().len());
-        for (check, record) in crate::default_checks().iter().zip(&report.coverage.checks) {
+        assert_eq!(
+            report.parts().coverage.checks.len(),
+            crate::default_checks().len()
+        );
+        for (check, record) in crate::default_checks()
+            .iter()
+            .zip(&report.parts().coverage.checks)
+        {
             assert_eq!(record.check, check.slug());
             match check {
                 Check::FileManifestReadiness | Check::ProductionArtifactReadiness => {
@@ -5576,7 +5579,7 @@ pub(crate) mod tests {
                 }
             }
         }
-        assert!(report.coverage.is_complete());
+        assert!(report.parts().coverage.is_complete());
     }
 
     /// Exercise inferred roles, incompatible joins, explicit overrides and pair validation.
@@ -5600,33 +5603,33 @@ pub(crate) mod tests {
         let mut single = cli.clone();
         single.files.truncate(1);
         let report = run(single).unwrap().report;
-        assert_eq!(report.coverage.checks[0].status, Uncertain);
-        assert_eq!(report.coverage.checks[3].status, NotApplicable);
+        assert_eq!(report.parts().coverage.checks[0].status, Uncertain);
+        assert_eq!(report.parts().coverage.checks[3].status, NotApplicable);
 
         let mut disjoint = cli.clone();
         disjoint.files.pop();
         let report = run(disjoint).unwrap().report;
-        assert_eq!(report.coverage.checks[0].status, Passed);
-        assert_eq!(report.coverage.checks[1].status, Uncertain);
+        assert_eq!(report.parts().coverage.checks[0].status, Passed);
+        assert_eq!(report.parts().coverage.checks[1].status, Uncertain);
         assert!(
-            report.coverage.checks[1]
+            report.parts().coverage.checks[1]
                 .reason
                 .as_ref()
                 .unwrap()
                 .contains("copper")
         );
-        assert_eq!(report.coverage.checks[2].status, Uncertain);
-        assert_eq!(report.coverage.checks[3].status, Failed);
-        assert_eq!(report.coverage.blocking_count(), 2);
+        assert_eq!(report.parts().coverage.checks[2].status, Uncertain);
+        assert_eq!(report.parts().coverage.checks[3].status, Failed);
+        assert_eq!(report.parts().coverage.blocking_count(), 2);
 
         let ambiguous = run(cli.clone()).unwrap().report;
-        assert_eq!(ambiguous.coverage.checks[0].status, Uncertain);
+        assert_eq!(ambiguous.parts().coverage.checks[0].status, Uncertain);
         cli.paste_pairs = vec!["0:1".into()];
         cli.mask_pairs = vec!["1:3".into()];
         let paired = run(cli.clone()).unwrap().report;
-        assert_eq!(paired.coverage.checks[0].status, Passed);
-        assert_eq!(paired.coverage.checks[1].status, Passed);
-        assert_eq!(paired.coverage.checks[1].reason, None);
+        assert_eq!(paired.parts().coverage.checks[0].status, Passed);
+        assert_eq!(paired.parts().coverage.checks[1].status, Passed);
+        assert_eq!(paired.parts().coverage.checks[1].reason, None);
         cli.checks = vec![Check::PasteViaExposureReadiness];
         cli.paste_pairs = vec!["0:0".into()];
         assert!(run(cli).unwrap_err().to_string().contains("same layer"));
@@ -5646,9 +5649,10 @@ pub(crate) mod tests {
             cli.files.push(path);
         }
         let partial = run(cli.clone()).unwrap().report;
-        assert_eq!(partial.coverage.blocking_count(), 2);
+        assert_eq!(partial.parts().coverage.blocking_count(), 2);
         assert!(
             partial
+                .parts()
                 .coverage
                 .checks
                 .iter()
@@ -5659,13 +5663,14 @@ pub(crate) mod tests {
         fs::write(&bottom, VALID_GERBER).unwrap();
         cli.files.push(bottom);
         let unmatched = run(cli.clone()).unwrap().report;
-        assert_eq!(unmatched.coverage.checks[0].status, Passed);
-        assert_eq!(unmatched.coverage.checks[1].status, Uncertain);
+        assert_eq!(unmatched.parts().coverage.checks[0].status, Passed);
+        assert_eq!(unmatched.parts().coverage.checks[1].status, Uncertain);
 
         cli.paste_pairs = vec!["0:1".into()];
         let selected = run(cli).unwrap().report;
         assert!(
             selected
+                .parts()
                 .coverage
                 .checks
                 .iter()
@@ -5694,10 +5699,10 @@ pub(crate) mod tests {
             )
             .unwrap();
             let report = run(cli.clone()).unwrap().report;
-            assert_eq!(report.coverage.checks[0].status, spacing);
-            assert_eq!(report.coverage.checks[1].status, Passed);
-            assert_eq!(report.coverage.checks[2].status, NotApplicable);
-            assert_eq!(report.coverage.checks[3].status, Uncertain);
+            assert_eq!(report.parts().coverage.checks[0].status, spacing);
+            assert_eq!(report.parts().coverage.checks[1].status, Passed);
+            assert_eq!(report.parts().coverage.checks[2].status, NotApplicable);
+            assert_eq!(report.parts().coverage.checks[3].status, Uncertain);
         }
     }
 
@@ -5719,6 +5724,7 @@ pub(crate) mod tests {
         let report = run(cli).unwrap().report;
         assert_eq!(
             report
+                .parts()
                 .coverage
                 .checks
                 .iter()
@@ -5728,6 +5734,7 @@ pub(crate) mod tests {
         );
         assert!(
             report
+                .parts()
                 .diagnostics
                 .iter()
                 .any(|d| d.code == "excellon::invalid-coordinate" && d.line == Some(5))
@@ -5759,16 +5766,17 @@ pub(crate) mod tests {
         )
         .unwrap();
         let report = run(cli.clone()).unwrap().report;
-        assert_eq!(report.coverage.checks[0].status, Uncertain);
-        assert_eq!(report.coverage.checks[1].status, Failed);
-        assert_eq!(report.coverage.checks[2].status, Uncertain);
-        assert_eq!(report.coverage.checks[3].status, Passed);
-        assert!(!report.coverage.is_complete());
+        assert_eq!(report.parts().coverage.checks[0].status, Uncertain);
+        assert_eq!(report.parts().coverage.checks[1].status, Failed);
+        assert_eq!(report.parts().coverage.checks[2].status, Uncertain);
+        assert_eq!(report.parts().coverage.checks[3].status, Passed);
+        assert!(!report.parts().coverage.is_complete());
 
         fs::write(&path, board).unwrap();
         let report = run(cli).unwrap().report;
         assert!(
             report
+                .parts()
                 .coverage
                 .checks
                 .iter()
@@ -5794,7 +5802,13 @@ pub(crate) mod tests {
             .unwrap();
             cli.files = vec![path];
             let report = run(cli.clone()).unwrap().report;
-            let has = |slug: &str| report.violations.iter().any(|v| v.layers() == [slug]);
+            let has = |slug: &str| {
+                report
+                    .parts()
+                    .violations
+                    .iter()
+                    .any(|v| v.layers() == [slug])
+            };
             assert_eq!(has("package:layer-side-name-conflict"), conflict);
             assert!(has("package:missing-bottom-mask"));
             assert!(!has("package:missing-top-mask"));
@@ -5887,7 +5901,7 @@ pub(crate) mod tests {
                 Check::AcidTrap,
             ];
             let report = run(cli).unwrap().report;
-            let checks = report.coverage.checks;
+            let checks = &report.parts().coverage.checks;
             assert_eq!(checks.len(), 6);
             for check in checks {
                 assert_eq!(
@@ -5982,6 +5996,7 @@ pub(crate) mod tests {
             let report = run(cli.clone()).unwrap().report;
             assert_eq!(
                 report
+                    .parts()
                     .coverage
                     .checks
                     .iter()
@@ -6006,8 +6021,15 @@ pub(crate) mod tests {
             cli.files.push(path);
         }
         let report = run(cli.clone()).unwrap().report;
-        assert!(report.coverage.checks.iter().all(|r| r.status == Uncertain));
-        assert!(report.violations.is_empty());
+        assert!(
+            report
+                .parts()
+                .coverage
+                .checks
+                .iter()
+                .all(|r| r.status == Uncertain)
+        );
+        assert!(report.parts().violations.is_empty());
         let mut both = cli.clone();
         for name in ["a.gbo", "a.gbl"] {
             let path = dir.path().join(name);
@@ -6015,10 +6037,18 @@ pub(crate) mod tests {
             both.files.push(path);
         }
         let report = run(both).unwrap().report;
-        assert!(report.coverage.checks.iter().all(|r| r.status == Uncertain));
-        assert_eq!(report.violations.len(), 2);
         assert!(
             report
+                .parts()
+                .coverage
+                .checks
+                .iter()
+                .all(|r| r.status == Uncertain)
+        );
+        assert_eq!(report.parts().violations.len(), 2);
+        assert!(
+            report
+                .parts()
                 .violations
                 .iter()
                 .all(|v| v.layers().iter().any(|name| name.ends_with("a.gbl")))
@@ -6028,9 +6058,17 @@ pub(crate) mod tests {
         cli.files.truncate(2);
         for (input, blocker) in [(explicit, "a.gts"), (cli, "a.gtl")] {
             let report = run(input).unwrap().report;
-            assert!(report.coverage.checks.iter().all(|r| r.status == Failed));
             assert!(
                 report
+                    .parts()
+                    .coverage
+                    .checks
+                    .iter()
+                    .all(|r| r.status == Failed)
+            );
+            assert!(
+                report
+                    .parts()
                     .violations
                     .iter()
                     .all(|v| v.layers().iter().any(|name| name.ends_with(blocker)))
@@ -6073,13 +6111,14 @@ pub(crate) mod tests {
                 cli.min_width = Some("2".parse().unwrap());
             }
             let report = run(cli.clone()).unwrap().report;
-            assert_eq!(report.coverage.checks[4].status, Failed);
-            for record in &report.coverage.checks[..4] {
+            assert_eq!(report.parts().coverage.checks[4].status, Failed);
+            for record in &report.parts().coverage.checks[..4] {
                 assert_eq!(record.status, Uncertain);
                 assert!(record.reason.as_ref().unwrap().contains("B.Cu"));
             }
             assert_eq!(
                 report
+                    .parts()
                     .violations
                     .iter()
                     .any(|v| v.check() == "copper-width-readiness"),
@@ -6090,7 +6129,7 @@ pub(crate) mod tests {
         cli.min_width = Some("0.1".parse().unwrap());
         let report = run(cli.clone()).unwrap().report;
         assert!(
-            report.coverage.checks[..4]
+            report.parts().coverage.checks[..4]
                 .iter()
                 .all(|r| r.status == Passed)
         );
@@ -6098,7 +6137,7 @@ pub(crate) mod tests {
         fs::write(&empty, r#"(kicad_pcb (layers (0 "F.Cu" signal)))"#).unwrap();
         cli.kicad_pcbs.push(empty);
         let report = run(cli).unwrap().report;
-        for record in &report.coverage.checks[..4] {
+        for record in &report.parts().coverage.checks[..4] {
             assert_eq!(record.status, Uncertain);
             let reason = record.reason.as_ref().unwrap();
             assert!(reason.contains("declared-empty.kicad_pcb") && reason.contains("F.Cu"));
@@ -6128,18 +6167,21 @@ pub(crate) mod tests {
             "copper-width-readiness",
         ]);
         let report = run(cli.clone()).unwrap().report;
-        assert_eq!(report.violations.len(), 1);
-        assert_eq!(report.violations[0].check(), "copper-width-readiness");
+        assert_eq!(report.parts().violations.len(), 1);
         assert_eq!(
-            report.coverage.checks[0].status,
+            report.parts().violations[0].check(),
+            "copper-width-readiness"
+        );
+        assert_eq!(
+            report.parts().coverage.checks[0].status,
             crate::CheckExecutionStatus::Failed
         );
 
         cli.min_width = Some("1".parse().unwrap());
         let report = run(cli).unwrap().report;
-        assert!(report.violations.is_empty());
+        assert!(report.parts().violations.is_empty());
         assert_eq!(
-            report.coverage.checks[0].status,
+            report.parts().coverage.checks[0].status,
             crate::CheckExecutionStatus::Passed
         );
     }
@@ -6172,11 +6214,15 @@ pub(crate) mod tests {
         ] {
             fs::write(&waiver, format!(r#"{{"waivers":{entries}}}"#)).unwrap();
             let report = run(cli.clone()).unwrap().report;
-            assert_eq!(report.waived_count, 0);
-            assert_eq!(report.violation_count, count);
-            assert_eq!(report.violations.len(), count);
+            assert_eq!(report.parts().waived_violations.len(), 0);
+            assert_eq!(report.parts().violations.len(), count);
+            let encoded = serde_json::to_value(&report).unwrap();
+            assert_eq!(encoded["waived_count"], 0);
+            assert_eq!(encoded["violation_count"], count);
+            assert_eq!(report.summary().errors + report.summary().warnings, count);
             assert_eq!(
                 report
+                    .parts()
                     .coverage
                     .checks
                     .iter()
@@ -6704,7 +6750,7 @@ pub(crate) mod tests {
         cli.baseline_reference = Some(baseline.clone());
         cli.baseline_file = Some(baseline.clone());
         cli.baseline_diff_file = Some(diff.clone());
-        let count = run(cli).unwrap().report.violations.len();
+        let count = run(cli).unwrap().report.parts().violations.len();
         assert!(count > 0);
         assert_eq!(
             crate::baseline::load_baseline(&baseline)
@@ -6761,7 +6807,7 @@ pub(crate) mod tests {
                     pcb_path.display()
                 );
             });
-            assert!(!outcome.report.inputs.is_empty());
+            assert!(!outcome.report.parts().inputs.is_empty());
         }
 
         root.close().unwrap();
@@ -6831,7 +6877,7 @@ pub(crate) mod tests {
                     smoke_dir.display()
                 );
             });
-            assert!(!outcome.report.inputs.is_empty());
+            assert!(!outcome.report.parts().inputs.is_empty());
             completed += 1;
         }
         root.close().unwrap();
@@ -8080,7 +8126,7 @@ pub(crate) mod tests {
     /// A rounded marker center belongs to the DXF grid, even for a finer source.
     #[test]
     fn drawing_evidence_reopens_generated_overlays() {
-        use crate::report::{Report, Severity, Violation, report_summary};
+        use crate::report::{ReportParts, Severity, Violation};
         let violations = vec![Violation::new(
             "sample",
             Severity::Warning,
@@ -8090,17 +8136,11 @@ pub(crate) mod tests {
             vec![[1.0000001, -2.0]],
             None,
         )];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 0),
+        let report = ReportParts {
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
         let dxf = crate::dxf_overlay::report_to_dxf(&report).unwrap();
         let rows = drawing_reports("dxf", &dxf);
         assert_eq!(rows.len(), 1, "{rows:?}");

@@ -104,7 +104,7 @@ fn append_markers(out: &mut String, report: &Report) -> Result<(), ReviewError> 
     let marker_radius = report.overlay_bounds()?.map_or(0.50, |bounds| {
         (bounds.marker_span() * 0.01).clamp(0.10, 1.00)
     });
-    for (index, violation) in report.violations.iter().enumerate() {
+    for (index, violation) in report.parts().violations.iter().enumerate() {
         append_violation_markers(out, violation, index, marker_radius);
     }
     Ok(())
@@ -308,7 +308,7 @@ fn escape_kicad_string(value: &str) -> String {
 /// ownership.
 #[cfg(test)]
 mod tests {
-    use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
+    use crate::report::{ReportParts, Severity, Violation, ViolationPolygon};
 
     use super::{merge_report_into_kicad_board, report_to_kicad_markers};
 
@@ -340,17 +340,11 @@ mod tests {
                 None,
             ),
         ];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: 2,
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 0),
+        let report = ReportParts {
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let board = report_to_kicad_markers(&report).unwrap();
 
@@ -377,17 +371,11 @@ mod tests {
             vec![[2.0, 3.0]],
             None,
         );
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: 1,
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(std::slice::from_ref(&violation), 0),
+        let report = ReportParts {
             violations: vec![violation],
-        };
+            ..Default::default()
+        }
+        .finish();
         let source = "(kicad_pcb\n  (version 20240108)\n  (layers\n    (0 \"F.Cu\" signal)\n    (31 \"B.Cu\" signal)\n  )\n)\n";
 
         let board = merge_report_into_kicad_board(source, &report).unwrap();
@@ -427,14 +415,16 @@ mod tests {
     /// Equal hole indices on different polygons must have distinct UUIDs.
     #[test]
     fn marker_ids_include_the_hole_owner() {
-        let mut report = crate::report::review_fixture();
+        let report = crate::report::review_fixture();
         let polygons = [0., 10.].map(|a| ViolationPolygon {
             area: 15.,
             exterior: vec![[a, 0.], [a + 4., 0.], [a + 4., 4.], [a, 4.]],
             holes: vec![vec![[a + 1., 1.], [a + 2., 1.], [a + 2., 2.], [a + 1., 2.]]],
         });
-        report.violations[0] =
+        let mut parts = report.into_parts();
+        parts.violations[0] =
             crate::report::review_fixture_finding("first", polygons.into(), vec![[2., 3.]]);
+        let report = parts.finish();
         let text = report_to_kicad_markers(&report).unwrap();
         let board = crate::sexp::parse(&text).unwrap();
         let ids: std::collections::HashSet<_> = board

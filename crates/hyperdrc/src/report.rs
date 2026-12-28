@@ -15,33 +15,104 @@ use sha2::{Digest, Sha256};
 use crate::io::SourceRecord;
 use crate::readiness::CheckCoverage;
 
-/// Findings and evidence collected for a run. Inspect [`Self::coverage`] even
-/// when the active list is empty. An uncertain check can have no findings.
-/// Counts and digests are stored values. Mutating a public field does not
-/// synchronize the other fields or establish the validity of a report.
-#[derive(Debug, Serialize)]
-pub struct Report {
+/// Editable inputs to a [`Report`]. Supply the observed coverage and the
+/// two finding lists after waiver matching, in their intended output order.
+/// Use [`Self::finish`] to compute totals before sending the run to a sink.
+#[derive(Debug, Default)]
+pub struct ReportParts {
     /// Display paths for Gerber-like layer files that participated in the run.
     pub files: Vec<String>,
     /// Structured provenance records for every source file or generated input.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<SourceRecord>,
     /// Non-finding parser, loader, or readiness diagnostics.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<Diagnostic>,
-    /// Explicit outcome for every check selected in this run.
+    /// Ordered check executions, including repeated selections and uncertainty.
+    /// Counts here describe execution before waiver filtering.
     pub coverage: CheckCoverage,
-    /// Number of active, non-waived violations.
-    pub violation_count: usize,
-    /// Number of violations suppressed by waiver policy.
-    pub waived_count: usize,
-    /// Findings suppressed by waiver policy, retained for review sinks.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub waived_violations: Vec<Violation>,
-    /// Aggregated counts by severity and check.
-    pub summary: ReportSummary,
-    /// Active findings emitted by checks after waiver filtering.
+    /// Active findings after waiver filtering. Repeated occurrences count separately.
     pub violations: Vec<Violation>,
+    /// Findings suppressed by waiver policy, retained for review sinks.
+    pub waived_violations: Vec<Violation>,
+}
+
+impl ReportParts {
+    /// Count the active findings by severity and check, and record the number
+    /// waived. Moves the inputs without cloning or reordering the two lists.
+    ///
+    /// The caller owns the waiver decision and the correspondence between
+    /// findings, inputs and coverage. Finishing neither reruns checks nor
+    /// certifies geometry. Individual formats can still reject a drawing.
+    pub fn finish(self) -> Report {
+        let summary = report_summary(&self.violations, self.waived_violations.len());
+        Report {
+            parts: self,
+            summary,
+        }
+    }
+}
+
+/// Findings and evidence with a summary computed from this run's lists.
+/// Inspect [`ReportParts::coverage`] through [`Self::parts`] even when the
+/// active list is empty. An uncertain check can have no findings.
+///
+/// Construct a report with [`ReportParts::finish`]. To change the waiver
+/// partition or promote a warning, take ownership with [`Self::into_parts`]
+/// and finish the edited parts again.
+///
+/// ```compile_fail,E0596
+/// fn remove_findings(report: &mut hyperdrc::Report) {
+///     report.parts().violations.clear();
+/// }
+/// ```
+///
+/// ```compile_fail,E0594
+/// fn clear_errors(report: &mut hyperdrc::Report) {
+///     report.summary().errors = 0;
+/// }
+/// ```
+#[derive(Debug)]
+pub struct Report {
+    /// The original run data, frozen for the lifetime of this summary.
+    parts: ReportParts,
+    /// Counts computed once when the two finding lists were finalized.
+    summary: ReportSummary,
+}
+
+impl Serialize for Report {
+    /// Write the flat report in field order, deriving list lengths directly
+    /// and omitting empty optional collections. Finding serialization rejects
+    /// nonfinite geometry in either list.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let parts = self.parts();
+        let fields = 6
+            + usize::from(!parts.inputs.is_empty())
+            + usize::from(!parts.diagnostics.is_empty())
+            + usize::from(!parts.waived_violations.is_empty());
+        let mut run = serializer.serialize_struct("Report", fields)?;
+        run.serialize_field("files", &parts.files)?;
+        if !parts.inputs.is_empty() {
+            run.serialize_field("inputs", &parts.inputs)?;
+        } else {
+            run.skip_field("inputs")?;
+        }
+        if !parts.diagnostics.is_empty() {
+            run.serialize_field("diagnostics", &parts.diagnostics)?;
+        } else {
+            run.skip_field("diagnostics")?;
+        }
+        run.serialize_field("coverage", &parts.coverage)?;
+        run.serialize_field("violation_count", &parts.violations.len())?;
+        run.serialize_field("waived_count", &parts.waived_violations.len())?;
+        if !parts.waived_violations.is_empty() {
+            run.serialize_field("waived_violations", &parts.waived_violations)?;
+        } else {
+            run.skip_field("waived_violations")?;
+        }
+        run.serialize_field("summary", self.summary())?;
+        run.serialize_field("violations", &parts.violations)?;
+        run.end()
+    }
 }
 
 /// Parser or package diagnostic that is not tied to one geometric finding.
@@ -344,18 +415,37 @@ impl OverlayBounds {
 }
 
 impl Report {
+    /// Borrow the run data, including ordered coverage and both finding lists.
+    pub fn parts(&self) -> &ReportParts {
+        &self.parts
+    }
+
+    /// Borrow the counts for this partition. Waived findings contribute
+    /// only to [`ReportSummary::waived`].
+    pub fn summary(&self) -> &ReportSummary {
+        &self.summary
+    }
+
+    /// Recover the editable run data without copying findings. Discard the
+    /// derived summary so it cannot be reused after a change to either list.
+    pub fn into_parts(self) -> ReportParts {
+        self.parts
+    }
+
     /// Reject nonfinite geometry before encoding the full report, including waivers.
     pub(crate) fn validate_export_geometry(&self) -> Result<(), ReviewError> {
-        self.violations
+        self.parts
+            .violations
             .iter()
-            .chain(&self.waived_violations)
+            .chain(&self.parts.waived_violations)
             .try_for_each(Violation::validate_geometry)
     }
 
     /// Check all active occurrences, including unlocated findings.
     /// Active-only sinks never consult suppressed geometry.
     pub(crate) fn validate_active_geometry(&self) -> Result<(), ReviewError> {
-        self.violations
+        self.parts
+            .violations
             .iter()
             .try_for_each(Violation::validate_geometry)
     }
@@ -364,14 +454,14 @@ impl Report {
     /// findings do not contribute to an active overlay or its marker sizes.
     pub(crate) fn overlay_bounds(&self) -> Result<Option<OverlayBounds>, ReviewError> {
         self.validate_active_geometry()?;
-        Ok(OverlayBounds::from_points(self.violations.iter().flat_map(
-            |v| {
+        Ok(OverlayBounds::from_points(
+            self.parts.violations.iter().flat_map(|v| {
                 v.polygons
                     .iter()
                     .flat_map(ViolationPolygon::points)
                     .chain(&v.locations)
-            },
-        )))
+            }),
+        ))
     }
 }
 
@@ -679,6 +769,7 @@ impl Violation {
 pub fn report_to_geojson(report: &Report) -> Result<Value, ReviewError> {
     report.validate_active_geometry()?;
     let features = report
+        .parts()
         .violations
         .iter()
         .flat_map(violation_to_features)
@@ -1024,17 +1115,15 @@ pub(crate) fn review_fixture() -> Report {
         vec![[1.0, 1.0]],
         None,
     );
-    Report {
+    ReportParts {
         files: vec!["board.gbr".into()],
         inputs: vec![],
         diagnostics: vec![],
         coverage,
-        violation_count: violations.len(),
-        waived_count: 1,
         waived_violations: vec![waived],
-        summary: report_summary(&violations, 1),
         violations,
     }
+    .finish()
 }
 
 /// Exercise report summaries, identity inputs, feature projections and file export
@@ -1042,9 +1131,99 @@ pub(crate) fn review_fixture() -> Report {
 #[cfg(test)]
 mod tests {
     use super::{
-        EvidenceContext, FindingSubject, Report, Severity, Violation, ViolationPolygon,
+        EvidenceContext, FindingSubject, ReportParts, Severity, Violation, ViolationPolygon,
         report_summary, report_to_geojson,
     };
+
+    /// Reinstating a waiver and promoting a warning changes the release
+    /// summary while preserving the original check's two observations.
+    #[test]
+    fn edited_partition_has_consistent_counts_across_exports() {
+        use crate::{Check, CheckRunDisposition, ReadinessRunner};
+        use serde_json::{Value, json};
+
+        let mut violations = Vec::new();
+        let coverage = ReadinessRunner::new([Check::CopperOverlap])
+            .run(&mut violations, |_, sink| {
+                for x in [1., 2.] {
+                    sink.push(Violation::new(
+                        "copper-overlap",
+                        Severity::Warning,
+                        vec!["F.Cu".into()],
+                        None,
+                        vec![],
+                        vec![[x, 0.]],
+                        None,
+                    ));
+                }
+                Ok::<_, ()>(CheckRunDisposition::Executed)
+            })
+            .unwrap();
+        let waived_violations = violations.split_off(1);
+        let report = ReportParts {
+            coverage,
+            violations,
+            waived_violations,
+            ..Default::default()
+        }
+        .finish();
+        let first = serde_json::to_value(&report).unwrap();
+        assert_eq!(first["violation_count"], 1);
+        assert_eq!(first["waived_count"], 1);
+        assert_eq!(first["summary"]["warnings"], 1);
+        assert_eq!(first["summary"]["errors"], 0);
+        let restored = first["waived_violations"][0].clone();
+        let mut parts = report.into_parts();
+        assert!(parts.violations[0].promote_to_error());
+        parts.violations.append(&mut parts.waived_violations);
+        let report = parts.finish();
+
+        let full = serde_json::to_value(&report).unwrap();
+        assert!(full.get("waived_violations").is_none());
+        assert_eq!(full["violations"][0]["severity"], "error");
+        assert_eq!(full["violations"][1], restored);
+        let lines = crate::jsonl::report_to_jsonl(&report).unwrap();
+        let records: Vec<Value> = lines
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(records.len(), 3);
+        for (i, row) in records[1..].iter().enumerate() {
+            assert_eq!(row["waived"], false);
+            assert_eq!(row["violation"], full["violations"][i]);
+        }
+        for header in [&full, &records[0]] {
+            assert_eq!(header["coverage"], first["coverage"]);
+            assert_eq!(header["coverage"]["checks"][0]["finding_count"], 2);
+            assert_eq!(header["violation_count"], 2);
+            assert_eq!(header["waived_count"], 0);
+            assert_eq!(
+                header["summary"],
+                json!({
+                    "warnings": 1, "errors": 1, "waived": 0,
+                    "checks": [{"check": "copper-overlap", "count": 2}]
+                })
+            );
+        }
+        let sarif = crate::sarif::report_to_sarif(&report).unwrap();
+        let run = &sarif["runs"][0];
+        let properties = &run["invocations"][0]["properties"];
+        assert_eq!(properties["violationCount"], 2);
+        assert_eq!(properties["waivedCount"], 0);
+        assert_eq!(properties["errorCount"], 1);
+        assert_eq!(properties["warningCount"], 1);
+        assert_eq!(run["results"][0]["level"], "error");
+        assert_eq!(run["results"][1]["level"], "warning");
+        assert!(
+            crate::html_report::report_to_html(&report)
+                .contains("2 active finding(s), 0 waived, 1 error(s), 1 warning(s).")
+        );
+        let junit = crate::junit::report_to_junit(&report);
+        assert!(junit.contains(r#"<property name="errors" value="1"/>"#));
+        assert!(junit.contains(r#"<property name="waived" value="0"/>"#));
+        let gencad = crate::gencad_review::report_to_gencad_review(&report, &[]).unwrap();
+        assert!(gencad.contains("ACTIVE_FINDINGS 2\nWAIVED_FINDINGS 0\n"));
+    }
 
     /// Check repeatability and the algorithm tag on a freshly constructed finding.
     #[test]
@@ -1113,17 +1292,11 @@ mod tests {
                 None,
             ),
         ];
-        let report = Report {
-            files: Vec::new(),
-            inputs: Vec::new(),
-            diagnostics: Vec::new(),
-            coverage: Default::default(),
-            violation_count: violations.len(),
-            waived_count: 0,
-            waived_violations: Vec::new(),
-            summary: report_summary(&violations, 0),
+        let report = ReportParts {
             violations,
-        };
+            ..Default::default()
+        }
+        .finish();
 
         let geojson = report_to_geojson(&report).unwrap();
         assert_eq!(geojson["type"], "FeatureCollection");
@@ -1196,8 +1369,9 @@ mod tests {
     #[test]
     fn reject_nonfinite_review_geometry() {
         let dir = tempfile::tempdir().unwrap();
-        let mut report = super::review_fixture();
-        report.waived_violations[0].locations[0][1] = f64::NAN;
+        let mut parts = super::review_fixture().into_parts();
+        parts.waived_violations[0].locations[0][1] = f64::NAN;
+        let report = parts.finish();
         for write in [
             crate::arrow_report::write_report_arrow,
             crate::parquet_report::write_report_parquet,
@@ -1213,20 +1387,23 @@ mod tests {
     /// full annotations. A nonfinite hole vertex must not escape either guard.
     #[test]
     fn review_validation_follows_the_exported_occurrences() {
-        let mut report = super::review_fixture();
-        report.waived_violations[0].polygons.push(ViolationPolygon {
+        let mut parts = super::review_fixture().into_parts();
+        parts.waived_violations[0].polygons.push(ViolationPolygon {
             area: 0.,
             exterior: vec![],
             holes: vec![vec![[f64::NAN, 0.]]],
         });
+        let report = parts.finish();
         assert!(crate::dxf_overlay::report_to_dxf(&report).is_ok());
         assert!(matches!(
             crate::ipc2581_review::report_to_ipc2581_review(&report),
             Err(super::ReviewError::NonFinite { .. })
         ));
-        report
+        let mut parts = report.into_parts();
+        parts
             .violations
-            .push(report.waived_violations.pop().unwrap());
+            .push(parts.waived_violations.pop().unwrap());
+        let report = parts.finish();
         assert!(matches!(
             crate::dxf_overlay::report_to_dxf(&report),
             Err(super::ReviewError::NonFinite { .. })
@@ -1328,8 +1505,8 @@ mod tests {
         use crate::sarif::report_to_sarif;
         use crate::waiver::{Waiver, apply_waivers};
         for field in 0..5 {
-            let mut report = super::review_fixture();
-            let row = &mut report.waived_violations[0];
+            let mut parts = super::review_fixture().into_parts();
+            let row = &mut parts.waived_violations[0];
             row.polygons.push(ViolationPolygon {
                 area: 1.,
                 exterior: vec![[0., 1.]],
@@ -1344,16 +1521,19 @@ mod tests {
             };
             *value = f64::NEG_INFINITY;
             let waiver: Waiver = serde_json::from_value(serde_json::json!({"id":row.id})).unwrap();
+            let report = parts.finish();
             assert!(serde_json::to_vec(&report).is_err());
             report_to_baseline(&report).unwrap();
             report_to_waiver_stubs(&report).unwrap();
             report_to_geojson(&report).unwrap();
             report_to_sarif(&report).unwrap();
-            let (active, waived) = apply_waivers(report.waived_violations, &[waiver]);
+            let mut parts = report.into_parts();
+            let (active, waived) = apply_waivers(parts.waived_violations, &[waiver]);
             assert!(waived.is_empty());
             assert_eq!(active.len(), 1);
-            report.waived_violations = waived;
-            report.violations.extend(active);
+            parts.waived_violations = waived;
+            parts.violations.extend(active);
+            let report = parts.finish();
             for result in [
                 report_to_baseline(&report).map(drop),
                 report_to_waiver_stubs(&report).map(drop),

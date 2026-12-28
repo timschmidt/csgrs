@@ -66998,6 +66998,74 @@ Local evidence branch `rustdoc-readiness-sinks-20261228` at
 `bb111a534bc1b514e5d53a61f786a4b36c2b02f6` retains `docs/evidence/2026-12-28-readiness-sinks`
 (81 files, 259,736 bytes, digest `42c23c325ccf46be0e0420a3d780d3c70cbc72c235c04fe671d81bc8156fef72`).
 
+## HyperDRC report assembly (28 December 2026)
+
+Followed [readiness callbacks](#hyperdrc-readiness-callbacks-28-december-2026)
+through active and waived findings, counts, diagnostics and execution
+evidence (P6, P26–27, P30, P35–37). On `8d8ed5231`, 60 focused
+cases passed but the archived reproduction still published stale
+headers after promoting a warning and restoring a waiver. SARIF
+listed two active rows including an error while reporting one
+active, one waived and zero errors. The CLI's original assembly
+already counted correctly.
+
+Reviewed the changed run construction, public and private fields,
+serializer, readers, fixtures and benchmark calls. `ReportParts`
+owns the editable run data. Finishing moves both ordered lists
+and computes the summary once. Readers borrow the parts or summary.
+Taking the parts back discards derived state. The serializer counts
+the two lists directly. The CLI builds the model before reporting
+the summary step. Finishing does not validate waiver eligibility,
+rerun checks, match rows to inputs or certify geometry. Repeated
+governance selections still share one post-match audit.
+
+Added two compile-fail cases, a guard for writable fields, and a
+regression for JSON, JSON Lines, SARIF, HTML, JUnit and GenCAD.
+JUnit and SARIF fixtures now supply their claimed waiver and the
+HTML test checks the displayed waiver count. The edited witness
+reports two active, zero waived and one error. Checked the serialized
+counts of repeated governance checks with both zero and five findings.
+Sixteen combinations of optional inputs, diagnostics, active and
+waived rows matched 112 parent artifacts (178,920 framed bytes).
+
+Another six-format comparison matched 177,819 bytes. Requested
+traffic and additional live peak matched at 81,682 and 39,078
+bytes for one active plus one waived row, and 3,078,287 and
+1,544,003 bytes for 64 plus one. Nine alternating development
+samples gave medians of 180,769 and 180,754 µs for 100 small
+batches and 315,191 and 311,091 µs for five large ones. The
+development probe grew from 12,817,712 to 12,819,192 bytes.
+Concurrent builds affected timings. No speed or shipped size claim.
+
+Passed 71 debug and 2,459 release library cases, 25 integration
+cases, 12 doctests and 66 HyperCircuit release cases. Confirmed
+both crates rebuilt from this checkout. Both passed all-feature
+all-target Clippy. Workspace formatting, 15 Rustdoc helper tests
+and 14 interval tests passed. Full CI, the ordinary six-board
+pipeline and independent Nano aggregation were outside this run.
+
+Checked 1,501 library and 1,507 test fields, 781 private and
+593 public derived methods, 2,026 private and 657 public pages.
+The field guard caught all 15 simulated exposures. Checked all
+2,459 expanded test registrations. The default benchmark Rustdoc
+invocation lacked the library. Supplying its metadata alone
+missed transitive crates. With dependency directories both
+benchmarks passed link checks across 29 private pages. The JSON
+inventories checked 32 declarations and five fields. The README
+example promoted one warning. Verified 115 integration digests,
+refreshed six interval locations and checked 1,265 block-local
+declarations. Of 104,044 parsed declarations, 102,226 had literal
+documentation. Other modules use 1,815 inner descriptions and
+three README inclusions. Semantic and configuration review continue.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived probes, counts and leak records. No new upstream
+execution or finding.
+
+Local evidence branch `rustdoc-report-assembly-20261228` at
+`69e0622226b72461baf070a5fba61b3988c34880` retains `docs/evidence/2026-12-28-report-assembly`
+(92 files, 304,556 bytes, digest `1c2860d2ac0cce9e0f93ac9f47f01f1e639eb5fb4bde30a3c58c28b03d981250`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67598,11 +67666,12 @@ into retained fragments, contour caches and the other paths
 publishing materialized curves. Follow
 [display ownership](#projected-measurements-and-display-ownership-28-december-2026)
 through touching or crossing sampled loops in SVG export.
-Follow [readiness callbacks](#hyperdrc-readiness-callbacks-28-december-2026)
-into the stale totals in `followup.rs`. Check waiver partitioning and
-repeated governance requests that share a single audit. Review which
-streaming and text sinks trust aggregates. Revisit cold allocation
-traffic on large sampled drawings and repeated collections.
+Follow [report assembly](#hyperdrc-report-assembly-28-december-2026)
+into empty-plan registry identity, caller-supplied coverage and
+policy skips. Compare default coverage with an executed empty
+plan. Trace uncertain-only coverage into native release decisions,
+text and side artifacts. Revisit cold allocation traffic on large
+sampled drawings and repeated collections.
 Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention
