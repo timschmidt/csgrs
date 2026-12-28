@@ -2833,7 +2833,11 @@ fn composite_2d(atlas: &mut Atlas) {
                 CIRCLE_BITS,
                 make,
                 |v| geo::<Point2>(v, 3, 0),
-                |g, pol| classify_circle_segment2(&g.p[0], &g.s[0], &g.p[1], &g.p[2], pol).staged(),
+                |g, pol| {
+                    classify_circle_segment2(&g.p[0], &g.s[0], &g.p[1], &g.p[2], pol)
+                        .expect("nonnegative squared radius")
+                        .staged()
+                },
             );
         } else {
             derived(
@@ -2843,7 +2847,11 @@ fn composite_2d(atlas: &mut Atlas) {
                 CIRCLE_BITS,
                 make,
                 |v| geo::<Point2>(v, 3, 0),
-                |g, pol| classify_circle_line2(&g.p[0], &g.s[0], &g.p[1], &g.p[2], pol).staged(),
+                |g, pol| {
+                    classify_circle_line2(&g.p[0], &g.s[0], &g.p[1], &g.p[2], pol)
+                        .expect("nonnegative squared radius")
+                        .staged()
+                },
             );
         }
     }

@@ -1105,13 +1105,13 @@ fn planar_distance_guards_survive_circle_and_batch_classification() {
             compare_point_segment2_distance_squared(&a, &a, &b, &r, policy)
         });
         check_distance_guard(policy, CircleLineRelation::DegenerateLine, [5, 5], || {
-            classify_circle_line2(&a, &r, &a, &b, policy)
+            classify_circle_line2(&a, &r, &a, &b, policy).unwrap()
         });
         check_distance_guard(
             policy,
             CircleSegmentRelation::ContainedInside,
             [5, 11],
-            || classify_circle_segment2(&a, &r, &a, &b, policy),
+            || classify_circle_segment2(&a, &r, &a, &b, policy).unwrap(),
         );
         for (start, end, dist, circle) in [(&a, &u, [8, 14], [23, 29]), (&u, &a, [9, 15], [24, 30])]
         {
@@ -1119,7 +1119,7 @@ fn planar_distance_guards_survive_circle_and_batch_classification() {
                 compare_point_segment2_distance_squared(&c, start, end, &r, policy)
             });
             check_distance_guard(policy, CircleSegmentRelation::Disjoint, circle, || {
-                classify_circle_segment2(&c, &r, start, end, policy)
+                classify_circle_segment2(&c, &r, start, end, policy).unwrap()
             });
         }
         let cases = [
@@ -1212,7 +1212,7 @@ fn nonzero_segment_below_terminal_resolution_cannot_certify_collapse() {
     ] {
         let distance =
             |b| compare_point_segment2_distance_squared(&center, &a, b, &Real::one(), policy);
-        let relation = |b| classify_circle_segment2(&center, &Real::one(), &a, b, policy);
+        let relation = |b| classify_circle_segment2(&center, &Real::one(), &a, b, policy).unwrap();
         assert_eq!(
             distance(&exact),
             PredicateOutcome::decided(Ordering::Less, Certainty::Exact, Escalation::Exact)
@@ -1250,6 +1250,140 @@ fn nonzero_segment_below_terminal_resolution_cannot_certify_collapse() {
                     Certainty::Approximate,
                     Escalation::Refined
                 )
+            );
+        }
+    }
+}
+
+/// A negative squared radius defines no real circle. Reject it before
+/// collapse, endpoint or direction tests, even with an unresolved direction.
+/// Cover both rational dispatch paths and a symbolic negative sign.
+#[test]
+fn circle_domain_precedes_contact() {
+    use hyperlimit::{
+        Point2, classify_circle_line2, classify_circle_segment2, error::PredicateError,
+    };
+    let center = Point2::new(0.into(), 0.into());
+    let a = Point2::new(2.into(), 0.into());
+    let b = Point2::new(3.into(), 0.into());
+    let uncertain = Point2::new(terminal_zero() + Real::from(2), 0.into());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for radius_squared in [
+            -Real::one(),
+            (-Real::one() / Real::from(3)).unwrap(),
+            -Real::pi(),
+        ] {
+            for end in [&a, &b, &uncertain] {
+                assert_eq!(
+                    classify_circle_line2(&center, &radius_squared, &a, end, policy),
+                    Err(PredicateError::NegativeRadiusSquared)
+                );
+                assert_eq!(
+                    classify_circle_segment2(&center, &radius_squared, &a, end, policy),
+                    Err(PredicateError::NegativeRadiusSquared)
+                );
+            }
+        }
+    }
+}
+
+/// The angle-addition residual and its two tiny perturbations straddle
+/// the domain boundary. A terminal zero cannot certify validity, even if
+/// direction or endpoint distance alone would settle the relation.
+#[test]
+fn circle_sign_receipt_survives_collapse_and_separation() {
+    use hyperlimit::{
+        CircleLineRelation, CircleSegmentRelation, Point2, classify_circle_line2,
+        classify_circle_segment2,
+    };
+    let center = Point2::new(0.into(), 0.into());
+    let a = Point2::new(2.into(), 0.into());
+    let b = Point2::new(3.into(), 0.into());
+    let step = Real::from(2).powi_i64(-640).unwrap();
+    for radius_squared in [
+        terminal_zero(),
+        terminal_zero() - &step,
+        terminal_zero() + &step,
+    ] {
+        for policy in [
+            PredicatePolicy::STRICT,
+            PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::STRICT,
+        ] {
+            check_distance_guard(policy, CircleLineRelation::DegenerateLine, [3, 6], || {
+                classify_circle_line2(&center, &radius_squared, &a, &a, policy).unwrap()
+            });
+            for (end, calls) in [(&a, 12), (&b, 30)] {
+                check_distance_guard(policy, CircleSegmentRelation::Disjoint, [3, calls], || {
+                    classify_circle_segment2(&center, &radius_squared, &a, end, policy).unwrap()
+                });
+            }
+        }
+    }
+}
+
+/// A segment through the singleton circle touches at the origin. For the
+/// collapsed middle case, the squared radius alone determines whether
+/// the line definition or the outside point can be classified. Neither
+/// invalid nor unresolved inputs may suppress the last batch entry.
+#[test]
+fn circle_batches_retain_domain_errors_and_receipts_in_order() {
+    use hyperlimit::{
+        CircleLineRelation, CircleSegmentRelation, Escalation, Point2, RefinementNeed,
+        classify_circle_line2_batch, classify_circle_segment2_batch, error::PredicateError,
+    };
+    let p = |x: i32| Point2::new(x.into(), 0.into());
+    let cases = [
+        (p(0), -Real::one(), p(1), p(1)),
+        (p(0), terminal_zero(), p(1), p(1)),
+        (p(0), Real::zero(), p(-1), p(1)),
+    ];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let lines = [
+            Err(PredicateError::NegativeRadiusSquared),
+            Ok(if policy == PredicatePolicy::STRICT {
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            } else {
+                PredicateOutcome::decided(
+                    CircleLineRelation::DegenerateLine,
+                    Certainty::Approximate,
+                    Escalation::Refined,
+                )
+            }),
+            Ok(PredicateOutcome::decided(
+                CircleLineRelation::Tangent,
+                Certainty::Exact,
+                Escalation::Exact,
+            )),
+        ];
+        let segments = [
+            Err(PredicateError::NegativeRadiusSquared),
+            Ok(if policy == PredicatePolicy::STRICT {
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            } else {
+                PredicateOutcome::decided(
+                    CircleSegmentRelation::Disjoint,
+                    Certainty::Approximate,
+                    Escalation::Refined,
+                )
+            }),
+            Ok(PredicateOutcome::decided(
+                CircleSegmentRelation::InteriorTouch,
+                Certainty::Exact,
+                Escalation::Exact,
+            )),
+        ];
+        assert_eq!(classify_circle_line2_batch(&cases, policy), lines);
+        assert_eq!(classify_circle_segment2_batch(&cases, policy), segments);
+        #[cfg(feature = "parallel")]
+        {
+            assert_eq!(
+                hyperlimit::classify_circle_line2_batch_parallel(&cases, policy),
+                lines
+            );
+            assert_eq!(
+                hyperlimit::classify_circle_segment2_batch_parallel(&cases, policy),
+                segments
             );
         }
     }

@@ -59,15 +59,43 @@ pub fn compare_point3_distance_squared_with_policy(
     compare_reals_with_policy(&left_distance, &right_distance, policy)
 }
 
+/// Reject negative squared radii before testing direction or contact.
+/// Borrowed rationals have an exact sign and need no predicate dispatch.
+/// Otherwise join the sign receipt into the query or return its unresolved
+/// child unchanged. A policy-qualified zero permits only qualified contact.
+fn check_circle_radius_squared(
+    radius_squared: &Real,
+    policy: PredicatePolicy,
+    trace: &mut DecisionTrace,
+) -> crate::error::Result<Option<UnknownDecision>> {
+    if let Some(radius) = radius_squared.exact_rational_ref() {
+        return if radius.is_negative() {
+            Err(PredicateError::NegativeRadiusSquared)
+        } else {
+            Ok(None)
+        };
+    }
+    match decided(
+        compare_reals_with_policy(radius_squared, &Real::zero(), policy),
+        trace,
+    ) {
+        Ok(Ordering::Less) => Err(PredicateError::NegativeRadiusSquared),
+        Ok(_) => Ok(None),
+        Err(unknown) => Ok(Some(unknown)),
+    }
+}
+
 /// Classify a circle boundary against the infinite line through a and b.
 ///
 /// For a nonzero direction d, compares `((center-a) x d)^2` with
 /// `radius_squared * |d|^2`: less/equal/greater gives Secant/Tangent/Disjoint.
 /// Coincident endpoints give DegenerateLine without classifying the point.
-/// Nonnegative squared radius is a caller precondition, not checked here.
+/// A negative squared radius gives [`PredicateError::NegativeRadiusSquared`]
+/// even for coincident endpoints. At zero radius a line through the center
+/// gives [`CircleLineRelation::Tangent`] for the single point of contact.
 ///
 /// A borrowed nondyadic rational squared radius enables the all-rational fast path.
-/// Otherwise both the direction test and any discriminant comparison
+/// Otherwise the radius sign, direction and any discriminant comparison
 /// contribute to the receipt. An unresolved test returns Unknown.
 pub fn classify_circle_line2_with_policy(
     center: &Point2,
@@ -75,28 +103,31 @@ pub fn classify_circle_line2_with_policy(
     a: &Point2,
     b: &Point2,
     policy: PredicatePolicy,
-) -> PredicateOutcome<CircleLineRelation> {
+) -> crate::error::Result<PredicateOutcome<CircleLineRelation>> {
+    let mut trace = DecisionTrace::default();
+    if let Some(unknown) = check_circle_radius_squared(radius_squared, policy, &mut trace)? {
+        return Ok(unknown.into_outcome());
+    }
     if exact_non_dyadic_rational(radius_squared)
         && let Some(outcome) = exact_rational_circle_line2(center, radius_squared, a, b)
     {
-        return outcome;
+        return Ok(outcome);
     }
     let direction = vector2_between(a, b);
     let direction_norm = norm_squared2(&direction);
-    let mut trace = DecisionTrace::default();
     match decided(
         compare_reals_with_policy(&direction_norm, &0.into(), policy),
         &mut trace,
     ) {
         Ok(Ordering::Equal) => {
-            return PredicateOutcome::decided(
+            return Ok(PredicateOutcome::decided(
                 CircleLineRelation::DegenerateLine,
                 trace.certainty,
                 trace.stage,
-            );
+            ));
         }
         Ok(_) => {}
-        Err(unknown) => return unknown.into_outcome(),
+        Err(unknown) => return Ok(unknown.into_outcome()),
     }
 
     let offset = vector2_between(a, center);
@@ -113,9 +144,13 @@ pub fn classify_circle_line2_with_policy(
         Ok(Ordering::Less) => CircleLineRelation::Secant,
         Ok(Ordering::Equal) => CircleLineRelation::Tangent,
         Ok(Ordering::Greater) => CircleLineRelation::Disjoint,
-        Err(unknown) => return unknown.into_outcome(),
+        Err(unknown) => return Ok(unknown.into_outcome()),
     };
-    PredicateOutcome::decided(relation, trace.certainty, trace.stage)
+    Ok(PredicateOutcome::decided(
+        relation,
+        trace.certainty,
+        trace.stage,
+    ))
 }
 
 /// Classify a collapsed segment by the distance of its sole point.
@@ -156,13 +191,15 @@ fn circle_outside_relation(minimum: Ordering) -> CircleSegmentRelation {
 /// Classify a closed segment by endpoint position and, when both endpoints
 /// are outside, by the minimum distance to the center.
 ///
-/// Requires a nonnegative squared radius without checking its sign.
+/// A negative squared radius gives [`PredicateError::NegativeRadiusSquared`]
+/// before endpoint tests. A zero radius represents the center alone.
+/// An unresolved sign returns Unknown. A qualified sign qualifies the result.
 /// A collapsed segment uses its sole point. For distinct endpoints,
 /// [boundary to outside](CircleSegmentRelation::BoundaryToOutside) leaves
 /// a possible second contact open. No tangency test runs in this case.
 ///
 /// A borrowed nondyadic rational squared radius enables the rational
-/// kernel. Otherwise the receipt includes direction, endpoint and any
+/// kernel. Otherwise the receipt includes radius sign, direction, endpoint and any
 /// minimum-distance decisions. Both endpoint calls run before selecting
 /// the first Unknown for a noncollapsed segment.
 pub fn classify_circle_segment2_with_policy(
@@ -171,38 +208,41 @@ pub fn classify_circle_segment2_with_policy(
     a: &Point2,
     b: &Point2,
     policy: PredicatePolicy,
-) -> PredicateOutcome<CircleSegmentRelation> {
+) -> crate::error::Result<PredicateOutcome<CircleSegmentRelation>> {
+    let mut trace = DecisionTrace::default();
+    if let Some(unknown) = check_circle_radius_squared(radius_squared, policy, &mut trace)? {
+        return Ok(unknown.into_outcome());
+    }
     if exact_non_dyadic_rational(radius_squared)
         && let Some(outcome) = exact_rational_circle_segment2(center, radius_squared, a, b)
     {
-        return outcome;
+        return Ok(outcome);
     }
     let direction_norm = norm_squared2(&vector2_between(a, b));
-    let mut trace = DecisionTrace::default();
     let collapsed = match decided(
         compare_reals_with_policy(&direction_norm, &0.into(), policy),
         &mut trace,
     ) {
         Ok(order) => order == Ordering::Equal,
-        Err(unknown) => return unknown.into_outcome(),
+        Err(unknown) => return Ok(unknown.into_outcome()),
     };
     let a_cmp =
         compare_point2_distance_squared_to_threshold_with_policy(a, center, radius_squared, policy);
     if collapsed {
-        return match decided(a_cmp, &mut trace) {
+        return Ok(match decided(a_cmp, &mut trace) {
             Ok(order) => PredicateOutcome::decided(
                 circle_point_relation(order),
                 trace.certainty,
                 trace.stage,
             ),
             Err(unknown) => unknown.into_outcome(),
-        };
+        });
     }
     let b_cmp =
         compare_point2_distance_squared_to_threshold_with_policy(b, center, radius_squared, policy);
     let endpoints = match (decided(a_cmp, &mut trace), decided(b_cmp, &mut trace)) {
         (Ok(a_order), Ok(b_order)) => circle_endpoint_relation(a_order, b_order),
-        (Err(unknown), _) | (_, Err(unknown)) => return unknown.into_outcome(),
+        (Err(unknown), _) | (_, Err(unknown)) => return Ok(unknown.into_outcome()),
     };
     let relation = match endpoints {
         Some(relation) => relation,
@@ -217,10 +257,14 @@ pub fn classify_circle_segment2_with_policy(
             &mut trace,
         ) {
             Ok(minimum) => circle_outside_relation(minimum),
-            Err(unknown) => return unknown.into_outcome(),
+            Err(unknown) => return Ok(unknown.into_outcome()),
         },
     };
-    PredicateOutcome::decided(relation, trace.certainty, trace.stage)
+    Ok(PredicateOutcome::decided(
+        relation,
+        trace.certainty,
+        trace.stage,
+    ))
 }
 
 /// Compare squared distance to the infinite spatial line ab with a scalar threshold.
@@ -1762,21 +1806,25 @@ mod tests {
 
         assert_eq!(
             crate::classify_circle_line2(&center, &radius_squared, &p2(-10, 0), &p2(10, 0), APPROX)
+                .unwrap()
                 .value(),
             Some(CircleLineRelation::Secant)
         );
         assert_eq!(
             crate::classify_circle_line2(&center, &radius_squared, &p2(-10, 5), &p2(10, 5), APPROX)
+                .unwrap()
                 .value(),
             Some(CircleLineRelation::Tangent)
         );
         assert_eq!(
             crate::classify_circle_line2(&center, &radius_squared, &p2(-10, 6), &p2(10, 6), APPROX)
+                .unwrap()
                 .value(),
             Some(CircleLineRelation::Disjoint)
         );
         assert_eq!(
             crate::classify_circle_line2(&center, &radius_squared, &p2(1, 1), &p2(1, 1), APPROX)
+                .unwrap()
                 .value(),
             Some(CircleLineRelation::DegenerateLine)
         );
@@ -1796,6 +1844,7 @@ mod tests {
                 &p2(10, 0),
                 APPROX
             )
+            .unwrap()
             .value(),
             Some(CircleSegmentRelation::TwoCrossings)
         );
@@ -1807,6 +1856,7 @@ mod tests {
                 &p2(10, 5),
                 APPROX
             )
+            .unwrap()
             .value(),
             Some(CircleSegmentRelation::InteriorTouch)
         );
@@ -1818,6 +1868,7 @@ mod tests {
                 &p2(2, 0),
                 APPROX
             )
+            .unwrap()
             .value(),
             Some(CircleSegmentRelation::ContainedInside)
         );
@@ -1829,6 +1880,7 @@ mod tests {
                 &p2(10, 0),
                 APPROX
             )
+            .unwrap()
             .value(),
             Some(CircleSegmentRelation::Disjoint)
         );
@@ -2368,6 +2420,7 @@ mod tests {
                     &shifted2(10, height),
                     APPROX,
                 )
+                .unwrap()
                 .value(),
                 Some(expected)
             );
@@ -2393,6 +2446,7 @@ mod tests {
                     &shifted2(b.0, b.1),
                     APPROX,
                 )
+                .unwrap()
                 .value(),
                 Some(expected),
                 "segment case {a:?}..{b:?}"
@@ -2499,12 +2553,14 @@ mod tests {
                     &rp2((1, 1), height),
                     APPROX,
                 )
+                .unwrap()
                 .value(),
                 Some(expected)
             );
         }
         assert_eq!(
             crate::classify_circle_line2(&center, &radius_squared, &center, &center, APPROX,)
+                .unwrap()
                 .value(),
             Some(CircleLineRelation::DegenerateLine)
         );
@@ -2542,7 +2598,9 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                crate::classify_circle_segment2(&center, &radius_squared, &a, &b, APPROX).value(),
+                crate::classify_circle_segment2(&center, &radius_squared, &a, &b, APPROX)
+                    .unwrap()
+                    .value(),
                 Some(expected)
             );
         }
@@ -2666,7 +2724,8 @@ mod tests {
                 &p2(0, 0),
                 &uncertain2,
                 PredicatePolicy::STRICT,
-            ),
+            )
+            .unwrap(),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
@@ -2676,7 +2735,8 @@ mod tests {
                 &p2(0, 0),
                 &uncertain2,
                 PredicatePolicy::STRICT,
-            ),
+            )
+            .unwrap(),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
@@ -2756,7 +2816,8 @@ mod tests {
                 &p2(0, 0),
                 &unresolved_line_end,
                 PredicatePolicy::STRICT,
-            ),
+            )
+            .unwrap(),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
@@ -2766,7 +2827,8 @@ mod tests {
                 &p2(0, 0),
                 &p2(1, 0),
                 PredicatePolicy::STRICT,
-            ),
+            )
+            .unwrap(),
             PredicateOutcome::Unknown { .. }
         ));
 
@@ -2777,7 +2839,8 @@ mod tests {
                 &p2(0, 0),
                 &p2(0, 0),
                 PredicatePolicy::STRICT,
-            ),
+            )
+            .unwrap(),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
@@ -2787,7 +2850,8 @@ mod tests {
                 &p2(-2, 0),
                 &p2(2, 0),
                 PredicatePolicy::STRICT,
-            ),
+            )
+            .unwrap(),
             PredicateOutcome::Unknown { .. }
         ));
 
@@ -3102,7 +3166,8 @@ mod tests {
                             hyperreal::dispatch_trace::recording_scope()
                         };
                         let result =
-                            crate::classify_circle_segment2(&center, &radius_squared, a, b, policy);
+                            crate::classify_circle_segment2(&center, &radius_squared, a, b, policy)
+                                .unwrap();
                         assert_eq!(
                             result,
                             PredicateOutcome::decided(
@@ -3143,7 +3208,8 @@ mod tests {
                     &p2(start, 0),
                     &p2(end, 0),
                     policy,
-                );
+                )
+                .unwrap();
                 assert_eq!(
                     actual,
                     PredicateOutcome::decided(relation, Certainty::Exact, Escalation::Exact)
@@ -3339,6 +3405,7 @@ mod tests {
                 &p2(1, 0),
                 PredicatePolicy::STRICT,
             )
+            .unwrap()
             .value(),
             Some(CircleSegmentRelation::BoundaryToInside)
         );
@@ -3351,7 +3418,8 @@ mod tests {
                 &p2(0, 0),
                 &p2(1, 0),
                 PredicatePolicy::STRICT,
-            ),
+            )
+            .unwrap(),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
@@ -3361,7 +3429,8 @@ mod tests {
                 &p2(1, 0),
                 &Point2::new(unresolved.clone(), Real::zero()),
                 PredicatePolicy::STRICT,
-            ),
+            )
+            .unwrap(),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(

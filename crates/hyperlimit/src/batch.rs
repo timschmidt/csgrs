@@ -1,7 +1,8 @@
 //! Ordered batches of independent Real-backed predicate queries.
 //!
 //! Each function borrows its case slice, applies one policy to every scalar
-//! call and returns one unchanged outcome per input position. Unknown items do
+//! call and returns one result per input position. Circle queries preserve
+//! squared-radius errors at their original indices. Errors and Unknown items do
 //! not stop later items; an empty slice produces an empty vector. There is no
 //! aggregate certainty receipt, geometric arrangement or cross-case report.
 //! Source construction history is not added to the scalar outcomes.
@@ -90,12 +91,12 @@ pub type RayTriangle3IntersectionCase = (Point3, Point3, Point3, Point3, Point3)
 /// Case tuple accepted by [`crate::classify_circle_line2_batch`].
 ///
 /// A `(center, radius_squared, a, b)` circle/line case, with `a` and `b`
-/// defining an infinite line. The scalar is the squared radius, not the radius.
+/// defining an infinite line. The squared radius must be nonnegative.
 pub type CircleLine2Case = (Point2, Real, Point2, Point2);
 /// Case tuple accepted by [`crate::classify_circle_segment2_batch`].
 ///
 /// A `(center, radius_squared, a, b)` circle/closed-segment case.
-/// The scalar is the squared radius; relation labels follow the endpoint
+/// The squared radius must be nonnegative. Labels follow the endpoint
 /// partition documented by [`CircleSegmentRelation`].
 pub type CircleSegment2Case = (Point2, Real, Point2, Point2);
 
@@ -284,13 +285,13 @@ pub fn classify_ray_triangle3_intersection_batch_with_policy(
 
 /// Evaluate a batch of circle/line relation predicates with an explicit policy.
 ///
-/// Return one unchanged scalar outcome per case, in input order. Unknown
-/// items remain in the vector and do not stop evaluation. No aggregate
-/// certainty or additional geometric validation is supplied.
+/// Return one scalar result per case in input order. A negative squared
+/// radius or unresolved sign affects only its own entry. Each decided
+/// entry retains its own certainty.
 pub fn classify_circle_line2_batch_with_policy(
     cases: &[CircleLine2Case],
     policy: PredicatePolicy,
-) -> Vec<PredicateOutcome<CircleLineRelation>> {
+) -> Vec<crate::error::Result<PredicateOutcome<CircleLineRelation>>> {
     crate::trace_dispatch!("hyperlimit", "batch", "circle-line2-sequential");
     cases
         .iter()
@@ -303,13 +304,13 @@ pub fn classify_circle_line2_batch_with_policy(
 /// Evaluate a batch of circle/segment relation predicates with an explicit
 /// policy.
 ///
-/// Return one unchanged scalar outcome per case, in input order. Unknown
-/// items remain in the vector and do not stop evaluation. No aggregate
-/// certainty or additional geometric validation is supplied.
+/// Return one scalar result per case in input order. A negative squared
+/// radius or unresolved sign affects only its own entry. Each decided
+/// entry retains its own certainty.
 pub fn classify_circle_segment2_batch_with_policy(
     cases: &[CircleSegment2Case],
     policy: PredicatePolicy,
-) -> Vec<PredicateOutcome<CircleSegmentRelation>> {
+) -> Vec<crate::error::Result<PredicateOutcome<CircleSegmentRelation>>> {
     crate::trace_dispatch!("hyperlimit", "batch", "circle-segment2-sequential");
     cases
         .iter()
@@ -511,14 +512,14 @@ mod parallel {
 
     /// Evaluate a batch of circle/line relation predicates in parallel with an explicit policy.
     ///
-    /// Return one outcome per case in input order, with the same tuple layout
+    /// Return one result per case in input order, with the same tuple layout
     /// and policy forwarding as [`crate::classify_circle_line2_batch`]. Rayon may evaluate
     /// cases in a different order; this wrapper does not join their certainty. No
-    /// case is skipped merely because another outcome is Unknown.
+    /// case is skipped merely because another entry holds an error or Unknown.
     pub fn classify_circle_line2_batch_parallel_with_policy(
         cases: &[CircleLine2Case],
         policy: PredicatePolicy,
-    ) -> Vec<PredicateOutcome<CircleLineRelation>> {
+    ) -> Vec<crate::error::Result<PredicateOutcome<CircleLineRelation>>> {
         crate::trace_dispatch!("hyperlimit", "batch", "circle-line2-parallel");
         cases
             .par_iter()
@@ -530,14 +531,14 @@ mod parallel {
 
     /// Evaluate a batch of circle/segment relation predicates in parallel with an explicit policy.
     ///
-    /// Return one outcome per case in input order, with the same tuple layout
+    /// Return one result per case in input order, with the same tuple layout
     /// and policy forwarding as [`crate::classify_circle_segment2_batch`]. Rayon may evaluate
     /// cases in a different order; this wrapper does not join their certainty. No
-    /// case is skipped merely because another outcome is Unknown.
+    /// case is skipped merely because another entry holds an error or Unknown.
     pub fn classify_circle_segment2_batch_parallel_with_policy(
         cases: &[CircleSegment2Case],
         policy: PredicatePolicy,
-    ) -> Vec<PredicateOutcome<CircleSegmentRelation>> {
+    ) -> Vec<crate::error::Result<PredicateOutcome<CircleSegmentRelation>>> {
         crate::trace_dispatch!("hyperlimit", "batch", "circle-segment2-parallel");
         cases
             .par_iter()

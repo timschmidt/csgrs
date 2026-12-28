@@ -214,8 +214,17 @@ a nonnegative squared radius. Less or equal establishes closed-ball
 incidence on a certified result. For a box, this comparison uses its
 nearest point. It leaves full containment open.
 
-For `classify_circle_segment2`, supply a nonnegative squared radius.
-The relation describes the endpoints in either traversal and uses the
+Pass a squared radius to `classify_circle_line2` and
+`classify_circle_segment2`. Both check its sign before testing the
+endpoints. A negative value returns
+`Err(error::PredicateError::NegativeRadiusSquared)`. An unresolved
+sign gives `Ok(PredicateOutcome::Unknown { .. })`. Under
+`APPROXIMATE_512`, a terminal zero can mask a tiny negative value.
+Check the receipt before treating the circle as valid.
+
+A zero radius describes the center alone. A line through it gives
+`Tangent`. A segment through it with two outside endpoints gives
+`InteriorTouch`. The segment relation treats both traversals alike and uses the
 minimum distance when both are outside. For example, from (1,0) on
 the unit circle, both (2,0) and (−2,0) give `BoundaryToOutside` as
 the other endpoint. Only the second segment meets the circle again.
@@ -338,7 +347,9 @@ Sequential batch front doors are `orient2_batch`, `orient3_batch`,
 `classify_circle_line2_batch`, and `classify_circle_segment2_batch`.
 
 With `parallel`, the same names gain a `_parallel` suffix and use Rayon.
-Associated `*Case` aliases document each batch tuple shape.
+Associated `*Case` aliases document each batch tuple shape. The two
+circle batches return a separate `Result` at each input index. A
+negative squared radius leaves the other entries available.
 
 ## Features
 

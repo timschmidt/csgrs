@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Planar circle radius validation (28 December 2026)
+
+**Keep the domain check.** The
+[circle review](rustdoc-audit.md#planar-circle-radius-validation-28-december-2026)
+found invalid and unresolved inputs reaching certified relations.
+Borrowed rational signs require no predicate dispatch. The optimized
+probe retained all 36 valid rational traces when run separately.
+Rejecting invalid inputs earlier can change later scalar cache hits
+in mixed workloads. Symbolic radii now require a sign decision.
+
+Relative to `5790861fd`, all-feature Hyperlimit release archive text
+grew from 1,215,304 to 1,220,435 bytes on this x86-64 host. Data stayed
+at 4,288 bytes. The stripped development probe grew from 2,531,648 to
+2,533,824 bytes including result formatting. Shipped size, throughput
+and peak memory remain unmeasured. Revisit at the next coordinated
+release or when changing radius representation.
+
 ### Closed balls and spatial thresholds (28 December 2026)
 
 **Keep the typed radius failure and scalar comparisons.** The

@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Planar circle radius validation (2026-12-28)
+
+Handle the outer `hyperlimit::error::Result` from
+`classify_circle_line2` and `classify_circle_segment2` before inspecting
+the predicate outcome. For example, in a function that propagates
+`PredicateError`, use
+`let outcome = classify_circle_line2(&center, &r2, &a, &b, policy)?;`.
+The arguments and relation labels stay the same.
+
+- Handle `PredicateError::NegativeRadiusSquared` for a negative squared
+  radius, including coincident endpoints. Zero remains valid.
+- Keep `Ok(PredicateOutcome::Unknown { .. })` when the sign is unresolved.
+  An approximate sign qualifies any decided relation. A terminal zero
+  alone cannot certify the radius domain.
+- Match each entry of `classify_circle_line2_batch` and
+  `classify_circle_segment2_batch` independently. The same rule applies
+  to the `_parallel` variants. Each input keeps its index.
+
+For a closed segment and an arbitrary signed threshold, use
+`compare_point_segment2_distance_squared` to compare minimum squared
+distance directly. A collapsed segment uses its sole point.
+
 ## Closed balls and spatial distance thresholds (2026-12-28)
 
 Update the Hyperlimit calls and their argument order. In this table

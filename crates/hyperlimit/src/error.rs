@@ -13,6 +13,8 @@ pub type Result<T> = core::result::Result<T, PredicateError>;
 /// Errors that can occur while evaluating a predicate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PredicateError {
+    /// The supplied squared radius cannot describe a real circle.
+    NegativeRadiusSquared,
     /// A closed ball requires a nonnegative radius.
     NegativeRadius {
         /// Zero-based position of the first rejected ball in argument order.
@@ -34,6 +36,7 @@ impl fmt::Display for PredicateError {
     /// Identify the invalid operand or prefix the capability or scalar diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NegativeRadiusSquared => f.write_str("circle has a negative squared radius"),
             Self::NegativeRadius { operand } => {
                 write!(f, "ball operand {operand} has a negative radius")
             }

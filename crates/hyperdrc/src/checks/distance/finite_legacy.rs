@@ -23,7 +23,7 @@ fn lift_coord(coord: Coord<f64>, provenance: RuleGeometryProvenance) -> Option<P
 
 /// Test a closed distance limit independently of the segment metric.
 /// For disjoint planar spans a closest pair includes an endpoint.
-/// A failed lift, refused sign or shared denial yields `None`. A
+/// A failed lift, invalid radius, refused sign or shared denial yields `None`. A
 /// decided endpoint hit suffices despite another undecided endpoint.
 fn segment_segments_within_threshold_with_grid(
     a_start: Coord<f64>,
@@ -58,6 +58,7 @@ fn segment_segments_within_threshold_with_grid(
             [(&a, &c, &d), (&b, &c, &d), (&c, &a, &b), (&d, &a, &b)],
             |(point, start, end)| {
                 classify_circle_segment2(point, &squared, start, end, PREDICATE_POLICY)
+                    .map_err(|err| crate::operations::failure("fixture-clearance", None, err))?
                     .value()
                     .map(|relation| relation != CircleSegmentRelation::Disjoint)
                     .ok_or_else(unresolved)

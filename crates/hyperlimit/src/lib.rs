@@ -134,14 +134,14 @@ pub use batch::SegmentTriangle3IntersectionCase;
 /// Schedules independent infinite-line tests on Rayon and restores case order.
 ///
 pub use batch::classify_circle_line2_batch_parallel_with_policy as classify_circle_line2_batch_parallel;
-/// Returns one relation per infinite line, retaining degenerate and unknown outcomes.
+/// Retains each line relation, unresolved query or radius error in input order.
 ///
 pub use batch::classify_circle_line2_batch_with_policy as classify_circle_line2_batch;
 #[cfg(feature = "parallel")]
 /// Preserves input order across parallel tests of closed segments and circles.
 ///
 pub use batch::classify_circle_segment2_batch_parallel_with_policy as classify_circle_segment2_batch_parallel;
-/// Tests each closed segment against its circle and retains the input order.
+/// Keeps segment results and radius errors at their respective input indices.
 ///
 pub use batch::classify_circle_segment2_batch_with_policy as classify_circle_segment2_batch;
 #[cfg(feature = "parallel")]

@@ -41,7 +41,10 @@ pub fn circle_line(policy: PredicatePolicy) -> impl Fn() -> CircleLineRelation {
     let (center, squared) = (point(0, 0), Real::from(25));
     let (a, b) = (point(-10, 7), point(10, 7));
     move || {
-        let result = certified(classify_circle_line2(&center, &squared, &a, &b, policy));
+        let result = certified(
+            classify_circle_line2(&center, &squared, &a, &b, policy)
+                .expect("nonnegative squared radius"),
+        );
         assert_eq!(result, CircleLineRelation::Disjoint);
         result
     }
@@ -52,7 +55,10 @@ pub fn circle_segment(policy: PredicatePolicy) -> impl Fn() -> CircleSegmentRela
     let (center, squared) = (point(0, 0), Real::from(25));
     let (a, b) = (point(-10, 7), point(10, 7));
     move || {
-        let result = certified(classify_circle_segment2(&center, &squared, &a, &b, policy));
+        let result = certified(
+            classify_circle_segment2(&center, &squared, &a, &b, policy)
+                .expect("nonnegative squared radius"),
+        );
         assert_eq!(result, CircleSegmentRelation::Disjoint);
         result
     }

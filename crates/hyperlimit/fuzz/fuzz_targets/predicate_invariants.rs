@@ -629,35 +629,39 @@ fn predicate_invariants(input: Input) {
 
     let unit_x_from_a = Point2::new(&a.x + &Real::from(1), a.y.clone());
     assert_eq!(
-        classify_circle_line2(&a, &zero, &a, &unit_x_from_a, APPROX).value(),
+        classify_circle_line2(&a, &zero, &a, &unit_x_from_a, APPROX)
+            .unwrap()
+            .value(),
         Some(hyperlimit::CircleLineRelation::Tangent),
         "zero-radius circle centered on a nondegenerate line has one boundary contact"
     );
     let circle_line_batch = [(a.clone(), zero.clone(), a.clone(), unit_x_from_a.clone())];
     assert_eq!(
-        classify_circle_line2_batch(&circle_line_batch, APPROX)[0].value(),
-        classify_circle_line2(&a, &zero, &a, &unit_x_from_a, APPROX).value(),
+        classify_circle_line2_batch(&circle_line_batch, APPROX)[0],
+        classify_circle_line2(&a, &zero, &a, &unit_x_from_a, APPROX),
         "circle/line batch relation must match scalar relation"
     );
     assert_eq!(
-        classify_circle_line2_batch_parallel(&circle_line_batch, APPROX)[0].value(),
-        classify_circle_line2(&a, &zero, &a, &unit_x_from_a, APPROX).value(),
+        classify_circle_line2_batch_parallel(&circle_line_batch, APPROX)[0],
+        classify_circle_line2(&a, &zero, &a, &unit_x_from_a, APPROX),
         "parallel circle/line batch relation must match scalar relation"
     );
     assert_eq!(
-        classify_circle_segment2(&a, &zero, &a, &a, APPROX).value(),
+        classify_circle_segment2(&a, &zero, &a, &a, APPROX)
+            .unwrap()
+            .value(),
         Some(hyperlimit::CircleSegmentRelation::BoundaryPoint),
         "zero-radius circle and degenerate segment at the center touch exactly once"
     );
     let circle_segment_batch = [(a.clone(), zero.clone(), a.clone(), a.clone())];
     assert_eq!(
-        classify_circle_segment2_batch(&circle_segment_batch, APPROX)[0].value(),
-        classify_circle_segment2(&a, &zero, &a, &a, APPROX).value(),
+        classify_circle_segment2_batch(&circle_segment_batch, APPROX)[0],
+        classify_circle_segment2(&a, &zero, &a, &a, APPROX),
         "circle/segment batch relation must match scalar relation"
     );
     assert_eq!(
-        classify_circle_segment2_batch_parallel(&circle_segment_batch, APPROX)[0].value(),
-        classify_circle_segment2(&a, &zero, &a, &a, APPROX).value(),
+        classify_circle_segment2_batch_parallel(&circle_segment_batch, APPROX)[0],
+        classify_circle_segment2(&a, &zero, &a, &a, APPROX),
         "parallel circle/segment batch relation must match scalar relation"
     );
 

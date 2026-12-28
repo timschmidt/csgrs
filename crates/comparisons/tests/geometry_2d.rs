@@ -401,6 +401,7 @@ fn circle_line_and_segment_boundary_relations_match() {
         let a = p(coordinates[2], coordinates[3]);
         let b = p(coordinates[4], coordinates[5]);
         let hyper = classify_circle_line2(&center, &radius_squared, &a, &b, POLICY)
+            .unwrap()
             .value()
             .unwrap();
         assert_eq!(hyper, expected);
@@ -455,6 +456,7 @@ fn circle_line_and_segment_boundary_relations_match() {
         let a = p(coordinates[2], coordinates[3]);
         let b = p(coordinates[4], coordinates[5]);
         let hyper = classify_circle_segment2(&center, &radius_squared, &a, &b, POLICY)
+            .unwrap()
             .value()
             .unwrap();
         assert_eq!(hyper, expected);

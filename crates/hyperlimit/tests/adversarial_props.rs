@@ -406,11 +406,11 @@ proptest! {
         };
 
         prop_assert_eq!(
-            certified(classify_circle_line2(&center, &radius_squared, &p2(-10.0, y as f64), &p2(10.0, y as f64), APPROX)),
+            certified(classify_circle_line2(&center, &radius_squared, &p2(-10.0, y as f64), &p2(10.0, y as f64), APPROX).unwrap()),
             line_relation
         );
         prop_assert_eq!(
-            certified(classify_circle_segment2(&center, &radius_squared, &p2(-10.0, y as f64), &p2(10.0, y as f64), APPROX)),
+            certified(classify_circle_segment2(&center, &radius_squared, &p2(-10.0, y as f64), &p2(10.0, y as f64), APPROX).unwrap()),
             segment_relation
         );
     }

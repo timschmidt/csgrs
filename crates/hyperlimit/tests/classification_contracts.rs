@@ -306,6 +306,10 @@ fn coplanar_and_ring_evidence_helpers_cover_all_states() {
 fn predicate_errors_have_stable_human_readable_messages() {
     let capability = PredicateError::CapabilityUnavailable("exact sign");
     let real = PredicateError::Real("refinement aborted");
+    assert_eq!(
+        PredicateError::NegativeRadiusSquared.to_string(),
+        "circle has a negative squared radius"
+    );
     let invalid = PredicateError::NegativeRadius { operand: 1 };
     assert_eq!(invalid.to_string(), "ball operand 1 has a negative radius");
 

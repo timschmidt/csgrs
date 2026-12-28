@@ -64031,6 +64031,74 @@ Local evidence branch `rustdoc-closed-balls-20261228` at
 `16db7efededd2320ad21d715b6c1391ee3f74772` retains `docs/evidence/2026-12-28-closed-balls`
 (96 files, 577,930 bytes, digest `aefd21fd63fee6cab3f7187fac3e306c8f2adf58625132b3a26cc9e574d6dbde`).
 
+## Planar circle radius validation (28 December 2026)
+
+Followed [closed balls](#closed-balls-and-spatial-thresholds-28-december-2026)
+at `5790861fd`. Hyperlimit owns the sign of a supplied squared
+radius before classifying a circle against a line or closed
+segment (P6, P8–P11). For center (0,0) and endpoints (2,0)
+and (3,0), squared radius −1 produced certified Disjoint in
+both queries. Repeating the first endpoint gave certified
+DegenerateLine and Disjoint. A strict angle-addition zero with
+unresolved sign still permitted both of those certified results.
+
+Reviewed the sign guard and its consumers in
+`crates/hyperlimit/src/predicates/distance.rs`, `src/error.rs`,
+`src/lib.rs` and `src/batch.rs`. Both scalar queries now reject
+negative squared radii before direction and endpoint tests.
+Rational signs are direct. Other radii use the policy comparison
+with zero. Unknown stops that case. A terminal zero qualifies
+the relation even when subsequent tests certify. At zero radius
+a line through the center has one contact. Segment labels still
+distinguish endpoint, interior and collapsed contacts. Sequential
+and Rayon batches retain each result in its original position.
+See the [caller migration](../MIGRATIONS.md#planar-circle-radius-validation-2026-12-28).
+
+Checked the affected Hyperlimit unit tests, `tests/batch.rs`,
+`tests/classification_contracts.rs`, `tests/composite_policy.rs`,
+`tests/adversarial_props.rs`, README, `benches/predicates.rs`,
+`examples/perf_atlas.rs` and `fuzz/fuzz_targets/predicate_invariants.rs`.
+New regressions cover negative dyadic, nondyadic and symbolic
+inputs, unresolved direction, sign qualification, cold and repeated
+policy decisions, mixed batches and dispatch counts. The HyperDRC
+fixture in `crates/hyperdrc/src/checks/distance/finite_legacy.rs`
+forwards domain errors through its operation failure path. Updated
+the known positive inputs in `crates/comparisons/src/planar_benchmark.rs`
+and `tests/geometry_2d.rs`. Review credit covers the changed paths.
+
+**Validation.** In each of the debug and optimized probes the
+132 cases produced 36 typed errors, 18 unresolved signs and 78
+decisions. The strict policy left both perturbations of magnitude
+2^-640 unresolved. APPROXIMATE_512 allowed qualified relations
+for both, including the negative perturbation. In a fresh run
+of the 36 valid rational cases, all optimized dispatch traces
+matched. Earlier rejection changed later rational cache hits in
+the mixed probe. See [size measurements](feature-tradeoffs.md#planar-circle-radius-validation-28-december-2026).
+
+Hyperlimit passed 493 all-feature and 464 default tests and
+checked without default features. Its atlas passed 15 tests in
+each of two configurations and recorded 104 Exact samples per
+circle query. The release benchmark smoke case passed on both
+revisions. Ran and decoded 32 fixed fuzz cases without a
+sanitizer or coverage claim. Passed 48 HyperDRC distance tests
+and 68 comparison checks. Three known exactCorelib discrepancies
+remained ignored on both revisions. Targeted Clippy and formatting
+passed. Full CI waived for this session.
+
+Checked Hyperlimit private and public documentation with warnings
+denied, 1,465 declarations, 261 fields and links on 1,023 private
+and 628 public pages. Matched 372 documented test registrations
+across six targets. Checked test, benchmark, example and fuzz JSON
+and built private HyperDRC documentation. Passed 14 interval and
+15 Rustdoc tool tests. Matched 115 integration digests and 1,265
+documented block locals. Among 103,323 parsed declarations, 101,525
+had literal documentation, 1,795 used inner module documentation
+and three included READMEs. Semantic review remains open.
+
+Local evidence branch `rustdoc-circle-radii-20261228` at
+`afcd72098cdf133dfddff3afe92c48fd7c1422d0` retains `docs/evidence/2026-12-28-circle-radii`
+(121 files, 539,698 bytes, digest `ae5b4562d71e1a8895e0f5eb8845a4bd2852152e073e4684314af0e3c0a52a3c`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64041,12 +64109,8 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [closed balls](#closed-balls-and-spatial-thresholds-28-december-2026)
-into the nonnegative squared-radius precondition of the planar
-circle queries in `crates/hyperlimit/src/predicates/distance.rs`.
-Check scalar, batch and consumer behavior for invalid and
-unresolved radii, including zero and collapsed inputs. Continue
-the planar oracle review with distance and circle queries in
+actually run for each adapter. Follow [circle radius validation](#planar-circle-radius-validation-28-december-2026)
+into the planar oracle review of distance and circle queries in
 `crates/comparisons/src/lib.rs`. Revisit the unequal outputs of the two
 inverse workloads before drawing timing comparisons.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)

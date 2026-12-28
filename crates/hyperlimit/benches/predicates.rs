@@ -2051,6 +2051,7 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
                         black_box(b),
                         APPROX,
                     )
+                    .expect("nonnegative squared radius")
                     .value()
                     .is_some(),
                 );
@@ -2062,6 +2063,7 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
                         black_box(b),
                         APPROX,
                     )
+                    .expect("nonnegative squared radius")
                     .value()
                     .is_some(),
                 );
