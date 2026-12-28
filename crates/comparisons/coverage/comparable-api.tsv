@@ -10,14 +10,14 @@ real-sign	matched	Expr sign with rational zero witnesses	Real refine_sign_until	
 real-integer-rounding	matched	floor and ceil of Expr	Real floor_certified and ceil_certified	hyperreal	ec_expr_floor_ceil	tests/scalars.rs	benches/comparable.rs	Exact integer text output
 complex-binary	matched	ComplexT + - * /	Complex operator traits	hyperlattice	ec_complex_binary	tests/linear_algebra.rs	benches/comparable.rs	Exact rational real and imaginary parts
 complex-norm	matched	ComplexT norm squared	Complex::norm_squared	hyperlattice	ec_complex_norm_squared	tests/linear_algebra.rs	benches/comparable.rs	Exact rational output
-vector-dot	matched	Vector dot	Vector2 Vector3 Vector4 dot	hyperlattice	ec_vector_dot	tests/linear_algebra.rs	benches/comparable.rs	Dimensions 2 3 and 4
-vector-binary	matched	Vector + and -	Vector2 Vector3 Vector4 operator traits	hyperlattice	ec_vector_binary	tests/linear_algebra.rs	benches/comparable.rs	Dimensions 2 3 and 4
-vector-cross	matched	Vector cross product	Vector3::cross	hyperlattice	ec_vector_cross3	tests/linear_algebra.rs	benches/comparable.rs	Exact integer components
-vector-norm	matched	Vector norm and squared norm	Vector2 Vector3 Vector4 norm	hyperlattice	ec_vector_norm	tests/linear_algebra.rs	benches/comparable.rs	Includes zero vectors and 2D wedge through signed area
-matrix-determinant	divergent	Matrix determinant Bareiss	Matrix3 and Matrix4 determinant	hyperlattice	ec_matrix_determinant	tests/linear_algebra.rs	benches/comparable.rs	Ignored regression: exactCore loses a required column swap
-matrix-binary	matched	Matrix + - *	Matrix3 and Matrix4 operator traits	hyperlattice	ec_matrix_binary	tests/linear_algebra.rs	benches/comparable.rs	Row-major 3x3 and 4x4 inputs
-matrix-transpose	matched	Matrix transpose	Matrix3 and Matrix4 transpose	hyperlattice	ec_matrix_transpose	tests/linear_algebra.rs	benches/comparable.rs	Exact integer entries
-matrix-adjugate-inverse	matched	Matrix adjugate determinant and inverse	Matrix3 and Matrix4 inverse	hyperlattice	ec_matrix_adjugate	tests/linear_algebra.rs	benches/comparable.rs	Compared on nonsingular samples without the known pivot defect
+vector-dot	matched	Vector dot	Vector2 Vector3 Vector4 dot	hyperlattice	ec_vector_dot_projection	tests/linear_algebra.rs	benches/comparable.rs	Dimensions 2 3 and 4
+vector-binary	matched	Vector + and -	Vector2 Vector3 Vector4 operator traits	hyperlattice	ec_vector_binary_projection	tests/linear_algebra.rs	benches/comparable.rs	Dimensions 2 3 and 4
+vector-cross	matched	Vector cross product	Vector3::cross	hyperlattice	ec_vector_cross3_projection	tests/linear_algebra.rs	benches/comparable.rs	Binary64 projections of integer components on small fixtures
+vector-norm	matched	Vector norm and squared norm	Vector2 Vector3 Vector4 norm	hyperlattice	ec_vector_norm_projection	tests/linear_algebra.rs	benches/comparable.rs	Includes zero vectors and 2D wedge through signed area
+matrix-determinant	divergent	Matrix determinant Bareiss	Matrix3 and Matrix4 determinant	hyperlattice	ec_bareiss_determinant_projection	tests/linear_algebra.rs	benches/comparable.rs	Ignored regression: exactCore loses a required column swap
+matrix-binary	matched	Matrix + - *	Matrix3 and Matrix4 operator traits	hyperlattice	ec_matrix_binary_projection	tests/linear_algebra.rs	benches/comparable.rs	Row-major 3x3 and 4x4 inputs
+matrix-transpose	matched	Matrix transpose	Matrix3 and Matrix4 transpose	hyperlattice	ec_matrix_transpose_projection	tests/linear_algebra.rs	benches/comparable.rs	Binary64 projections of small integer entries
+matrix-adjugate-inverse	divergent	Bareiss inverse scalar and unscaled block	Matrix3 and Matrix4 inverse	hyperlattice	ec_bareiss_inverse_projection	tests/linear_algebra.rs	benches/comparable.rs	pivoted_observations_cannot_decide_singularity shows a zero report on an invertible matrix. Singular output need not be an adjugate.
 orientation-2d	matched	orientation2d	orient2	hyperlimit	ec_orientation2	tests/geometry_2d.rs	benches/comparable.rs	Both windings collinearity and randomized integers
 signed-area-2d	matched	area2	orient2d_value	hyperlimit	ec_area2	tests/geometry_2d.rs	benches/comparable.rs	Signed doubled triangle area convention
 between-2d	matched	between	classify_point_segment	hyperlimit	ec_between2	tests/geometry_2d.rs	benches/comparable.rs	Strict middle-point order and endpoint exclusion

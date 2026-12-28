@@ -24,6 +24,7 @@
 
 #include "empty_circle_complex.h"
 #include "exactcore_bench.h"
+#include "linear_inputs.h"
 
 /*
  * This file is deliberately benchmark-specific. The correctness oracle keeps
@@ -138,24 +139,6 @@ bivariate(const std::vector<std::int64_t> &coefficients, std::size_t x_count,
         CORE::Polynomial<CORE::BigInt>(static_cast<int>(x_count - 1), &row[0]));
   }
   return CORE::BiPoly<CORE::BigInt>(rows);
-}
-
-template <typename T>
-VectorT<T> vector(const std::vector<std::int64_t> &values) {
-  std::vector<T> converted(values.size());
-  for (std::size_t index = 0; index < values.size(); ++index) {
-    converted[index] = T(integer(values[index]));
-  }
-  return VectorT<T>(static_cast<int>(values.size()), &converted[0]);
-}
-
-template <typename T>
-MatrixT<T> matrix(const std::vector<std::int64_t> &values, int dimension) {
-  std::vector<T> converted(values.size());
-  for (std::size_t index = 0; index < values.size(); ++index) {
-    converted[index] = T(integer(values[index]));
-  }
-  return MatrixT<T>(dimension, dimension, &converted[0]);
 }
 
 struct RationalState {
@@ -446,8 +429,8 @@ struct VectorState {
 
   VectorState(const std::vector<std::int64_t> &left_values,
               const std::vector<std::int64_t> &right_values)
-      : left(vector<CORE::BigRat>(left_values)),
-        right(vector<CORE::BigRat>(right_values)) {}
+      : left(comparison_linear::vector(left_values.data(), static_cast<int>(left_values.size()))),
+        right(comparison_linear::vector(right_values.data(), static_cast<int>(right_values.size()))) {}
 };
 
 ec_benchmark_fixture *vector_fixture(const std::string &id) {
@@ -530,8 +513,8 @@ struct MatrixState {
   MatrixState(const std::vector<std::int64_t> &left_values,
               const std::vector<std::int64_t> &right_values,
               int matrix_dimension)
-      : left(matrix<CORE::BigRat>(left_values, matrix_dimension)),
-        right(matrix<CORE::BigRat>(right_values, matrix_dimension)),
+      : left(comparison_linear::matrix(left_values.data(), matrix_dimension)),
+        right(comparison_linear::matrix(right_values.data(), matrix_dimension)),
         dimension(matrix_dimension) {}
 };
 

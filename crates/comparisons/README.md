@@ -251,12 +251,13 @@ compared.
   catalog, with both native and Hyper fixtures constructed and executed in the
   all-feature test suite;
 - every comparable row names existing test and benchmark source files; and
-- divergences identify an ignored regression, while unsafe, build-blocked, and
-  comparison-pending rows carry an explicit reason.
+- divergences identify an active witness or an ignored regression. Unsafe,
+  build-blocked and comparison-pending rows carry an explicit reason.
 
 The oracle and Hyper calls run in the same process with the same integer or
-rational input. Exact values are compared textually where both sides remain
-rational. Algebraic/transcendental values and Euclidean distances are compared
+rational input. Decimal queries compare exact fractions as text.
+[Vector and matrix queries](INTEGRATION.md#linear-projections) observe
+binary64 projections, even for rational results. Algebraic/transcendental values and Euclidean distances are compared
 after numeric evaluation with stated tolerances. Root-isolation comparisons check counts and overlap of projected intervals.
 The cubic fixture also checks the integer root in each reported interval.
 
@@ -271,9 +272,9 @@ algorithmic contracts can differ, as detailed in the retained report.
 ## Findings captured as regressions
 
 The passing tests establish agreement over the manifest's matched rows. The
-ignored regressions preserve the observed differences:
+active witnesses and ignored regressions preserve the observed differences.
 
-1. exactCore's matrix Bareiss path loses a required column-swap sign/position.
+1. Both Bareiss queries report zero on an invertible signed permutation.
 2. `Line2d::orientation` is reversed relative to the free `orientation2d`.
 3. coincident 2D lines are rejected by `Line2d::intersects` after the parallel
    check, so the reported intersection dimension is disjoint.

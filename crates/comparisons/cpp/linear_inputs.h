@@ -1,0 +1,39 @@
+#ifndef EXACTCORE_COMPARISON_LINEAR_INPUTS_H
+#define EXACTCORE_COMPARISON_LINEAR_INPUTS_H
+
+// Included after CORE's double and long macros are removed. Both the
+// retained fixtures and the one-shot adapter supply checked dimensions.
+#include <cstdint>
+#include <limits>
+#include <string>
+
+namespace comparison_linear {
+
+inline CORE::BigRat component(std::int64_t value) {
+    if (std::numeric_limits<long>::digits >= std::numeric_limits<std::int64_t>::digits)
+        return CORE::BigRat(static_cast<long>(value));
+    return CORE::BigRat(CORE::BigInt(std::to_string(value)));
+}
+
+// Fill the native containers directly. No intermediate rational array
+// needs to coexist with the native copy.
+inline VectorT<CORE::BigRat> vector(const std::int64_t *values, int count) {
+    // The fixed triple constructor fills the components without a zero pass.
+    if (count == 3)
+        return VectorT<CORE::BigRat>(component(values[0]), component(values[1]),
+                                     component(values[2]));
+    VectorT<CORE::BigRat> result(count);
+    for (int i = 0; i < count; ++i) result[i] = component(values[i]);
+    return result;
+}
+
+inline MatrixT<CORE::BigRat> matrix(const std::int64_t *values, int order) {
+    MatrixT<CORE::BigRat> result(order);
+    for (int i = 0; i < order; ++i)
+        for (int j = 0; j < order; ++j)
+            result(i, j) = component(values[i * order + j]);
+    return result;
+}
+
+} // namespace comparison_linear
+#endif

@@ -34,6 +34,12 @@ The [checked geometry workloads](INTEGRATION.md#checked-geometry-workloads)
 retain the Rust operands and check exact witnesses. The historical
 suite counts below predate these regressions and the active path test.
 
+**Qualification update, 2026-12-28.** The [augmented Bareiss
+query](INTEGRATION.md#linear-projections) reproduces the signed
+permutation defect independently of the standalone determinant.
+The current family counts include both divergences. The historical
+inverse timings cover different output contracts.
+
 **Qualification update, 2026-12-18.** The August inventory lists 70
 passing tests and 19 ignored witnesses. Its original headline said 71
 passes, but the eleven suite rows account for 70. These historical totals
@@ -56,8 +62,8 @@ There is a substantial, useful common kernel. exactCore and Hyper agree througho
 the tested domains for exact rational arithmetic, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 50 match
-directly, 3 match after an explicit convention adapter, 11 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 49 match
+directly, 3 match after an explicit convention adapter, 12 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -87,9 +93,9 @@ The historical counterexample table below identifies later changes in test statu
 | Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
 | Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 50 (76.9% of all rows) |
+| Direct matches | 49 (75.4% of all rows) |
 | Adapted/convention matches | 3 (4.6%) |
-| Known divergences | 11 (16.9%) |
+| Known divergences | 12 (18.5%) |
 | Unsafe blocked family | 1 (1.5%) |
 | Native exactCore C ABI entry points | 57 (54 oracle + 3 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
@@ -194,7 +200,7 @@ Those are Hyper-only rather than failed comparisons.
 |---|---|---|
 | Complex numbers | Generic `ComplexT`, Cartesian and polar construction, `+ - * /`, equality, real/imaginary parts, argument and modulus | Arithmetic and squared norm match `hyperlattice::Complex`; Hyper convenience operations composed from these are not double-counted |
 | Vectors | Dynamic `VectorT`, arithmetic, dot product, norm, and 3D cross product | Compared with fixed `Vector2`, `Vector3`, and `Vector4`; common operations match |
-| Matrices | Dynamic `MatrixT`, arithmetic, transpose, fraction-free determinant, adjugate and inverse | Compared with `Matrix3`/`Matrix4`; all rows match except pivot-requiring Bareiss determinants |
+| Matrices | Dynamic `MatrixT`, arithmetic, transpose, fraction-free determinant, adjugate and inverse | Compared with `Matrix3`/`Matrix4`; both Bareiss queries diverge on column pivots |
 | Univariate polynomials | `Polynomial`: arithmetic, composition, differentiation, pseudo-remainder, resultants, discriminant helper, GCD, square-free helpers | Broad direct overlap with `hypersolve`; the repeated-root fixture exposes a resultant magnitude error and the discriminant has different normalization |
 | Root algorithms | Sturm and Descartes counting/isolation, refinement, root bounds | Both implementations count the three integer roots of the historical cubic in the December check |
 | Bivariate polynomials | `BiPoly`/`Curves`: evaluation, specialization, arithmetic, resultants/elimination, algebraic-curve infrastructure | Evaluation and both resultant elimination directions match the Hyper polynomial system API |
@@ -318,6 +324,8 @@ exactCore counterpart.
 
 Evidence: [`tests/linear_algebra.rs`](tests/linear_algebra.rs) and the linear-algebra
 groups in [`benches/comparable.rs`](benches/comparable.rs).
+Vector and matrix comparisons observe binary64 projections. Small integer
+fixtures have exactly representable components. Larger inputs can lose bits.
 
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
@@ -330,11 +338,13 @@ groups in [`benches/comparable.rs`](benches/comparable.rs).
 | `matrix-determinant` | divergent | fraction-free Bareiss determinant | `Matrix3/4::determinant` | Ordinary samples agree, but exactCore returns the wrong result when a required column pivot is not the current column |
 | `matrix-binary` | matched | matrix addition/subtraction/multiplication | `Matrix3/4` operators | Row-major 3×3 and 4×4 results agree |
 | `matrix-transpose` | matched | matrix transpose | `Matrix3/4::transpose` | Exact entries agree |
-| `matrix-adjugate-inverse` | matched | fraction-free adjugate, determinant and inverse | `Matrix3/4::inverse` | Nonsingular, non-triggering samples agree; the claim explicitly excludes the known pivot counterexample |
+| `matrix-adjugate-inverse` | divergent | augmented Bareiss scalar and unscaled block | `Matrix3/4::inverse` | The [active pivot test](INTEGRATION.md#linear-projections) gives zero for an invertible signed permutation. A singular input can lose all cofactors. |
 
 The determinant regression uses the matrix `[0,0,-1; 0,1,0; 1,0,0]`. exactCore's
 pivot permutation is used during elimination but the final determinant is read from
 the unpermuted lower-right entry and no permutation sign is applied.
+Swapping only the first two columns of the identity isolates the sign
+error. Both queries report one for this determinant of −1.
 
 ### Two-dimensional geometry (13 families)
 
@@ -456,8 +466,9 @@ the observations remain reviewable even though that checkout has no commit ID.
 1. **Matrix Bareiss column pivot — high impact.** In
    `inc/CORE/linearAlgebraT.h:617-728`, elimination maintains a column permutation
    array, but `determinant()` returns `A(n-1,n-1)` without reading the permuted
-   column or applying permutation parity. A matrix needing a column swap therefore
-   gets a wrong determinant; inverse/adjugate users share the risky path.
+   column or applying permutation parity. On the determinant-one signed
+   permutation, both the standalone and augmented routines report zero.
+   The augmented block is nonzero and dividing by the report is invalid.
 
 2. **2D line member orientation — medium impact.**
    `ext/geom2d/line2d.cpp:65-73` implements `Line2d::orientation` with the opposite
@@ -547,7 +558,7 @@ the observations remain reviewable even though that checkout has no commit ID.
 ### Source-only exactCore hazards outside the differential count
 
 These observations were found while tracing the compared implementations. They
-are not included among the 11 divergent rows because the harness has no safe,
+are not included among the 12 divergent rows because the harness has no safe,
 same-contract pair for them. They have not been repaired in either subject tree.
 
 - **`Circle2d` object lifetime and initialization.** In

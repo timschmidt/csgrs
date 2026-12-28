@@ -1,5 +1,5 @@
 // Isolate operator new interposition from the Rust test runner and from
-// the memory profiler. The only permissible success is the full integer.
+// the memory profiler. The integer fixture must deliver every digit.
 #include "exactcore_oracle.h"
 #include <cassert>
 #include <climits>
@@ -82,4 +82,18 @@ int main() {
     assert(ec_bivariate_eval(&c, 1, 0, 0, 0, out) == -1);
     assert(ec_bivariate_eval(&c, oversized, 1, 0, 0, out) == -6);
     assert(ec_polynomial_binary_eval(3, &c, 1, &c, oversized, 0, out) == -6);
+
+    // Reject the first native vector or matrix allocation, then retry.
+    const int64_t a[] = {1, 2, 3, 4};
+    double result[4] = {};
+    double scalar = 0;
+    remaining = 0;
+    assert(ec_vector_dot_projection(4, a, a, &scalar) == -5);
+    assert(remaining == -1);
+    assert(ec_vector_dot_projection(4, a, a, &scalar) == 0 && scalar == 30);
+    remaining = 0;
+    assert(ec_bareiss_inverse_projection(2, a, &scalar, result) == -5);
+    assert(remaining == -1 && scalar == 30);
+    assert(ec_bareiss_inverse_projection(2, a, &scalar, result) == 0 && scalar == -2);
+    assert(result[0] == 4 && result[1] == -2 && result[2] == -3 && result[3] == 1);
 }

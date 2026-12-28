@@ -127,17 +127,17 @@ fn root_pairs_reserve_only_for_real_roots() {
 /// Run the native allocation regression as a separate executable so
 /// overriding C++ allocation cannot affect the test harness or profiler.
 #[test]
-fn native_formatting_never_publishes_a_prefix() {
+fn native_allocation_refusal_and_retry() {
     use std::path::Path;
     use std::process::Command;
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let out = Path::new(env!("OUT_DIR"));
-    let binary = out.join(format!("native-text-{}", std::process::id()));
+    let binary = out.join(format!("native-allocations-{}", std::process::id()));
     let compiled = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "g++".into()))
         .args(["-std=c++11", "-I"])
         .arg(root.join("cpp"))
-        .arg(root.join("tests/native_text.cpp"))
+        .arg(root.join("tests/native_allocations.cpp"))
         .arg(out.join("libexactcore_oracle.a"))
         .args(["-lmpfr", "-lgmp", "-o"])
         .arg(&binary)
@@ -150,8 +150,8 @@ fn native_formatting_never_publishes_a_prefix() {
 }
 
 /// Refuse each Rust allocation in turn. No refusal may commit a partial
-/// string or pair. Permit exactly the input and result copies on retry.
-fn check_text_reservations<T: std::fmt::Debug + PartialEq>(
+/// result. Permit exactly the expected reservations on retry.
+fn check_reservations<T: std::fmt::Debug + PartialEq>(
     name: &'static str,
     allocations: usize,
     query: impl Fn() -> Result<T, exactcore_hyper_comparison::OracleError>,
@@ -179,23 +179,67 @@ fn input_and_output_refusals_are_recoverable() {
     use exactcore_hyper_comparison::{
         ComplexBinary, complex_binary, polynomial_eval, rational_compare, rational_parts,
     };
-    check_text_reservations(
+    check_reservations(
         "polynomial_eval",
         1,
         || polynomial_eval(&[3, 2], 1),
         "5".into(),
     );
-    check_text_reservations(
+    check_reservations(
         "rational_parts",
         3,
         || rational_parts("7/13"),
         ("7".into(), "13".into()),
     );
-    check_text_reservations("rational_compare", 2, || rational_compare("1", "2"), -1);
-    check_text_reservations(
+    check_reservations("rational_compare", 2, || rational_compare("1", "2"), -1);
+    check_reservations(
         "complex_binary",
         6,
         || complex_binary(ComplexBinary::Add, ("1", "2"), ("3", "4")),
         ("4".into(), "6".into()),
+    );
+}
+
+/// Each nonempty array projection needs one fallible Rust allocation.
+/// Rejecting it must publish neither a partial array nor a scalar alone.
+#[test]
+fn linear_projection_refusal_and_retry() {
+    use exactcore_hyper_comparison::linear::{
+        BareissInverseProjection, MatrixBinary, VectorBinary, bareiss_inverse_projection,
+        matrix_binary_projection, matrix_transpose_projection, vector_binary_projection,
+    };
+    let a = [1, 2, 3, 4];
+    check_reservations(
+        "vector_binary_projection",
+        1,
+        || vector_binary_projection(VectorBinary::Add, &a, &a),
+        vec![2., 4., 6., 8.],
+    );
+    check_reservations(
+        "matrix_binary_projection",
+        1,
+        || matrix_binary_projection(MatrixBinary::Multiply, &a, &a),
+        vec![7., 10., 15., 22.],
+    );
+    check_reservations(
+        "matrix_transpose_projection",
+        1,
+        || matrix_transpose_projection(&a),
+        vec![1., 3., 2., 4.],
+    );
+    check_reservations(
+        "bareiss_inverse_projection",
+        1,
+        || bareiss_inverse_projection(&a),
+        BareissInverseProjection {
+            reported_determinant: -2.,
+            output_block: vec![4., -2., -3., 1.],
+        },
+    );
+    check_reservations(
+        "matrix_transpose_projection",
+        0,
+        || matrix_transpose_projection(&[]),
+        Vec::new(),
     );
 }

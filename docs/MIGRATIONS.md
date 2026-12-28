@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Linear comparison projections (2026-12-28)
+
+Import vector and square matrix queries from the standalone comparison
+crate's [linear module](../crates/comparisons/src/linear.rs). Append
+`_projection` to `vector_dot`, `vector_binary`, `vector_cross3`,
+`vector_norm`, `matrix_binary` and `matrix_transpose`. Replace
+`LinearBinary` with `VectorBinary` or `MatrixBinary`. Only matrices
+accept multiplication. Handle `Result<_, OracleError>` for all eight
+queries.
+
+Replace `matrix_determinant` with `bareiss_determinant_projection`
+and `matrix_adjugate` with `bareiss_inverse_projection`. Read
+`reported_determinant` and `output_block` separately. A finite
+observation can lose bits or reflect a native pivot error. Use exact
+matrix operations for invertibility and inverse checks.
+
+[C callers](../crates/comparisons/cpp/exactcore_oracle.h) use the
+same names prefixed with `ec_`, pass dimensions as `size_t`, supply
+scalar destinations and check status before reading any output.
+See [the examples and limits](../crates/comparisons/INTEGRATION.md#linear-projections).
+
 ## Decimal comparison results (2026-12-27)
 
 C callers of the standalone comparison oracle now pass an

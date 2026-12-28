@@ -27,6 +27,7 @@
 
 #include "empty_circle_complex.h"
 #include "exactcore_oracle.h"
+#include "linear_inputs.h"
 
 namespace {
 
@@ -395,182 +396,164 @@ extern "C" int ec_complex_norm_squared(
     });
 }
 
-extern "C" double ec_vector_dot(
-    std::uint32_t dimension,
-    const std::int64_t *left,
-    const std::int64_t *right) {
+namespace {
+
+// MatrixT allocates dim1 * dim2 entries using signed int arithmetic.
+// bareissInverse builds a second square with twice the input order.
+bool square_fits(std::size_t order, bool augmented = false) {
+    const std::size_t limit = std::numeric_limits<int>::max() / (augmented ? 4 : 1);
+    return !order || order <= limit / order;
+}
+
+template <typename Query>
+int linear_query(Query query) {
     try {
-        std::vector<CORE::BigRat> a(dimension), b(dimension);
-        for (std::uint32_t index = 0; index < dimension; ++index) {
-            a[index] = CORE::BigRat(static_cast<long>(left[index]));
-            b[index] = CORE::BigRat(static_cast<long>(right[index]));
+        return query();
+    } catch (const std::bad_alloc &) {
+        return -5;
+    } catch (...) {
+        return -4;
+    }
+}
+
+int project(double value, double *out) {
+    if (!std::isfinite(value)) return -7;
+    *out = value;
+    return 0;
+}
+
+int project(const VectorT<CORE::BigRat> &vector, double *out) {
+    for (int i = 0; i < vector.dimension(); ++i) {
+        const int status = project(numeric(vector[i]), out + i);
+        if (status) return status;
+    }
+    return 0;
+}
+
+int project(const MatrixT<CORE::BigRat> &matrix, double *out) {
+    const int n = matrix.dimension_1();
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            const int status = project(numeric(matrix(i, j)), out + i * n + j);
+            if (status) return status;
         }
-        const VectorT<CORE::BigRat> va(static_cast<int>(dimension), &a[0]);
-        const VectorT<CORE::BigRat> vb(static_cast<int>(dimension), &b[0]);
+    }
+    return 0;
+}
+
+} // namespace
+
+extern "C" int ec_vector_dot_projection(
+    std::size_t count, const std::int64_t *left, const std::int64_t *right, double *out) {
+    if (!out || (count && (!left || !right))) return -1;
+    if (!count) return project(0, out);
+    if (count > std::numeric_limits<int>::max()) return -6;
+    return linear_query([&]() -> int {
+        const int n = static_cast<int>(count);
+        const auto a = comparison_linear::vector(left, n);
+        const auto b = comparison_linear::vector(right, n);
         CORE::BigRat result(0);
-        for (std::uint32_t index = 0; index < dimension; ++index) {
-            result += va[static_cast<int>(index)] * vb[static_cast<int>(index)];
-        }
-        return numeric(result);
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+        for (int i = 0; i < n; ++i) result += a[i] * b[i];
+        return project(numeric(result), out);
+    });
 }
 
-extern "C" int ec_vector_binary(
-    int operation,
-    std::uint32_t dimension,
-    const std::int64_t *left,
-    const std::int64_t *right,
-    double *out) {
-    try {
-        std::vector<CORE::BigRat> a(dimension), b(dimension);
-        for (std::uint32_t index = 0; index < dimension; ++index) {
-            a[index] = CORE::BigRat(static_cast<long>(left[index]));
-            b[index] = CORE::BigRat(static_cast<long>(right[index]));
-        }
-        const VectorT<CORE::BigRat> va(static_cast<int>(dimension), &a[0]);
-        const VectorT<CORE::BigRat> vb(static_cast<int>(dimension), &b[0]);
-        const VectorT<CORE::BigRat> result = operation == 0 ? va + vb : va - vb;
-        for (std::uint32_t index = 0; index < dimension; ++index) {
-            out[index] = numeric(result[static_cast<int>(index)]);
-        }
-        return 0;
-    } catch (...) {
-        return -1;
-    }
+extern "C" int ec_vector_binary_projection(
+    int operation, std::size_t count, const std::int64_t *left,
+    const std::int64_t *right, double *out) {
+    if (operation != 0 && operation != 1) return -1;
+    if (!count) return 0;
+    if (!left || !right || !out) return -1;
+    if (count > std::numeric_limits<int>::max()) return -6;
+    return linear_query([&]() -> int {
+        const int n = static_cast<int>(count);
+        const auto a = comparison_linear::vector(left, n);
+        const auto b = comparison_linear::vector(right, n);
+        const auto result = operation == 0 ? a + b : a - b;
+        return project(result, out);
+    });
 }
 
-extern "C" int ec_vector_cross3(
-    const std::int64_t *left,
-    const std::int64_t *right,
-    double *out) {
-    try {
-        VectorT<CORE::BigRat> a(
-            CORE::BigRat(static_cast<long>(left[0])),
-            CORE::BigRat(static_cast<long>(left[1])),
-            CORE::BigRat(static_cast<long>(left[2])));
-        VectorT<CORE::BigRat> b(
-            CORE::BigRat(static_cast<long>(right[0])),
-            CORE::BigRat(static_cast<long>(right[1])),
-            CORE::BigRat(static_cast<long>(right[2])));
-        const VectorT<CORE::BigRat> result = a.cross(b);
-        for (int index = 0; index < 3; ++index) out[index] = numeric(result[index]);
-        return 0;
-    } catch (...) {
-        return -1;
-    }
+extern "C" int ec_vector_cross3_projection(
+    const std::int64_t *left, const std::int64_t *right, double *out) {
+    if (!left || !right || !out) return -1;
+    return linear_query([&]() -> int {
+        const auto a = comparison_linear::vector(left, 3);
+        const auto b = comparison_linear::vector(right, 3);
+        const auto result = a.cross(b);
+        return project(result, out);
+    });
 }
 
-extern "C" double ec_vector_norm(std::uint32_t dimension, const std::int64_t *values) {
-    try {
+extern "C" int ec_vector_norm_projection(
+    std::size_t count, const std::int64_t *values, double *out) {
+    if (!out || (count && !values)) return -1;
+    if (count > std::numeric_limits<std::uint32_t>::max()) return -6;
+    if (!count) return project(0, out);
+    return linear_query([&]() -> int {
         CORE::Expr sum(0);
-        for (std::uint32_t index = 0; index < dimension; ++index) {
-            const CORE::Expr value = integer_expression(values[index]);
+        for (std::size_t i = 0; i < count; ++i) {
+            const CORE::Expr value = integer_expression(values[i]);
             sum += value * value;
         }
-        return sqrt(sum).doubleValue();
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+        return project(sqrt(sum).doubleValue(), out);
+    });
 }
 
-extern "C" double ec_matrix_determinant(
-    std::uint32_t dimension,
-    const std::int64_t *row_major) {
-    try {
-        const std::size_t count = dimension * dimension;
-        std::vector<CORE::BigRat> values(count);
-        for (std::size_t index = 0; index < count; ++index) {
-            values[index] = CORE::BigRat(static_cast<long>(row_major[index]));
-        }
-        const MatrixT<CORE::BigRat> matrix(
-            static_cast<int>(dimension), static_cast<int>(dimension), &values[0]);
-        return numeric(matrix.determinant());
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_matrix_binary_projection(
+    int operation, std::size_t order, const std::int64_t *left,
+    const std::int64_t *right, double *out) {
+    if (operation < 0 || operation > 2) return -1;
+    if (!order) return 0;
+    if (!left || !right || !out) return -1;
+    if (!square_fits(order)) return -6;
+    return linear_query([&]() -> int {
+        const int n = static_cast<int>(order);
+        const auto a = comparison_linear::matrix(left, n);
+        const auto b = comparison_linear::matrix(right, n);
+        if (operation == 0) return project(a + b, out);
+        if (operation == 1) return project(a - b, out);
+        return project(a * b, out);
+    });
 }
 
-extern "C" int ec_matrix_binary(
-    int operation,
-    std::uint32_t dimension,
-    const std::int64_t *left,
-    const std::int64_t *right,
-    double *out) {
-    try {
-        const std::size_t count = dimension * dimension;
-        std::vector<CORE::BigRat> a(count), b(count);
-        for (std::size_t index = 0; index < count; ++index) {
-            a[index] = CORE::BigRat(static_cast<long>(left[index]));
-            b[index] = CORE::BigRat(static_cast<long>(right[index]));
-        }
-        const MatrixT<CORE::BigRat> ma(
-            static_cast<int>(dimension), static_cast<int>(dimension), &a[0]);
-        const MatrixT<CORE::BigRat> mb(
-            static_cast<int>(dimension), static_cast<int>(dimension), &b[0]);
-        MatrixT<CORE::BigRat> result = operation == 0 ? ma + mb :
-            (operation == 1 ? ma - mb : ma * mb);
-        for (std::uint32_t row = 0; row < dimension; ++row) {
-            for (std::uint32_t column = 0; column < dimension; ++column) {
-                out[row * dimension + column] = numeric(result(row, column));
-            }
-        }
+extern "C" int ec_matrix_transpose_projection(
+    std::size_t order, const std::int64_t *values, double *out) {
+    if (!order) return 0;
+    if (!values || !out) return -1;
+    if (!square_fits(order)) return -6;
+    return linear_query([&]() -> int {
+        return project(transpose(comparison_linear::matrix(values, static_cast<int>(order))), out);
+    });
+}
+
+extern "C" int ec_bareiss_determinant_projection(
+    std::size_t order, const std::int64_t *values, double *out) {
+    if (!out || (order && !values)) return -1;
+    if (!order) return project(1, out);
+    if (!square_fits(order)) return -6;
+    return linear_query([&]() -> int {
+        const auto matrix = comparison_linear::matrix(values, static_cast<int>(order));
+        return project(numeric(matrix.determinant()), out);
+    });
+}
+
+extern "C" int ec_bareiss_inverse_projection(
+    std::size_t order, const std::int64_t *values, double *reported_determinant, double *block) {
+    if (!reported_determinant || (order && (!values || !block))) return -1;
+    if (!order) return project(1, reported_determinant);
+    if (!square_fits(order, true)) return -6;
+    return linear_query([&]() -> int {
+        const int n = static_cast<int>(order);
+        const auto matrix = comparison_linear::matrix(values, n);
+        MatrixT<CORE::BigRat> output(n);
+        const double reported = numeric(matrix.bareissInverse(&output));
+        if (!std::isfinite(reported)) return -7;
+        const int status = project(output, block);
+        if (status) return status;
+        *reported_determinant = reported;
         return 0;
-    } catch (...) {
-        return -1;
-    }
-}
-
-extern "C" int ec_matrix_transpose(
-    std::uint32_t dimension,
-    const std::int64_t *row_major,
-    double *out) {
-    try {
-        const std::size_t count = dimension * dimension;
-        std::vector<CORE::BigRat> values(count);
-        for (std::size_t index = 0; index < count; ++index) {
-            values[index] = CORE::BigRat(static_cast<long>(row_major[index]));
-        }
-        const MatrixT<CORE::BigRat> matrix(
-            static_cast<int>(dimension), static_cast<int>(dimension), &values[0]);
-        const MatrixT<CORE::BigRat> result = transpose(matrix);
-        for (std::uint32_t row = 0; row < dimension; ++row) {
-            for (std::uint32_t column = 0; column < dimension; ++column) {
-                out[row * dimension + column] = numeric(result(row, column));
-            }
-        }
-        return 0;
-    } catch (...) {
-        return -1;
-    }
-}
-
-extern "C" int ec_matrix_adjugate(
-    std::uint32_t dimension,
-    const std::int64_t *row_major,
-    double *determinant,
-    double *out) {
-    try {
-        const std::size_t count = dimension * dimension;
-        std::vector<CORE::BigRat> values(count);
-        for (std::size_t index = 0; index < count; ++index) {
-            values[index] = CORE::BigRat(static_cast<long>(row_major[index]));
-        }
-        const MatrixT<CORE::BigRat> matrix(
-            static_cast<int>(dimension), static_cast<int>(dimension), &values[0]);
-        MatrixT<CORE::BigRat> adjugate(static_cast<int>(dimension));
-        const CORE::BigRat det = matrix.bareissInverse(&adjugate);
-        *determinant = numeric(det);
-        for (std::uint32_t row = 0; row < dimension; ++row) {
-            for (std::uint32_t column = 0; column < dimension; ++column) {
-                out[row * dimension + column] = numeric(adjugate(row, column));
-            }
-        }
-        return 0;
-    } catch (...) {
-        return -1;
-    }
+    });
 }
 
 extern "C" int ec_orientation2(const std::int64_t *coordinates) {

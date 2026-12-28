@@ -45,14 +45,29 @@ int ec_complex_binary(int operation, const char *ar, const char *ai, const char 
                       OracleTextReceiver out);
 int ec_complex_norm_squared(const char *real, const char *imag, OracleTextReceiver out);
 
-double ec_vector_dot(uint32_t dimension, const int64_t *left, const int64_t *right);
-int ec_vector_binary(int operation, uint32_t dimension, const int64_t *left, const int64_t *right, double *out);
-int ec_vector_cross3(const int64_t *left, const int64_t *right, double *out);
-double ec_vector_norm(uint32_t dimension, const int64_t *values);
-double ec_matrix_determinant(uint32_t dimension, const int64_t *row_major);
-int ec_matrix_binary(int operation, uint32_t dimension, const int64_t *left, const int64_t *right, double *out);
-int ec_matrix_transpose(uint32_t dimension, const int64_t *values, double *out);
-int ec_matrix_adjugate(uint32_t dimension, const int64_t *values, double *determinant, double *out);
+/* Binary64 observations only. Dimensions count vector entries or the
+ * order of a row-major square. For positive dimensions lend complete,
+ * disjoint input and output ranges through return (inputs may alias
+ * each other). Zero-length arrays may be null. Scalar outputs are
+ * required even for dimension zero. Status zero commits the output.
+ * Discard outputs on invalid arguments (-1), native exception (-4),
+ * caught allocation failure (-5), unsupported dimension (-6) or
+ * nonfinite projection (-7). Vector selectors are add (0) and subtract
+ * (1). Matrix selectors also include multiplication (2). */
+int ec_vector_dot_projection(size_t count, const int64_t *left, const int64_t *right, double *out);
+int ec_vector_binary_projection(int operation, size_t count, const int64_t *left,
+                                const int64_t *right, double *out);
+int ec_vector_cross3_projection(const int64_t *left, const int64_t *right, double *out);
+int ec_vector_norm_projection(size_t count, const int64_t *values, double *out);
+int ec_matrix_binary_projection(int operation, size_t order, const int64_t *left,
+                                const int64_t *right, double *out);
+int ec_matrix_transpose_projection(size_t order, const int64_t *values, double *out);
+/* Raw CORE Bareiss reports. Column pivots can invalidate either result.
+ * The inverse routine returns a scalar and an unscaled block. A zero
+ * scalar does not prove singularity or identify a valid adjugate. */
+int ec_bareiss_determinant_projection(size_t order, const int64_t *values, double *out);
+int ec_bareiss_inverse_projection(size_t order, const int64_t *values,
+                                  double *reported_determinant, double *block);
 
 int ec_orientation2(const int64_t *coordinates);
 double ec_area2(const int64_t *coordinates);

@@ -320,10 +320,15 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
                 "comparison {identifier} names missing source {path}"
             );
         }
-        if identifier == "path-contained-segment" {
-            // Both outcomes are correct under distinct contracts. Require the
-            // active witness for all three hit counts at the same metric sign.
-            let witness = "disk_penetration_preserves_distinct_segment_boundary_contacts";
+        // These active regressions check the distinct outcomes directly.
+        let active_witness = match identifier.as_str() {
+            "path-contained-segment" => {
+                Some("disk_penetration_preserves_distinct_segment_boundary_contacts")
+            }
+            "matrix-adjugate-inverse" => Some("pivoted_observations_cannot_decide_singularity"),
+            _ => None,
+        };
+        if let Some(witness) = active_witness {
             assert_eq!(status, "divergent");
             assert!(row[8].contains(witness));
             assert!(
@@ -341,7 +346,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
                     attributes.contains(&"#[test]")
                         && !attributes.iter().any(|line| line.starts_with("#[ignore"))
                 }),
-                "missing active path regression {witness}"
+                "missing active regression {witness} for {identifier}"
             );
         } else if status == "divergent" {
             assert!(
@@ -378,6 +383,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
 
     let expected_divergences = [
         "matrix-determinant",
+        "matrix-adjugate-inverse",
         "line-relations-2d",
         "circle-line-segment-2d",
         "plane-relations-3d",

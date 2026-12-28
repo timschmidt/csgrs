@@ -2,11 +2,12 @@
 //! in binary64. Independently verify exact inverse identities and keep the
 //! native column-pivot discrepancy separate from no-swap cases.
 
-use exactcore_hyper_comparison::{
-    ComplexBinary, LinearBinary, area2, complex_binary, complex_norm_squared, matrix_adjugate,
-    matrix_binary, matrix_determinant, matrix_transpose, vector_binary, vector_cross3, vector_dot,
-    vector_norm,
+use exactcore_hyper_comparison::linear::{
+    MatrixBinary, VectorBinary, bareiss_determinant_projection, bareiss_inverse_projection,
+    matrix_binary_projection, matrix_transpose_projection, vector_binary_projection,
+    vector_cross3_projection, vector_dot_projection, vector_norm_projection,
 };
+use exactcore_hyper_comparison::{ComplexBinary, area2, complex_binary, complex_norm_squared};
 use hyperlattice::{Complex, Matrix3, Matrix4, Rational, Real, Vector2, Vector3, Vector4};
 use proptest::prelude::*;
 
@@ -124,22 +125,22 @@ fn vector_arithmetic_dot_norm_wedge_and_cross_match() {
     let a2 = Vector2::new(left2.map(r));
     let b2 = Vector2::new(right2.map(r));
     assert_real_vector(
-        &vector_binary(LinearBinary::Add, &left2, &right2),
+        &vector_binary_projection(VectorBinary::Add, &left2, &right2).unwrap(),
         &(&a2 + &b2).0,
         "vector2 add",
     );
     assert_real_vector(
-        &vector_binary(LinearBinary::Subtract, &left2, &right2),
+        &vector_binary_projection(VectorBinary::Subtract, &left2, &right2).unwrap(),
         &(&a2 - &b2).0,
         "vector2 subtract",
     );
     assert_close(
-        vector_dot(&left2, &right2),
+        vector_dot_projection(&left2, &right2).unwrap(),
         a2.dot(&b2).to_f64_lossy().unwrap(),
         "vector2 dot",
     );
     assert_close(
-        vector_norm(&left2),
+        vector_norm_projection(&left2).unwrap(),
         a2.norm().to_f64_lossy().unwrap(),
         "vector2 norm",
     );
@@ -154,27 +155,27 @@ fn vector_arithmetic_dot_norm_wedge_and_cross_match() {
     let a3 = Vector3::new(left3.map(r));
     let b3 = Vector3::new(right3.map(r));
     assert_real_vector(
-        &vector_binary(LinearBinary::Add, &left3, &right3),
+        &vector_binary_projection(VectorBinary::Add, &left3, &right3).unwrap(),
         &(&a3 + &b3).0,
         "vector3 add",
     );
     assert_real_vector(
-        &vector_binary(LinearBinary::Subtract, &left3, &right3),
+        &vector_binary_projection(VectorBinary::Subtract, &left3, &right3).unwrap(),
         &(&a3 - &b3).0,
         "vector3 subtract",
     );
     assert_close(
-        vector_dot(&left3, &right3),
+        vector_dot_projection(&left3, &right3).unwrap(),
         a3.dot(&b3).to_f64_lossy().unwrap(),
         "vector3 dot",
     );
     assert_close(
-        vector_norm(&left3),
+        vector_norm_projection(&left3).unwrap(),
         a3.norm().to_f64_lossy().unwrap(),
         "vector3 norm",
     );
     assert_real_vector(
-        &vector_cross3(left3, right3),
+        &vector_cross3_projection(left3, right3).unwrap(),
         &a3.cross(&b3).0,
         "vector3 cross",
     );
@@ -184,22 +185,22 @@ fn vector_arithmetic_dot_norm_wedge_and_cross_match() {
     let a4 = Vector4::new(left4.map(r));
     let b4 = Vector4::new(right4.map(r));
     assert_real_vector(
-        &vector_binary(LinearBinary::Add, &left4, &right4),
+        &vector_binary_projection(VectorBinary::Add, &left4, &right4).unwrap(),
         &(&a4 + &b4).0,
         "vector4 add",
     );
     assert_real_vector(
-        &vector_binary(LinearBinary::Subtract, &left4, &right4),
+        &vector_binary_projection(VectorBinary::Subtract, &left4, &right4).unwrap(),
         &(&a4 - &b4).0,
         "vector4 subtract",
     );
     assert_close(
-        vector_dot(&left4, &right4),
+        vector_dot_projection(&left4, &right4).unwrap(),
         a4.dot(&b4).to_f64_lossy().unwrap(),
         "vector4 dot",
     );
     assert_close(
-        vector_norm(&left4),
+        vector_norm_projection(&left4).unwrap(),
         a4.norm().to_f64_lossy().unwrap(),
         "vector4 norm",
     );
@@ -210,8 +211,8 @@ fn vector_arithmetic_dot_norm_wedge_and_cross_match() {
 fn vector_squared_norm_and_zero_vectors_match() {
     let vectors: [&[i64]; 4] = [&[0, 0], &[0, 0, 0], &[3, 4, 0], &[1, -2, 3, -4]];
     for values in vectors {
-        let core_squared = vector_dot(values, values);
-        let core_norm = vector_norm(values);
+        let core_squared = vector_dot_projection(values, values).unwrap();
+        let core_norm = vector_norm_projection(values).unwrap();
         let (hyper_squared, hyper_norm) = match values.len() {
             2 => {
                 let vector = Vector2::new([r(values[0]), r(values[1])]);
@@ -236,39 +237,47 @@ fn vector_squared_norm_and_zero_vectors_match() {
     }
 }
 
-/// Compare row-major operations and the inverse from the native adjugate. Check both exact products or the zero divisor.
+/// Compare row-major operations and the inverse from a no-swap native block. Check both exact products or the zero divisor.
 fn check_matrix3(left: [i64; 9], right: [i64; 9]) {
     let a = matrix3(left);
     let b = matrix3(right);
     for (operation, hyper) in [
-        (LinearBinary::Add, &a + &b),
-        (LinearBinary::Subtract, &a - &b),
-        (LinearBinary::Multiply, &a * &b),
+        (MatrixBinary::Add, &a + &b),
+        (MatrixBinary::Subtract, &a - &b),
+        (MatrixBinary::Multiply, &a * &b),
     ] {
         assert_real_vector(
-            &matrix_binary(operation, &left, &right),
+            &matrix_binary_projection(operation, &left, &right).unwrap(),
             &flatten3(&hyper),
             &format!("matrix3 {operation:?}"),
         );
     }
     assert_real_vector(
-        &matrix_transpose(&left),
+        &matrix_transpose_projection(&left).unwrap(),
         &flatten3(&a.transpose()),
         "matrix3 transpose",
     );
     assert_close(
-        matrix_determinant(&left),
+        bareiss_determinant_projection(&left).unwrap(),
         a.determinant().to_f64_lossy().unwrap(),
         "matrix3 determinant",
     );
 
-    let (core_det, core_adjugate) = matrix_adjugate(&left);
-    if core_det != 0.0 {
+    let report = bareiss_inverse_projection(&left).unwrap();
+    let core_det = report.reported_determinant;
+    let output_block = report.output_block;
+    let determinant = a.determinant();
+    assert_close(
+        core_det,
+        determinant.to_f64_lossy().unwrap(),
+        "augmented Bareiss scalar",
+    );
+    if determinant != r(0) {
         let inverse = a.clone().inverse().unwrap();
         assert_eq!(&a * &inverse, Matrix3::identity());
         assert_eq!(&inverse * &a, Matrix3::identity());
         let expected_inverse: Vec<f64> =
-            core_adjugate.iter().map(|value| value / core_det).collect();
+            output_block.iter().map(|value| value / core_det).collect();
         assert_real_vector(&expected_inverse, &flatten3(&inverse), "matrix3 inverse");
     } else {
         assert_eq!(a.inverse(), Err(hyperlattice::Problem::DivideByZero));
@@ -280,34 +289,42 @@ fn check_matrix4(left: [i64; 16], right: [i64; 16]) {
     let a = matrix4(left);
     let b = matrix4(right);
     for (operation, hyper) in [
-        (LinearBinary::Add, &a + &b),
-        (LinearBinary::Subtract, &a - &b),
-        (LinearBinary::Multiply, &a * &b),
+        (MatrixBinary::Add, &a + &b),
+        (MatrixBinary::Subtract, &a - &b),
+        (MatrixBinary::Multiply, &a * &b),
     ] {
         assert_real_vector(
-            &matrix_binary(operation, &left, &right),
+            &matrix_binary_projection(operation, &left, &right).unwrap(),
             &flatten4(&hyper),
             &format!("matrix4 {operation:?}"),
         );
     }
     assert_real_vector(
-        &matrix_transpose(&left),
+        &matrix_transpose_projection(&left).unwrap(),
         &flatten4(&a.transpose()),
         "matrix4 transpose",
     );
     assert_close(
-        matrix_determinant(&left),
+        bareiss_determinant_projection(&left).unwrap(),
         a.determinant().to_f64_lossy().unwrap(),
         "matrix4 determinant",
     );
 
-    let (core_det, core_adjugate) = matrix_adjugate(&left);
-    if core_det != 0.0 {
+    let report = bareiss_inverse_projection(&left).unwrap();
+    let core_det = report.reported_determinant;
+    let output_block = report.output_block;
+    let determinant = a.determinant();
+    assert_close(
+        core_det,
+        determinant.to_f64_lossy().unwrap(),
+        "augmented Bareiss scalar",
+    );
+    if determinant != r(0) {
         let inverse = a.clone().inverse().unwrap();
         assert_eq!(&a * &inverse, Matrix4::identity());
         assert_eq!(&inverse * &a, Matrix4::identity());
         let expected_inverse: Vec<f64> =
-            core_adjugate.iter().map(|value| value / core_det).collect();
+            output_block.iter().map(|value| value / core_det).collect();
         assert_real_vector(&expected_inverse, &flatten4(&inverse), "matrix4 inverse");
     } else {
         assert_eq!(a.inverse(), Err(hyperlattice::Problem::DivideByZero));
@@ -342,10 +359,10 @@ proptest! {
     fn vector3_integer_properties_match(left in prop::array::uniform3(-100_i64..=100), right in prop::array::uniform3(-100_i64..=100)) {
         let a = Vector3::new(left.map(r));
         let b = Vector3::new(right.map(r));
-        prop_assert_eq!(vector_dot(&left, &right), a.dot(&b).to_f64_lossy().unwrap());
-        prop_assert_eq!(vector_cross3(left, right), a.cross(&b).0.map(|value| value.to_f64_lossy().unwrap()));
-        prop_assert_eq!(vector_binary(LinearBinary::Add, &left, &right), (&a + &b).0.map(|value| value.to_f64_lossy().unwrap()));
-        prop_assert_eq!(vector_binary(LinearBinary::Subtract, &left, &right), (&a - &b).0.map(|value| value.to_f64_lossy().unwrap()));
+        prop_assert_eq!(vector_dot_projection(&left, &right).unwrap(), a.dot(&b).to_f64_lossy().unwrap());
+        prop_assert_eq!(vector_cross3_projection(left, right).unwrap(), a.cross(&b).0.map(|value| value.to_f64_lossy().unwrap()));
+        prop_assert_eq!(vector_binary_projection(VectorBinary::Add, &left, &right).unwrap(), (&a + &b).0.map(|value| value.to_f64_lossy().unwrap()));
+        prop_assert_eq!(vector_binary_projection(VectorBinary::Subtract, &left, &right).unwrap(), (&a - &b).0.map(|value| value.to_f64_lossy().unwrap()));
     }
 
     #[test]
@@ -356,7 +373,7 @@ proptest! {
         // is retained as a separate ignored characterization test below.
         prop_assume!(values[0] != 0);
         prop_assume!(values[0] * values[4] - values[1] * values[3] != 0);
-        let core = matrix_determinant(&values);
+        let core = bareiss_determinant_projection(&values).unwrap();
         let hyper = matrix3(values).determinant().to_f64_lossy().unwrap();
         prop_assert_eq!(core, hyper);
     }
@@ -367,11 +384,98 @@ proptest! {
 /// Preserve the determinant-one signed permutation that triggers the native pivot defect.
 fn exactcore_matrix_determinant_loses_column_swap_sign_and_position() {
     let values = [0, 0, -1, 0, 1, 0, 1, 0, 0];
-    let core = matrix_determinant(&values);
+    let core = bareiss_determinant_projection(&values).unwrap();
     assert_eq!(matrix3(values).determinant(), r(1));
     let hyper = matrix3(values).determinant().to_f64_lossy().unwrap();
     assert_eq!(
         core, hyper,
         "exactCore currently returns 0 while the determinant is 1"
     );
+}
+
+/// Form small exact differences before any projection. Rounding the
+/// inputs independently would erase the unit in both products.
+#[test]
+fn large_integer_components_cancel_before_projection() {
+    let x = i64::MIN;
+    let y = i64::MAX;
+    assert_eq!(vector_dot_projection(&[x, y], &[1, 1]), Ok(-1.0));
+    assert_eq!(
+        vector_cross3_projection([x, y, 0], [-1, 1, 0]),
+        Ok([0., 0., -1.])
+    );
+    assert_eq!(
+        vector_binary_projection(VectorBinary::Add, &[x], &[y]).unwrap(),
+        [-1.]
+    );
+    assert_eq!(vector_norm_projection(&[x]), Ok(2.0_f64.powi(63)));
+    assert_eq!(
+        matrix_binary_projection(MatrixBinary::Multiply, &[x, y, 1, 0], &[1, 0, 1, 0]).unwrap(),
+        [-1., 0., 1., 0.]
+    );
+    assert_eq!(bareiss_determinant_projection(&[x, y, -1, 1]), Ok(-1.0));
+    // The rational projection can lose a low bit even on a 1x1 input.
+    let odd = 9_007_199_254_740_995;
+    let projected = bareiss_determinant_projection(&[odd]).unwrap();
+    assert_ne!(projected as i64, odd);
+    assert_eq!(projected, 9_007_199_254_740_994.0);
+}
+
+/// A failed pivot search leaves a zero block, even for rank n−1.
+/// The cofactor formula gives [[4,−2],[−2,1]] for this singular square.
+#[test]
+fn failed_pivot_block_is_not_an_adjugate() {
+    let a = [1, 2, 2, 4];
+    let report = bareiss_inverse_projection(&a).unwrap();
+    assert_eq!(report.reported_determinant, 0.);
+    assert_eq!(report.output_block, [0.; 4]);
+    assert_ne!(report.output_block, [4., -2., -2., 1.]);
+    let singleton = bareiss_inverse_projection(&[0]).unwrap();
+    assert_eq!(singleton.reported_determinant, 0.);
+    assert_eq!(singleton.output_block, [0.]);
+    let unit = bareiss_inverse_projection(&[-3]).unwrap();
+    assert_eq!(unit.reported_determinant, -3.);
+    assert_eq!(unit.output_block, [1.]);
+}
+
+/// The augmented routine can report zero alongside a nonzero block.
+/// Check the exact determinant and both inverse products independently
+/// on the original column-pivot counterexample.
+#[test]
+fn pivoted_observations_cannot_decide_singularity() {
+    let values = [0, 0, -1, 0, 1, 0, 1, 0, 0];
+    let a = matrix3(values);
+    assert_eq!(a.determinant(), r(1));
+    let inverse = a.clone().inverse().unwrap();
+    assert_eq!(&a * &inverse, Matrix3::identity());
+    assert_eq!(&inverse * &a, Matrix3::identity());
+    let report = bareiss_inverse_projection(&values).unwrap();
+    assert_eq!(report.reported_determinant, 0.);
+    assert_eq!(report.output_block, [0., 0., -1., 0., -1., 0., 1., 0., 0.]);
+}
+
+/// Swapping just the first two columns leaves the last pivot in place.
+/// Both reports lose the odd permutation sign even when nonzero.
+#[test]
+fn bareiss_reports_lose_odd_swap_parity() {
+    let values = [0, 1, 0, 1, 0, 0, 0, 0, 1];
+    let a = matrix3(values);
+    assert_eq!(a.determinant(), r(-1));
+    assert_eq!(&a * &a, Matrix3::identity());
+    assert_eq!(bareiss_determinant_projection(&values), Ok(1.));
+    let report = bareiss_inverse_projection(&values).unwrap();
+    assert_eq!(report.reported_determinant, 1.);
+    assert_eq!(report.output_block, values.map(|v| v as f64));
+}
+
+/// (2⁶³−1)¹⁸ exceeds the largest finite binary64 number. Both native
+/// calls must reject the observation without publishing infinity.
+#[test]
+fn oversized_determinant_has_no_finite_projection() {
+    let mut a = [0; 18 * 18];
+    for i in 0..18 {
+        a[i * 18 + i] = i64::MAX;
+    }
+    assert_eq!(bareiss_determinant_projection(&a).unwrap_err().status, -7);
+    assert_eq!(bareiss_inverse_projection(&a).unwrap_err().status, -7);
 }

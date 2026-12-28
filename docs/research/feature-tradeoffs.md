@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Linear comparison projections (28 December 2026)
+
+**Keep direct rational construction and checked projection.** The
+[linear review](rustdoc-audit.md#linear-comparison-projections-28-december-2026)
+found four allocation aborts and a successful infinity. Eight small
+release probes produced the same bits as `190f0c367`. Rust still
+allocates once for a returned vector or square and zero times for
+a scalar or triple. Requested native bytes include the C++ and GMP
+hooks. Each measurement ended with zero tracked bytes live.
+
+| One-shot call | Native bytes before → after | Peak bytes before → after | Median ns before → after |
+| --- | ---: | ---: | ---: |
+| Dot product | 1,344 → 1,008 | 592 → 544 | 2,062.5 → 1,832.5 |
+| Norm | 4,152 → 4,152 | 4,024 → 4,024 | 4,358 → 4,450.5 |
+| Cross product | 1,584 → 1,584 | 1,224 → 1,224 | 2,914.5 → 2,983 |
+| Vector sum | 1,464 → 1,128 | 696 → 648 | 2,118 → 1,818.5 |
+| Matrix product | 6,248 → 5,240 | 2,144 → 2,000 | 11,529 → 10,758 |
+| Transpose | 2,024 → 1,520 | 1,160 → 1,088 | 2,597.5 → 2,209.5 |
+| Determinant | 3,660 → 3,156 | 1,372 → 1,300 | 6,550.5 → 6,049 |
+| Augmented Bareiss | 17,640 → 17,136 | 3,832 → 3,760 | 34,622.5 → 34,186 |
+
+Eight rounds on one CPU alternated process order with 4,000 checked
+calls per sample. CORE's triple constructor skips an explicit zero
+pass. The generic fill took 3,053.5 ns for the cross product. Norm
+and cross medians remain about 2% above the parent with overlapping
+ranges. Recheck if these workloads dominate a larger campaign. Probe
+text changed from 1,548,774 to 1,114,820 bytes across different link
+boundaries. The development probes establish neither shipped size
+effects nor the cost of equivalent completed inversions.
+
 ### Decimal comparison results (27 December 2026)
 
 **Keep the synchronous receiver and checked decimal conversion.** The

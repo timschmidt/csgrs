@@ -7,20 +7,23 @@ use std::cmp::Ordering;
 use std::hint::black_box;
 
 use criterion::Criterion;
+use exactcore_hyper_comparison::linear::{
+    MatrixBinary, VectorBinary, bareiss_determinant_projection, bareiss_inverse_projection,
+    matrix_binary_projection, matrix_transpose_projection, vector_binary_projection,
+    vector_cross3_projection, vector_dot_projection, vector_norm_projection,
+};
 use exactcore_hyper_comparison::{
-    ComplexBinary, ExprBinary, ExprUnary, LinearBinary, RELATION_BENCHMARKS, RationalBinary,
-    RationalUnary, RealRootCount, TriangleBenchmark, area2, bivariate_eval,
-    bivariate_resultant_eval, circle2_distance, circle2_relation, complex_binary,
-    complex_norm_squared, cubic_benchmark, expr_binary, expr_constant, expr_floor_ceil,
-    expr_sign_unary, expr_unary, incircle2, line2_intersection, line2_point_distance,
-    line3_point_distance, matrix_adjugate, matrix_binary, matrix_determinant, matrix_transpose,
-    orientation2, orientation3, plane3_point_distance, point2_distance, point3_distance,
-    polynomial_binary_eval, polynomial_derivative_eval, polynomial_discriminant, polynomial_eval,
-    polynomial_gcd_degree, polynomial_resultant, polynomial_root_count,
-    polynomial_root_count_interval, polynomial_root_interval_projections,
-    polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
-    rational_unary, segment2_point_distance, segment3_point_distance, triangle3_relation,
-    vector_binary, vector_cross3, vector_dot, vector_norm, volume3,
+    ComplexBinary, ExprBinary, ExprUnary, RELATION_BENCHMARKS, RationalBinary, RationalUnary,
+    RealRootCount, TriangleBenchmark, area2, bivariate_eval, bivariate_resultant_eval,
+    circle2_distance, circle2_relation, complex_binary, complex_norm_squared, cubic_benchmark,
+    expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary, incircle2,
+    line2_intersection, line2_point_distance, line3_point_distance, orientation2, orientation3,
+    plane3_point_distance, point2_distance, point3_distance, polynomial_binary_eval,
+    polynomial_derivative_eval, polynomial_discriminant, polynomial_eval, polynomial_gcd_degree,
+    polynomial_resultant, polynomial_root_count, polynomial_root_count_interval,
+    polynomial_root_interval_projections, polynomial_square_free_degree, rational_binary,
+    rational_compare, rational_parts, rational_unary, segment2_point_distance,
+    segment3_point_distance, triangle3_relation, volume3,
 };
 use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4};
 use hyperlimit::{
@@ -251,7 +254,7 @@ fn scalar_benchmarks(criterion: &mut Criterion) {
 
 /// Exercise rational complex arithmetic, integer vectors of dimensions two
 /// through four and square matrices of orders three and four. Inverse cases
-/// observe the native determinant and adjugate and the Rust inverse outcome.
+/// compare CORE's raw Bareiss scalar and block with the Rust inverse workload.
 fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     let complex_left = Complex::new(real("7/13"), real("-11/17"));
     let complex_right = Complex::new(real("19/23"), real("29/31"));
@@ -287,25 +290,25 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "vector2.add",
-        || vector_binary(LinearBinary::Add, &left2, &right2),
+        || vector_binary_projection(VectorBinary::Add, &left2, &right2).unwrap(),
         || &a2 + &b2,
     );
     pair(
         criterion,
         "vector2.subtract",
-        || vector_binary(LinearBinary::Subtract, &left2, &right2),
+        || vector_binary_projection(VectorBinary::Subtract, &left2, &right2).unwrap(),
         || &a2 - &b2,
     );
     pair(
         criterion,
         "vector2.dot",
-        || vector_dot(&left2, &right2),
+        || vector_dot_projection(&left2, &right2).unwrap(),
         || a2.dot(&b2),
     );
     pair(
         criterion,
         "vector2.norm",
-        || vector_norm(&left2),
+        || vector_norm_projection(&left2).unwrap(),
         || a2.norm(),
     );
     pair(
@@ -322,31 +325,31 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "vector3.add",
-        || vector_binary(LinearBinary::Add, &left3, &right3),
+        || vector_binary_projection(VectorBinary::Add, &left3, &right3).unwrap(),
         || &a3 + &b3,
     );
     pair(
         criterion,
         "vector3.subtract",
-        || vector_binary(LinearBinary::Subtract, &left3, &right3),
+        || vector_binary_projection(VectorBinary::Subtract, &left3, &right3).unwrap(),
         || &a3 - &b3,
     );
     pair(
         criterion,
         "vector3.dot",
-        || vector_dot(&left3, &right3),
+        || vector_dot_projection(&left3, &right3).unwrap(),
         || a3.dot(&b3),
     );
     pair(
         criterion,
         "vector3.cross",
-        || vector_cross3(left3, right3),
+        || vector_cross3_projection(left3, right3).unwrap(),
         || a3.cross(&b3),
     );
     pair(
         criterion,
         "vector3.norm",
-        || vector_norm(&left3),
+        || vector_norm_projection(&left3).unwrap(),
         || a3.norm(),
     );
 
@@ -357,25 +360,25 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "vector4.add",
-        || vector_binary(LinearBinary::Add, &left4, &right4),
+        || vector_binary_projection(VectorBinary::Add, &left4, &right4).unwrap(),
         || &a4 + &b4,
     );
     pair(
         criterion,
         "vector4.subtract",
-        || vector_binary(LinearBinary::Subtract, &left4, &right4),
+        || vector_binary_projection(VectorBinary::Subtract, &left4, &right4).unwrap(),
         || &a4 - &b4,
     );
     pair(
         criterion,
         "vector4.dot",
-        || vector_dot(&left4, &right4),
+        || vector_dot_projection(&left4, &right4).unwrap(),
         || a4.dot(&b4),
     );
     pair(
         criterion,
         "vector4.norm",
-        || vector_norm(&left4),
+        || vector_norm_projection(&left4).unwrap(),
         || a4.norm(),
     );
 
@@ -384,37 +387,37 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     let a3m = matrix3(left3m);
     let b3m = matrix3(right3m);
     for (id, operation) in [
-        ("matrix3.add", LinearBinary::Add),
-        ("matrix3.subtract", LinearBinary::Subtract),
-        ("matrix3.multiply", LinearBinary::Multiply),
+        ("matrix3.add", MatrixBinary::Add),
+        ("matrix3.subtract", MatrixBinary::Subtract),
+        ("matrix3.multiply", MatrixBinary::Multiply),
     ] {
         pair(
             criterion,
             id,
-            || matrix_binary(operation, &left3m, &right3m),
+            || matrix_binary_projection(operation, &left3m, &right3m).unwrap(),
             || match operation {
-                LinearBinary::Add => &a3m + &b3m,
-                LinearBinary::Subtract => &a3m - &b3m,
-                LinearBinary::Multiply => &a3m * &b3m,
+                MatrixBinary::Add => &a3m + &b3m,
+                MatrixBinary::Subtract => &a3m - &b3m,
+                MatrixBinary::Multiply => &a3m * &b3m,
             },
         );
     }
     pair(
         criterion,
         "matrix3.transpose",
-        || matrix_transpose(&left3m),
+        || matrix_transpose_projection(&left3m).unwrap(),
         || a3m.transpose(),
     );
     pair(
         criterion,
         "matrix3.determinant",
-        || matrix_determinant(&left3m),
+        || bareiss_determinant_projection(&left3m).unwrap(),
         || a3m.determinant(),
     );
     pair(
         criterion,
         "matrix3.inverse",
-        || matrix_adjugate(&left3m),
+        || bareiss_inverse_projection(&left3m).unwrap(),
         || a3m.clone().inverse(),
     );
 
@@ -423,37 +426,37 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     let a4m = matrix4(left4m);
     let b4m = matrix4(right4m);
     for (id, operation) in [
-        ("matrix4.add", LinearBinary::Add),
-        ("matrix4.subtract", LinearBinary::Subtract),
-        ("matrix4.multiply", LinearBinary::Multiply),
+        ("matrix4.add", MatrixBinary::Add),
+        ("matrix4.subtract", MatrixBinary::Subtract),
+        ("matrix4.multiply", MatrixBinary::Multiply),
     ] {
         pair(
             criterion,
             id,
-            || matrix_binary(operation, &left4m, &right4m),
+            || matrix_binary_projection(operation, &left4m, &right4m).unwrap(),
             || match operation {
-                LinearBinary::Add => &a4m + &b4m,
-                LinearBinary::Subtract => &a4m - &b4m,
-                LinearBinary::Multiply => &a4m * &b4m,
+                MatrixBinary::Add => &a4m + &b4m,
+                MatrixBinary::Subtract => &a4m - &b4m,
+                MatrixBinary::Multiply => &a4m * &b4m,
             },
         );
     }
     pair(
         criterion,
         "matrix4.transpose",
-        || matrix_transpose(&left4m),
+        || matrix_transpose_projection(&left4m).unwrap(),
         || a4m.transpose(),
     );
     pair(
         criterion,
         "matrix4.determinant",
-        || matrix_determinant(&left4m),
+        || bareiss_determinant_projection(&left4m).unwrap(),
         || a4m.determinant(),
     );
     pair(
         criterion,
         "matrix4.inverse",
-        || matrix_adjugate(&left4m),
+        || bareiss_inverse_projection(&left4m).unwrap(),
         || a4m.clone().inverse(),
     );
 }

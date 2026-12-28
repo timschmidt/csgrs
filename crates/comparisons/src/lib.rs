@@ -20,13 +20,14 @@
 //! bound on arithmetic work or native memory. Floating-point observations lose
 //! exactness and may be NaN on native failure. Integer relations can include
 //! negative geometric outcomes as well as adapter errors. No common sign test
-//! distinguishes the two. The fixtures assume a 64-bit C++ long for integer
-//! casts in linear algebra and powers.
+//! distinguishes the two. See [`linear`] for the limitations of matrix
+//! and vector observations. Integer powers require an exponent magnitude
+//! that fits C++ long.
 //!
 //! Matrix inputs are row-major squares with a signed C++ int element count.
 //! Order zero uses the empty product determinant and empty output matrices in
-//! Rust because the native constructors require a first element. Univariate
-//! inputs are nonempty ascending coefficient lists with length fitting C++ int.
+//! the adapter before native construction. Univariate inputs are nonempty
+//! ascending coefficient lists with length fitting C++ int.
 //! Supply valid divisors and nondegenerate supports where required.
 
 use hyperlimit::{Certainty, PredicateOutcome};
@@ -42,6 +43,7 @@ use text::{TextReceiver, c_string, text_output, text_pair};
 pub mod cubic_benchmark;
 #[cfg(feature = "curve")]
 pub mod curve_benchmark;
+pub mod linear;
 #[cfg(feature = "mesh")]
 pub mod mesh_benchmark;
 /// Concrete workload names accepted by both measurement paths.
@@ -161,39 +163,6 @@ unsafe extern "C" {
         real: *const c_char,
         imag: *const c_char,
         out: TextReceiver,
-    ) -> c_int;
-    /// Accumulate a rational dot product of two nonempty arrays and convert to binary64.
-    fn ec_vector_dot(dimension: u32, left: *const i64, right: *const i64) -> c_double;
-    /// Write one binary64 sum or difference per component of two nonempty arrays.
-    fn ec_vector_binary(
-        operation: c_int,
-        dimension: u32,
-        left: *const i64,
-        right: *const i64,
-        out: *mut c_double,
-    ) -> c_int;
-    /// Read two integer triples and write three binary64 cross product components.
-    fn ec_vector_cross3(left: *const i64, right: *const i64, out: *mut c_double) -> c_int;
-    /// Sum squares as expressions and convert the square root to binary64.
-    fn ec_vector_norm(dimension: u32, values: *const i64) -> c_double;
-    /// Return a binary64 view of the native determinant of a nonempty row-major square.
-    fn ec_matrix_determinant(dimension: u32, row_major: *const i64) -> c_double;
-    /// Read two nonempty squares and write their sum, difference or matrix product.
-    fn ec_matrix_binary(
-        operation: c_int,
-        dimension: u32,
-        left: *const i64,
-        right: *const i64,
-        out: *mut c_double,
-    ) -> c_int;
-    /// Copy a nonempty square in transposed order to the binary64 destination.
-    fn ec_matrix_transpose(dimension: u32, values: *const i64, out: *mut c_double) -> c_int;
-    /// Run Bareiss inversion and write the determinant and unscaled adjugate separately.
-    fn ec_matrix_adjugate(
-        dimension: u32,
-        values: *const i64,
-        determinant: *mut c_double,
-        out: *mut c_double,
     ) -> c_int;
     /// Read three XY pairs and return the signed turn or −2 on exception.
     fn ec_orientation2(coordinates: *const i64) -> c_int;
@@ -539,18 +508,6 @@ pub enum ComplexBinary {
     Divide = 3,
 }
 
-/// Shared arithmetic selectors for vectors and square matrices.
-#[derive(Clone, Copy, Debug)]
-#[repr(i32)]
-pub enum LinearBinary {
-    /// Add entries of equal-shaped operands.
-    Add = 0,
-    /// Subtract corresponding right entries from the left.
-    Subtract = 1,
-    /// Multiply square matrices in operand order. The vector wrapper rejects this selector.
-    Multiply = 2,
-}
-
 /// Evaluates one exact rational operation in CORE and returns canonical text.
 pub fn rational_binary(
     operation: RationalBinary,
@@ -698,154 +655,6 @@ pub fn complex_norm_squared(real: &str, imag: &str) -> Result<String, OracleErro
         // SAFETY: all terminated inputs live through the synchronous call.
         unsafe { ec_complex_norm_squared(real.as_ptr(), imag.as_ptr(), out) }
     })
-}
-
-/// Return a dimension usable by both the unsigned ABI and the native signed
-/// vector length. Panics before truncation if the length exceeds C++ int.
-fn vector_dimension(length: usize) -> u32 {
-    c_int::try_from(length).expect("vector exceeds CORE signed dimension") as u32
-}
-
-/// Return a binary64 view of the rational dot product. Empty vectors give
-/// the empty sum locally. Panics on unequal or excessive dimensions.
-pub fn vector_dot(left: &[i64], right: &[i64]) -> f64 {
-    assert_eq!(left.len(), right.len());
-    if left.is_empty() {
-        return 0.0;
-    }
-    let dimension = vector_dimension(left.len());
-    // SAFETY: both slices contain the same positive, representable element count.
-    unsafe { ec_vector_dot(dimension, left.as_ptr(), right.as_ptr()) }
-}
-
-/// Add or subtract equal-length integer vectors and return binary64 components.
-/// Empty inputs give an empty vector locally. Panics on multiplication,
-/// unequal or excessive dimensions, or native failure.
-pub fn vector_binary(operation: LinearBinary, left: &[i64], right: &[i64]) -> Vec<f64> {
-    assert_eq!(left.len(), right.len());
-    assert!(matches!(
-        operation,
-        LinearBinary::Add | LinearBinary::Subtract
-    ));
-    if left.is_empty() {
-        return Vec::new();
-    }
-    let dimension = vector_dimension(left.len());
-    let mut out = vec![0.0; left.len()];
-    // SAFETY: input and output slices match the declared dimension.
-    let status = unsafe {
-        ec_vector_binary(
-            operation as i32,
-            dimension,
-            left.as_ptr(),
-            right.as_ptr(),
-            out.as_mut_ptr(),
-        )
-    };
-    assert_eq!(status, 0, "CORE vector operation failed");
-    out
-}
-
-/// Computes the CORE 3D cross product.
-pub fn vector_cross3(left: [i64; 3], right: [i64; 3]) -> [f64; 3] {
-    let mut out = [0.0; 3];
-    // SAFETY: all arrays have exactly three elements.
-    let status = unsafe { ec_vector_cross3(left.as_ptr(), right.as_ptr(), out.as_mut_ptr()) };
-    assert_eq!(status, 0, "CORE cross product failed");
-    out
-}
-
-/// Convert the Euclidean norm to binary64 via a CORE radical expression.
-/// Panics if the length exceeds the unsigned 32-bit ABI count.
-pub fn vector_norm(values: &[i64]) -> f64 {
-    // SAFETY: the slice contains the declared number of elements.
-    unsafe {
-        ec_vector_norm(
-            u32::try_from(values.len()).expect("vector exceeds ABI length"),
-            values.as_ptr(),
-        )
-    }
-}
-
-/// Require a square shape whose total element count fits the signed product
-/// in CORE MatrixT. The wrappers handle order zero before native construction.
-fn matrix_dimension(values: &[i64]) -> usize {
-    assert!(
-        c_int::try_from(values.len()).is_ok(),
-        "matrix exceeds CORE signed element count"
-    );
-    let dimension = values.len().isqrt();
-    assert_eq!(dimension * dimension, values.len(), "matrix must be square");
-    dimension
-}
-
-/// Convert a fraction-free determinant to binary64. The pinned native routine
-/// has known pivot errors. The empty determinant is one.
-pub fn matrix_determinant(values: &[i64]) -> f64 {
-    let dimension = matrix_dimension(values);
-    if dimension == 0 {
-        return 1.0;
-    }
-    // SAFETY: the slice contains `dimension²` elements.
-    unsafe { ec_matrix_determinant(dimension as u32, values.as_ptr()) }
-}
-
-/// Computes CORE matrix addition, subtraction, or multiplication.
-pub fn matrix_binary(operation: LinearBinary, left: &[i64], right: &[i64]) -> Vec<f64> {
-    assert_eq!(left.len(), right.len());
-    let dimension = matrix_dimension(left);
-    if dimension == 0 {
-        return Vec::new();
-    }
-    let mut out = vec![0.0; left.len()];
-    // SAFETY: all slices contain `dimension²` elements.
-    let status = unsafe {
-        ec_matrix_binary(
-            operation as i32,
-            dimension as u32,
-            left.as_ptr(),
-            right.as_ptr(),
-            out.as_mut_ptr(),
-        )
-    };
-    assert_eq!(status, 0, "CORE matrix operation failed");
-    out
-}
-
-/// Transposes a square CORE matrix.
-pub fn matrix_transpose(values: &[i64]) -> Vec<f64> {
-    let dimension = matrix_dimension(values);
-    if dimension == 0 {
-        return Vec::new();
-    }
-    let mut out = vec![0.0; values.len()];
-    // SAFETY: input and output contain `dimension²` elements.
-    let status =
-        unsafe { ec_matrix_transpose(dimension as u32, values.as_ptr(), out.as_mut_ptr()) };
-    assert_eq!(status, 0, "CORE transpose failed");
-    out
-}
-
-/// Return binary64 views of the fraction-free determinant and adjugate.
-/// The pinned pivot limitation applies. No division by the determinant is done.
-pub fn matrix_adjugate(values: &[i64]) -> (f64, Vec<f64>) {
-    let dimension = matrix_dimension(values);
-    if dimension == 0 {
-        return (1.0, Vec::new());
-    }
-    let mut determinant = 0.0;
-    let mut out = vec![0.0; values.len()];
-    // SAFETY: input and output contain `dimension²` elements.
-    let status = unsafe {
-        ec_matrix_adjugate(
-            dimension as u32,
-            values.as_ptr(),
-            &mut determinant,
-            out.as_mut_ptr(),
-        )
-    };
-    assert_eq!(status, 0, "CORE adjugate failed");
-    (determinant, out)
 }
 
 /// Sign of twice the signed area of three integer points, or −2 on exception.
@@ -1549,29 +1358,10 @@ mod smoke_tests {
         );
     }
 
-    /// Empty vectors and matrices have no native element zero. Check the
-    /// empty sum, empty product and output shapes supplied by the adapter.
+    /// Invalid bivariate shapes must fail before native construction.
     #[test]
-    fn empty_linear_algebra_uses_the_dimension_zero_identities() {
-        assert_eq!(vector_dot(&[], &[]), 0.0);
-        assert_eq!(vector_norm(&[]), 0.0);
-        for op in [LinearBinary::Add, LinearBinary::Subtract] {
-            assert!(vector_binary(op, &[], &[]).is_empty());
-            assert!(matrix_binary(op, &[], &[]).is_empty());
-        }
-        assert!(matrix_binary(LinearBinary::Multiply, &[], &[]).is_empty());
-        assert!(matrix_transpose(&[]).is_empty());
-        assert_eq!(matrix_determinant(&[]), 1.0);
-        assert_eq!(matrix_adjugate(&[]), (1.0, Vec::new()));
-    }
-
-    /// Exercise shape validation without allocating an oversized fixture.
-    #[test]
-    fn native_shapes_do_not_truncate() {
+    fn bivariate_shapes_do_not_truncate() {
         let maximum = c_int::MAX as usize;
-        assert_eq!(vector_dimension(maximum), c_int::MAX as u32);
-        assert!(std::panic::catch_unwind(|| vector_dimension(maximum + 1)).is_err());
-        assert!(std::panic::catch_unwind(|| matrix_dimension(&[1, 2])).is_err());
         for (x, y) in [(0, 1), (1, 0), (usize::MAX / 2 + 1, 2), (maximum + 1, 1)] {
             assert!(std::panic::catch_unwind(|| bivariate_eval(&[], x, y, 0, 0)).is_err());
             assert!(

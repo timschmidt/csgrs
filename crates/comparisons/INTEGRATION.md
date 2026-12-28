@@ -59,6 +59,39 @@ concurrent deallocation failure. The `memory-profile` feature remains separate
 from timed Criterion measurements. Existing ignored tests are retained known
 contract differences or failures; they do not count as passing comparisons.
 
+## Linear projections
+
+Use [the linear module](src/linear.rs) for small, serial differential
+fixtures. Vector lengths and square orders cross the C boundary as
+`size_t`. The signed native entry count limits a square to order
+46,340 on a 32-bit `int` platform. Augmented elimination needs a
+square of twice the order, lowering the limit to 23,170. These
+limits protect indexing. Memory and arithmetic can run out much sooner.
+
+[Both native tiers](cpp/linear_inputs.h) construct rational components
+from signed integers. The one-shot tier projects the result to binary64.
+For example, the determinant of [9007199254740995] loses a unit.
+[The C interface](cpp/exactcore_oracle.h) requires callers to discard
+outputs on any failure, including a nonfinite projection. Rust returns
+only complete results. [Storage tests](tests/oracle_storage.rs) exercise
+refused reservations and [native failures](tests/native_allocations.cpp)
+followed by retry. Native aborts remain outside the status contract.
+
+In [the linear tests](tests/linear_algebra.rs),
+`pivoted_observations_cannot_decide_singularity` checks an invertible
+signed permutation. CORE's augmented routine reports zero and returns
+a nonzero block. The exact determinant is one and both inverse products
+give the identity. The ignored equality test for the standalone
+determinant still fails on this same input. For the singular square
+[[1, 2], [2, 4]], the zero block also differs from the true adjugate
+[[4, −2], [−2, 1]].
+
+The `matrix3.inverse` and `matrix4.inverse` workloads time different
+outputs. Hyper constructs an inverse. CORE supplies an unscaled block
+and a scalar, projected only in the one-shot tier. Interpreting the
+block as an adjugate requires the nonsingular, no-swap path. Do not
+infer a comparison of completed inversions from these timings.
+
 ## Decimal results
 
 The one-shot oracle formats integers and fractions with CORE's decimal
@@ -76,7 +109,7 @@ CORE and GMP still depend on the input. Native process aborts cannot
 be caught as Rust errors.
 
 [The storage suite](tests/oracle_storage.rs) compiles and runs
-[a separate executable](tests/native_text.cpp) with the package's
+[a separate executable](tests/native_allocations.cpp) with the package's
 C++ compiler and oracle archive. It injects allocation failures during
 formatting without changing the allocator in the Rust process.
 [The scalar tests](tests/scalars.rs) round-trip a 65,536-digit result

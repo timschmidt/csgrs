@@ -63628,6 +63628,80 @@ Local evidence branch `rustdoc-oracle-text-20261227` at
 `ae01bbb4c4a0034537f641e419ddb8c06a184d5d` retains `docs/evidence/2026-12-27-oracle-text`
 (106 files, 284,530 bytes, digest `23e6f7021feda57b23e0339842e24c62e1f147edf11298d1582e48bedbe6049c`).
 
+## Linear comparison projections (28 December 2026)
+
+On `190f0c367` reviewed the eight one-shot vector and square matrix
+queries across `crates/comparisons/src/lib.rs`,
+`crates/comparisons/cpp/exactcore_oracle.h` and
+`crates/comparisons/cpp/exactcore_oracle.cpp`. P6, P28–30 and P35–37
+apply to signed integer input, allocation, dimensions and publication.
+The development oracle observes a pinned implementation. Its answers
+cannot certify geometric decisions.
+
+**Reproduction.** The parent exposed a zero block as an adjugate
+for [[1, 2], [2, 4]] and [0]. Both have nonzero cofactors. Both
+Bareiss calls reported zero on the original determinant-one signed
+permutation and one after swapping the first two columns of the
+3×3 identity. The augmented routine also returned a nonzero block
+with its zero scalar. A diagonal of 18 maximum signed 64-bit
+integers produced a successful infinity. Selectors 2 and 3 silently
+selected vector subtraction and matrix multiplication. Refusing the
+first Rust reservation aborted four isolated processes.
+
+Reviewed the new `crates/comparisons/src/linear.rs` and
+`crates/comparisons/cpp/linear_inputs.h`, including native argument
+checks, empty identities, finite projection, integer cancellation
+and failure cleanup. Checked square sizes against the signed native
+product, including the doubled order of the augmented system.
+Boundary tests use counts without allocating huge matrices. A forced
+decimal conversion agreed with the direct LP64 path at both signed
+extremes, zero and 2⁵³+3. No narrow-long platform was run. Native
+arithmetic cost and process aborts remain outside the status contract.
+
+[Callers](../MIGRATIONS.md#linear-comparison-projections-2026-12-28)
+now distinguish vector and matrix selectors and receive fallible
+observations. Traced the benchmark inputs and output differences in
+`crates/comparisons/benches/comparable.rs` and
+`crates/comparisons/cpp/exactcore_bench.cpp`. Reviewed the cases in
+`crates/comparisons/tests/linear_algebra.rs` and the storage tests in
+`crates/comparisons/tests/oracle_storage.rs` and
+`crates/comparisons/tests/native_allocations.cpp`. Exact determinants
+drive the inverse checks. The original ignored equality control
+still fails with zero versus one. Active regressions distinguish
+the positional error from lost permutation parity and check both
+inverse products on the signed permutation.
+
+Updated the linear rows of `crates/comparisons/coverage/comparable-api.tsv`
+and the active witness check in `crates/comparisons/tests/coverage_manifest.rs`.
+The [report](../../crates/comparisons/COMPARISON_REPORT.md) counts
+both divergences. The [harness overview](../../crates/comparisons/README.md)
+and [integration notes](../../crates/comparisons/INTEGRATION.md#linear-projections)
+qualify precision and the unscaled block. [Paired probes](feature-tradeoffs.md#linear-comparison-projections-28-december-2026)
+preserved all eight small outputs bitwise. Six reduced native
+allocation traffic. Norm and cross medians rose about 2%.
+
+**Checks.** Verified 85 pinned CORE files at `e9b4e4af4` and MPFR
+4.2.2 development inputs. Serial tests passed 130 with 13 ignored by
+default and 170 with 18 ignored under all features. The release subset
+passed 61 with one ignored. Passed 417 benchmark smoke cases, 26
+comparison tooling tests including the optimized repeat, C++ syntax
+checks, standalone all-feature all-target Clippy with warnings denied
+and both formatting checks. Full CI remains waived.
+
+Nightly Rustdoc checked 369 library declarations, 23 fields,
+34 private and 27 public derived methods, and links on 275 private
+and 136 public pages. JSON covered 381 test-mode library declarations,
+three integration binaries and 22 benchmark declarations. Expanded
+registrations matched 41 library and 27 integration tests. Passed
+15 Rustdoc and 14 interval tool tests. The inventory counted 1,265
+documented block locals and 101,482 literal comments among 103,279
+parsed declarations. Another 1,794 modules used inner documentation
+and three included READMEs. Semantic review remains open.
+
+Local evidence branch `rustdoc-oracle-linear-20261228` at
+`e8a2fbfe024b11cacf2446a8c5b4dfd206c06dca` retains `docs/evidence/2026-12-28-oracle-linear`
+(172 files, 466,606 bytes, digest `1e761ee747799668bcf9669a260bad53eec2a80eb3b67a064737ce50cf2a8305`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -63638,10 +63712,12 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [decimal transfers](#decimal-comparison-results-27-december-2026)
-into the vector and matrix operations in `crates/comparisons/src/lib.rs`.
-Check allocation refusal, matrix dimensions, native integer conversions,
-projection names and the treatment of zero and singular matrices.
+actually run for each adapter. Follow [linear projections](#linear-comparison-projections-28-december-2026)
+into `line2_relation`, `line2_intersection` and `segment2_relation`
+in `crates/comparisons/src/lib.rs`. Check coordinate arity, selectors,
+integer conversion, degeneracies and whether the interface distinguishes
+topology from query failure. Revisit the unequal outputs of the two
+inverse workloads before drawing timing comparisons.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check
