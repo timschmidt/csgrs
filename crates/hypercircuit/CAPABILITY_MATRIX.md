@@ -143,9 +143,10 @@ including any loss of grouping or via process intent on reconstruction.
   publication. With geometry enabled, a candidate repour can supply
   realized-zone evidence. An unresolved clearance can prevent acceptance.
 - The [tscircuit router](https://github.com/tscircuit/tscircuit-autorouter)
-  handoff projects terminals and conservative obstacles to finite
-  SimpleRouteJson. Review global width, multilayer terminal and obstacle
-  reductions. Returned decimal wires describe the projected coordinates.
+  handoff projects terminals and rectangular obstacles to finite
+  SimpleRouteJson. Rounding can shift or shrink an enclosing box.
+  Review the global width, multilayer terminal choices and obstacle
+  reductions. Import preserves the decimal values in the reply.
   Layer changes require explicit via process policy. Check the candidate
   and the resulting board separately.
 

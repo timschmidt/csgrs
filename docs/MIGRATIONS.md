@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Routing JSON numbers (2026-12-28)
+
+For Hypercircuit's tsCircuit adapter, read
+`TscircuitRoutingProjection::source_display` and
+`TscircuitRoutingNumericImport::value_display` in place of `exact`.
+Retain the source model for exact replay. Use
+`f64::from_bits(projection.binary64_bits)` for the first rounding and
+`projection.emitted` for the JSON token. Export rounds to binary64,
+then to the requested decimal places, with even ties at each step.
+The wire spelling and last digits can change. Recheck clearance and
+connectivity after routing.
+
+Pass the original response text to import. Each numeric receipt's
+`source` retains the decimal token. Keep decoded keys unique in the
+root, trace and route point objects. Export rejects a connection point without
+a conductor.
+
+Handle `TscircuitRoutingError::Scalar { field, source }` for projection
+failures in place of `NonFinite`. Inspect the underlying Hyperreal
+problem before retrying. Match `Centerline` for line construction
+failures, `Hyperpath` for static sweep or via diagnostics and `Semantic`
+for a boxed `RoutingAdapterError` with candidate details.
+
+For PCB previews, handle `PcbSvgError::InvalidPrecision(places)` for
+counts outside 1 through 65,535. This includes zero, previously
+reported as an invalid layout. Routing frames and nonempty replays
+wrap the same failure in `NegotiatedRouteSvgError::Pcb`.
+
 ## Polynomial comparison queries (2026-12-28)
 
 Import `exactcore_hyper_comparison::polynomial`. Replace the

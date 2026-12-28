@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Routing JSON numbers (28 December 2026)
+
+**Keep checked projection and verbatim decimal tokens.** The
+[routing review](rustdoc-audit.md#routing-json-numbers-28-december-2026)
+found lost digits and ambiguous imports. On x86-64 the two-resistor
+development probe grew from 54,581,872 to 54,676,720 bytes against
+`959957760`. Both emitted the same 1,706-byte request. Across seven
+alternating pairs after a warm-up pair, median time for 256 exports
+fell from 323,936 to 291,988 µs. Peak process RSS was 21,548 and
+21,600 KiB respectively. These are local debug observations with
+concurrent builds. They establish no release speed or memory bound.
+Recheck larger obstacle lists and symbolic inputs at phase close.
+
 ### Retained polynomial inputs (28 December 2026)
 
 **Keep the smaller native fixtures.** The

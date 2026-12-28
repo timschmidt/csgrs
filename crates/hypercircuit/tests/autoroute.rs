@@ -386,6 +386,260 @@ fn tscircuit_checks_consecutive_via_continuity() {
     }
 }
 
+/// Export one positive fallback on the rule-free layout. This isolates
+/// scalar conversion from choosing between competing width rules.
+fn tscircuit_minimum(
+    width: Real,
+    decimal_places: usize,
+) -> Result<hypercircuit::TscircuitSimpleRouteJsonReport, TscircuitRoutingError> {
+    let (circuit, layout) = fixture(true);
+    RoutingProblemReport::from_layout(&circuit, &layout)
+        .unwrap()
+        .export_tscircuit_simple_route_json(
+            &layout,
+            TscircuitRoutingExportOptions {
+                fallback_min_trace_width: Some(width),
+                decimal_places,
+            },
+        )
+}
+
+/// Read the original emitted token. Parsing through a generic JSON number
+/// here can repeat the same single-ULP error as the old emitter.
+#[test]
+fn tscircuit_fixed_token_survives_export_and_exact_import() {
+    let (circuit, layout) = fixture(true);
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    for (input, places, expected) in [
+        ("10.000000000000005", 15, "10.000000000000005"),
+        ("123.456", 15, "123.456000000000003"),
+        ("0.125", 2, "0.12"),
+        ("0.375", 2, "0.38"),
+        (
+            "2.5000000000000002220446049250313080847263336181640625",
+            0,
+            "2",
+        ),
+        (
+            "2.5000000000000002220446049250313080847263336181640626",
+            0,
+            "3",
+        ),
+    ] {
+        let report = tscircuit_minimum(input.parse().unwrap(), places).unwrap();
+        let raw: std::collections::BTreeMap<&str, &serde_json::value::RawValue> =
+            serde_json::from_str(&report.json).unwrap();
+        let token = raw["minTraceWidth"].get();
+        assert_eq!(token, expected, "{input}");
+        let receipt = report
+            .projections
+            .iter()
+            .find(|p| p.field == "minTraceWidth")
+            .unwrap();
+        assert_eq!(receipt.emitted, token);
+        assert_eq!(
+            receipt.binary64_bits,
+            input.parse::<f64>().unwrap().to_bits()
+        );
+        assert_eq!(
+            receipt.source_display,
+            input.parse::<Real>().unwrap().to_string()
+        );
+        let response = r#"{"traces":[{"type":"pcb_trace","pcb_trace_id":"A","route":[
+            {"route_type":"wire","x":2,"y":5,"width":WIDTH,"layer":"F.Cu"},
+            {"route_type":"wire","x":8,"y":5,"width":WIDTH,"layer":"F.Cu"}
+        ]}]}"#
+            .replace("WIDTH", token);
+        let imported =
+            TscircuitRoutingImportReport::from_str(&handoff.problem, &response, import_options())
+                .unwrap();
+        assert_eq!(
+            imported.solution.routes[0].width,
+            expected.parse::<Real>().unwrap()
+        );
+        let record = imported.numeric_imports.last().unwrap();
+        assert_eq!(record.source, token);
+        assert_eq!(
+            record.value_display,
+            imported.solution.routes[0].width.to_string()
+        );
+    }
+}
+
+/// A bounded exact conversion can distinguish overflow from a positive
+/// width that rounds to zero. Preserve the native cause on overflow.
+#[test]
+fn tscircuit_extreme_widths_retain_the_failure() {
+    use std::error::Error;
+    let error = tscircuit_minimum("1e400".parse().unwrap(), 15).unwrap_err();
+    assert_eq!(
+        error,
+        TscircuitRoutingError::Scalar {
+            field: "minTraceWidth".into(),
+            source: hyperreal::Problem::OutOfRange,
+        }
+    );
+    assert_eq!(
+        error.source().unwrap().downcast_ref::<hyperreal::Problem>(),
+        Some(&hyperreal::Problem::OutOfRange)
+    );
+    assert_eq!(
+        tscircuit_minimum("1e-400".parse().unwrap(), 15).unwrap_err(),
+        TscircuitRoutingError::CollapsedDimension("minTraceWidth".into())
+    );
+    assert_eq!(
+        tscircuit_minimum(Real::one(), 16).unwrap_err(),
+        TscircuitRoutingError::InvalidOptions
+    );
+}
+
+/// An opaque zero must never become a successful coordinate simply
+/// because a cached approximate view maps it to zero.
+#[test]
+fn tscircuit_unresolved_terminal_does_not_become_zero() {
+    let (circuit, mut layout) = fixture(true);
+    let value = symbolic::symbolic_zero();
+    let _ = value.to_f64_lossy();
+    layout.placements[0].position.x = value;
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let result = handoff.export_tscircuit_simple_route_json(
+        &layout,
+        TscircuitRoutingExportOptions {
+            fallback_min_trace_width: Some(Real::one()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        result.as_ref().err(),
+        Some(&TscircuitRoutingError::Scalar {
+            field: "connections.A.A0.1.x".into(),
+            source: hyperreal::Problem::UnknownZero,
+        })
+    );
+}
+
+/// A warm display approximation cannot discharge a cancelled request.
+/// The same handoff must work after the caller releases the stop flag.
+#[test]
+fn tscircuit_cancelled_projection_is_retryable() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let (circuit, mut layout) = fixture(true);
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut x = Real::pi();
+    x.abort(stop.clone());
+    let _ = x.to_f64_lossy();
+    layout.placements[0].position.x = x;
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let export = || {
+        handoff.export_tscircuit_simple_route_json(
+            &layout,
+            TscircuitRoutingExportOptions {
+                fallback_min_trace_width: Some(Real::one()),
+                ..Default::default()
+            },
+        )
+    };
+    stop.store(true, Ordering::Relaxed);
+    assert_eq!(
+        export().unwrap_err(),
+        TscircuitRoutingError::Scalar {
+            field: "connections.A.A0.1.x".into(),
+            source: hyperreal::Problem::Exhausted,
+        }
+    );
+    stop.store(false, Ordering::Relaxed);
+    let result = export().unwrap();
+    let x = result
+        .projections
+        .iter()
+        .find(|p| p.field == "connections.A.A0.1.x")
+        .unwrap();
+    assert_eq!(x.binary64_bits, std::f64::consts::PI.to_bits());
+    assert_eq!(x.emitted, "3.141593");
+    assert_eq!(result, export().unwrap());
+}
+
+/// A public handoff can be edited after validation. A missing pad layer
+/// must not turn a two-terminal net into a one-point connection.
+#[test]
+fn tscircuit_rejects_a_terminal_without_a_conductor() {
+    let (circuit, layout) = fixture(true);
+    let mut handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    handoff.problem.terminals[0].layers.clear();
+    assert!(matches!(
+        handoff.export_tscircuit_simple_route_json(
+            &layout,
+            TscircuitRoutingExportOptions {
+                fallback_min_trace_width: Some(Real::one()),
+                ..Default::default()
+            },
+        ),
+        Err(TscircuitRoutingError::InvalidGeometry(message)) if message.contains("A0:1")
+    ));
+}
+
+/// Matching a returned via against an authored one must preserve the
+/// candidate index when equality of the two centers remains undecided.
+#[test]
+fn tscircuit_preserves_candidate_via_failure() {
+    use std::error::Error;
+    let (circuit, layout) = fixture(true);
+    let mut handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let options = import_options();
+    handoff.problem.existing_vias.push(hypercircuit::PcbVia {
+        id: hypercircuit::ViaId::new("authored").unwrap(),
+        net: NetId::new("A").unwrap(),
+        start_layer: TraceLayer(0),
+        end_layer: TraceLayer(1),
+        center: Point2::new(symbolic::symbolic_zero(), Real::one()),
+        land_diameter: options.via_land_diameter.clone(),
+        drill_diameter: options.via_drill_diameter.clone(),
+        plating: options.via_plating,
+        mask: ViaMaskIntent::tented(),
+    });
+    let source = r#"{"traces":[{"type":"pcb_trace","pcb_trace_id":"A","route":[
+        {"route_type":"via","x":0,"y":1,"from_layer":"F.Cu","to_layer":"B.Cu"}
+    ]}]}"#;
+    let error =
+        TscircuitRoutingImportReport::from_str(&handoff.problem, source, options).unwrap_err();
+    assert_eq!(
+        error
+            .source()
+            .and_then(|e| e.downcast_ref::<hypercircuit::RoutingAdapterError>()),
+        Some(&hypercircuit::RoutingAdapterError::IndeterminateCandidateVia(0)),
+        "{error}"
+    );
+}
+
+/// A decoded key may occur only once on a consumed record. Unknown
+/// metadata can contain a number outside binary64 without affecting a wire.
+#[test]
+fn tscircuit_rejects_conflicting_decoded_keys() {
+    let (circuit, layout) = fixture(true);
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let source = r#"{"meta":1e400,"traces":[{"type":"pcb_trace","pcb_trace_id":"A","route":[
+        {"route_type":"wire","x":2,"y":5,"width":1,"layer":"F.Cu"},
+        {"route_type":"wire","x":8,"y":5,"width":1,"layer":"F.Cu"}
+    ]}]}"#;
+    let import =
+        |s: &str| TscircuitRoutingImportReport::from_str(&handoff.problem, s, import_options());
+    assert_eq!(import(source).unwrap().solution.routes.len(), 1);
+    for (key, duplicate) in [
+        (r#""traces":"#, r#""tr\u0061ces":[],"traces":"#),
+        (
+            r#""pcb_trace_id":"#,
+            r#""pcb_trace_id":"B","pcb_trace_id":"#,
+        ),
+        (r#""x":8"#, r#""\u0078":0,"x":8"#),
+        (r#""width":1"#, r#""width":0,"width":1"#),
+    ] {
+        assert!(import(&source.replace(key, duplicate)).is_err(), "{key}");
+    }
+}
+
 /// Even a positive minimum can disappear at the selected output precision.
 #[test]
 fn tscircuit_refuses_collapsed_positive_dimensions() {
@@ -971,6 +1225,35 @@ fn negotiated_router_rips_up_conflicts_and_emits_hyperpath_geometry() {
         ),
         Err(NegotiatedRouteSvgError::UnknownIteration(usize::MAX))
     );
+    for decimal_places in [0, usize::from(u16::MAX) + 1, usize::MAX] {
+        let expected = NegotiatedRouteSvgError::Pcb(hypercircuit::PcbSvgError::InvalidPrecision(
+            decimal_places,
+        ));
+        assert_eq!(
+            report
+                .iteration_svg(
+                    &layout,
+                    NegotiatedRouteSvgOptions {
+                        decimal_places,
+                        ..Default::default()
+                    }
+                )
+                .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            report
+                .replay_html(
+                    &layout,
+                    NegotiatedRouteHtmlOptions {
+                        decimal_places,
+                        ..Default::default()
+                    }
+                )
+                .unwrap_err(),
+            expected
+        );
+    }
     let html = report
         .replay_html(
             &layout,

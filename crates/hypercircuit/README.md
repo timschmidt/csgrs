@@ -360,10 +360,12 @@ The Euclidean minimum spanning tree uses only terminal centers.
 A shared junction can shorten the route below this baseline, so stretch
 can be below one. Check connectivity and clearance separately.
 
-The tsCircuit adapter projects a routing problem to SimpleRouteJson.
-Check `TscircuitSimpleRouteJsonReport` for numeric projections and
-`TscircuitRoutingOmission` entries. Inspect `TscircuitRoutingImportReport`
-when bringing the router's output back into the board.
+The tsCircuit adapter rounds coordinates and sizes to binary64 and then
+to a fixed number of decimal places for SimpleRouteJson. Inspect
+`TscircuitSimpleRouteJsonReport` for the emitted numbers and omissions.
+Pass the router's original reply text to the importer so it can read
+each decimal exactly. Review `TscircuitRoutingImportReport` and check
+connectivity and clearance on the board before accepting the candidate.
 
 KiCad PCB import and export require `layout`. Inspect
 `KiCadImportReport` for assumptions and omissions and

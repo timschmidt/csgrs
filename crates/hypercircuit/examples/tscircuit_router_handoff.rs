@@ -9,7 +9,6 @@ use hypercircuit::{
 };
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
-use serde_json::json;
 
 /// Build two resistor connections and check the candidate’s exact detour
 /// before appending it. The example supplies a fixed reply locally.
@@ -50,8 +49,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..TscircuitRoutingExportOptions::default()
         },
     )?;
-    let mut solver_document: serde_json::Value = serde_json::from_str(&exported.json)?;
-    solver_document["traces"] = json!([
+    // Inspect the request locally. Give the router exported.json unchanged
+    // and import its original reply text so every decimal digit survives.
+    let request: serde_json::Value = serde_json::from_str(&exported.json)?;
+    let reply = r#"{"traces": [
         {
             "type": "pcb_trace",
             "pcb_trace_id": "SIGNAL",
@@ -70,10 +71,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {"route_type": "wire", "x": 16, "y": 5, "width": 1, "layer": "F.Cu"}
             ]
         }
-    ]);
+    ]}"#;
     let imported = TscircuitRoutingImportReport::from_str(
         &handoff.problem,
-        &serde_json::to_string(&solver_document)?,
+        reply,
         TscircuitRoutingImportOptions {
             via_land_diameter: Real::one(),
             via_drill_diameter: (Real::one() / Real::from(2))?,
@@ -98,10 +99,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!(
         "{} connections, {} obstacles, {} projections, {} omissions -> {} routes",
-        solver_document["connections"]
-            .as_array()
-            .map_or(0, Vec::len),
-        solver_document["obstacles"].as_array().map_or(0, Vec::len),
+        request["connections"].as_array().map_or(0, Vec::len),
+        request["obstacles"].as_array().map_or(0, Vec::len),
         exported.projections.len(),
         exported.omissions.len(),
         imported.solution.routes.len(),

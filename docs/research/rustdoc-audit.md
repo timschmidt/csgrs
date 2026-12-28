@@ -65070,6 +65070,75 @@ Local evidence branch `rustdoc-retained-polynomials-20261228` at
 `cf4c1674777aefd2a13c05bf942a965a9f566d9f` retains `docs/evidence/2026-12-28-retained-polynomials`
 (119 files, 538,691 bytes, digest `c0a5c20cb0076d5018c2a525f51b1408386537303f92e44e17a6649b01ae5538`).
 
+## Routing JSON numbers (28 December 2026)
+
+Followed [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
+into the tsCircuit handoff and the PCB preview precision settings.
+Under P6, P19, P27, P29–30 and P35–37, Hypercircuit owns projection,
+loss reporting, exact decimal import and refusal of invalid settings.
+The checked domain is a retained routing problem with the matching
+board, export with zero through 15 fractional digits and returned
+wire and via records. Preview precision governs audit text only.
+
+**Reproduction and repair.** On `959957760` five new routing tests
+failed together. At 15 places the request changed 10.000000000000005
+to 10.000000000000004. A warmed approximation of an undecided
+terminal passed as zero. Overflow lost its cause. A terminal with
+no conductor disappeared from a connection. An indeterminate via
+lost its typed candidate index. A sixth test reproduced silent
+replacement of a decoded key by another spelling.
+
+Read the projection and receipt paths, connection selection,
+obstacle serialization, wire and via import and error propagation
+in `crates/hypercircuit/src/tscircuit_routing.rs`. Reviewed the
+borrowed field reader in `src/json.rs`, the handoff example,
+the affected tests in `tests/autoroute.rs` and the protocol
+consumer in `tests/routing_corpus.rs` in the same crate.
+The first projection now uses checked nearest-even binary64 with
+a −4096 refinement floor. Fixed decimal formatting rounds that
+value again with even ties. Write the token verbatim and retain
+the bits and the emitted spelling. Import uses each original
+decimal token and rejects duplicate decoded keys in consumed
+objects. Unused metadata can contain 1e400. Regressions cover
+both rounding steps, exact decimal reuse, collapse, overflow,
+uncertainty, cancellation and retry. The floor gives no total
+work guarantee. Recheck clearance and connectivity on the board.
+
+**PCB review.** Reproduced a formatting panic at maximum usize
+in `crates/hypercircuit/src/preview.rs`. Reviewed precision use
+from board, frame and replay options through the private projector.
+The formatter accepts 65,535 fractional places and panics at
+65,536. `tests/preview.rs` checks the largest accepted count on
+every record. Board, frame and replay tests check typed errors
+at zero, 65,536 and maximum usize. Per-record storage still grows
+with precision. See the [migration](../MIGRATIONS.md#routing-json-numbers-2026-12-28)
+and [paired export observations](feature-tradeoffs.md#routing-json-numbers-28-december-2026).
+The comparison harness and the upstream CORE report are unchanged.
+
+**Validation.** Passed 149 layout tests, 277 all-feature
+library, routing, layout, preview and documentation tests and
+25 Hyperreal conversion tests. The two-resistor example exported
+33 projections and restored four routes. Passed all-feature,
+all-target Hypercircuit Clippy with warnings denied, workspace
+formatting, 14 interval and 15 Rustdoc tool tests. Stopped a
+superseded broad debug run during Easyduino Nano materialization
+after the preview edit. Full CI waived.
+
+Checked 775 root re-exports, 9,709 declarations, 4,732 fields,
+3,165 private and 2,980 public derived methods and links on
+1,700 private and 863 public pages. Checked private documentation
+under layout, geometry and DRC separately. Checked test and
+example JSON and matched 213 registrations across four targets.
+All 115 integration digests matched. All 1,266 block locals
+had documentation. Of 103,637 parsed declarations, 101,824
+had literal documentation, 1,810 used inner module documentation
+and three included READMEs. These inventories leave repository-wide
+semantic review open.
+
+Local evidence branch `rustdoc-routing-numbers-20261228` at
+`28789c25b3e01f1543b38bf7c41f930be5671133` retains `docs/evidence/2026-12-28-routing-numbers`
+(74 files, 289,203 bytes, digest `46f179bd72a6df3c185b06c0540d745abdbac42017389ddb8ff99091c67ac386`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65089,11 +65158,10 @@ Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
 current with independently reproduced upstream findings. Keep
 adapter failures separate.
-Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
-into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
-through binary64, decimal formatting and JSON number emission. Check
-the declared projection, refusal diagnostics and round-trip evidence
-at ties, unresolved signs and collapsed dimensions.
+Follow [routing projections](#routing-json-numbers-28-december-2026)
+into `crates/hypercircuit/src/preview.rs`. Check the lossy source
+conversion, transformed geometry, view bounds and the distinction
+between audit text and emitted coordinates in SVG and replay HTML.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

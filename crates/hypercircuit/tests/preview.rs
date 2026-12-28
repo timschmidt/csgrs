@@ -189,3 +189,31 @@ fn native_pcb_svg_filters_copper_by_layer_but_keeps_spanning_vias() {
     assert!(report.svg.contains("through-via"));
     assert!(!report.svg.contains("data-pad=\"1\""));
 }
+
+/// Keep the largest supported precision and reject out-of-range counts
+/// before formatting any coordinate or publishing a partial board.
+#[test]
+fn pcb_svg_precision_failure_is_typed() {
+    let (circuit, layout) = fixture();
+    let render = |decimal_places| {
+        layout.to_svg(
+            &circuit,
+            PcbSvgOptions {
+                decimal_places,
+                ..Default::default()
+            },
+        )
+    };
+    let limit = usize::from(u16::MAX);
+    for digits in [0, limit + 1, usize::MAX] {
+        assert_eq!(
+            render(digits),
+            Err(hypercircuit::PcbSvgError::InvalidPrecision(digits))
+        );
+    }
+    let report = render(limit).unwrap();
+    assert!(!report.projections.is_empty());
+    for projection in report.projections {
+        assert_eq!(projection.emitted.split_once('.').unwrap().1.len(), limit);
+    }
+}

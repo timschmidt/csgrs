@@ -19,7 +19,8 @@ use crate::{NegotiatedRouteConflictGeometry, NegotiatedRouteReport, NegotiatedRo
 /// Native PCB SVG rendering policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PcbSvgOptions {
-    /// Fractional digits in projection records. SVG coordinates use binary64 display formatting.
+    /// Fractional digits per projection record, from 1 through 65,535.
+    /// Storage grows with this count. SVG coordinates use binary64 display formatting.
     pub decimal_places: usize,
     /// Display-space margin around the board bounds.
     pub margin: usize,
@@ -64,7 +65,8 @@ pub struct PcbSvgReport {
 pub struct NegotiatedRouteSvgOptions {
     /// Zero-based retained router pass.
     pub iteration: usize,
-    /// Fractional digits in projection records. SVG coordinates use binary64 display formatting.
+    /// Fractional digits per projection record, from 1 through 65,535.
+    /// Storage grows with this count. SVG coordinates use binary64 display formatting.
     pub decimal_places: usize,
     /// Display-space margin around the board bounds.
     pub margin: usize,
@@ -106,7 +108,8 @@ pub struct NegotiatedRouteSvgReport {
 /// Self-contained negotiated-routing replay viewer policy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NegotiatedRouteHtmlOptions {
-    /// Fractional digits in projection records. SVG coordinates use binary64 display formatting.
+    /// Fractional digits per projection record, from 1 through 65,535.
+    /// Storage grows with this count. SVG coordinates use binary64 display formatting.
     pub decimal_places: usize,
     /// Display-space margin around the board bounds.
     pub margin: usize,
@@ -205,9 +208,13 @@ pub enum PcbSvgError {
         /// Original grid limit or solver denial.
         crate::ZoneStitchingError,
     ),
-    /// Structural validation failed, a placed pad referenced an absent
-    /// conductor or the requested decimal count was zero.
+    /// Structural validation failed or a placed pad referenced an absent conductor.
     InvalidLayout,
+    /// The audit precision is zero or exceeds the formatter's 16-bit limit.
+    InvalidPrecision(
+        /// Requested fractional digits per scalar.
+        usize,
+    ),
     /// An exact scalar had no finite display projection.
     NonFinite(
         /// Source field whose conversion failed.
@@ -223,6 +230,12 @@ impl Display for PcbSvgError {
         match self {
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidLayout => formatter.write_str("cannot render an invalid PCB layout"),
+            Self::InvalidPrecision(places) => {
+                write!(
+                    formatter,
+                    "PCB preview requires 1 to 65535 decimal places, got {places}"
+                )
+            }
             Self::NonFinite(field) => write!(formatter, "non-finite PCB field: {field}"),
             Self::Empty => formatter.write_str("PCB layout has no renderable exterior"),
         }
@@ -352,16 +365,15 @@ show(0);
     /// Draw the first retained state matching the requested iteration.
     /// Filter planar edges by layer, transitions by either endpoint and via
     /// conflicts by inclusive span. Count every failure regardless of layer.
-    /// Missing states, empty outlines and failed projections return errors.
+    /// Reject invalid precision before selecting the pass. Missing states,
+    /// empty outlines and failed projections return errors.
     /// The caller supplies the board used for this routing run.
     pub fn iteration_svg(
         &self,
         layout: &PcbLayout,
         options: NegotiatedRouteSvgOptions,
     ) -> Result<NegotiatedRouteSvgReport, NegotiatedRouteSvgError> {
-        if options.decimal_places == 0 {
-            return Err(PcbSvgError::InvalidLayout.into());
-        }
+        let mut projector = Projector::new(options.decimal_places)?;
         let state = self
             .iteration_states
             .iter()
@@ -370,7 +382,6 @@ show(0);
         if layout.outline.exterior.segments().is_empty() {
             return Err(PcbSvgError::Empty.into());
         }
-        let mut projector = Projector::new(options.decimal_places);
         let exterior = projector.contour("outline.exterior", &layout.outline.exterior)?;
         let cutouts = layout
             .outline
@@ -608,6 +619,7 @@ fn route_layer_color(layer: TraceLayer) -> &'static str {
 impl PcbLayout {
     /// Renders board contours, copper zones, routes, vias, placed pads, and origins.
     ///
+    /// Check the audit precision before validating the board.
     /// The copper filter uses placed layers. An unknown local pad layer
     /// returns [`PcbSvgError::InvalidLayout`] even in an overlay.
     /// Draw authored zone boundaries and include realized stitching vias.
@@ -618,16 +630,13 @@ impl PcbLayout {
         circuit: &Circuit,
         options: PcbSvgOptions,
     ) -> Result<PcbSvgReport, PcbSvgError> {
-        if options.decimal_places == 0
-            || !circuit.validate().is_valid()
-            || !self.validate(circuit).is_valid()
-        {
+        let mut projector = Projector::new(options.decimal_places)?;
+        if !circuit.validate().is_valid() || !self.validate(circuit).is_valid() {
             return Err(PcbSvgError::InvalidLayout);
         }
         if self.outline.exterior.segments().is_empty() {
             return Err(PcbSvgError::Empty);
         }
-        let mut projector = Projector::new(options.decimal_places);
         let exterior = projector.contour("outline.exterior", &self.outline.exterior)?;
         let mut bounds = Bounds::default();
         include_contour_bounds(&mut bounds, &exterior);
@@ -1268,12 +1277,16 @@ struct Projector {
 }
 
 impl Projector {
-    /// Begin an empty log with the caller’s requested audit precision.
-    fn new(decimal_places: usize) -> Self {
-        Self {
+    /// Check the audit precision before formatting. Rust panics when a
+    /// dynamic precision exceeds the range of its 16-bit argument.
+    fn new(decimal_places: usize) -> Result<Self, PcbSvgError> {
+        if !(1..=usize::from(u16::MAX)).contains(&decimal_places) {
+            return Err(PcbSvgError::InvalidPrecision(decimal_places));
+        }
+        Ok(Self {
             decimal_places,
             projections: Vec::new(),
-        }
+        })
     }
 
     /// Project a vertex list in order, indexing field names for diagnostics.

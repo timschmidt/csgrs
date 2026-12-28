@@ -5,6 +5,59 @@
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value, value::RawValue};
 
+/// One protocol object whose values must remain unparsed until the consumer
+/// knows their roles. Check decoded keys at this level only. Unlike a full
+/// tree read, this also leaves numbers in ignored metadata outside binary64.
+pub(crate) struct RawFields<'a> {
+    /// Unique unescaped keys and the corresponding complete JSON tokens.
+    fields: std::collections::BTreeMap<String, &'a RawValue>,
+}
+
+impl<'a> RawFields<'a> {
+    /// Borrow the original token, including any quotes around a string.
+    pub(crate) fn get(&self, key: &str) -> Option<&'a str> {
+        self.fields.get(key).map(|value| value.get())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for RawFields<'de> {
+    /// Require an object so a sequence of pairs cannot bypass key validation.
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        input.deserialize_map(Self {
+            fields: Default::default(),
+        })
+    }
+}
+
+impl<'de> Visitor<'de> for RawFields<'de> {
+    /// A checked object borrowing its input text.
+    type Value = Self;
+
+    /// State the object contract on a shape mismatch.
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON object with unique keys")
+    }
+
+    /// Reject aliases such as x and its Unicode escape before replacing a value.
+    fn visit_map<A: MapAccess<'de>>(mut self, mut input: A) -> Result<Self, A::Error> {
+        use std::collections::btree_map::Entry;
+        while let Some(key) = input.next_key::<String>()? {
+            match self.fields.entry(key) {
+                Entry::Occupied(entry) => {
+                    return Err(A::Error::custom(format!(
+                        "duplicate JSON key {:?}",
+                        entry.key()
+                    )));
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(input.next_value()?);
+                }
+            }
+        }
+        Ok(self)
+    }
+}
+
 /// Parse a complete document with the ordinary JSON nesting limit.
 /// Equivalent Unicode escapes in object keys cannot replace earlier evidence.
 #[cfg(feature = "interchange")]
