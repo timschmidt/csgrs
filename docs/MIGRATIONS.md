@@ -5,6 +5,47 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber straight strokes and circular cap joints (2026-12-28)
+
+Regenerate derived layers and checksums for nonzero D01 draws,
+polygon tools and aperture rotation. Straight draws sweep the same
+convex outer polygon used by flashes. They preserve native pen
+positions even when adding a large aperture radius in binary64
+would have erased the entire displacement. In this example the
+right edge lies at exactly 1.000000000000000001 mm.
+
+```text
+%FSLAX46Y46*%%MOMM*%
+%ADD10R,2X1*%%SFA0.000000000001*%
+D10*X0Y0D02*X1D01*M02*
+```
+
+The parser and projection checks still apply, including distinct
+binary64 pen positions for nonzero draws and nonzero half dimensions.
+When the largest scaled aperture length is subnormal, the aperture
+retains its parsed binary64 model. Polygon and LR angles use
+decimal degrees. A single mirror reverses the template angle when
+combining turns. A flash hole follows the load rotation independently
+of the template angle. A nonzero draw ignores the hole but still
+requires a valid definition. Polygon clearance is checked against
+the original decimals even for an unused tool.
+
+Arc strokes still use binary64 sampling. A vanished radius change
+or a coincident inner and outer sample now returns
+`IoError::UnrepresentableCoordinate` with field `circular stroke radii`
+or `circular stroke samples`. The partial sweep shares its four cap
+joints with the radial arcs. Check `IoError::Construction` for
+native contour or region failures. Sampling gives no analytic
+fidelity or general topology bound.
+
+Hypercurve line merging requires proof of collinearity and forward
+direction under both policies. If the first support test cannot
+decide, the opposite support may still prove that a corner must
+stay. Handle an unresolved merge as a typed blocker even under
+`APPROXIMATE_512`. Optional ring compaction can keep the input.
+
+See the [stroke audit](research/rustdoc-audit.md#gerber-strokes-and-certified-line-merging-28-december-2026).
+
 ## Gerber repeat grids and native contacts (2026-12-28)
 
 Use positive X and Y counts and unsigned decimal I and J pitches

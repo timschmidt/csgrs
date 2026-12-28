@@ -8,15 +8,15 @@ use crate::solid::reserve_additional;
 use std::{borrow::Cow, collections::HashMap};
 
 /// Framed parser input and the original decimal fields lost by its
-/// binary64 length representation.
+/// binary64 representation.
 pub(super) struct PreparedInput<'a> {
     /// One command per line apart from multiline macro bodies.
     pub(super) commands: Cow<'a, [u8]>,
     /// Original template arguments keyed by the parser's numeric tool ID.
     pub(super) parameters: HashMap<i32, &'a str>,
-    /// LS, SF, OF and opening SR records in command order. Closing a
+    /// LS, LR, SF, OF and opening SR records in command order. Closing a
     /// grid does not consume a record.
-    pub(super) lengths: Vec<&'a str>,
+    pub(super) decimal_records: Vec<&'a str>,
 }
 
 /// Check declarations and fixed-point records in source order and give
@@ -38,7 +38,7 @@ pub(super) fn preflight(data: &[u8]) -> Result<PreparedInput<'_>, IoError> {
     let mut units_declared = false;
     let mut apertures = HashMap::new();
     let mut macros = HashMap::new();
-    let mut lengths = Vec::new();
+    let mut decimal_records = Vec::new();
     let mut mode = "G01";
     let mut output = Vec::new();
     let mut copied = 0;
@@ -100,9 +100,9 @@ pub(super) fn preflight(data: &[u8]) -> Result<PreparedInput<'_>, IoError> {
             )
         {
             check_transform(record).map_err(error)?;
-            if matches!(&record[..3], "%SR" | "%OF" | "%SF" | "%LS") {
-                reserve_additional(&mut lengths, 1).map_err(gerber_construction)?;
-                lengths.push(record);
+            if matches!(&record[..3], "%SR" | "%OF" | "%SF" | "%LS" | "%LR") {
+                reserve_additional(&mut decimal_records, 1).map_err(gerber_construction)?;
+                decimal_records.push(record);
             }
         } else if record.starts_with('M') {
             if record != "M02*" || !rest.trim().is_empty() {
@@ -154,7 +154,7 @@ pub(super) fn preflight(data: &[u8]) -> Result<PreparedInput<'_>, IoError> {
     Ok(PreparedInput {
         commands,
         parameters: apertures,
-        lengths,
+        decimal_records,
     })
 }
 

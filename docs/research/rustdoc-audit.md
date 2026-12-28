@@ -66360,6 +66360,110 @@ Local evidence branch `rustdoc-gerber-repeats-20261228` at
 `1ca70340ea87993d4ff92aa001c3082c6dcb7ef5` retains `docs/evidence/2026-12-28-gerber-repeats`
 (136 files, 616,822 bytes, digest `a6a72e3de30f65923a8900f0687f2a68fbf52cfa84214111f0214c77ff450f25`).
 
+## Gerber strokes and certified line merging (28 December 2026)
+
+Followed [repeat grids](#gerber-repeat-grids-and-native-contacts-28-december-2026)
+through nonzero draws in `src/io/gerber.rs`, transform preflight
+in `src/io/gerber/records.rs` and regressions in `tests/gerber_import.rs`.
+CSGRS owns projection, placement and error propagation (P6, P19,
+P25–P27, P30, P35–P37). Traced optional ring compaction through
+contours and Boolean consumers to the shared line merge in
+`crates/hypercurve/src/curve_string.rs`. Hypercurve owns the
+decision to remove a vertex (P8–P10, P12–P16). See the
+[migration](../MIGRATIONS.md#gerber-straight-strokes-and-circular-cap-joints-2026-12-28)
+and [measurements](feature-tradeoffs.md#gerber-strokes-and-certified-line-merging-28-december-2026).
+
+### Draw witnesses
+
+At `eb52d6fc3`, 11 of 12 additional importer cases failed.
+Even distinct pen positions could give identical sums after
+adding a tool radius. A 2 mm rectangle moving 10⁻¹⁸ mm lost its
+rightmost support. Large translations lost half widths. Replaced
+the floating hull and duplicate tool constructors with the native
+flash exterior. On a convex counterclockwise polygon the signed
+cross product of motion with each directed edge selects its
+supporting end. Connect successive runs across sign changes,
+including parallel sides. Select strictly and retain the native
+admission receipt. Circle and obround tools remain polygonal.
+Projected position and half-width checks still bind. A subnormal
+largest scaled dimension keeps the projected model.
+
+Preflight retains LR degrees. Combine decimal template and load
+turns before evaluating the exterior, reversing the template
+contribution for a single mirror. A flash hole can require separate
+rotation. Nonzero draws ignore holes. Polygon clearance still
+checks the original decimal inradius before use. Tests cover
+a cancelling turn, a reflected tool, exact supports, repeats,
+boundary classification, export and typed refusal.
+
+At unit radius the old 10⁻¹⁸ mm diameter arc stroke certified
+zero profiles for a full turn and five for a half turn. Reject
+lost radial increments and coincident projected pairs with
+`UnrepresentableCoordinate`. Partial caps reuse radial endpoints
+and implicit closure. The half-turn fixture now has 112 edges.
+Corrected its new expectation to count 24 chords per cap before
+comparing against the previous 113. Arc sampling remains binary64.
+These guards cannot certify analytic fidelity or general topology.
+
+### Junction witness
+
+The first reader fix passed 69 importer tests. Running
+APPROXIMATE_512 first still left three of 32 tiny draws blocked
+on strict boundary classification. Traced consumption to optional
+line merging. A chord ending at (0, 1) followed by a horizontal
+step to the left turns through a positive determinant
+`step × (1 − cos(π/32))`. At 10⁻¹⁷⁰ the forward approximate
+call returned one segment. Strict blocked and reversal kept two.
+
+Require strict support and forward-direction proofs under both
+policies. Only an undecided predicate on the first support allows
+the reverse test. It may prove a corner, never authorize deletion.
+Preserve resource failures and unresolved collinearity. Added the
+two traversal directions and an unresolved zero to unit tests,
+plus a circular-tool integration regression. All eight direct
+probes kept two segments with certified receipts. All 32 draws
+across four tools and four distances down to 10⁻³¹⁵ mm certified
+and classified the expected boundary under strict queries.
+
+### Checks and limits
+
+- Preserved all 58 importer tests. Passed 119 default and 94
+  Gerber-only executions including all 70 importer cases each.
+  Compared all directed edges against independent rational
+  expectations for 1,280 strokes and 1,328 rectangles. Reader
+  checks also covered 1,518 polygon declarations, 1,976 decimal
+  decisions, tool tables and 28 contact probes.
+- Passed 37 targeted Hypercurve unit executions including
+  dispatch counts, then 73 filtered unit and 66 integration
+  executions with overlap between unit selections. Repeated
+  85 DRC executions, four CLI controls, 19 error cases, 244
+  Hypercircuit tests and 36 X2/X3 layer probes on the final fix.
+  Formatting and targeted Clippy passed. Full CI waived.
+- Root reader docs checked 511 fields, 449 private and 255
+  public derived methods, 932 private and 529 public pages,
+  plus 698 Gerber-only pages. All-feature Hypercurve checked
+  3,465 fields, 2,320 private and 671 public derived methods,
+  4,132 private and 604 public pages. No link errors. Inspected
+  rendered contracts, test JSON and expansions. Matched 70/70
+  importer and 3,519/3,519 Hypercurve test registrations.
+- Literal docs covered 1,265/1,265 block locals and 102,139 of
+  103,957 declarations. Resolved 1,815 inner comments and three
+  README inclusions. Matched 115 integration digests. Passed 15
+  registration and 14 interval tests. Semantic review remains open.
+- Seven paired development trials showed a cold circular-tool
+  cost increase from 61 to 646 ms per two round trips. Exported
+  cycles matched after rotation. This does not prove native
+  equality. Rectangular draws improved on the measured batch.
+  No general speed or shipped-size claim.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived source, commands, serial and quotient counts
+and leak sizes. No fresh CORE execution or new upstream finding.
+
+Local evidence branch `rustdoc-gerber-strokes-20261228` at
+`164d73f7e6b527a741918d568211aa5dcce2a1ec` retains `docs/evidence/2026-12-28-gerber-strokes`
+(203 files, 819,560 bytes, digest `74815eece1df1f59649e2d0e48360dd5157b7d03dac12074d5ee84278c248cd6`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66388,10 +66492,11 @@ Check typed failures for the mask subtraction and extrusion
 omissions. Follow
 [Gerber pen coordinates](#gerber-pen-coordinates-and-arc-directions-28-december-2026)
 into circular stroke caps and hole subtraction after projection.
-Follow [repeat grids](#gerber-repeat-grids-and-native-contacts-28-december-2026)
-into very short nonzero strokes under APPROXIMATE_512, subnormal
-contacts and aperture rotation. Check repeated ownership queries
-after certified transformations with multiple exteriors. Follow the
+Follow [stroke admission](#gerber-strokes-and-certified-line-merging-28-december-2026)
+into cold circular-tool cost, reuse of certified convex rings,
+subnormal contacts and lost joints on translated arcs. Check
+repeated ownership queries after certified transformations with
+multiple exteriors. Follow the
 [writer checks](#gerber-output-grid-and-layer-failures-28-december-2026)
 into new contacts, crossings, hole containment and clearances
 on the rounded grid before claiming topology preservation.

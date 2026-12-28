@@ -1003,3 +1003,237 @@ fn gerber_mixed_ring_keeps_projected_joints() {
     let data = "%FSLAX46Y46*%%MOMM*%G75*G36*X300000Y0D02*X300000Y2000000D01*G02*X300000Y0I0J-1000000D01*G37*M02*";
     repeated_boundary(data, 1, Real::try_from(0.3).unwrap(), Real::from(1));
 }
+
+/// A displacement of 10⁻¹⁸ mm survives pen projection, yet adding it
+/// to a unit radius in binary64 loses the entire stroke extension.
+#[test]
+fn gerber_short_strokes_retain_both_supports() {
+    for tool in ["R,2X1", "C,2", "O,2X1", "P,2X4"] {
+        for motion in ["X0Y0D02*X1D01*", "X1Y0D02*X0D01*"] {
+            let data = format!(
+                "%FSLAX46Y46*%%MOMM*%%ADD10{tool}*%%SFA0.000000000001*%D10*{motion}M02*"
+            );
+            repeated_boundary(
+                &data,
+                1,
+                "1.000000000000000001".parse().unwrap(),
+                Real::zero(),
+            );
+            repeated_boundary(&data, 1, Real::from(-1), Real::zero());
+        }
+    }
+}
+
+/// The horizontal span is the sum of the command travel and scaled
+/// width. Repeating that span joins two rectangles at a full edge.
+#[test]
+fn gerber_stroke_contacts_survive_repeat_and_export() {
+    let source = "%FSLAX46Y46*%%MOMM*%%ADD10R,0.1X0.5*%%LS2*%D10*%SRX2Y1I0.3J0*%X0Y0D02*X100000D01*%SR*%M02*";
+    for context in POLICIES {
+        let region = image(source, context);
+        let replay = import_gerber(&export_gerber(&region).unwrap()).unwrap().0;
+        for material in [&region, &replay] {
+            assert_eq!(material.filled_area().unwrap(), Some("0.6".parse().unwrap()));
+            assert_eq!(material.boundary_profiles().unwrap().len(), 1);
+            let joint = Point2::new("0.2".parse().unwrap(), Real::zero()).into();
+            assert_eq!(
+                material.classify_point(&joint).unwrap(),
+                RegionPointLocation::Inside
+            );
+        }
+    }
+}
+
+/// A quarter turn exchanges the spans. The diagonal sweep adds
+/// 3 × 2 + 2 × 4 to the solid aperture area regardless of direction.
+/// A hole only affects a zero-length draw.
+#[test]
+fn gerber_rotated_stroke_retains_exact_sides() {
+    for motion in [
+        "X0Y0D02*X3000000Y2000000D01*",
+        "X3000000Y2000000D02*X0Y0D01*",
+    ] {
+        let source =
+            format!("%FSLAX46Y46*%%MOMM*%%ADD10R,2X4X1*%%LMX*%%LR90*%D10*{motion}M02*");
+        for context in POLICIES {
+            let region = image(&source, context);
+            assert_eq!(region.filled_area().unwrap(), Some(Real::from(22)));
+            for p in [[-2, -1], [2, -1], [5, 1], [5, 3], [1, 3], [-2, 1]] {
+                assert_eq!(location(&region, p[0], p[1]), RegionPointLocation::Boundary);
+            }
+            assert_eq!(location(&region, 0, 0), RegionPointLocation::Inside);
+        }
+    }
+}
+
+/// Projected pen positions remain distinguishable at this offset,
+/// but adding a half-width of 0.5 to either in binary64 would erase it.
+#[test]
+fn gerber_translated_strokes_keep_native_half_widths() {
+    let source =
+        "%FSLAX46Y46*%%MOMM*%%ADD10R,1X1*%%OFA10000000000000000*%D10*X0Y0D02*X4000000D01*M02*";
+    repeated_boundary(
+        source,
+        1,
+        "10000000000000004.5".parse().unwrap(),
+        Real::zero(),
+    );
+}
+
+/// A positive aperture must not disappear into an empty annulus or a
+/// doubled arc when binary64 gives the inner and outer the same radius.
+#[test]
+fn gerber_circular_stroke_rejects_lost_radial_width() {
+    for x in ["1000000", "-1000000"] {
+        let data = format!(
+            "%FSLAX46Y46*%%MOMM*%%ADD10C,1e-18*%D10*G75*X1000000Y0D02*G03*X{x}Y0I-1000000J0D01*M02*"
+        );
+        for context in POLICIES {
+            assert!(matches!(
+                import_gerber_with_context(data.as_bytes(), context),
+                Err(IoError::UnrepresentableCoordinate {
+                    format: "Gerber",
+                    field: "circular stroke radii",
+                    target: "f64"
+                })
+            ));
+        }
+    }
+}
+
+/// Rotating a diamond slightly past a quarter turn moves its eastern
+/// extreme strictly left. The former vertex must then lie outside.
+#[test]
+fn gerber_aperture_angles_keep_decimal_residuals() {
+    let angle = "90.000000000000001";
+    assert_eq!(angle.parse::<f64>().unwrap(), 90.0);
+    for (template, rotation) in [
+        ("P,2X4".to_string(), format!("%LR{angle}*%")),
+        (format!("P,2X4X{angle}"), String::new()),
+    ] {
+        for (operation, x) in [("X0Y0D03*", 1), ("X0Y0D02*X1000000D01*", 2)] {
+            let source =
+                format!("%FSLAX46Y46*%%MOMM*%%ADD10{template}*%{rotation}D10*{operation}M02*");
+            for context in POLICIES {
+                let region = image(&source, context);
+                assert_eq!(location(&region, x, 0), RegionPointLocation::Outside);
+                assert_eq!(location(&region, x - 1, 0), RegionPointLocation::Inside);
+            }
+        }
+    }
+}
+
+/// Decimal clearance is a declaration invariant. A D01 draw ignores
+/// the hole for geometry and must still reject the invalid source.
+#[test]
+fn gerber_checks_polygon_source_clearance_before_stroking() {
+    for tail in ["", "D10*X0Y0D02*X1000000D01*"] {
+        malformed_aperture("P,3X4X0X2.12132034355964258", tail);
+    }
+}
+
+/// The radii differ at the origin. Adding the large X offset makes
+/// their positive X samples coincide even though both rings span a plane.
+#[test]
+fn gerber_translated_arc_strokes_reject_pinched_samples() {
+    for x in ["1000000", "-1000000"] {
+        let source = format!(
+            "%FSLAX46Y46*%%MOMM*%%OFA10000000000*%%ADD10C,0.0000001*%D10*G75*X1000000Y0D02*G03*X{x}Y0I-1000000J0D01*M02*"
+        );
+        for context in POLICIES {
+            assert!(matches!(
+                import_gerber_with_context(source.as_bytes(), context),
+                Err(IoError::UnrepresentableCoordinate {
+                    format: "Gerber",
+                    field: "circular stroke samples",
+                    target: "f64"
+                })
+            ));
+        }
+    }
+}
+
+/// A well-separated full turn retains a material and a hole. When
+/// the radius matches the aperture radius the center becomes interior.
+#[test]
+fn gerber_circular_stroke_preserves_annulus_and_disk() {
+    for (diameter, expected) in [
+        (2, RegionPointLocation::Outside),
+        (4, RegionPointLocation::Inside),
+    ] {
+        let data = format!(
+            "%FSLAX46Y46*%%MOMM*%%ADD10C,{diameter}*%D10*G75*X2000000Y0D02*G03*I-2000000J0D01*M02*"
+        );
+        for context in POLICIES {
+            let region = image(&data, context);
+            assert_eq!(location(&region, 0, 0), expected);
+            assert_eq!(location(&region, 2, 0), RegionPointLocation::Inside);
+        }
+    }
+}
+
+/// Two radial arcs of 32 chords and two 24-chord semicircles share
+/// four joints. The last cap must not introduce a second closing point.
+#[test]
+fn gerber_partial_stroke_shares_cap_joints() {
+    for (mode, side) in [("G03", 1), ("G02", -1)] {
+        let source = format!(
+            "%FSLAX46Y46*%%MOMM*%%ADD10C,1*%D10*G75*X2000000Y0D02*{mode}*X-2000000Y0I-2000000J0D01*M02*"
+        );
+        for context in POLICIES {
+            let region = image(&source, context);
+            let profiles = region.boundary_profiles().unwrap();
+            assert_eq!(profiles.len(), 1);
+            let (outer, holes) = profiles[0].linear_contours().unwrap().unwrap();
+            assert!(holes.is_empty());
+            assert_eq!(outer.segments().len(), 112);
+            for (x, y) in [(2, 0), (-2, 0), (0, 2 * side)] {
+                assert_eq!(location(&region, x, y), RegionPointLocation::Inside);
+            }
+            assert_eq!(location(&region, 0, -2 * side), RegionPointLocation::Outside);
+            let replay = import_gerber(&export_gerber(&region).unwrap()).unwrap().0;
+            assert_eq!(location(&replay, 0, 2 * side), RegionPointLocation::Inside);
+        }
+    }
+}
+
+/// The template and load rotations cancel, with the template angle
+/// changing sign under a single mirror. Both placements are diamonds.
+#[test]
+fn gerber_polygon_stroke_composes_rotations_before_support_selection() {
+    for transform in ["%LR-13.1*%", "%LMX*%%LR13.1*%"] {
+        let source = format!(
+            "%FSLAX46Y46*%%MOMM*%%ADD10P,2X4X13.1*%{transform}D10*X0Y0D02*X1000000Y1000000D01*M02*"
+        );
+        for context in POLICIES {
+            let region = image(&source, context);
+            assert_eq!(region.filled_area().unwrap(), Some(Real::from(4)));
+            for (x, y) in [(-1, 0), (0, -1), (2, 1), (1, 2)] {
+                assert_eq!(location(&region, x, y), RegionPointLocation::Boundary);
+            }
+        }
+    }
+}
+
+/// Exercise the provisional policy first, before a strict ring cache
+/// entry exists. An optional merge must not discard the two short
+/// tangents or disqualify an otherwise exact stroke for strict reuse.
+#[test]
+fn gerber_short_circular_stroke_keeps_certified_tangents() {
+    let step = format!("0.{}1", "0".repeat(169));
+    let source =
+        format!("%FSLAX46Y46*%%MOMM*%%ADD10C,2*%%SFA{step}*%D10*X0Y0D02*X1000000D01*M02*");
+    let edge = Point2::new(Real::one() + step.parse::<Real>().unwrap(), Real::zero()).into();
+    for context in [GeometryContext::APPROXIMATE_512, GeometryContext::STRICT] {
+        let region = image(&source, context);
+        assert_eq!(
+            region.classify_point(&edge).unwrap(),
+            RegionPointLocation::Boundary
+        );
+        let profiles = region.boundary_profiles().unwrap();
+        let (outer, holes) = profiles[0].linear_contours().unwrap().unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert!(holes.is_empty());
+        assert_eq!(outer.segments().len(), 66);
+    }
+}

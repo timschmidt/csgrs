@@ -485,7 +485,10 @@ impl CurveString2 {
     /// Each merged run becomes a new line between its outer vertices. The
     /// result carries no mapping to the removed junctions. Arcs and collinear
     /// reversals interrupt a run. Unresolved collinearity or direction
-    /// blocks the merge. A refused output buffer blocks construction
+    /// blocks the merge. An approximate terminal cannot certify a
+    /// removable junction. If the first support test is inconclusive,
+    /// a strict test from the other end can still prove a corner.
+    /// A refused output buffer blocks construction
     /// with [`UncertaintyReason::StorageUnavailable`].
     pub fn merge_adjacent_collinear_lines(&self) -> crate::ExactCurveResult<CurveString2> {
         self.merge_adjacent_collinear_lines_with_policy(&crate::policy::principal_context())
@@ -1268,7 +1271,10 @@ fn single_curve_trim_hit(extraction: &CurveTrimHitExtraction) -> Result<Point2, 
 
 /// For adjacent lines sharing a junction, require collinearity and a strictly positive
 /// direction dot product. A merge constructs a new line between the outer vertices.
-/// Preserve unresolved predicates.
+/// Removing a vertex requires proof even under APPROXIMATE_512.
+/// Testing the other support can expose a short nonzero turn without
+/// subtracting nearly equal terms. Use that test only to keep a vertex.
+/// A second inconclusive result leaves the original blocker intact.
 pub(crate) fn merge_adjacent_line_segments(
     current: &Segment2,
     next: &Segment2,
@@ -1278,9 +1284,24 @@ pub(crate) fn merge_adjacent_line_segments(
         return Ok(Classification::Decided(None));
     };
 
+    let policy = &policy.strict_counterpart();
     match current.classify_point_with_policy(next.end(), policy) {
         Classification::Decided(LineSide::On) => {}
         Classification::Decided(_) => return Ok(Classification::Decided(None)),
+        Classification::Uncertain(UncertaintyReason::Predicate) => {
+            let reverse = crate::policy::classify_with_work(|| {
+                next.classify_point_with_policy(current.start(), policy)
+            });
+            return Ok(match reverse {
+                Classification::Decided(LineSide::Left | LineSide::Right) => {
+                    Classification::Decided(None)
+                }
+                Classification::Decided(LineSide::On) => {
+                    Classification::Uncertain(UncertaintyReason::Predicate)
+                }
+                Classification::Uncertain(reason) => Classification::Uncertain(reason),
+            });
+        }
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     }
 
@@ -2108,9 +2129,51 @@ fn sampled_exact_rational_x_overlap_is_dense(first: &[&Aabb2], second: &[&Aabb2]
 mod line_trim_provenance_tests {
     use super::*;
 
-    /// Build a directed segment from two distinct integer vertices.
+    /// Build a directed segment between distinct exact points.
     fn line(a: Point2, b: Point2) -> Segment2 {
         Segment2::Line(LineSeg2::try_new(a, b).unwrap())
+    }
+
+    /// A 64-gon chord followed by a short horizontal tangent still
+    /// turns left. In either direction the unsigned determinant is
+    /// step × (1 − cos(π/32)), strictly positive below 512-bit resolution.
+    #[test]
+    fn short_tangent_preserves_the_turn() {
+        use crate::{PredicatePolicy, evaluate_under};
+        let angle = crate::test_support::ratio(1, 32);
+        let step = Real::from(10).powi_i64(-170).unwrap();
+        let a = Point2::new(angle.clone().sin_pi(), angle.cos_pi());
+        let b = Point2::from_values(0, 1);
+        let c = Point2::new(-step, Real::one());
+        for (a, c) in [(a.clone(), c.clone()), (c, a)] {
+            let path = CurveString2::try_new(vec![line(a, b.clone()), line(b.clone(), c)]).unwrap();
+            for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+                let result = evaluate_under(policy, || path.merge_adjacent_collinear_lines());
+                assert!(result.is_certified());
+                assert_eq!(result.certified().unwrap().unwrap(), path);
+            }
+        }
+    }
+
+    /// Neither support can prove collinearity for this symbolic zero.
+    /// A provisional request still cannot erase the middle vertex.
+    #[test]
+    fn unresolved_line_merge_keeps_its_blocker() {
+        use crate::{PredicatePolicy, evaluate_under};
+        let a = crate::test_support::point(0, 0);
+        let b = crate::test_support::point(1, 0);
+        let c = Point2::new(
+            Real::from(2),
+            crate::test_support::terminally_unresolved_zero(),
+        );
+        let path = CurveString2::try_new(vec![line(a, b.clone()), line(b, c)]).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let result = evaluate_under(policy, || path.merge_adjacent_collinear_lines());
+            assert!(
+                matches!(result.certified(), Some(Err(crate::ExactCurveError::Blocked(b))) if b.reason() == UncertaintyReason::Predicate)
+            );
+            assert_eq!(path.len(), 2);
+        }
     }
 
     /// The same two edges fuse in an open run and across a contour

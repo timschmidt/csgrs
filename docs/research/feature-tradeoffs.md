@@ -14,6 +14,47 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Gerber strokes and certified line merging (28 December 2026)
+
+Straight D01 draws select supports on the native convex aperture
+in two passes. They retain short edges even when binary64
+addition would round both translated vertices to the same point.
+Hypercurve checks a second support only after an unresolved
+predicate and requires strict proof before deleting a junction.
+This changes output and failure behavior. Correctness takes
+priority over the cold circular-tool cost below.
+
+Compared `eb52d6fc3` with the candidate using unoptimized builds
+without debug info. Each fresh process imports and exports the
+listed number of times, split evenly between STRICT and
+APPROXIMATE_512. Both directions of conversion certified.
+Seven alternating pairs on CPU 3 after one warm-up pair, with
+other work on the host. Times are medians per batch. Memory is
+the largest process RSS across the seven runs.
+
+| Probe | Parent µs | Candidate µs | Parent KiB | Candidate KiB |
+| --- | ---: | ---: | ---: | ---: |
+| 50 diagonal rectangle draws | 138,485 | 53,742 | 23,920 | 24,040 |
+| 2 straight circular-tool draws | 61,443 | 645,615 | 24,488 | 25,504 |
+| 50 three-flash controls | 271,490 | 267,791 | 23,768 | 23,480 |
+
+The Gerber-only probes checked one profile per draw. The
+2 × 4 mm rectangle translated by (3, 2) retained area 24 mm²
+and identical bytes. The 0.15 mm disk translated by (0.75, 0)
+changed starting vertex. Both policies emitted the same directed
+66-vertex cycle on the export grid after cyclic alignment. Grid
+agreement cannot prove native equality. The default-feature
+flash control retained area 10 mm² and identical bytes. Local
+probe binaries changed from 59,746,696 to 59,654,896 bytes for
+draws and from 60,478,880 to 60,386,400 for flashes.
+
+The circular-tool batch costs about 10.5 times as much. Profile
+construction and reuse of certified convex rings before extending
+this path. Preserve source identities and policy receipts. These
+development probes establish neither shipped sizes nor general
+throughput or memory bounds. See the
+[stroke audit](rustdoc-audit.md#gerber-strokes-and-certified-line-merging-28-december-2026).
+
 ### Gerber repeat grids and native contacts (28 December 2026)
 
 The reader retains borrowed aperture arguments and ordered decimal
