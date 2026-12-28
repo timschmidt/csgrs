@@ -3658,6 +3658,125 @@ fn adjacent_chord_parallel_preserves_refusal_and_retries_the_authored_vertex() {
     }
 }
 
+/// With u = 2t − 1 and q = √(1 + 4u⁴), the left parallel of (3t, u³)
+/// has height above y = d equal to u³(1 − 4du/(q(1 + q))). The factor
+/// in parentheses stays positive for |d| ≤ 1/16. At t = 1/2 the parallel
+/// passes through (3/2, d) with velocity (3, 0) despite changing sides.
+#[test]
+fn chord_parallel_odd_crossing_preserves_the_horizontal_tangent() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for distance in [Real::zero(), r!(1 / 16), r!(-1 / 16)] {
+            let parallel = BezierParallel2::from_source(
+                crate::BezierParallelSource2::Cubic(CubicBezier2::new(
+                    pt!(0, -1),
+                    pt!(1, 1),
+                    pt!(2, -1),
+                    pt!(3, 1),
+                )),
+                distance.clone(),
+            );
+            let chord = decided(
+                crate::BezierAlgebraicChord2::try_new(
+                    Point2::new(Real::zero(), distance.clone()).into(),
+                    Point2::new(Real::from(3), distance.clone()).into(),
+                    &policy,
+                )
+                .unwrap(),
+            );
+            for (chord, direction) in [
+                (
+                    chord.clone(),
+                    BezierLineCrossingDirection::NegativeToPositive,
+                ),
+                (
+                    chord.reversed(),
+                    BezierLineCrossingDirection::PositiveToNegative,
+                ),
+            ] {
+                let range = CurveParameterRange2::unit();
+                let relation = decided(
+                    parallel
+                        .relation_to_supporting_line_on_regular_range(
+                            &chord.exact_line().unwrap(),
+                            &range,
+                            None,
+                            &policy,
+                        )
+                        .unwrap(),
+                );
+                let BezierLineContactRelation::Contacts { contacts } = relation else {
+                    panic!("expected an isolated crossing, got {relation:?}");
+                };
+                let [root] = contacts.as_slice() else {
+                    panic!("expected one root, got {contacts:?}");
+                };
+                assert_eq!(root.kind(), crate::BezierLineContactKind::Crossing);
+                assert_eq!(root.crossing_direction(), Some(direction));
+                assert_eq!(root.tangent_side(), None);
+                assert_eq!(root.tangent_cross_sign(), Some(RealSign::Zero));
+
+                let operands = [CurveRegion2::empty(), CurveRegion2::empty()];
+                let context = chord_parallel_context(
+                    &operands,
+                    chord.clone(),
+                    parallel.clone(),
+                    range.clone(),
+                    policy,
+                );
+                let pair = &context.data.pairs[0];
+                let support = || {
+                    context
+                        .algebraic_chord_parallel_support_pair_result(pair, &chord, 0, &parallel, 1)
+                };
+                #[cfg(feature = "dispatch-trace")]
+                let result = {
+                    use hyperreal::dispatch_trace as trace;
+                    trace::reset();
+                    let result = trace::with_recording(support).unwrap();
+                    assert_eq!(
+                        trace::take_trace().path_count(
+                            "hypercurve",
+                            "algebraic-chord-pair",
+                            "analytic-parallel-certified-support"
+                        ),
+                        1
+                    );
+                    result
+                };
+                #[cfg(not(feature = "dispatch-trace"))]
+                let result = support().unwrap();
+                assert!(result.overlaps.is_empty() && result.blockers.is_empty());
+                let [contact] = result.contacts.as_slice() else {
+                    panic!("expected one contact, got {:?}", result.contacts);
+                };
+                let half = CurveParameter2::from(r!(1 / 2));
+                assert!(decided(
+                    contact.second_parameter.same_value(&half, &policy).unwrap()
+                ));
+                let midpoint = Point2::new(r!(3 / 2), distance.clone()).into();
+                let chord_mid =
+                    decided(chord.point_parameter(&midpoint, &policy).unwrap()).unwrap();
+                assert!(decided(
+                    contact
+                        .first_parameter
+                        .same_value(&CurveParameter2::from_algebraic_chord(chord_mid), &policy,)
+                        .unwrap()
+                ));
+                assert_eq!(contact.tangent_cross_sign, Some(RealSign::Zero));
+                assert!(!contact.is_certified_transverse());
+                let (_, evidence) =
+                    chord_parallel_pair_evidence(chord, parallel.clone(), range, policy);
+                assert!(evidence.is_complete() && evidence.overlaps().is_empty());
+                let [replayed] = evidence.contacts() else {
+                    panic!("expected one replayed contact");
+                };
+                assert_eq!(replayed.evidence.tangent_cross_sign, Some(RealSign::Zero));
+                assert!(!replayed.is_certified_transverse());
+            }
+        }
+    }
+}
+
 /// A horizontal chord cuts the arch at two irrational source parameters.
 /// Work refused inside signed incidence must reach the Boolean pair as a
 /// resource failure before the caller can try another geometric kernel.
@@ -3732,6 +3851,44 @@ fn chord_parallel_support_refusal_is_terminal_for_pair_discovery() {
             storage::refuse_workspace_for::<RegionPairContactEvidence, _>(2, support).unwrap_err(),
             context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
         );
+        assert_eq!(
+            storage::refuse_workspace_for::<crate::BezierLineContact, _>(2, support).unwrap_err(),
+            context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+        );
+        let token = crate::CancellationToken::new();
+        let cancelled = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                assert_eq!(
+                    storage::interrupt_workspace_for::<crate::BezierLineContact, _>(
+                        2,
+                        0,
+                        Some(token.clone()),
+                        support,
+                    )
+                    .unwrap_err(),
+                    context.blocked_pair(pair, UncertaintyReason::BudgetExhausted),
+                );
+            },
+        );
+        assert_eq!(
+            cancelled.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        let analytic = support().unwrap();
+        assert!(analytic.blockers.is_empty() && analytic.overlaps.is_empty());
+        assert_eq!(analytic.contacts.len(), 2);
+        // In increasing source order the height first rises and then falls.
+        for (contact, sign) in analytic
+            .contacts
+            .iter()
+            .zip([RealSign::Positive, RealSign::Negative])
+        {
+            assert!(contact.is_certified_transverse());
+            assert_eq!(contact.tangent_cross_sign, Some(sign));
+        }
         let retry = rational().unwrap().unwrap();
         assert!(retry.blockers.is_empty() && retry.overlaps.is_empty());
         assert_eq!(retry.contacts.len(), 2);

@@ -2897,6 +2897,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
     /// equation. After a sign decline, unsigned roots can only exclude contact
     /// when their bounds miss the finite chord or their selected point lies
     /// strictly to one side. Replay surviving candidates on the signed branch.
+    /// Orient the retained tangent determinant in operand order. An odd
+    /// crossing with a parallel tangent has no common neighboring side.
     /// A refusal of work or storage ends this pair's optional proofs.
     pub(super) fn algebraic_chord_parallel_support_pair_result(
         &self,
@@ -3146,14 +3148,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 };
                 (point, chord_parameter)
             };
-            let chord_cross_parallel = match contact.crossing_direction() {
-                Some(BezierLineCrossingDirection::NegativeToPositive) => RealSign::Positive,
-                Some(BezierLineCrossingDirection::PositiveToNegative) => RealSign::Negative,
-                None => RealSign::Zero,
-            };
-            let tangent_cross_sign =
-                orient_tangent_cross_sign(chord_cross_parallel, chord_is_first);
-            let tangent_topology = if let Some(parallel_side_of_chord) = contact.tangent_side() {
+            let (chord_cross_parallel, tangent_topology) = if let Some(parallel_side_of_chord) =
+                contact.tangent_side()
+            {
                 let tangent_relation = parallel
                     .vector_tangent_cross_and_dot_signs_on_regular_range(
                         &contact.parameter().clone().into(),
@@ -3188,10 +3185,12 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 } else {
                     parallel_side_of_chord
                 };
-                Some((dot, second_side_of_first))
+                (Some(cross), Some((dot, second_side_of_first)))
             } else {
-                None
+                (contact.tangent_cross_sign(), None)
             };
+            let tangent_cross_sign =
+                chord_cross_parallel.map(|cross| orient_tangent_cross_sign(cross, chord_is_first));
             let chord_parameter = CurveParameter2::from_algebraic_chord(chord_parameter);
             let parallel_parameter = CurveParameter2::from(contact.parameter().clone());
             let (first_parameter, second_parameter) = if chord_is_first {
@@ -3203,8 +3202,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 first_parameter,
                 second_parameter,
                 Some(point),
-                tangent_cross_sign != RealSign::Zero,
-                Some(tangent_cross_sign),
+                tangent_cross_sign.is_some_and(|sign| sign != RealSign::Zero),
+                tangent_cross_sign,
             );
             contacts.push(match tangent_topology {
                 Some((dot, side)) => evidence.with_tangent_topology(dot, side),

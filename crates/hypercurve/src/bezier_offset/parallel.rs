@@ -5104,8 +5104,8 @@ impl BezierParallel2 {
                     .map(BezierParallelIncidence2::Parameters))
             }
             BezierParallelIncidence2::Parameters(candidates) => {
-                let mut retained = Vec::with_capacity(candidates.len());
-                let mut retained_kinds = Vec::with_capacity(candidates.len());
+                let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
+                let mut retained_kinds = decided!(crate::storage::workspace(candidates.len()), Ok);
                 let inferred_kind = |candidate: &BezierParameter2| -> CurveResult<_> {
                     let Some(polynomial) = squared_polynomial.as_ref() else {
                         return Ok(Classification::Decided(None));
@@ -5328,6 +5328,11 @@ impl BezierParallel2 {
                         }
                     }
                     if insert_at != usize::MAX {
+                        decided!(crate::storage::reserve_for_append(&mut retained, 1), Ok);
+                        decided!(
+                            crate::storage::reserve_for_append(&mut retained_kinds, 1),
+                            Ok
+                        );
                         retained.insert(insert_at, candidate);
                         retained_kinds.insert(insert_at, Some(kind));
                     }
@@ -5447,7 +5452,10 @@ impl BezierParallel2 {
     /// Classify the sorted line roots by certified direction, derivative
     /// signs or adjacent open intervals. Supplied contact factors must be
     /// genuine roots of the stated multiplicity. A transverse derivative
-    /// contradicting a certified tangent is a topology error.
+    /// contradicting a certified tangent is a topology error. Keep the
+    /// derivative evidence separate from the side transition, since both
+    /// a simple crossing and a cubic crossing change sides. Refused storage
+    /// or exhausted work yields uncertainty without a partial contact list.
     pub(super) fn relation_to_supporting_line_with_certified_contacts(
         &self,
         line: &LineSeg2,
@@ -5460,16 +5468,14 @@ impl BezierParallel2 {
         retained_range: Option<&CurveParameterRange2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierLineContactRelation>> {
-        let certified_parameters = certified_crossing
-            .iter()
-            .map(|(parameter, _)| (*parameter).clone())
-            .collect::<Vec<_>>();
+        let certified_parameters =
+            certified_crossing.map_or(&[][..], |(parameter, _)| std::slice::from_ref(parameter));
         let mut inferred_contact_kinds = Vec::new();
         let parameters = match self.supporting_line_incidence_with_certified_contacts(
             line,
             certified_direction,
             None,
-            &certified_parameters,
+            certified_parameters,
             certified_tangencies,
             deep_branch_refinement,
             Some(&mut inferred_contact_kinds),
@@ -5497,7 +5503,7 @@ impl BezierParallel2 {
             || line.delta(),
             |(direction_x, direction_y)| (direction_x.clone(), direction_y.clone()),
         );
-        let mut contacts = Vec::with_capacity(parameters.len());
+        let mut contacts = decided!(crate::storage::workspace(parameters.len()), Ok);
         let mut endpoint_scale_sign = None;
         for (index, parameter) in parameters.iter().enumerate() {
             if let Some((certified_parameter, direction)) = certified_crossing
@@ -5573,7 +5579,7 @@ impl BezierParallel2 {
                     }
                 }
             }
-            let tangent_is_parallel = match tangent_signs {
+            let tangent_cross_sign = match tangent_signs {
                 Classification::Decided((cross, dot)) => {
                     if cross != RealSign::Zero {
                         if certified_tangent || inferred_tangent {
@@ -5582,30 +5588,33 @@ impl BezierParallel2 {
                                     .to_owned(),
                             ));
                         }
-                        contacts.push(BezierLineContact::with_crossing_direction(
-                            parameter.clone(),
-                            BezierLineContactKind::Crossing,
-                            Some(match cross {
-                                RealSign::Positive => {
-                                    BezierLineCrossingDirection::NegativeToPositive
-                                }
-                                RealSign::Negative => {
-                                    BezierLineCrossingDirection::PositiveToNegative
-                                }
-                                RealSign::Zero => unreachable!("the contact is transverse"),
-                            }),
-                        )?);
+                        contacts.push(
+                            BezierLineContact::with_crossing_direction(
+                                parameter.clone(),
+                                BezierLineContactKind::Crossing,
+                                Some(match cross {
+                                    RealSign::Positive => {
+                                        BezierLineCrossingDirection::NegativeToPositive
+                                    }
+                                    RealSign::Negative => {
+                                        BezierLineCrossingDirection::PositiveToNegative
+                                    }
+                                    RealSign::Zero => unreachable!("the contact is transverse"),
+                                }),
+                            )?
+                            .with_tangent_cross_sign(Some(cross)),
+                        );
                         continue;
                     }
                     if dot == RealSign::Zero {
                         return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
                     }
-                    true
+                    Some(cross)
                 }
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
                     return Ok(Classification::Uncertain(reason));
                 }
-                Classification::Uncertain(_) => false,
+                Classification::Uncertain(_) => None,
             };
             // Roots are sorted by increasing source parameter. The only
             // incident side at a lower endpoint is after it, even if the
@@ -5614,15 +5623,16 @@ impl BezierParallel2 {
                 Some(range) => Some(decided!(range.ordered_endpoints(policy)?, Ok)),
                 None => None,
             };
-            let retained_endpoint_interior_after =
-                if tangent_is_parallel && let Some([lower, upper]) = boundaries {
-                    let root = CurveParameter2::from(parameter.clone());
-                    let at_lower = decided!(root.same_value(lower, policy)?, Ok);
-                    let at_upper = decided!(root.same_value(upper, policy)?, Ok);
-                    (at_lower || at_upper).then_some(at_lower)
-                } else {
-                    None
-                };
+            let retained_endpoint_interior_after = if tangent_cross_sign == Some(RealSign::Zero)
+                && let Some([lower, upper]) = boundaries
+            {
+                let root = CurveParameter2::from(parameter.clone());
+                let at_lower = decided!(root.same_value(lower, policy)?, Ok);
+                let at_upper = decided!(root.same_value(upper, policy)?, Ok);
+                (at_lower || at_upper).then_some(at_lower)
+            } else {
+                None
+            };
             if let Some(after) = retained_endpoint_interior_after {
                 let side = match parallel_line_neighbor_sign(
                     self,
@@ -5644,10 +5654,10 @@ impl BezierParallel2 {
                         return Ok(Classification::Uncertain(reason));
                     }
                 };
-                contacts.push(BezierLineContact::with_tangent_side(
-                    parameter.clone(),
-                    side,
-                )?);
+                contacts.push(
+                    BezierLineContact::with_tangent_side(parameter.clone(), side)?
+                        .with_tangent_cross_sign(tangent_cross_sign),
+                );
                 continue;
             }
             let before = decided!(
@@ -5686,10 +5696,10 @@ impl BezierParallel2 {
                         return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
                     }
                 };
-                contacts.push(BezierLineContact::with_tangent_side(
-                    parameter.clone(),
-                    side,
-                )?);
+                contacts.push(
+                    BezierLineContact::with_tangent_side(parameter.clone(), side)?
+                        .with_tangent_cross_sign(tangent_cross_sign),
+                );
             } else {
                 if certified_tangent || inferred_tangent {
                     return Err(CurveError::Topology(
@@ -5701,16 +5711,19 @@ impl BezierParallel2 {
                 } else {
                     BezierLineCrossingDirection::PositiveToNegative
                 };
-                contacts.push(BezierLineContact::with_crossing_direction(
-                    parameter.clone(),
-                    BezierLineContactKind::Crossing,
-                    Some(direction),
-                )?);
+                contacts.push(
+                    BezierLineContact::with_crossing_direction(
+                        parameter.clone(),
+                        BezierLineContactKind::Crossing,
+                        Some(direction),
+                    )?
+                    .with_tangent_cross_sign(tangent_cross_sign),
+                );
             }
         }
-        Ok(Classification::Decided(
-            BezierLineContactRelation::Contacts { contacts },
-        ))
+        Ok(decided_after_work(BezierLineContactRelation::Contacts {
+            contacts,
+        }))
     }
 
     /// Compare the projected parallel point with the line origin along its forward

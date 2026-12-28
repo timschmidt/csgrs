@@ -267,6 +267,26 @@ fn parallel_deflation_storage_refusal_keeps_contact_kinds() {
             ));
             assert_eq!(kinds, [Some(BezierLineContactKind::Tangent)]);
         }
+        // After deflation only the exterior root −1/2 remains. Restoring
+        // the known interior crossing grows both initially empty lists.
+        let refuse = |restore_kind: bool| {
+            let mut output = vec![Some(BezierLineContactKind::Tangent)];
+            let attempt = || query(&mut output);
+            let result = if restore_kind {
+                crate::storage::interrupt_growth::<Option<BezierLineContactKind>, _>(
+                    0, None, attempt,
+                )
+            } else {
+                crate::storage::interrupt_growth::<BezierParameter2, _>(0, None, attempt)
+            };
+            assert!(matches!(
+                result.unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            assert_eq!(output, [Some(BezierLineContactKind::Tangent)]);
+        };
+        refuse(false);
+        refuse(true);
         let BezierParallelIncidence2::Parameters(roots) = decided_ok(query(&mut kinds)) else {
             panic!("one crossing")
         };

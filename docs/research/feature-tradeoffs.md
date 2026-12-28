@@ -5420,6 +5420,26 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Analytic parallel crossings (28 December 2026)
+
+Keep the [independent tangent evidence](rustdoc-audit.md#analytic-parallel-crossings-28-december-2026).
+A line contact can carry the sign already computed by the parallel
+solver, including zero for a crossing. This saves the Boolean caller
+from repeating the tangent proof and prevents a false transverse
+certificate. A supplied crossing without derivative evidence leaves
+the sign absent. The solver borrows the optional known parameter.
+Root, kind and contact lists can now report storage refusal. Revisit
+sharing the dot sign too if repeated same-side proofs are costly.
+
+Against `80941b598`, development chain text went from 19,081,066
+to 19,079,742 bytes. GNU data was unchanged and BSS grew from 3,808
+to 5,152 bytes. All six steps of the extruded L profile matched in
+certification, reported geometry, allocation traffic, calls, live
+bytes and peak growth. Medians were 19.47 and 19.55 ms in 20
+alternating pairs and 19.43 and 19.51 ms in 40 more (+0.41% and
++0.42%). Other checks ran concurrently. This polygon control does
+not measure the analytic contact path or establish a speed change.
+
 ### Tangents at odd crossings (28 December 2026)
 
 Keep the separate [derivative proof](rustdoc-audit.md#recursive-coefficient-lifts-28-december-2026).

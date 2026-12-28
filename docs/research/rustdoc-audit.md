@@ -66264,6 +66264,59 @@ Local evidence branch `rustdoc-lift-20261228` at
 `6f6667f5059dd4e88bcc916c48d7bfb099bb0c45` retains `docs/evidence/2026-12-28-lift`
 (166 files, 907,255 bytes, digest `eb30b35fad09283a3bbbc9dfcc0b78dc9732c5e4b38ecb55c31d863abcabb858`).
 
+## Analytic parallel crossings (28 December 2026)
+
+At `80941b598` a regular cubic crossed a chord with a common
+horizontal tangent. The Boolean pair reported a positive tangent
+determinant. Reviewed Hypercurve under P6, P8–9, P14–20 and P35–37.
+For the left parallel of (3t, u³), u = 2t − 1, put q = √(1 + 4u⁴).
+Height above y = d is u³(1 − 4du/(q(1 + q))). On the unit chart
+with |d| ≤ 1/16 the factor is at least 7/8. The unique crossing is
+at (3/2, d) with tangent (3, 0). Reversing the query reverses the
+side transition. Both tangent determinants are zero.
+
+Reviewed the contact kind, constructors and evidence in
+`crates/hypercurve/src/bezier_topology.rs`, signed line incidence
+and regular range classification in `bezier_offset/parallel.rs`,
+and the chord support consumer in `curve_region_boolean/pair_kernels.rs`.
+Followed the retained ray consumer in `bezier_region/point_location.rs`.
+Winding uses the side transition. The Boolean pair now orients
+independent tangent evidence and requires a proved nonzero sign
+for transversality. A missing sign stays absent. An isolated odd
+crossing supplies no common side. Same-side topology still requires
+a nonzero dot sign. No public signature changed.
+
+The parent also missed the requested reservation when restoring a
+deflated crossing. Both result lists now admit growth before either
+insertion. Reviewed the refusal and retry assertions in
+`bezier_offset/conversion_tests/overlap_replay.rs` and the crossing
+and arch cases in `curve_region_boolean/certified_successor_tests.rs`.
+Checked each list separately, previous classification retention,
+cancellation during contact allocation, both ordinary transverse
+signs and successful replay. The cubic exercises both policies,
+both chord orientations and d = 0, ±1/16. Each direct query
+records one signed support completion with tracing enabled.
+
+Ran 50 distinct focused tests per configuration (default debug,
+all-feature debug and all-feature release), 21 doctests and 26
+downstream HyperBRep tests. See [profile controls](feature-tradeoffs.md#analytic-parallel-crossings-28-december-2026)
+for equal allocation results, timing and development size. Formatting,
+all-feature all-target Hypercurve Clippy and public and private Rustdoc
+under default and all features passed. Checked rendered text, fields,
+derived methods, links and 3,546 of 3,546 expanded library tests.
+The repository scan counted 102,480 literal docs in 104,301 declarations,
+1,818 inner module docs and three README inclusions. Checked all
+1,265 block-local declarations, 115 integration digests and refreshed
+interval locations. Whole-file review remains open.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived build and reproducer, 40 failed checks, four
+passed controls and separate probes. No new upstream run or finding.
+
+Local evidence branch `rustdoc-parallel-tangent-20261228` at
+`32508450981c19838472cec74c8d42c99b58f772` retains `docs/evidence/2026-12-28-parallel-tangent`
+(96 files, 310,371 bytes, digest `e968f937461ad4e629d11d0bc81f1bfa0ad720306f90cd1f1a619b2a957b6886`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67005,9 +67058,8 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-After [recursive coefficient lifts](#recursive-coefficient-lifts-28-december-2026),
-check crossing direction versus tangent evidence on analytic parallels
-in `curve_region_boolean/pair_kernels.rs` and `bezier_offset/parallel.rs`.
+Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
+into the temporary real polynomials used before signed branch selection.
 Review the unchecked real control and contact buffers in the chord
 rational kernel and temporary polynomial arithmetic before the monotone
 lift. Preserve the actual reduction error from Hypersolve products over

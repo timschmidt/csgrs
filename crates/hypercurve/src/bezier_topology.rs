@@ -36,9 +36,11 @@ pub enum Axis2 {
 /// Certified contact kind for an exact Bezier/supporting-line root.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BezierLineContactKind {
-    /// The signed line-distance polynomial has odd root multiplicity.
+    /// The signed line distance changes sign in increasing parameter order.
+    /// An odd root can have a vanishing first derivative.
     Crossing,
-    /// The signed line-distance polynomial has even root multiplicity.
+    /// The neighboring curve stays on one side (an even isolated polynomial
+    /// root), or a retained end has a parallel tangent and one incident side.
     Tangent,
 }
 
@@ -60,10 +62,12 @@ pub(crate) enum BezierLineCrossingDirection {
 pub(crate) struct BezierLineContact {
     /// Location in the source curve chart, which can extend outside the unit interval.
     parameter: BezierParameter2,
-    /// Parity of the root multiplicity in the signed equation.
+    /// Crossing or same-side contact in the queried domain.
     kind: BezierLineContactKind,
     /// Sign transition in increasing parameter order when established.
     crossing_direction: Option<BezierLineCrossingDirection>,
+    /// Sign of line direction × increasing-parameter tangent, if independently proved.
+    tangent_cross_sign: Option<RealSign>,
     /// Common neighboring side for a tangency when the solver proves it.
     tangent_side: Option<LineSide>,
     /// Optional affine position on the infinite query line, before segment clipping.
@@ -97,6 +101,7 @@ impl BezierLineContact {
             parameter,
             kind,
             crossing_direction: None,
+            tangent_cross_sign: None,
             tangent_side: None,
             supporting_line_parameter: None,
         }
@@ -119,6 +124,20 @@ impl BezierLineContact {
     /// solver carry it for every crossing.
     pub const fn crossing_direction(&self) -> Option<BezierLineCrossingDirection> {
         self.crossing_direction
+    }
+
+    /// Return the oriented tangent determinant when the producer established it.
+    /// A zero determinant can accompany a crossing. Missing proof certifies
+    /// neither a parallel nor a transverse tangent.
+    pub(crate) const fn tangent_cross_sign(&self) -> Option<RealSign> {
+        self.tangent_cross_sign
+    }
+
+    /// Retain the line direction crossed with the regular tangent in increasing
+    /// parameter order. A side transition alone leaves this evidence absent.
+    pub(crate) fn with_tangent_cross_sign(mut self, sign: Option<RealSign>) -> Self {
+        self.tangent_cross_sign = sign;
+        self
     }
 
     /// Return the common neighboring side if retained for this tangency.
