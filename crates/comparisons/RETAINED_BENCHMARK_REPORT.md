@@ -1,5 +1,12 @@
 # exactCorelib / Hyper retained-native benchmark comparison
 
+Archived vector sums, differences, cross products and matrix
+arithmetic, transposes and determinants projected only the one-shot
+CORE result. Both retained loops stopped at native objects.
+[Current measurements](INTEGRATION.md#vector-and-matrix-output-checks)
+check every projected entry. The determinant pivot limitation still
+applies. The aggregates below describe the archived runs.
+
 Archived wedge, area and volume measurements projected only the
 one-shot CORE result. The retained circle query used a prebuilt circle.
 The [current determinant fixtures](INTEGRATION.md#signed-measures-and-circle-queries)
@@ -377,18 +384,18 @@ explicitly as the fourth argument when desired.
 | `geometry3.triangle_relation_5` | divergent-family | 2.96 µs [2.95 µs, 2.96 µs] | 2.79 µs [2.79 µs, 2.80 µs] | Hyper 1.06× | hyper |
 | `geometry3.triangle_relation_6` | divergent-family | 11.10 µs [11.06 µs, 11.13 µs] | 16.70 µs [16.66 µs, 16.74 µs] | exactCore 1.50× | exactCore |
 | `geometry3.volume` | historical-proxy | 1.60 µs [1.60 µs, 1.61 µs] | 551.42 ns [548.00 ns, 554.38 ns] | Hyper 2.90× | hyper |
-| `matrix3.add` | matched | 1.01 µs [1.00 µs, 1.01 µs] | 441.18 ns [439.77 ns, 463.11 ns] | Hyper 2.28× | hyper |
+| `matrix3.add` | historical-proxy | 1.01 µs [1.00 µs, 1.01 µs] | 441.18 ns [439.77 ns, 463.11 ns] | Hyper 2.28× | hyper |
 | `matrix3.determinant` | divergent-family | 2.10 µs [2.10 µs, 2.10 µs] | 181.26 ns [180.96 ns, 181.76 ns] | Hyper 11.59× | hyper |
 | `matrix3.inverse` | historical-mismatch | 13.96 µs [13.95 µs, 13.99 µs] | 868.58 ns [866.55 ns, 869.93 ns] | Hyper 16.08× | hyper |
-| `matrix3.multiply` | matched | 3.33 µs [3.33 µs, 3.34 µs] | 603.84 ns [600.89 ns, 614.66 ns] | Hyper 5.52× | hyper |
-| `matrix3.subtract` | matched | 1.02 µs [1.01 µs, 1.02 µs] | 455.91 ns [453.95 ns, 461.54 ns] | Hyper 2.23× | hyper |
-| `matrix3.transpose` | matched | 195.95 ns [195.75 ns, 196.47 ns] | 296.84 ns [296.42 ns, 297.48 ns] | exactCore 1.51× | exactCore |
-| `matrix4.add` | matched | 1.90 µs [1.89 µs, 1.93 µs] | 616.68 ns [616.02 ns, 618.18 ns] | Hyper 3.08× | hyper |
+| `matrix3.multiply` | historical-proxy | 3.33 µs [3.33 µs, 3.34 µs] | 603.84 ns [600.89 ns, 614.66 ns] | Hyper 5.52× | hyper |
+| `matrix3.subtract` | historical-proxy | 1.02 µs [1.01 µs, 1.02 µs] | 455.91 ns [453.95 ns, 461.54 ns] | Hyper 2.23× | hyper |
+| `matrix3.transpose` | historical-proxy | 195.95 ns [195.75 ns, 196.47 ns] | 296.84 ns [296.42 ns, 297.48 ns] | exactCore 1.51× | exactCore |
+| `matrix4.add` | historical-proxy | 1.90 µs [1.89 µs, 1.93 µs] | 616.68 ns [616.02 ns, 618.18 ns] | Hyper 3.08× | hyper |
 | `matrix4.determinant` | divergent-family | 5.35 µs [5.25 µs, 5.38 µs] | 796.71 ns [795.93 ns, 799.26 ns] | Hyper 6.71× | hyper |
 | `matrix4.inverse` | historical-mismatch | 33.70 µs [33.62 µs, 34.57 µs] | 3.64 µs [3.62 µs, 3.65 µs] | Hyper 9.27× | hyper |
-| `matrix4.multiply` | matched | 6.89 µs [6.88 µs, 6.91 µs] | 1.12 µs [1.09 µs, 1.19 µs] | Hyper 6.15× | hyper |
-| `matrix4.subtract` | matched | 1.82 µs [1.81 µs, 1.84 µs] | 725.93 ns [701.28 ns, 741.10 ns] | Hyper 2.51× | hyper |
-| `matrix4.transpose` | matched | 404.03 ns [403.46 ns, 404.64 ns] | 329.41 ns [329.16 ns, 329.76 ns] | Hyper 1.23× | hyper |
+| `matrix4.multiply` | historical-proxy | 6.89 µs [6.88 µs, 6.91 µs] | 1.12 µs [1.09 µs, 1.19 µs] | Hyper 6.15× | hyper |
+| `matrix4.subtract` | historical-proxy | 1.82 µs [1.81 µs, 1.84 µs] | 725.93 ns [701.28 ns, 741.10 ns] | Hyper 2.51× | hyper |
+| `matrix4.transpose` | historical-proxy | 404.03 ns [403.46 ns, 404.64 ns] | 329.41 ns [329.16 ns, 329.76 ns] | Hyper 1.23× | hyper |
 | `mesh.plane_point_classification` | matched | 542.04 ns [540.96 ns, 545.43 ns] | 91.62 ns [91.25 ns, 91.96 ns] | Hyper 5.92× | hyper |
 | `mesh.triangle_boundary_point` | divergent-family | 5.15 µs [5.14 µs, 5.20 µs] | 641.81 ns [639.65 ns, 646.82 ns] | Hyper 8.02× | hyper |
 | `mesh.triangle_contains_point` | divergent-family | 6.03 µs [6.00 µs, 6.15 µs] | 350.74 ns [349.80 ns, 356.07 ns] | Hyper 17.18× | hyper |
@@ -454,17 +461,17 @@ explicitly as the fourth argument when desired.
 | `real.subtract` | matched | 16.72 ns [16.62 ns, 16.75 ns] | 32.72 ns [32.63 ns, 32.79 ns] | exactCore 1.96× | exactCore |
 | `real.tan` | matched | 1.20 µs [1.19 µs, 1.29 µs] | 75.56 ns [74.17 ns, 76.36 ns] | Hyper 15.91× | hyper |
 | `triangulation.delaunay_complex` | adapted | 150.64 µs [150.06 µs, 157.31 µs] | 99.34 µs [77.76 µs, 154.51 µs] | Hyper 1.52× | overlap |
-| `vector2.add` | matched | 191.92 ns [191.69 ns, 192.38 ns] | 51.39 ns [51.20 ns, 51.52 ns] | Hyper 3.73× | hyper |
+| `vector2.add` | historical-proxy | 191.92 ns [191.69 ns, 192.38 ns] | 51.39 ns [51.20 ns, 51.52 ns] | Hyper 3.73× | hyper |
 | `vector2.dot` | historical-proxy | 254.05 ns [253.86 ns, 254.61 ns] | 56.96 ns [56.78 ns, 57.34 ns] | Hyper 4.46× | hyper |
 | `vector2.norm` | historical-proxy | 176.46 ns [176.30 ns, 176.84 ns] | 88.66 ns [88.45 ns, 88.84 ns] | Hyper 1.99× | hyper |
-| `vector2.subtract` | matched | 194.46 ns [193.79 ns, 194.96 ns] | 53.35 ns [53.29 ns, 53.56 ns] | Hyper 3.64× | hyper |
+| `vector2.subtract` | historical-proxy | 194.46 ns [193.79 ns, 194.96 ns] | 53.35 ns [53.29 ns, 53.56 ns] | Hyper 3.64× | hyper |
 | `vector2.wedge` | historical-proxy | 228.21 ns [227.04 ns, 244.37 ns] | 57.61 ns [57.36 ns, 57.68 ns] | Hyper 3.96× | hyper |
-| `vector3.add` | matched | 282.23 ns [281.63 ns, 283.02 ns] | 80.27 ns [80.03 ns, 80.39 ns] | Hyper 3.52× | hyper |
-| `vector3.cross` | matched | 907.58 ns [904.42 ns, 911.66 ns] | 189.10 ns [188.66 ns, 189.34 ns] | Hyper 4.80× | hyper |
+| `vector3.add` | historical-proxy | 282.23 ns [281.63 ns, 283.02 ns] | 80.27 ns [80.03 ns, 80.39 ns] | Hyper 3.52× | hyper |
+| `vector3.cross` | historical-proxy | 907.58 ns [904.42 ns, 911.66 ns] | 189.10 ns [188.66 ns, 189.34 ns] | Hyper 4.80× | hyper |
 | `vector3.dot` | historical-proxy | 363.67 ns [362.81 ns, 364.21 ns] | 82.61 ns [82.37 ns, 83.01 ns] | Hyper 4.40× | hyper |
 | `vector3.norm` | historical-proxy | 206.92 ns [206.67 ns, 207.36 ns] | 177.73 ns [177.28 ns, 178.70 ns] | Hyper 1.16× | hyper |
-| `vector3.subtract` | matched | 310.06 ns [289.68 ns, 318.32 ns] | 82.31 ns [81.95 ns, 82.78 ns] | Hyper 3.77× | hyper |
-| `vector4.add` | matched | 391.11 ns [390.52 ns, 391.94 ns] | 102.22 ns [102.05 ns, 102.39 ns] | Hyper 3.83× | hyper |
+| `vector3.subtract` | historical-proxy | 310.06 ns [289.68 ns, 318.32 ns] | 82.31 ns [81.95 ns, 82.78 ns] | Hyper 3.77× | hyper |
+| `vector4.add` | historical-proxy | 391.11 ns [390.52 ns, 391.94 ns] | 102.22 ns [102.05 ns, 102.39 ns] | Hyper 3.83× | hyper |
 | `vector4.dot` | historical-proxy | 474.93 ns [474.15 ns, 475.54 ns] | 99.30 ns [99.16 ns, 99.47 ns] | Hyper 4.78× | hyper |
 | `vector4.norm` | historical-proxy | 256.36 ns [255.77 ns, 257.02 ns] | 244.17 ns [242.74 ns, 245.75 ns] | Hyper 1.05× | hyper |
-| `vector4.subtract` | matched | 390.21 ns [389.38 ns, 393.85 ns] | 104.59 ns [104.32 ns, 104.90 ns] | Hyper 3.73× | hyper |
+| `vector4.subtract` | historical-proxy | 390.21 ns [389.38 ns, 393.85 ns] | 104.59 ns [104.32 ns, 104.90 ns] | Hyper 3.73× | hyper |

@@ -53,6 +53,7 @@ pub mod curve_benchmark;
 pub mod determinant_benchmark;
 pub mod determinants;
 pub mod linear;
+pub mod linear_benchmark;
 pub mod lines;
 pub mod matrix_benchmark;
 #[cfg(feature = "mesh")]
@@ -133,6 +134,16 @@ unsafe extern "C" {
         right: *const i64,
         low: f64,
         high: f64,
+    ) -> *mut NativeBenchmarkFixture;
+    /// Copy the vector or square operands and one integer target per
+    /// output. A null second operand is required for unary operations.
+    fn ec_benchmark_linear_new(
+        operation: c_int,
+        count: usize,
+        left: *const i64,
+        right: *const i64,
+        outputs: usize,
+        expected: *const i32,
     ) -> *mut NativeBenchmarkFixture;
     /// Retain one 3×3 or 4×4 integer matrix, or return null on failure.
     fn ec_benchmark_inverse_new(count: usize, values: *const i64) -> *mut NativeBenchmarkFixture;
@@ -321,6 +332,8 @@ impl PreparedBenchmark {
             (native, "ec_benchmark_triangle_new")
         } else if let Some(query) = vector_benchmark::VectorProjection::find(operation_id) {
             (query.native(), "ec_benchmark_vector_projection_new")
+        } else if let Some(query) = linear_benchmark::LinearProjection::find(operation_id) {
+            (query.native(), "ec_benchmark_linear_new")
         } else if let Some(input) = matrix_benchmark::inverse_input(operation_id) {
             // SAFETY: the complete square lives through the native copy.
             let native = unsafe { ec_benchmark_inverse_new(input.len(), input.as_ptr()) };

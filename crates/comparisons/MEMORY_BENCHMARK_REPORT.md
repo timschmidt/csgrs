@@ -1,5 +1,12 @@
 # exactCorelib / Hyper comprehensive memory comparison
 
+Archived vector sums, differences, cross products and matrix
+arithmetic, transposes and determinants projected only the one-shot
+CORE result. Both retained loops stopped at native objects.
+[Current measurements](INTEGRATION.md#vector-and-matrix-output-checks)
+check every projected entry. The determinant pivot limitation still
+applies. The aggregates below describe the archived runs.
+
 Archived wedge, area and volume measurements projected only the
 one-shot CORE result. The retained circle query used a prebuilt circle.
 The [current determinant fixtures](INTEGRATION.md#signed-measures-and-circle-queries)

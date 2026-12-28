@@ -37,6 +37,17 @@ ec_benchmark_fixture *ec_benchmark_vector_projection_new(size_t count, const int
                                                         const int64_t *right,
                                                         double low, double high);
 
+/* Copy count integers per operand and outputs expected entries.
+ * Vectors have 2 to 4 entries. Squares have 9 or 16 in row order.
+ * Add (0) and subtract (1) accept either. Cross (2) needs two triples.
+ * Multiply (3), transpose (4) and determinant (5) require squares.
+ * Pass null for right only for 4 and 5. Outputs equals count except
+ * for 5, which has one output. Invalid inputs or exceptions give null.
+ * Each iteration must project every entry to the specified integer. */
+ec_benchmark_fixture *ec_benchmark_linear_new(int operation, size_t count,
+                                             const int64_t *left, const int64_t *right,
+                                             size_t outputs, const int32_t *expected);
+
 /* Copy 9 or 16 row-major entries. Return null on malformed input or
  * construction failure. Each iteration normalizes the rational block
  * and fails on a zero divisor or a nonidentity product in either order. */

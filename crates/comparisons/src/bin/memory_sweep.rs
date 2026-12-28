@@ -1343,7 +1343,7 @@ const QUICK_OPERATION_IDS: &[&str] = &[
     "rational.multiply",
     "real.sqrt",
     "complex.multiply",
-    "vector3.cross",
+    "vector3.cross_projection",
     "matrix4.inverse_products",
     "geometry2.line_intersection.checked",
     "geometry3.triangle_intersects_triangle",
@@ -1708,6 +1708,13 @@ mod tests {
 
         let quick = parse_options(&["--quick".to_owned()]).unwrap();
         assert_eq!(quick.operations, QUICK_OPERATION_IDS);
+        assert_eq!(quick.operations.len(), 13);
+        for id in &quick.operations {
+            assert!(
+                default.operations.contains(id),
+                "retired quick workload {id}"
+            );
+        }
 
         let operations_only = parse_options(&["--operations-only".to_owned()]).unwrap();
         assert!(!operations_only.include_scaling);

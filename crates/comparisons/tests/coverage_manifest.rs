@@ -173,7 +173,7 @@ fn benchmark_operation_ids(source: &str) -> BTreeSet<String> {
     ids
 }
 
-/// Require the four timing targets and their shared relation and vector tables to cover
+/// Require the four timing targets and their shared relation, vector and matrix tables to cover
 /// the memory catalog exactly. Check that the target registers the table.
 #[test]
 fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
@@ -202,6 +202,14 @@ fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
         assert!(
             benchmark_ids.insert(query.id().to_owned()),
             "duplicate vector projection {}",
+            query.id()
+        );
+    }
+    assert!(benchmark_source.contains("for query in LINEAR_PROJECTIONS"));
+    for query in exactcore_hyper_comparison::linear_benchmark::LINEAR_PROJECTIONS {
+        assert!(
+            benchmark_ids.insert(query.id().to_owned()),
+            "duplicate linear projection {}",
             query.id()
         );
     }
@@ -457,6 +465,11 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
             "query.hyper_runner(POLICY)",
         ),
         (
+            "for query in LINEAR_PROJECTIONS {",
+            "linear_benchmark",
+            "query.hyper_runner()",
+        ),
+        (
             "for query in VECTOR_PROJECTIONS {",
             "vector_benchmark",
             "query.hyper_runner()",
@@ -623,6 +636,23 @@ fn checked_workloads_replace_archived_ids() {
         ("vector3.norm", "vector3.norm_projection"),
         ("vector4.dot", "vector4.dot_projection"),
         ("vector4.norm", "vector4.norm_projection"),
+        ("vector2.add", "vector2.add_projection"),
+        ("vector2.subtract", "vector2.subtract_projection"),
+        ("vector3.add", "vector3.add_projection"),
+        ("vector3.subtract", "vector3.subtract_projection"),
+        ("vector3.cross", "vector3.cross_projection"),
+        ("vector4.add", "vector4.add_projection"),
+        ("vector4.subtract", "vector4.subtract_projection"),
+        ("matrix3.add", "matrix3.add_projection"),
+        ("matrix3.subtract", "matrix3.subtract_projection"),
+        ("matrix3.multiply", "matrix3.multiply_projection"),
+        ("matrix3.transpose", "matrix3.transpose_projection"),
+        ("matrix3.determinant", "matrix3.determinant_projection"),
+        ("matrix4.add", "matrix4.add_projection"),
+        ("matrix4.subtract", "matrix4.subtract_projection"),
+        ("matrix4.multiply", "matrix4.multiply_projection"),
+        ("matrix4.transpose", "matrix4.transpose_projection"),
+        ("matrix4.determinant", "matrix4.determinant_projection"),
         ("matrix3.inverse", "matrix3.inverse_products"),
         ("matrix4.inverse", "matrix4.inverse_products"),
         ("polynomial.evaluate", "polynomial.horner_at_7"),

@@ -59,6 +59,24 @@ concurrent deallocation failure. The `memory-profile` feature remains separate
 from timed Criterion measurements. Existing ignored tests are retained known
 contract differences or failures; they do not count as passing comparisons.
 
+## Reproducing the CORE report
+
+[CORE_BUG_REPORT.md](CORE_BUG_REPORT.md) can be forwarded as one file.
+To repeat the probes, extract the C++ block in a scratch directory,
+then follow its Bash instructions. With the path to the saved report
+in `REPORT`, this command extracts the test program.
+
+```bash
+awk '/^```cpp$/{copy=1; next} /^```$/{copy=0} copy' "$REPORT" >core.cpp
+```
+
+For each new upstream finding, keep its ID stable, add a direct
+native example when safe, and record the tested revision, toolchain,
+expected result and actual result. Keep source-only concerns and
+contract questions distinct. Record any later successful retest
+beside the affected ID with its revision. Adapter errors and timing
+mismatches belong in the comparison records.
+
 ## Linear projections
 
 Use [the linear module](src/linear.rs) for small, serial differential
@@ -79,12 +97,53 @@ followed by retry. Native aborts remain outside the status contract.
 
 In [the linear tests](tests/linear_algebra.rs),
 `pivoted_observations_cannot_decide_singularity` checks an invertible
-signed permutation. CORE's augmented routine reports zero and returns
-a nonzero block. The exact determinant is one and both inverse products
+signed permutation. Both native routines report zero. The augmented
+routine returns a nonzero block. The exact determinant is one and both inverse products
 give the identity. The ignored equality test for the standalone
 determinant still fails on this same input. For the singular square
 [[1, 2], [2, 4]], the zero block also differs from the true adjugate
 [[4, −2], [−2, 1]].
+
+## Vector and matrix output checks
+
+[The table](src/linear_benchmark.rs) supplies all three paths
+with the same signed integer operands and expected entries.
+Use the [new IDs](../../docs/MIGRATIONS.md#vector-and-matrix-output-checks-2026-12-28)
+in Criterion and the memory worker. Quick mode includes
+`vector3.cross_projection`.
+
+- For sums and differences, compare corresponding entries in
+  storage order. The spatial cross product is left × right.
+  Its expected components are −3, 74 and 61.
+- Read squares in row order. For AB, entry (i,j) uses row i of
+  A and column j of B. Transpose reads only A. The determinant
+  probes require 28 for order three and 267 for order four.
+  Both remain `divergent-family` because the [pivot counterexample](#linear-projections)
+  survives outside these two inputs.
+
+Every call checks the entire binary64 projection against exactly
+representable integers. Missing, nonfinite or unequal entries fail
+the run. The one-shot adapter includes conversion and output
+transfer. The retained native and Hyper loops build exact inputs
+once and inspect each fresh result in place. Their costs include
+the checks. Agreement on these samples cannot establish a rounding
+rule for larger inputs.
+
+The [native constructor](cpp/exactcore_bench.h) copies two to four
+entries per vector or nine or sixteen per square. Only transpose
+and determinant omit the second operand. Supply one target per
+output entry, including one for a determinant. The one-shot
+[spatial cross product](cpp/exactcore_oracle.h) requires count 3.
+The caller must provide the declared storage. A pointer and count
+cannot establish the actual allocation length.
+
+For the archived arrays, the one-shot CORE call projected the
+result while Hyper returned a native object. Retained comparisons
+ended at objects on both sides. The [reporting rules](scripts/measurement-status.mjs)
+mark the adapter pairs `historical-mismatch` and the retained and
+memory pairs `historical-proxy`. The old determinant runs also
+had these boundaries. Their pivot limitation takes precedence
+in the report label.
 
 ## Signed measures and circle queries
 

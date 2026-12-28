@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Vector and matrix output checks (2026-12-28)
+
+In the comparison crate, pass 3 as the first argument to
+`ec_vector_cross3_projection`. A different count returns −1.
+The Rust function takes two triples as before.
+
+For both latency and memory runs, append `_projection` to the
+following operation names. For example, use `vector3.cross_projection`
+and `matrix4.multiply_projection`.
+
+| Prefix | Former suffixes |
+| --- | --- |
+| `vector2.`, `vector3.`, `vector4.` | `add`, `subtract` |
+| `vector3.` | `cross` |
+| `matrix3.`, `matrix4.` | `add`, `subtract`, `multiply`, `transpose`, `determinant` |
+
+`PreparedBenchmark::new` takes the new IDs. Native benchmark
+callers use `ec_benchmark_linear_new` with the inputs and targets
+from the [fixture table](../crates/comparisons/src/linear_benchmark.rs).
+The [measurement guide](../crates/comparisons/INTEGRATION.md#vector-and-matrix-output-checks)
+explains which historical results require qualification.
+
 ## Signed measures and circle queries (2026-12-28)
 
 In the comparison crate, import the five functions below from

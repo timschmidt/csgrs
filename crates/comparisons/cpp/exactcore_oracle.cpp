@@ -494,8 +494,8 @@ extern "C" int ec_vector_binary_projection(
 }
 
 extern "C" int ec_vector_cross3_projection(
-    const std::int64_t *left, const std::int64_t *right, double *out) {
-    if (!left || !right || !out) return -1;
+    std::size_t count, const std::int64_t *left, const std::int64_t *right, double *out) {
+    if (count != 3 || !left || !right || !out) return -1;
     return checked_query([&]() -> int {
         const auto a = comparison_linear::vector(left, 3);
         const auto b = comparison_linear::vector(right, 3);

@@ -6,6 +6,13 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+const arrays = [
+  ...[2, 3, 4].flatMap((n) => ["add", "subtract"].map((op) => "vector" + n + "." + op)),
+  "vector3.cross",
+  ...[3, 4].flatMap((n) => ["add", "subtract", "multiply", "transpose"]
+    .map((op) => "matrix" + n + "." + op)),
+];
+
 test("polynomial and geometric eligibility survives Criterion report generation", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "csgrs-criterion-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -13,6 +20,8 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     "matrix3.inverse": "historical-mismatch",
     "matrix4.inverse": "historical-mismatch",
     "matrix3.determinant": "divergent-family",
+    "matrix3.determinant_projection": "divergent-family",
+    "matrix4.determinant_projection": "divergent-family",
     "matrix4.determinant": "divergent-family",
     "matrix3.inverse_products": "divergent-family",
     "matrix4.inverse_products": "divergent-family",
@@ -96,6 +105,10 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     expected[id] = "historical-proxy";
     expected[id + "_projection"] = "adapted";
   }
+  for (const id of arrays) {
+    expected[id] = "historical-proxy";
+    expected[id + "_projection"] = "matched";
+  }
   for (const operation of Object.keys(expected)) {
     for (const implementation of ["exactCorelib", "exactCorelib-retained", "hypersolve"]) {
       const directory = path.join(root, operation, implementation, "new");
@@ -120,7 +133,7 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     });
     const { rows } = JSON.parse(output);
     const statuses = Object.fromEntries(rows.map((row) => [row.operation, row.semanticStatus]));
-    for (const id of [...vectors, ...measures]) {
+    for (const id of [...vectors, ...measures, ...arrays]) {
       expected[id] = tier === "adapter" ? "historical-mismatch" : "historical-proxy";
     }
     assert.deepEqual(statuses, {
@@ -152,6 +165,7 @@ test("both memory tables qualify archived polynomial and geometry workloads", ()
     check("matrix" + order + ".inverse", "historical-mismatch");
     check("matrix" + order + ".determinant", "divergent-family");
   }
+  for (const id of arrays) check(id, "historical-proxy");
   check("polynomial.derivative", "historical-proxy");
   check("polynomial.gcd", "historical-proxy");
   check("polynomial.square_free", "historical-proxy");

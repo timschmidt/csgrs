@@ -2,9 +2,11 @@
 // different queries. Other numbered runs often stopped at a classifier,
 // determinant or orientation without reducing it to the named result.
 export function measurementWarning(operation, tier = "retained") {
-  // Only the archived one-shot CORE call projected a scalar. Both
+  // Only the archived one-shot CORE call projected entries. Both
   // retained loops stopped at their native result objects.
-  if (/^vector[234]\.(dot|norm)$/.test(operation) ||
+  if (/^vector[234]\.(dot|norm|add|subtract)$/.test(operation) ||
+      operation === "vector3.cross" ||
+      /^matrix[34]\.(add|subtract|multiply|transpose)$/.test(operation) ||
       ["vector2.wedge", "geometry2.area", "geometry3.volume"].includes(operation)) {
     return tier === "adapter" ? "historical-mismatch" : "historical-proxy";
   }
@@ -14,7 +16,7 @@ export function measurementWarning(operation, tier = "retained") {
   // Archived CORE runs stopped at the raw block and scalar. Exact
   // product checks qualify the new fixtures, but the pivot defect remains.
   if (/^matrix[34]\.inverse$/.test(operation)) return "historical-mismatch";
-  if (/^matrix[34]\.(determinant|inverse_products)$/.test(operation)) return "divergent-family";
+  if (/^matrix[34]\.(determinant(_projection)?|inverse_products)$/.test(operation)) return "divergent-family";
 
   // Checked fixtures add result validation and retain all Rust inputs.
   // The family limitations also apply to the archived measurements.

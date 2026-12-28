@@ -86,8 +86,13 @@ unsafe extern "C" {
         right: *const i64,
         out: *mut f64,
     ) -> c_int;
-    /// Project a right-handed cross product of two integer triples.
-    fn ec_vector_cross3_projection(left: *const i64, right: *const i64, out: *mut f64) -> c_int;
+    /// Require count three for both inputs and the right-handed output.
+    fn ec_vector_cross3_projection(
+        count: usize,
+        left: *const i64,
+        right: *const i64,
+        out: *mut f64,
+    ) -> c_int;
     /// Write the square root of the sum of squares via CORE Expr.
     fn ec_vector_norm_projection(count: usize, values: *const i64, out: *mut f64) -> c_int;
     /// Write the projected square sum, difference or product in row order.
@@ -204,8 +209,9 @@ pub fn vector_binary_projection(
 pub fn vector_cross3_projection(left: [i64; 3], right: [i64; 3]) -> Result<[f64; 3], OracleError> {
     let mut out = [0.0; 3];
     // SAFETY: each array supplies exactly three entries.
-    let status =
-        unsafe { ec_vector_cross3_projection(left.as_ptr(), right.as_ptr(), out.as_mut_ptr()) };
+    let status = unsafe {
+        ec_vector_cross3_projection(left.len(), left.as_ptr(), right.as_ptr(), out.as_mut_ptr())
+    };
     finish("vector_cross3_projection", status, out)
 }
 
@@ -385,6 +391,35 @@ mod tests {
                 .status,
             -1
         );
+    }
+
+    /// A cross product consumes exactly three entries from each input.
+    /// A short or surplus count and null ranges leave all lanes intact.
+    #[test]
+    fn cross_requires_complete_triples() {
+        let input = [1, 2, 3, 4];
+        let mut out = [17.; 4];
+        let p = input.as_ptr();
+        let null = std::ptr::null();
+        // SAFETY: every nonnull buffer covers the declared count. The
+        // adapter rejects null ranges before reading or writing.
+        unsafe {
+            for count in [0, 1, 2, 4] {
+                assert_eq!(
+                    ec_vector_cross3_projection(count, p, p, out.as_mut_ptr()),
+                    -1
+                );
+                assert_eq!(out, [17.; 4]);
+            }
+            for (a, b) in [(null, p), (p, null)] {
+                assert_eq!(ec_vector_cross3_projection(3, a, b, out.as_mut_ptr()), -1);
+            }
+            assert_eq!(
+                ec_vector_cross3_projection(3, p, p, std::ptr::null_mut()),
+                -1
+            );
+        }
+        assert_eq!(out, [17.; 4]);
     }
 
     /// Invalid selectors must never become subtraction or multiplication.

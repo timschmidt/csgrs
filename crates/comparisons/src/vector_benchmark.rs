@@ -151,7 +151,7 @@ impl VectorProjection {
 }
 
 /// Convert every component of a fixed fixture with exactly N entries.
-fn lift<const N: usize>(values: &[i64]) -> [Real; N] {
+pub(super) fn lift<const N: usize>(values: &[i64]) -> [Real; N] {
     <[i64; N]>::try_from(values).unwrap().map(Real::from)
 }
 

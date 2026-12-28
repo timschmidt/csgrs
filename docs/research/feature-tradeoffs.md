@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Vector and matrix output checks (28 December 2026)
+
+**Keep shared binary inputs.** The [linear review](rustdoc-audit.md#vector-and-matrix-output-checks-28-december-2026)
+found that old retained loops stopped at native results. For 17
+workloads both libraries now check every projected component.
+The first checked native version captured both containers by
+value. Copying the callable copied each entry again. Constructing
+the pair once in shared storage lowered setup peaks for all 13
+binary cases at a cost of 24 or 32 additional live bytes per pair
+over the first checked version. Unary calls omit the second operand.
+
+These are tracked CORE payload bytes from isolated debug workers.
+The three columns for each measure show the archived workload at
+`ec5baaf90`, initial checked closures and final checked closures.
+
+| Workload | Live after setup | Setup peak |
+| --- | --- | --- |
+| Vector 2 sum | 352 → 360 → 384 | 456 → 560 → 464 |
+| Vector 3 cross | 480 → 492 → 516 | 624 → 776 → 616 |
+| Matrix 3 product | 1,232 → 1,260 → 1,292 | 1,393 → 2,048 → 1,292 |
+| Matrix 4 product | 2,088 → 2,144 → 2,176 | 2,361 → 3,520 → 2,176 |
+| Matrix 4 transpose | 2,088 → 1,120 → 1,120 | 2,362 → 2,224 → 2,224 |
+| Matrix 4 determinant | 2,088 → 1,060 → 1,040 | 2,364 → 2,104 → 2,080 |
+
+The smallest native sum still cost eight extra peak bytes against
+the archive. Hyper live fixture payload fell by 19–795 bytes.
+Across eight repetitions, allocation and reallocation traffic and
+peak growth stayed equal to the archived measurements for each
+library and operation. Native residuals were zero. Hyper residuals
+fell by 208 bytes for the order-three transpose and determinant,
+and held steady elsewhere. These are payload observations under the
+comparison worker's allocator. The new oracle and retained object
+text sections shrank by 58 and 2,149 bytes against the parent.
+Retained data shrank by 256 bytes. The shared version adds 394
+text bytes over the first checked version. These are development
+objects. No speed claim follows from the short reporting runs.
+
 ### Signed measures and circle queries (28 December 2026)
 
 **Keep the defining-triple guard and complete projections.** The

@@ -492,7 +492,8 @@ fn failed_pivot_block_is_not_an_adjugate() {
     assert_eq!(unit.output_block, [1.]);
 }
 
-/// The augmented routine can report zero alongside a nonzero block.
+/// Both native routines can report zero for an invertible input.
+/// The augmented routine also returns a nonzero block.
 /// Check the exact determinant and both inverse products independently
 /// on the original column-pivot counterexample.
 #[test]
@@ -500,6 +501,7 @@ fn pivoted_observations_cannot_decide_singularity() {
     let values = [0, 0, -1, 0, 1, 0, 1, 0, 0];
     let a = matrix3(values);
     assert_eq!(a.determinant(), r(1));
+    assert_eq!(bareiss_determinant_projection(&values), Ok(0.));
     let inverse = a.clone().inverse().unwrap();
     assert_eq!(&a * &inverse, Matrix3::identity());
     assert_eq!(&inverse * &a, Matrix3::identity());

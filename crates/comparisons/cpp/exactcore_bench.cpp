@@ -428,116 +428,36 @@ ec_benchmark_fixture *complex_fixture(const std::string &id) {
   return 0;
 }
 
-struct VectorState {
-  VectorT<CORE::BigRat> left;
-  VectorT<CORE::BigRat> right;
+// Construct the operands in their final storage. Copying a lambda that
+// captures CORE containers by value duplicates every entry at setup.
+template <typename Operand> struct BinaryInputs {
+  Operand a;
+  Operand b;
+  std::vector<std::int32_t> targets;
 
-  VectorState(const std::vector<std::int64_t> &left_values,
-              const std::vector<std::int64_t> &right_values)
-      : left(comparison_linear::vector(left_values.data(), static_cast<int>(left_values.size()))),
-        right(comparison_linear::vector(right_values.data(), static_cast<int>(right_values.size()))) {}
+  BinaryInputs(Operand (*load)(const std::int64_t *, int), int n,
+               const std::int64_t *left, const std::int64_t *right,
+               const std::int32_t *expected, std::size_t outputs)
+      : a(load(left, n)), b(load(right, n)), targets(expected, expected + outputs) {}
 };
 
-ec_benchmark_fixture *vector_fixture(const std::string &id) {
-  int dimension = 0;
-  if (begins_with(id, "vector2."))
-    dimension = 2;
-  if (begins_with(id, "vector3."))
-    dimension = 3;
-  if (begins_with(id, "vector4."))
-    dimension = 4;
-  if (dimension == 0)
-    return 0;
-
-  std::vector<std::int64_t> left;
-  std::vector<std::int64_t> right;
-  if (dimension == 2) {
-    left = std::vector<std::int64_t>{3, -4};
-    right = std::vector<std::int64_t>{7, 11};
-  } else if (dimension == 3) {
-    left = std::vector<std::int64_t>{3, -4, 5};
-    right = std::vector<std::int64_t>{7, 11, -13};
-  } else {
-    left = std::vector<std::int64_t>{3, -4, 5, -6};
-    right = std::vector<std::int64_t>{7, 11, -13, 17};
-  }
-  const std::shared_ptr<VectorState> state(new VectorState(left, right));
-  const std::string suffix = id.substr(8);
-  if (suffix == "add")
-    return fixture([state]() {
-      const VectorT<CORE::BigRat> result = state->left + state->right;
-      benchmark_observe(result);
-    });
-  if (suffix == "subtract")
-    return fixture([state]() {
-      const VectorT<CORE::BigRat> result = state->left - state->right;
-      benchmark_observe(result);
-    });
-  if (suffix == "cross" && dimension == 3)
-    return fixture([state]() {
-      const VectorT<CORE::BigRat> result = state->left.cross(state->right);
-      benchmark_observe(result);
-    });
-  return 0;
+// These small integral targets are exactly representable in binary64.
+// Check before discarding the result. NaN also fails the comparison.
+void observe_entry(const CORE::BigRat &entry, std::int32_t expected) {
+  const double value = entry.doubleValue();
+  if (value != expected)
+    throw std::runtime_error("unexpected linear projection");
+  benchmark_observe(value);
 }
 
-struct MatrixState {
-  MatrixT<CORE::BigRat> left;
-  MatrixT<CORE::BigRat> right;
-
-  MatrixState(const std::vector<std::int64_t> &left_values,
-              const std::vector<std::int64_t> &right_values,
-              int matrix_dimension)
-      : left(comparison_linear::matrix(left_values.data(), matrix_dimension)),
-        right(comparison_linear::matrix(right_values.data(), matrix_dimension)) {}
-};
-
-ec_benchmark_fixture *matrix_fixture(const std::string &id) {
-  int dimension = 0;
-  if (begins_with(id, "matrix3."))
-    dimension = 3;
-  if (begins_with(id, "matrix4."))
-    dimension = 4;
-  if (dimension == 0)
-    return 0;
-
-  const std::vector<std::int64_t> left =
-      dimension == 3 ? std::vector<std::int64_t>{2, -1, 3, 4, 0, 5, -2, 7, 1}
-                     : std::vector<std::int64_t>{2, 1, 0, 3, -1, 4,  2, 0,
-                                                 5, 0, 3, 1, 2,  -2, 1, 6};
-  const std::vector<std::int64_t> right =
-      dimension == 3 ? std::vector<std::int64_t>{1, 2, 0, -3, 4, 1, 5, -2, 6}
-                     : std::vector<std::int64_t>{1,  0, 2, -1, 3, 1, 0, 4,
-                                                 -2, 5, 1, 0,  0, 2, 3, 1};
-  const std::shared_ptr<MatrixState> state(
-      new MatrixState(left, right, dimension));
-  const std::string suffix = id.substr(8);
-  if (suffix == "add")
-    return fixture([state]() {
-      const MatrixT<CORE::BigRat> result = state->left + state->right;
-      benchmark_observe(result);
-    });
-  if (suffix == "subtract")
-    return fixture([state]() {
-      const MatrixT<CORE::BigRat> result = state->left - state->right;
-      benchmark_observe(result);
-    });
-  if (suffix == "multiply")
-    return fixture([state]() {
-      const MatrixT<CORE::BigRat> result = state->left * state->right;
-      benchmark_observe(result);
-    });
-  if (suffix == "transpose")
-    return fixture([state]() {
-      const MatrixT<CORE::BigRat> result = transpose(state->left);
-      benchmark_observe(result);
-    });
-  if (suffix == "determinant")
-    return fixture([state]() {
-      const CORE::BigRat result = state->left.determinant();
-      benchmark_observe(result);
-    });
-  return 0;
+void observe_square(const MatrixT<CORE::BigRat> &result,
+                    const std::vector<std::int32_t> &expected) {
+  const int n = result.dimension_1();
+  if (n != result.dimension_2() || static_cast<std::size_t>(n * n) != expected.size())
+    throw std::runtime_error("unexpected matrix shape");
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j)
+      observe_entry(result(i, j), expected[i * n + j]);
 }
 
 struct ThreePoints2 {
@@ -1397,10 +1317,6 @@ ec_benchmark_fixture *make_fixture(const std::string &id) {
     static const std::int64_t wedge[] = {0, 0, 3, -4, 7, 11};
     return determinant2_fixture(wedge, 61);
   }
-  if (ec_benchmark_fixture *result = vector_fixture(id))
-    return result;
-  if (ec_benchmark_fixture *result = matrix_fixture(id))
-    return result;
   if (ec_benchmark_fixture *result = geometry2_fixture(id))
     return result;
   if (ec_benchmark_fixture *result = geometry3_fixture(id))
@@ -1487,6 +1403,52 @@ ec_benchmark_vector_projection_new(std::size_t count, const std::int64_t *left,
     const auto b = comparison_linear::vector(right, n);
     return fixture([a, b, check]() {
       check(comparison_linear::dot_projection(a, b));
+    });
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+extern "C" ec_benchmark_fixture *
+ec_benchmark_linear_new(int operation, std::size_t count,
+                        const std::int64_t *left, const std::int64_t *right,
+                        std::size_t outputs, const std::int32_t *expected) {
+  const bool vector = count >= 2 && count <= 4;
+  const bool square = count == 9 || count == 16;
+  if (!left || !expected || (!vector && !square) || operation < 0 || operation > 5 ||
+      (operation == 2 && count != 3) || (operation >= 3 && !square) ||
+      (operation < 4) != (right != nullptr) || outputs != (operation == 5 ? 1 : count))
+    return nullptr;
+  try {
+    if (vector) {
+      const int n = static_cast<int>(count);
+      const auto state = std::make_shared<const BinaryInputs<VectorT<CORE::BigRat>>>(
+          comparison_linear::vector, n, left, right, expected, outputs);
+      return fixture([state, operation, n]() {
+        const auto &a = state->a;
+        const auto &b = state->b;
+        const auto result = operation == 0 ? a + b : operation == 1 ? a - b : a.cross(b);
+        if (result.dimension() != n)
+          throw std::runtime_error("unexpected vector dimension");
+        for (int i = 0; i < n; ++i) observe_entry(result[i], state->targets[i]);
+      });
+    }
+    const int n = count == 9 ? 3 : 4;
+    if (!right) {
+      const auto a = comparison_linear::matrix(left, n);
+      if (operation == 5) {
+        const auto target = expected[0];
+        return fixture([a, target]() { observe_entry(a.determinant(), target); });
+      }
+      const std::vector<std::int32_t> targets(expected, expected + outputs);
+      return fixture([a, targets]() { observe_square(transpose(a), targets); });
+    }
+    const auto state = std::make_shared<const BinaryInputs<MatrixT<CORE::BigRat>>>(
+        comparison_linear::matrix, n, left, right, expected, outputs);
+    return fixture([state, operation]() {
+      const auto &a = state->a;
+      const auto &b = state->b;
+      observe_square(operation == 0 ? a + b : operation == 1 ? a - b : a * b, state->targets);
     });
   } catch (...) {
     return nullptr;

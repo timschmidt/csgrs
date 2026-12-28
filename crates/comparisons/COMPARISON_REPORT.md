@@ -344,6 +344,8 @@ Evidence: [`tests/linear_algebra.rs`](tests/linear_algebra.rs) and the linear-al
 groups in [`benches/comparable.rs`](benches/comparable.rs).
 Vector and matrix comparisons observe binary64 projections. Small integer
 fixtures have exactly representable components. Larger inputs can lose bits.
+[Each checked workload](INTEGRATION.md#vector-and-matrix-output-checks)
+compares every projected entry against its expected integer.
 
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
@@ -351,11 +353,11 @@ fixtures have exactly representable components. Larger inputs can lose bits.
 | `complex-norm` | matched | squared modulus | `Complex::norm_squared` | Exact rational result agrees |
 | `vector-dot` | adapted | rational product sum | `Vector2/3/4::dot` | The pinned dot templates are ambiguous. The adapter projects the sum once. |
 | `vector-binary` | matched | vector addition/subtraction | fixed-vector operators | Components agree in dimensions 2, 3 and 4 |
-| `vector-cross` | matched | 3D cross product | `Vector3::cross` | Exact integer components agree |
+| `vector-cross` | matched | 3D cross product | `Vector3::cross` | Projected components agree on the fixed triples |
 | `vector-norm` | adapted | rational sum of squares and expression root | fixed-vector norm APIs | Includes zero and a 65,536-component native regression. The paired projections cover dimensions 2–4. |
 | `matrix-determinant` | divergent | fraction-free Bareiss determinant | `Matrix3/4::determinant` | Ordinary samples agree, but exactCore returns the wrong result when a required column pivot is not the current column |
 | `matrix-binary` | matched | matrix addition/subtraction/multiplication | `Matrix3/4` operators | Row-major 3×3 and 4×4 results agree |
-| `matrix-transpose` | matched | matrix transpose | `Matrix3/4::transpose` | Exact entries agree |
+| `matrix-transpose` | matched | matrix transpose | `Matrix3/4::transpose` | Projected entries agree in row order |
 | `matrix-adjugate-inverse` | divergent | augmented Bareiss scalar and unscaled block | `Matrix3/4::inverse` | The [active pivot test](INTEGRATION.md#linear-projections) gives zero for an invertible signed permutation. A singular input can lose all cofactors. Even a nonzero divisor can [fail the exact product check](INTEGRATION.md#verified-inverse-products). |
 
 The determinant regression uses the matrix `[0,0,-1; 0,1,0; 1,0,0]`. exactCore's
@@ -474,6 +476,11 @@ Enabled by feature `path`. Evidence: [`tests/paths.rs`](tests/paths.rs) and
 | `path-contained-segment` | divergent | Minimum center-to-segment distance minus radius | `ExplicitCircularArc::intersect_segment` | The active disk_penetration_preserves_distinct_segment_boundary_contacts regression checks zero, one and two boundary hits at the same negative sign. |
 
 ## Divergence, adaptation and hazard dossier
+
+The [running CORE bug report](CORE_BUG_REPORT.md) rechecks findings
+against an identified revision without the adapter. It also covers
+plane distances and constructors and the vector template failures.
+The dossier below records the original comparison scope.
 
 Impact labels describe likely mathematical/API consequences, not a security score.
 Source references point to the audited local checkout; line numbers are recorded so

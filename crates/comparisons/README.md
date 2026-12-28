@@ -262,7 +262,9 @@ project signed determinants to binary64.
 [Vector and matrix queries](INTEGRATION.md#linear-projections) observe
 binary64 projections, even for rational results. The [scalar vector
 benchmarks](INTEGRATION.md#vector-scalar-projections) check the
-projected dot product or norm in every iteration. The [inverse
+projected dot product or norm in every iteration. [Vector and matrix
+workloads](INTEGRATION.md#vector-and-matrix-output-checks) check
+every projected entry, including the scalar determinant. The [inverse
 check](INTEGRATION.md#verified-inverse-products) uses both exact
 matrix products independently of those projections.
 Algebraic/transcendental values and Euclidean distances are compared
@@ -278,6 +280,10 @@ study: output richness, lazy evaluation, caching, precision policy, and
 algorithmic contracts can differ, as detailed in the retained report.
 
 ## Findings captured as regressions
+
+The [CORE bug report](CORE_BUG_REPORT.md) is a standalone document
+for upstream maintainers. It includes a C++ reproducer, the tested
+revision, observed results and questions about the intended contracts.
 
 The passing tests establish agreement over the manifest's matched rows. The
 active witnesses and ignored regressions preserve the observed differences.

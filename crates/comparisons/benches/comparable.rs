@@ -1,17 +1,14 @@
 //! Criterion latency comparisons for the default operation families.
 //! The benchmark group runs the registration functions below. Some
 //! pairs capture different amounts of work, including result conversion.
-//! Scalar vector, relation and triangle fixtures check their expected answers on each call.
+//! Vector, matrix, relation and triangle fixtures check their expected answers on each call.
 
 use std::cmp::Ordering;
 use std::hint::black_box;
 
 use criterion::Criterion;
-use exactcore_hyper_comparison::linear::{
-    InverseCheck, MatrixBinary, VectorBinary, bareiss_determinant_projection,
-    bareiss_inverse_projection, matrix_binary_projection, matrix_transpose_projection,
-    vector_binary_projection, vector_cross3_projection,
-};
+use exactcore_hyper_comparison::linear::{InverseCheck, bareiss_inverse_projection};
+use exactcore_hyper_comparison::linear_benchmark::LINEAR_PROJECTIONS;
 use exactcore_hyper_comparison::lines::{
     Line2IntersectionProjection, line2_intersection_projection,
 };
@@ -37,7 +34,7 @@ use exactcore_hyper_comparison::{
     polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
     rational_unary,
 };
-use hyperlattice::{Complex, Point3, Vector2, Vector3, Vector4};
+use hyperlattice::{Complex, Point3};
 use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
 use hyperreal::{Rational, Real, RealSign};
 
@@ -282,22 +279,17 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
         );
     }
 
+    for query in LINEAR_PROJECTIONS {
+        pair(
+            criterion,
+            query.id(),
+            || query.oracle(),
+            query.hyper_runner(),
+        );
+    }
+
     let left2 = vectors::LEFT2;
     let right2 = vectors::RIGHT2;
-    let a2 = Vector2::new(left2.map(r));
-    let b2 = Vector2::new(right2.map(r));
-    pair(
-        criterion,
-        "vector2.add",
-        || vector_binary_projection(VectorBinary::Add, &left2, &right2).unwrap(),
-        || &a2 + &b2,
-    );
-    pair(
-        criterion,
-        "vector2.subtract",
-        || vector_binary_projection(VectorBinary::Subtract, &left2, &right2).unwrap(),
-        || &a2 - &b2,
-    );
     pair(
         criterion,
         "vector2.wedge_projection",
@@ -308,78 +300,8 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
         checks::wedge(),
     );
 
-    let left3 = vectors::LEFT3;
-    let right3 = vectors::RIGHT3;
-    let a3 = Vector3::new(left3.map(r));
-    let b3 = Vector3::new(right3.map(r));
-    pair(
-        criterion,
-        "vector3.add",
-        || vector_binary_projection(VectorBinary::Add, &left3, &right3).unwrap(),
-        || &a3 + &b3,
-    );
-    pair(
-        criterion,
-        "vector3.subtract",
-        || vector_binary_projection(VectorBinary::Subtract, &left3, &right3).unwrap(),
-        || &a3 - &b3,
-    );
-    pair(
-        criterion,
-        "vector3.cross",
-        || vector_cross3_projection(left3, right3).unwrap(),
-        || a3.cross(&b3),
-    );
-
-    let left4 = vectors::LEFT4;
-    let right4 = vectors::RIGHT4;
-    let a4 = Vector4::new(left4.map(r));
-    let b4 = Vector4::new(right4.map(r));
-    pair(
-        criterion,
-        "vector4.add",
-        || vector_binary_projection(VectorBinary::Add, &left4, &right4).unwrap(),
-        || &a4 + &b4,
-    );
-    pair(
-        criterion,
-        "vector4.subtract",
-        || vector_binary_projection(VectorBinary::Subtract, &left4, &right4).unwrap(),
-        || &a4 - &b4,
-    );
-
     let left3m = matrices::LEFT3;
-    let right3m = matrices::RIGHT3;
     let a3m = matrix3(left3m);
-    let b3m = matrix3(right3m);
-    for (id, operation) in [
-        ("matrix3.add", MatrixBinary::Add),
-        ("matrix3.subtract", MatrixBinary::Subtract),
-        ("matrix3.multiply", MatrixBinary::Multiply),
-    ] {
-        pair(
-            criterion,
-            id,
-            || matrix_binary_projection(operation, &left3m, &right3m).unwrap(),
-            || match operation {
-                MatrixBinary::Add => &a3m + &b3m,
-                MatrixBinary::Subtract => &a3m - &b3m,
-                MatrixBinary::Multiply => &a3m * &b3m,
-            },
-        );
-    }
-    pair(
-        criterion,
-        "matrix3.transpose",
-        || matrix_transpose_projection(&left3m).unwrap(),
-        || a3m.transpose(),
-    );
-    pair(
-        criterion,
-        "matrix3.determinant",
-        || bareiss_determinant_projection(&left3m).unwrap(),
-        || a3m.determinant(),
-    );
     pair(
         criterion,
         "matrix3.inverse_products",
@@ -391,37 +313,7 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     );
 
     let left4m = matrices::LEFT4;
-    let right4m = matrices::RIGHT4;
     let a4m = matrix4(left4m);
-    let b4m = matrix4(right4m);
-    for (id, operation) in [
-        ("matrix4.add", MatrixBinary::Add),
-        ("matrix4.subtract", MatrixBinary::Subtract),
-        ("matrix4.multiply", MatrixBinary::Multiply),
-    ] {
-        pair(
-            criterion,
-            id,
-            || matrix_binary_projection(operation, &left4m, &right4m).unwrap(),
-            || match operation {
-                MatrixBinary::Add => &a4m + &b4m,
-                MatrixBinary::Subtract => &a4m - &b4m,
-                MatrixBinary::Multiply => &a4m * &b4m,
-            },
-        );
-    }
-    pair(
-        criterion,
-        "matrix4.transpose",
-        || matrix_transpose_projection(&left4m).unwrap(),
-        || a4m.transpose(),
-    );
-    pair(
-        criterion,
-        "matrix4.determinant",
-        || bareiss_determinant_projection(&left4m).unwrap(),
-        || a4m.determinant(),
-    );
     pair(
         criterion,
         "matrix4.inverse_products",

@@ -1,0 +1,230 @@
+# CORE bug report
+
+Tested 28 December 2026 against [NYU-Courant-Institute/exactCorelib at e9b4e4af](https://github.com/NYU-Courant-Institute/exactCorelib/tree/e9b4e4af404e657d74741d0e1e6fb18ab19e0838/trunk).
+All source paths below are relative to `trunk`. The reproducer at
+the end uses the upstream C++ API directly. It requires no Rust
+code or comparison adapter.
+
+**Status at this revision.** On x86-64 Linux with GCC 14.2.0,
+the serial reproducer found 31 failed checks and passed two
+controls. Several checks exercise the same underlying problem.
+Two separate template instantiations failed to compile. Two
+invalid-input probes exited the calling process. The table IDs
+match the program output. The counts include the contract questions
+below. All results refer to the pinned revision.
+
+## Arithmetic
+
+| ID | Input and call | Expected | Observed |
+| --- | --- | --- | --- |
+| M1 | Rows (0,0,−1), (0,1,0), (1,0,0) | Determinant +1 | `determinant()` and `bareissInverse()` both return 0 |
+| M2 | Identity with the first two columns swapped | Determinant −1 | Both return +1 |
+| M3 | A with rows (0,1), (2,3) | Determinant −2 and an adjugate B satisfying AB = det(A)I | `bareissInverse` returns 3 and (AB)₀₀ differs from 3 |
+| R1 | `res(x²−2, 3)` | 3² = 9 | 3 |
+| R2 | `res(x³+2, x²)` | 2² = 4 from the double root at zero | 2 |
+
+**M1–M3.** In `inc/CORE/linearAlgebraT.h` around lines 617–733,
+the standalone call requests n−1 steps. Pivot search fails when
+the candidate index reaches the step count, before examining the
+last column. Elimination tracks a column permutation internally.
+The two return paths read a fixed diagonal slot without reconciling
+that permutation or its parity. M3 shows why testing only for a
+nonzero divisor is insufficient.
+
+**R1–R2.** In `inc/CORE/poly/Poly.h` around lines 1527–1562, the
+constant cases return a signed coefficient. The comment above
+`res` specifies a power of the coefficient. A sign convention
+alone cannot explain either magnitude.
+
+**V1.** In the same linear algebra header, GCC finds two
+`dotProduct` candidates at lines 91 and 364. The friend declaration
+uses the enclosing scalar type for the return value. The free
+template uses its own type parameter. This also breaks
+`VectorT<CORE::Expr>::norm()` at line 304. The two compile-only
+commands below isolate the calls.
+
+## Geometry
+
+Intersection dimensions below use −1 for empty, 0 for a point,
+1 for a line or nontrivial segment and 2 for a plane.
+
+| ID | Expected | Observed and source |
+| --- | --- | --- |
+| L1 | Two coincident x-axes intersect in dimension 1 | −1. `ext/geom2d/line2d.cpp:100` checks parallelism first. |
+| S1 | A closed singleton at x = 1 meets [0,3] in one point | Dimension 1 in both 2D and 3D. See `ext/geom2d/segment2d.cpp:120` and `ext/geom3d/segment3d.cpp:142`. |
+| S2 | Opening a directed segment preserves its direction flag | Both flags become false. `setOpen` in `inc/CORE/geom2d/segment2d.h:89` writes the old open flag to the direction field. |
+| P1 | The xy-plane coincides with itself, and meets the yz-plane in a line | The equal pair is disjoint and the transverse pair coincident. `ext/geom3d/plane3d.cpp:84–90,168–176` tests for a nonzero cross product and equal displacements. |
+| P2 | First coefficient of (1,2,3,4) is 1 | `coeffients()[0]` returns 4. All four writes in `plane3d.cpp:72–81` target slot zero. |
+| P3 | Distance to z = 0 is 1 for a parallel line or segment at z = 1, and 0 for one crossing the plane | Both overloads give 0 and 1 respectively. `plane3d.cpp:133–144` uses the intersection dimension as a Boolean. |
+| P4 | Point (0,1,0) and the x-axis define a nontrivial plane | Both point-plus-line and point-plus-segment constructors produce trivial planes. `plane3d.cpp:49–59` constructs temporaries in the constructor bodies. |
+| T1 | (2,0,0) lies beyond the finite edge of the unit right triangle | `contains` returns true. `ext/geom3d/triangle3d.cpp:39–57` accepts a zero orientation without checking the edge bounds. |
+| T2 | Translating the triangle and exterior query (2,2,0) by (0,0,1) preserves exteriority | `inside` changes from false to true and `contains` returns true after translation. `triangle3d.cpp:39–77` uses the normal as a fixed viewpoint. Here the translated plane contains that viewpoint. |
+| T3 | A distant coplanar segment and a triangle in a separate parallel plane both miss the unit triangle | Both `do_intersect` calls return true. `triangle3d.cpp:92–106,168–181` treats dimension −1 as true. |
+
+## Contract questions
+
+- **L2**. With (0,0) → (1,0) and query (0,1), the free orientation
+  returns +1 and the line member returns −1. Is the reversed sign
+  intentional? See `inc/CORE/geom2d/line2d.h:82–83` and
+  `ext/geom2d/line2d.cpp:65–73`.
+- **G1**. `Polygon3d::verify()` rejects three noncollinear vertices.
+  The warning says there are fewer than three. Should triangles
+  be valid polygons? See `ext/geom3d/polygon3d.cpp:208–229`.
+- **C1**. The three-point `Circle2d` constructor exits with status 1
+  for collinear or repeated defining points, as seen in separate
+  processes. Could the API offer a recoverable failure or document
+  that callers must check orientation first? See
+  `ext/geom2d/circle2d.cpp:25–32`.
+
+## Ownership concerns from source review
+
+These cases are excluded from the executable checks.
+
+- **C2**. In `ext/geom2d/circle2d.cpp:35–74`, the default constructor
+  leaves the two owning pointers unset, the destructor conditionally
+  deletes them, and assignment copies the pointers. The center-based
+  constructors also leave the orientation field unset. Please review
+  initialization and copy ownership together.
+- **T4**. The single-point case in
+  `ext/geom3d/triangle3d.cpp:299–317` returns a point owned by a local
+  polygon. Its destructor releases the nodes, whose destructors
+  release the points. See `ext/geom3d/polygon3d.cpp:38–55` and
+  `PointNode` in `inc/CORE/geom3d/polygon3d.h`. Please clarify
+  ownership and ensure the result survives the return.
+
+## Reproduction
+
+Use the specified checkout with GMP and MPFR development files
+installed. Save the C++ block below as `core.cpp` in a scratch
+directory. Set `EXACTCORE_ROOT` to the checkout's `trunk` directory.
+Build in Bash with these commands.
+
+```bash
+set -u
+root=$(cd "$EXACTCORE_ROOT" && pwd)
+flags=(-std=c++11 -O3 -DNDEBUG -DCORE_DEBUG -Dgnu -DCORE_LEVEL=3
+       -Wno-deprecated-declarations -I"$root/inc" -I"$root/ext")
+sources=("$root"/src/{MpfrIO,CoreDefs,CoreAux}.cpp
+         "$root"/src/gmpxx/{isfuns,ismpz,ismpq,ismpf}.cc
+         "$root"/ext/{linearAlgebra,geometry2d,geometry3d}.cpp)
+g++ "${flags[@]}" core.cpp "${sources[@]}" -lmpfr -lgmp -o core-check
+```
+
+Run the following commands individually in the same shell.
+The ordinary test returns 1 if any check fails. Run the two
+constructor probes separately because the process exits inside
+CORE. The last two commands should compile on a corrected build.
+
+```bash
+./core-check
+./core-check flat
+./core-check repeat point
+g++ "${flags[@]}" -DCHECK_DOT -fsyntax-only core.cpp
+g++ "${flags[@]}" -DCHECK_NORM -fsyntax-only core.cpp
+```
+
+```cpp
+#include <iostream>
+#include <CORE/CORE.h>
+#include <CORE/geometry2d.h>
+#include <CORE/geometry3d.h>
+#include <CORE/linearAlgebraT.h>
+#include <CORE/poly/Poly.h>
+#undef double
+#undef long
+
+static int failures = 0;
+
+template<class T>
+void check(const char* label, const T& actual, int expected) {
+    const bool passed = actual == expected;
+    failures += !passed;
+    std::cout << (passed ? "PASS " : "FAIL ") << label
+              << " got " << actual << " expected " << expected << '\n';
+}
+
+int main(int argc, char**) {
+    using R = CORE::BigRat;
+    using M = MatrixT<R>;
+    using Z = CORE::BigInt;
+    using P = CORE::Polynomial<Z>;
+#ifdef CHECK_DOT
+    VectorT<R> a(3), b(3);
+    (void)dotProduct(a,b);
+#endif
+#ifdef CHECK_NORM
+    VectorT<CORE::Expr> v(3);
+    (void)v.norm();
+#endif
+    const Point2d o(0,0), x(1,0), y(0,1);
+    if (argc > 1) {
+        Circle2d invalid(o, x, argc == 2 ? Point2d(2,0) : o);
+        return 0;
+    }
+
+    R entries[] = {0,0,-1, 0,1,0, 1,0,0};
+    M a3(3,3,entries), b3(3);
+    check("M1 determinant", a3.determinant(), 1);
+    check("M1 augmented", a3.bareissInverse(&b3), 1);
+    R swap[] = {0,1,0, 1,0,0, 0,0,1};
+    M s(3,3,swap);
+    check("M2 determinant", s.determinant(), -1);
+    check("M2 augmented", s.bareissInverse(&b3), -1);
+    R entries2[] = {0,1, 2,3};
+    M a2(2,2,entries2), b2(2);
+    const R scale = a2.bareissInverse(&b2);
+    check("M3 augmented", scale, -2);
+    check("M3 (A times block)[0,0] equals scale",
+          (a2*b2)(0,0) == scale, 1);
+
+    Z f[] = {-2,0,1}, c[] = {3}, g[] = {2,0,0,1}, h[] = {0,0,1};
+    check("R1 constant", CORE::res(P(2,f),P(0,c)), 9);
+    check("R2 repeated root", CORE::res(P(3,g),P(2,h)), 4);
+
+    const Line2d axis(o,x), same(x,Point2d(3,0));
+    check("L1 coincident lines", axis.intersects(same), 1);
+    check("L2 free turn", orientation2d(o,x,y), 1);
+    check("L2 line turn", axis.orientation(y), 1);
+    Segment2d seg(o,Point2d(3,0)), point(x,x);
+    check("S1 singleton 2D", seg.intersects(point), 0);
+    seg.setDirected(true);
+    seg.setOpen(true);
+    check("S2 open", seg.isOpen(), 1);
+    check("S2 directed", seg.isDirected(), 1);
+
+    const Point3d O(0,0,0), X(1,0,0), Y(0,1,0), Z1(0,0,1);
+    check("S1 singleton 3D", Segment3d(O,Point3d(3,0,0)).intersects(Segment3d(X,X)), 0);
+    const Plane3d xy(O,X,Y), yz(O,Y,Z1);
+    check("P1 equal", xy.isCoincident(xy), 1);
+    check("P1 equal dimension", xy.intersects(xy), 2);
+    check("P1 transverse", xy.isCoincident(yz), 0);
+    check("P1 transverse dimension", xy.intersects(yz), 1);
+    const auto coeff = Plane3d(1,2,3,4).coeffients();
+    check("P2 first coefficient", coeff[0], 1);
+    delete[] coeff;
+    const Point3d high(1,0,1), low(0,0,-1);
+    check("P3 parallel line", xy.distance(Line3d(Z1,high)), 1);
+    check("P3 crossing line", xy.distance(Line3d(Z1,low)), 0);
+    check("P3 parallel segment", xy.distance(Segment3d(Z1,high)), 1);
+    check("P3 crossing segment", xy.distance(Segment3d(Z1,low)), 0);
+    check("P4 point and line trivial", Plane3d(Y,Line3d(O,X)).isTrivial(), 0);
+    check("P4 point and segment trivial", Plane3d(Y,Segment3d(O,X)).isTrivial(), 0);
+
+    const Triangle3d t(O,X,Y), u(Z1,Point3d(1,0,1),Point3d(0,1,1));
+    check("T1 edge extension", t.contains(Point3d(2,0,0)), 0);
+    check("T2 before translation", t.inside(Point3d(2,2,0)), 0);
+    check("T2 translated interior", u.inside(Point3d(2,2,1)), 0);
+    check("T2 translated containment", u.contains(Point3d(2,2,1)), 0);
+    check("T3 segment", t.do_intersect(Segment3d(Point3d(8,8,0),Point3d(9,8,0))), 0);
+    check("T3 triangles", t.do_intersect(u), 0);
+    Polygon3d polygon;
+    polygon.addPoint(O);
+    polygon.addPoint(X);
+    polygon.addPoint(Y);
+    const bool valid = polygon.verify();
+    std::cout << '\n';
+    check("G1 three vertices", valid, 1);
+    std::cout << failures << " failed checks\n";
+    return failures != 0;
+}
+```

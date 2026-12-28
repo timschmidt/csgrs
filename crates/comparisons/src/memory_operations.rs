@@ -7,14 +7,15 @@
 use std::cmp::Ordering;
 use std::hint::black_box;
 
-use hyperlattice::{Complex, Vector2, Vector3, Vector4};
+use hyperlattice::Complex;
 use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
 use hypermesh::MeshContext;
 use hyperreal::{Rational, Real, RealSign};
 
 use crate::determinant_benchmark as checks;
+use crate::linear_benchmark::LinearProjection;
 use crate::matrix_benchmark::{self as matrices, matrix3, matrix4};
-use crate::vector_benchmark::{self as vectors, VectorProjection};
+use crate::vector_benchmark::VectorProjection;
 use crate::{
     COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
     cubic_benchmark, curve_benchmark, mesh_benchmark, mesh_benchmark::p3, path_benchmark,
@@ -47,8 +48,7 @@ impl HyperMemoryOperation {
         let runner = rational_runner(id)
             .or_else(|| real_runner(id))
             .or_else(|| complex_runner(id))
-            .or_else(|| vector_runner(id))
-            .or_else(|| matrix_runner(id))
+            .or_else(|| linear_runner(id))
             .or_else(|| relation_runner(id))
             .or_else(|| geometry2_runner(id))
             .or_else(|| geometry3_runner(id))
@@ -278,9 +278,9 @@ fn complex_runner(id: &str) -> Option<Runner> {
     None
 }
 
-/// Select a fixed integer vector pair by dimension. The validated operation
-/// selects arithmetic, dot product, norm, planar wedge or spatial cross product.
-fn vector_runner(id: &str) -> Option<Runner> {
+/// Use the timing closures for every projected vector or matrix result.
+/// Inverse cases require both exact identity products.
+fn linear_runner(id: &str) -> Option<Runner> {
     if id == "vector2.wedge_projection" {
         return Some(measured(checks::wedge()));
     }
@@ -290,80 +290,17 @@ fn vector_runner(id: &str) -> Option<Runner> {
             black_box(run());
         }));
     }
-    let (prefix, operation) = id.split_once('.')?;
-    let operation = operation.to_owned();
-    match prefix {
-        "vector2" => {
-            let left = Vector2::new(vectors::LEFT2.map(r));
-            let right = Vector2::new(vectors::RIGHT2.map(r));
-            Some(Box::new(move || match operation.as_str() {
-                "add" => drop(black_box(&left + &right)),
-                "subtract" => drop(black_box(&left - &right)),
-                _ => unreachable!(),
-            }))
-        }
-        "vector3" => {
-            let left = Vector3::new(vectors::LEFT3.map(r));
-            let right = Vector3::new(vectors::RIGHT3.map(r));
-            Some(Box::new(move || match operation.as_str() {
-                "add" => drop(black_box(&left + &right)),
-                "subtract" => drop(black_box(&left - &right)),
-                "cross" => drop(black_box(left.cross(&right))),
-                _ => unreachable!(),
-            }))
-        }
-        "vector4" => {
-            let left = Vector4::new(vectors::LEFT4.map(r));
-            let right = Vector4::new(vectors::RIGHT4.map(r));
-            Some(Box::new(move || match operation.as_str() {
-                "add" => drop(black_box(&left + &right)),
-                "subtract" => drop(black_box(&left - &right)),
-                _ => unreachable!(),
-            }))
-        }
-        _ => None,
+    if let Some(query) = LinearProjection::find(id) {
+        return Some(query.hyper_runner());
     }
-}
-
-/// Retain square matrices of order three or four for arithmetic, transpose,
-/// determinant or inversion. Inverse runs check both products each time.
-fn matrix_runner(id: &str) -> Option<Runner> {
-    let (prefix, operation) = id.split_once('.')?;
-    let operation = operation.to_owned();
-    match prefix {
-        "matrix3" => {
+    match id {
+        "matrix3.inverse_products" => {
             let left = matrix3(matrices::LEFT3);
-            if operation == "inverse_products" {
-                return Some(Box::new(move || {
-                    drop(black_box(matrices::inverse_products3(&left)))
-                }));
-            }
-            let right = matrix3(matrices::RIGHT3);
-            Some(Box::new(move || match operation.as_str() {
-                "add" => drop(black_box(&left + &right)),
-                "subtract" => drop(black_box(&left - &right)),
-                "multiply" => drop(black_box(&left * &right)),
-                "transpose" => drop(black_box(left.transpose())),
-                "determinant" => drop(black_box(left.determinant())),
-                _ => unreachable!(),
-            }))
+            Some(measured(move || matrices::inverse_products3(&left)))
         }
-        "matrix4" => {
+        "matrix4.inverse_products" => {
             let left = matrix4(matrices::LEFT4);
-            if operation == "inverse_products" {
-                return Some(Box::new(move || {
-                    drop(black_box(matrices::inverse_products4(&left)))
-                }));
-            }
-            let right = matrix4(matrices::RIGHT4);
-            Some(Box::new(move || match operation.as_str() {
-                "add" => drop(black_box(&left + &right)),
-                "subtract" => drop(black_box(&left - &right)),
-                "multiply" => drop(black_box(&left * &right)),
-                "transpose" => drop(black_box(left.transpose())),
-                "determinant" => drop(black_box(left.determinant())),
-                _ => unreachable!(),
-            }))
+            Some(measured(move || matrices::inverse_products4(&left)))
         }
         _ => None,
     }

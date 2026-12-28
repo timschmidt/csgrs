@@ -64539,6 +64539,99 @@ Local evidence branch `rustdoc-signed-measures-20261228` at
 `6213e08bc5b8d5f710ab4809ce55e10343cff87d` retains `docs/evidence/2026-12-28-signed-measures`
 (101 files, 402,823 bytes, digest `d12de1a3d02193606127da6fdbb656d354c614a63073d508ea45c4f68098ddb0`).
 
+## Vector and matrix output checks (28 December 2026)
+
+Followed [signed measures](#signed-measures-and-circle-queries-28-december-2026)
+through the remaining vector and matrix projections. Under P6,
+P28–30 and P35–37, the comparison harness owns its native buffers,
+fixture checks and reporting. This change concerns integer inputs
+and projected observations on the fixed comparison fixtures.
+
+**Reproduction.** On `ec5baaf90`, the one-shot CORE path projected
+the output of 17 operations while Hyper stopped at a vector, matrix
+or scalar. Neither retained loop checked each projected answer.
+Two new analyzer tests failed on the old classifications. Ran the
+ignored matrix pivot equality test separately. CORE gave zero on
+an invertible signed permutation of determinant one. Added the
+standalone observation beside the augmented one in the active
+regression in `crates/comparisons/tests/linear_algebra.rs`.
+
+Reviewed the array paths in `crates/comparisons/src/linear.rs`,
+`crates/comparisons/cpp/exactcore_oracle.cpp` and
+`crates/comparisons/cpp/exactcore_oracle.h`. Followed rational
+input conversion and output order through
+`crates/comparisons/cpp/linear_inputs.h`, CORE's
+`inc/CORE/linearAlgebraT.h` and the comparison callers. The
+cross-product entry now requires three components per range.
+Tested malformed calls and sentinels, and reviewed allocation
+refusals and retries in `crates/comparisons/tests/native_allocations.cpp`
+and `crates/comparisons/tests/oracle_storage.rs`. C callers still
+own the validity of the declared ranges.
+
+Reviewed all of `crates/comparisons/src/linear_benchmark.rs`,
+including macro expansions, operand order, every target, invalid
+shape cases and wrong-answer tests. Checked
+`crates/comparisons/src/vector_benchmark.rs` and
+`crates/comparisons/src/matrix_benchmark.rs` for the shared lifts.
+Followed setup through `crates/comparisons/src/lib.rs` and
+`crates/comparisons/cpp/exactcore_bench.h`. The first checked
+version of `crates/comparisons/cpp/exactcore_bench.cpp` copied
+both operands into a closure and then copied the closure.
+Shared binary inputs lowered setup peaks on all 13 binary
+workloads at a small live cost. See the [measurements](feature-tradeoffs.md#vector-and-matrix-output-checks-28-december-2026).
+
+Read the linear registration and execution paths in
+`crates/comparisons/benches/comparable.rs`,
+`crates/comparisons/src/memory_operations.rs`,
+`crates/comparisons/src/operation_catalog.rs` and
+`crates/comparisons/src/bin/memory_sweep.rs`. Checked the
+[replacement IDs](../MIGRATIONS.md#vector-and-matrix-output-checks-2026-12-28)
+against `crates/comparisons/tests/coverage_manifest.rs`.
+The manifest test caught an omitted ignored-test reference in
+`crates/comparisons/coverage/comparable-api.tsv`. Restored the
+reference with the specific test name. Checked
+`crates/comparisons/scripts/measurement-status.mjs` and
+`crates/comparisons/scripts/test-analyze-criterion.mjs` on
+both timing tiers and both memory reports. The determinant
+family remains divergent. Historical aggregates retain their
+old inputs. See the [guide](../../crates/comparisons/INTEGRATION.md#vector-and-matrix-output-checks).
+
+**Upstream record.** Reviewed `crates/comparisons/CORE_BUG_REPORT.md`
+as a self-contained maintainer report. Rebuilt its embedded
+C++ program using the sources at `e9b4e4af404e657d74741d0e1e6fb18ab19e0838`
+without the Rust or C comparison adapters. The upstream checks
+produced 31 discrepancies including contract questions, two
+passing controls, two ambiguous overload errors in separate
+compilations and two process exits on invalid circle inputs.
+These counts include multiple observations of shared causes.
+New direct cases include parallel and crossing line and segment
+distances to a plane, two trivial plane constructors, coefficient
+access, the open flag and polygon verification. Source-only
+ownership concerns were kept separate. Linked the report from
+`crates/comparisons/README.md` and `crates/comparisons/COMPARISON_REPORT.md`.
+
+**Validation.** Serialized comparison tests passed 213 with
+18 ignored under all features and 171 with 13 ignored by default.
+Targeted release tests passed 87 with one ignored. Passed 417
+benchmark smoke cases, all 13 quick workloads on both sides,
+20 Node and 26 Python tests including an optimized repeat,
+all-target all-feature comparison Clippy with warnings denied,
+formatting, 14 interval and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 492 library declarations, 35 fields, 42 private and
+34 public derived methods and links on 357 private and 205
+public pages. Checked 152 worker declarations, 49 fields, 19
+derived methods and links on 76 pages. Checked test and benchmark
+JSON and matched 102 registrations across five targets. Matched
+115 integration digests and 1,265 documented block locals.
+Of 103,467 parsed declarations, 101,661 had literal documentation,
+1,803 used inner module documentation and three included READMEs.
+Semantic review remains open.
+
+Local evidence branch `rustdoc-linear-projections-20261228` at
+`7752004ae189ead6082261a56a2d8f9f69a5f145` retains `docs/evidence/2026-12-28-linear-projections`
+(118 files, 613,212 bytes, digest `0501adc607a9a55990bdd2071397a35f335d212c679df291ce73d7ebc504bdb4`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64549,11 +64642,14 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [signed measures](#signed-measures-and-circle-queries-28-december-2026)
-into vector addition, subtraction and cross products, then matrix
-addition, subtraction, multiplication and transpose. Check inputs
-and output buffers in `crates/comparisons/src/linear.rs` and
-`crates/comparisons/cpp/exactcore_bench.cpp`.
+actually run for each adapter. Follow [linear output checks](#vector-and-matrix-output-checks-28-december-2026)
+into complex arithmetic, including parsing, division by zero,
+paired output and retained operations in `crates/comparisons/src/lib.rs`,
+`crates/comparisons/cpp/exactcore_oracle.cpp` and
+`crates/comparisons/cpp/exactcore_bench.cpp`. Keep the
+[CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
+current with independently reproduced upstream findings. Keep
+adapter failures separate.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

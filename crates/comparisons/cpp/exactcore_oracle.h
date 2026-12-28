@@ -57,7 +57,8 @@ int ec_complex_norm_squared(const char *real, const char *imag, OracleTextReceiv
 int ec_vector_dot_projection(size_t count, const int64_t *left, const int64_t *right, double *out);
 int ec_vector_binary_projection(int operation, size_t count, const int64_t *left,
                                 const int64_t *right, double *out);
-int ec_vector_cross3_projection(const int64_t *left, const int64_t *right, double *out);
+/* All three buffers must hold exactly count entries. Only 3 is valid. */
+int ec_vector_cross3_projection(size_t count, const int64_t *left, const int64_t *right, double *out);
 /* Sum squares exactly without a recursive expression chain. Counts above
  * UINT32_MAX return -6 before access. Only the final root is projected. */
 int ec_vector_norm_projection(size_t count, const int64_t *values, double *out);
