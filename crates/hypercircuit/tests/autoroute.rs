@@ -1277,6 +1277,39 @@ fn negotiated_router_rips_up_conflicts_and_emits_hyperpath_geometry() {
     assert!(html.html.contains("id=\"pass\""));
     assert!(html.html.contains("data-conflicts=\""));
     assert!(html.html.contains("ArrowRight"));
+    // A replay is ordered by the retained states, even when two entries
+    // share a pass label. The second state has no visible paths or conflicts.
+    let mut repeated = report.clone();
+    repeated.iteration_states.truncate(2);
+    let second = &mut repeated.iteration_states[1];
+    second.iteration = 0;
+    second.nets.clear();
+    second.conflicts.clear();
+    let replay = repeated.replay_html(&layout, Default::default()).unwrap();
+    assert_eq!(replay.rendered_iterations, 2);
+    assert_eq!(replay.rendered_edges, first_svg.rendered_edges);
+    assert_eq!(replay.rendered_conflicts, first_svg.rendered_conflicts);
+    assert_eq!(
+        repeated.iteration_svg(&layout, Default::default()).unwrap(),
+        first_svg
+    );
+    // A later retained pass must still be checked even when its label
+    // repeats. A failed pass cannot leave a partial HTML artifact.
+    let mut overflow = repeated.iteration_states[0].conflicts[0].clone();
+    overflow.geometry = hypercircuit::NegotiatedRouteConflictGeometry::DiagonalCell {
+        lower_left: Point2::new("-1e308".parse().unwrap(), Real::zero()),
+        upper_right: Point2::new("1e308".parse().unwrap(), Real::one()),
+        layer: TraceLayer(0),
+    };
+    repeated.iteration_states[1].conflicts.push(overflow);
+    assert_eq!(
+        repeated
+            .replay_html(&layout, Default::default())
+            .unwrap_err(),
+        NegotiatedRouteSvgError::Pcb(hypercircuit::PcbSvgError::NonFinite(
+            "diagonal-cell.width".into()
+        ))
+    );
     let mut empty = report.clone();
     empty.iteration_states.clear();
     assert_eq!(

@@ -354,6 +354,11 @@ engines. Their policies and reports retain grid topology, refinements, passes,
 expansions, conflicts, failures, differential-pair evidence, via styles,
 and regional rules. `iteration_svg` and `replay_html` render that evidence.
 
+For board SVGs and routing previews, inspect `PcbSvgProjection` to see
+the binary64 inputs to drawing arithmetic. The requested decimal places
+control only the audit text. Placement and bounds use binary64, so keep
+the native layout for measurements and clearance checks.
+
 Use `RoutingSolution::quality_report` for straight centerline measurements.
 Both the report and its per-net entries offer `terminal_mst_length()`.
 The Euclidean minimum spanning tree uses only terminal centers.

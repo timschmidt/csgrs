@@ -3,6 +3,9 @@
 
 #![cfg(all(feature = "geometry", feature = "interchange", feature = "lceda"))]
 
+#[path = "support/arc.rs"]
+mod arc;
+
 use hypercircuit::{
     AdapterKind, BoardId, BoardOutline, Circuit, CircuitId, FabricationPackage,
     KiCadExportOmission, KiCadExportOptions, KiCadImportOptions, KiCadImportReport,
@@ -354,27 +357,24 @@ fn collinear_copper_projection_requires_more_digits() {
 
 /// Certified endpoints can lack a structural cross sign. The clockwise
 /// bend stays in the first quadrant and the complementary turn crosses
-/// the third. Verify the direction after round trip at sufficient precision.
+/// the third. Verify SVG flags and the KiCad round trip at sufficient precision.
 #[test]
 fn chord_selects_the_sweep_without_a_cached_cross_sign() {
-    let unit = |x: Real| Point2::new(x.clone().sqrt().unwrap(), (Real::one() - x).sqrt().unwrap());
     for direction in [ArcDirection::Ccw, ArcDirection::Cw] {
         let (circuit, mut board) = fixture();
-        let arc = ExplicitCircularArc::new(
-            p(0, 0),
-            Real::one(),
-            unit("0.5".parse().unwrap()),
-            unit("0.500001".parse().unwrap()),
-            direction,
-            hyperlimit::PredicatePolicy::STRICT,
-        )
-        .unwrap();
+        let arc = arc::algebraic_bend(direction);
         assert!(arc.facts().has_certified_endpoints());
         assert_eq!(
             arc.facts().sweep_class,
             hyperpath::ExplicitArcSweepClass::Unknown
         );
         board.routes[0].segments = vec![arc.into()];
+        let preview = board.to_svg(&circuit, Default::default()).unwrap();
+        let flags = match direction {
+            ArcDirection::Ccw => "1 1",
+            ArcDirection::Cw => "0 0",
+        };
+        assert!(preview.svg.contains(&format!(" A 1 1 0 {flags} ")));
         let exported = board
             .export_kicad(&circuit, KiCadExportOptions { decimal_places: 16 })
             .unwrap();

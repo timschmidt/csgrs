@@ -65139,6 +65139,71 @@ Local evidence branch `rustdoc-routing-numbers-20261228` at
 `28789c25b3e01f1543b38bf7c41f930be5671133` retains `docs/evidence/2026-12-28-routing-numbers`
 (74 files, 289,203 bytes, digest `46f179bd72a6df3c185b06c0540d745abdbac42017389ddb8ff99091c67ac386`).
 
+## PCB preview projections (28 December 2026)
+
+Followed [routing numbers](#routing-json-numbers-28-december-2026)
+through `crates/hypercircuit/src/preview.rs`. Read the public
+options, projection records, reports and failures, replay viewer,
+board and pass rendering, private geometry, placement, serialization
+and bounds. Checked callers in the board and routing examples,
+CLI and integration tests. Reviewed the changed assertions in
+`tests/autoroute.rs`, `tests/preview.rs` and `tests/curved_routing.rs`
+and the shared `crates/hypercircuit/tests/support/arc.rs` in that crate.
+
+**Evidence and contract.** Under P6, P19, P27, P29–30 and P35–37,
+the preview owns finite drawing arithmetic on a validated PCB or
+retained routing states with their matching layout. These artifacts
+are for inspection. The exact model remains the source for decisions.
+On `e9ad74584`, seven projection regressions and one replay test
+failed. The original preview accepted an unresolved origin as zero,
+overflowed a view extent, pad center and hatch pitch, and drew a
+vanishing drill. It reversed an east-to-north turn and selected a
+short sweep for a long algebraic arc. Two states with the same label
+replayed the first twice, reporting 24 edges instead of 12.
+
+**Repair.** Read source values through checked binary64 rounding with
+even ties and a −4096 refinement floor. Keep source display, bits and
+audit decimal separate. Return original scalar failures and reject
+nonfinite drawing results, lost required sizes and merged partial arc
+endpoints. Check both placement and post-conversion arithmetic. The
+floor gives no total work or memory bound. Rounding can still lose
+separation. Replay consumes each state directly in storage order.
+
+With board coordinates unchanged, increasing the angle takes
+(20, 15) to (15, 20) around (15, 15) in a quarter turn. This
+requires the positive [SVG sweep flag](https://www.w3.org/TR/SVG2/paths.html#PathDataEllipticalArcCommands).
+Use Hyperpath's source classification, resolving a missing sign
+with Hyperlimit on the retained radial cross. Keep an undecided
+result typed. Checked both directions through SVG and KiCad,
+full turns, cancellation and retry, overflow, underflow and
+failure in a later replay pass. See the
+[migration](../MIGRATIONS.md#pcb-preview-projections-2026-12-28)
+and [paired debug measurements](feature-tradeoffs.md#pcb-preview-projections-28-december-2026).
+The local changes do not alter the upstream CORE report.
+
+**Validation.** Passed 158 layout tests and 344 all-feature
+library, integration and documentation tests, including curved
+outlines and routes, CLI export, materialization, release workflow
+and stitching. Ran advanced routing and review bundle examples,
+parsed three SVGs and matched the replay frame to its standalone
+document. Passed workspace formatting, all-feature all-target
+Hypercircuit Clippy with warnings denied, 14 interval and 15
+Rustdoc tool tests. Full CI waived.
+
+Checked 775 root re-exports, 9,728 declarations, 4,740 fields,
+3,165 private and 2,980 public derived methods and links on
+1,702 private and 863 public pages. Checked private layout,
+geometry and DRC builds separately and matched 290 compiled
+test registrations across five targets. Matched 115 integration
+digests and all 1,266 block locals. Of 103,670 parsed declarations,
+101,854 had literal documentation, 1,813 used inner module docs
+and three included READMEs. Repository-wide semantic review
+remains open.
+
+Local evidence branch `rustdoc-pcb-projection-20261228` at
+`4351b3c27c9e7fb607b7c614abed770ebb75a85d` retains `docs/evidence/2026-12-28-pcb-projection`
+(64 files, 264,804 bytes, digest `52d8b8fe3794925e192ffbaeef93f89de93b622b37b832db06fd2157e1030812`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65158,10 +65223,12 @@ Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
 current with independently reproduced upstream findings. Keep
 adapter failures separate.
-Follow [routing projections](#routing-json-numbers-28-december-2026)
-into `crates/hypercircuit/src/preview.rs`. Check the lossy source
-conversion, transformed geometry, view bounds and the distinction
-between audit text and emitted coordinates in SVG and replay HTML.
+Follow [PCB previews](#pcb-preview-projections-28-december-2026)
+into mixed route strokes, cubic flatness and circular subdivision
+in `crates/hypercircuit/src/materialize.rs`. Check source conversion
+failures and finite arithmetic through the fabrication consumer
+in `crates/hypercircuit/src/fabrication.rs`. Keep display, exact
+materialization and fabrication error contracts separate.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

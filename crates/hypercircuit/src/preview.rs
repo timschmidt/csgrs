@@ -1,14 +1,21 @@
 //! Review retained boards and negotiated paths in SVG and HTML.
 //!
-//! Coordinates pass through binary64. The audit records each input
-//! projection, while placement, trigonometry and view bounds use finite
-//! arithmetic. Derived values can overflow or lose small separations.
-//! Keep the native source for decisions about clearance and topology.
+//! Each consumed source scalar rounds to nearest binary64 with ties to even.
+//! Conversion uses a −4096 refinement floor, without a total work or memory
+//! limit. The audit retains the bits and a separate fixed-point display.
+//! Placement, trigonometry and bounds use binary64. Nonfinite results and
+//! vanished required dimensions fail before publication. Nearby points
+//! can still coincide. SVG and HTML give no clearance or topology guarantee.
+//!
+//! SVG uses the board coordinates directly. The positive Y axis points down
+//! on screen, so an increasing mathematical angle appears clockwise. The
+//! [SVG sweep flag](https://www.w3.org/TR/SVG2/paths.html#PathDataEllipticalArcCommands)
+//! describes increasing angles in the supplied coordinates.
 
 use std::fmt::{Display, Formatter, Write};
 
 use hyperlattice::Point2;
-use hyperpath::{ArcDirection, ExplicitArcSweepClass, TraceLayer};
+use hyperpath::{ArcDirection, ExplicitArcSweepClass, ExplicitCircularArc, TraceLayer};
 use hyperreal::Real;
 
 use crate::{
@@ -44,11 +51,14 @@ impl Default for PcbSvgOptions {
 pub struct PcbSvgProjection {
     /// Semantic source field.
     pub field: String,
-    /// Display text of the source scalar before projection.
-    pub source: String,
-    /// Fixed-point spelling of the projected source scalar at the requested
-    /// precision. SVG primitives can use different formatting or transformed values.
-    pub emitted: String,
+    /// Source display for inspection. Retain the native model for exact replay.
+    pub source_display: String,
+    /// Nearest-even input to display arithmetic, before any placement transform.
+    /// Recover the signed value with [`f64::from_bits`].
+    pub binary64_bits: u64,
+    /// Fixed-point audit text at the requested precision. SVG attributes use
+    /// binary64 display formatting and can include subsequent transforms.
+    pub audit_decimal: String,
 }
 
 /// Native PCB SVG artifact and its numeric projection audit.
@@ -56,14 +66,14 @@ pub struct PcbSvgProjection {
 pub struct PcbSvgReport {
     /// Standalone SVG document.
     pub svg: String,
-    /// Every exact-to-finite coordinate or dimension projection.
+    /// Every consumed source projection, including angles and repeated fields.
     pub projections: Vec<PcbSvgProjection>,
 }
 
 /// Native negotiated-routing iteration SVG policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NegotiatedRouteSvgOptions {
-    /// Zero-based retained router pass.
+    /// Zero-based pass label. A single-frame query takes the first match.
     pub iteration: usize,
     /// Fractional digits per projection record, from 1 through 65,535.
     /// Storage grows with this count. SVG coordinates use binary64 display formatting.
@@ -101,7 +111,7 @@ pub struct NegotiatedRouteSvgReport {
     pub rendered_conflicts: usize,
     /// Typed failures retained by this pass.
     pub failures: usize,
-    /// Every exact-to-finite coordinate projection.
+    /// Every source projection consumed while preparing the frame.
     pub projections: Vec<PcbSvgProjection>,
 }
 
@@ -146,7 +156,7 @@ pub struct NegotiatedRouteHtmlReport {
     pub rendered_conflicts: usize,
     /// Typed failures across every pass.
     pub failures: usize,
-    /// Every exact-to-finite coordinate projection across every pass.
+    /// Ordered source projections concatenated across retained passes.
     pub projections: Vec<PcbSvgProjection>,
 }
 
@@ -215,11 +225,37 @@ pub enum PcbSvgError {
         /// Requested fractional digits per scalar.
         usize,
     ),
-    /// An exact scalar had no finite display projection.
+    /// Checked conversion to finite binary64 failed for a source scalar.
+    Projection {
+        /// Source coordinate, angle or dimension being read.
+        field: String,
+        /// Original failure, including overflow, unresolved zero or exhaustion.
+        source: hyperreal::Problem,
+    },
+    /// A derived coordinate, angle or dimension overflowed in display arithmetic.
     NonFinite(
-        /// Source field whose conversion failed.
+        /// Derived quantity whose binary64 result was not finite.
         String,
     ),
+    /// A required positive extent vanished in binary64.
+    CollapsedDimension(
+        /// Dimension or parent feature that would be invisible.
+        String,
+    ),
+    /// Distinct arc endpoints became a single SVG position.
+    CollapsedArc(
+        /// Route or boundary segment that would disappear.
+        String,
+    ),
+    /// A strict radial cross sign was unavailable for an unclassified arc.
+    UndecidedSweep {
+        /// Segment requiring the large-arc decision.
+        field: String,
+        /// Refinement requested by the predicate.
+        needed: hyperlimit::RefinementNeed,
+        /// Last stage reached by Hyperlimit.
+        stage: hyperlimit::Escalation,
+    },
     /// No exterior contour was available for review bounds.
     Empty,
 }
@@ -236,6 +272,23 @@ impl Display for PcbSvgError {
                     "PCB preview requires 1 to 65535 decimal places, got {places}"
                 )
             }
+            Self::Projection { field, source } => {
+                write!(formatter, "PCB projection {field}: {source}")
+            }
+            Self::CollapsedDimension(field) => {
+                write!(formatter, "collapsed PCB dimension: {field}")
+            }
+            Self::CollapsedArc(field) => {
+                write!(formatter, "coincident projected endpoints: {field}")
+            }
+            Self::UndecidedSweep {
+                field,
+                needed,
+                stage,
+            } => write!(
+                formatter,
+                "undecided sweep at {field} ({stage:?}, {needed:?})"
+            ),
             Self::NonFinite(field) => write!(formatter, "non-finite PCB field: {field}"),
             Self::Empty => formatter.write_str("PCB layout has no renderable exterior"),
         }
@@ -243,10 +296,11 @@ impl Display for PcbSvgError {
 }
 
 impl std::error::Error for PcbSvgError {
-    /// Expose the stitching failure that prevented publication.
+    /// Expose the scalar or stitching failure that prevented publication.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Stitching(error) => Some(error),
+            Self::Projection { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -254,7 +308,8 @@ impl std::error::Error for PcbSvgError {
 
 impl NegotiatedRouteReport {
     /// Embed an SVG per retained pass, aggregate visible counts and keep every
-    /// projection in pass order. Reject empty histories or any failed frame.
+    /// projection in storage order, including states with repeated iteration
+    /// labels. Reject empty histories or any failed frame.
     /// The caller supplies the matching board. All frames reside in memory.
     pub fn replay_html(
         &self,
@@ -266,14 +321,12 @@ impl NegotiatedRouteReport {
         }
         let mut views = Vec::with_capacity(self.iteration_states.len());
         for state in &self.iteration_states {
-            views.push(self.iteration_svg(
+            views.push(self.render_iteration(
+                state,
                 layout,
-                NegotiatedRouteSvgOptions {
-                    iteration: state.iteration,
-                    decimal_places: options.decimal_places,
-                    margin: options.margin,
-                    layer: options.layer,
-                },
+                Projector::new(options.decimal_places)?,
+                options.margin,
+                options.layer,
             )?);
         }
         let rendered_edges = views.iter().map(|view| view.rendered_edges).sum();
@@ -362,7 +415,7 @@ show(0);
         })
     }
 
-    /// Draw the first retained state matching the requested iteration.
+    /// Draw the first retained state matching the requested iteration label.
     /// Filter planar edges by layer, transitions by either endpoint and via
     /// conflicts by inclusive span. Count every failure regardless of layer.
     /// Reject invalid precision before selecting the pass. Missing states,
@@ -373,12 +426,25 @@ show(0);
         layout: &PcbLayout,
         options: NegotiatedRouteSvgOptions,
     ) -> Result<NegotiatedRouteSvgReport, NegotiatedRouteSvgError> {
-        let mut projector = Projector::new(options.decimal_places)?;
+        let projector = Projector::new(options.decimal_places)?;
         let state = self
             .iteration_states
             .iter()
             .find(|state| state.iteration == options.iteration)
             .ok_or(NegotiatedRouteSvgError::UnknownIteration(options.iteration))?;
+        self.render_iteration(state, layout, projector, options.margin, options.layer)
+    }
+
+    /// Render this state directly. A replay must not look it up again by
+    /// label because the label need not uniquely identify a retained state.
+    fn render_iteration(
+        &self,
+        state: &crate::NegotiatedRouteIterationState,
+        layout: &PcbLayout,
+        mut projector: Projector,
+        margin: usize,
+        layer_filter: Option<TraceLayer>,
+    ) -> Result<NegotiatedRouteSvgReport, NegotiatedRouteSvgError> {
         if layout.outline.exterior.segments().is_empty() {
             return Err(PcbSvgError::Empty.into());
         }
@@ -392,11 +458,7 @@ show(0);
             .collect::<Result<Vec<_>, _>>()?;
         let mut bounds = Bounds::default();
         include_contour_bounds(&mut bounds, &exterior);
-        let margin = options.margin as f64;
-        let min_x = bounds.min_x - margin;
-        let min_y = bounds.min_y - margin;
-        let width = bounds.max_x - bounds.min_x + 2.0 * margin;
-        let height = bounds.max_y - bounds.min_y + 2.0 * margin;
+        let [min_x, min_y, width, height] = bounds.view_box(margin)?;
         let mut svg = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{min_x} {min_y} {width} {height}\" data-iteration=\"{}\" data-status=\"{:?}\">\n",
             state.iteration, self.status
@@ -404,14 +466,14 @@ show(0);
         writeln!(
             svg,
             "<path d=\"{}\" fill=\"#171b24\" stroke=\"#8a93a5\" stroke-width=\"0.35\"/>",
-            svg_contour_path(&exterior)
+            svg_contour_path(&exterior)?
         )
         .expect("writing to String cannot fail");
         for cutout in &cutouts {
             writeln!(
                 svg,
                 "<path d=\"{}\" fill=\"#ffffff\" stroke=\"#8a93a5\" stroke-width=\"0.35\"/>",
-                svg_contour_path(cutout)
+                svg_contour_path(cutout)?
             )
             .expect("writing to String cannot fail");
         }
@@ -422,7 +484,7 @@ show(0);
                     let first = &edge[0];
                     let second = &edge[1];
                     if first.layer == second.layer {
-                        if options.layer.is_some_and(|layer| layer != first.layer) {
+                        if layer_filter.is_some_and(|layer| layer != first.layer) {
                             continue;
                         }
                         let start = projector.point(
@@ -454,8 +516,7 @@ show(0);
                         )
                         .expect("writing to String cannot fail");
                     } else {
-                        if options
-                            .layer
+                        if layer_filter
                             .is_some_and(|layer| layer != first.layer && layer != second.layer)
                         {
                             continue;
@@ -492,7 +553,7 @@ show(0);
                 .join(",");
             match &conflict.geometry {
                 NegotiatedRouteConflictGeometry::Node { center, layer } => {
-                    if options.layer.is_some_and(|selected| selected != *layer) {
+                    if layer_filter.is_some_and(|selected| selected != *layer) {
                         continue;
                     }
                     let center = projector.point(
@@ -507,7 +568,7 @@ show(0);
                     .expect("writing to String cannot fail");
                 }
                 NegotiatedRouteConflictGeometry::Segment { start, end, layer } => {
-                    if options.layer.is_some_and(|selected| selected != *layer) {
+                    if layer_filter.is_some_and(|selected| selected != *layer) {
                         continue;
                     }
                     let start = projector.point(
@@ -530,7 +591,7 @@ show(0);
                     upper_right,
                     layer,
                 } => {
-                    if options.layer.is_some_and(|selected| selected != *layer) {
+                    if layer_filter.is_some_and(|selected| selected != *layer) {
                         continue;
                     }
                     let lower_left = projector.point(
@@ -554,8 +615,8 @@ show(0);
                         layer.0,
                         lower_left.0.min(upper_right.0),
                         lower_left.1.min(upper_right.1),
-                        (upper_right.0 - lower_left.0).abs(),
-                        (upper_right.1 - lower_left.1).abs(),
+                        positive_extent((upper_right.0 - lower_left.0).abs(), "diagonal-cell.width")?,
+                        positive_extent((upper_right.1 - lower_left.1).abs(), "diagonal-cell.height")?,
                     )
                     .expect("writing to String cannot fail");
                 }
@@ -564,9 +625,7 @@ show(0);
                     start_layer,
                     end_layer,
                 } => {
-                    if options
-                        .layer
-                        .is_some_and(|layer| layer < *start_layer || layer > *end_layer)
+                    if layer_filter.is_some_and(|layer| layer < *start_layer || layer > *end_layer)
                     {
                         continue;
                     }
@@ -622,9 +681,12 @@ impl PcbLayout {
     /// Check the audit precision before validating the board.
     /// The copper filter uses placed layers. An unknown local pad layer
     /// returns [`PcbSvgError::InvalidLayout`] even in an overlay.
-    /// Draw authored zone boundaries and include realized stitching vias.
+    /// Include realized stitching vias.
     /// Placement origins stay visible on all layers. The projection log
     /// covers source scalars, excluding subsequent finite transforms.
+    /// Reject overflow, lost positive stroke or land dimensions and partial
+    /// arcs with coincident projected endpoints. Visible overlaps and small
+    /// gaps can still change. The zone graphics show authored boundaries.
     pub fn to_svg(
         &self,
         circuit: &Circuit,
@@ -667,7 +729,7 @@ impl PcbLayout {
             .filter(|route| options.layer.is_none_or(|layer| layer == route.layer))
         {
             let width =
-                projector.value(&format!("route.{}.width", route.id.as_str()), &route.width)?;
+                projector.dimension(&format!("route.{}.width", route.id.as_str()), &route.width)?;
             let segments = route
                 .segments
                 .iter()
@@ -683,26 +745,10 @@ impl PcbLayout {
                             segment.end(),
                         )?,
                     }),
-                    crate::PcbRouteSegment::CircularArc(arc) => Ok(RenderedRouteSegment::Arc {
-                        center: projector.point(
-                            &format!("route.{}.segment[{index}].center", route.id.as_str()),
-                            arc.center(),
-                        )?,
-                        radius: projector.value(
-                            &format!("route.{}.segment[{index}].radius", route.id.as_str()),
-                            arc.radius(),
-                        )?,
-                        start: projector.point(
-                            &format!("route.{}.segment[{index}].start", route.id.as_str()),
-                            arc.start(),
-                        )?,
-                        end: projector.point(
-                            &format!("route.{}.segment[{index}].end", route.id.as_str()),
-                            arc.end(),
-                        )?,
-                        sweep: arc.direction() != ArcDirection::Ccw,
-                        sweep_class: arc.facts().sweep_class,
-                    }),
+                    crate::PcbRouteSegment::CircularArc(arc) => projector.arc(
+                        &format!("route.{}.segment[{index}]", route.id.as_str()),
+                        arc,
+                    ),
                     crate::PcbRouteSegment::CubicBezier(bezier) => {
                         Ok(RenderedRouteSegment::CubicBezier {
                             start: projector.point(
@@ -738,15 +784,15 @@ impl PcbLayout {
         }) {
             let center =
                 projector.point(&format!("via.{}.center", via.id.as_str()), &via.center)?;
-            let diameter = projector.value(
+            let land_radius = projector.radius(
                 &format!("via.{}.land_diameter", via.id.as_str()),
                 &via.land_diameter,
             )?;
-            let drill = projector.value(
+            let drill_radius = projector.radius(
                 &format!("via.{}.drill_diameter", via.id.as_str()),
                 &via.drill_diameter,
             )?;
-            vias.push((via, center, diameter, drill));
+            vias.push((via, center, land_radius, drill_radius));
         }
         let mut placements = Vec::new();
         let mut placed_pads = Vec::new();
@@ -771,33 +817,42 @@ impl PcbLayout {
                 {
                     continue;
                 }
-                let local = projector.point(
-                    &format!(
-                        "placement.{}.pad.{}.center",
-                        placement.instance.as_str(),
-                        pad.id.as_str()
-                    ),
-                    &pad.center,
-                )?;
-                let center = transform(local, origin, rotation, placement.side);
                 let field = format!(
                     "placement.{}.pad.{}",
                     placement.instance.as_str(),
                     pad.id.as_str()
                 );
+                let center_field = format!("{field}.center");
+                let local = projector.point(&center_field, &pad.center)?;
+                let center = finite_point(
+                    transform(local, origin, rotation, placement.side),
+                    &center_field,
+                )?;
                 let pad_rotation =
                     projector.value(&format!("{field}.rotation"), &pad.rotation_degrees)?;
                 let rendered_rotation = match placement.side {
                     BoardSide::Front => rotation + pad_rotation,
                     BoardSide::Back => rotation - pad_rotation,
                 };
+                let place_offset = |offset| {
+                    let offset = rotate(offset, pad_rotation);
+                    finite_point(
+                        transform(
+                            (local.0 + offset.0, local.1 + offset.1),
+                            origin,
+                            rotation,
+                            placement.side,
+                        ),
+                        &field,
+                    )
+                };
                 let shape = match &pad.shape {
                     PadShape::Circle { diameter } => RenderedPadShape::Circle {
-                        diameter: projector.value(&format!("{field}.diameter"), diameter)?,
+                        radius: projector.radius(&format!("{field}.diameter"), diameter)?,
                     },
                     PadShape::Rectangle { width, height } => RenderedPadShape::Rectangle {
-                        width: projector.value(&format!("{field}.width"), width)?,
-                        height: projector.value(&format!("{field}.height"), height)?,
+                        width: projector.dimension(&format!("{field}.width"), width)?,
+                        height: projector.dimension(&format!("{field}.height"), height)?,
                         radius: 0.0,
                     },
                     PadShape::RoundedRectangle {
@@ -805,18 +860,18 @@ impl PcbLayout {
                         height,
                         corner_radius,
                     } => RenderedPadShape::Rectangle {
-                        width: projector.value(&format!("{field}.width"), width)?,
-                        height: projector.value(&format!("{field}.height"), height)?,
+                        width: projector.dimension(&format!("{field}.width"), width)?,
+                        height: projector.dimension(&format!("{field}.height"), height)?,
                         radius: projector
                             .value(&format!("{field}.corner_radius"), corner_radius)?,
                     },
                     PadShape::Obround { width, height } => {
-                        let width = projector.value(&format!("{field}.width"), width)?;
-                        let height = projector.value(&format!("{field}.height"), height)?;
+                        let width = projector.dimension(&format!("{field}.width"), width)?;
+                        let height = projector.dimension(&format!("{field}.height"), height)?;
                         RenderedPadShape::Rectangle {
                             width,
                             height,
-                            radius: width.min(height) / 2.0,
+                            radius: positive_extent(width.min(height) / 2.0, &field)?,
                         }
                     }
                     PadShape::Polygon { vertices } => {
@@ -826,43 +881,29 @@ impl PcbLayout {
                             .map(|(index, vertex)| {
                                 projector
                                     .point(&format!("{field}.vertex[{index}]"), vertex)
-                                    .map(|vertex| {
-                                        let vertex = rotate(vertex, pad_rotation);
-                                        transform(
-                                            (local.0 + vertex.0, local.1 + vertex.1),
-                                            origin,
-                                            rotation,
-                                            placement.side,
-                                        )
-                                    })
+                                    .and_then(place_offset)
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         RenderedPadShape::Polygon { points }
                     }
                 };
+                if let RenderedPadShape::Rectangle { width, height, .. } = &shape {
+                    if !rendered_rotation.is_finite() {
+                        return Err(PcbSvgError::NonFinite(format!("{field}.rotation")));
+                    }
+                    finite_point((center.0 - width / 2.0, center.1 - height / 2.0), &field)?;
+                }
                 let drill = match &pad.drill {
                     Some(DrillShape::Round { diameter }) => Some(RenderedDrill::Round {
-                        diameter: projector.value(&format!("{field}.drill"), diameter)?,
+                        radius: projector.radius(&format!("{field}.drill"), diameter)?,
                     }),
                     Some(DrillShape::Slot { start, end, width }) => {
                         let slot_start = projector.point(&format!("{field}.slot_start"), start)?;
                         let slot_end = projector.point(&format!("{field}.slot_end"), end)?;
-                        let slot_start = rotate(slot_start, pad_rotation);
-                        let slot_end = rotate(slot_end, pad_rotation);
                         Some(RenderedDrill::Slot {
-                            start: transform(
-                                (local.0 + slot_start.0, local.1 + slot_start.1),
-                                origin,
-                                rotation,
-                                placement.side,
-                            ),
-                            end: transform(
-                                (local.0 + slot_end.0, local.1 + slot_end.1),
-                                origin,
-                                rotation,
-                                placement.side,
-                            ),
-                            width: projector.value(&format!("{field}.slot_width"), width)?,
+                            start: place_offset(slot_start)?,
+                            end: place_offset(slot_end)?,
+                            width: projector.dimension(&format!("{field}.slot_width"), width)?,
                         })
                     }
                     None => None,
@@ -880,11 +921,7 @@ impl PcbLayout {
             placements.push((placement, origin));
         }
 
-        let margin = options.margin as f64;
-        let min_x = bounds.min_x - margin;
-        let min_y = bounds.min_y - margin;
-        let width = bounds.max_x - bounds.min_x + 2.0 * margin;
-        let height = bounds.max_y - bounds.min_y + 2.0 * margin;
+        let [min_x, min_y, width, height] = bounds.view_box(options.margin)?;
         let mut svg = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{min_x} {min_y} {width} {height}\">\n"
         );
@@ -896,7 +933,7 @@ impl PcbLayout {
                 angle_degrees,
             } = &zone.fill
             {
-                let line_width = projector.value(
+                let line_width = projector.dimension(
                     &format!("zone.{}.hatch.line_width", zone.id.as_str()),
                     line_width,
                 )?;
@@ -905,7 +942,10 @@ impl PcbLayout {
                     &format!("zone.{}.hatch.angle", zone.id.as_str()),
                     angle_degrees,
                 )?;
-                let pitch = line_width + gap;
+                let pitch = positive_extent(
+                    line_width + gap,
+                    &format!("zone.{}.hatch.pitch", zone.id.as_str()),
+                )?;
                 writeln!(
                     svg,
                     "<pattern id=\"zone-hatch-{index}\" patternUnits=\"userSpaceOnUse\" width=\"{pitch}\" height=\"{pitch}\" patternTransform=\"rotate({angle})\"><line x1=\"0\" y1=\"0\" x2=\"{pitch}\" y2=\"0\" stroke=\"#b87333\" stroke-width=\"{line_width}\"/></pattern>"
@@ -918,14 +958,14 @@ impl PcbLayout {
         writeln!(
             svg,
             "<path d=\"{}\" fill=\"#222831\" stroke=\"#111\" stroke-width=\"0.8\"/>",
-            svg_contour_path(&exterior)
+            svg_contour_path(&exterior)?
         )
         .expect("writing to String cannot fail");
         for contour in &cutouts {
             writeln!(
                 svg,
                 "<path d=\"{}\" fill=\"#fff\" stroke=\"#111\" stroke-width=\"0.8\"/>",
-                svg_contour_path(contour)
+                svg_contour_path(contour)?
             )
             .expect("writing to String cannot fail");
         }
@@ -1052,19 +1092,19 @@ impl PcbLayout {
                 .expect("writing to String cannot fail");
             }
         }
-        for (via, (x, y), diameter, drill) in &vias {
+        for (via, (x, y), land_radius, drill_radius) in &vias {
             writeln!(
                 svg,
                 "<circle data-source=\"{}\" data-net=\"{}\" cx=\"{x}\" cy=\"{y}\" r=\"{}\" fill=\"#f4a261\" stroke=\"#111\" stroke-width=\"0.3\"/>",
                 xml(via.id.as_str()),
                 xml(via.net.as_str()),
-                diameter / 2.0
+                land_radius
             )
             .expect("writing to String cannot fail");
             writeln!(
                 svg,
                 "<circle cx=\"{x}\" cy=\"{y}\" r=\"{}\" fill=\"#fff\"/>",
-                drill / 2.0
+                drill_radius
             )
             .expect("writing to String cannot fail");
         }
@@ -1076,12 +1116,12 @@ impl PcbLayout {
                 xml(&pad.pad)
             );
             match &pad.shape {
-                RenderedPadShape::Circle { diameter } => writeln!(
+                RenderedPadShape::Circle { radius } => writeln!(
                     svg,
                     "<circle {attributes} cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"#f4a261\" stroke=\"#111\" stroke-width=\"0.25\"/>",
                     pad.center.0,
                     pad.center.1,
-                    diameter / 2.0
+                    radius
                 ),
                 RenderedPadShape::Rectangle {
                     width,
@@ -1105,12 +1145,12 @@ impl PcbLayout {
             .expect("writing to String cannot fail");
             if let Some(drill) = &pad.drill {
                 match drill {
-                    RenderedDrill::Round { diameter } => writeln!(
+                    RenderedDrill::Round { radius } => writeln!(
                         svg,
                         "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"#fff\"/>",
                         pad.center.0,
                         pad.center.1,
-                        diameter / 2.0
+                        radius
                     ),
                     RenderedDrill::Slot { start, end, width } => writeln!(
                         svg,
@@ -1160,9 +1200,9 @@ enum RenderedRouteSegment {
         start: (f64, f64),
         /// Last point along the selected sweep.
         end: (f64, f64),
-        /// SVG sweep flag, set for clockwise source traversal.
+        /// Positive-angle flag in the unchanged board coordinate system.
         sweep: bool,
-        /// Source classification used for the large-arc flag and full route circles.
+        /// Source sweep after resolving any missing radial sign.
         sweep_class: ExplicitArcSweepClass,
     },
     /// Cubic path with its two original control handles projected separately.
@@ -1182,8 +1222,8 @@ enum RenderedRouteSegment {
 enum RenderedPadShape {
     /// Disk centered on the placed pad.
     Circle {
-        /// Full disk width before conversion to a radius.
-        diameter: f64,
+        /// Half the projected diameter.
+        radius: f64,
     },
     /// Oriented rectangle, including rounded and obround pads.
     Rectangle {
@@ -1223,8 +1263,8 @@ struct RenderedPad {
 enum RenderedDrill {
     /// Concentric circular hole.
     Round {
-        /// Full opening width in board units.
-        diameter: f64,
+        /// Opening radius in board units.
+        radius: f64,
     },
     /// Round-ended stroke between transformed slot centers.
     Slot {
@@ -1235,6 +1275,25 @@ enum RenderedDrill {
         /// Stroke width and cap diameter.
         width: f64,
     },
+}
+
+/// Require finite board coordinates after composing display transforms.
+fn finite_point(point: (f64, f64), field: &str) -> Result<(f64, f64), PcbSvgError> {
+    if !point.0.is_finite() || !point.1.is_finite() {
+        return Err(PcbSvgError::NonFinite(field.into()));
+    }
+    Ok(point)
+}
+
+/// A finite source diameter can halve to zero, and a sum can overflow.
+fn positive_extent(value: f64, field: &str) -> Result<f64, PcbSvgError> {
+    if !value.is_finite() {
+        return Err(PcbSvgError::NonFinite(field.into()));
+    }
+    if value <= 0.0 {
+        return Err(PcbSvgError::CollapsedDimension(field.into()));
+    }
+    Ok(value)
 }
 
 /// Reflect local X on the back, then rotate and translate in binary64 board space.
@@ -1313,14 +1372,9 @@ impl Projector {
                     start: self.point(&format!("{field}[{index}].start"), line.start())?,
                     end: self.point(&format!("{field}[{index}].end"), line.end())?,
                 }),
-                crate::BoardContourSegment::CircularArc(arc) => Ok(RenderedRouteSegment::Arc {
-                    center: self.point(&format!("{field}[{index}].center"), arc.center())?,
-                    radius: self.value(&format!("{field}[{index}].radius"), arc.radius())?,
-                    start: self.point(&format!("{field}[{index}].start"), arc.start())?,
-                    end: self.point(&format!("{field}[{index}].end"), arc.end())?,
-                    sweep: arc.direction() != ArcDirection::Ccw,
-                    sweep_class: arc.facts().sweep_class,
-                }),
+                crate::BoardContourSegment::CircularArc(arc) => {
+                    self.arc(&format!("{field}[{index}]"), arc)
+                }
                 crate::BoardContourSegment::CubicBezier(bezier) => {
                     Ok(RenderedRouteSegment::CubicBezier {
                         start: self.point(&format!("{field}[{index}].start"), bezier.start())?,
@@ -1335,6 +1389,54 @@ impl Projector {
             .collect()
     }
 
+    /// SVG uses the same coordinate pairs. Increasing the angle selects
+    /// the positive sweep even though the Y axis points down on screen.
+    /// Use the source chord and cross, never rounded endpoints, to choose
+    /// the full, large or small arc. Preserve the source construction's
+    /// endpoint policy without claiming a new incidence certificate.
+    fn arc(
+        &mut self,
+        field: &str,
+        arc: &ExplicitCircularArc,
+    ) -> Result<RenderedRouteSegment, PcbSvgError> {
+        let center = self.point(&format!("{field}.center"), arc.center())?;
+        let radius = self.dimension(&format!("{field}.radius"), arc.radius())?;
+        let start = self.point(&format!("{field}.start"), arc.start())?;
+        let end = self.point(&format!("{field}.end"), arc.end())?;
+        let sweep = arc.direction() == ArcDirection::Ccw;
+        let facts = arc.facts();
+        let sweep_class = match facts.sweep_class {
+            ExplicitArcSweepClass::Unknown => {
+                let sign = crate::predicate::required_sign(&facts.radial_cross).map_err(|why| {
+                    PcbSvgError::UndecidedSweep {
+                        field: field.into(),
+                        needed: why.needed,
+                        stage: why.stage,
+                    }
+                })?;
+                if sign == hyperlimit::Sign::Zero {
+                    ExplicitArcSweepClass::HalfTurn
+                } else if (sign == hyperlimit::Sign::Positive) == sweep {
+                    ExplicitArcSweepClass::LessThanHalfTurn
+                } else {
+                    ExplicitArcSweepClass::GreaterThanHalfTurn
+                }
+            }
+            class => class,
+        };
+        if start == end && sweep_class != ExplicitArcSweepClass::FullCircle {
+            return Err(PcbSvgError::CollapsedArc(field.into()));
+        }
+        Ok(RenderedRouteSegment::Arc {
+            center,
+            radius,
+            start,
+            end,
+            sweep,
+            sweep_class,
+        })
+    }
+
     /// Project X before Y and propagate the first missing finite coordinate.
     fn point(&mut self, field: &str, point: &Point2) -> Result<(f64, f64), PcbSvgError> {
         Ok((
@@ -1343,16 +1445,30 @@ impl Projector {
         ))
     }
 
-    /// Reject unavailable or nonfinite binary64 values. Log the source and formatted
-    /// projection before returning the unrounded binary64 value for drawing.
+    /// Reject a required positive size lost in the first rounding.
+    fn dimension(&mut self, field: &str, value: &Real) -> Result<f64, PcbSvgError> {
+        positive_extent(self.value(field, value)?, field)
+    }
+
+    /// Audit the source diameter and check the radius that SVG consumes.
+    fn radius(&mut self, field: &str, diameter: &Real) -> Result<f64, PcbSvgError> {
+        positive_extent(self.value(field, diameter)? / 2.0, field)
+    }
+
+    /// Round from the native definition independently of cached approximations.
+    /// Keep the bits even when the fixed-point display would round to zero.
     fn value(&mut self, field: &str, value: &Real) -> Result<f64, PcbSvgError> {
-        let Some(finite) = value.to_f64_lossy().filter(|value| value.is_finite()) else {
-            return Err(PcbSvgError::NonFinite(field.into()));
-        };
+        let finite = value
+            .to_f64_rounded(-4096)
+            .map_err(|source| PcbSvgError::Projection {
+                field: field.into(),
+                source,
+            })?;
         self.projections.push(PcbSvgProjection {
             field: field.into(),
-            source: value.to_string(),
-            emitted: format!("{:.*}", self.decimal_places, finite),
+            source_display: value.to_string(),
+            binary64_bits: finite.to_bits(),
+            audit_decimal: format!("{:.*}", self.decimal_places, finite),
         });
         Ok(finite)
     }
@@ -1386,10 +1502,11 @@ fn include_contour_bounds(bounds: &mut Bounds, contour: &[RenderedRouteSegment])
 }
 
 /// Emit one closed path in traversal order or an empty string for no segments.
-/// Each arc uses one endpoint command, which cannot show a complete circle.
-fn svg_contour_path(contour: &[RenderedRouteSegment]) -> String {
+/// A full turn needs two commands because SVG skips a coincident endpoint.
+/// Structurally validated board contours already exclude single-edge circles.
+fn svg_contour_path(contour: &[RenderedRouteSegment]) -> Result<String, PcbSvgError> {
     let Some(first) = contour.first() else {
-        return String::new();
+        return Ok(String::new());
     };
     let start = match first {
         RenderedRouteSegment::Line { start, .. }
@@ -1403,12 +1520,31 @@ fn svg_contour_path(contour: &[RenderedRouteSegment]) -> String {
                 path.push_str(&format!(" L {} {}", end.0, end.1));
             }
             RenderedRouteSegment::Arc {
+                center,
                 radius,
+                start,
                 end,
                 sweep,
                 sweep_class,
-                ..
             } => {
+                if *sweep_class == ExplicitArcSweepClass::FullCircle {
+                    let opposite = finite_point(
+                        (
+                            center.0 + (center.0 - start.0),
+                            center.1 + (center.1 - start.1),
+                        ),
+                        "contour.antipode",
+                    )?;
+                    if opposite == *start {
+                        return Err(PcbSvgError::CollapsedArc("contour".into()));
+                    }
+                    path.push_str(&format!(
+                        " A {radius} {radius} 0 0 {} {} {}",
+                        usize::from(*sweep),
+                        opposite.0,
+                        opposite.1
+                    ));
+                }
                 path.push_str(&format!(
                     " A {radius} {radius} 0 {} {} {} {}",
                     usize::from(*sweep_class == ExplicitArcSweepClass::GreaterThanHalfTurn),
@@ -1431,7 +1567,7 @@ fn svg_contour_path(contour: &[RenderedRouteSegment]) -> String {
         }
     }
     path.push_str(" Z");
-    path
+    Ok(path)
 }
 
 /// Axis-aligned review bounds initialized by the first included point.
@@ -1450,6 +1586,20 @@ struct Bounds {
 }
 
 impl Bounds {
+    /// Expand the exterior by the display margin. Subtraction can overflow
+    /// even when all four extrema fit individually.
+    fn view_box(&self, margin: usize) -> Result<[f64; 4], PcbSvgError> {
+        let margin = margin as f64;
+        let x = self.min_x - margin;
+        let y = self.min_y - margin;
+        let width = self.max_x - self.min_x + 2.0 * margin;
+        let height = self.max_y - self.min_y + 2.0 * margin;
+        finite_point((x, y), "viewBox")?;
+        positive_extent(width, "viewBox")?;
+        positive_extent(height, "viewBox")?;
+        Ok([x, y, width, height])
+    }
+
     /// Seed or extend each component range with a projected point.
     fn include(&mut self, x: f64, y: f64) {
         if self.valid {

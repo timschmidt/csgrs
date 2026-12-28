@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## PCB preview projections (2026-12-28)
+
+For board and negotiated-route previews, replace
+`PcbSvgProjection::source` with `source_display` and `emitted` with
+`audit_decimal`. Recover the input to drawing arithmetic with
+`f64::from_bits(projection.binary64_bits)`. The fixed decimal text can
+round to zero even when the SVG coordinate is nonzero.
+
+Handle `PcbSvgError::Projection { field, source }` for checked conversion
+failures and `NonFinite` for overflow in display arithmetic. Handle
+`CollapsedDimension`, `CollapsedArc` and `UndecidedSweep` before
+publishing a preview. Frame and replay errors wrap these in
+`NegotiatedRouteSvgError::Pcb`.
+
+Regenerate SVGs and replays containing circular arcs. With the board
+coordinates copied directly, increasing source angles require the
+positive SVG sweep flag. A replay renders each retained state in order,
+even when pass labels repeat. An individual query by label still
+selects the first match.
+
 ## Routing JSON numbers (2026-12-28)
 
 For Hypercircuit's tsCircuit adapter, read

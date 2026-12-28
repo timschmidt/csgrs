@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### PCB preview projections (28 December 2026)
+
+**Keep the checked conversion.** The
+[preview audit](rustdoc-audit.md#pcb-preview-projections-28-december-2026)
+found a silent zero and overflows in derived geometry. Against
+`e9ad74584` the x86-64 development probe grew from 51,955,112
+to 51,971,600 bytes. Both versions wrote the same 1,217-byte
+two-layer SVG with 59 projections. After a warm-up pair, seven
+alternating process pairs gave median times of 71,129 and 78,672
+µs per 256 renders and peak RSS of 12,852 KiB for both. The
+local debug probe ran alongside builds. It gives no release
+performance bound. Recheck symbolic-heavy boards and long replay
+histories at phase close.
+
 ### Routing JSON numbers (28 December 2026)
 
 **Keep checked projection and verbatim decimal tokens.** The
