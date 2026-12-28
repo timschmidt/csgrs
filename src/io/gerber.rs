@@ -124,18 +124,24 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 
 /// Parses Gerber with the selected policy through region construction and composition.
 ///
-/// Requires declared units, a parser-clean document and a final M02 command.
+/// Declare units once with `%MOMM*%` or `%MOIN*%` before any aperture
+/// definition, image offset, repeat pitch or operation. Define each aperture
+/// before selecting it, even if no exposure follows. Aperture numbers run
+/// from 10 through 2,147,483,647. Leading zeros do not distinguish tools.
+/// The parser must accept the entire document through the final M02 command.
+///
 /// The fixed-point format must give matching X and Y widths of one to six
 /// integer digits and zero to six fractional digits. Leading and trailing
 /// omission and absolute and incremental motion are supported. Supplied
 /// fields appear once in XYIJ order. A sign does not count toward the width.
 /// Only circular draws take I/J and at least one offset must be supplied.
 /// A center-only draw keeps the current endpoint. Commands can share a
-/// line. Only aperture macros may span lines. Field and framing errors
+/// line. Only aperture macros may span lines. Declaration order, field and framing errors
 /// return [`IoError::GerberParsing`] with the original line. Dependency
 /// diagnostics can refer to normalized command lines. Packed commands,
 /// center-only draws and explicit plus signs can require a copy of the
-/// input. Buffer growth failures return [`IoError::Construction`].
+/// input. Preflight also stores one key per defined aperture.
+/// Buffer growth failures return [`IoError::Construction`].
 ///
 /// The modal pen uses
 /// integer tenths of a nanometer, preserving both millimeter and inch inputs
@@ -192,7 +198,9 @@ pub fn export_gerber(region: &CurveRegion2) -> Result<Vec<u8>, IoError> {
 #[allow(clippy::result_large_err)]
 /// Checks record boundaries and field widths, catches parser unwinding and applies the parsed commands.
 /// Parser diagnostics reject the entire document; no partial parse is adopted.
-/// Declared units initialize state, which must finish outside region/repeat blocks.
+/// Preflight establishes that every selection follows its unique definition
+/// and units precede use, so the document tables can serve the entire walk.
+/// The interpreter must finish outside region and repeat blocks.
 fn parse_gerber(
     gerber_data: &[u8],
     decisions: &GeometryDecisions,
@@ -333,7 +341,7 @@ struct ImportState<'a> {
     source_current: Coord<i128>,
     /// Resolved image-space pen position at the last move, interpolation or flash.
     current: Coord<f64>,
-    /// Selected D-code, resolved against the parser's aperture table when used.
+    /// Previously defined D-code, resolved in the parser’s table on exposure.
     selected_aperture: Option<i32>,
     /// Linear or oriented circular interpolation mode.
     interpolation_mode: InterpolationMode,

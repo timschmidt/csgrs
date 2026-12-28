@@ -1,4 +1,4 @@
-//! Source command boundaries and fixed-point fields at the Gerber reader.
+//! Source declarations, command boundaries and fixed-point fields at the Gerber reader.
 #![cfg(feature = "gerber-io")]
 
 use csgrs::{
@@ -217,5 +217,85 @@ fn gerber_keeps_macro_boundaries_and_line_numbers() {
         let region = image(&format!("{setup}X+0200Y+0300D03*M02*"), context);
         assert_eq!(location(&region, 4, 2), RegionPointLocation::Inside);
         assert_eq!(location(&region, 2, 3), RegionPointLocation::Outside);
+    }
+}
+
+/// The completed parser table must never supply a future aperture to a flash.
+#[test]
+fn gerber_rejects_forward_aperture_references() {
+    rejected("%FSLAX22Y22*%\n%MOMM*%\nD10*X0Y0D03*\n%ADD10R,2X2*%\nM02*", 3);
+    rejected("%MOMM*%\nD10*%ADD10C,1*%M02*", 2);
+}
+
+/// A bad selection invalidates the whole image even when no exposure follows.
+#[test]
+fn gerber_rejects_unknown_selection_after_valid_material() {
+    rejected("%MOMM*%%FSLAX22Y22*%\n%ADD10R,2X2*%D10*X0Y0D03*\nD11*M02*", 3);
+}
+
+/// A late unit cannot supply the scale of a previous pen position.
+#[test]
+fn gerber_requires_units_before_motion() {
+    rejected(
+        "%FSLAX22Y22*%\nX100Y0D02*\n%MOIN*%\n%ADD10R,2X2*%D10*D03*M02*",
+        2,
+    );
+}
+
+/// Dimensions already need units when defined, even if the flash comes later.
+#[test]
+fn gerber_requires_units_before_aperture_dimensions() {
+    rejected("%FSLAX22Y22*%\n%ADD10R,2X2*%\n%MOMM*%D10*X0Y0D03*M02*", 2);
+}
+
+/// Image displacement needs a scale even without an exposure.
+#[test]
+fn gerber_requires_units_before_image_offsets() {
+    rejected("%FSLAX22Y22*%\n%OFA+2B-1*%\n%MOMM*%M02*", 2);
+}
+
+/// A repeat may not acquire its spacing from a later declaration.
+#[test]
+fn gerber_requires_units_before_repeat_pitch() {
+    rejected("%FSLAX22Y22*%\n%SRX2Y1I3J0*%\n%MOMM*%%SR*%M02*", 2);
+}
+
+/// Identifiers are numeric. Switching tools and selecting a previous tool
+/// must expose the intended rectangle each time, including after export.
+#[test]
+fn gerber_reuses_only_previously_defined_apertures() {
+    let data = "%MOMM*%%ADD010R,2X2*%D10*%FSLAX22Y22*%X0Y0D03*\n\
+                %ADD11R,1X2*%D011*X400Y0D03*D010*X800Y0D03*M02*";
+    for context in POLICIES {
+        let region = image(data, context);
+        let replay = import_gerber(&export_gerber(&region).unwrap()).unwrap().0;
+        for set in [&region, &replay] {
+            assert_eq!(set.filled_area().unwrap(), Some(Real::from(10)));
+            for x in [0, 4, 8] {
+                assert_eq!(location(set, x, 0), RegionPointLocation::Inside);
+                assert_eq!(location(set, x, 1), RegionPointLocation::Boundary);
+            }
+            assert_eq!(location(set, 1, 0), RegionPointLocation::Boundary);
+            assert_eq!(location(set, 5, 0), RegionPointLocation::Outside);
+            assert_eq!(location(set, 9, 0), RegionPointLocation::Boundary);
+        }
+    }
+}
+
+/// Check the original line for repeated numeric codes, repeated units and
+/// malformed declarations, even after a packed comment or unused definition.
+#[test]
+fn gerber_identifies_invalid_declarations_at_the_source() {
+    let setup = "%MOMM*%G04 header*\n%ADD10R,1X2*%\n";
+    for record in [
+        "%ADD010C,2*%",
+        "%ADD9C,1*%",
+        "%ADD2147483648C,1*%",
+        "%ADjunk%ADD11C,1*%",
+        "%ADD12%ADD11C,1*%",
+        "%MOIN*%",
+        "%MOjunk%MOMM*%",
+    ] {
+        rejected(&format!("{setup}{record}M02*"), 3);
     }
 }

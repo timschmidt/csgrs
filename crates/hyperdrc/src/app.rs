@@ -9738,17 +9738,27 @@ pub(crate) mod tests {
         );
     }
 
-    /// Trace a region arc from its source grid into the layer while preserving X2 manifest fields.
+    /// Reject a repeat before units with its source line, then trace the same
+    /// arc through a correctly ordered repeat and preserve the X2 manifest fields.
     #[test]
     fn load_layers_preserves_gerber_x2_file_metadata_for_manifest() {
         let fixture = tempfile::tempdir().unwrap();
         let path = fixture.path().join("hyperdrc-x2-metadata.gbr");
-        fs::write(
-            &path,
-            "%TF.FileFunction,Copper,L1,Top*%\n%TF.FilePolarity,Positive*%\n%TF.SameCoordinates,PX1*%\n%TO.N,GND*%\n%TO.C,U1*%\n%TO.P,U1,1*%\n%TD.N*%\n%TD*%\n%LPD*%\n%SRX2Y1I5.0J0.0*%\nG04 trace*\n%MOMM*%\n%FSLAX46Y46*%\n%AMTHERM*1,1,0.5,0,0,0*%\n%ADD10C,1*%\nD10*\nG75*\nG36*\nG01X0Y0D02*\nG02X4000000Y0I2000000J0D01*\nG37*\n%SR*%\nM02*\n",
-        )
-        .unwrap();
+        let late_units = "%TF.FileFunction,Copper,L1,Top*%\n%TF.FilePolarity,Positive*%\n%TF.SameCoordinates,PX1*%\n%TO.N,GND*%\n%TO.C,U1*%\n%TO.P,U1,1*%\n%TD.N*%\n%TD*%\n%LPD*%\n%SRX2Y1I5.0J0.0*%\nG04 trace*\n%MOMM*%\n%FSLAX46Y46*%\n%AMTHERM*1,1,0.5,0,0,0*%\n%ADD10C,1*%\nD10*\nG75*\nG36*\nG01X0Y0D02*\nG02X4000000Y0I2000000J0D01*\nG37*\n%SR*%\nM02*\n";
+        fs::write(&path, late_units).unwrap();
+        let error = load_layers(std::slice::from_ref(&path)).unwrap_err();
+        assert!(error.to_string().contains("hyperdrc-x2-metadata.gbr"));
+        assert!(matches!(
+            error.downcast_ref::<csgrs::io::IoError>(),
+            Some(csgrs::io::IoError::GerberParsing(detail))
+                if detail.contains("line 10:") && detail.contains("unit declaration")
+        ));
 
+        let ordered = late_units.replace(
+            "%SRX2Y1I5.0J0.0*%\nG04 trace*\n%MOMM*%",
+            "%MOMM*%\nG04 trace*\n%SRX2Y1I5.0J0.0*%",
+        );
+        fs::write(&path, ordered).unwrap();
         let layers = load_layers(std::slice::from_ref(&path)).unwrap();
         assert_eq!(
             layers[0].gerber_metadata.file_function.as_deref(),

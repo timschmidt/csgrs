@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Gerber declaration order (28 December 2026)
+
+**Keep the order checks.** The
+[reader review](rustdoc-audit.md#gerber-declaration-order-28-december-2026)
+found that later declarations could supply dimensions and units to
+earlier exposures. Preflight keeps one integer key per aperture in
+a temporary hash set, with checked reservation. It drops that set
+before the parser allocates the document tables.
+
+The x86-64 development probe grew from 60,295,248 to 60,314,584
+bytes. Each run imported three rectangular flashes using two tools,
+checked area 10, exported the result and retained all bytes 25 times
+per policy. All 22,000 bytes matched and all native decisions were
+certified. After warm-up, seven pairs of fresh processes alternated
+on one CPU. Median time per 50 round trips was 566,164 µs before
+and 546,953 µs after. Maximum sampled RSS rose from 23,756 to
+23,924 KiB. Concurrent builds affected the unoptimized measurements.
+This control cannot establish a speedup or bound the cost of a large
+aperture table.
+
 ### Gerber command boundaries and fixed-point input (28 December 2026)
 
 **Keep the source checks.** The

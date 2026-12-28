@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber declaration order (2026-12-28)
+
+Write a single `%MOMM*%` or `%MOIN*%` before aperture definitions,
+image offsets, repeat distances and drawing operations. The format
+may precede the units. Define each aperture before its first selection,
+including selections without a subsequent flash or stroke. For example,
+`%ADD10R,2X2*%D10*` defines and selects a square. Use `D10*` again
+to reuse it. Leading zeros refer to the same aperture.
+
+Recheck files whose units or aperture definitions appeared after
+first use. The reader previously applied later declarations to
+earlier commands. These files now return `IoError::GerberParsing`
+with the original source line. See the
+[declaration review](research/rustdoc-audit.md#gerber-declaration-order-28-december-2026).
+
 ## Gerber command boundaries and fixed-point input (2026-12-28)
 
 Reimport drawings that contain multiple commands on one line or

@@ -1,14 +1,16 @@
 //! Frame the supported Gerber stream before the line parser can discard
 //! command suffixes or convert unchecked fields to integer millionths.
 //! Keep offsets relative and omitted axes absent. Only the interpreter
-//! resolves motion, unit changes, image transforms and material.
+//! resolves motion, unit scaling, image transforms and material.
 
 use super::{IoError, gerber_construction};
 use crate::solid::reserve_additional;
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashSet};
 
-/// Check fixed-point records in source order and give the dependency
-/// one command per line. A packed stream, explicit positive coordinate
+/// Check declarations and fixed-point records in source order and give
+/// the dependency one command per line. Track only numeric aperture IDs
+/// until this pass ends. The parser owns the actual template parameters.
+/// A packed stream, explicit positive coordinate
 /// or center-only draw needs a normalized byte buffer. Otherwise borrow
 /// the input. Check capacity before copying each run. This bounds neither
 /// the external parser nor the later geometric work.
@@ -20,6 +22,8 @@ pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
     let mut tail = source;
     let mut line = 1;
     let mut width = None;
+    let mut units_declared = false;
+    let mut apertures = HashSet::new();
     let mut mode = "G01";
     let mut output = Vec::new();
     let mut copied = 0;
@@ -39,13 +43,50 @@ pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
                 return Err(error("repeated coordinate format"));
             }
             width = Some(field_width(record).map_err(error)?);
+        } else if record.starts_with("%MO") {
+            if units_declared || !matches!(record, "%MOMM*%" | "%MOIN*%") {
+                return Err(error("expected a single MM or IN unit declaration"));
+            }
+            units_declared = true;
+        } else if record.starts_with("%AD") {
+            if !units_declared {
+                return Err(error("aperture definition before unit declaration"));
+            }
+            let body = record
+                .strip_prefix("%ADD")
+                .ok_or_else(|| error("expected ADD"))?;
+            if body[..body.len() - 1].contains('%') {
+                return Err(error("unexpected delimiter in aperture definition"));
+            }
+            let digits = body.bytes().take_while(u8::is_ascii_digit).count();
+            let code = aperture_code(&body[..digits])
+                .ok_or_else(|| error("invalid aperture number"))?;
+            apertures.try_reserve(1).map_err(|_| {
+                gerber_construction(crate::errors::ValidationError::AllocationFailed {
+                    elements: apertures.len() + 1,
+                })
+            })?;
+            if !apertures.insert(code) {
+                return Err(error(&format!("repeated aperture definition D{code}")));
+            }
+        } else if !units_declared
+            && (record.starts_with("%OF") || (record.starts_with("%SR") && record != "%SR*%"))
+        {
+            return Err(error("image offset or repeat pitch before unit declaration"));
         } else if record.starts_with('M') {
             if record != "M02*" || !rest.trim().is_empty() {
                 return Err(error("expected M02* as the final command"));
             }
         } else if !record.starts_with('%') && !record.starts_with("G04") {
             let command = &record[..record.len() - 1];
-            prefix = check_function(command, width, &mut mode).map_err(error)?;
+            if let Some(code) = command.strip_prefix('D').and_then(aperture_code) {
+                if !apertures.contains(&code) {
+                    return Err(error(&format!("D{code} selected before definition")));
+                }
+            } else {
+                prefix = check_function(command, width, &mut mode, units_declared)
+                    .map_err(error)?;
+            }
             remove_plus = command.contains('+');
         }
 
@@ -131,7 +172,16 @@ fn field_width(record: &str) -> Result<usize, &'static str> {
     }
 }
 
-/// Check one non-comment function record. Mode changes may prefix a
+/// Use the parser's numeric key for definitions and selections, including
+/// leading zeros. D01 through D03 are operations outside this range.
+fn aperture_code(digits: &str) -> Option<i32> {
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|&code| code >= 10)
+}
+
+/// Check a mode change or operation. Mode changes may prefix a
 /// coordinate operation, never an aperture selection. Return the current
 /// circular mode as a prefix for bare I/J draws because the line parser
 /// dispatches unprefixed operations only on X, Y or D.
@@ -139,14 +189,9 @@ fn check_function(
     command: &str,
     width: Option<usize>,
     mode: &mut &'static str,
+    units_declared: bool,
 ) -> Result<&'static str, &'static str> {
     if matches!(command, "G36" | "G37" | "G74" | "G75") {
-        return Ok("");
-    }
-    if let Some(code) = command.strip_prefix('D')
-        && code.bytes().all(|c| c.is_ascii_digit())
-        && code.parse::<i32>().is_ok_and(|n| n >= 10)
-    {
         return Ok("");
     }
     let mut operation = command;
@@ -161,6 +206,9 @@ fn check_function(
         }
     }
     validate_operation(operation, width, *mode != "G01")?;
+    if !units_declared {
+        return Err("operation before unit declaration");
+    }
     Ok(if command.starts_with(['I', 'J']) {
         *mode
     } else {

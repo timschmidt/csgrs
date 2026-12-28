@@ -65976,6 +65976,94 @@ Local evidence branch `rustdoc-gerber-fields-20261228` at
 `744ca367464a286b1dfe762d88dbc26fe209483a` retains `docs/evidence/2026-12-28-gerber-fields`
 (79 files, 262,123 bytes, digest `189fef248cd51d76e2cab229991cdb2e51d28eb42010b306f4db2b27c010551a`).
 
+## Gerber declaration order (28 December 2026)
+
+Followed [record admission](#gerber-command-boundaries-and-fixed-point-input-28-december-2026)
+through the complete `src/io/gerber/records.rs` and
+`tests/gerber_import.rs`. Reviewed the import contract, parser
+boundary, unit initialization, selection, repeat and exposure
+dispatch in `src/io/gerber.rs`. Checked unit and aperture
+decoding, numeric keys and document tables in gerber_parser
+0.4.0. CSGRS owns declaration order under P6, P19, P25–27,
+P30 and P35–37. Traced strict import through
+`crates/hyperdrc/src/lib.rs` and the CAM geometry check in
+`crates/hypercircuit/src/fabrication.rs`. Metadata in
+`crates/hyperdrc/src/gerber_metadata/declarations.rs` records
+a wider unsigned range. Its diagnostics cannot establish
+geometry admission.
+
+On `b85eb4de4` a flash could select a future aperture, an unknown
+selection after valid material could go unused and later units
+could scale an earlier move, aperture, image offset or repeat
+pitch. A duplicate definition after packed commands was reported
+on normalized line four instead of source line three. Replayed
+all seven failing tests and eleven passing controls on an isolated
+parent build with the final test file.
+
+Preflight checks a single MM or IN declaration before use and
+tracks previously defined D-codes by numeric value. It rejects
+an absent tool at selection, before forming any geometry. A
+temporary hash set reserves room before each insertion. The
+parser still decodes template bodies and owns the geometry table.
+No total parser or construction budget follows. See the
+[migration](../MIGRATIONS.md#gerber-declaration-order-2026-12-28)
+and [cost record](feature-tradeoffs.md#gerber-declaration-order-28-december-2026).
+
+Both policies retained the three flash locations and area 10
+through tool reuse and reimport. The paired export control retained
+all 22,000 bytes. A second probe checked four selections among
+4,097 definitions up to D2147483647 and four failures on line
+4,099 per policy. The grid corpus again verified all four directed
+edges on 1,328 certified rectangles without aperture selections.
+
+The first HyperDRC run exposed a caller fixture in
+`crates/hyperdrc/src/app.rs` that opened a 5 mm repeat before
+declaring millimeters. Read the layer loader and full X2 manifest
+test. Kept the original input and asserted the path and underlying
+typed parsing error on line ten. Swapped the units and repeat
+commands for the success case, retaining every grid, metadata,
+arc and source-line assertion. The HyperDRC CLI admitted two valid files and rejected seven
+invalid files with physical source lines and no JSON output.
+An isolated CAM probe supplied the pinned manifest and one test
+layer to reach geometry replay. It checked only geometry in this
+deliberately incomplete package. X2 and X3 retained the file and
+line in three failure details each, with no nonempty claim.
+Both accepted the ordered control. CAM still renders the underlying
+error as text.
+
+**Validation.** Passed 67 default CSGRS tests, 42 Gerber-only
+selections, 234 selected all-feature Hypercircuit tests including
+the pinned release and 85 HyperDRC selections. Counts overlap.
+Focused Clippy denied warnings in both CSGRS builds and on the
+HyperDRC library and tests. Workspace
+formatting, 15 Rustdoc tool tests and 14 interval tests passed.
+Full CI waived.
+
+Verified 1,678 CSGRS declarations, 497 fields, 451 private and
+255 public derived methods, links on 921 private and 529 public
+pages and 687 Gerber-only private pages. Checked the rendered
+declaration contract, five test support declarations and 18
+expanded registrations. Verified documentation on all 2,432
+registered HyperDRC library tests. The 115 integration digests matched.
+Of 103,867 parsed declarations, 102,049 had literal documentation,
+1,815 inner docs and three included READMEs. All 1,265 block locals
+had literal documentation. Whole-repository semantic review remains
+open.
+
+**CORE report.** Verified the [standalone report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the retained polynomial archive. Its reproducer and build
+blocks match. Recounted 40 serial failures and four controls and
+the separate R7 results of three failures and five passes. Added
+the latter counts and the R4 allocation breakdown. The first
+LeakSanitizer trace records two direct allocations of 24 and eight
+bytes at PolyBase.h:130 and Poly.h:683 and six indirect allocations
+totaling 112 bytes. These are details of the existing upstream
+observations. No new upstream finding or CORE run.
+
+Local evidence branch `rustdoc-gerber-declarations-20261228` at
+`5b985103c67535c3381bcc76379e483b5c4ed6c1` retains `docs/evidence/2026-12-28-gerber-declarations`
+(88 files, 348,780 bytes, digest `e53f09d0434afc90358c24ce190afca7cbed4f2335077c8f6eb5ebe436150b7e`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66004,9 +66092,11 @@ Check typed failures for the mask subtraction and extrusion
 omissions. Follow
 [Gerber pen coordinates](#gerber-pen-coordinates-and-arc-directions-28-december-2026)
 into circular stroke caps and hole subtraction after projection.
-Follow [record admission](#gerber-command-boundaries-and-fixed-point-input-28-december-2026)
-into aperture and unit declaration order, use before definition
-and source errors in the CAM handoff. Follow the
+Follow [declaration order](#gerber-declaration-order-28-december-2026)
+into finite template dimensions, hole admission, unused malformed
+definitions and macro references. Check how the wider metadata
+code range and stringified CAM errors reach release reports.
+Follow the
 [writer checks](#gerber-output-grid-and-layer-failures-28-december-2026)
 into new contacts, crossings, hole containment and clearances
 on the rounded grid before claiming topology preservation.
