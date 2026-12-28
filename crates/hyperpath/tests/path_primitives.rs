@@ -5713,6 +5713,60 @@ fn explicit_circular_arc_classifies_half_full_and_major_sweeps_exactly() {
     assert_eq!(full.certified_sweep_length(), Some(r(10) * Real::pi()));
 }
 
+/// Reflected 3–4–5 radii select opposite bisectors on the two directed
+/// sweeps. Reversing both traversal and endpoints preserves the midpoint.
+/// Exercise the result as the join of two strictly admitted subarcs.
+#[test]
+fn explicit_circular_arc_midpoint_preserves_directed_selection() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (end, direction, expected) in [
+            (p(4, 2), ArcDirection::Ccw, p(7, 3)),
+            (p(4, 2), ArcDirection::Cw, p(7, -7)),
+            (p(4, -6), ArcDirection::Ccw, p(3, 1)),
+            (p(4, -6), ArcDirection::Cw, p(11, -5)),
+            (p(10, 2), ArcDirection::Cw, p(4, -6)),
+            (p(10, 2), ArcDirection::Ccw, p(4, -6)),
+        ] {
+            let center = p(7, -2);
+            let start = p(10, 2);
+            let arc = ExplicitCircularArc::new(
+                center.clone(),
+                r(5),
+                start.clone(),
+                end.clone(),
+                direction,
+                policy,
+            )
+            .unwrap();
+            let mid = arc.midpoint().unwrap();
+            assert_eq!(mid, expected);
+            let reverse = match direction {
+                ArcDirection::Cw => ArcDirection::Ccw,
+                ArcDirection::Ccw => ArcDirection::Cw,
+            };
+            let reversed = ExplicitCircularArc::new(
+                center.clone(),
+                r(5),
+                end.clone(),
+                start.clone(),
+                reverse,
+                policy,
+            )
+            .unwrap();
+            assert_eq!(reversed.midpoint().unwrap(), mid);
+            for (a, b) in [(start, mid.clone()), (mid, end)] {
+                let part =
+                    strict_new!(ExplicitCircularArc; center.clone(),r(5),a,b,direction).unwrap();
+                assert!(part.facts().has_certified_endpoints());
+                assert!(matches!(
+                    part.facts().sweep_class,
+                    ExplicitArcSweepClass::LessThanHalfTurn | ExplicitArcSweepClass::HalfTurn
+                ));
+            }
+        }
+    }
+}
+
 /// Separate support incidence from membership in the directed sweep, including both closed
 /// endpoints and complementary arcs.
 #[test]
@@ -6188,6 +6242,15 @@ fn explicit_circular_arc_uses_the_selected_policy_for_incidence() {
     )
     .unwrap();
     assert!(full.facts().known_full_circle);
+    let facts = full.facts();
+    assert_eq!(
+        full.midpoint(),
+        Err(hyperpath::ArcMidpointError::Uncertified(Box::new([
+            facts.start_incidence,
+            facts.end_incidence,
+            facts.chord_order
+        ])))
+    );
     assert!(!full.facts().has_certified_endpoints());
     assert!(full.certified_sweep_length().is_none());
 

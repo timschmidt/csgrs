@@ -62861,6 +62861,68 @@ Local evidence branch `rustdoc-circuit-handoff-20261227` at
 `eb31afbbaba0797f71611aedc227a07bccd8b478` retains `docs/evidence/2026-12-27-circuit-handoff`
 (77 files, 388,425 bytes, digest `f618e4e798569a2fe1467b52770d72e4a9388edeb2330178b6e8d9e0c0ab8bfe`).
 
+## Directed midpoint and KiCad PCB arc export (27 December 2026)
+
+**Admission.** On `4f044e24e`, reviewed directed circular sweeps with
+certified positive radius, endpoint and chord decisions, subdivision,
+the two KiCad writers, the three-point importer, layout checks and JSON
+evidence (P6, P19–P20, P27, P29–P30, P35–P37). The parent passed 210
+selected Hypercircuit tests and ten explicit arc tests. New cases found
+missing full-turn tracks, silent omission at unknown structural sweep,
+acceptance of a collinear decimal triple, and loss of qualified endpoint
+receipts behind `DecimalProjection`. The original board writer also
+accepted a reversed decimal turn. The translated unit arc rounds to
+(0.9, 0.6), (0.6, 0.8), (0.4, 1) with determinant −1/50.
+
+**Reviewed changes.** In `crates/hyperpath/src/arc.rs` and the crate
+root, a directed rotation of the start minus end vector selects the
+bisector because the half-sweep sine is positive for every proper turn.
+Half turns use the starting tangent and full turns use the antipode.
+Construction checks all three receipts first. The normalization path
+propagates scalar failure. The exact integer examples in
+`crates/hyperpath/tests/path_primitives.rs` reuse the midpoint as a
+subarc endpoint under strict admission and check reversal.
+
+In `crates/hypercircuit/src/kicad.rs`, checked both emission paths and
+the decimal audit. Only the projected coordinates enter the projected
+turn check. Full copper turns share the antipode across two tracks.
+Reimport retains two routes. It cannot certify original tangency, radius,
+topology or route identity. Traced the class resolver in
+`crates/hypercircuit/src/layout.rs`, shared receipts in
+`crates/hypercircuit/src/interchange.rs`, and the unused scalar refusal
+and live arc omission in `crates/hypercircuit/src/lceda.rs`. Reviewed
+the changed cases in `crates/hypercircuit/tests/curved_outline.rs`,
+`crates/hypercircuit/tests/curved_routing.rs` and
+`crates/hypercircuit/tests/interchange.rs`. Rechecked the capability
+matrix, changelogs and migration entry against these decisions.
+
+**Evidence.** Passed 508 Hyperpath and 249 Hypercircuit tests in the
+selected all-feature targets, including the five failing witnesses.
+Another 114 downstream tests covered the pinned board fixture, CLI,
+editing, libraries, modules, release, workflow, README and class
+resolution. Nine doctests passed. The layout-only run passed 61 tests,
+interchange passed 34 native and 61 layout tests, and LCEDA checked.
+Formatting, all-target all-feature Clippy with warnings denied for the
+two crates and workspace all-target checking passed. The root manifest
+still warns about unused `doc-image-embed`. Full CI was waived. No
+performance or universal arithmetic completion claim.
+
+With warnings denied, private and public all-feature docs built for both
+libraries. Checked 4,680 Hypercircuit and 1,246 Hyperpath fields. Link
+checks covered 1,684/863 and 1,366/591 private/public pages respectively.
+Derived-method checks covered 3,143/2,980 and 1,236/1,071 methods. All
+six test inventories and 640 expanded registrations passed after using
+source paths to distinguish the CLI and library. Eight altered export
+inventories failed the corrected public API check. Passed 15 registrar
+and 14 interval fixtures and refreshed two arc locations. Confirmed
+1,257 local declarations and 115 integration digests. Of 103,075 parsed
+items, 101,281 had literal documentation, 1,791 inner documentation and
+three README sources. These counts are separate from manual review.
+
+Local evidence branch `rustdoc-circuit-arcs-20261227` at
+`1377a79ac40d2445423d1439ea840aa105c995ad` retains `docs/evidence/2026-12-27-circuit-arcs`
+(92 files, 346,620 bytes, digest `9dc5a16941f1d602679b5f8d7946d9888d769fd8c2356ff93f44639dfb238e6f`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -62870,10 +62932,6 @@ Follow [native DRC inputs](#native-drc-check-inputs-27-december-2026)
 into `crates/hyperdrc/src/kicad/model.rs`. Distinguish the fallible
 binary64 report projections from compatibility names. Trace ownership
 and allocation failures in `covers_by_size` and both handoff feature lists.
-Check the unused LCEDA `NonFiniteScalar` against the live
-`DecimalProjection` and review both KiCad consumers of `arc_midpoint`.
-Trace the board edge error, route omission, full circles, unknown
-sweeps and dropped arithmetic failures in `crates/hypercircuit/src/kicad.rs`.
 Check whether a self-consistent but unsupported fabrication schema is
 distinguished from byte integrity by package and release consumers.
 

@@ -251,11 +251,6 @@ pub enum LcedaExportError {
         /// Last decision stage reached.
         stage: hyperlimit::Escalation,
     },
-    /// Legacy binary64 failure. Checked export uses [`Self::DecimalProjection`].
-    NonFiniteScalar(
-        /// Field whose projection or extrema comparison failed.
-        String,
-    ),
     /// The exact scalar could not be rounded within the conversion limits.
     DecimalProjection {
         /// Semantic projection path, including the coordinate or dimension.
@@ -290,9 +285,6 @@ impl Display for LcedaExportError {
                 formatter,
                 "LCEDA extent undecided for {field} at {stage:?} ({needed:?})"
             ),
-            Self::NonFiniteScalar(field) => {
-                write!(formatter, "LCEDA scalar projection is non-finite: {field}")
-            }
             Self::DecimalProjection { field, source } => write!(
                 formatter,
                 "LCEDA decimal projection failed at {field} ({source})"

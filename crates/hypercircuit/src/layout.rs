@@ -1548,6 +1548,26 @@ pub enum NetClassResolutionError {
     ),
 }
 
+impl std::fmt::Display for NetClassResolutionError {
+    /// Identify the conflicting classes by their retained identifiers.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DuplicateClass(id) => write!(f, "duplicate net class {}", id.as_str()),
+            Self::UnknownParent { class, parent } => write!(
+                f,
+                "net class {} has unknown parent {}",
+                class.as_str(),
+                parent.as_str()
+            ),
+            Self::InheritanceCycle(id) => {
+                write!(f, "net class inheritance cycle at {}", id.as_str())
+            }
+        }
+    }
+}
+
+impl std::error::Error for NetClassResolutionError {}
+
 /// One layer span on which a named via construction may be used.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]

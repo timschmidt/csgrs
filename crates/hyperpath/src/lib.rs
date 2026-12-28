@@ -69,7 +69,7 @@ pub mod tangent;
 /// Circle support and directed sweep evidence distinguish complete circles from the
 /// selected arcs.
 pub use arc::{
-    ArcDirection, CardinalPoint, CircularArc, CircularArcError, CircularArcFacts,
+    ArcDirection, ArcMidpointError, CardinalPoint, CircularArc, CircularArcError, CircularArcFacts,
     ExplicitArcArrangementClass, ExplicitArcArrangementReport, ExplicitArcIntersectionClass,
     ExplicitArcIntersectionReport, ExplicitArcOverlapClass, ExplicitArcOverlapReport,
     ExplicitArcPointClassification, ExplicitArcSweepClass, ExplicitArcTangentClass,

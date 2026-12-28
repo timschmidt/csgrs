@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+`ExplicitCircularArc::midpoint` selects the directed bisector from the
+chord even when the cached sweep class is unknown. Qualified inputs
+return their original decisions. Arithmetic failures retain their cause.
+
 Line contacts and cubic ray tests retain a denied root isolation.
 A refused split while recovering a rational parameter stops the
 visit before the candidate can be used.

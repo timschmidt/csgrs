@@ -4,6 +4,12 @@
 
 ### Breaking
 
+- KiCad PCB export splits full copper turns into two arc tracks. It
+  rejects unproved midpoints and lost or reversed projected turns.
+  Handle `ArcMidpoint`, `ProjectedArc` and `NetClassResolution`.
+  Removed the KiCad circular track omission and the unused LCEDA and
+  KiCad PCB `NonFiniteScalar` errors. See the
+  [caller changes](../../docs/MIGRATIONS.md#hyperpath-midpoints-and-hypercircuit-board-arcs-2026-12-27).
 - Read only semantic documents v30, editor histories v15 and fabrication
   manifests v10. Removed migration readers, reports, retired csgrs claims
   and unused drill and schematic conversion errors. See the

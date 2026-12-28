@@ -1176,7 +1176,18 @@ fn guard_qualified_arc_evidence_cannot_vanish_on_write() {
         facts.end_incidence,
         facts.chord_order,
     ];
-    let check = |doc: &SemanticDocument, location: &str| {
+    let check = |doc: &SemanticDocument, location: &str, midpoint: &str| {
+        assert_eq!(
+            doc.pcb
+                .as_ref()
+                .unwrap()
+                .export_kicad(&doc.circuit, Default::default())
+                .unwrap_err(),
+            hypercircuit::KiCadExportError::ArcMidpoint {
+                field: midpoint.into(),
+                source: hyperpath::ArcMidpointError::Uncertified(Box::new(original)),
+            }
+        );
         let error = SemanticInterchangeError::UncertifiedArc {
             path: location.into(),
             receipts: Box::new(original),
@@ -1198,7 +1209,11 @@ fn guard_qualified_arc_evidence_cannot_vanish_on_write() {
         segments: vec![arc.clone().into()],
     };
     document.pcb.as_mut().unwrap().routes.push(route);
-    check(&document, "/pcb/routes/0/segments/0");
+    check(
+        &document,
+        "/pcb/routes/0/segments/0",
+        "route.qualified.segment[0].mid",
+    );
     document.pcb.as_mut().unwrap().routes.clear();
     let close = LinePathSegment::new(end, start, hyperlimit::PredicatePolicy::STRICT).unwrap();
     let contour = BoardContour::from_segments(vec![arc.into(), close.into()]);
@@ -1210,12 +1225,12 @@ fn guard_qualified_arc_evidence_cannot_vanish_on_write() {
         .outline
         .cutouts
         .push(contour.clone());
-    check(&document, "/pcb/outline/cutouts/0/0");
+    check(&document, "/pcb/outline/cutouts/0/0", "cutout[0][0].mid");
     document.pcb.as_mut().unwrap().outline = BoardOutline {
         exterior: contour,
         cutouts: vec![],
     };
-    check(&document, "/pcb/outline/exterior/0");
+    check(&document, "/pcb/outline/exterior/0", "outline[0].mid");
 }
 
 /// A certified arc built under either policy has one replayable native shape.

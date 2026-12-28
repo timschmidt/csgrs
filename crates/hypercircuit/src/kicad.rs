@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Write};
 
 use hyperlattice::Point2;
-use hyperpath::{ArcDirection, ExplicitArcSweepClass, ExplicitCircularArc, TraceLayer};
+use hyperlimit::{PredicateOutcome, PredicatePolicy, Sign, orient2};
+use hyperpath::{ArcDirection, ExplicitCircularArc, TraceLayer};
 use hyperreal::Real;
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -284,13 +285,6 @@ pub enum KiCadExportOmission {
         /// Authored or generated via with an explicit front or back mask setting.
         via: String,
     },
-    /// Full-circle or uncertified route arc cannot become one KiCad midpoint arc.
-    CircularRouteArc {
-        /// Route identifier in the retained layout.
-        route: String,
-        /// Zero-based position of the skipped segment.
-        segment: usize,
-    },
     /// Cubic route centerline has no native KiCad PCB track primitive.
     CubicRouteBezier {
         /// Route identifier in the retained layout.
@@ -383,16 +377,28 @@ pub enum KiCadExportError {
         /// Exact index on the retained feature.
         TraceLayer,
     ),
-    /// Legacy general validation error. New structural failures carry
-    /// their issue lists. This remains a guard for failed class resolution
-    /// after structural validation.
-    InvalidDesign,
-    /// A board arc could not supply a midpoint. This legacy variant also covers
-    /// an unknown sweep. Decimal failures use [`Self::DecimalProjection`].
-    NonFiniteScalar(
-        /// Midpoint field of the affected board edge.
-        String,
+    /// Net-class resolution failed after the initial structural checks.
+    NetClassResolution(
+        /// Identity or inheritance conflict from the layout resolver.
+        crate::NetClassResolutionError,
     ),
+    /// The retained arc cannot supply a certified point halfway along its sweep.
+    ArcMidpoint {
+        /// Midpoint path in the source outline, cutout or copper route.
+        field: String,
+        /// Original incidence decisions or failed exact arithmetic.
+        source: hyperpath::ArcMidpointError,
+    },
+    /// The decimal triple collapses, reverses or lacks a certified turn.
+    /// Retry from the original layout with more fractional digits.
+    ProjectedArc {
+        /// Path to the through point of the affected output arc.
+        field: String,
+        /// Traversal selected by the retained source arc.
+        expected: ArcDirection,
+        /// Strict orientation of the three emitted decimal points in order.
+        orientation: PredicateOutcome<Sign>,
+    },
     /// A required nonzero dimension or model scale rounded to zero.
     /// Retry the original layout with more fractional digits.
     DegenerateDimension(
@@ -442,10 +448,20 @@ impl Display for KiCadExportError {
                 "no KiCad copper layer for routing index {}",
                 index.0
             ),
-            Self::InvalidDesign => formatter.write_str("cannot export an invalid circuit layout"),
-            Self::NonFiniteScalar(field) => {
-                write!(formatter, "KiCad scalar projection is non-finite: {field}")
+            Self::NetClassResolution(source) => {
+                write!(formatter, "KiCad net class resolution failed: {source}")
             }
+            Self::ArcMidpoint { field, source } => {
+                write!(formatter, "KiCad arc midpoint failed for {field}: {source}")
+            }
+            Self::ProjectedArc {
+                field,
+                expected,
+                orientation,
+            } => write!(
+                formatter,
+                "KiCad arc at {field} requires {expected:?} traversal, projected orientation {orientation:?}"
+            ),
             Self::DegenerateDimension(field) => {
                 write!(formatter, "KiCad dimension {field} rounded to zero")
             }
@@ -459,9 +475,11 @@ impl Display for KiCadExportError {
 }
 
 impl std::error::Error for KiCadExportError {
-    /// Expose the stitching or scalar failure that prevented publication.
+    /// Expose the class, stitching, midpoint or scalar failure that prevented publication.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::NetClassResolution(source) => Some(source),
+            Self::ArcMidpoint { source, .. } => Some(source),
             Self::Stitching(error) => Some(error),
             Self::DecimalProjection { source, .. } => Some(source),
             _ => None,
@@ -489,7 +507,12 @@ impl PcbLayout {
     /// thickness, width, drill or pad size, model scale, text height or
     /// net-class dimension that rounds to zero returns
     /// [`KiCadExportError::DegenerateDimension`] before publication.
-    /// This check does not cover relationships between projected fields.
+    ///
+    /// Require certified arc endpoints and chord order before projecting.
+    /// Split full copper turns into two tracks at the antipode with the
+    /// same net, layer and width. Each decimal start, through point and end
+    /// must still turn in the source direction. This local check cannot
+    /// establish preservation of radius, tangency or board topology.
     /// Distinct coordinates can coincide and a bend can lose its inner
     /// radius. Review the projected geometry before use. Stitching denial,
     /// scalar refusal and formatting failure return no partial report.
@@ -571,7 +594,7 @@ impl PcbLayout {
         let resolved = self
             .rules
             .resolve_net_classes()
-            .map_err(|_| KiCadExportError::InvalidDesign)?;
+            .map_err(KiCadExportError::NetClassResolution)?;
         emit_design_rules(&mut emitter, self, &resolved)?;
         emit_project_settings(&mut emitter, self, &resolved)?;
         for net in &circuit.nets {
@@ -683,49 +706,42 @@ impl PcbLayout {
         for route in &self.routes {
             for (index, segment) in route.segments.iter().enumerate() {
                 let prefix = format!("route.{}.segment[{index}]", route.id.as_str());
+                let width_field = format!("route.{}.width", route.id.as_str());
+                if let crate::PcbRouteSegment::CircularArc(arc) = segment {
+                    emitter.arc(
+                        &prefix,
+                        arc,
+                        ArcTarget::Track {
+                            width: &route.width,
+                            width_field: &width_field,
+                            layer: layer_name(&conductor_layers, route.layer)?,
+                            net: net_numbers[&route.net],
+                        },
+                    )?;
+                    continue;
+                }
                 let x0 = emitter.number(&format!("{prefix}.start.x"), &segment.start().x)?;
                 let y0 = emitter.number(&format!("{prefix}.start.y"), &segment.start().y)?;
                 let x1 = emitter.number(&format!("{prefix}.end.x"), &segment.end().x)?;
                 let y1 = emitter.number(&format!("{prefix}.end.y"), &segment.end().y)?;
-                let width_field = format!("route.{}.width", route.id.as_str());
                 let width = emitter.number(&width_field, &route.width)?;
-                match segment {
-                    crate::PcbRouteSegment::Line(_) => writeln!(
-                        emitter.board,
-                        "  (segment (start {x0} {y0}) (end {x1} {y1}) (width {width}) (layer {}) (net {}))",
-                        quote(layer_name(&conductor_layers, route.layer)?),
-                        net_numbers[&route.net]
-                    )
-                    .map_err(|_| KiCadExportError::Formatting)?,
-                    crate::PcbRouteSegment::CircularArc(arc) => {
-                        let Some(midpoint) = arc_midpoint(arc) else {
-                            emitter.omissions.push(KiCadExportOmission::CircularRouteArc {
-                                route: route.id.as_str().to_owned(),
-                                segment: index,
-                            });
-                            continue;
-                        };
-                        let xm = emitter.number(&format!("{prefix}.mid.x"), &midpoint.x)?;
-                        let ym = emitter.number(&format!("{prefix}.mid.y"), &midpoint.y)?;
-                        writeln!(
-                            emitter.board,
-                            "  (arc (start {x0} {y0}) (mid {xm} {ym}) (end {x1} {y1}) (width {width}) (layer {}) (net {}))",
-                            quote(layer_name(&conductor_layers, route.layer)?),
-                            net_numbers[&route.net]
-                        )
-                        .map_err(|_| KiCadExportError::Formatting)?;
-                    }
-                    crate::PcbRouteSegment::CubicBezier(_) => {
-                        emitter
-                            .omissions
-                            .push(KiCadExportOmission::CubicRouteBezier {
-                                route: route.id.as_str().to_owned(),
-                                segment: index,
-                            });
-                        continue;
-                    }
+                // Keep the numeric audit even for omitted cubic tracks.
+                if matches!(segment, crate::PcbRouteSegment::CubicBezier(_)) {
+                    emitter
+                        .omissions
+                        .push(KiCadExportOmission::CubicRouteBezier {
+                            route: route.id.as_str().to_owned(),
+                            segment: index,
+                        });
+                    continue;
                 }
-                // Omitted segments retain numeric audit records but emit no width.
+                writeln!(
+                    emitter.board,
+                    "  (segment (start {x0} {y0}) (end {x1} {y1}) (width {width}) (layer {}) (net {}))",
+                    quote(layer_name(&conductor_layers, route.layer)?),
+                    net_numbers[&route.net]
+                )
+                .map_err(|_| KiCadExportError::Formatting)?;
                 check_dimension(&width_field, &width)?;
             }
         }
@@ -910,40 +926,29 @@ impl PcbLayout {
     }
 }
 
-/// Rotate the starting radius by a quarter turn for a semicircle. Otherwise normalize the
-/// radial sum, negating it for a major arc. Return no point for full or unknown sweeps and
-/// failed arithmetic.
-fn arc_midpoint(arc: &ExplicitCircularArc) -> Option<hyperlattice::Point2> {
-    if arc.facts().sweep_class == ExplicitArcSweepClass::FullCircle
-        || arc.facts().sweep_class == ExplicitArcSweepClass::Unknown
-    {
-        return None;
-    }
-    let sx = arc.start().x.clone() - arc.center().x.clone();
-    let sy = arc.start().y.clone() - arc.center().y.clone();
-    let (mut vx, mut vy) = if arc.facts().sweep_class == ExplicitArcSweepClass::HalfTurn {
-        match arc.direction() {
-            ArcDirection::Ccw => (-sy, sx),
-            ArcDirection::Cw => (sy, -sx),
-        }
-    } else {
-        (
-            sx + (arc.end().x.clone() - arc.center().x.clone()),
-            sy + (arc.end().y.clone() - arc.center().y.clone()),
-        )
-    };
-    if arc.facts().sweep_class == ExplicitArcSweepClass::GreaterThanHalfTurn {
-        vx = -vx;
-        vy = -vy;
-    }
-    let length = (vx.clone() * vx.clone() + vy.clone() * vy.clone())
-        .sqrt()
-        .ok()?;
-    let scale = (arc.radius().clone() / length).ok()?;
-    Some(hyperlattice::Point2::new(
-        arc.center().x.clone() + vx * scale.clone(),
-        arc.center().y.clone() + vy * scale,
-    ))
+/// Board syntax and connectivity shared by all pieces of one circular sweep.
+enum ArcTarget<'a> {
+    /// A fixed 0.1 mm stroke on Edge.Cuts.
+    Edge,
+    /// Copper on one mapped conductor, with a checked nonzero width.
+    Track {
+        /// Exact native width before decimal projection.
+        width: &'a Real,
+        /// Route-level path used for the width audit.
+        width_field: &'a str,
+        /// Physical copper layer in the emitted stack.
+        layer: &'a str,
+        /// File-local net number shared by the generated tracks.
+        net: usize,
+    },
+}
+
+/// One projected point paired with the exact value of its output tokens.
+struct ArcPoint {
+    /// Coordinate pair copied verbatim into the board.
+    text: String,
+    /// Decimal rationals used only to check the projected traversal.
+    exact: Point2,
 }
 
 /// Buffer one export and its evidence together until every required stage succeeds.
@@ -1002,6 +1007,98 @@ impl Emitter {
         let token = self.number(field, value)?;
         check_dimension(field, &token)?;
         Ok(token)
+    }
+
+    /// Record each rounded coordinate once and recover its decimal
+    /// rational for orientation checks, including at shared joins.
+    fn arc_point(&mut self, path: &str, point: &Point2) -> Result<ArcPoint, KiCadExportError> {
+        let mut coordinate = |axis: &str, value: &Real| {
+            let field = format!("{path}.{axis}");
+            let token = self.number(&field, value)?;
+            let rational = token
+                .parse::<Real>()
+                .map_err(|source| KiCadExportError::DecimalProjection { field, source })?;
+            Ok::<_, KiCadExportError>((token, rational))
+        };
+        let (x, px) = coordinate("x", &point.x)?;
+        let (y, py) = coordinate("y", &point.y)?;
+        Ok(ArcPoint {
+            text: format!("{x} {y}"),
+            exact: Point2::new(px, py),
+        })
+    }
+
+    /// Select the exact through point before rounding any arc coordinates.
+    /// A full turn uses two directed halves sharing one projected antipode.
+    /// Reject a collapsed or reversed decimal triple before publishing.
+    fn arc(
+        &mut self,
+        prefix: &str,
+        arc: &ExplicitCircularArc,
+        target: ArcTarget<'_>,
+    ) -> Result<(), KiCadExportError> {
+        let midpoint = arc
+            .midpoint()
+            .map_err(|source| KiCadExportError::ArcMidpoint {
+                field: format!("{prefix}.mid"),
+                source,
+            })?;
+        let start = self.arc_point(&format!("{prefix}.start"), arc.start())?;
+        let end = self.arc_point(&format!("{prefix}.end"), arc.end())?;
+        let (kind, suffix) = match target {
+            ArcTarget::Edge => (
+                "gr_arc",
+                r#"(stroke (width 0.1) (type default)) (layer "Edge.Cuts")"#.to_owned(),
+            ),
+            ArcTarget::Track {
+                width,
+                width_field,
+                layer,
+                net,
+            } => {
+                let width = self.dimension(width_field, width)?;
+                (
+                    "arc",
+                    format!("(width {width}) (layer {}) (net {net})", quote(layer)),
+                )
+            }
+        };
+        let mid = self.arc_point(&format!("{prefix}.mid"), &midpoint)?;
+        let expected = arc.direction();
+        let sign = match expected {
+            ArcDirection::Ccw => Sign::Positive,
+            ArcDirection::Cw => Sign::Negative,
+        };
+        let emit =
+            |board: &mut String, through: &str, from: &ArcPoint, via: &ArcPoint, to: &ArcPoint| {
+                let orientation =
+                    orient2(&from.exact, &via.exact, &to.exact, PredicatePolicy::STRICT);
+                if orientation.value() != Some(sign) {
+                    return Err(KiCadExportError::ProjectedArc {
+                        field: format!("{prefix}.{through}"),
+                        expected,
+                        orientation,
+                    });
+                }
+                writeln!(
+                    board,
+                    "  ({kind} (start {}) (mid {}) (end {}) {suffix})",
+                    from.text, via.text, to.text
+                )
+                .map_err(|_| KiCadExportError::Formatting)
+            };
+        if arc.facts().known_full_circle {
+            let c = arc.center();
+            let t = arc.start_tangent();
+            let first = Point2::new(c.x.clone() + t.x.clone(), c.y.clone() + t.y.clone());
+            let last = Point2::new(c.x.clone() - t.x, c.y.clone() - t.y);
+            let quarter = self.arc_point(&format!("{prefix}.quarter"), &first)?;
+            let three_quarter = self.arc_point(&format!("{prefix}.three_quarter"), &last)?;
+            emit(&mut self.board, "quarter", &start, &quarter, &mid)?;
+            emit(&mut self.board, "three_quarter", &mid, &three_quarter, &end)
+        } else {
+            emit(&mut self.board, "mid", &start, &mid, &end)
+        }
     }
 
     /// Round the converted scalar once while keeping the native source in the audit.
@@ -1496,52 +1593,36 @@ fn layer_name(layers: &[ConductorLayer], index: TraceLayer) -> Result<&str, KiCa
         .ok_or(KiCadExportError::UnknownCopperLayer(index))
 }
 
-/// Write lines and midpoint arcs to Edge.Cuts with a 0.1 mm stroke. Fail on an unavailable
-/// arc midpoint. Emit one chord and an omission for each cubic.
+/// Write lines and directed midpoint arcs to Edge.Cuts with a 0.1 mm
+/// stroke. Reject unproved midpoints and lost turns. Each cubic produces
+/// a chord and an omission record.
 fn emit_contour(
     emitter: &mut Emitter,
     prefix: &str,
     contour: &crate::BoardContour,
 ) -> Result<(), KiCadExportError> {
     for (index, segment) in contour.segments().iter().enumerate() {
+        if let crate::BoardContourSegment::CircularArc(arc) = segment {
+            emitter.arc(&format!("{prefix}[{index}]"), arc, ArcTarget::Edge)?;
+            continue;
+        }
         let x0 = emitter.number(&format!("{prefix}[{index}].start.x"), &segment.start().x)?;
         let y0 = emitter.number(&format!("{prefix}[{index}].start.y"), &segment.start().y)?;
         let x1 = emitter.number(&format!("{prefix}[{index}].end.x"), &segment.end().x)?;
         let y1 = emitter.number(&format!("{prefix}[{index}].end.y"), &segment.end().y)?;
-        match segment {
-            crate::BoardContourSegment::Line(_) => writeln!(
-                emitter.board,
-                "  (gr_line (start {x0} {y0}) (end {x1} {y1}) (stroke (width 0.1) (type default)) (layer \"Edge.Cuts\"))"
-            )
-            .map_err(|_| KiCadExportError::Formatting)?,
-            crate::BoardContourSegment::CircularArc(arc) => {
-                let Some(midpoint) = arc_midpoint(arc) else {
-                    return Err(KiCadExportError::NonFiniteScalar(format!(
-                        "{prefix}[{index}].mid"
-                    )));
-                };
-                let xm = emitter.number(&format!("{prefix}[{index}].mid.x"), &midpoint.x)?;
-                let ym = emitter.number(&format!("{prefix}[{index}].mid.y"), &midpoint.y)?;
-                writeln!(
-                    emitter.board,
-                    "  (gr_arc (start {x0} {y0}) (mid {xm} {ym}) (end {x1} {y1}) (stroke (width 0.1) (type default)) (layer \"Edge.Cuts\"))"
-                )
-                .map_err(|_| KiCadExportError::Formatting)?;
-            }
-            crate::BoardContourSegment::CubicBezier(_) => {
-                emitter
-                    .omissions
-                    .push(KiCadExportOmission::CubicBoardContourBezier {
-                        contour: prefix.to_owned(),
-                        segment: index,
-                    });
-                writeln!(
-                    emitter.board,
-                    "  (gr_line (start {x0} {y0}) (end {x1} {y1}) (stroke (width 0.1) (type default)) (layer \"Edge.Cuts\"))"
-                )
-                .map_err(|_| KiCadExportError::Formatting)?;
-            }
+        if matches!(segment, crate::BoardContourSegment::CubicBezier(_)) {
+            emitter
+                .omissions
+                .push(KiCadExportOmission::CubicBoardContourBezier {
+                    contour: prefix.to_owned(),
+                    segment: index,
+                });
         }
+        writeln!(
+            emitter.board,
+            "  (gr_line (start {x0} {y0}) (end {x1} {y1}) (stroke (width 0.1) (type default)) (layer \"Edge.Cuts\"))"
+        )
+        .map_err(|_| KiCadExportError::Formatting)?;
     }
     Ok(())
 }

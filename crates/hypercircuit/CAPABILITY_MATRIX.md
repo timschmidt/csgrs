@@ -182,15 +182,20 @@ dense BGA workloads remain open.
   requested centerline chord or flatness targets. These targets cannot
   certify error or topology for the final copper outline. The distinction
   also applies under `MaterializationContext::STRICT`.
-- **KiCad PCB.** Copper lines and supported midpoint arcs, placements,
+- **KiCad PCB.** Copper lines and directed arcs, placements,
   vias, zones, stackup and model references have subset round trips.
   Inspect decimal projections on dimensions, positions, rotations and
   model transforms. A required nonzero size or scale rounding to zero
   returns `KiCadExportError::DegenerateDimension`. Retry the original
-  layout at higher precision. Check the emitted geometry separately.
+  layout at higher precision. Copper and outline arcs require certified
+  endpoints and chord order. A full copper turn emits two half turns
+  with a shared antipode and imports as two routes. A decimal triple
+  that collapses or changes direction fails with `ProjectedArc`.
+  Check radius, tangency, clearance and connectivity separately.
   Centered horizontal and vertical oval drills have slot mappings.
   Other slot orientations or offsets may reduce to a round cutter
-  diameter with a report. Cubic segments can be omitted.
+  diameter with a report. Cubic tracks are omitted and cubic edges
+  become chords. Both produce omission records.
 - **Rules and schematics.** The project companion carries class defaults
   and exact-name assignments. The rules companion can enforce minimum
   width and clearance and maximum length and via count. Inspect losses

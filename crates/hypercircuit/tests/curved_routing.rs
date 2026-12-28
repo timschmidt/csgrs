@@ -159,12 +159,7 @@ fn exact_mixed_line_arc_bezier_route_survives_native_workflow_boundaries() {
     let kicad = layout
         .export_kicad(&circuit, KiCadExportOptions::default())
         .unwrap();
-    assert!(
-        !kicad
-            .omissions
-            .iter()
-            .any(|omission| matches!(omission, KiCadExportOmission::CircularRouteArc { .. }))
-    );
+    assert_eq!(kicad.board.matches("(arc ").count(), 1);
     assert!(kicad.omissions.iter().any(|omission| matches!(
         omission,
         KiCadExportOmission::CubicRouteBezier { route, segment: 2 }
@@ -222,4 +217,201 @@ fn route_width_must_be_smaller_than_an_arc_diameter() {
                 LayoutValidationIssue::InvalidRouteArcWidth(route) if route.as_str() == "rf-bend"
             ))
     );
+}
+
+/// Split a complete copper turn at the antipode. Both exact halves must
+/// survive decimal export, KiCad import and native replay with the same
+/// orientation, shared endpoint, net, width and layer.
+#[test]
+fn complete_turn_is_two_directed_copper_arcs() {
+    for direction in [ArcDirection::Ccw, ArcDirection::Cw] {
+        let (circuit, mut layout) = fixture();
+        let center = p(6, 3);
+        let start = p(9, 7);
+        let opposite = p(3, -1);
+        let arc = ExplicitCircularArc::new(
+            center.clone(),
+            Real::from(5),
+            start.clone(),
+            start.clone(),
+            direction,
+            hyperlimit::PredicatePolicy::STRICT,
+        )
+        .unwrap();
+        layout.routes[0].segments = vec![arc.into()];
+        let report = layout
+            .export_kicad(&circuit, KiCadExportOptions::default())
+            .unwrap();
+        assert_eq!(report.board.matches("(arc ").count(), 2);
+        let mids = match direction {
+            ArcDirection::Ccw => ["2 6", "10 0"],
+            ArcDirection::Cw => ["10 0", "2 6"],
+        };
+        for (location, expected) in [
+            ("quarter", mids[0]),
+            ("mid", "3 -1"),
+            ("three_quarter", mids[1]),
+        ] {
+            for (axis, value) in ["x", "y"].into_iter().zip(expected.split_whitespace()) {
+                let path = format!("route.rf-bend.segment[0].{location}.{axis}");
+                let tokens: Vec<_> = report
+                    .numeric_projections
+                    .iter()
+                    .filter(|row| row.field == path)
+                    .map(|row| row.emitted.as_str())
+                    .collect();
+                assert_eq!(tokens, [value], "{path}");
+            }
+        }
+        for ((from, to), mid) in [("9 7", "3 -1"), ("3 -1", "9 7")].into_iter().zip(mids) {
+            assert!(
+                report
+                    .board
+                    .contains(&format!("(arc (start {from}) (mid {mid}) (end {to})"))
+            );
+        }
+        let imported = KiCadImportReport::from_str(
+            &report.board,
+            KiCadImportOptions::new(
+                CircuitId::new("ring").unwrap(),
+                BoardId::new("ring").unwrap(),
+                Real::one(),
+            ),
+        )
+        .unwrap();
+        let document = SemanticDocument::new(imported.circuit, None)
+            .unwrap()
+            .with_pcb(imported.layout)
+            .unwrap();
+        let restored = SemanticDocument::from_json(&document.to_json_pretty().unwrap()).unwrap();
+        let routes = &restored.pcb.as_ref().unwrap().routes;
+        assert_eq!(routes.len(), 2);
+        for (route, (from, to)) in routes
+            .iter()
+            .zip([(&start, &opposite), (&opposite, &start)])
+        {
+            assert_eq!(route.net, layout.routes[0].net);
+            assert_eq!(route.layer, layout.routes[0].layer);
+            assert_eq!(route.width, layout.routes[0].width);
+            let [hypercircuit::PcbRouteSegment::CircularArc(half)] = route.segments.as_slice()
+            else {
+                panic!("missing half turn")
+            };
+            assert_eq!(half.start(), from);
+            assert_eq!(half.end(), to);
+            assert_eq!(half.center(), &center);
+            assert_eq!(half.radius(), &Real::from(5));
+            assert_eq!(half.direction(), direction);
+            assert_eq!(
+                half.facts().sweep_class,
+                hyperpath::ExplicitArcSweepClass::HalfTurn
+            );
+            assert!(half.facts().has_certified_endpoints());
+        }
+    }
+}
+
+/// At tenths precision the two endpoints and midpoint all round to x=1.
+/// Reusing the same exact route at hundredths preserves the directed bend.
+#[test]
+fn collinear_copper_projection_requires_more_digits() {
+    let (circuit, mut layout) = fixture();
+    let endpoint = |y: i64| {
+        Point2::new(
+            (Real::from(24) / Real::from(25)).unwrap(),
+            (Real::from(y) / Real::from(25)).unwrap(),
+        )
+    };
+    let arc = ExplicitCircularArc::new(
+        p(0, 0),
+        Real::one(),
+        endpoint(-7),
+        endpoint(7),
+        ArcDirection::Ccw,
+        hyperlimit::PredicatePolicy::STRICT,
+    )
+    .unwrap();
+    layout.routes[0].segments = vec![arc.into()];
+    let error = layout
+        .export_kicad(&circuit, KiCadExportOptions { decimal_places: 1 })
+        .unwrap_err();
+    assert!(
+        matches!(&error, hypercircuit::KiCadExportError::ProjectedArc {
+        field, expected: ArcDirection::Ccw,
+        orientation: hyperlimit::PredicateOutcome::Decided { value: hyperlimit::Sign::Zero, certainty, .. }
+    } if field == "route.rf-bend.segment[0].mid" && hyperlimit::PredicatePolicy::STRICT.accepts(*certainty)),
+        "{error:?}"
+    );
+    let report = layout
+        .export_kicad(&circuit, KiCadExportOptions { decimal_places: 2 })
+        .unwrap();
+    assert!(
+        report
+            .board
+            .contains("(arc (start 0.96 -0.28) (mid 1 0) (end 0.96 0.28)")
+    );
+}
+
+/// Certified endpoints can lack a structural cross sign. The clockwise
+/// bend stays in the first quadrant and the complementary turn crosses
+/// the third. Verify the direction after round trip at sufficient precision.
+#[test]
+fn chord_selects_the_sweep_without_a_cached_cross_sign() {
+    let unit = |x: Real| Point2::new(x.clone().sqrt().unwrap(), (Real::one() - x).sqrt().unwrap());
+    for direction in [ArcDirection::Ccw, ArcDirection::Cw] {
+        let (circuit, mut board) = fixture();
+        let arc = ExplicitCircularArc::new(
+            p(0, 0),
+            Real::one(),
+            unit("0.5".parse().unwrap()),
+            unit("0.500001".parse().unwrap()),
+            direction,
+            hyperlimit::PredicatePolicy::STRICT,
+        )
+        .unwrap();
+        assert!(arc.facts().has_certified_endpoints());
+        assert_eq!(
+            arc.facts().sweep_class,
+            hyperpath::ExplicitArcSweepClass::Unknown
+        );
+        board.routes[0].segments = vec![arc.into()];
+        let exported = board
+            .export_kicad(&circuit, KiCadExportOptions { decimal_places: 16 })
+            .unwrap();
+        assert_eq!(exported.board.matches("(arc ").count(), 1);
+        for axis in ["x", "y"] {
+            let path = format!("route.rf-bend.segment[0].mid.{axis}");
+            let token = &exported
+                .numeric_projections
+                .iter()
+                .find(|r| r.field == path)
+                .unwrap()
+                .emitted;
+            assert!(token.trim_start_matches('-').starts_with("0.70710"));
+            assert_eq!(token.starts_with('-'), direction == ArcDirection::Ccw);
+        }
+        let imported = KiCadImportReport::from_str(
+            &exported.board,
+            KiCadImportOptions::new(
+                CircuitId::new("near").unwrap(),
+                BoardId::new("near").unwrap(),
+                Real::one(),
+            ),
+        )
+        .unwrap();
+        assert_eq!(imported.layout.routes.len(), 1);
+        let [hypercircuit::PcbRouteSegment::CircularArc(arc)] =
+            imported.layout.routes[0].segments.as_slice()
+        else {
+            panic!("missing arc")
+        };
+        assert_eq!(arc.direction(), direction);
+        assert_eq!(
+            arc.facts().sweep_class,
+            match direction {
+                ArcDirection::Ccw => hyperpath::ExplicitArcSweepClass::GreaterThanHalfTurn,
+                ArcDirection::Cw => hyperpath::ExplicitArcSweepClass::LessThanHalfTurn,
+            }
+        );
+    }
 }

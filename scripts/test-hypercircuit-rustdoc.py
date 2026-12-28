@@ -120,7 +120,7 @@ def check(inventory, root):
             "KiCadImportError", "KiCadImportOmission", "KiCadImportOptions",
             "KiCadImportReport", "KiCadNumericImport", "KiCadDesignRuleProjection",
             "KiCadExportError", "KiCadExportOmission", "KiCadExportOptions", "KiCadExportReport",
-            "KiCadNumericProjection", "KiCadProjectNetClassProjection",
+            "KiCadNumericProjection", "KiCadProjectNetClassProjection", "NetClassResolutionError",
         })
     if "materialize" in modules:
         files.add(str(source.with_name("materialize.rs")))
@@ -249,6 +249,18 @@ def check(inventory, root):
             variants = {items[str(key)]["name"] for key in target["inner"]["enum"]["variants"]}
             if "Projection" not in variants or variants & {"NonFiniteDrill", "NonFiniteScalar"}:
                 errors.append(f"{name} must expose the typed projection failure alone")
+        if target and name in {"KiCadExportError", "LcedaExportError"}:
+            variants = {items[str(key)]["name"] for key in target["inner"]["enum"]["variants"]}
+            if "DecimalProjection" not in variants or "NonFiniteScalar" in variants:
+                errors.append(f"{name} must preserve decimal projection errors")
+            if name == "KiCadExportError":
+                required_variants = {"ArcMidpoint", "ProjectedArc", "NetClassResolution"}
+                if required_variants - variants or "InvalidDesign" in variants:
+                    errors.append("KiCad PCB export must distinguish construction, rounding and class failures")
+        if target and name in {"KiCadExportOmission", "LcedaExportOmission"}:
+            variants = {items[str(key)]["name"] for key in target["inner"]["enum"]["variants"]}
+            if ("CircularRouteArc" in variants) != (name == "LcedaExportOmission"):
+                errors.append(f"unexpected circular route omission contract for {name}")
         if target and name in {"BoardOutline", "BoardBoundaryGeometry"}:
             check_board_receipts(items, target, root, errors)
         if f'id="reexport.{name}"' not in index:

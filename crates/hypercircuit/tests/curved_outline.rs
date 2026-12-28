@@ -764,3 +764,103 @@ fn conductor_thickness_errors_keep_their_evidence() {
         }
     );
 }
+
+/// Approximate endpoint admission may construct a candidate. Decimal output
+/// must not silently replace its qualified incidence with an ordinary arc.
+#[test]
+fn qualified_edge_cannot_lose_its_incidence_receipts() {
+    let start = p(5, 0);
+    let end = Point2::new(symbolic::symbolic_zero(), Real::from(5));
+    let arc = ExplicitCircularArc::new(
+        p(0, 0),
+        Real::from(5),
+        start.clone(),
+        end.clone(),
+        ArcDirection::Ccw,
+        PredicatePolicy::APPROXIMATE_512,
+    )
+    .unwrap();
+    let facts = arc.facts();
+    assert!(!facts.has_certified_endpoints());
+    let expected = hyperpath::ArcMidpointError::Uncertified(Box::new([
+        facts.start_incidence,
+        facts.end_incidence,
+        facts.chord_order,
+    ]));
+    let mut board = layout(false);
+    board.outline.exterior = BoardContour::from_segments(vec![
+        arc.into(),
+        LinePathSegment::new(end, start, PredicatePolicy::STRICT)
+            .unwrap()
+            .into(),
+    ]);
+    assert!(board.validate(&circuit()).is_valid());
+    let error = board
+        .export_kicad(&circuit(), KiCadExportOptions::default())
+        .unwrap_err();
+    assert_eq!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .downcast_ref::<hyperpath::ArcMidpointError>(),
+        Some(&expected)
+    );
+    assert_eq!(
+        error,
+        hypercircuit::KiCadExportError::ArcMidpoint {
+            field: "outline[0].mid".into(),
+            source: expected
+        }
+    );
+    assert!(error.to_string().contains("uncertified"), "{error:?}");
+}
+
+/// Rounding the translated unit arc to tenths gives (0.9, 0.6),
+/// (0.6, 0.8), (0.4, 1). Their determinant is -0.02 despite the
+/// positive exact turn. A nonzero determinant alone is insufficient.
+#[test]
+fn reversed_edge_projection_requires_more_digits() {
+    let shift = (Real::one() / Real::from(20)).unwrap();
+    let point = |x: i64, y: i64| {
+        Point2::new(
+            shift.clone() + (Real::from(x) / Real::from(185)).unwrap(),
+            (Real::from(y) / Real::from(185)).unwrap(),
+        )
+    };
+    let start = point(153, 104);
+    let end = point(57, 176);
+    let arc = ExplicitCircularArc::new(
+        Point2::new(shift, Real::zero()),
+        Real::one(),
+        start.clone(),
+        end.clone(),
+        ArcDirection::Ccw,
+        PredicatePolicy::STRICT,
+    )
+    .unwrap();
+    let mut board = layout(false);
+    board.outline.exterior = BoardContour::from_segments(vec![
+        arc.into(),
+        LinePathSegment::new(end, start, PredicatePolicy::STRICT)
+            .unwrap()
+            .into(),
+    ]);
+    assert!(board.validate(&circuit()).is_valid());
+    let error = board
+        .export_kicad(&circuit(), KiCadExportOptions { decimal_places: 1 })
+        .unwrap_err();
+    assert!(
+        matches!(&error, hypercircuit::KiCadExportError::ProjectedArc {
+        field, expected: ArcDirection::Ccw,
+        orientation: hyperlimit::PredicateOutcome::Decided { value: hyperlimit::Sign::Negative, certainty, .. }
+    } if field == "outline[0].mid" && hyperlimit::PredicatePolicy::STRICT.accepts(*certainty)),
+        "{error:?}"
+    );
+    let output = board
+        .export_kicad(&circuit(), KiCadExportOptions { decimal_places: 3 })
+        .unwrap();
+    assert!(
+        output
+            .board
+            .contains("(gr_arc (start 0.877 0.562) (mid 0.65 0.8) (end 0.358 0.951)")
+    );
+}

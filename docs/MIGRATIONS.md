@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath midpoints and Hypercircuit board arcs (2026-12-27)
+
+Call `ExplicitCircularArc::midpoint()` for the point halfway along a
+directed arc. A full turn reaches its antipode. An unknown cached sweep
+class alone does not preclude construction. Handle
+`ArcMidpointError::Uncertified` with the original start, end and chord
+decisions, and `Arithmetic` with the underlying Hyperreal problem.
+
+For KiCad PCB export, remove matches on
+`KiCadExportOmission::CircularRouteArc`. A full copper turn writes two
+tracks. Its `.mid` coordinates describe their common endpoint and
+`.quarter` and `.three_quarter` describe the two through points.
+Reimport creates a route per track. Keep the native model for route
+identity and exact geometry.
+
+Handle `KiCadExportError::ArcMidpoint` for construction failures and
+`ProjectedArc` for a lost or reversed decimal turn. Only the latter
+calls for retrying the same arc with more decimal places. Both apply
+to copper and board contours. Class resolution now preserves
+`NetClassResolutionError` through `NetClassResolution` in place of the
+generic PCB `InvalidDesign`. Remove matches on `NonFiniteScalar` from
+both KiCad PCB and LCEDA export. Decimal failures carry their field
+and cause in `DecimalProjection`. LCEDA still reports omitted route arcs.
+
 ## Hypercircuit native schemas (2026-12-27)
 
 Use `SemanticDocument::from_json` and `DesignHistory::from_json` directly.

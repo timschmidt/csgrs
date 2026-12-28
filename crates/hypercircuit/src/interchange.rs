@@ -561,14 +561,9 @@ fn validate_arc_evidence(pcb: &PcbLayout) -> Result<(), SemanticInterchangeError
 /// Keep the decisions from construction even if a later predicate could
 /// establish a stronger fact from a different cache or policy.
 fn uncertified_arc(path: String, arc: &ExplicitCircularArc) -> SemanticInterchangeError {
-    let facts = arc.facts();
     SemanticInterchangeError::UncertifiedArc {
         path,
-        receipts: Box::new([
-            facts.start_incidence,
-            facts.end_incidence,
-            facts.chord_order,
-        ]),
+        receipts: Box::new(arc.facts().endpoint_decisions()),
     }
 }
 

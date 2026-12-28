@@ -334,10 +334,16 @@ pub struct ExplicitCircularArcFacts {
 }
 
 impl ExplicitCircularArcFacts {
+    /// Original start incidence, end incidence and chord order, in that order.
+    /// A later recheck cannot replace a terminal construction decision.
+    pub const fn endpoint_decisions(&self) -> [PredicateOutcome<Ordering>; 3] {
+        [self.start_incidence, self.end_incidence, self.chord_order]
+    }
+
     /// Return whether both circle equations and the endpoint coincidence decision
     /// have certified evidence. A terminal decision can select a candidate sweep.
     pub fn has_certified_endpoints(&self) -> bool {
-        [self.start_incidence, self.end_incidence, self.chord_order]
+        self.endpoint_decisions()
             .into_iter()
             .all(|outcome| matches!(outcome, PredicateOutcome::Decided { certainty, .. } if PredicatePolicy::STRICT.accepts(certainty)))
     }
@@ -379,6 +385,42 @@ pub struct ExplicitCircularArc {
     direction: ArcDirection,
     /// Cached radial products, sweep decision and endpoint evidence.
     facts: ExplicitCircularArcFacts,
+}
+
+/// A directed midpoint requires certified endpoint and chord decisions.
+/// A scalar failure during chord normalization retains the Hyperreal cause.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ArcMidpointError {
+    /// A terminal decision cannot certify the selected circular path.
+    Uncertified(
+        /// Start incidence, end incidence and chord order at construction.
+        Box<[PredicateOutcome<Ordering>; 3]>,
+    ),
+    /// Square root or division failed while normalizing a nonzero chord.
+    Arithmetic(
+        /// Scalar domain or resource failure.
+        hyperreal::Problem,
+    ),
+}
+
+impl std::fmt::Display for ArcMidpointError {
+    /// Distinguish qualified input from a failure constructing the exact point.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Uncertified(_) => f.write_str("uncertified arc endpoint or chord decision"),
+            Self::Arithmetic(source) => write!(f, "cannot normalize the arc chord: {source}"),
+        }
+    }
+}
+
+impl std::error::Error for ArcMidpointError {
+    /// Expose the original scalar refusal when normalization was attempted.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Arithmetic(source) => Some(source),
+            Self::Uncertified(_) => None,
+        }
+    }
 }
 
 /// Errors while constructing exact circular arcs.
@@ -658,6 +700,44 @@ impl ExplicitCircularArc {
             &(self.end.y.clone() - self.center.y.clone()),
             self.direction,
         )
+    }
+
+    /// Construct the point halfway along the directed sweep.
+    ///
+    /// A full turn reaches the antipode. A half turn rotates the starting
+    /// radius by one directed quarter turn. For any other sweep of magnitude
+    /// `0 < θ < 2π`, rotating `start - end` a quarter turn in the traversal
+    /// direction gives the midpoint radial vector scaled by `2 sin(θ/2) > 0`.
+    /// Normalize with the cached squared chord. This selects the correct
+    /// branch even when the radial cross sign is structurally unknown.
+    ///
+    /// Return the original decisions if any endpoint or chord comparison
+    /// was qualified. Propagate failures of the exact square root or division.
+    pub fn midpoint(&self) -> Result<Point2, ArcMidpointError> {
+        if !self.facts.has_certified_endpoints() {
+            return Err(ArcMidpointError::Uncertified(Box::new(
+                self.facts.endpoint_decisions(),
+            )));
+        }
+        let center = &self.center;
+        let radial = match self.facts.sweep_class {
+            ExplicitArcSweepClass::FullCircle => return Ok(center.clone() + (center - &self.start)),
+            ExplicitArcSweepClass::HalfTurn => self.start_tangent(),
+            _ => {
+                let chord = &self.start - &self.end;
+                let normal = tangent_from_radial(&chord[0], &chord[1], self.direction);
+                let length = self
+                    .chord_length_squared()
+                    .sqrt()
+                    .map_err(ArcMidpointError::Arithmetic)?;
+                let scale = (self.radius.clone() / length).map_err(ArcMidpointError::Arithmetic)?;
+                Point2::new(normal.x * scale.clone(), normal.y * scale)
+            }
+        };
+        Ok(Point2::new(
+            center.x.clone() + radial.x,
+            center.y.clone() + radial.y,
+        ))
     }
 
     /// Return the arc length when the endpoints and sweep are certified and the scalar expression is available.
