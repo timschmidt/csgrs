@@ -243,7 +243,7 @@ fn display_ownership() {
         Err(CurveError::NonFiniteProjectionPoint)
     );
     assert_eq!(
-        finite_ring_contains_point(
+        display_ring_location(
             &[[0., -f64::MAX], [1., f64::MAX], [0., -f64::MAX]],
             [0., 0.]
         ),
@@ -330,7 +330,7 @@ fn display_chart_dispatch() {
 #[test]
 fn ring_normalization_storage() {
     let ring = [[0., 0.], [4., 0.], [4., 0.], [0., 3.], [0., 0.]];
-    let area = || try_finite_ring_signed_area(&ring);
+    let area = || finite_ring_signed_area(&ring);
     let triangles = || crate::triangulate_finite_rings(&ring, &[]);
     assert_eq!(
         with_refused_workspace(4, 0, area),
@@ -351,4 +351,182 @@ fn ring_normalization_storage() {
     for i in [0, 1, 3] {
         assert!(result[0].contains(&ring[i]));
     }
+}
+
+/// A square island covers the mean of a larger square hole, but none
+/// of its edges. Rotating the seam or reversing the filled side must
+/// leave the hole assigned to the surrounding twelve-unit square.
+#[test]
+fn display_hole_surrounds_island() {
+    let square =
+        |a, b| FinitePolyline2::new(vec![[a, a], [b, a], [b, b], [a, b], [a, a]], 0.01, true);
+    for left in [true, false] {
+        for seam in 0..4 {
+            let mut hole = square(2., 10.);
+            if left {
+                hole.points.reverse();
+            }
+            hole.points[..4].rotate_left(seam);
+            hole.points[4] = hole.points[0];
+            let profiles = decided(
+                group_display_rings(
+                    vec![
+                        Some(square(0., 12.)),
+                        Some(hole.clone()),
+                        Some(square(5., 7.)),
+                    ],
+                    &[true, left, true],
+                )
+                .unwrap(),
+            );
+            assert_eq!(profiles.len(), 2);
+            assert_eq!(profiles[0].holes(), [hole]);
+            assert!(profiles[1].holes().is_empty());
+        }
+    }
+}
+
+/// The vertex mean (6, 6.5) of this U-shaped hole lies in the
+/// exterior notch of its U-shaped owner. Every hole edge is inside.
+#[test]
+fn display_concave_hole() {
+    let outer = FinitePolyline2::new(
+        vec![
+            [0., 0.],
+            [12., 0.],
+            [12., 12.],
+            [8., 12.],
+            [8., 4.],
+            [4., 4.],
+            [4., 12.],
+            [0., 12.],
+            [0., 0.],
+        ],
+        0.01,
+        true,
+    );
+    let hole = FinitePolyline2::new(
+        vec![
+            [1., 1.],
+            [1., 11.],
+            [3., 11.],
+            [3., 3.],
+            [9., 3.],
+            [9., 11.],
+            [11., 11.],
+            [11., 1.],
+            [1., 1.],
+        ],
+        0.01,
+        true,
+    );
+    let profiles = decided(
+        group_display_rings(vec![Some(hole.clone()), Some(outer.clone())], &[true, true]).unwrap(),
+    );
+    assert_eq!(profiles, [FiniteRegionProfile2::new(outer, vec![hole])]);
+}
+
+/// A projected ring can lose both dimensions even when its source
+/// has a well-defined interior. Zero has no winding direction.
+#[test]
+fn display_collapsed_ring_has_no_orientation() {
+    for left in [false, true] {
+        for points in [vec![[0., 0.]], vec![[0., 0.], [1., 0.], [0., 0.]]] {
+            let ring = FinitePolyline2::new(points, 0.01, true);
+            assert!(matches!(
+                group_display_rings(vec![Some(ring)], &[left]),
+                Err(CurveError::Topology(_))
+            ));
+        }
+    }
+}
+
+/// An inscribed diamond touches each side of the square at a vertex.
+/// Its edge interiors supply samples. Coincident rings supply none.
+#[test]
+fn display_contact_samples() {
+    let square = [[0., 0.], [8., 0.], [8., 8.], [0., 8.], [0., 0.]];
+    let diamond = [[4., 0.], [0., 4.], [4., 8.], [8., 4.], [4., 0.]];
+    for p in &diamond {
+        assert_eq!(
+            display_ring_location(&square, *p),
+            Ok(crate::RegionPointLocation::Boundary)
+        );
+    }
+    assert_eq!(display_ring_encloses_hole(&square, &diamond), Ok(true));
+    assert_eq!(display_ring_encloses_hole(&diamond, &square), Ok(false));
+    assert!(matches!(
+        display_ring_encloses_hole(&square, &square),
+        Err(CurveError::Topology(_))
+    ));
+    let touching = [[8., 4.], [10., 3.], [10., 5.], [8., 4.]];
+    assert_eq!(display_ring_encloses_hole(&square, &touching), Ok(false));
+}
+
+/// Borrow ordinary vertices. Only the subsequent duplicate-bearing
+/// hole needs four normalization slots. A refusal cannot omit the hole.
+#[test]
+fn display_area_borrows_clean_rings() {
+    let outer = FinitePolyline2::new(
+        vec![[0., 0.], [8., 0.], [8., 8.], [0., 8.], [0., 0.]],
+        0.01,
+        true,
+    );
+    let hole = FinitePolyline2::new(
+        vec![[1., 1.], [1., 3.], [1., 3.], [5., 1.], [1., 1.]],
+        0.01,
+        true,
+    );
+    let profile = FiniteRegionProfile2::new(outer, vec![hole]);
+    with_refused_workspace(4, 0, || {
+        assert_eq!(profile.material().signed_ring_area(), Ok(64.));
+        assert_eq!(
+            profile.projected_filled_area(),
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::StorageUnavailable
+            })
+        );
+    });
+    assert_eq!(profile.projected_filled_area(), Ok(60.));
+}
+
+/// A refused scope prevents publication even on the empty or borrowed
+/// path. Repeating the same queries outside the scope can still succeed.
+#[test]
+fn display_measurement_denial() {
+    for points in [&[][..], &[[0., 0.], [3., 0.], [0., 3.]]] {
+        after_denial(|| {
+            let error = CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted,
+            };
+            assert_eq!(finite_ring_signed_area(points), Err(error.clone()));
+            assert_eq!(finite_polyline_vertex_centroid(points), Err(error));
+        });
+        let empty = points.is_empty();
+        assert_eq!(
+            finite_ring_signed_area(points),
+            Ok(if empty { 0. } else { 4.5 })
+        );
+        assert_eq!(
+            finite_polyline_vertex_centroid(points),
+            Ok((!empty).then_some([1., 1.]))
+        );
+    }
+}
+
+/// Each triangle is individually measurable. Combining three areas of
+/// MAX/2 must reject the overflowing hole sum before subtraction.
+#[test]
+fn display_hole_sum_overflow() {
+    let ring = FinitePolyline2::new(
+        vec![[0., 0.], [f64::MAX, 0.], [0., 1.], [0., 0.]],
+        0.01,
+        true,
+    );
+    assert_eq!(ring.signed_ring_area(), Ok(f64::MAX / 2.));
+    let profile = FiniteRegionProfile2::new(ring.clone(), vec![ring; 3]);
+    assert_eq!(
+        profile.projected_filled_area(),
+        Err(CurveError::NonFiniteProjectionPoint)
+    );
 }

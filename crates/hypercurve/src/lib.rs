@@ -730,19 +730,14 @@ pub use finite_projection::FiniteProjectionOptions;
 /// Keep the projected holes grouped with their material ring.
 ///
 pub use finite_projection::FiniteRegionProfile2;
-/// Average projected vertices, counting a singleton once and omitting a repeated
-/// closing vertex.
+/// Average projected vertices, omitting one closing copy and rejecting
+/// nonfinite coordinates and sums.
 ///
 pub use finite_projection::finite_polyline_vertex_centroid;
-/// Compute the binary64 shoelace sum with an implicit closing edge.
+/// Compute the signed shoelace area with implicit closure and checked
+/// normalization and arithmetic.
 ///
 pub use finite_projection::finite_ring_signed_area;
-/// Reject nonfinite input or overflow when averaging projected vertices.
-///
-pub use finite_projection::try_finite_polyline_vertex_centroid;
-/// Measure projected ring area with checks on coordinates and arithmetic.
-///
-pub use finite_projection::try_finite_ring_signed_area;
 /// Recover the source portion between consecutive contour cuts.
 ///
 pub use fragment::ContourFragment;

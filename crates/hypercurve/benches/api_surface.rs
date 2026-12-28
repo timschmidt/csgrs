@@ -8,8 +8,7 @@ use std::time::Instant;
 
 use hypercurve::{
     CurveResult, NurbsCurve2, Point2, Real, Similarity2, finite_polyline_vertex_centroid,
-    finite_ring_signed_area, triangulate_finite_rings, try_finite_polyline_vertex_centroid,
-    try_finite_ring_signed_area,
+    finite_ring_signed_area, triangulate_finite_rings,
 };
 
 /// Lift an integer fixture coefficient into the exact scalar domain.
@@ -62,20 +61,25 @@ fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
     run();
 }
 
-/// Run the four fixed API workloads. The similarity checksum observes finite
+/// Check that reversing the ring negates area and preserves the vertex mean.
+/// The similarity checksum observes finite
 /// coordinate availability, interpolation counts controls, and triangulation counts
 /// output triangles. Unexpected failures in the fixed fixtures stop the benchmark.
 fn main() -> CurveResult<()> {
     let finite_ring = [[0.0, 0.0], [8.0, 0.0], [8.0, 6.0], [0.0, 6.0], [0.0, 0.0]];
+    let mut reversed = finite_ring;
+    reversed.reverse();
     measure("finite_projection_measurements", 100_000, || {
-        let area = finite_ring_signed_area(black_box(&finite_ring));
-        let checked_area = try_finite_ring_signed_area(black_box(&finite_ring)).unwrap();
-        let centroid = finite_polyline_vertex_centroid(black_box(&finite_ring)).unwrap();
-        let checked_centroid = try_finite_polyline_vertex_centroid(black_box(&finite_ring))
+        let area = finite_ring_signed_area(black_box(&finite_ring)).unwrap();
+        let reversed_area = finite_ring_signed_area(black_box(&reversed)).unwrap();
+        let centroid = finite_polyline_vertex_centroid(black_box(&finite_ring))
             .unwrap()
             .unwrap();
-        (area == checked_area) as usize
-            + (centroid == checked_centroid) as usize
+        let reversed_centroid = finite_polyline_vertex_centroid(black_box(&reversed))
+            .unwrap()
+            .unwrap();
+        (area == -reversed_area) as usize
+            + (centroid == reversed_centroid) as usize
             + centroid[0] as usize
             + centroid[1] as usize
     });

@@ -494,6 +494,13 @@ exact signatures.
   `project_to_finite_profiles`, and `project_to_finite_ring` provide explicit
   finite approximations. `FiniteProjectionOptions` makes the curve chord-error
   budget visible at the boundary.
+- Use `project_to_finite_profiles_exact` to require native ownership of
+  the sampled holes. The display fallback in `project_to_finite_profiles`
+  uses projected boundary samples when native grouping is undecided.
+  Both methods emit binary64 coordinates. The projected measurements
+  `signed_ring_area`, `vertex_centroid` and `projected_filled_area` return
+  `CurveResult` and reject nonfinite arithmetic. A vertex mean can fall
+  outside a concave polygon.
 - `CurveRegionProfile2::linear_contours` retains exact certified line images,
   including authored lines stored as Bézier curves, with material/hole ownership.
   Missing line support returns `None`; unresolved evidence remains a typed error.

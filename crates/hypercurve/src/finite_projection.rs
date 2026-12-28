@@ -12,7 +12,8 @@ use crate::bezier_offset::algebraic_chord_endpoint_bounds_refined;
 use crate::bezier_parameter::BezierParameterRefinement2;
 use crate::bezier_split::BezierSelectedFiberSource2;
 use crate::policy::{
-    check_curve_work, optional_predicate, optional_specialization, require_projection,
+    check_curve_work, curve_result_with_work, optional_predicate, optional_specialization,
+    require_projection,
 };
 use crate::{
     BezierParallel2, BezierParallelSource2, BezierParameter2, BezierSplitFragment2,
@@ -140,35 +141,19 @@ impl FinitePolyline2 {
         self.closed
     }
 
-    /// Apply the shoelace formula, including an edge back to the first vertex.
-    /// Binary64 products or sums can overflow. Use [`Self::try_signed_ring_area`]
-    /// when nonfinite arithmetic must be reported.
-    ///
-    /// This is only a boundary/product measurement of projected vertices. Exact
-    /// contour area stays on [`Contour2::signed_area`] and
-    /// [`CurveRegion2::filled_area`].
-    pub fn signed_ring_area(&self) -> f64 {
+    /// Measure the signed area of the emitted vertices with an implicit
+    /// closing edge, even for an open traversal. See [`finite_ring_signed_area`]
+    /// for duplicate handling, rounding and possible failures. For native
+    /// measurements use [`Contour2::signed_area`] or [`CurveRegion2::filled_area`].
+    pub fn signed_ring_area(&self) -> CurveResult<f64> {
         finite_ring_signed_area(&self.points)
-    }
-
-    /// Measure the signed area after collapsing consecutive duplicate vertices.
-    /// Reject nonfinite input, arithmetic overflow and refused normalization storage.
-    pub fn try_signed_ring_area(&self) -> CurveResult<f64> {
-        try_finite_ring_signed_area(&self.points)
     }
 
     /// Average the emitted vertices with [`finite_polyline_vertex_centroid`].
     /// An empty projection has no mean. A singleton contributes once even if
-    /// several source points rounded to that vertex. A repeated closing point
-    /// contributes no extra weight. The result measures projected vertices only.
-    pub fn vertex_centroid(&self) -> Option<[f64; 2]> {
+    /// several source points rounded to that vertex. Reject nonfinite sums.
+    pub fn vertex_centroid(&self) -> CurveResult<Option<[f64; 2]>> {
         finite_polyline_vertex_centroid(&self.points)
-    }
-
-    /// Average the same vertices as [`Self::vertex_centroid`] and report a
-    /// nonfinite coordinate or overflow as [`CurveError::NonFiniteProjectionPoint`].
-    pub fn try_vertex_centroid(&self) -> CurveResult<Option<[f64; 2]>> {
-        try_finite_polyline_vertex_centroid(&self.points)
     }
 }
 
@@ -188,29 +173,15 @@ impl FiniteRegionProfile2 {
         &self.holes
     }
 
-    /// Subtract projected hole areas using unchecked binary64 arithmetic.
-    /// Use [`Self::try_projected_filled_area`] to detect overflow.
-    ///
-    /// Subtracts the absolute shoelace areas of the assigned holes from the
-    /// absolute shoelace area of the material ring. Assignment follows the
-    /// projection method that produced the profile. Use [`CurveRegion2::filled_area`]
-    /// to query the authoritative region.
-    pub fn projected_filled_area(&self) -> f64 {
-        let material = self.material.signed_ring_area().abs();
-        let holes = self
-            .holes
-            .iter()
-            .map(|hole| hole.signed_ring_area().abs())
-            .sum::<f64>();
-        material - holes
-    }
-
-    /// Compute the absolute material area less the sum of absolute hole
-    /// areas. Reject a failed ring measurement or a nonfinite sum or difference.
-    pub fn try_projected_filled_area(&self) -> CurveResult<f64> {
-        let material = self.material.try_signed_ring_area()?.abs();
+    /// Subtract the sum of absolute projected hole areas from the absolute
+    /// projected material area. Propagate each [`FinitePolyline2::signed_ring_area`]
+    /// failure and reject nonfinite sums or differences. Rounding or lossy
+    /// grouping can give zero or a negative result. This measurement does
+    /// not validate nesting. Use [`CurveRegion2::filled_area`] for native area.
+    pub fn projected_filled_area(&self) -> CurveResult<f64> {
+        let material = self.material.signed_ring_area()?.abs();
         let holes = self.holes.iter().try_fold(0.0, |sum, hole| {
-            let next = sum + hole.try_signed_ring_area()?.abs();
+            let next = sum + hole.signed_ring_area()?.abs();
             next.is_finite()
                 .then_some(next)
                 .ok_or(CurveError::NonFiniteProjectionPoint)
@@ -375,35 +346,32 @@ fn sample_modeling_loop(
     Contour2::try_new(segments).map_err(invalid)
 }
 
-/// Returns the finite signed shoelace area of projected ring vertices.
+/// Compute the signed binary64 shoelace area, closing the ring implicitly.
 ///
-/// The closing edge is included even when the caller did not repeat the first
-/// vertex. This is the familiar Green's-theorem polygon formula applied only
-/// to finite boundary data; exact CAD area should use native contour/region
-/// area APIs instead. Fewer than three vertices give zero. The calculation
-/// does not validate input or detect overflow. Use [`try_finite_ring_signed_area`]
-/// for checked arithmetic.
-pub fn finite_ring_signed_area(ring: &[[f64; 2]]) -> f64 {
-    if ring.len() < 3 {
-        return 0.0;
-    }
-    let mut area = 0.0;
-    for edge in ring.windows(2) {
-        area += edge[0][0] * edge[1][1] - edge[1][0] * edge[0][1];
-    }
-    if let (Some(first), Some(last)) = (ring.first(), ring.last()) {
-        area += last[0] * first[1] - first[0] * last[1];
-    }
-    0.5 * area
+/// Validate every coordinate before collapsing adjacent duplicates and
+/// omitting a repeated closing vertex. Fewer than three remaining vertices
+/// give zero. Counterclockwise simple rings have positive orientation.
+/// Cancellation, rounding and underflow can change the measured sign.
+/// This statistic cannot certify the topology of the source.
+///
+/// Return [`CurveError::NonFiniteProjectionPoint`] for nonfinite input or
+/// arithmetic overflow. Rings without adjacent duplicates are borrowed.
+/// A refused normalization buffer or exhausted shared work scope returns
+/// [`CurveError::UncertainFiniteCurveProjection`] with the specific reason.
+pub fn finite_ring_signed_area(ring: &[[f64; 2]]) -> CurveResult<f64> {
+    curve_result_with_work(|| {
+        if ring.windows(2).any(|edge| edge[0] == edge[1]) {
+            signed_area_of_vertices(&normalize_finite_ring_vertices(ring)?)
+        } else {
+            signed_area_of_vertices(checked_polyline_vertices(ring)?)
+        }
+    })
 }
 
-/// Returns the checked finite signed shoelace area of projected ring vertices.
-///
-/// Collapse consecutive duplicates and a repeated closing vertex. Fewer
-/// than three remaining vertices give zero. Report nonfinite coordinates,
-/// refused normalization storage and arithmetic overflow explicitly.
-pub fn try_finite_ring_signed_area(ring: &[[f64; 2]]) -> CurveResult<f64> {
-    let ring = normalize_finite_ring_vertices(ring)?;
+/// Sum consecutive edge determinants in traversal order, including the
+/// final edge back to the first vertex. The caller has checked finiteness
+/// and removed adjacent repeats and the explicit closing copy.
+fn signed_area_of_vertices(ring: &[[f64; 2]]) -> CurveResult<f64> {
     if ring.len() < 3 {
         return Ok(0.0);
     }
@@ -421,49 +389,34 @@ pub fn try_finite_ring_signed_area(ring: &[[f64; 2]]) -> CurveResult<f64> {
         .ok_or(CurveError::NonFiniteProjectionPoint)
 }
 
-/// Compute the arithmetic mean of projected vertex coordinates in input order.
+/// Average the binary64 vertex coordinates in input order.
 ///
-/// Empty input gives `None`. A single vertex is its own mean. Omit one final
-/// copy of the first vertex and count interior repetitions. This statistic
-/// gives each retained vertex equal weight regardless of edge lengths or area.
-/// Nonfinite values and overflow can propagate through the sums. Use
-/// [`try_finite_polyline_vertex_centroid`] to reject them.
-pub fn finite_polyline_vertex_centroid(points: &[[f64; 2]]) -> Option<[f64; 2]> {
-    let vertices = without_closing_vertex(points);
-    if vertices.is_empty() {
-        return None;
-    }
-    let count = vertices.len() as f64;
-    let (sum_x, sum_y) = vertices
-        .iter()
-        .fold((0.0, 0.0), |(x, y), point| (x + point[0], y + point[1]));
-    Some([sum_x / count, sum_y / count])
-}
-
-/// Compute the same vertex mean as [`finite_polyline_vertex_centroid`].
-///
-/// Return `Ok(None)` only for empty input. Validate every input vertex before
-/// dropping a duplicate closing point. Nonfinite coordinates and overflow
+/// Return `Ok(None)` only for empty input. A singleton counts once.
+/// Omit one repeated closing vertex and count all interior repetitions.
+/// Each retained vertex has equal weight regardless of edge length.
+/// The mean can lie outside a concave polygon. Nonfinite coordinates or overflow
 /// during accumulation give [`CurveError::NonFiniteProjectionPoint`].
-pub fn try_finite_polyline_vertex_centroid(points: &[[f64; 2]]) -> CurveResult<Option<[f64; 2]>> {
-    let vertices = checked_polyline_vertices(points)?;
-    if vertices.is_empty() {
-        return Ok(None);
-    }
-    let count = vertices.len() as f64;
-    let (sum_x, sum_y) = vertices.iter().try_fold((0.0, 0.0), |(x, y), point| {
-        let next_x = x + point[0];
-        let next_y = y + point[1];
-        (next_x.is_finite() && next_y.is_finite())
-            .then_some((next_x, next_y))
+/// An exhausted shared work scope blocks publication, including `None`.
+pub fn finite_polyline_vertex_centroid(points: &[[f64; 2]]) -> CurveResult<Option<[f64; 2]>> {
+    curve_result_with_work(|| {
+        // A closing copy compares equal to a retained first vertex.
+        // Once a sum is infinite or NaN, no later binary64 addition
+        // or division by the positive count can make it finite again.
+        let vertices = without_closing_vertex(points);
+        if vertices.is_empty() {
+            return Ok(None);
+        }
+        let count = vertices.len() as f64;
+        let (sum_x, sum_y) = vertices
+            .iter()
+            .fold((0.0, 0.0), |(x, y), point| (x + point[0], y + point[1]));
+        let centroid = [sum_x / count, sum_y / count];
+        centroid
+            .iter()
+            .all(|value| value.is_finite())
+            .then_some(Some(centroid))
             .ok_or(CurveError::NonFiniteProjectionPoint)
-    })?;
-    let centroid = [sum_x / count, sum_y / count];
-    centroid
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some(Some(centroid))
-        .ok_or(CurveError::NonFiniteProjectionPoint)
+    })
 }
 
 /// Validate finite coordinates, collapse consecutive duplicate vertices and remove a
@@ -727,11 +680,14 @@ impl CurveRegion2 {
     /// native ownership succeeds, its material and hole indices select the
     /// projected rings. Only a geometric decline permits grouping by
     /// projected winding and containment. Denied work or storage blocks
-    /// evaluation. The fallback tests the mean of each hole's projected
-    /// vertices against material rings and selects the smallest enclosing
-    /// absolute area. This sample may lie outside a concave hole. The result
-    /// describes display ownership and cannot certify native nesting.
-    /// Nonfinite arithmetic during grouping fails the projection.
+    /// evaluation. For simple projected rings without crossings the
+    /// fallback tests a point on each hole boundary against the material
+    /// rings. The smallest enclosing absolute area wins, with ties in
+    /// traversal order. Zero measured orientation, unresolved coincident
+    /// boundaries and nonfinite arithmetic fail grouping. This binary64
+    /// heuristic cannot certify native nesting or detect every crossing
+    /// introduced by sampling. For native ownership use
+    /// [`Self::project_to_finite_profiles_exact`].
     /// The active policy governs native predicates and their certainty.
     #[inline]
     pub fn project_to_finite_profiles(
@@ -867,7 +823,8 @@ impl CurveRegion2 {
 
 /// Classify projected loops by signed area and the retained filled side.
 /// Preserve encounter order for material rings, holes and equal-area ties.
-/// A vertex mean and a binary64 ray crossing are display heuristics only.
+/// A collapsed projection has no orientation. Test containment on
+/// the hole boundary so an island inside it cannot claim the hole.
 fn group_display_rings(
     rings: Vec<Option<FinitePolyline2>>,
     filled_sides: &[bool],
@@ -881,9 +838,11 @@ fn group_display_rings(
     let mut holes = Vec::new();
     for (ring, &left) in rings.into_iter().zip(filled_sides) {
         let ring = ring.ok_or_else(|| CurveError::Topology("missing projected boundary".into()))?;
-        let area = ring.signed_ring_area();
-        if !area.is_finite() {
-            return Err(CurveError::NonFiniteProjectionPoint);
+        let area = ring.signed_ring_area()?;
+        if area == 0.0 {
+            return Err(CurveError::Topology(
+                "projected boundary has no orientation".into(),
+            ));
         }
         if (area > 0.0) == left {
             decided!(
@@ -895,14 +854,12 @@ fn group_display_rings(
         }
     }
     for hole in holes {
-        let sample = hole
-            .try_vertex_centroid()?
-            .ok_or(CurveError::NonFiniteProjectionPoint)?;
         let mut owner = None;
         let mut smallest = f64::INFINITY;
         for profile in &mut profiles {
-            if finite_ring_contains_point(profile.material.points(), sample)? {
-                let area = profile.material.signed_ring_area().abs();
+            let material = profile.material.points();
+            if display_ring_encloses_hole(material, hole.points())? {
+                let area = profile.material.signed_ring_area()?.abs();
                 if area < smallest {
                     smallest = area;
                     owner = Some(profile);
@@ -2121,27 +2078,68 @@ fn append_bezier_subcurve_samples(
     append_bezier_subcurve_samples(points, &right, options, policy, limit, depth + 1, terminal)
 }
 
-/// Apply odd–even horizontal ray crossing to consecutive projected ring edges. Callers
-/// supply the closing vertex. Reject overflow in a straddling edge before toggling parity.
-fn finite_ring_contains_point(ring: &[[f64; 2]], point: [f64; 2]) -> CurveResult<bool> {
-    if ring.len() < 3 {
-        return Ok(false);
+/// For noncrossing simple rings a point on the hole boundary away from
+/// contact determines containment. Try the vertices first, then chord
+/// midpoints if all vertices touch. Both rings repeat their first vertex.
+/// Sampling and binary64 arithmetic limit this test to display grouping.
+fn display_ring_encloses_hole(material: &[[f64; 2]], hole: &[[f64; 2]]) -> CurveResult<bool> {
+    let midpoints = hole.windows(2).map(|edge| {
+        [
+            edge[0][0].midpoint(edge[1][0]),
+            edge[0][1].midpoint(edge[1][1]),
+        ]
+    });
+    for point in without_closing_vertex(hole)
+        .iter()
+        .copied()
+        .chain(midpoints)
+    {
+        check_curve_work()?;
+        match display_ring_location(material, point)? {
+            crate::RegionPointLocation::Inside => return Ok(true),
+            crate::RegionPointLocation::Outside => return Ok(false),
+            crate::RegionPointLocation::Boundary => continue,
+        }
     }
+    Err(CurveError::Topology(
+        "projected hole has no distinguishable boundary sample".into(),
+    ))
+}
+
+/// Cast a horizontal ray across a closed projected ring. Include the
+/// lower endpoint and exclude the upper when counting crossings, but
+/// recognize contacts at either endpoint and on horizontal edges.
+/// Reject nonfinite differences or intersections before toggling parity.
+fn display_ring_location(
+    ring: &[[f64; 2]],
+    [x, y]: [f64; 2],
+) -> CurveResult<crate::RegionPointLocation> {
+    use crate::RegionPointLocation;
     let mut inside = false;
     for edge in ring.windows(2) {
-        let [first, second] = [edge[0], edge[1]];
-        if (first[1] > point[1]) != (second[1] > point[1]) {
-            let dy = second[1] - first[1];
-            let crossing = (second[0] - first[0]) * (point[1] - first[1]) / dy + first[0];
+        let [[ax, ay], [bx, by]] = [edge[0], edge[1]];
+        if [ax, ay] == [x, y] || (ay == y && by == y && ax.min(bx) <= x && x <= ax.max(bx)) {
+            return Ok(RegionPointLocation::Boundary);
+        }
+        if (ay > y) != (by > y) {
+            let dy = by - ay;
+            let crossing = (bx - ax) * (y - ay) / dy + ax;
             if !dy.is_finite() || !crossing.is_finite() {
                 return Err(CurveError::NonFiniteProjectionPoint);
             }
-            if point[0] < crossing {
+            if x == crossing {
+                return Ok(RegionPointLocation::Boundary);
+            }
+            if x < crossing {
                 inside = !inside;
             }
         }
     }
-    Ok(inside)
+    Ok(if inside {
+        RegionPointLocation::Inside
+    } else {
+        RegionPointLocation::Outside
+    })
 }
 
 /// Convert both coordinates for display, propagating failure on either axis.

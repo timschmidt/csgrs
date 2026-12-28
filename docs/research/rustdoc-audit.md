@@ -66576,6 +66576,101 @@ Local evidence branch `rustdoc-gerber-round-20261228` at
 `d9f75ce51cc3b440b4b098e4973adbfefe15cb8d` retains `docs/evidence/2026-12-28-gerber-round`
 (230 files, 1,122,160 bytes, digest `9301fe1ca33e1def7201f519b87abedf986934a448d643ea58e53f40353fab8d`).
 
+## Projected measurements and display ownership (28 December 2026)
+
+Followed [ring import](#ring-import-and-reconstruction-storage-28-december-2026)
+through finite measurement and projected hole assignment.
+Hypercurve owns binary64 statistics and the optional display
+fallback (P6, P19–P20, P26–P27, P29–P30, P35–P37). Reviewed
+`crates/hypercurve/src/finite_projection.rs` on those paths,
+the corresponding exports in `crates/hypercurve/src/lib.rs`,
+the projection section of `crates/hypercurve/README.md`, and
+their callers. See the
+[migration](../MIGRATIONS.md#projected-measurements-and-display-ownership-2026-12-28)
+and [measurements](feature-tradeoffs.md#projected-measurements-and-display-ownership-28-december-2026).
+
+**Reproduction and correction.** On
+`ab42bb198cf601177860a2cab70dd8a5ae8fd3fd` the 28 selected
+checks passed. The unprefixed area call returned zero for a NaN
+singleton. Finite points could yield infinite area or vertex
+mean. In direct display fallback tests the mean of the hole
+[2,10]² fell on the island [5,7]². The island claimed the hole
+inside [0,12]². The U-shaped hole mean (6,6.5) fell outside its
+U-shaped material. A collapsed projection with material on the
+right passed as an exterior.
+
+- Retained a single fallible interface for each slice, polyline
+  and profile measurement. Updated all callers, including
+  `crates/hypercurve/benches/api_surface.rs` and
+  `crates/hypercurve/tests/modeling_sampling.rs`. The similarly
+  named HyperDRC and Hypertri functions operate independently.
+  Kept NaN, infinity, singleton, repetition, overflow and rounded
+  endpoint cases in `crates/hypercurve/src/native_region_tests.rs`.
+- The first checked version copied a clean ring and allowed an
+  empty mean after denial. The final version polls the shared
+  work scope, borrows clean rings and uses checked normalization
+  on consecutive duplicates. The mean counts interior repetitions
+  and removes one closing copy. A nonfinite sum cannot recover
+  by further addition or division by the count.
+- Native profile indices still take precedence. Only display
+  grouping after a geometric decline can use the new rule.
+  For noncrossing simple projected rings, test vertices of the
+  hole against each material, skipping contacts. Try chord
+  midpoints if every vertex touches. Choose the smallest enclosing
+  absolute area, retaining the first tie. Reject zero orientation
+  and unresolved contact. This remains a binary64 heuristic.
+  Rounding, underflow and new crossings during projection can
+  still change containment. A finite statistic proves no native
+  area, fidelity or topology claim.
+- Added seven tests in
+  `crates/hypercurve/src/finite_projection_chart_tests.rs`.
+  Reproduced the three grouping errors and two intermediate
+  measurement failures. Covered both hole traversals and all four
+  seams, inscribed and exterior contacts, indistinguishable
+  boundaries, hole sum overflow and retry after refusal.
+  Traced SVG display export, native Gerber and modeling consumers
+  and exact finite-profile requests. The exact export does not
+  invoke fallback grouping.
+
+**Checks.** Full CI waived by the owner. Passed workspace formatting,
+all-feature library, test and API benchmark Clippy, plus library
+and sampling Clippy without default features, with warnings denied.
+
+- Verified checked areas and vertex means against integer sums and
+  determinants for 137,257 sequences of zero through six vertices
+  over seven dyadic rows on parent and candidate. The external
+  probe also compared native and display projections on the
+  square, hole and island under both policies. Profiles had
+  areas 80 and 4. Certified reconstruction kept area 84 and its
+  symmetric difference from the original was empty.
+- Passed 94 all-feature unit cases and 101 release integrations
+  across eight targets, including three selected promotion cases.
+  Without default features passed 89 unit cases and 20 integrations.
+  Passed 21 doctests, the debug sampling replay, 155 traced CSGRS
+  checks and eight Gerber export cases.
+- All four API benchmark checksums and dispatch correlations
+  matched. Preserved the first slower duplicate case in the
+  archive. Repeated the checked workload after switching to
+  one pass for the mean. Results are limited to the measured inputs.
+- Checked 3,465 library and 3,487 unit-test fields, sampling and
+  benchmark JSON, 2,320 private and 671 public derived methods,
+  4,134 private and 600 public pages. No broken links. Checked
+  rendered signatures and ownership documentation and matched
+  3,534/3,534 test registrations.
+- Literal docs covered 1,265/1,265 block locals and 102,161 of
+  103,979 declarations. Resolved 1,815 inner comments and three
+  README inclusions. Matched 115 integration digests. Passed
+  15 registration and 14 interval tests. Replayed seven stage
+  patches against the parent. Semantic review continues.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived C++ source and commands, serial and quotient
+counts and leak records. No new CORE run or upstream finding.
+
+Local evidence branch `rustdoc-projected-measures-20261228` at
+`36b781a3b5be83c60271aa1106eadab5cefb0e6e` retains `docs/evidence/2026-12-28-projected-measures`
+(153 files, 650,026 bytes, digest `68a6b982b86580397cc8e6fd2102ab948f3446df13bb684eff174d0072a147eb`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67173,9 +67268,11 @@ to the remaining constructor pairs, starting with circle, ellipse
 and regular polygon counts and the roles of strict session callers.
 Follow [ring import](#ring-import-and-reconstruction-storage-28-december-2026)
 into retained fragments, contour caches and the other paths
-publishing materialized curves. Check the callers of the
-unchecked projected area and vertex mean functions against
-the fallible operations in `crates/hypercurve/src/finite_projection.rs`.
+publishing materialized curves. Follow
+[display ownership](#projected-measurements-and-display-ownership-28-december-2026)
+through touching or crossing sampled loops in SVG export.
+Review the independent binary64 area in
+`crates/hyperdrc/src/geometry/types.rs` and its consumers.
 Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)
 into split ordering, unresolved intersections and evidence retention

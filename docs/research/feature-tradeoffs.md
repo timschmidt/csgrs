@@ -14,6 +14,48 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Projected measurements and display ownership (28 December 2026)
+
+Compared the checked slice operations at `ab42bb198` with their
+unprefixed replacements. The release probe measured both area
+and vertex mean, checked each answer against the square and
+counted allocator requests. Each square has four or 4,096 edges
+before repetition and includes the closing vertex. Repeated
+inputs duplicate every vertex before that closing copy.
+
+Seven alternating pairs after warm-up on CPU 3, fresh processes
+with other host activity, gave the following medians. Each call
+pair measures one slice. Requested bytes exclude fixture setup.
+
+| Edges | Repeated | Pairs | Parent ms | Updated ms | Bytes per pair |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 4 | No | 500,000 | 54.274 | 28.229 | 64 → 0 |
+| 4 | Yes | 500,000 | 67.438 | 65.074 | 128 → 128 |
+| 4,096 | No | 1,500 | 51.043 | 30.051 | 65,536 → 0 |
+| 4,096 | Yes | 1,500 | 88.809 | 63.914 | 131,072 → 131,072 |
+
+Kept borrowed clean rings and one pass for the mean. A preliminary
+version with separate coordinate checks took 84.432 ms against
+74.050 ms on the small repeated case. A nonfinite running sum
+cannot become finite again by adding more binary64 values or
+dividing by the positive vertex count. The final check also covers
+a repeated infinite closing point because the first copy contributes.
+Duplicate removal still uses one fallible normalization allocation.
+
+The timing probe grew from 7,049,776 to 7,052,056 bytes. The
+development API benchmark grew from 5,591,416 to 5,593,296.
+Rejected a 19,062,424-byte version that built a native contour
+for setup. The benchmark now measures both traversals and
+preserves the four checksums and trace summaries. Its finite
+workload changed, so its timings are excluded from the comparison.
+
+Display ownership can require a ray test per hole vertex and
+per chord midpoint on contact, each linear in the candidate
+material boundary. Usually the first vertex separates. The table
+covers only the statistics. No claim about grouping cost, peak
+memory or shipped size. See the
+[projection audit](rustdoc-audit.md#projected-measurements-and-display-ownership-28-december-2026).
+
 ### Ring import and reconstruction storage (28 December 2026)
 
 Kept checked reservations and fallible publication for native

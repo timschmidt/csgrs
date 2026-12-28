@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Projected measurements and display ownership (2026-12-28)
+
+Handle the `CurveResult` on each projected measurement. Drop the
+`try_` prefix if you already used a checked call. The unprefixed
+calls now perform the checks and return the same result types.
+
+| Current Hypercurve call | Successful value |
+| --- | --- |
+| `finite_ring_signed_area(points)?` or `polyline.signed_ring_area()?` | Signed binary64 area, including an implicit closing edge |
+| `finite_polyline_vertex_centroid(points)?` or `polyline.vertex_centroid()?` | `None` for an empty slice, otherwise `Some([x, y])` |
+| `profile.projected_filled_area()?` | Absolute material area less the sum of absolute hole areas |
+
+Reject nonfinite coordinates and arithmetic overflow even if an old
+caller accepted a NaN, an infinite value or zero for a short invalid
+ring. Valid rings with fewer than three normalized vertices measure
+zero. The vertex mean counts interior repetitions and omits one
+closing copy. Propagate work and normalization failures.
+
+Regenerate displays that used fallback hole assignment. After native
+ownership declines geometrically, `project_to_finite_profiles` now
+tests samples on the projected hole boundary. This keeps an interior
+island from claiming a surrounding hole and handles concave holes
+whose vertex mean misses the material. Collapsed orientation and
+indistinguishable boundary samples give topology errors. Use
+`project_to_finite_profiles_exact` when grouping must follow native
+ownership. Both operations return rounded coordinates. See the
+[projection audit](research/rustdoc-audit.md#projected-measurements-and-display-ownership-28-december-2026).
+
 ## Ring import and reconstruction storage (2026-12-28)
 
 Keep the original coordinates when handling a failed polygon import.

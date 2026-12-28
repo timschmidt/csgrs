@@ -58,7 +58,7 @@ fn clipped_parabola(reversed: bool) -> CurveRegion2 {
 /// Check both tips, every sampled vertex and the chordal area against the
 /// analytic region bounded by y = 3x²/4 and y = 6.
 fn check_samples(points: &[[f64; 2]]) {
-    let area = finite_ring_signed_area(points).abs();
+    let area = finite_ring_signed_area(points).unwrap().abs();
     let deficit = 16.0 * std::f64::consts::SQRT_2 - area;
     assert!((-0.001..0.014).contains(&deficit), "area deficit {deficit}");
     for sign in [-1.0, 1.0] {
