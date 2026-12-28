@@ -11,14 +11,12 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::report::{Report, Severity, Violation};
+use crate::report::{Report, ReviewError, Severity, Violation, quantize};
 
-/// Initial state of the version-one 64-bit FNV-1a fingerprint.
+/// Initial state of the version-two 64-bit FNV-1a fingerprint.
 const GEOMETRY_HASH_OFFSET: u64 = 0xcbf29ce484222325;
 /// FNV-1a multiplier folded into the state once per input byte.
 const GEOMETRY_HASH_PRIME: u64 = 0x00000100000001b3;
-/// Report coordinates and polygon areas are rounded to millionths before hashing.
-const GEOMETRY_HASH_SCALE: f64 = 1_000_000.0;
 
 /// File containing generated waiver templates.
 #[derive(Debug, Deserialize, Serialize)]
@@ -79,6 +77,7 @@ pub struct BaselineFinding {
     /// Number of point locations associated with the finding.
     pub point_count: usize,
     /// Total polygon area in square millimeters.
+    #[serde(serialize_with = "crate::report::serialize_area")]
     pub total_area: f64,
 }
 
@@ -111,17 +110,21 @@ pub struct BaselineDiffSummary {
 }
 
 /// Generate waiver templates for every active finding in a report.
-pub fn report_to_waiver_stubs(report: &Report) -> WaiverStubFile {
-    WaiverStubFile {
+/// Reject nonfinite active geometry before fingerprinting any row.
+pub fn report_to_waiver_stubs(report: &Report) -> Result<WaiverStubFile, ReviewError> {
+    report.validate_active_geometry()?;
+    Ok(WaiverStubFile {
         waivers: report.violations.iter().map(waiver_stub).collect(),
-    }
+    })
 }
 
 /// Generate a baseline file from a report's active findings.
-pub fn report_to_baseline(report: &Report) -> BaselineFile {
-    BaselineFile {
+/// Reject nonfinite active geometry before fingerprinting any row.
+pub fn report_to_baseline(report: &Report) -> Result<BaselineFile, ReviewError> {
+    report.validate_active_geometry()?;
+    Ok(BaselineFile {
         findings: report.violations.iter().map(baseline_finding).collect(),
-    }
+    })
 }
 
 /// Read a UTF-8 JSON baseline. I/O and deserialization errors include the path.
@@ -137,8 +140,21 @@ pub fn load_baseline(path: &Path) -> Result<BaselineFile> {
 /// up to the smaller multiplicity. When counts differ, equal IDs take priority,
 /// then remaining occurrences pair in input order. Unchanged rows come from
 /// the current baseline and may carry revised severity, message or other detail.
-/// Output groups keep the historical ordering by joined key.
-pub fn compare_baselines(reference: &BaselineFile, current: &BaselineFile) -> BaselineDiffFile {
+/// Output groups sort by joined key, then check length in bytes.
+/// Reject nonfinite area in either input, including a reference row
+/// that would disappear when paired. Treat supplied IDs and hashes as opaque.
+pub fn compare_baselines(
+    reference: &BaselineFile,
+    current: &BaselineFile,
+) -> Result<BaselineDiffFile, ReviewError> {
+    for row in reference.findings.iter().chain(&current.findings) {
+        if !row.total_area.is_finite() {
+            return Err(ReviewError::NonFinite {
+                check: row.check.clone(),
+                id: row.id.clone(),
+            });
+        }
+    }
     let mut groups: BTreeMap<_, FindingGroup> = BTreeMap::new();
     for finding in &reference.findings {
         groups
@@ -169,7 +185,7 @@ pub fn compare_baselines(reference: &BaselineFile, current: &BaselineFile) -> Ba
         }
     }
 
-    BaselineDiffFile {
+    Ok(BaselineDiffFile {
         summary: BaselineDiffSummary {
             reference_findings: reference.findings.len(),
             current_findings: current.findings.len(),
@@ -180,7 +196,7 @@ pub fn compare_baselines(reference: &BaselineFile, current: &BaselineFile) -> Ba
         new_findings,
         resolved_findings,
         unchanged_findings,
-    }
+    })
 }
 
 /// Copy the finding selectors and fingerprint, truncate the optional message to 120 characters and trim it, and fill in review prompts.
@@ -261,7 +277,7 @@ fn partition_occurrences<'a>(
     (paired, surplus)
 }
 
-/// Retain the v1 joined-key sort order. The delimiter's byte offset distinguishes
+/// Order by joined key. The delimiter's byte offset distinguishes
 /// different pairs whose imported strings happen to have the same joined spelling.
 fn finding_key(finding: &BaselineFinding) -> (String, usize) {
     (
@@ -290,7 +306,7 @@ fn geometry_hash(violation: &Violation) -> String {
     }
     hash.write_usize(violation.polygons.len());
     for polygon in &violation.polygons {
-        hash.write_i64(quantize_geometry_value(polygon.area));
+        hash.write_i64(quantize(polygon.area));
         hash.write_usize(polygon.exterior.len());
         for point in &polygon.exterior {
             hash.write_point(*point);
@@ -312,17 +328,17 @@ fn geometry_hash(violation: &Violation) -> String {
     // configuration management. Use an explicit FNV-1a byte stream rather than
     // Rust's DefaultHasher so generated waiver fingerprints remain stable
     // across toolchain releases and can be reviewed as production artifacts.
-    format!("hyperdrc-geometry-v1:{:016x}", hash.finish())
+    format!("hyperdrc-geometry-v2:{:016x}", hash.finish())
 }
 
-/// Streaming little-endian encoder for the v1 report fingerprint.
+/// Streaming little-endian encoder for the v2 report fingerprint.
 struct GeometryHasher {
     /// FNV-1a state after all bytes written so far.
     state: u64,
 }
 
 impl GeometryHasher {
-    /// Start at the v1 offset basis.
+    /// Start at the FNV-1a offset basis.
     fn new() -> Self {
         Self {
             state: GEOMETRY_HASH_OFFSET,
@@ -351,8 +367,8 @@ impl GeometryHasher {
 
     /// Hash the quantized x coordinate followed by y.
     fn write_point(&mut self, point: [f64; 2]) {
-        self.write_i64(quantize_geometry_value(point[0]));
-        self.write_i64(quantize_geometry_value(point[1]));
+        self.write_i64(quantize(point[0]));
+        self.write_i64(quantize(point[1]));
     }
 
     /// Hash the UTF-8 byte count followed by the string bytes.
@@ -370,14 +386,6 @@ impl GeometryHasher {
     }
 }
 
-/// Round finite values scaled by one million to the nearest i64, with ties away from zero and saturation at the integer limits. Nonfinite inputs encode zero.
-fn quantize_geometry_value(value: f64) -> i64 {
-    if !value.is_finite() {
-        return 0;
-    }
-    (value * GEOMETRY_HASH_SCALE).round() as i64
-}
-
 #[cfg(test)]
 /// Baseline, fingerprint and waiver-stub contract witnesses.
 mod tests {
@@ -390,7 +398,7 @@ mod tests {
     fn waiver_stubs_preserve_scope_and_governance_placeholders() {
         let report = sample_report();
 
-        let stubs = report_to_waiver_stubs(&report);
+        let stubs = report_to_waiver_stubs(&report).unwrap();
 
         assert_eq!(stubs.waivers.len(), 1);
         assert_eq!(stubs.waivers[0].check, "acid-trap-candidate");
@@ -398,11 +406,11 @@ mod tests {
         assert!(
             stubs.waivers[0]
                 .geometry_hash
-                .starts_with("hyperdrc-geometry-v1:")
+                .starts_with("hyperdrc-geometry-v2:")
         );
         assert_eq!(
             stubs.waivers[0].geometry_hash,
-            "hyperdrc-geometry-v1:16b3c072e8da189e"
+            "hyperdrc-geometry-v2:16b3c072e8da189e"
         );
         assert!(stubs.waivers[0].reason.contains("TODO"));
     }
@@ -423,7 +431,7 @@ mod tests {
     fn baseline_records_active_finding_summary() {
         let report = sample_report();
 
-        let baseline = report_to_baseline(&report);
+        let baseline = report_to_baseline(&report).unwrap();
 
         assert_eq!(baseline.findings.len(), 1);
         assert_eq!(baseline.findings[0].severity, Severity::Warning);
@@ -445,7 +453,7 @@ mod tests {
             findings: vec![shared_current, new],
         };
 
-        let diff = compare_baselines(&reference, &current);
+        let diff = compare_baselines(&reference, &current).unwrap();
 
         assert_eq!(diff.summary.reference_findings, 2);
         assert_eq!(diff.summary.current_findings, 2);
@@ -473,7 +481,7 @@ mod tests {
             findings: vec![first, second, third],
         };
         for (reference, current) in [(&small, &large), (&large, &small)] {
-            let diff = compare_baselines(reference, current);
+            let diff = compare_baselines(reference, current).unwrap();
             assert_eq!(diff.unchanged_findings.len(), 2);
             assert_eq!(
                 diff.unchanged_findings[1].message.as_deref(),
@@ -512,7 +520,7 @@ mod tests {
         let small = super::BaselineFile {
             findings: ["kept", "renamed"].map(row).into(),
         };
-        let added = compare_baselines(&small, &large);
+        let added = compare_baselines(&small, &large).unwrap();
         assert_eq!(added.new_findings.len(), 1);
         assert_eq!(added.new_findings[0].id, "extra");
         assert_eq!(
@@ -523,7 +531,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["kept", "first"]
         );
-        let removed = compare_baselines(&large, &small);
+        let removed = compare_baselines(&large, &small).unwrap();
         assert_eq!(removed.resolved_findings.len(), 1);
         assert_eq!(removed.resolved_findings[0].id, "extra");
         assert_eq!(
@@ -550,7 +558,8 @@ mod tests {
             &super::BaselineFile {
                 findings: vec![new],
             },
-        );
+        )
+        .unwrap();
         assert!(diff.unchanged_findings.is_empty());
         assert_eq!(diff.resolved_findings[0].id, "old");
         assert_eq!(diff.new_findings[0].id, "new");
@@ -587,7 +596,7 @@ mod tests {
             check: check.to_string(),
             severity: Severity::Warning,
             layers: vec!["F.Cu".to_string()],
-            geometry_hash: format!("hyperdrc-geometry-v1:{id}"),
+            geometry_hash: format!("hyperdrc-geometry-v2:{id}"),
             message: Some("sample".to_string()),
             polygon_count: 0,
             point_count: 1,
@@ -616,5 +625,148 @@ mod tests {
             vec![[0.5, 0.5]],
             Some(message.to_string()),
         )
+    }
+
+    /// Pair a single marker by the three identities used for review,
+    /// waivers and release evidence, then compare actual baseline rows.
+    fn distinct_markers(a: f64, b: f64) {
+        let report = |x| {
+            let mut report = sample_report();
+            report.violations[0] = Violation::new(
+                "marker",
+                Severity::Warning,
+                vec!["A".into()],
+                None,
+                vec![],
+                vec![[x, 0.]],
+                None,
+            );
+            report
+        };
+        let left = report(a);
+        let right = report(b);
+        let old = report_to_baseline(&left).unwrap();
+        let current = report_to_baseline(&right).unwrap();
+        let diff = compare_baselines(&old, &current).unwrap();
+        assert_eq!(diff.summary.unchanged_findings, 0);
+        assert_eq!(diff.summary.resolved_findings, 1);
+        assert_eq!(diff.summary.new_findings, 1);
+        assert_ne!(
+            left.violations[0].evidence_id,
+            right.violations[0].evidence_id
+        );
+        let waiver: crate::waiver::Waiver =
+            serde_json::from_value(serde_json::json!({"id":left.violations[0].id})).unwrap();
+        let (active, waived) = crate::waiver::apply_waivers(right.violations, &[waiver]);
+        assert!(waived.is_empty());
+        assert_eq!(active.len(), 1);
+    }
+
+    /// The dyadic value of the literal 5e-7 is below the positive half
+    /// tick. Rounding the scaled product first moved it into tick one.
+    #[test]
+    fn millionth_boundary_uses_the_input_value() {
+        for sign in [-1., 1.] {
+            distinct_markers(sign * 5e-7, sign * 1e-6);
+        }
+    }
+
+    /// Adjacent representable markers at these magnitudes lie farther
+    /// than a millionth apart, even after the i64 tick range ends.
+    #[test]
+    fn large_finite_markers_keep_their_identity() {
+        for sign in [-1., 1.] {
+            for edge in [1e14_f64, f64::MAX] {
+                distinct_markers(sign * edge, sign * f64::from_bits(edge.to_bits() - 1));
+            }
+        }
+    }
+
+    /// The same coordinates in a cutout and as independent markers
+    /// must not let one waiver suppress both occurrences.
+    #[test]
+    fn waiver_separates_holes_and_locations() {
+        let ring = vec![[1., 1.], [1., 2.], [2., 1.], [1., 1.]];
+        let finding = |holes, locations| {
+            Violation::new(
+                "web",
+                Severity::Error,
+                vec!["A".into()],
+                None,
+                vec![ViolationPolygon {
+                    area: 16.,
+                    exterior: vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.], [0., 0.]],
+                    holes,
+                }],
+                locations,
+                None,
+            )
+        };
+        let a = finding(vec![ring.clone()], vec![]);
+        let b = finding(vec![], ring);
+        assert_ne!(a.evidence_id, b.evidence_id);
+        assert_ne!(geometry_hash(&a), geometry_hash(&b));
+        let waiver: crate::waiver::Waiver =
+            serde_json::from_value(serde_json::json!({"id": a.id})).unwrap();
+        let (active, waived) = crate::waiver::apply_waivers(vec![a, b], &[waiver]);
+        assert_eq!(active.len(), 1);
+        assert_eq!(waived.len(), 1);
+        assert_eq!(active[0].locations.len(), 4);
+    }
+
+    /// Round a sum of already projected areas only after accounting for
+    /// every occurrence. At 2^53 each unit would be lost in isolation.
+    #[test]
+    fn finding_total_is_independent_of_polygon_order() {
+        let total = |areas: [f64; 3]| {
+            Violation::new(
+                "sum",
+                Severity::Warning,
+                vec![],
+                None,
+                areas
+                    .map(|area| ViolationPolygon {
+                        area,
+                        exterior: vec![],
+                        holes: vec![],
+                    })
+                    .into(),
+                vec![],
+                None,
+            )
+            .total_area
+        };
+        let large = 2_f64.powi(53);
+        assert_eq!(total([large, 1., 1.]), large + 2.);
+        assert_eq!(total([1., 1., large]), large + 2.);
+        assert_eq!(total([f64::MAX, f64::MAX, -f64::MAX]), f64::MAX);
+        for sign in [-1., 1.] {
+            let huge = sign * f64::MAX;
+            assert_eq!(total([huge, huge, 1.]), sign * f64::INFINITY);
+        }
+    }
+
+    /// Direct serializers must not silently replace coordinates with null.
+    #[test]
+    fn finding_json_rejects_nonfinite_locations() {
+        let mut report = sample_report();
+        report.violations[0].locations[0][0] = f64::NAN;
+        assert!(serde_json::to_vec(&report).is_err());
+    }
+
+    /// Reject a nonfinite total even if the matched current row would
+    /// replace it with a finite value in the serialized comparison.
+    #[test]
+    fn baseline_validates_both_sides_before_pairing() {
+        let good = report_to_baseline(&sample_report()).unwrap();
+        let mut bad = good.clone();
+        bad.findings[0].total_area = f64::NAN;
+        assert!(serde_json::to_vec(&bad).is_err());
+        for (a, b) in [(&good, &bad), (&bad, &good)] {
+            assert!(matches!(
+                compare_baselines(a, b),
+                Err(super::ReviewError::NonFinite { .. })
+            ));
+        }
     }
 }

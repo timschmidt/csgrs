@@ -69,6 +69,7 @@ pub fn load_waivers(path: &Path) -> Result<Vec<Waiver>> {
 
 /// Partition findings in input order. A finding enters the waived vector once
 /// if any scoped entry matches. Unscoped entries leave all findings active.
+/// Malformed numeric evidence stays active so export can report its failure.
 pub fn apply_waivers(
     violations: Vec<Violation>,
     waivers: &[Waiver],
@@ -77,7 +78,10 @@ pub fn apply_waivers(
     let mut waived = Vec::new();
 
     for violation in violations {
-        if waivers.iter().any(|waiver| waiver.matches(&violation)) {
+        if !waivers.is_empty()
+            && violation.validate_geometry().is_ok()
+            && waivers.iter().any(|waiver| waiver.matches(&violation))
+        {
             waived.push(violation);
         } else {
             active.push(violation);

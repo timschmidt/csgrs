@@ -8,7 +8,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer, ser::Error};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -102,14 +102,17 @@ pub struct Violation {
     /// Optional geometry island index from checks that split multi-polygons.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub island_index: Option<usize>,
-    /// Sum of the supplied polygon areas in square millimeters. The
-    /// constructor adds binary64 values in order, counting overlaps and
-    /// repeats. Rounding and overflow are possible. No union is computed.
+    /// Sum of supplied square millimeters, counting overlaps and repeats.
+    /// Finite inputs are added exactly before rounding once to binary64.
+    /// An out-of-range sum overflows to signed infinity. Nonfinite geometry
+    /// prevents serialization and checked report export.
+    #[serde(serialize_with = "serialize_area")]
     pub total_area: f64,
     /// Polygon geometry associated with the finding.
     pub polygons: Vec<ViolationPolygon>,
     /// Point geometry associated with the finding.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "serialize_points")]
     pub locations: Vec<[f64; 2]>,
     /// Structured semantic objects and source ranges involved in the finding.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -172,11 +175,41 @@ pub struct ViolationPolygon {
     /// windows likewise round once from the displayed corners. Callers can supply
     /// this field directly. It can differ from native material area and
     /// contributes to finding identity after quantization.
+    #[serde(serialize_with = "serialize_area")]
     pub area: f64,
     /// Exterior ring coordinates.
+    #[serde(serialize_with = "serialize_points")]
     pub exterior: Vec<[f64; 2]>,
     /// Interior rings, when present.
+    #[serde(serialize_with = "serialize_holes")]
     pub holes: Vec<Vec<[f64; 2]>>,
+}
+
+/// Prevent direct serializers from substituting null for an invalid area.
+pub(crate) fn serialize_area<S: Serializer>(area: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    if !area.is_finite() {
+        return Err(S::Error::custom("nonfinite report area"));
+    }
+    serializer.serialize_f64(*area)
+}
+
+/// Encode a sequence of report markers or exterior points only if finite.
+fn serialize_points<S: Serializer>(points: &[[f64; 2]], serializer: S) -> Result<S::Ok, S::Error> {
+    if points.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(S::Error::custom("nonfinite report coordinate"));
+    }
+    points.serialize(serializer)
+}
+
+/// Preserve ring boundaries and reject nonfinite vertices even in nested holes.
+fn serialize_holes<S: Serializer>(
+    holes: &[Vec<[f64; 2]>],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if holes.iter().flatten().flatten().any(|v| !v.is_finite()) {
+        return Err(S::Error::custom("nonfinite report hole coordinate"));
+    }
+    holes.serialize(serializer)
 }
 
 /// Failure to produce a review artifact. No partial rendering is returned.
@@ -290,12 +323,18 @@ impl Report {
             .try_for_each(Violation::validate_geometry)
     }
 
+    /// Check all active occurrences, including unlocated findings.
+    /// Active-only sinks never consult suppressed geometry.
+    pub(crate) fn validate_active_geometry(&self) -> Result<(), ReviewError> {
+        self.violations
+            .iter()
+            .try_for_each(Violation::validate_geometry)
+    }
+
     /// Check active geometry and bound its locations and polygon rings. Waived
     /// findings do not contribute to an active overlay or its marker sizes.
     pub(crate) fn overlay_bounds(&self) -> Result<Option<OverlayBounds>, ReviewError> {
-        self.violations
-            .iter()
-            .try_for_each(Violation::validate_geometry)?;
+        self.validate_active_geometry()?;
         Ok(OverlayBounds::from_points(self.violations.iter().flat_map(
             |v| {
                 v.polygons
@@ -316,7 +355,7 @@ impl ViolationPolygon {
 
 impl Violation {
     /// Check numeric finiteness. Ring validity and area consistency remain caller obligations.
-    fn validate_geometry(&self) -> Result<(), ReviewError> {
+    pub(crate) fn validate_geometry(&self) -> Result<(), ReviewError> {
         if self.total_area.is_finite()
             && self.locations.iter().flatten().all(|x| x.is_finite())
             && self
@@ -380,11 +419,59 @@ pub fn report_summary(violations: &[Violation], waived_count: usize) -> ReportSu
     }
 }
 
+/// Add the reported areas with one final rounding. FastTwoSum orders
+/// each pair by magnitude. For a finite rounded sum, subtracting the
+/// larger operand recovers the smaller exactly iff no bits were lost.
+/// This uses binary64 round-to-nearest with gradual underflow. The
+/// final addition can round directly, including overflow.
+///
+/// On overflow or a nonzero residual before the final addition,
+/// continue from the exact prefix in temporary rational arithmetic.
+/// Dyadic sums have denominator at most 2^1074, so conversion can
+/// decline only on final overflow. Nonfinite inputs block export.
+fn finding_area(polygons: &[ViolationPolygon]) -> f64 {
+    let Some((last, prefix)) = polygons.split_last() else {
+        return 0.;
+    };
+    let mut sum: f64 = 0.;
+    for (i, polygon) in prefix.iter().enumerate() {
+        let area = polygon.area;
+        let (large, small) = if sum.abs() >= area.abs() {
+            (sum, area)
+        } else {
+            (area, sum)
+        };
+        let rounded = large + small;
+        if !rounded.is_finite() || rounded - large != small {
+            return hyperreal::Rational::with_transient_arithmetic(|| {
+                let mut exact = hyperreal::Rational::try_from(sum).expect("finite exact prefix");
+                for term in &polygons[i..] {
+                    let Ok(value) = hyperreal::Rational::try_from(term.area) else {
+                        return term.area;
+                    };
+                    exact = exact + value;
+                }
+                exact.to_f64_lossy().unwrap_or_else(|| {
+                    if exact.is_negative() {
+                        f64::NEG_INFINITY
+                    } else {
+                        f64::INFINITY
+                    }
+                })
+            });
+        }
+        sum = rounded;
+    }
+    sum + last.area
+}
+
 impl Violation {
     /// Sum the supplied polygon areas and derive both keys without subjects
     /// or release context. Use finite board coordinates and areas. This
     /// constructor trusts rings, indices and area values without validation.
-    /// Both keys round coordinates and areas to millionths for hashing.
+    /// Both keys group coordinates and areas by nearest millionth, with
+    /// half ties away from zero. Distinct reports can share a key. A
+    /// nonfinite field prevents export, even when a key was computed.
     /// Bind subjects before adding release and policy digests.
     pub fn new(
         check: impl Into<String>,
@@ -396,7 +483,7 @@ impl Violation {
         message: Option<String>,
     ) -> Self {
         let check = check.into();
-        let total_area = polygons.iter().map(|polygon| polygon.area).sum();
+        let total_area = finding_area(&polygons);
         let id = violation_id(&check, &layers, island_index, &polygons, &locations, &[]);
         let evidence_id = evidence_id(
             &check,
@@ -476,19 +563,20 @@ impl Violation {
 
 /// Emit active polygons and locations as separate GeoJSON features in board
 /// coordinates. Findings without geometry contribute no features. Use the report for
-/// diagnostics, coverage and waivers. Coordinates must be finite for numeric JSON
-/// output. No projection to geographic coordinates or topology validation occurs.
-pub fn report_to_geojson(report: &Report) -> Value {
+/// diagnostics, coverage and waivers. Reject nonfinite active geometry
+/// before constructing features. No geographic transform or topology check occurs.
+pub fn report_to_geojson(report: &Report) -> Result<Value, ReviewError> {
+    report.validate_active_geometry()?;
     let features = report
         .violations
         .iter()
         .flat_map(violation_to_features)
         .collect::<Vec<_>>();
 
-    json!({
+    Ok(json!({
         "type": "FeatureCollection",
         "features": features,
-    })
+    }))
 }
 
 /// Emit polygons first and then points, preserving the order within each list.
@@ -544,9 +632,9 @@ fn polygon_coordinates(polygon: &ViolationPolygon) -> Vec<Vec<[f64; 2]>> {
     rings
 }
 
-/// Hash the ordered display fields and rounded coordinates. The ring traversal
-/// contributes successive points without boundary tags. This legacy key is unsuitable
-/// for authenticating a report.
+/// Hash the ordered display fields with explicit polygon, ring and
+/// location counts. A waiver must distinguish a hole from a list of
+/// markers at those vertices. This key cannot authenticate a report.
 fn violation_id(
     check: &str,
     layers: &[String],
@@ -560,18 +648,23 @@ fn violation_id(
     layers.hash(&mut hasher);
     island_index.hash(&mut hasher);
 
+    polygons.len().hash(&mut hasher);
     for polygon in polygons {
         quantize(polygon.area).hash(&mut hasher);
+        polygon.exterior.len().hash(&mut hasher);
         for point in &polygon.exterior {
             quantize_point(*point).hash(&mut hasher);
         }
+        polygon.holes.len().hash(&mut hasher);
         for hole in &polygon.holes {
+            hole.len().hash(&mut hasher);
             for point in hole {
                 quantize_point(*point).hash(&mut hasher);
             }
         }
     }
 
+    locations.len().hash(&mut hasher);
     for location in locations {
         quantize_point(*location).hash(&mut hasher);
     }
@@ -593,10 +686,12 @@ fn evidence_id(
     context: &EvidenceContext,
 ) -> String {
     let mut hasher = Sha256::new();
-    digest_field(&mut hasher, b"namespace", b"hyperdrc-evidence-v1");
+    digest_field(&mut hasher, b"namespace", b"hyperdrc-evidence-v2");
     digest_field(&mut hasher, b"check", check.as_bytes());
     digest_field(&mut hasher, b"check-version", b"1");
-    digest_optional_usize(&mut hasher, b"island-index", island_index);
+    if let Some(index) = island_index {
+        digest_field(&mut hasher, b"island-index", &(index as u64).to_be_bytes());
+    }
     digest_optional_string(
         &mut hasher,
         b"release-digest",
@@ -640,12 +735,12 @@ fn evidence_id(
         (
             left.kind.as_str(),
             left.id.as_str(),
-            source_sort_key(left.source.as_ref()),
+            left.source.as_ref().map(source_sort_key),
         )
             .cmp(&(
                 right.kind.as_str(),
                 right.id.as_str(),
-                source_sort_key(right.source.as_ref()),
+                right.source.as_ref().map(source_sort_key),
             ))
     });
     for subject in canonical_subjects {
@@ -680,8 +775,7 @@ fn canonical_polygon_bytes(polygon: &ViolationPolygon) -> Vec<u8> {
     bytes
 }
 
-/// Prefix the vertex count and append each rounded coordinate as a big-endian signed
-/// integer.
+/// Prefix the vertex count and append each millionth bucket code in big-endian order.
 fn digest_ring_bytes(bytes: &mut Vec<u8>, ring: &[[f64; 2]]) {
     bytes.extend_from_slice(&(ring.len() as u64).to_be_bytes());
     for point in ring {
@@ -691,20 +785,18 @@ fn digest_ring_bytes(bytes: &mut Vec<u8>, ring: &[[f64; 2]]) {
     }
 }
 
-/// Order by source locator and both byte and line positions. Missing sources sort as
-/// an empty locator and all zero positions.
-fn source_sort_key(source: Option<&FindingSourceSpan>) -> (&str, u64, u32, u32, u64, u32, u32) {
-    source.map_or(("", 0, 0, 0, 0, 0, 0), |source| {
-        (
-            source.uri.as_str(),
-            source.start.byte,
-            source.start.line,
-            source.start.column,
-            source.end.byte,
-            source.end.line,
-            source.end.column,
-        )
-    })
+/// Order present sources by locator, then byte and line positions.
+/// The surrounding option orders absence before every supplied span.
+fn source_sort_key(source: &FindingSourceSpan) -> (&str, u64, u32, u32, u64, u32, u32) {
+    (
+        source.uri.as_str(),
+        source.start.byte,
+        source.start.line,
+        source.start.column,
+        source.end.byte,
+        source.end.line,
+        source.end.column,
+    )
 }
 
 /// Frame the name and payload separately with big-endian byte lengths to preserve
@@ -716,21 +808,11 @@ fn digest_field(hasher: &mut Sha256, name: &[u8], value: &[u8]) {
     hasher.update(value);
 }
 
-/// Use the v1 literal `<unbound>` for absent digests. A caller supplying that exact
-/// string cannot distinguish it from absence.
+/// Omit absent fields. An explicit empty digest still has a name
+/// and length, distinct from every other field in this namespace.
 fn digest_optional_string(hasher: &mut Sha256, name: &[u8], value: Option<&str>) {
-    match value {
-        Some(value) => digest_field(hasher, name, value.as_bytes()),
-        None => digest_field(hasher, name, b"<unbound>"),
-    }
-}
-
-/// Represent an index in eight big-endian bytes and absence with the shorter v1
-/// marker `<none>`.
-fn digest_optional_usize(hasher: &mut Sha256, name: &[u8], value: Option<usize>) {
-    match value {
-        Some(value) => digest_field(hasher, name, &(value as u64).to_be_bytes()),
-        None => digest_field(hasher, name, b"<none>"),
+    if let Some(value) = value {
+        digest_field(hasher, name, value.as_bytes());
     }
 }
 
@@ -739,11 +821,35 @@ fn quantize_point(point: [f64; 2]) -> [i64; 2] {
     [quantize(point[0]), quantize(point[1])]
 }
 
-/// Scale by one million in binary64 and round ties away from zero. The integer cast
-/// saturates out of range and maps NaN to zero. Use only for legacy identity
-/// encoding.
-fn quantize(value: f64) -> i64 {
-    (value * 1_000_000.0).round() as i64
+/// Encode a nearest millionth with half ties away from zero. Use the
+/// exact binary significand to avoid rounding the scaled value twice.
+///
+/// Below 2^33 the absolute tick fits in 53 bits. At and above 2^33,
+/// adjacent binary64 numbers are more than a millionth apart. The
+/// predecessor at the boundary also rounds to a distinct tick. Encode
+/// those singleton buckets by the magnitude bits, which exceed all
+/// small tick codes and fit in i64. Preserve sign except at zero.
+/// Nonfinite inputs occupy separate codes until export rejects them.
+pub(crate) fn quantize(value: f64) -> i64 {
+    let bits = value.abs().to_bits();
+    let exponent = bits >> 52;
+    let magnitude = if exponent >= 1023 + 33 {
+        bits as i64
+    } else if exponent < 1023 - 21 {
+        // Below 2^-21 even the largest value is less than half a tick.
+        0
+    } else {
+        let significand = (1_u64 << 52) | (bits & ((1_u64 << 52) - 1));
+        let shift = 1023 + 52 - exponent;
+        // 20..=73 discarded bits and at most 73 product bits.
+        let product = u128::from(significand) * 1_000_000;
+        ((product + (1_u128 << (shift - 1))) >> shift) as i64
+    };
+    if value.is_sign_negative() {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 /// Exercise repeated observations, a waived record and a separate unresolved check
@@ -895,7 +1001,7 @@ mod tests {
             violations,
         };
 
-        let geojson = report_to_geojson(&report);
+        let geojson = report_to_geojson(&report).unwrap();
         assert_eq!(geojson["type"], "FeatureCollection");
         assert_eq!(geojson["features"].as_array().unwrap().len(), 2);
     }
@@ -1001,5 +1107,168 @@ mod tests {
             crate::dxf_overlay::report_to_dxf(&report),
             Err(super::ReviewError::NonFinite { .. })
         ));
+    }
+
+    /// An opaque supplied digest (even an empty string or a former
+    /// sentinel) binds a different context from an absent digest.
+    #[test]
+    fn digest_presence_is_unambiguous() {
+        let key = |release_digest, policy_digest| {
+            sample_violation()
+                .with_evidence_context(&EvidenceContext {
+                    release_digest,
+                    policy_digest,
+                })
+                .evidence_id
+        };
+        for text in ["", "<unbound>"] {
+            assert_ne!(key(None, None), key(Some(text.into()), None));
+            assert_ne!(key(None, None), key(None, Some(text.into())));
+        }
+    }
+
+    /// The public carrier can contain an all-zero span. Its presence
+    /// must still break ties when ordering otherwise equal subjects.
+    #[test]
+    fn absent_source_sorts_before_an_empty_span() {
+        let position = super::FindingSourcePosition {
+            byte: 0,
+            line: 0,
+            column: 0,
+        };
+        let a = FindingSubject {
+            kind: "net".into(),
+            id: "A".into(),
+            source: None,
+        };
+        let b = FindingSubject {
+            source: Some(super::FindingSourceSpan {
+                uri: String::new(),
+                start: position.clone(),
+                end: position,
+            }),
+            ..a.clone()
+        };
+        let left = sample_violation().with_subjects(vec![a.clone(), b.clone()]);
+        let right = sample_violation().with_subjects(vec![b, a]);
+        assert_eq!(left.evidence_id, right.evidence_id);
+        assert_ne!(left.id, right.id);
+    }
+
+    /// Cross-check the integer encoder against certified real rounding
+    /// throughout its scaled range, including both half-tick neighbors.
+    #[test]
+    fn millionth_codes_follow_certified_rounding() {
+        use crate::Scalar;
+        let verify = |x: f64| {
+            for value in [x, -x] {
+                let ticks = Scalar::try_from(value).unwrap() * Scalar::from(1_000_000);
+                assert_eq!(
+                    ticks.round_certified().unwrap(),
+                    super::quantize(value).into(),
+                    "{value:?}"
+                );
+            }
+        };
+        for x in [
+            0.,
+            f64::from_bits(1),
+            f64::MIN_POSITIVE,
+            5e-7,
+            5e-7_f64.next_up(),
+            1. / 128.,
+        ] {
+            verify(x);
+        }
+        for exponent in -21..33 {
+            let bits = 2_f64.powi(exponent).to_bits();
+            for tail in [0, 1, 1 << 51, (1 << 52) - 1] {
+                verify(f64::from_bits(bits + tail));
+            }
+        }
+        for exponent in 33..=1023 {
+            let edge = 2_f64.powi(exponent);
+            for sign in [1., -1.] {
+                let codes = [edge.next_down(), edge, edge.next_up()]
+                    .map(|x| super::quantize(sign * x).unsigned_abs());
+                assert!(codes[0] < codes[1] && codes[1] < codes[2]);
+            }
+        }
+    }
+
+    /// Only active records enter these four artifacts. Exercise every
+    /// floating field, direct serialization and a matching ID waiver.
+    #[test]
+    fn nonfinite_finding_stays_active_and_blocks_export() {
+        use crate::baseline::{report_to_baseline, report_to_waiver_stubs};
+        use crate::sarif::report_to_sarif;
+        use crate::waiver::{Waiver, apply_waivers};
+        for field in 0..5 {
+            let mut report = super::review_fixture();
+            let row = &mut report.waived_violations[0];
+            row.polygons.push(ViolationPolygon {
+                area: 1.,
+                exterior: vec![[0., 1.]],
+                holes: vec![vec![[1., 0.]]],
+            });
+            let value = match field {
+                0 => &mut row.total_area,
+                1 => &mut row.locations[0][1],
+                2 => &mut row.polygons.last_mut().unwrap().area,
+                3 => &mut row.polygons.last_mut().unwrap().exterior[0][1],
+                _ => &mut row.polygons.last_mut().unwrap().holes[0][0][0],
+            };
+            *value = f64::NEG_INFINITY;
+            let waiver: Waiver = serde_json::from_value(serde_json::json!({"id":row.id})).unwrap();
+            assert!(serde_json::to_vec(&report).is_err());
+            report_to_baseline(&report).unwrap();
+            report_to_waiver_stubs(&report).unwrap();
+            report_to_geojson(&report).unwrap();
+            report_to_sarif(&report).unwrap();
+            let (active, waived) = apply_waivers(report.waived_violations, &[waiver]);
+            assert!(waived.is_empty());
+            assert_eq!(active.len(), 1);
+            report.waived_violations = waived;
+            report.violations.extend(active);
+            for result in [
+                report_to_baseline(&report).map(drop),
+                report_to_waiver_stubs(&report).map(drop),
+                report_to_geojson(&report).map(drop),
+                report_to_sarif(&report).map(drop),
+            ] {
+                assert!(matches!(result, Err(super::ReviewError::NonFinite { .. })));
+            }
+        }
+    }
+
+    /// Force lost bits on both sides of a large operand, including
+    /// cancellation to a subnormal. A subtraction from the smaller
+    /// operand can falsely report that the addition was exact.
+    #[test]
+    fn area_sum_preserves_the_exact_prefix() {
+        let area = |terms: &[f64]| {
+            let rows: Vec<_> = terms
+                .iter()
+                .map(|&area| ViolationPolygon {
+                    area,
+                    exterior: vec![],
+                    holes: vec![],
+                })
+                .collect();
+            super::finding_area(&rows)
+        };
+        assert_eq!(area(&[]).to_bits(), 0);
+        for scale in [-1022, -800, -52, 0, 500, 1023] {
+            let large = 2_f64.powi(scale);
+            let tiny = f64::from_bits(1);
+            for x in [large, -large] {
+                assert_eq!(area(&[tiny, x, -x]), tiny);
+                assert_eq!(area(&[x, tiny, -x]), tiny);
+                assert_eq!(area(&[x / 2., x / 2., -tiny, -x]), -tiny);
+                assert_eq!(area(&[x / 2., -x / 2., x, tiny, -x]), tiny);
+            }
+        }
+        assert_eq!(area(&[f64::MAX, f64::MAX]), f64::INFINITY);
+        assert!(area(&[0., f64::NAN, 1.]).is_nan());
     }
 }

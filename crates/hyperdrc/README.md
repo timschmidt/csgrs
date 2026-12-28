@@ -278,10 +278,36 @@ JSON, JSON Lines, GeoJSON, SARIF, GitHub annotations, HTML, JUnit, SQLite,
 Arrow IPC, and Parquet. Review companions include SVG, Gerber, Excellon, DXF,
 PDF, KiCad markers/rules, IPC-D-356, GenCAD, and IPC-2581 projections.
 
-A finding's `id` is a display and waiver key. Its `evidence_id` covers
-quantized evidence and any bound context. Preserve individual occurrences
-even if both keys repeat. Baselines and generated waiver stubs carry a
-separate `geometry_hash` for comparing reported geometry.
+### Finding identity and review
+
+Preserve every occurrence, including repeated IDs. Use the key that
+matches the review task.
+
+| Key | What it identifies |
+| --- | --- |
+| `id` | Display and waiver selection. Order matters. The Rust hash can change across toolchains. |
+| `evidence_id` | SHA-256 of versioned evidence, including subjects and any bound context. Layers, polygons, holes, markers and subjects are sorted. Ring traversal and starting vertex still matter. |
+| `geometry_hash` | Ordered geometry, check, layers and island for baseline comparison. Waiver stubs carry it for review. Waiver matching uses the supplied selectors. |
+
+Each key groups reported coordinates and polygon areas by the nearest
+millionth of a millimeter or square millimeter. Ties round away from
+zero using the stored binary value. For example, `5e-7_f64` lies just
+below half a tick. Its next larger neighbor rounds to one tick.
+A matching key cannot prove exact geometry, severity or message equality.
+
+`Violation::new` totals the reported polygon areas with repeats and
+overlaps, rounding the sum once to binary64. The caller supplies valid
+rings and areas. Build a fresh finding after editing geometry. Attach
+subjects before binding release or policy digests. Direct field edits
+leave stored totals and keys unchanged.
+
+Handle `ReviewError` when exporting active findings to GeoJSON, SARIF,
+waiver stubs or baselines, and when comparing baselines. Nonfinite
+areas or coordinates keep a finding active and block these exports.
+Full report JSON also rejects malformed waived geometry. For an
+in-place baseline update, use the same path for `--baseline-reference`
+and `--baseline-file` and a separate `--baseline-diff-file`. The diff
+uses the reference on disk before the update.
 
 ### Straight-track load failures
 

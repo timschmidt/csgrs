@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use crate::report::{Report, Violation};
+use crate::report::{Report, ReviewError, Violation};
 
 /// Schema locator advertised in the serialized log.
 const SARIF_SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
@@ -22,10 +22,11 @@ const SARIF_VERSION: &str = "2.1.0";
 ///
 /// Layer labels are copied verbatim into artifact locations. Callers needing
 /// resolvable URIs must supply suitable labels. Coordinates are finite board
-/// measurements in result properties. The adapter does not validate paths or
-/// geometry.
-pub fn report_to_sarif(report: &Report) -> Value {
-    json!({
+/// measurements in result properties. Reject nonfinite active geometry
+/// before encoding. Paths and ring topology are caller responsibilities.
+pub fn report_to_sarif(report: &Report) -> Result<Value, ReviewError> {
+    report.validate_active_geometry()?;
+    Ok(json!({
         "$schema": SARIF_SCHEMA,
         "version": SARIF_VERSION,
         "runs": [{
@@ -50,7 +51,7 @@ pub fn report_to_sarif(report: &Report) -> Value {
             "artifacts": artifacts(report),
             "results": results(report),
         }]
-    })
+    }))
 }
 
 /// Sort and deduplicate active and summarized check names. The fixed medium precision
@@ -217,7 +218,7 @@ mod tests {
             violations,
         };
 
-        let sarif = report_to_sarif(&report);
+        let sarif = report_to_sarif(&report).unwrap();
 
         assert_eq!(sarif["version"], "2.1.0");
         assert_eq!(sarif["runs"][0]["tool"]["driver"]["name"], "hyperdrc");
@@ -255,7 +256,7 @@ mod tests {
     #[test]
     fn active_evidence_and_inconclusive_checks() {
         let report = crate::report::review_fixture();
-        let sarif = report_to_sarif(&report);
+        let sarif = report_to_sarif(&report).unwrap();
         let run = &sarif["runs"][0];
         assert_eq!(run["results"].as_array().unwrap().len(), 2);
         assert_eq!(

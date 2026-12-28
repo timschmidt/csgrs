@@ -1941,8 +1941,9 @@ well-maintained exporter.
   baselines, and baseline diff JSON are implemented for controlled production
   exceptions and release drift review. Waiver governance reports expired review
   dates as a first-class default check. Waiver stubs and baselines now carry a
-  deterministic `hyperdrc-geometry-v1` fingerprint derived from check, layers,
-  island, polygons, and point locations rather than diagnostic wording.
+  deterministic `hyperdrc-geometry-v2` fingerprint derived from check, layers,
+  island, polygons and point locations. See [finding identity and review](../README.md#finding-identity-and-review)
+  for quantization, ordering and the limits of waiver matching.
 
 ### Adapter Architecture Notes
 

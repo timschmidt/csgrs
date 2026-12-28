@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC finding identity (2026-12-28)
+
+Regenerate baselines, waiver stubs, evidence files and any releases
+that include findings. Review each ID-based waiver against the new
+display key before enabling it. Replace dependent digests and
+re-sign changed releases. Keep the old artifacts with their original
+reports. Comparing different fingerprint versions classifies the
+old and new groups separately.
+
+- `id` now includes polygon, ring and marker boundaries. The
+  `hyperdrc-evidence-v2` namespace separates absent and supplied
+  digests and orders absent sources before supplied spans.
+  `evidence_id` still starts with `sha256:`.
+- Baseline fingerprints use `hyperdrc-geometry-v2`. All three keys
+  round the exact binary64 input to the nearest millionth with ties
+  away from zero. Large finite coordinates no longer saturate.
+  [Finding totals](../crates/hyperdrc/README.md#finding-identity-and-review)
+  round once and the empty sum is positive zero. These changes affect
+  report encoding and comparison. Check implementation version 26
+  and its coverage records stay unchanged.
+- Propagate or handle `ReviewError` from `report_to_geojson`,
+  `report_to_sarif`, `report_to_baseline`, `report_to_waiver_stubs`
+  and `compare_baselines`. A nonfinite area or coordinate makes the
+  affected export fail. Baseline comparison checks both inputs.
+  Direct JSON serialization also fails on nonfinite finding fields.
+- The CLI writes a requested diff before the current baseline. A bad
+  reference or failed diff write leaves the baseline in place when
+  other outputs have separate paths. File writes remain sequential.
+
 ## HyperDRC copper reports (2026-12-28)
 
 Recompute reports with shared check implementation version 26. It

@@ -3773,7 +3773,7 @@ fn main() {
     };
     let waiver_stub_elapsed = time("waiver_stub_fingerprint_10k", || {
         for _ in iterations(10_000) {
-            let _ = report_to_waiver_stubs(&stub_report);
+            let _ = report_to_waiver_stubs(&stub_report).expect("finite benchmark geometry");
         }
     });
 

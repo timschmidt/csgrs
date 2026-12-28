@@ -184,7 +184,9 @@ pub struct RunOutcome {
 /// Use separate paths for independent artifacts. The standalone rule
 /// output is checked against the two merge paths before processing.
 /// The check assumes stable ordinary files and compares absent filenames
-/// literally. The merged deck may replace its own input.
+/// literally. The merged deck may replace its own input. A requested
+/// diff reads its reference before replacing the current baseline.
+/// Keep the diff output separate from both snapshots.
 pub fn run(cli: Cli) -> Result<RunOutcome> {
     let run_started = Instant::now();
     eprintln!("hyperdrc: starting run");
@@ -500,13 +502,6 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             Ok(report_summary(&violations, waived.len()))
         })?;
 
-        if let Some(summary_file) = &cli.summary_file {
-            status_activity("write summary file", || {
-                std::fs::write(summary_file, serde_json::to_vec_pretty(&summary)?)
-                    .with_context(|| format!("failed to write {}", summary_file.display()))
-            })?;
-        }
-
         let report = status_activity("build report model", || {
             Ok(Report {
                 files: cli
@@ -536,6 +531,14 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
                 violations,
             })
         })?;
+
+        report.validate_export_geometry()?;
+        if let Some(summary_file) = &cli.summary_file {
+            status_activity("write summary file", || {
+                std::fs::write(summary_file, serde_json::to_vec_pretty(&report.summary)?)
+                    .with_context(|| format!("failed to write {}", summary_file.display()))
+            })?;
+        }
 
         if let Some(sqlite_report) = &cli.sqlite_report {
             status_activity("write SQLite report", || {
@@ -670,62 +673,37 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
                 .with_context(|| format!("failed to write {}", ipc2581_review_output.display()))
             })?;
         }
-        let current_baseline = status_activity("build baseline model", || {
-            Ok(
-                if cli.baseline_file.is_some()
-                    || cli.baseline_reference.is_some()
-                    || cli.baseline_diff_file.is_some()
-                {
-                    Some(baseline::report_to_baseline(&report))
-                } else {
-                    None
-                },
-            )
-        })?;
         if let Some(waiver_stubs) = &cli.waiver_stubs {
             status_activity("write waiver stubs", || {
                 std::fs::write(
                     waiver_stubs,
-                    serde_json::to_vec_pretty(&baseline::report_to_waiver_stubs(&report))?,
+                    serde_json::to_vec_pretty(&baseline::report_to_waiver_stubs(&report)?)?,
                 )
                 .with_context(|| format!("failed to write {}", waiver_stubs.display()))
             })?;
         }
-        if let Some(baseline_file) = &cli.baseline_file {
-            status_activity("write baseline file", || {
-                std::fs::write(
-                    baseline_file,
-                    serde_json::to_vec_pretty(
-                        current_baseline.as_ref().expect(
-                            "current baseline is created when baseline output is requested",
-                        ),
-                    )?,
-                )
-                .with_context(|| format!("failed to write {}", baseline_file.display()))
+        if cli.baseline_file.is_some() || cli.baseline_diff_file.is_some() {
+            let current = status_activity("build baseline model", || {
+                Ok(baseline::report_to_baseline(&report)?)
             })?;
-        }
-        status_activity("write baseline diff", || {
-            match (&cli.baseline_reference, &cli.baseline_diff_file) {
-                (Some(reference_path), Some(diff_path)) => {
-                    let reference = baseline::load_baseline(reference_path)?;
-                    let diff = baseline::compare_baselines(
-                        &reference,
-                        current_baseline
-                            .as_ref()
-                            .expect("current baseline is created when baseline diff is requested"),
-                    );
-                    std::fs::write(diff_path, serde_json::to_vec_pretty(&diff)?)
-                        .with_context(|| format!("failed to write {}", diff_path.display()))?;
-                }
-                (None, Some(_)) => {
-                    return Err(anyhow!(
+            if let Some(diff_path) = &cli.baseline_diff_file {
+                status_activity("write baseline diff", || {
+                    let reference_path = cli.baseline_reference.as_ref().ok_or_else(|| anyhow!(
                         "--baseline-diff-file requires --baseline-reference so hyperdrc has a previous finding set to compare"
-                    ));
-                }
-                (Some(_), None) | (None, None) => {}
+                    ))?;
+                    let reference = baseline::load_baseline(reference_path)?;
+                    let diff = baseline::compare_baselines(&reference, &current)?;
+                    std::fs::write(diff_path, serde_json::to_vec_pretty(&diff)?)
+                        .with_context(|| format!("failed to write {}", diff_path.display()))
+                })?;
             }
-            Ok(())
-        })?;
+            if let Some(path) = &cli.baseline_file {
+                status_activity("write baseline file", || {
+                    std::fs::write(path, serde_json::to_vec_pretty(&current)?)
+                        .with_context(|| format!("failed to write {}", path.display()))
+                })?;
+            }
+        }
 
         status_activity("emit report", || {
             match cli.format {
@@ -734,11 +712,11 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
                 OutputFormat::Jsonl => print!("{}", jsonl::report_to_jsonl(&report)?),
                 OutputFormat::Geojson => println!(
                     "{}",
-                    serde_json::to_string_pretty(&report_to_geojson(&report))?
+                    serde_json::to_string_pretty(&report_to_geojson(&report)?)?
                 ),
                 OutputFormat::Sarif => println!(
                     "{}",
-                    serde_json::to_string_pretty(&sarif::report_to_sarif(&report))?
+                    serde_json::to_string_pretty(&sarif::report_to_sarif(&report)?)?
                 ),
                 OutputFormat::GithubAnnotations => {
                     print!(
@@ -6717,6 +6695,33 @@ pub(crate) mod tests {
             vec![2],
             "explicit CLI copper selection should remain authoritative"
         );
+    }
+
+    /// Compare against the previous snapshot even when replacing it in place.
+    #[test]
+    fn baseline_reference_precedes_its_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.txt");
+        let baseline = dir.path().join("baseline.json");
+        let diff = dir.path().join("diff.json");
+        fs::write(&notes, "Review").unwrap();
+        fs::write(&baseline, r#"{"findings":[]}"#).unwrap();
+        let mut cli = Cli::parse_from(["hyperdrc", "--readme", notes.to_str().unwrap()]);
+        cli.baseline_reference = Some(baseline.clone());
+        cli.baseline_file = Some(baseline.clone());
+        cli.baseline_diff_file = Some(diff.clone());
+        let count = run(cli).unwrap().report.violations.len();
+        assert!(count > 0);
+        assert_eq!(
+            crate::baseline::load_baseline(&baseline)
+                .unwrap()
+                .findings
+                .len(),
+            count
+        );
+        let data: serde_json::Value = serde_json::from_slice(&fs::read(diff).unwrap()).unwrap();
+        assert_eq!(data["summary"]["reference_findings"], 0);
+        assert_eq!(data["summary"]["new_findings"], count);
     }
 
     /// Reject an empty job before dispatching checks.

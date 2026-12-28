@@ -14,6 +14,41 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC finding identity (28 December 2026)
+
+Keep the shared integer encoding of binary64 millionths, explicit
+waiver boundaries and checked exports. Earlier keys could suppress a
+distinct marker or confuse a hole with point locations. Exact summation
+also recovers units lost after a large polygon and permits intermediate
+overflow followed by cancellation.
+
+Compared with `e36141d1e`, the constructor preserved every field
+except the two intentionally replaced keys on repeated triangles of
+area 0.5. The probe includes creating and dropping the input and output.
+Nine alternating debug pairs ran on one CPU with a counting allocator.
+Traffic measures requested bytes per call. Peak measures additional
+live requested bytes above the warmed baseline.
+
+| Polygons | Calls per sample | Traffic before → after | Peak before → after | Median µs per sample before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 4,000 | 598 → 590 | 401 → 401 | 179,143 → 148,268 |
+| 64 | 160 | 25,286 → 25,286 | 17,537 → 17,537 | 100,836 → 102,504 |
+
+Converting every term to a rational left 10,560 additional live bytes
+after 4,096 repeated 64-polygon calls and 69,512 after varying the
+per-call area from 0.5 + 1/8192 through 1. The retained implementation
+checks whether each intermediate addition is exact and continues in
+temporary rational arithmetic on the first loss. Both probes finished
+with zero additional live bytes. Forcing the fallback with a first area
+of 2^53 cost 45,083 requested bytes per call, peaked at 17,657 bytes
+and left 120 bytes after 4,096 varying calls. Shared unit values can
+still initialize inside temporary arithmetic.
+
+The linked development probe grew from 10,655,824 to 11,433,224 bytes.
+Builds ran concurrently and timing ranges overlapped. These measurements
+give no release speed or process memory bound. See [finding identity](rustdoc-audit.md#hyperdrc-finding-identity-28-december-2026)
+for the correctness and release checks.
+
 ### HyperDRC density windows (28 December 2026)
 
 Keep the checked grid storage and the single rounding of the displayed

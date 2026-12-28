@@ -66790,6 +66790,77 @@ Local evidence branch `rustdoc-density-windows-20261228` at
 `2099a58b3e19c4fbac354729e41df928f7277305` retains `docs/evidence/2026-12-28-density-windows`
 (87 files, 357,094 bytes, digest `5309056f5c3fab9828953fe865ae38de384cff5d40d97ecd9f35a5f5e4bedf96`).
 
+## HyperDRC finding identity (28 December 2026)
+
+Followed [density windows](#hyperdrc-density-windows-28-december-2026)
+through HyperDRC report construction, waiver selection, baseline
+comparison and release evidence on `e36141d1e` (P6, P26–P27,
+P29–P30, P35–P37). Reviewed numeric fields, hashes, grouping and
+their tests in `report.rs`, `baseline.rs`, the affected paths in
+`waiver.rs`, `sarif.rs`, `app.rs` and the parser benchmark caller.
+This review applies to binary64 report data. It does not certify
+native geometry, ring validity or the freshness of caller-edited IDs.
+
+Five new tests failed on the parent. A coordinate below a half tick
+rounded up after scaling, large markers saturated, holes could match
+independent points, a polygon sum lost two units, and JSON accepted
+a nonfinite marker. Two more tests exposed ambiguous digest absence
+and unstable source ordering. An in-place baseline replacement paired
+33 new findings with themselves.
+
+The [new keys](../MIGRATIONS.md#hyperdrc-finding-identity-2026-12-28)
+share exact nearest-millionth grouping of finite coordinates and
+reported areas. Magnitudes from 2^33 have singleton buckets. Waiver
+inputs include sequence lengths. Supplied digest fields are distinct
+from absence. Imported baseline pairs retain component boundaries.
+The CLI reads a requested reference before replacing it. Direct
+serialization and checked exports reject relevant nonfinite geometry.
+A matching waiver cannot hide malformed numeric evidence. Keys can
+repeat. They establish neither topology nor exact identity.
+
+Verified exact intermediate additions before the final rounding.
+A lost bit or intermediate overflow switches to temporary rational
+arithmetic from the last exact prefix. Certified real rounding
+checked the scaled range. Python fractions agreed on 5,123 totals
+including two overflows. See [allocation probes](feature-tradeoffs.md#hyperdrc-finding-identity-28-december-2026)
+for retained memory under repeated and changing inputs.
+
+Passed 53 focused debug tests, 62 integration cases and five
+doctests. All 2,455 release library tests passed across runs.
+The concurrent run passed all three large project fixtures but
+missed the two-second dense-pad wall limit. That exact case
+passed three isolated reruns (1.08–1.11 seconds) and a four-thread
+rerun of all 2,452 non-project tests. No limit changed.
+Eleven EasyDuino tests, 15 workflow tests and 40 Hypercircuit library
+cases passed in release. Replayed six fast boards. Only 862 evidence
+IDs changed, preserving 517 distinct groups. Check version 26 and the
+ordinary snapshot stayed unchanged. Verified the 22-member release
+archive against the parent. Seven display and evidence ID pairs,
+seven empty area signs, the dependent length and digests changed.
+Full CI, the ordinary pipeline and full-fidelity Nano aggregation
+were omitted under the owner's waiver.
+
+Passed workspace formatting and all-feature HyperDRC library, test
+and parser benchmark Clippy. Nightly Rustdoc checked 1,501 library
+and 1,507 test-support fields, 780 private and 592 public derived
+methods and links on 2,024 and 655 pages. Inspected 20 rendered
+entries. Counted 19 benchmark declarations using the benchmark's
+Cargo dependency arguments. Matched all 2,455 expanded library
+tests to registration. Passed 15 Rustdoc and 14 interval tests.
+Refreshed six interval locations and verified 115 integration digests.
+All 1,265 local declarations had literal documentation. Of 104,017
+parsed declarations, 102,199 had literal documentation. Remaining
+modules used 1,815 inner descriptions and three README inclusions.
+Configuration and semantic review continue.
+
+Revalidated the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived sources, commands, serial counts, status and leak
+records. No new upstream execution or finding.
+
+Local evidence branch `rustdoc-finding-identities-20261228` at
+`af7422cafa366b03454e6c3addc594001e9eb9be` retains `docs/evidence/2026-12-28-finding-identities`
+(126 files, 761,275 bytes, digest `88b68d8c995e1fe56c6c9f0572105cb2ec3c8f35a7a44f4f37b5304426b13e15`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67390,10 +67461,10 @@ into retained fragments, contour caches and the other paths
 publishing materialized curves. Follow
 [display ownership](#projected-measurements-and-display-ownership-28-december-2026)
 through touching or crossing sampled loops in SVG export.
-Follow [density windows](#hyperdrc-density-windows-28-december-2026)
-into finding totals, quantization, baseline matching and publication
-of caller-supplied shapes. Check nonfinite values and integer saturation
-in both `report.rs` and `baseline.rs`. Revisit cold allocation
+Follow [finding identity](#hyperdrc-finding-identity-28-december-2026)
+into stale keys, coverage counts and waiver selectors after mutation
+of finite report fields. Check the scope of each text and streaming
+export before relying on it for a release. Revisit cold allocation
 traffic on large sampled drawings and repeated collections.
 Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)

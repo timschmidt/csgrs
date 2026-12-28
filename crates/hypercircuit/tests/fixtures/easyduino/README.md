@@ -127,7 +127,12 @@ UPDATE_HYPERCIRCUIT_EASYDUINO_RELEASE_SNAPSHOT=1 \
 plus semantic counts so deleting, replacing, or partially importing a board
 fails deterministically. `fast-drc/` stores geometry-free, reviewable snapshots
 of all 160 shared-runner dispositions and every durable finding identity for
-each board. Regenerate those snapshots intentionally with:
+each board. The HyperDRC evidence v2 refresh changes only the 862
+`evidence_id` values across six boards. The 517 distinct keys still
+form the same occurrence groups. Check implementation version 26
+and the ordinary release snapshot are unchanged.
+
+Regenerate the fast snapshots intentionally with
 
 ```text
 UPDATE_HYPERCIRCUIT_EASYDUINO_SNAPSHOTS=1 \
