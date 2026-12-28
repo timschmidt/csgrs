@@ -82,11 +82,24 @@ int ec_polynomial_discriminant(const int64_t *coefficients, size_t coefficient_c
 int ec_polynomial_gcd_degree(const int64_t *left, size_t left_count,
                              const int64_t *right, size_t right_count);
 int ec_polynomial_square_free_degree(const int64_t *coefficients, size_t coefficient_count);
+/* Sturm queries borrow 1..INT_MAX ascending signed coefficients. Counts
+ * include both integer endpoints. The zero polynomial has one distinct root
+ * on a singleton and infinitely many (-7) on any larger domain. Negative
+ * statuses indicate invalid arguments (-1), inconsistent native output (-2),
+ * reservation refusal (-3), other exception (-4), bad_alloc (-5), or a
+ * size outside the bridge domain (-6). */
 int ec_polynomial_root_count(const int64_t *coefficients, size_t coefficient_count);
 int ec_polynomial_root_count_interval(const int64_t *coefficients, size_t coefficient_count,
                                       int64_t lower, int64_t upper);
-int ec_polynomial_isolate_roots(const int64_t *coefficients, size_t coefficient_count,
-                                double *interval_pairs, size_t pair_capacity);
+/* Project CORE endpoints to binary64, with no enclosure or separation
+ * guarantee. For nonempty results call reserve once for the final pair count.
+ * On success it sets *out to writable, disjoint storage valid through return.
+ * It must not throw or reenter. Discard all pairs on any nonzero status,
+ * including callback failure (255 for a caught Rust panic) or infinity (-7).
+ * Returns zero on success, including when no pairs were needed. */
+int ec_polynomial_root_interval_projections(
+    const int64_t *coefficients, size_t coefficient_count,
+    int (*reserve)(void *context, size_t count, double (**out)[2]), void *context);
 
 int ec_bivariate_eval(const int64_t *coefficients, size_t x_count, size_t y_count,
                       int64_t x, int64_t y, char *out, size_t out_len);

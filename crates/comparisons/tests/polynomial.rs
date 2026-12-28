@@ -2,9 +2,10 @@
 //! Ignored witnesses exercise the standard resultant and discriminant conventions.
 
 use exactcore_hyper_comparison::{
+    RealRootCount::{Finite, Infinite},
     bivariate_eval, bivariate_resultant_eval, polynomial_binary_eval, polynomial_derivative_eval,
-    polynomial_discriminant, polynomial_eval, polynomial_gcd_degree, polynomial_isolate_roots,
-    polynomial_resultant, polynomial_root_count, polynomial_root_count_interval,
+    polynomial_discriminant, polynomial_eval, polynomial_gcd_degree, polynomial_resultant,
+    polynomial_root_count, polynomial_root_count_interval, polynomial_root_interval_projections,
     polynomial_square_free_degree,
 };
 use hyperlimit::PredicatePolicy;
@@ -274,13 +275,13 @@ fn sturm_root_counts_and_isolating_intervals_match() {
         assert_eq!(report.intervals.len(), expected_distinct_roots);
         assert_eq!(
             polynomial_root_count(&coefficients),
-            expected_distinct_roots as i32,
+            Ok(Finite(expected_distinct_roots)),
             "root count for {coefficients:?}",
         );
 
-        let core_intervals = polynomial_isolate_roots(&coefficients).unwrap();
+        let core_intervals = polynomial_root_interval_projections(&coefficients).unwrap();
         assert_eq!(core_intervals.len(), report.intervals.len());
-        for (lower, upper) in core_intervals {
+        for [lower, upper] in core_intervals {
             assert!(lower <= upper && lower.is_finite() && upper.is_finite());
             assert!(
                 report.intervals.iter().any(|interval| {
@@ -302,7 +303,7 @@ fn sturm_integer_interval_counts_match_hyper_open_interval_certification() {
     for (lower, upper, count) in [(-4, -2, 0), (-2, 0, 1), (0, 2, 1), (-4, 4, 2)] {
         assert_eq!(
             polynomial_root_count_interval(&coefficients, lower, upper),
-            count
+            Ok(Finite(count))
         );
         if count <= 1 {
             assert_eq!(
@@ -476,15 +477,15 @@ fn univariate_resultant_matches_the_standard_sylvester_orientation() {
     assert_core_equals_real(core, &hyper, "standard resultant orientation");
 }
 
-/// Match the three ordered bridge isolators to the independent integer roots 1, 2, and 3.
+/// Match the three ordered projected pairs to the independent integer roots 1, 2, and 3.
 #[test]
 fn exactcore_sturm_counts_three_simple_integer_roots() {
     let coefficients = [-6, 11, -6, 1];
-    assert_eq!(polynomial_root_count(&coefficients), 3);
-    let intervals = polynomial_isolate_roots(&coefficients).unwrap();
+    assert_eq!(polynomial_root_count(&coefficients), Ok(Finite(3)));
+    let intervals = polynomial_root_interval_projections(&coefficients).unwrap();
     let roots = [1.0, 2.0, 3.0];
     assert_eq!(intervals.len(), roots.len());
-    for ((lower, upper), expected) in intervals.into_iter().zip(roots) {
+    for ([lower, upper], expected) in intervals.into_iter().zip(roots) {
         assert!(lower.is_finite() && upper.is_finite());
         for root in roots {
             assert_eq!(lower <= root && root <= upper, root == expected);
@@ -611,4 +612,76 @@ fn derivative_order_above_the_degree_is_bounded() {
         "0"
     );
     assert_eq!(polynomial_derivative_eval(&[0, 0], 0, 7).unwrap(), "0");
+}
+
+/// The singleton root of r−x must survive the full i64 domain, including
+/// values where a 32-bit mantissa can move the endpoint by one or more units.
+#[test]
+fn closed_integer_bounds_preserve_low_bits() {
+    for root in [i64::MIN, i64::MIN + 1, -4294967297, 4294967297, i64::MAX] {
+        let p = [root, -1];
+        for x in [root.saturating_sub(1), root, root.saturating_add(1)] {
+            assert_eq!(
+                polynomial_root_count_interval(&p, x, x),
+                Ok(Finite(usize::from(x == root))),
+                "{root}, {x}"
+            );
+            assert_eq!(
+                polynomial_root_count_interval(&p, x.min(root), x.max(root)),
+                Ok(Finite(1))
+            );
+        }
+    }
+}
+
+/// All reals solve 0=0. Intersecting with a singleton leaves exactly one.
+/// A nonzero constant, a repeated root and invalid queries have distinct outcomes.
+#[test]
+fn sturm_domains_and_multiplicity() {
+    for zero in [&[0][..], &[0, 0, 0]] {
+        assert_eq!(polynomial_root_count(zero), Ok(Infinite));
+        assert_eq!(polynomial_root_count_interval(zero, 6, 7), Ok(Infinite));
+        assert_eq!(polynomial_root_count_interval(zero, 7, 7), Ok(Finite(1)));
+        assert_eq!(
+            polynomial_root_interval_projections(zero)
+                .unwrap_err()
+                .status,
+            -7
+        );
+    }
+    for p in [&[7][..], &[7, 0, 0], &[1, 0, 1]] {
+        assert_eq!(polynomial_root_count(p), Ok(Finite(0)));
+        assert!(polynomial_root_interval_projections(p).unwrap().is_empty());
+    }
+    let repeated = [1, -2, 1, 0];
+    assert_eq!(polynomial_root_count(&repeated), Ok(Finite(1)));
+    assert_eq!(
+        polynomial_root_count_interval(&repeated, 1, 1),
+        Ok(Finite(1))
+    );
+    let pairs = polynomial_root_interval_projections(&repeated).unwrap();
+    assert_eq!(pairs.len(), 1);
+    assert!(pairs[0][0] <= 1.0 && 1.0 <= pairs[0][1]);
+    for error in [
+        polynomial_root_count(&[]).unwrap_err(),
+        polynomial_root_count_interval(&[], 0, 1).unwrap_err(),
+        polynomial_root_count_interval(&[0], 1, 0).unwrap_err(),
+        polynomial_root_interval_projections(&[]).unwrap_err(),
+    ] {
+        assert_eq!(error.status, -1);
+    }
+}
+
+/// For x⁴−2(ax−1)² with a=10⁹ the signs at −∞, 0, 1/a, 2/a, +∞
+/// alternate. Degree four forces four distinct roots. The two middle
+/// isolators project to the same singleton, so equality cannot deduplicate.
+#[test]
+fn coincident_projections_preserve_both_roots() {
+    let a = 1_000_000_000;
+    let p = [-2, 4 * a, -2 * a * a, 0, 1];
+    assert_eq!(polynomial_root_count(&p), Ok(Finite(4)));
+    let pairs = polynomial_root_interval_projections(&p).unwrap();
+    assert_eq!(pairs.len(), 4);
+    assert_eq!(pairs[1], [1.0e-9; 2]);
+    assert_eq!(pairs[2], pairs[1]);
 }

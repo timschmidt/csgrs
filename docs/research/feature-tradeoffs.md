@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sturm comparison queries (27 December 2026)
+
+**Keep exact bounds and one checked output reservation.** The
+[comparison review](rustdoc-audit.md#sturm-comparison-queries-27-december-2026)
+found lost integer bits, an unsafe zero case and two allocation aborts.
+The native list stays live while the caller fills one vector.
+Revisit the adapter if the harness needs certified interval transfer
+or bounded native isolation.
+
+Six paired release fixtures against `3c72b2cd3` gave identical projected
+endpoint bits. Peak Rust bytes for the cubic fell from 96 to 48,
+from 64 to 16 for a single real root of x³−2 and from 32 to zero
+for x²+1. Nonempty cases used one Rust allocation. These measurements
+exclude native storage. The development probe's text grew 4,760 bytes.
+
+For the cubic, medians of six alternating process pairs on one CPU
+(3,000 checked calls per sample) changed from 126.14 to 126.39 µs
+for projection, 43.52 to 44.02 µs for total count and 44.33 to
+44.86 µs for the closed count. Ranges overlap and other builds ran
+concurrently. These observations establish no speed improvement.
+
 ### Empty-circle comparison storage (27 December 2026)
 
 **Keep a single checked transfer of the completed list.** The

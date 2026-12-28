@@ -63492,6 +63492,75 @@ Local evidence branch `rustdoc-empty-circles-20261227` at
 `65725ae4a2ab761853ed2354f210732d11ffa542` retains `docs/evidence/2026-12-27-empty-circles`
 (103 files, 347,618 bytes, digest `4b6af6e62658006571edd9b46352123d76f201656dc008c66791dde7da479f41`).
 
+## Sturm comparison queries (27 December 2026)
+
+On `3c72b2cd3` reviewed the one-shot root queries in
+`crates/comparisons/src/lib.rs`, `crates/comparisons/cpp/exactcore_oracle.h`
+and `crates/comparisons/cpp/exactcore_oracle.cpp`. Traced the cubic
+through `crates/comparisons/src/cubic_benchmark.rs`,
+`crates/comparisons/benches/comparable.rs`,
+`crates/comparisons/cpp/exactcore_bench.cpp`,
+`crates/comparisons/coverage/comparable-api.tsv` and
+`crates/comparisons/tests/coverage_manifest.rs`. This covers these
+paths in the larger files. P6, P28–30 and P35–37 apply to signed
+integer polynomials, closed integer domains, comparison observations
+and adapter failures.
+
+**Reproduction.** The linear polynomial r−x missed its root on [r,r]
+for r = ±4,294,967,297 and the maximum signed 64-bit integer. The
+pinned BigFloat long constructor used a 32-bit mantissa. The zero
+polynomial reported −1 even on a singleton and produced an empty
+isolation list. Inspection of CORE's Sturm constructor and destructor
+found a possible delete of an uninitialized pointer for true degree
+−1. The three separate zero probes returned normally on this build.
+Refusal of either 48-byte Rust allocation for the cubic aborted
+two child processes.
+
+The [new interface](../MIGRATIONS.md#sturm-comparison-queries-2026-12-27)
+constructs both bounds via BigInt and resolves constants before
+Sturm construction. The shared constructor already guarded the
+coefficient count. The queries now reject an unrepresentable length
+before reading the input and check counts against the true degree.
+Infinite counts, invalid arguments, exceptions and refusal are
+distinct. A callback lends a single output vector after isolation.
+The C return value carries only status for projection. A C11 client
+checked direct calls and malformed output. A C++ client refused the
+first native allocation and completed a retry.
+
+Reviewed the root cases in `crates/comparisons/tests/polynomial.rs`
+and the renamed `crates/comparisons/tests/oracle_storage.rs`.
+For x⁴−2(10⁹x−1)², sign changes force four distinct roots. The two
+middle intervals project to the same binary64 singleton. Retaining
+both preserves cardinality. The [integration notes](../../crates/comparisons/INTEGRATION.md)
+separate these observations from the prepared native interval checks.
+The [allocation and timing record](feature-tradeoffs.md#sturm-comparison-queries-27-december-2026)
+covers six output fixtures and three cubic workloads. Native
+recursion, memory use and scalar work remain unbounded by this bridge.
+
+**Checks.** Verified 85 pinned CORE files at `e9b4e4af4` and the
+MPFR 4.2.2 package. Serial tests passed 117 with 13 ignored by
+default and 157 with 18 ignored under all features. The release
+library, storage and polynomial subset passed 58 with four ignored.
+All 417 comparable benchmark smoke cases passed. Ran standalone
+all-target all-feature Clippy with warnings denied, both formatting
+checks and 26 comparison tool tests including the optimized repeat.
+Full CI remains waived.
+
+The first Rustdoc inventory found an undocumented finite count
+field. The corrected nightly run covered 355 library declarations,
+19 fields, 30 private and 23 public derived methods and links on
+267 private and 133 public pages. JSON covered 364 test-mode library
+declarations, three integration binaries and 22 benchmark declarations.
+Expanded registrations matched all 37 library and 39 integration tests.
+Passed 15 Rustdoc and 14 interval tool tests. The repository inventory
+found literal documentation on 1,265 block locals and 101,453 of
+103,248 declarations. Another 1,792 modules used inner documentation
+and three included READMEs. Full semantic review remains open.
+
+Local evidence branch `rustdoc-oracle-roots-20261227` at
+`cb28b52bea857d9b480168fcf23a2d7a746ffacc` retains `docs/evidence/2026-12-27-oracle-roots`
+(110 files, 350,458 bytes, digest `a65ac01a480b4553c38f330d0e4bcc213d09e17770d98cb98af0b0715a89af20`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -63502,10 +63571,10 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [empty-circle transfer](#empty-circle-comparison-oracle-27-december-2026)
-into `polynomial_isolate_roots` in `crates/comparisons/src/lib.rs`.
-Check degree and length narrowing, pair-buffer refusal, zero-polynomial
-semantics, projection of isolating intervals and benchmark consumers.
+actually run for each adapter. Follow [the Sturm review](#sturm-comparison-queries-27-december-2026)
+into `output_buffer`, `read_output` and their callers in
+`crates/comparisons/src/lib.rs`. Check allocation refusal, text bounds,
+terminators and atomic publication of paired outputs.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

@@ -17,12 +17,12 @@
 //! exactness and may be NaN on native failure. Integer relations can include
 //! negative geometric outcomes as well as adapter errors. No common sign test
 //! distinguishes the two. The fixtures assume a 64-bit C++ long for integer
-//! casts in linear algebra, powers and interval bounds.
+//! casts in linear algebra and powers.
 //!
 //! Matrix inputs are row-major squares with a signed C++ int element count.
 //! Order zero uses the empty product determinant and empty output matrices in
 //! Rust because the native constructors require a first element. Univariate
-//! inputs are nonempty ascending coefficient lists with degree fitting C++ int.
+//! inputs are nonempty ascending coefficient lists with length fitting C++ int.
 //! Supply valid divisors and nondegenerate supports where required.
 
 use hyperlimit::{Certainty, PredicateOutcome};
@@ -318,21 +318,21 @@ unsafe extern "C" {
         coefficients: *const i64,
         coefficient_count: usize,
     ) -> c_int;
-    /// Return the native Sturm root count on the real line or −4 on exception.
+    /// Count distinct real roots. −7 denotes infinitely many, other negatives are failures.
     fn ec_polynomial_root_count(coefficients: *const i64, coefficient_count: usize) -> c_int;
-    /// Count Sturm roots between integer bounds converted to native BigFloat.
+    /// Count on the closed interval of exact integers with the same status convention.
     fn ec_polynomial_root_count_interval(
         coefficients: *const i64,
         coefficient_count: usize,
         lower: i64,
         upper: i64,
     ) -> c_int;
-    /// Write consecutive binary64 endpoint pairs. Return their count or a negative status.
-    fn ec_polynomial_isolate_roots(
+    /// Reserve once for a nonempty projection. Only zero commits the returned pairs.
+    fn ec_polynomial_root_interval_projections(
         coefficients: *const i64,
         coefficient_count: usize,
-        interval_pairs: *mut c_double,
-        pair_capacity: usize,
+        reserve: Option<unsafe extern "C" fn(*mut c_void, usize, *mut *mut [f64; 2]) -> c_int>,
+        context: *mut c_void,
     ) -> c_int;
     /// Read a dense grid with the y exponent varying fastest and write its integer value.
     fn ec_bivariate_eval(
@@ -1237,46 +1237,124 @@ pub fn polynomial_square_free_degree(coefficients: &[i64]) -> i32 {
     unsafe { ec_polynomial_square_free_degree(coefficients.as_ptr(), coefficients.len()) }
 }
 
-/// Counts distinct real roots by Sturm variations at CORE's Cauchy bounds.
-/// The zero polynomial reports −1 for infinitely many roots. Exceptions return −4.
-pub fn polynomial_root_count(coefficients: &[i64]) -> i32 {
-    assert!(!coefficients.is_empty());
-    // SAFETY: the slice matches its declared length.
-    unsafe { ec_polynomial_root_count(coefficients.as_ptr(), coefficients.len()) }
+/// Cardinality of the distinct real zeros in the requested domain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RealRootCount {
+    /// Every distinct root contributes one, irrespective of multiplicity.
+    Finite(
+        /// Number of roots in the domain, including zero for an empty solution set.
+        usize,
+    ),
+    /// The polynomial vanishes throughout a domain of positive length.
+    Infinite,
 }
 
-/// Counts distinct roots on the closed interval, including a singleton root.
-/// Reversed bounds panic. Infinite root count is −1 and caught exceptions return −4.
-pub fn polynomial_root_count_interval(coefficients: &[i64], lower: i64, upper: i64) -> i32 {
-    assert!(!coefficients.is_empty());
-    assert!(lower <= upper);
-    // SAFETY: the slice matches its declared length.
-    unsafe {
-        ec_polynomial_root_count_interval(coefficients.as_ptr(), coefficients.len(), lower, upper)
+/// Decode the zero-polynomial sentinel separately from adapter failures.
+fn root_count_result(value: c_int, operation: &'static str) -> Result<RealRootCount, OracleError> {
+    match value {
+        -7 => Ok(RealRootCount::Infinite),
+        0.. => Ok(RealRootCount::Finite(value as usize)),
+        status => Err(OracleError { status, operation }),
     }
 }
 
-/// Returns CORE Sturm isolating intervals as lossy endpoint pairs.
-pub fn polynomial_isolate_roots(coefficients: &[i64]) -> Result<Vec<(f64, f64)>, OracleError> {
-    assert!(!coefficients.is_empty());
-    let capacity = coefficients.len().saturating_sub(1).max(1);
-    let mut pairs = vec![0.0; 2 * capacity];
-    // SAFETY: `pairs` contains two values per declared interval slot.
+/// Count distinct real roots of an integer polynomial by CORE Sturm
+/// variations at its Cauchy bounds. Supply nonempty coefficients in
+/// ascending powers. Trailing zeros are allowed. The zero polynomial
+/// gives [`RealRootCount::Infinite`].
+///
+/// [`OracleError::status`] distinguishes invalid input (−1), inconsistent
+/// counts (−2), native exceptions (−4), caught native allocation failures
+/// (−5) and coefficient counts beyond C++ `int` (−6). Use small fixtures.
+/// The native sequence has no work or memory budget.
+pub fn polynomial_root_count(coefficients: &[i64]) -> Result<RealRootCount, OracleError> {
+    // SAFETY: the native query borrows exactly this slice and rejects empty input.
+    let value = unsafe { ec_polynomial_root_count(coefficients.as_ptr(), coefficients.len()) };
+    root_count_result(value, "polynomial_root_count")
+}
+
+/// Count distinct real roots in `[lower, upper]` with both signed integer
+/// bounds represented exactly. A singleton contributes one if the polynomial
+/// vanishes there, even for the zero polynomial. Reversed bounds give −1.
+/// Coefficients, other failures and resource limits follow [`polynomial_root_count`].
+pub fn polynomial_root_count_interval(
+    coefficients: &[i64],
+    lower: i64,
+    upper: i64,
+) -> Result<RealRootCount, OracleError> {
+    // SAFETY: the native query checks the bounds and borrows only this slice.
+    let value = unsafe {
+        ec_polynomial_root_count_interval(coefficients.as_ptr(), coefficients.len(), lower, upper)
+    };
+    root_count_result(value, "polynomial_root_count_interval")
+}
+
+/// Lend the native writer exactly one vector of initialized pairs.
+/// Keep the pointer unpublished on refusal and contain unwinding panics.
+///
+/// # Safety
+/// Non-null arguments must give exclusive access to a fresh result vector
+/// and a separate pointer slot. The writer may fill only the requested
+/// pairs, synchronously, before Rust uses the vector again.
+unsafe extern "C" fn reserve_root_pairs(
+    context: *mut c_void,
+    count: usize,
+    out: *mut *mut [f64; 2],
+) -> c_int {
+    if context.is_null() || out.is_null() || count == 0 {
+        return -1;
+    }
+    if count > isize::MAX as usize / size_of::<[f64; 2]>() {
+        return -6;
+    }
+    std::panic::catch_unwind(|| {
+        // SAFETY: the caller grants exclusive access through the callback.
+        let pairs = unsafe { &mut *context.cast::<Vec<[f64; 2]>>() };
+        if pairs.try_reserve_exact(count).is_err() {
+            return -3;
+        }
+        pairs.resize(count, [0.0; 2]);
+        // SAFETY: the separate slot is writable and no resize follows.
+        unsafe { out.write(pairs.as_mut_ptr()) };
+        0
+    })
+    .unwrap_or(255)
+}
+
+/// Project CORE's Sturm intervals to binary64 `[lower, upper]` pairs in
+/// native order, one per distinct real root. Rounding can lose containment
+/// or collapse separate intervals to identical pairs. Use these observations
+/// only for comparison. No real roots yields an empty vector. Infinitely
+/// many roots preclude enumeration (status −7).
+///
+/// Input and native failures follow [`polynomial_root_count`]. Status −2
+/// also covers nonfinite or reversed pairs. The recursive native isolator
+/// keeps its intervals live during one fallible Rust reservation for the
+/// actual output (−3 on refusal, −6 on size overflow, 255 on caught panic).
+/// No partial vector escapes. Native stack and allocator aborts remain
+/// possible.
+pub fn polynomial_root_interval_projections(
+    coefficients: &[i64],
+) -> Result<Vec<[f64; 2]>, OracleError> {
+    let mut pairs = Vec::new();
+    // SAFETY: both borrows last through this synchronous call. The writer
+    // obtains its sole output buffer from reserve_root_pairs and fills at
+    // most the declared pair count before returning.
     let status = unsafe {
-        ec_polynomial_isolate_roots(
+        ec_polynomial_root_interval_projections(
             coefficients.as_ptr(),
             coefficients.len(),
-            pairs.as_mut_ptr(),
-            capacity,
+            Some(reserve_root_pairs),
+            std::ptr::from_mut(&mut pairs).cast(),
         )
     };
-    status_result(status, "polynomial_isolate_roots")?;
-    Ok(pairs[..2 * status as usize]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| (pair[0], pair[1]))
-        .collect())
+    if status != 0 {
+        return Err(OracleError {
+            status,
+            operation: "polynomial_root_interval_projections",
+        });
+    }
+    Ok(pairs)
 }
 
 /// Validate a dense grid before constructing native coefficient rows. Each
@@ -1420,6 +1498,47 @@ pub fn empty_circle_triples(points: &[[i64; 2]]) -> Result<Vec<[u32; 3]>, Oracle
 /// Check static linkage and retained fixture lifetime across the C ABI.
 mod smoke_tests {
     use super::*;
+
+    /// Reject impossible shapes before reading coefficients or publishing
+    /// a buffer. Even positive callback failures must reach the caller.
+    #[test]
+    fn sturm_queries_check_lengths_and_forward_refusal() {
+        /// Decline a reservation without dereferencing either pointer.
+        unsafe extern "C" fn decline(_: *mut c_void, _: usize, _: *mut *mut [f64; 2]) -> c_int {
+            255
+        }
+
+        let p = [0_i64, 1];
+        let oversized = c_int::MAX as usize + 1;
+        let mut pairs = Vec::<[f64; 2]>::new();
+        let context = std::ptr::from_mut(&mut pairs).cast();
+        let mut out = std::ptr::null_mut();
+        // SAFETY: null and oversized shapes are rejected before access.
+        // The accepted input has two coefficients. The callback borrows
+        // only this vector and pointer slot for the duration of each call.
+        unsafe {
+            assert_eq!(ec_polynomial_root_count(std::ptr::null(), 1), -1);
+            assert_eq!(ec_polynomial_root_count(p.as_ptr(), oversized), -6);
+            assert_eq!(
+                ec_polynomial_root_count_interval(p.as_ptr(), oversized, 0, 1),
+                -6
+            );
+            let project = ec_polynomial_root_interval_projections;
+            assert_eq!(project(p.as_ptr(), oversized, Some(decline), context), -6);
+            assert_eq!(project(p.as_ptr(), 2, None, context), -1);
+            assert_eq!(
+                project(p.as_ptr(), 2, Some(decline), std::ptr::null_mut()),
+                -1
+            );
+            assert_eq!(project(p.as_ptr(), 2, Some(decline), context), 255);
+            assert_eq!(reserve_root_pairs(context, usize::MAX, &mut out), -6);
+            assert_eq!(reserve_root_pairs(context, 0, &mut out), -1);
+            assert_eq!(reserve_root_pairs(std::ptr::null_mut(), 1, &mut out), -1);
+            assert_eq!(reserve_root_pairs(context, 1, std::ptr::null_mut()), -1);
+        }
+        assert!(out.is_null());
+        assert!(pairs.is_empty());
+    }
 
     /// Null arguments and an impossible site count fail before any
     /// coordinate access. A tied scan forwards the receiver status once.
@@ -1595,7 +1714,10 @@ mod smoke_tests {
             "1/2"
         );
         assert_eq!(orientation2([0, 0, 1, 0, 0, 1]), 1);
-        assert_eq!(polynomial_root_count(&[-2, 0, 1]), 2);
+        assert_eq!(
+            polynomial_root_count(&[-2, 0, 1]),
+            Ok(RealRootCount::Finite(2))
+        );
     }
 
     /// Reuse the native planar fan, curve, mesh and path fixtures twice and reject an unknown ID.

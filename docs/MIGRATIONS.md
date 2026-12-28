@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Sturm comparison queries (2026-12-27)
+
+In the standalone comparison crate, handle the `Result` from
+`polynomial_root_count` and `polynomial_root_count_interval`. Match
+`RealRootCount::Finite(n)` or `RealRootCount::Infinite` on success.
+The zero polynomial has one distinct root on a singleton. Integer
+bounds now retain all 64 bits. Empty coefficient lists and reversed
+bounds return errors.
+
+Replace `polynomial_isolate_roots` with
+`polynomial_root_interval_projections`. Destructure each pair as
+`[lower, upper]`. Projected endpoints can coincide across distinct
+roots and can lose containment. The zero polynomial returns error
+status −7. A successful empty list means no real roots.
+
+C count callers must handle −7 for infinity and other negative values
+as failures. Replace `ec_polynomial_isolate_roots` with
+`ec_polynomial_root_interval_projections` and provide a reservation
+callback and context as specified in the
+[header](../crates/comparisons/cpp/exactcore_oracle.h).
+Keep the callback's buffer alive until return. Commit only on zero.
+
 ## Empty-circle comparison oracle (2026-12-27)
 
 Use `empty_circle_triples` in the standalone comparison harness in

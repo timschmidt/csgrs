@@ -79,7 +79,7 @@ benchmark checks its native list directly.
 
 See [the C declaration](cpp/exactcore_oracle.h) for argument and status
 rules. Native exception handling cannot recover from a process abort.
-The [allocation tests](tests/empty_circle_storage.rs) inject Rust
+The [allocation tests](tests/oracle_storage.rs) inject Rust
 allocation refusals. The [index tests](tests/triangulation.rs) cover
 duplicate occurrences, full-range integer coordinates and the distinction
 between cocircular triples and a tie-broken triangulation.
@@ -292,7 +292,18 @@ CORE computes a Cauchy bound for total counts. Rust uses the known bound
 lower endpoint when it is a root to the Sturm count on (a,b]. Singleton
 intervals need only the endpoint check. Isolation remains an adapted
 comparison because the input representations and delivered evidence differ.
-Projected containment alone cannot certify the original isolators.
+The [one-shot oracle](src/lib.rs) accepts signed 64-bit bounds. It
+constructs them through CORE integers because the native long constructor
+can round away low bits. Counts distinguish infinitely many roots from
+failure. On a singleton the zero polynomial has exactly one root.
+
+`polynomial_root_interval_projections` rounds each endpoint to binary64.
+Projected containment alone cannot certify the original isolators. For
+x⁴−2(10⁹x−1)² the middle two roots even yield identical projected
+pairs. The [Sturm tests](tests/polynomial.rs) retain both observations.
+The [storage tests](tests/oracle_storage.rs) cover refusal and retry.
+The native intervals remain live while the bridge fills the Rust vector.
+The prepared benchmark checks the original CORE intervals directly.
 
 ## Line, segment and plane workloads
 

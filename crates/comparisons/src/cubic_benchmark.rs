@@ -151,7 +151,7 @@ mod tests {
                 assert_eq!(closed_count(&sequence, a, b, policy), expected);
                 assert_eq!(
                     crate::polynomial_root_count_interval(&COEFFICIENTS, a, b),
-                    expected as i32
+                    Ok(crate::RealRootCount::Finite(expected))
                 );
             }
         }

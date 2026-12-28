@@ -1,7 +1,7 @@
 //! Refuse Rust allocations only in the calling thread of this integration
 //! binary. The external scalar implementation allocates independently.
 
-use exactcore_hyper_comparison::empty_circle_triples;
+use exactcore_hyper_comparison::{empty_circle_triples, polynomial_root_interval_projections};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -92,4 +92,34 @@ fn refusal_is_atomic_and_retry_keeps_every_tie() {
         }
     }
     assert_eq!(triples.next(), None);
+}
+
+/// Empty projections need no Rust storage. A failed cubic reservation
+/// returns a status. One allocation on retry holds every projected pair.
+#[test]
+fn root_pairs_reserve_only_for_real_roots() {
+    ALLOW.set(Some(0));
+    let empty = polynomial_root_interval_projections(&[1, 0, 1]);
+    assert_eq!(ALLOW.replace(None), Some(0));
+    assert!(empty.unwrap().is_empty());
+
+    let cubic = [-6, 11, -6, 1];
+    ALLOW.set(Some(0));
+    let failure = polynomial_root_interval_projections(&cubic);
+    assert_eq!(ALLOW.replace(None), None);
+    let error = failure.unwrap_err();
+    assert_eq!(error.operation, "polynomial_root_interval_projections");
+    assert_eq!(error.status, -3);
+
+    ALLOW.set(Some(1));
+    let retry = polynomial_root_interval_projections(&cubic);
+    assert_eq!(ALLOW.replace(None), Some(0));
+    assert_eq!(
+        retry.unwrap(),
+        [[0.0, 1.625], [1.625, 2.4375], [2.4375, 3.25]]
+    );
+
+    let one = polynomial_root_interval_projections(&[-2, 0, 0, 1]).unwrap();
+    assert_eq!(one.len(), 1);
+    assert_eq!(one.capacity(), 1);
 }

@@ -9,14 +9,15 @@ use std::hint::black_box;
 use criterion::Criterion;
 use exactcore_hyper_comparison::{
     ComplexBinary, ExprBinary, ExprUnary, LinearBinary, RELATION_BENCHMARKS, RationalBinary,
-    RationalUnary, TriangleBenchmark, area2, bivariate_eval, bivariate_resultant_eval,
-    circle2_distance, circle2_relation, complex_binary, complex_norm_squared, cubic_benchmark,
-    expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary, incircle2,
-    line2_intersection, line2_point_distance, line3_point_distance, matrix_adjugate, matrix_binary,
-    matrix_determinant, matrix_transpose, orientation2, orientation3, plane3_point_distance,
-    point2_distance, point3_distance, polynomial_binary_eval, polynomial_derivative_eval,
-    polynomial_discriminant, polynomial_eval, polynomial_gcd_degree, polynomial_isolate_roots,
-    polynomial_resultant, polynomial_root_count, polynomial_root_count_interval,
+    RationalUnary, RealRootCount, TriangleBenchmark, area2, bivariate_eval,
+    bivariate_resultant_eval, circle2_distance, circle2_relation, complex_binary,
+    complex_norm_squared, cubic_benchmark, expr_binary, expr_constant, expr_floor_ceil,
+    expr_sign_unary, expr_unary, incircle2, line2_intersection, line2_point_distance,
+    line3_point_distance, matrix_adjugate, matrix_binary, matrix_determinant, matrix_transpose,
+    orientation2, orientation3, plane3_point_distance, point2_distance, point3_distance,
+    polynomial_binary_eval, polynomial_derivative_eval, polynomial_discriminant, polynomial_eval,
+    polynomial_gcd_degree, polynomial_resultant, polynomial_root_count,
+    polynomial_root_count_interval, polynomial_root_interval_projections,
     polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
     rational_unary, segment2_point_distance, segment3_point_distance, triangle3_relation,
     vector_binary, vector_cross3, vector_dot, vector_norm, volume3,
@@ -780,8 +781,8 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.sturm_total",
         || {
-            let count = polynomial_root_count(&left);
-            assert_eq!(count, 3);
+            let count = polynomial_root_count(&left).unwrap();
+            assert_eq!(count, RealRootCount::Finite(3));
             count
         },
         cubic_benchmark::total(POLICY),
@@ -790,8 +791,8 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.sturm_closed_1_2",
         || {
-            let count = polynomial_root_count_interval(&left, 1, 2);
-            assert_eq!(count, 2);
+            let count = polynomial_root_count_interval(&left, 1, 2).unwrap();
+            assert_eq!(count, RealRootCount::Finite(2));
             count
         },
         cubic_benchmark::closed_interval(POLICY),
@@ -800,9 +801,9 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.isolate_cubic",
         || {
-            let intervals = polynomial_isolate_roots(&left).unwrap();
+            let intervals = polynomial_root_interval_projections(&left).unwrap();
             assert_eq!(intervals.len(), 3);
-            for (i, &(lower, upper)) in intervals.iter().enumerate() {
+            for (i, &[lower, upper]) in intervals.iter().enumerate() {
                 assert!(lower.is_finite() && upper.is_finite());
                 for root in 1..=3 {
                     let witness = root as f64;

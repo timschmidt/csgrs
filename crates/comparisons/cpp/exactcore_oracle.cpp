@@ -1008,16 +1008,43 @@ extern "C" int ec_polynomial_square_free_degree(
     }
 }
 
-extern "C" int ec_polynomial_root_count(
-    const std::int64_t *coefficients,
-    std::size_t coefficient_count) {
+namespace {
+
+// CORE leaves seq uninitialized for true degree -1, but its destructor
+// deletes seq whenever len != 0. Resolve constants before construction.
+// A finite Sturm count is at most the degree, strictly below INT_MAX.
+template <typename Query>
+int sturm_query(const std::int64_t *coefficients, std::size_t count,
+                int zero_result, Query query) {
+    if (!coefficients || count == 0) return -1;
+    if (count > static_cast<std::size_t>(std::numeric_limits<int>::max())) return -6;
+    while (count && coefficients[count - 1] == 0) --count;
+    if (count == 0) return zero_result;
+    if (count == 1) return 0;
     try {
         const CORE::Sturm<CORE::BigInt> roots(
-            polynomial<CORE::BigInt>(coefficients, coefficient_count));
-        return roots.numberOfRoots();
+            polynomial<CORE::BigInt>(coefficients, count));
+        return query(roots, count - 1);
+    } catch (const std::bad_alloc &) {
+        return -5;
     } catch (...) {
         return -4;
     }
+}
+
+int checked_root_count(int result, std::size_t degree) {
+    return result < 0 || static_cast<std::size_t>(result) > degree ? -2 : result;
+}
+
+} // namespace
+
+extern "C" int ec_polynomial_root_count(
+    const std::int64_t *coefficients,
+    std::size_t coefficient_count) {
+    return sturm_query(coefficients, coefficient_count, -7,
+        [](const CORE::Sturm<CORE::BigInt> &roots, std::size_t degree) {
+            return checked_root_count(roots.numberOfRoots(), degree);
+        });
 }
 
 extern "C" int ec_polynomial_root_count_interval(
@@ -1025,35 +1052,41 @@ extern "C" int ec_polynomial_root_count_interval(
     std::size_t coefficient_count,
     std::int64_t lower,
     std::int64_t upper) {
-    try {
-        const CORE::Sturm<CORE::BigInt> roots(
-            polynomial<CORE::BigInt>(coefficients, coefficient_count));
-        return roots.numberOfRoots(CORE::BigFloat(static_cast<long>(lower)),
-                                   CORE::BigFloat(static_cast<long>(upper)));
-    } catch (...) {
-        return -4;
-    }
+    if (lower > upper) return -1;
+    return sturm_query(coefficients, coefficient_count, lower == upper ? 1 : -7,
+        [=](const CORE::Sturm<CORE::BigInt> &roots, std::size_t degree) {
+            // BigFloat(long) uses sizeof(int)*8 bits even on LP64. The
+            // BigInt constructor sizes the mantissa to the actual value.
+            const CORE::BigFloat lo(CORE::BigInt(std::to_string(lower)));
+            const CORE::BigFloat hi(CORE::BigInt(std::to_string(upper)));
+            return checked_root_count(roots.numberOfRoots(lo, hi), degree);
+        });
 }
 
-extern "C" int ec_polynomial_isolate_roots(
+extern "C" int ec_polynomial_root_interval_projections(
     const std::int64_t *coefficients,
     std::size_t coefficient_count,
-    double *interval_pairs,
-    std::size_t pair_capacity) {
-    try {
-        const CORE::Sturm<CORE::BigInt> roots(
-            polynomial<CORE::BigInt>(coefficients, coefficient_count));
-        CORE::BFVecInterval intervals;
-        roots.isolateRoots(intervals);
-        if (intervals.size() > pair_capacity) return -3;
-        for (std::size_t index = 0; index < intervals.size(); ++index) {
-            interval_pairs[2 * index] = intervals[index].first.doubleValue();
-            interval_pairs[2 * index + 1] = intervals[index].second.doubleValue();
-        }
-        return static_cast<int>(intervals.size());
-    } catch (...) {
-        return -4;
-    }
+    int (*reserve)(void *, std::size_t, double (**)[2]),
+    void *context) {
+    if (!reserve || !context) return -1;
+    return sturm_query(coefficients, coefficient_count, -7,
+        [=](const CORE::Sturm<CORE::BigInt> &roots, std::size_t degree) {
+            CORE::BFVecInterval intervals;
+            roots.isolateRoots(intervals);
+            if (intervals.empty()) return 0;
+            if (intervals.size() > degree) return -2;
+            double (*pairs)[2] = nullptr;
+            const int status = reserve(context, intervals.size(), &pairs);
+            if (status != 0) return status;
+            if (!pairs) return -1;
+            for (std::size_t i = 0; i < intervals.size(); ++i) {
+                pairs[i][0] = intervals[i].first.doubleValue();
+                pairs[i][1] = intervals[i].second.doubleValue();
+                if (!std::isfinite(pairs[i][0]) || !std::isfinite(pairs[i][1]) ||
+                    pairs[i][0] > pairs[i][1]) return -2;
+            }
+            return 0;
+        });
 }
 
 extern "C" int ec_bivariate_eval(
