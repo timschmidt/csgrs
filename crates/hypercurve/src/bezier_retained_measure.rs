@@ -27,7 +27,9 @@ impl CurveRegion2 {
     ///
     /// The box may be conservative. Control polygons and algebraic isolating
     /// intervals can extend beyond the actual extrema. A missing enclosure,
-    /// unresolved order or denied work can block classification. Replay must
+    /// unresolved order or denied work can block classification. Refused
+    /// storage for an extremum or its source tag blocks the whole query
+    /// with [`UncertaintyReason::StorageUnavailable`]. Replay must
     /// also admit the region's topology policy, including for an empty result.
     /// Keep the receipt from [`crate::evaluate_under`] for provisional inputs.
     pub fn bounds(&self) -> crate::ExactCurveResult<Option<Aabb2>> {
@@ -240,7 +242,7 @@ struct EndpointEnvelopeAccumulator {
 /// Partial union of complete fragment boxes across the region.
 #[derive(Default)]
 struct CurveEnvelopeAccumulator {
-    /// Running box, consumed by a merge and discarded on failure.
+    /// Union of the fragments with a committed source tag.
     envelope: Option<Aabb2>,
     /// Fragment occurrences successfully included so far.
     exact_fragment_count: usize,
@@ -270,7 +272,8 @@ impl CurveEnvelopeAccumulator {
 
     /// Require an enclosure of the entire active fragment before extending
     /// the union. Only an ordinary proof decline licenses a coarser query.
-    /// A refused mixed-weight promotion leaves the accumulated bounds intact.
+    /// A refused mixed-weight promotion or traversal tag leaves the
+    /// previous box, counts and provenance intact.
     fn include_fragment(
         &mut self,
         fragment: &BezierSplitFragment2,
@@ -325,7 +328,10 @@ impl CurveEnvelopeAccumulator {
                         )
                     }
                     Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-                    _ => Classification::Uncertain(UncertaintyReason::Unsupported),
+                    Ok(Classification::Decided(false)) => {
+                        Classification::Uncertain(UncertaintyReason::Unsupported)
+                    }
+                    Err(cause) => crate::policy::projection_failure(cause),
                 };
                 match decided!(crate::policy::optional_predicate(bounds)) {
                     Some(bounds) => Classification::Decided(bounds),
@@ -334,10 +340,10 @@ impl CurveEnvelopeAccumulator {
             }
             BezierSplitFragment2::AlgebraicChord(chord) => chord
                 .conservative_bounds(policy)
-                .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                .unwrap_or_else(crate::policy::projection_failure),
             BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) => fragment
                 .conservative_bounds()
-                .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                .unwrap_or_else(crate::policy::projection_failure),
             BezierSplitFragment2::AnalyticParallel(_)
             | BezierSplitFragment2::SelectedFiber(_)
             | BezierSplitFragment2::Polynomial(_) => {
@@ -345,19 +351,22 @@ impl CurveEnvelopeAccumulator {
             }
         };
         let curve_box = decided!(crate::policy::classification_after_work(bounds));
-        self.envelope = match self.envelope.take() {
-            Some(envelope) => match envelope.union(&curve_box) {
-                Classification::Decided(merged) => Some(merged),
-                Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-            },
-            None => Some(curve_box),
+        let merged = match &self.envelope {
+            Some(envelope) => decided!(envelope.union(&curve_box)),
+            None => curve_box,
         };
+        decided!(crate::storage::reserve_for_append(
+            &mut self.fragment_source_kinds,
+            1
+        ));
+        decided!(crate::policy::decided_after_work(()));
+        self.fragment_source_kinds.push(kind);
+        self.envelope = Some(merged);
         self.exact_fragment_count += 1;
         match kind {
             BezierRetainedEnvelopeSourceKind::Native => self.native_fragment_count += 1,
             BezierRetainedEnvelopeSourceKind::Algebraic => self.algebraic_fragment_count += 1,
         }
-        self.fragment_source_kinds.push(kind);
         Classification::Decided(())
     }
 
@@ -378,6 +387,7 @@ impl CurveEnvelopeAccumulator {
 
 /// Bound a represented restriction containing both selected parameters.
 /// An isolator can extend beyond the desired subarc, widening the result.
+/// A failed allocation while restricting the source blocks this fallback.
 fn retained_algebraic_source_interval_bounds(
     source_curve: &BezierSubcurve2,
     start: &BezierParameter2,
@@ -388,7 +398,7 @@ fn retained_algebraic_source_interval_bounds(
     let subcurve = match source_curve.subcurve_between_exact(&range_start, &range_end, policy) {
         Ok(Classification::Decided(subcurve)) => subcurve,
         Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(cause) => return crate::policy::projection_failure(cause),
     };
     retained_curve_bounds(&subcurve)
 }
@@ -538,10 +548,10 @@ fn retained_curve_monotone_parameters(
         };
         let axis_parameters = decided!(axis_parameters);
         for parameter in axis_parameters {
-            push_unique_real(&mut parameters, parameter);
+            decided!(push_unique_real(&mut parameters, parameter));
         }
     }
-    Classification::Decided(parameters)
+    crate::policy::decided_after_work(parameters)
 }
 
 /// Compare a candidate with both retained ends, accepting equality.
@@ -554,11 +564,8 @@ fn exact_parameter_inside_retained_range(
     policy: &CurveContext,
 ) -> Classification<Option<bool>> {
     let parameter = BezierParameter2::Exact(parameter.clone());
-    let order = |a: &BezierParameter2, b: &BezierParameter2| match a
-        .cmp_by_interval_with_policy(b, policy)
-    {
-        Ok(result) => crate::policy::optional_predicate(result),
-        Err(_) => Classification::Decided(None),
+    let order = |a: &BezierParameter2, b: &BezierParameter2| {
+        crate::policy::optional_coordinate_proof(a.cmp_by_interval_with_policy(b, policy))
     };
     let Some(start_cmp) = decided!(order(start, &parameter)) else {
         return Classification::Decided(None);
@@ -581,16 +588,17 @@ fn source_curve_point_at(
     }
 }
 
-/// Pushes an exact parameter unless a certified-equal one is already present.
-/// Envelope candidates are deduplicated only on STRICT equality: an
-/// approximate merge could drop a distinct extremum.
-fn push_unique_real(values: &mut Vec<Real>, value: Real) {
-    if values.iter().any(|existing| {
-        compare_reals(existing, &value, &CurveContext::STRICT) == Some(std::cmp::Ordering::Equal)
-    }) {
-        return;
+/// Preserve axis order and drop only strict equalities. An unresolved
+/// comparison retains both candidates unless work was denied. A refused
+/// append blocks the complete envelope, even on the second axis.
+fn push_unique_real(values: &mut Vec<Real>, value: Real) -> Classification<()> {
+    for existing in values.iter() {
+        let order = compare_reals(existing, &value, &CurveContext::STRICT);
+        if decided!(crate::policy::decided_after_work(order)) == Some(std::cmp::Ordering::Equal) {
+            return Classification::Decided(());
+        }
     }
-    values.push(value);
+    crate::storage::push(values, value)
 }
 
 /// Take the smaller lower endpoint and larger upper endpoint of
@@ -603,12 +611,12 @@ fn parameter_interval_hull(
     let start_interval = match start.known_interval_with_policy(policy) {
         Ok(Classification::Decided(interval)) => interval,
         Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(cause) => return crate::policy::projection_failure(cause),
     };
     let end_interval = match end.known_interval_with_policy(policy) {
         Ok(Classification::Decided(interval)) => interval,
         Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(cause) => return crate::policy::projection_failure(cause),
     };
 
     // The hull is an enclosure, so its endpoints are chosen by certified
@@ -646,25 +654,27 @@ fn retained_curve_bounds(curve: &BezierSubcurve2) -> Classification<Aabb2> {
 }
 
 impl EndpointEnvelopeAccumulator {
-    /// Include opposite interval corners before counting the candidate.
+    /// Merge opposite interval corners and reserve their shared source tag
+    /// before committing the candidate to the box and counts.
     fn include_endpoint(&mut self, endpoint: EndpointInterval) -> Classification<()> {
         let min = Point2::new(endpoint.x.lower, endpoint.y.lower);
         let max = Point2::new(endpoint.x.upper, endpoint.y.upper);
         let endpoint_envelope = decided!(Aabb2::from_points([&min, &max]));
-        self.envelope = match self.envelope.take() {
-            Some(envelope) => match envelope.union(&endpoint_envelope) {
-                Classification::Decided(envelope) => Some(envelope),
-                Classification::Uncertain(reason) => {
-                    return Classification::Uncertain(reason);
-                }
-            },
-            None => Some(endpoint_envelope),
+        let merged = match &self.envelope {
+            Some(envelope) => decided!(envelope.union(&endpoint_envelope)),
+            None => endpoint_envelope,
         };
+        decided!(crate::storage::reserve_for_append(
+            &mut self.endpoint_source_kinds,
+            1
+        ));
+        decided!(crate::policy::decided_after_work(()));
+        self.endpoint_source_kinds.push(endpoint.kind);
+        self.envelope = Some(merged);
         match endpoint.kind {
             BezierRetainedEnvelopeSourceKind::Native => self.native_endpoint_count += 1,
             BezierRetainedEnvelopeSourceKind::Algebraic => self.algebraic_endpoint_count += 1,
         }
-        self.endpoint_source_kinds.push(endpoint.kind);
         Classification::Decided(())
     }
 
@@ -799,6 +809,209 @@ mod tests {
         RationalQuadraticBezier2, WorkBudget, WorkKind,
     };
 
+    /// The horizontal coordinate is monotone. A refused first insertion
+    /// on the vertical pass cannot authorize a wider control-hull fallback.
+    #[test]
+    fn second_axis_storage_stops_retained_bounds() {
+        let fragment = BezierSplitFragment2::RetainedBezier {
+            reversed: false,
+            start: BezierParameter2::Exact(r!(1 / 4)),
+            end: BezierParameter2::Exact(r!(3 / 4)),
+            source_curve: BezierSubcurve2::Quadratic(QuadraticBezier2::new(
+                pt!(0, 0),
+                pt!(2, 4),
+                pt!(4, 0),
+            )),
+            start_image: None,
+            end_image: None,
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let mut scan = CurveEnvelopeAccumulator::default();
+            assert_eq!(
+                crate::storage::interrupt_growth::<Real, _>(0, None, || scan
+                    .include_fragment(&fragment, &policy)),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert!(scan.envelope.is_none());
+            crate::test_support::decided(scan.include_fragment(&fragment, &policy));
+            let bounds = crate::test_support::decided(scan.finish());
+            assert_eq!(bounds.envelope().min(), &pt!(1, r!(3 / 2)));
+            assert_eq!(bounds.envelope().max(), &pt!(3, 2));
+            assert_eq!(
+                bounds.fragment_source_kinds,
+                [BezierRetainedEnvelopeSourceKind::Algebraic]
+            );
+        }
+    }
+
+    /// The strict comparison must retain a gap too small for the terminal
+    /// equality rule. A refused second insertion leaves the first value intact.
+    #[test]
+    fn unresolved_extrema_stay_distinct() {
+        let first = r!(1 / 2);
+        let next = &first
+            + &(r!(2).powi_i64(-640).unwrap() + crate::test_support::terminally_unresolved_zero());
+        let mut roots = vec![first.clone()];
+        assert_eq!(
+            crate::storage::interrupt_growth::<Real, _>(0, None, || push_unique_real(
+                &mut roots,
+                next.clone()
+            )),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(roots.as_slice(), std::slice::from_ref(&first));
+        crate::test_support::decided(push_unique_real(&mut roots, next.clone()));
+        assert_eq!(roots, [first, next]);
+    }
+
+    /// Coordinate maxima at 1/3 and 2/3 both contribute. A repeated root
+    /// of the two derivative equations needs only one evaluation.
+    #[test]
+    fn retained_axes_share_only_equal_parameters() {
+        let distinct =
+            BezierSubcurve2::Quadratic(QuadraticBezier2::new(pt!(0, 0), pt!(3, 6), pt!(-3, 3)));
+        let shared =
+            BezierSubcurve2::Quadratic(QuadraticBezier2::new(pt!(0, 0), pt!(3, 6), pt!(-3, -6)));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            assert_eq!(
+                crate::test_support::decided(retained_curve_monotone_parameters(
+                    &distinct, &policy
+                )),
+                [r!(1 / 3), r!(2 / 3)]
+            );
+            assert_eq!(
+                crate::test_support::decided(retained_curve_monotone_parameters(&shared, &policy)),
+                [r!(1 / 3)]
+            );
+            let query = || {
+                retained_algebraic_source_bounds(
+                    &distinct,
+                    &BezierParameter2::Exact(r!(1 / 4)),
+                    &BezierParameter2::Exact(r!(3 / 4)),
+                    None,
+                    None,
+                    &policy,
+                )
+            };
+            assert_eq!(
+                crate::storage::interrupt_growth::<BezierRetainedEnvelopeSourceKind, _>(
+                    0, None, query
+                ),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            let bounds = crate::test_support::decided(query());
+            assert_eq!(bounds.min(), &pt!(r!(-9 / 16), r!(39 / 16)));
+            assert_eq!(bounds.max(), &pt!(1, 4));
+        }
+    }
+
+    /// Materializing a singleton source interval lifts the repeated point
+    /// into homogeneous controls. Failure there must survive the error channel.
+    #[test]
+    fn singleton_interval_storage_preserves_projection_failure() {
+        let source = BezierSubcurve2::Rational(
+            crate::RationalBezier2::try_new(vec![pt!(0, 0), pt!(4, 2)], vec![r!(1), r!(1)])
+                .unwrap(),
+        );
+        let mid = BezierParameter2::Exact(r!(1 / 2));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || retained_algebraic_source_interval_bounds(&source, &mid, &mid, &policy);
+            let denied =
+                crate::storage::refuse_workspace_for::<crate::HomogeneousControl2, _>(2, query);
+            assert_eq!(
+                denied,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            let bounds = crate::test_support::decided(query());
+            assert_eq!(bounds.min(), &pt!(2, 1));
+            assert_eq!(bounds.max(), &pt!(2, 1));
+        }
+    }
+
+    /// Opposite quadratic arches enclose y between -2 and 2 while their
+    /// control ordinates reach twice as far.
+    fn two_arch_region() -> CurveRegion2 {
+        let path = crate::CurvePath2::try_new(vec![
+            QuadraticBezier2::new(pt!(0, 0), pt!(2, 4), pt!(4, 0)).into(),
+            QuadraticBezier2::new(pt!(4, 0), pt!(2, -4), pt!(0, 0)).into(),
+        ])
+        .unwrap();
+        CurveRegion2::try_from_boundary_paths(&[path], crate::FillRule::EvenOdd).unwrap()
+    }
+
+    /// Refusing the traversal tags after measuring the first materialized
+    /// fragment blocks the public query. A fresh scan includes both arches.
+    #[test]
+    fn fragment_tag_storage_blocks_region_bounds() {
+        let region = two_arch_region();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let query = || {
+                crate::evaluate_under(policy, || region.bounds())
+                    .certified()
+                    .unwrap()
+            };
+            let denied = crate::storage::interrupt_growth::<BezierRetainedEnvelopeSourceKind, _>(
+                0, None, query,
+            );
+            assert!(
+                matches!(denied, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::StorageUnavailable
+                    && b.operation() == CurveOperation2::Classification
+                    && b.family().is_none()),
+                "{denied:?}"
+            );
+            let bounds = query().unwrap().unwrap();
+            assert_eq!(bounds.min(), &pt!(0, -2));
+            assert_eq!(bounds.max(), &pt!(4, 2));
+        }
+    }
+
+    /// Fail at a tag growth boundary with a nonempty prefix. Neither
+    /// refusal nor cancellation may commit a new extreme without its tag.
+    #[test]
+    fn endpoint_tags_commit_with_their_extrema() {
+        let mut scan = EndpointEnvelopeAccumulator::default();
+        let first = native_endpoint_interval(&pt!(0, 0));
+        crate::test_support::decided(scan.include_endpoint(first.clone()));
+        while scan.endpoint_source_kinds.len() < scan.endpoint_source_kinds.capacity() {
+            crate::test_support::decided(scan.include_endpoint(first.clone()));
+        }
+        let count = scan.native_endpoint_count;
+        let next = native_endpoint_interval(&pt!(2, 4));
+        let mut include = |token| {
+            crate::storage::interrupt_growth::<BezierRetainedEnvelopeSourceKind, _>(
+                0,
+                token,
+                || scan.include_endpoint(next.clone()),
+            )
+        };
+        assert_eq!(
+            include(None),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let token = crate::CancellationToken::new();
+        let run =
+            hypersolve::work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                assert_eq!(
+                    include(Some(token.clone())),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+        assert_eq!(run.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert_eq!(scan.envelope.as_ref().unwrap().max(), &pt!(0, 0));
+        assert_eq!(scan.native_endpoint_count, count);
+        assert_eq!(scan.endpoint_source_kinds.len(), count);
+        crate::test_support::decided(scan.include_endpoint(next));
+        let complete = crate::test_support::decided(scan.finish());
+        assert_eq!(complete.envelope.min(), &pt!(0, 0));
+        assert_eq!(complete.envelope.max(), &pt!(2, 4));
+        assert_eq!(complete.native_endpoint_count, count + 1);
+        assert_eq!(complete.algebraic_endpoint_count, 0);
+        assert_eq!(
+            complete.endpoint_source_kinds,
+            vec![BezierRetainedEnvelopeSourceKind::Native; count + 1]
+        );
+    }
+
     /// Even without fragments, an exhausted attempt cannot return a completed
     /// empty answer. An independent retry still has no finite box.
     #[test]
@@ -834,13 +1047,7 @@ mod tests {
     /// evidence that the support lacks a bounding algorithm.
     #[test]
     fn cancelled_curve_bounds_retain_their_reason() {
-        let path = crate::CurvePath2::try_new(vec![
-            QuadraticBezier2::new(pt!(0, 0), pt!(2, 4), pt!(4, 0)).into(),
-            QuadraticBezier2::new(pt!(4, 0), pt!(2, -4), pt!(0, 0)).into(),
-        ])
-        .unwrap();
-        let region =
-            CurveRegion2::try_from_boundary_paths(&[path], crate::FillRule::EvenOdd).unwrap();
+        let region = two_arch_region();
         let query = || region.boundary_curve_bounds_ordered_by(&CurveContext::APPROXIMATE_512);
         let token = crate::CancellationToken::new();
         let run =

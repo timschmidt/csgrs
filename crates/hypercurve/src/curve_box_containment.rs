@@ -80,7 +80,8 @@ impl CurveBoxEscape2 {
 /// [`ExactCurveError::Blocked`], with [`UncertaintyReason::Unsupported`] when
 /// the enclosure crosses the box and the curve has no exact extremum
 /// candidates, and an ordering or sign reason when a comparison could not be
-/// decided.
+/// decided. Refused candidate storage blocks the query with
+/// [`UncertaintyReason::StorageUnavailable`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveBoxContainment2 {
     /// Every point of the curve lies in the closed box.
@@ -128,7 +129,9 @@ impl CurvePath2 {
     /// the box and no candidate escapes, the query reports a typed blocker. A
     /// definite escape takes precedence over an ordinary undecided predicate
     /// on another curve. The first escape in path order supplies the witness.
-    /// Resource refusals and invalid curve state stop the search.
+    /// Resource refusals and invalid curve state stop the search. If the
+    /// extremum list cannot be allocated, a later escape cannot override
+    /// [`UncertaintyReason::StorageUnavailable`].
     ///
     /// Decisions follow the principal predicate policy, so the query composes
     /// with [`crate::evaluate_under`] and [`crate::evaluate_with_budget`].
@@ -571,8 +574,9 @@ fn span_bounds(span: &BezierSubcurve2) -> Classification<Aabb2> {
     }
 }
 
-/// Exact span points, other than its endpoints, where `axis` can attain an
-/// extremum: the points at the roots of the coordinate's derivative.
+/// Evaluate stationary candidates for one open axis. A root at a trim
+/// endpoint is admissible. Reserve at most one point per root before
+/// filtering the list. Refused storage cannot certify an empty list.
 fn span_axis_extrema(
     span: &BezierSubcurve2,
     axis: Axis2,
@@ -614,7 +618,7 @@ fn span_axis_extrema(
             }
             // The owner proved the denominator on the active range. Only
             // candidates certified in that range may become deferred images.
-            let mut points = Vec::with_capacity(parameters.len());
+            let mut points = decided!(crate::storage::workspace(parameters.len()), Ok);
             for parameter in parameters {
                 match extremum_in_range(&parameter, range, policy)? {
                     Classification::Decided(true) => {}
@@ -644,11 +648,11 @@ fn span_axis_extrema(
                     }
                 }
             }
-            return Ok(Classification::Decided(points));
+            return Ok(crate::policy::decided_after_work(points));
         }
     };
     let roots = decided!(roots, Ok);
-    let mut points = Vec::with_capacity(roots.len());
+    let mut points = decided!(crate::storage::workspace(roots.len()), Ok);
     for root in roots {
         match extremum_in_range(&crate::BezierParameter2::Exact(root.clone()), range, policy)? {
             Classification::Decided(true) => {}
@@ -660,7 +664,7 @@ fn span_axis_extrema(
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
     }
-    Ok(Classification::Decided(points))
+    Ok(crate::policy::decided_after_work(points))
 }
 
 /// Test both closed source-range bounds against the selected parameter. With
@@ -706,5 +710,88 @@ fn coordinate(point: &Point2, axis: Axis2) -> &crate::Real {
     match axis {
         Axis2::X => point.x(),
         Axis2::Y => point.y(),
+    }
+}
+
+/// Storage and retry at the public path query, after the control hull
+/// leaves the upper side open and both endpoints pass.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{PredicatePolicy, QuadraticBezier2, RationalBezier2};
+
+    /// A later escape must never hide refusal to store the first span's
+    /// stationary point. Retry must recover its exact witness in path order.
+    fn check_peak(curve: Curve2, peak: Point2) {
+        let family = curve.family();
+        let later = QuadraticBezier2::new(pt!(3, 0), pt!(4, 3), pt!(5, 4));
+        let path = CurvePath2::try_new(vec![curve, later.into()]).unwrap();
+        let bounds = Aabb2::new_unchecked(pt!(0, 0), pt!(5, 1));
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let query = || {
+                crate::evaluate_under(policy, || path.box_containment(&bounds))
+                    .certified()
+                    .unwrap()
+            };
+            let denied = crate::storage::refuse_workspace_for::<CurvePoint2, _>(1, query);
+            assert!(
+                matches!(denied, Err(ExactCurveError::Blocked(b))
+                if b.operation() == CurveOperation2::Classification
+                    && b.family() == Some(family)
+                    && b.reason() == UncertaintyReason::StorageUnavailable),
+                "{denied:?}"
+            );
+            let token = crate::CancellationToken::new();
+            let cancelled = hypersolve::work_budget::with_cancellable_budget(
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result = crate::storage::interrupt_workspace_for::<CurvePoint2, _>(
+                        1,
+                        0,
+                        Some(token.clone()),
+                        query,
+                    );
+                    assert!(
+                        matches!(result, Err(ExactCurveError::Blocked(b))
+                        if b.reason() == UncertaintyReason::BudgetExhausted
+                            && b.family() == Some(family)),
+                        "{result:?}"
+                    );
+                },
+            );
+            assert_eq!(
+                cancelled.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            let CurveBoxContainment2::Escapes(escape) = query().unwrap() else {
+                panic!("the first peak exceeds one")
+            };
+            assert_eq!(escape.curve_index(), 0);
+            assert_eq!(escape.axis(), Axis2::Y);
+            assert_eq!(escape.boundary(), BoxBoundary2::Maximum);
+            assert_eq!(escape.point().coordinates(), Some(&peak));
+        }
+    }
+
+    /// y = 8t(1-t) has one interior maximum at t = 1/2.
+    #[test]
+    fn polynomial_peak_storage() {
+        check_peak(
+            QuadraticBezier2::new(pt!(0, 0), pt!(1, 4), pt!(3, 0)).into(),
+            pt!(r!(5 / 4), 2),
+        );
+    }
+
+    /// With weights 1,2,2,1 the ordinate 18t(1-t)/(1+3t(1-t))
+    /// is maximal at t = 1/2 and the symmetric abscissa is 3/2.
+    #[test]
+    fn rational_peak_storage() {
+        let curve = RationalBezier2::try_new(
+            vec![pt!(0, 0), pt!(1, 3), pt!(2, 3), pt!(3, 0)],
+            vec![r!(1), r!(2), r!(2), r!(1)],
+        )
+        .unwrap();
+        check_peak(curve.into(), pt!(r!(3 / 2), r!(18 / 7)));
     }
 }

@@ -62506,7 +62506,93 @@ Local evidence branch `rustdoc-quadratic-line-contacts-20261227` at
 `fe804c34f04b9544e77f45079da70ac286f5563e` retains `docs/evidence/2026-12-27-quadratic-line-contacts`
 (260 files, 854,520 bytes, digest `f81217f521ff9ea2a21f8cb12cecc718a0c365eeb41162e32c7f23211ebd98a0`).
 
+## Retained extrema and box containment (27 December 2026)
+
+**Scope.** On `907cc6873`, reviewed the two Hypercurve owners
+`crates/hypercurve/src/bezier_retained_measure.rs` and
+`crates/hypercurve/src/curve_box_containment.rs`. Traced the stationary
+parameter lists, retained range checks, source restriction, candidate
+storage, region and path queries, and the tensor domain consumer in
+`crates/hyperbrep/src/geometry/plane_tensor.rs`. P6, P10, P14, P15 and
+P18–P20 apply. A conservative enclosure suffices to reject disjoint
+queries. A crossing of that box alone cannot establish an escape.
+
+**Failures and fix.** The parent passed 13 focused tests. Five new
+tests missed the requested storage fault at unchecked vector allocations.
+A sixth got `Unsupported` after denial of the homogeneous net for a
+singleton rational restriction. Reserve the combined stationary list
+and source tags fallibly. Commit each box, counts and tags together.
+Keep strict equality as the only duplicate proof. Preserve resource
+errors through the optional and coarser projections. Reserve a maximum
+of one candidate per root for both point lists. Failure blocks the
+public query before a later path member can supply an escape. No
+public signature or wire format changed.
+
+**Independent witnesses.** The quadratic coordinates `6t − 9t²` and
+`12t − 9t²` on [1/4, 3/4] reach 1 and 4 at different parameters. A
+separate fixture has only a vertical stationary point. Checked a shared
+root and a distinct pair with gap 2⁻⁶⁴⁰. Refusal and cancellation of
+tag growth after a nonempty prefix preserve the earlier box and counts.
+Path retries recover (5/4, 2) and (3/2, 18/7) on the first curve under
+both policies. An external allocator trace on this host skipped two
+same-layout rational temporaries to reach the 16-byte point list.
+All four denials produced family-specific `StorageUnavailable` and
+certified retries. On pass three in the debug probe, peak additional
+live requested bytes were 312 and 1,288 respectively, including the
+returned witness. This excludes stack and allocator overhead and
+establishes no general bound or speed change.
+
+**Checks.** Eight new tests passed in native default and all-feature
+builds and on WASI. The overlapping all-feature debug selections
+covered 488 distinct tests, including 405 direct fault cases. The
+76-case selection also passed in release before a test-only Clippy
+correction. Formatting, warning-denied all-target Hypercurve Clippy,
+45 root storage tests, 35 HyperBREP tests and 21 Hypercurve doctests
+passed. Hypercurve integrations covered 235 distinct cases, 233 in
+debug and 173 in release. Stopped a duplicate debug binary. Stopped
+the remaining extra debug promotion run after matching its 107
+successes and two pending fillet extension tests to the 109 release
+passes. The strict and approximate trim-or-extend cases completed
+only in release.
+
+**Documentation.** Native default, all-feature and WASI registrations
+were fully documented (3,415, 3,517 and 3,511). One smoke invocation
+read a truncated expansion during its rebuild. Both smoke checks passed
+after the completed expansion and test registration were verified.
+All 328 Hypercurve source files appeared in the test inventory.
+The 32 feature inventories and named browser and WASI comparisons
+passed. Hypercurve and HyperBREP link scans found no errors across
+5,888 private and 1,031 public pages. Checked eleven rendered contracts.
+The ordinary derived-method checks passed. Hidden-item output still
+lacks direct prose on 45 compiler equality checks on both targets.
+The verified supplemental guides agree.
+
+Across tracked Rust sources 101,345 of 103,140 declarations had literal
+docs. The others use 1,792 inner comments and three README inclusions.
+All 1,257 block-local declarations had literal docs. Verified 115
+integration digests, refreshed 20 interval rows and added three lexical
+candidates. Passed 14 interval and 15 registrar fixtures and 104
+repository checks. Full CI was waived. The counts measure documentation
+presence separately from semantic review.
+
+Local evidence branch `rustdoc-retained-extrema-20261227` at
+`a9eccb6aeac30fdc85a4ebdd417193e1be245127` retains `docs/evidence/2026-12-27-retained-extrema`
+(177 files, 650,481 bytes, digest `40e3242926ad6b958c48c58bd73a0113881aa7000dc5d447ba731c12c5984905`).
+
 ## Next work
+
+The pre-release API rule applies throughout the stack. The
+[retained extrema review](#retained-extrema-and-box-containment-27-december-2026)
+located unannotated compatibility inputs. See `callers.txt` in its archive.
+Follow the ignored aggregate copper in HyperDRC layer coverage into
+`crates/hypercircuit/src/drc.rs`. Keep empty feature lists authoritative.
+Review unused source grids in chassis, outline and drill checks with
+`crates/hyperdrc/src/app.rs`. Distinguish the extra drill grid from any
+grid still used for a decision. In Hyperlimit review the ignored facts in
+`classify_aabb2_intersection_with_facts` alongside the direct classifier,
+the 3/8 comparison counts, the 0/2 structural scans and the benchmark.
+Check the historical Hypercircuit release command and report ID aliases
+separately from policy compatibility and external format obligations.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed
@@ -63031,10 +63117,10 @@ In `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`,
 trace resource refusals during component projection and residual branch
 selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
-Follow [borrowed promotion](#borrowed-quadratic-promotion-and-line-contacts-27-december-2026)
-into the unchecked append in `push_unique_real` in
-`crates/hypercurve/src/bezier_retained_measure.rs`. Preserve strict
-deduplication and distinguish a refused second axis from an empty one.
+Follow [retained extrema](#retained-extrema-and-box-containment-27-december-2026)
+into selected endpoint construction, including the corner witness in
+`EscapeSearch::test_endpoint` and retained curve ownership in
+`retained_fragment_escape`.
 Check the remaining scaled coordinate and dot product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
 Apply the pre-release rule to every crate. The annotated deprecations
 are removed. Audit remaining unannotated convenience projections before
@@ -63165,9 +63251,7 @@ Trace optional circle center and normal projections in
 and the analytic pair in the chord tangent comparison.
 Review the lazy affine control cache
 and the scalar construction costs of retained line contacts in
-`crates/hypercurve/src/rational_bezier_general.rs`. Follow storage growth
-in the extremum point lists of `crates/hypercurve/src/curve_box_containment.rs`
-and the combined axis list of `crates/hypercurve/src/bezier_retained_measure.rs`.
+`crates/hypercurve/src/rational_bezier_general.rs`.
 Check point construction and coefficient copies during rational
 image replay after the retained circle and finite line shortcut in
 `crates/hypercurve/src/rational_bezier_general/intersections.rs`.
