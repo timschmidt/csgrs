@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit fabrication inventory and CAM replay (2026-12-27)
+
+Use `FabricationIntegrityIssue::Manifest` to inspect the schema family
+or revision rejected by `FabricationManifest::verify_files` or
+`FabricationPackage::verify_integrity`. A missing required copy now
+reports `MissingManifest`. Encoding failure reports `ManifestEncoding`.
+Reserve `ManifestBytesMismatch` for a differing copy.
+
+Match `FabricationCamRoundTripIssue::Integrity(issue)` for manifest
+failures, including missing and duplicate copies. Decode errors carry
+`FabricationIntegrityIssue::Manifest(FabricationManifestError)`.
+Each extra manifest contributes one issue. Replace text searches on
+the former CAM `Manifest` variant with `ProfileInventory`, `OutputUnit`
+or `TestPointInventory` for the corresponding cross-file findings.
+
+Rebuild a stale report from the matching board. Release replay requires
+one fabrication manifest, the semantic PCB identity, matching catalog
+roles for the complete bundled fabrication directory and consistent
+integrity and omission counts. The fabrication and release formats
+remain at versions 10 and 1. See the [verification boundaries](../crates/hypercircuit/docs/manufacturing-release.md#fabrication-evidence).
+
 ## Hyperpath midpoints and Hypercircuit board arcs (2026-12-27)
 
 Call `ExplicitCircularArc::midpoint()` for the point halfway along a

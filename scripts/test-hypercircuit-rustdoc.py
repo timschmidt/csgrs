@@ -46,6 +46,31 @@ def check_board_receipts(items, board, root, errors):
             errors.append(f"missing certainty receipt on {name}::{query}")
 
 
+def check_fabrication_issues(items, target, root, errors):
+    """Keep one typed path from CAM replay through inventory and schema admission."""
+    name = target["name"]
+    variants = {items[str(k)]["name"]: items[str(k)] for k in target["inner"]["enum"]["variants"]}
+    if name == "FabricationCamRoundTripIssue":
+        case, payload = "Integrity", "FabricationIntegrityIssue"
+        expected = {"ProfileInventory", "OutputUnit", "TestPointInventory"}
+        if variants.keys() & {"MissingManifest", "DuplicateManifest", "Manifest"}:
+            errors.append("CAM must route manifest failures through Integrity")
+    else:
+        case, payload = "Manifest", "FabricationManifestError"
+        expected = {"MissingManifest", "DuplicateManifest", "ManifestBytesMismatch", "ManifestEncoding"}
+    page = (root / "fabrication" / f"enum.{name}.html").read_text()
+    for variant in sorted(expected | {case}):
+        if variant not in variants or f'id="variant.{variant}"' not in page:
+            errors.append(f"missing documented {name}::{variant}")
+    if case in variants:
+        kind = variants[case]["inner"]["variant"]["kind"]
+        fields = kind.get("tuple", []) if isinstance(kind, dict) else []
+        field = items.get(str(fields[0]), {}) if len(fields) == 1 else {}
+        value = field.get("inner", {}).get("struct_field", {})
+        if value.get("resolved_path", {}).get("path", "").split("::")[-1] != payload:
+            errors.append(f"{name}::{case} must retain {payload}")
+
+
 def check(inventory, root):
     """Check all emitted local declarations and the configured module and export contracts."""
     report = json.loads(inventory.read_text())
@@ -245,6 +270,8 @@ def check(inventory, root):
             methods = public_methods(items, target)
             if "from_json" not in methods or "from_json_migrating" in methods:
                 errors.append(f"{name} must expose a single current-schema JSON reader")
+        if target and name in {"FabricationIntegrityIssue", "FabricationCamRoundTripIssue"}:
+            check_fabrication_issues(items, target, root, errors)
         if target and name in {"FabricationPackageError", "KiCadSchematicExportError"}:
             variants = {items[str(key)]["name"] for key in target["inner"]["enum"]["variants"]}
             if "Projection" not in variants or variants & {"NonFiniteDrill", "NonFiniteScalar"}:

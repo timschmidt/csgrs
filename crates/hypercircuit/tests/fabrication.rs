@@ -369,7 +369,9 @@ fn certified_layer_images_emit_x2_copper_and_plated_excellon_files() {
             hypercircuit::FabricationCamRoundTripReport::from_files(&files_without_manifest);
         assert_eq!(
             missing_manifest_audit.issues,
-            vec![hypercircuit::FabricationCamRoundTripIssue::MissingManifest]
+            vec![hypercircuit::FabricationCamRoundTripIssue::Integrity(
+                FabricationIntegrityIssue::MissingManifest
+            )]
         );
 
         let mut damaged_connectivity = package.files.clone();
@@ -985,9 +987,8 @@ fn projected_via_uses_one_rounding_rule() {
     assert_eq!((&*point.x_mm, &*point.y_mm), ("1.000000", "-1.000002"));
 }
 
-/// Restore the canonical envelope after a deliberate semantic edit.
-#[cfg(feature = "drc")]
-fn repack(package: &mut FabricationPackage) {
+/// Refresh only the packaged bytes, even for a deliberately unsupported header.
+fn rewrite_manifest(package: &mut FabricationPackage) {
     let manifest = package
         .files
         .iter_mut()
@@ -995,6 +996,12 @@ fn repack(package: &mut FabricationPackage) {
         .unwrap();
     manifest.bytes = serde_json::to_vec_pretty(&package.manifest).unwrap();
     manifest.bytes.push(b'\n');
+}
+
+/// Restore the canonical envelope after a deliberate semantic edit.
+#[cfg(feature = "drc")]
+fn repack(package: &mut FabricationPackage) {
+    rewrite_manifest(package);
     assert!(package.verify_integrity().is_empty());
 }
 
@@ -1005,7 +1012,15 @@ fn replay_requires_the_test_point_table() {
     let mut package = via_package();
     package.manifest.test_points.clear();
     repack(&mut package);
-    assert!(!package.audit_cam_round_trip().is_release_clean());
+    let audit = package.audit_cam_round_trip();
+    assert!(!audit.is_release_clean());
+    assert!(audit.issues.contains(
+        &hypercircuit::FabricationCamRoundTripIssue::TestPointInventory {
+            declared: package.manifest.represented_test_points,
+            rows: 0,
+            netlists: 1
+        }
+    ));
 }
 
 /// Removing all files and clearing counts cannot turn a manifest into a board.
@@ -1026,7 +1041,14 @@ fn replay_requires_a_profile_and_job() {
     package.manifest.represented_process_features = 0;
     package.represented_process_features = 0;
     repack(&mut package);
-    assert!(!package.audit_cam_round_trip().is_release_clean());
+    let audit = package.audit_cam_round_trip();
+    assert!(!audit.is_release_clean());
+    assert!(audit.issues.contains(
+        &hypercircuit::FabricationCamRoundTripIssue::ProfileInventory {
+            jobs: 0,
+            profiles: 0
+        }
+    ));
 }
 
 /// A valid digest cannot repair repeated job paths or incorrect file metadata.
@@ -1096,10 +1118,16 @@ fn replay_rejects_conflicting_output_units() {
     let mut package = via_package();
     package.manifest.output_length_unit = FabricationLengthUnit::Inch;
     repack(&mut package);
-    assert!(package.audit_cam_round_trip().issues.iter().any(|issue| matches!(
-        issue,
-        hypercircuit::FabricationCamRoundTripIssue::Manifest(detail) if detail.contains("millimetre")
-    )));
+    assert!(
+        package
+            .audit_cam_round_trip()
+            .issues
+            .iter()
+            .any(|issue| matches!(
+                issue,
+                hypercircuit::FabricationCamRoundTripIssue::OutputUnit(FabricationLengthUnit::Inch)
+            ))
+    );
 }
 
 #[path = "support/symbolic.rs"]
@@ -1550,4 +1578,156 @@ mod readiness {
             assert!(result.violations.is_empty());
         }
     }
+}
+
+/// Matching pretty JSON and payloads cannot authorize a different family
+/// or revision. Check the retained record even without a manifest file.
+#[test]
+fn fabrication_integrity_requires_supported_headers() {
+    let original = via_package();
+    let payloads: Vec<_> = original
+        .files
+        .iter()
+        .filter(|file| file.kind != FabricationFileKind::Manifest)
+        .cloned()
+        .collect();
+    assert!(original.manifest.verify_files(&payloads).is_empty());
+    for (family, version) in [
+        (
+            "another-board-format",
+            hypercircuit::FABRICATION_MANIFEST_VERSION,
+        ),
+        ("", u32::MAX),
+        (hypercircuit::FABRICATION_MANIFEST_SCHEMA, 0),
+        (hypercircuit::FABRICATION_MANIFEST_SCHEMA, u32::MAX),
+    ] {
+        let mut package = original.clone();
+        package.manifest.schema = family.into();
+        package.manifest.version = version;
+        rewrite_manifest(&mut package);
+        let file = package
+            .files
+            .iter()
+            .find(|file| file.kind == FabricationFileKind::Manifest)
+            .unwrap();
+        let expected = if family != hypercircuit::FABRICATION_MANIFEST_SCHEMA {
+            hypercircuit::FabricationManifestError::UnsupportedSchema(family.into())
+        } else {
+            hypercircuit::FabricationManifestError::UnsupportedVersion(version)
+        };
+        assert_eq!(
+            FabricationManifest::from_json(&file.bytes),
+            Err(expected.clone())
+        );
+        let issue = FabricationIntegrityIssue::Manifest(expected);
+        assert_eq!(package.verify_integrity(), std::slice::from_ref(&issue));
+        assert_eq!(
+            package.manifest.verify_files(&payloads),
+            std::slice::from_ref(&issue)
+        );
+        #[cfg(feature = "drc")]
+        {
+            let audit = package.audit_cam_round_trip();
+            assert_eq!(
+                audit.issues,
+                [hypercircuit::FabricationCamRoundTripIssue::Integrity(
+                    issue.clone()
+                )]
+            );
+            assert!(
+                audit.manifest.is_none()
+                    && audit.gerbers.is_empty()
+                    && audit.excellons.is_empty()
+                    && audit.ipc356.is_none()
+            );
+        }
+        package
+            .files
+            .iter_mut()
+            .find(|f| f.kind != FabricationFileKind::Manifest)
+            .unwrap()
+            .bytes
+            .push(0);
+        let issues = package.verify_integrity();
+        assert!(issues.contains(&issue));
+        assert!(
+            issues
+                .iter()
+                .any(|i| matches!(i, FabricationIntegrityIssue::ByteLengthMismatch(_)))
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| matches!(i, FabricationIntegrityIssue::DigestMismatch(_)))
+        );
+    }
+}
+
+/// A missing manifest is distinct from conflicting bytes, and a duplicate
+/// file contributes just one integrity issue during CAM replay.
+#[cfg(feature = "drc")]
+#[test]
+fn fabrication_manifest_multiplicity_has_one_diagnosis() {
+    let mut package = via_package();
+    let copy = package
+        .files
+        .iter()
+        .find(|file| file.kind == FabricationFileKind::Manifest)
+        .unwrap()
+        .clone();
+    package.files.push(copy);
+    use hypercircuit::FabricationCamRoundTripIssue::Integrity;
+    assert_eq!(
+        package.audit_cam_round_trip().issues,
+        [Integrity(FabricationIntegrityIssue::DuplicateManifest)]
+    );
+    let first = package
+        .files
+        .iter_mut()
+        .find(|f| f.kind == FabricationFileKind::Manifest)
+        .unwrap();
+    first.bytes = b"{".to_vec();
+    let error = FabricationManifest::from_json(&first.bytes).unwrap_err();
+    assert!(matches!(
+        error,
+        hypercircuit::FabricationManifestError::Json(_)
+    ));
+    assert_eq!(
+        package.audit_cam_round_trip().issues,
+        [
+            Integrity(FabricationIntegrityIssue::DuplicateManifest),
+            Integrity(FabricationIntegrityIssue::Manifest(error)),
+        ]
+    );
+    package.files.pop();
+    assert_eq!(
+        package.verify_integrity(),
+        [FabricationIntegrityIssue::ManifestBytesMismatch]
+    );
+    rewrite_manifest(&mut package);
+    let first = package
+        .files
+        .iter_mut()
+        .find(|f| f.kind == FabricationFileKind::Manifest)
+        .unwrap();
+    assert_eq!(first.bytes.pop(), Some(b'\n'));
+    assert_eq!(
+        package.verify_integrity(),
+        [FabricationIntegrityIssue::ManifestBytesMismatch]
+    );
+    assert_eq!(
+        package.audit_cam_round_trip().issues,
+        [Integrity(FabricationIntegrityIssue::ManifestBytesMismatch)]
+    );
+    package
+        .files
+        .retain(|f| f.kind != FabricationFileKind::Manifest);
+    assert_eq!(
+        package.verify_integrity(),
+        [FabricationIntegrityIssue::MissingManifest]
+    );
+    assert_eq!(
+        package.audit_cam_round_trip().issues,
+        [Integrity(FabricationIntegrityIssue::MissingManifest)]
+    );
 }

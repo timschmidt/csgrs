@@ -4,6 +4,11 @@
 
 ### Breaking
 
+- Fabrication verification rechecks retained manifest headers. CAM
+  replay preserves typed inventory issues and reports profile counts,
+  units and test-point totals separately. Release verification checks
+  the fabrication board, catalog and blocker counts. See the
+  [caller changes](../../docs/MIGRATIONS.md#hypercircuit-fabrication-inventory-and-cam-replay-2026-12-27).
 - KiCad PCB export splits full copper turns into two arc tracks. It
   rejects unproved midpoints and lost or reversed projected turns.
   Handle `ArcMidpoint`, `ProjectedArc` and `NetClassResolution`.

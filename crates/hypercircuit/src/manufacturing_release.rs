@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ArtifactCatalog, ArtifactCatalogError, AssemblyCsvDocument, CoordinateFrame2,
-    FabricationCamRoundTripReport, FabricationFile, FabricationFileKind, FabricationManifest,
-    PackageDigest, PortableArtifactPath, ReleaseArtifactDescriptor, ReleaseArtifactRole,
-    ReleaseError, ReleaseOptions, ReleaseReport, SemanticDocument,
+    FabricationCamRoundTripIssue, FabricationCamRoundTripReport, FabricationFile,
+    FabricationFileKind, FabricationIntegrityIssue, FabricationManifest, PackageDigest,
+    PortableArtifactPath, ReleaseArtifactDescriptor, ReleaseArtifactRole, ReleaseError,
+    ReleaseOptions, ReleaseReport, SemanticDocument,
 };
 
 /// Stable manufacturing-release manifest schema.
@@ -554,6 +555,20 @@ impl SemanticDocument {
     }
 }
 
+/// Map the native file kind to the catalog role used for writing and replay.
+/// The fabrication inventory retains the X2 versus X3 distinction.
+fn fabrication_role(kind: FabricationFileKind) -> ReleaseArtifactRole {
+    match kind {
+        FabricationFileKind::GerberX2 | FabricationFileKind::GerberX3 => {
+            ReleaseArtifactRole::Gerber
+        }
+        FabricationFileKind::GerberJob => ReleaseArtifactRole::GerberJob,
+        FabricationFileKind::Excellon => ReleaseArtifactRole::Drill,
+        FabricationFileKind::Ipc356 => ReleaseArtifactRole::Netlist,
+        FabricationFileKind::Manifest => ReleaseArtifactRole::FabricationManifest,
+    }
+}
+
 impl ManufacturingReleaseBundle {
     /// Verify a release using the built-in signature verifier. A final `zip`
     /// extension (ASCII case insensitive) selects [`Self::read_zip`] with
@@ -605,9 +620,12 @@ impl ManufacturingReleaseBundle {
         }
     }
 
-    /// Package an existing report for its board-bearing source document. The caller supplies
-    /// the matching report. Evidence replay checks the packaged files and selected blocker
-    /// counts without regenerating the geometry from the semantic document.
+    /// Package an existing report for its board-bearing source document.
+    /// Reject an unsupported retained fabrication header or stale integrity
+    /// findings before copying fabrication files. Replay checks the board ID,
+    /// catalog roles and selected blocker counts. The caller must supply the
+    /// matching report. Board identity cannot prove that the geometry was
+    /// generated from this revision of the design.
     pub fn from_report(
         document: &SemanticDocument,
         report: &ReleaseReport,
@@ -668,17 +686,23 @@ impl ManufacturingReleaseBundle {
             MANUFACTURING_RELEASE_SEMANTIC_DOCUMENT_PATH.into(),
             semantic_document,
         );
+        let integrity = report.fabrication.verify_integrity();
+        if let Some(error) = integrity.iter().find_map(|issue| match issue {
+            FabricationIntegrityIssue::Manifest(error) => Some(error),
+            _ => None,
+        }) {
+            return Err(ManufacturingReleaseError::FabricationManifest(
+                error.clone(),
+            ));
+        }
+        if integrity != report.fabrication_integrity {
+            return Err(ManufacturingReleaseError::Evidence(
+                "fabrication integrity findings differ from the retained report".into(),
+            ));
+        }
         for file in &report.fabrication.files {
             let path = format!("fabrication/{}", file.name);
-            let role = match file.kind {
-                FabricationFileKind::GerberX2 | FabricationFileKind::GerberX3 => {
-                    ReleaseArtifactRole::Gerber
-                }
-                FabricationFileKind::GerberJob => ReleaseArtifactRole::GerberJob,
-                FabricationFileKind::Excellon => ReleaseArtifactRole::Drill,
-                FabricationFileKind::Ipc356 => ReleaseArtifactRole::Netlist,
-                FabricationFileKind::Manifest => ReleaseArtifactRole::FabricationManifest,
-            };
+            let role = fabrication_role(file.kind);
             descriptors.push(ReleaseArtifactDescriptor::from_bytes(
                 path.clone(),
                 role,
@@ -989,9 +1013,12 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
-    /// Check the packaged schema identities, re-import semantic and fabrication evidence,
-    /// reconcile the DRC and CAM blocker counts, and check assembly and optional files.
-    /// Use [`Self::verify`] to check catalog integrity and signatures as well.
+    /// Check schema identities, replay the semantic document and require one
+    /// fabrication manifest for its PCB. Match the fabrication directory to
+    /// the inventory and catalog roles. Reconcile fabrication integrity,
+    /// production and connectivity omissions, CAM and selected DRC counts.
+    /// Check assembly and optional files. A consistent release can still
+    /// have blockers. Use [`Self::verify`] for catalog integrity and signatures.
     pub fn verify_evidence(&self) -> Result<(), ManufacturingReleaseError> {
         if self.manifest.core.schema != MANUFACTURING_RELEASE_SCHEMA
             || self.manifest.core.version != MANUFACTURING_RELEASE_VERSION
@@ -1041,9 +1068,7 @@ impl ManufacturingReleaseBundle {
         })?;
         let semantic = SemanticDocument::from_json(semantic_text)
             .map_err(ManufacturingReleaseError::SemanticDocument)?;
-        if semantic.pcb.is_none() {
-            return Err(ReleaseError::MissingPcb.into());
-        }
+        let pcb = semantic.pcb.as_ref().ok_or(ReleaseError::MissingPcb)?;
         let intent = serde_json::to_vec(&semantic.design_intent)
             .expect("design intent is infallibly serializable");
         if PackageDigest::sha256(&intent) != self.manifest.core.design_intent_digest {
@@ -1053,7 +1078,7 @@ impl ManufacturingReleaseBundle {
         }
 
         self.verify_drc_evidence()?;
-        self.verify_fabrication_evidence()?;
+        self.verify_fabrication_evidence(pcb.id.as_str())?;
         self.verify_assembly_evidence()?;
         self.verify_optional_evidence_references()?;
         Ok(())
@@ -1186,20 +1211,33 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
-    /// Re-import the listed fabrication manifest and its payloads, run CAM replay, and reconcile its issue count with the release.
-    fn verify_fabrication_evidence(&self) -> Result<(), ManufacturingReleaseError> {
-        let manifest_descriptor = self
-            .manifest
-            .core
-            .artifacts
-            .artifacts
-            .iter()
-            .find(|artifact| artifact.role == ReleaseArtifactRole::FabricationManifest)
-            .ok_or_else(|| {
-                ManufacturingReleaseError::Evidence(
-                    "release has no fabrication manifest artifact".into(),
-                )
-            })?;
+    /// Match one board inventory to its complete fabrication directory.
+    /// Require unique roles by path before interpreting CAM blocker counts.
+    /// The catalog digest and any signatures are checked separately.
+    fn verify_fabrication_evidence(&self, board: &str) -> Result<(), ManufacturingReleaseError> {
+        let mut roles = BTreeMap::new();
+        let mut manifest_descriptor = None;
+        for descriptor in &self.manifest.core.artifacts.artifacts {
+            if descriptor.role == ReleaseArtifactRole::FabricationManifest
+                && manifest_descriptor.replace(descriptor).is_some()
+            {
+                return Err(ManufacturingReleaseError::Evidence(
+                    "release has multiple fabrication manifest artifacts".into(),
+                ));
+            }
+            if let Some(name) = descriptor.path.as_str().strip_prefix("fabrication/")
+                && roles.insert(name, &descriptor.role).is_some()
+            {
+                return Err(
+                    ArtifactCatalogError::DuplicatePath(descriptor.path.as_str().into()).into(),
+                );
+            }
+        }
+        let manifest_descriptor = manifest_descriptor.ok_or_else(|| {
+            ManufacturingReleaseError::Evidence(
+                "release has no fabrication manifest artifact".into(),
+            )
+        })?;
         let manifest_bytes = required_file(&self.files, manifest_descriptor.path.as_str())?;
         if PackageDigest::sha256(manifest_bytes) != self.manifest.core.fabrication_manifest_digest {
             return Err(ManufacturingReleaseError::Evidence(
@@ -1208,6 +1246,12 @@ impl ManufacturingReleaseBundle {
         }
         let manifest = FabricationManifest::from_json(manifest_bytes)
             .map_err(ManufacturingReleaseError::FabricationManifest)?;
+        if manifest.board != board {
+            return Err(ManufacturingReleaseError::Evidence(format!(
+                "fabrication board {:?} differs from semantic PCB {board:?}",
+                manifest.board
+            )));
+        }
         let manifest_name = manifest_descriptor
             .path
             .as_str()
@@ -1217,6 +1261,7 @@ impl ManufacturingReleaseBundle {
                     "fabrication manifest is outside fabrication/".into(),
                 )
             })?;
+        roles.remove(manifest_name);
         let mut files = vec![FabricationFile {
             name: manifest_name.into(),
             kind: FabricationFileKind::Manifest,
@@ -1224,13 +1269,50 @@ impl ManufacturingReleaseBundle {
         }];
         for entry in &manifest.files {
             let path = format!("fabrication/{}", entry.name);
+            if roles.remove(entry.name.as_str()) != Some(&fabrication_role(entry.kind)) {
+                return Err(ManufacturingReleaseError::Evidence(format!(
+                    "missing, repeated or conflicting fabrication role for {path}"
+                )));
+            }
             files.push(FabricationFile {
                 name: entry.name.clone(),
                 kind: entry.kind,
                 bytes: required_file(&self.files, &path)?.to_vec(),
             });
         }
+        if let Some((name, _)) = roles.first_key_value() {
+            return Err(ManufacturingReleaseError::UnexpectedArtifact(format!(
+                "fabrication/{name}"
+            )));
+        }
+        // Direct evidence checks can run before outer catalog validation.
+        // All declared paths above are distinct and present in self.files.
+        if self
+            .files
+            .keys()
+            .filter(|path| path.starts_with("fabrication/"))
+            .count()
+            != files.len()
+        {
+            return Err(ManufacturingReleaseError::Evidence(
+                "fabrication directory has uncatalogued files".into(),
+            ));
+        }
         let audit = FabricationCamRoundTripReport::from_files(&files);
+        let integrity = audit
+            .issues
+            .iter()
+            .filter(|issue| matches!(issue, FabricationCamRoundTripIssue::Integrity(_)))
+            .count();
+        self.verify_blocker_count("FabricationIntegrity", integrity)?;
+        self.verify_blocker_count(
+            "FabricationProductionOmissions",
+            manifest.production_omissions.len(),
+        )?;
+        self.verify_blocker_count(
+            "FabricationConnectivityOmissions",
+            manifest.connectivity_omissions.len(),
+        )?;
         self.verify_blocker_count("CamRoundTrip", audit.issues.len())?;
         Ok(())
     }
@@ -2040,14 +2122,20 @@ mod tests {
         );
     }
 
+    /// Load the unsigned release through the full ZIP verifier before
+    /// deliberately changing one layer of its evidence.
+    fn verified_board() -> ManufacturingReleaseBundle {
+        ManufacturingReleaseBundle::from_zip_bytes(include_bytes!(
+            "../tests/fixtures/manufacturing-release/release-board-v1.zip"
+        ))
+        .unwrap()
+    }
+
     /// An inconsistent frame or circuit-only source cannot substantiate manufacturing evidence.
     #[test]
     fn evidence_replay_requires_a_valid_frame_and_board() {
         use std::error::Error;
-        let mut bundle = ManufacturingReleaseBundle::from_zip_bytes(include_bytes!(
-            "../tests/fixtures/manufacturing-release/release-board-v1.zip"
-        ))
-        .unwrap();
+        let mut bundle = verified_board();
         let frame = bundle.manifest.core.coordinate_frame.clone();
         bundle.manifest.core.coordinate_frame.id.clear();
         let error = bundle.verify_evidence().unwrap_err();
@@ -2069,14 +2157,175 @@ mod tests {
         ));
     }
 
+    /// Update only the unsigned outer inventory after a test edit. A failure of
+    /// full verification must be attributable to replay of the packaged evidence.
+    fn recatalog(bundle: &mut ManufacturingReleaseBundle) {
+        assert!(bundle.manifest.signatures.is_empty());
+        let core = &mut bundle.manifest.core;
+        for descriptor in &mut core.artifacts.artifacts {
+            let bytes = &bundle.files[descriptor.path.as_str()];
+            *descriptor = ReleaseArtifactDescriptor::from_bytes(
+                descriptor.path.as_str(),
+                descriptor.role.clone(),
+                bytes,
+            )
+            .unwrap();
+        }
+        core.artifacts =
+            ArtifactCatalog::new(std::mem::take(&mut core.artifacts.artifacts)).unwrap();
+        bundle.manifest.core_digest = core.digest().unwrap();
+        bundle.refresh_manifest_file().unwrap();
+        bundle.verify_integrity().unwrap();
+    }
+
+    /// The first valid manifest cannot hide a second or make unlisted
+    /// manufacturing data part of the verified board.
+    #[test]
+    fn fabrication_replay_rejects_unclaimed_files() {
+        let original = verified_board();
+        for role in [
+            ReleaseArtifactRole::FabricationManifest,
+            ReleaseArtifactRole::Gerber,
+            ReleaseArtifactRole::Readme,
+        ] {
+            let mut bundle = original.clone();
+            let path = "fabrication/zz-extra";
+            let descriptor = bundle
+                .manifest
+                .core
+                .artifacts
+                .artifacts
+                .iter()
+                .find(|entry| entry.role == ReleaseArtifactRole::FabricationManifest)
+                .unwrap();
+            let extra = bundle.files[descriptor.path.as_str()].clone();
+            bundle
+                .manifest
+                .core
+                .artifacts
+                .artifacts
+                .push(ReleaseArtifactDescriptor::from_bytes(path, role.clone(), &extra).unwrap());
+            bundle.files.insert(path.into(), extra);
+            recatalog(&mut bundle);
+            match role {
+                ReleaseArtifactRole::FabricationManifest => assert!(matches!(bundle.verify(),
+                    Err(ManufacturingReleaseError::Evidence(detail)) if detail.contains("multiple fabrication manifest"))),
+                _ => assert!(matches!(bundle.verify(),
+                    Err(ManufacturingReleaseError::UnexpectedArtifact(unclaimed)) if unclaimed == path)),
+            }
+        }
+    }
+
+    /// Byte integrity alone cannot establish whether a Gerber image
+    /// is the drill program named by its release descriptor.
+    #[test]
+    fn fabrication_replay_checks_payload_roles() {
+        let mut bundle = verified_board();
+        let descriptor = bundle
+            .manifest
+            .core
+            .artifacts
+            .artifacts
+            .iter_mut()
+            .find(|entry| entry.role == ReleaseArtifactRole::Gerber)
+            .unwrap();
+        descriptor.role = ReleaseArtifactRole::Drill;
+        recatalog(&mut bundle);
+        assert!(
+            matches!(bundle.verify(), Err(ManufacturingReleaseError::Evidence(detail))
+            if detail.contains("fabrication role"))
+        );
+    }
+
+    /// Both identities parse individually and the original Gerber job
+    /// still matches its manifest. The semantic PCB belongs to another board.
+    #[test]
+    fn fabrication_replay_checks_semantic_board_identity() {
+        let mut bundle = verified_board();
+        let file = bundle
+            .files
+            .get_mut(MANUFACTURING_RELEASE_SEMANTIC_DOCUMENT_PATH)
+            .unwrap();
+        let mut design = SemanticDocument::from_json(std::str::from_utf8(file).unwrap()).unwrap();
+        design.pcb.as_mut().unwrap().id = crate::BoardId::new("another-board").unwrap();
+        *file = design.to_json_pretty().unwrap().into_bytes();
+        recatalog(&mut bundle);
+        assert!(
+            matches!(bundle.verify(), Err(ManufacturingReleaseError::Evidence(detail))
+            if detail.contains("another-board") && detail.contains("fluent-release"))
+        );
+    }
+
+    /// External evidence must carry the actual fabrication blockers, even
+    /// when a retained nonzero count already marks the release unclean.
+    #[test]
+    fn fabrication_replay_checks_blocker_counts() {
+        let original = verified_board();
+        for kind in [
+            "FabricationProductionOmissions",
+            "FabricationConnectivityOmissions",
+            "FabricationIntegrity",
+        ] {
+            let mut bundle = original.clone();
+            bundle.manifest.core.release_clean = false;
+            bundle
+                .manifest
+                .core
+                .release_blockers
+                .push(format!("{kind}(1)"));
+            recatalog(&mut bundle);
+            assert!(
+                matches!(bundle.verify(), Err(ManufacturingReleaseError::Evidence(detail))
+                if detail.contains(kind) && detail.contains("count 0")),
+                "{kind}"
+            );
+        }
+    }
+
+    /// One declared connectivity omission blocks production but remains a
+    /// consistent, portable release. Removing its blocker must fail replay.
+    #[test]
+    fn fabrication_replay_retains_reviewable_omissions() {
+        let mut bundle = verified_board();
+        let core = &mut bundle.manifest.core;
+        let descriptor = core
+            .artifacts
+            .artifacts
+            .iter()
+            .find(|entry| entry.role == ReleaseArtifactRole::FabricationManifest)
+            .unwrap();
+        let bytes = bundle.files.get_mut(descriptor.path.as_str()).unwrap();
+        let mut manifest = FabricationManifest::from_json(bytes).unwrap();
+        assert!(manifest.connectivity_omissions.is_empty());
+        manifest
+            .connectivity_omissions
+            .push("unassigned-test-pad".into());
+        *bytes = serde_json::to_vec_pretty(&manifest).unwrap();
+        bytes.push(b'\n');
+        core.fabrication_manifest_digest = PackageDigest::sha256(bytes);
+        recatalog(&mut bundle);
+        assert!(
+            matches!(bundle.verify(), Err(ManufacturingReleaseError::Evidence(detail))
+            if detail.contains("FabricationConnectivityOmissions") && detail.contains("count 1"))
+        );
+        bundle.manifest.core.release_clean = false;
+        bundle
+            .manifest
+            .core
+            .release_blockers
+            .push("FabricationConnectivityOmissions(1)".into());
+        recatalog(&mut bundle);
+        let bytes = bundle.zip_bytes().unwrap();
+        let restored = ManufacturingReleaseBundle::from_zip_bytes(&bytes).unwrap();
+        assert_eq!(restored, bundle);
+        assert!(!restored.manifest.core.release_clean);
+    }
+
     /// Replaying a retained document or fabrication manifest exposes the rejected revision.
     #[test]
     fn evidence_replay_retains_schema_failures() {
         use std::error::Error;
-        let bundle = ManufacturingReleaseBundle::from_zip_bytes(include_bytes!(
-            "../tests/fixtures/manufacturing-release/release-board-v1.zip"
-        ))
-        .unwrap();
+        let bundle = verified_board();
         let mut semantic = bundle.clone();
         let file = semantic
             .files
@@ -2109,7 +2358,14 @@ mod tests {
         value["version"] = u32::MAX.into();
         *file = serde_json::to_vec(&value).unwrap();
         core.fabrication_manifest_digest = PackageDigest::sha256(file);
+        recatalog(&mut fabrication);
         let error = fabrication.verify_evidence().unwrap_err();
+        assert!(matches!(
+            fabrication.verify(),
+            Err(ManufacturingReleaseError::FabricationManifest(
+                crate::FabricationManifestError::UnsupportedVersion(u32::MAX)
+            ))
+        ));
         assert!(matches!(
             error
                 .source()

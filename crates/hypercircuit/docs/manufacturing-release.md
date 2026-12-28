@@ -36,6 +36,36 @@ Verification rejects an unlisted artifact in the bundle.
 
 A command error, such as a missing archive, returns 1.
 
+## Fabrication evidence
+
+For a retained inventory, `FabricationManifest::verify_files` checks the
+schema family and version and compares each payload by case-sensitive
+name, role, length and digest. You can supply the payloads alone.
+`FabricationPackage::verify_integrity` also requires one copy of the
+canonical manifest, including its final line feed. It compares the
+retained copper, process and drill totals and production omissions.
+
+Use `FabricationCamRoundTripReport::from_files` to decode the first
+packaged manifest independently and parse the manufacturing files.
+A missing or undecodable manifest stops replay. Additional copies
+are errors even when their bytes agree. Inspect `issues` before using
+partial parser evidence. A clean CAM report cannot establish source
+fidelity or resolve a retained production omission.
+
+A manufacturing bundle must contain one fabrication manifest for the
+PCB named by the semantic document. Each bundled path under
+`fabrication/` must correspond to a unique inventory entry or the
+manifest itself. The catalog uses the Gerber role for both X2 and X3.
+The inventory retains the distinction. Replay compares the reported
+integrity, production omission, connectivity omission and CAM counts
+with the recovered evidence. A release with matching nonzero counts
+can pass verification and still require review.
+
+When building from a public report, regenerate it after editing the
+source. The builder rechecks fabrication integrity and the bundle
+replays its files. A shared board ID cannot prove that two layouts
+describe the same revision or geometry.
+
 ## Release identity
 
 The ownership boundary and domain vocabulary are recorded in

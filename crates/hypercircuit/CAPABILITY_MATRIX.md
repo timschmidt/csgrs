@@ -230,6 +230,10 @@ explicit replay base and log, including an empty log after compaction.
 `FabricationManifest::from_json` requires version 10 with the recorded
 Gerber revisions, test points and connectivity omissions. Decoding a
 manifest alone does not establish that its files match those claims.
+Recheck edited inventories with `verify_files`. Package integrity
+requires one canonical copy. [Release replay](docs/manufacturing-release.md#fabrication-evidence)
+also checks the semantic PCB identity, bundled fabrication paths,
+catalog roles and integrity, omission and CAM issue counts.
 
 Keep the document revision distinct from the schema version. Atomic
 edit batches can attach or remove containers and edit circuit, schematic

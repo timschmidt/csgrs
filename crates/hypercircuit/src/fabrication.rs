@@ -190,6 +190,10 @@ pub struct FabricationTestPoint {
 }
 
 /// Versioned deterministic inventory for one emitted board package.
+///
+/// Direct construction and Serde decoding permit arbitrary schema fields.
+/// Use [`Self::from_json`] for checked input and [`Self::verify_files`] to
+/// recheck the header and compare supplied payloads after public edits.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct FabricationManifest {
     /// Stable schema identity.
@@ -236,7 +240,7 @@ pub struct FabricationManifest {
     pub stitching_realizations: Vec<crate::ZoneStitchingEvidence>,
 }
 
-/// Failure while decoding or schema-checking an external fabrication manifest.
+/// Failure while decoding or checking the family and revision of a fabrication manifest.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FabricationManifestError {
     /// JSON syntax or data shape is invalid.
@@ -289,23 +293,46 @@ impl FabricationManifest {
     pub fn from_json(bytes: &[u8]) -> Result<Self, FabricationManifestError> {
         let manifest = serde_json::from_slice::<Self>(bytes)
             .map_err(|error| FabricationManifestError::Json(error.to_string()))?;
-        if manifest.schema != FABRICATION_MANIFEST_SCHEMA {
-            return Err(FabricationManifestError::UnsupportedSchema(manifest.schema));
-        }
-        if manifest.version != FABRICATION_MANIFEST_VERSION {
-            return Err(FabricationManifestError::UnsupportedVersion(
-                manifest.version,
-            ));
-        }
+        manifest.check_header()?;
         Ok(manifest)
     }
 
-    /// Match payloads by unique, case-sensitive name, kind, length and SHA-256.
+    /// Check the family before interpreting its revision. A matching digest
+    /// or a previously valid decode cannot authorize edited public fields.
+    fn check_header(&self) -> Result<(), FabricationManifestError> {
+        if self.schema != FABRICATION_MANIFEST_SCHEMA {
+            return Err(FabricationManifestError::UnsupportedSchema(
+                self.schema.clone(),
+            ));
+        }
+        if self.version != FABRICATION_MANIFEST_VERSION {
+            return Err(FabricationManifestError::UnsupportedVersion(self.version));
+        }
+        Ok(())
+    }
+
+    /// Compare the canonical output, including its final line feed, with
+    /// one packaged copy. Retain any encoding error separately from unequal bytes.
+    fn check_bytes(&self, bytes: &[u8]) -> Result<(), FabricationIntegrityIssue> {
+        let expected = serialize_manifest(self)
+            .map_err(|error| FabricationIntegrityIssue::ManifestEncoding(error.to_string()))?;
+        if expected != bytes {
+            return Err(FabricationIntegrityIssue::ManifestBytesMismatch);
+        }
+        Ok(())
+    }
+
+    /// Check this inventory's family and revision, then compare payloads by
+    /// unique case-sensitive name, kind, length and SHA-256. Preserve payload
+    /// discrepancies even when the retained header is unsupported.
     /// Accept an optional manifest file without checking its contents here.
     /// Use [`FabricationPackage::verify_integrity`] for canonical JSON and
     /// retained summary checks. Paths are compared as strings.
     pub fn verify_files(&self, files: &[FabricationFile]) -> Vec<FabricationIntegrityIssue> {
         let mut issues = Vec::new();
+        if let Err(error) = self.check_header() {
+            issues.push(FabricationIntegrityIssue::Manifest(error));
+        }
         let mut payloads = BTreeMap::new();
         let mut manifest = None;
         for file in files {
@@ -363,6 +390,14 @@ impl FabricationManifest {
 /// One mismatch found while replaying package integrity evidence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FabricationIntegrityIssue {
+    /// The required package or CAM manifest is absent. Payload-only
+    /// [`FabricationManifest::verify_files`] accepts a missing copy.
+    MissingManifest,
+    /// The inventory cannot be admitted under the supported schema.
+    Manifest(
+        /// Header failure or, during file replay, the original JSON diagnostic.
+        FabricationManifestError,
+    ),
     /// More than one manifest was supplied, possibly at different paths.
     DuplicateManifest,
     /// Two archive members share this exact path.
@@ -400,6 +435,11 @@ pub enum FabricationIntegrityIssue {
     /// Recomputed SHA-256 differs.
     DigestMismatch(
         /// Path whose content digest changed.
+        String,
+    ),
+    /// Encoding the retained inventory failed before byte comparison.
+    ManifestEncoding(
+        /// Original JSON encoder diagnostic.
         String,
     ),
     /// The packaged JSON manifest differs from deterministic serialization.
@@ -460,20 +500,34 @@ pub struct FabricationIpc356RoundTripEvidence {
 #[cfg(feature = "drc")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FabricationCamRoundTripIssue {
-    /// No manifest file was supplied.
-    MissingManifest,
-    /// More than one manifest file was supplied.
-    DuplicateManifest,
-    /// Manifest JSON or schema validation failed.
-    Manifest(
-        /// Decoder error or inconsistent board evidence.
-        String,
-    ),
-    /// Byte-level inventory replay failed.
+    /// Manifest admission, multiplicity, inventory or canonical bytes failed.
     Integrity(
-        /// Specific inventory or canonical byte discrepancy.
+        /// Preserve the same issue as package verification, including the
+        /// precise manifest decoding or schema error.
         FabricationIntegrityIssue,
     ),
+    /// Replay requires exactly one Gerber Job and one board profile.
+    ProfileInventory {
+        /// Files supplied as Gerber Jobs.
+        jobs: usize,
+        /// Recovered Gerber images carrying the Profile,NP function.
+        profiles: usize,
+    },
+    /// CAM output must be in millimetres regardless of the source unit.
+    OutputUnit(
+        /// Conflicting unit declared by the manifest.
+        FabricationLengthUnit,
+    ),
+    /// Declared and tabulated point counts must agree. A nonempty point
+    /// table requires one IPC-D-356 file and an empty one requires none.
+    TestPointInventory {
+        /// Number of points claimed by the manifest.
+        declared: usize,
+        /// Records retained in the test-point table.
+        rows: usize,
+        /// Files supplied as IPC-D-356 netlists.
+        netlists: usize,
+    },
     /// Gerber metadata contained a parser diagnostic.
     GerberMetadata {
         /// Source filename.
@@ -543,7 +597,8 @@ pub enum FabricationCamRoundTripIssue {
 #[cfg(feature = "drc")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FabricationCamRoundTripReport {
-    /// Validated manifest, when it could be decoded.
+    /// First decoded manifest with a supported header. Consult [`Self::issues`]
+    /// before relying on the inventory or the recovered geometry.
     pub manifest: Option<FabricationManifest>,
     /// Per-Gerber parse evidence.
     pub gerbers: Vec<FabricationGerberRoundTripEvidence>,
@@ -570,31 +625,27 @@ impl FabricationCamRoundTripReport {
             ipc356: None,
             issues: Vec::new(),
         };
-        let manifests = files
+        let mut manifests = files
             .iter()
-            .filter(|file| file.kind == FabricationFileKind::Manifest)
-            .collect::<Vec<_>>();
-        let manifest_file = match manifests.as_slice() {
-            [] => {
-                report
-                    .issues
-                    .push(FabricationCamRoundTripIssue::MissingManifest);
-                return report;
-            }
-            [manifest] => *manifest,
-            [manifest, ..] => {
-                report
-                    .issues
-                    .push(FabricationCamRoundTripIssue::DuplicateManifest);
-                *manifest
-            }
+            .filter(|file| file.kind == FabricationFileKind::Manifest);
+        let Some(manifest_file) = manifests.next() else {
+            report.issues.push(FabricationCamRoundTripIssue::Integrity(
+                FabricationIntegrityIssue::MissingManifest,
+            ));
+            return report;
         };
         let manifest = match FabricationManifest::from_json(&manifest_file.bytes) {
             Ok(manifest) => manifest,
             Err(error) => {
-                report
-                    .issues
-                    .push(FabricationCamRoundTripIssue::Manifest(error.to_string()));
+                // Decoding stopped before verify_files could count extra copies.
+                report.issues.extend(manifests.map(|_| {
+                    FabricationCamRoundTripIssue::Integrity(
+                        FabricationIntegrityIssue::DuplicateManifest,
+                    )
+                }));
+                report.issues.push(FabricationCamRoundTripIssue::Integrity(
+                    FabricationIntegrityIssue::Manifest(error),
+                ));
                 return report;
             }
         };
@@ -604,10 +655,10 @@ impl FabricationCamRoundTripReport {
                 .into_iter()
                 .map(FabricationCamRoundTripIssue::Integrity),
         );
-        if serialize_manifest(&manifest).ok().as_deref() != Some(manifest_file.bytes.as_slice()) {
-            report.issues.push(FabricationCamRoundTripIssue::Integrity(
-                FabricationIntegrityIssue::ManifestBytesMismatch,
-            ));
+        if let Err(issue) = manifest.check_bytes(&manifest_file.bytes) {
+            report
+                .issues
+                .push(FabricationCamRoundTripIssue::Integrity(issue));
         }
 
         let mut parsed_drills = 0;
@@ -642,13 +693,11 @@ impl FabricationCamRoundTripReport {
         if jobs != 1 || profiles != 1 {
             report
                 .issues
-                .push(FabricationCamRoundTripIssue::Manifest(format!(
-                    "expected one Gerber Job and one Profile,NP image, found {jobs} and {profiles}"
-                )));
+                .push(FabricationCamRoundTripIssue::ProfileInventory { jobs, profiles });
         }
         if manifest.output_length_unit != FabricationLengthUnit::Millimeter {
-            report.issues.push(FabricationCamRoundTripIssue::Manifest(
-                "expected millimetre CAM output".into(),
+            report.issues.push(FabricationCamRoundTripIssue::OutputUnit(
+                manifest.output_length_unit,
             ));
         }
         if manifest.test_points.len() != manifest.represented_test_points
@@ -656,11 +705,11 @@ impl FabricationCamRoundTripReport {
         {
             report
                 .issues
-                .push(FabricationCamRoundTripIssue::Manifest(format!(
-                    "{} declared test points, {} table rows and {netlists} IPC-D-356 files",
-                    manifest.represented_test_points,
-                    manifest.test_points.len()
-                )));
+                .push(FabricationCamRoundTripIssue::TestPointInventory {
+                    declared: manifest.represented_test_points,
+                    rows: manifest.test_points.len(),
+                    netlists,
+                });
         }
         if parsed_drills != manifest.represented_drills {
             report
@@ -1077,7 +1126,8 @@ impl FabricationPackage {
             zone_realizations: materialized.zone_realizations.clone(),
             stitching_realizations: materialized.stitching_realizations.clone(),
         };
-        let manifest_bytes = serialize_manifest(&manifest)?;
+        let manifest_bytes = serialize_manifest(&manifest)
+            .map_err(|error| FabricationPackageError::Manifest(error.to_string()))?;
         files.push(FabricationFile {
             name: format!("{}-manifest.json", sanitize(layout.id.as_str())),
             kind: FabricationFileKind::Manifest,
@@ -1093,11 +1143,13 @@ impl FabricationPackage {
         })
     }
 
-    /// Check unique inventory, byte counts, digests, roles, summary counts,
-    /// omissions and canonical manifest bytes. Does not parse CAM geometry.
+    /// Recheck the retained schema, unique inventory, byte counts, digests,
+    /// roles, summary counts, production omissions and canonical manifest bytes.
+    /// Require exactly one copy. A byte mismatch alone does not diagnose the
+    /// packaged JSON. CAM replay independently decodes that copy and checks
+    /// the manufacturing records.
     pub fn verify_integrity(&self) -> Vec<FabricationIntegrityIssue> {
         let mut issues = self.manifest.verify_files(&self.files);
-        let expected = serialize_manifest(&self.manifest).ok();
         let packaged = self
             .files
             .iter()
@@ -1110,8 +1162,11 @@ impl FabricationPackage {
         {
             issues.push(FabricationIntegrityIssue::PackageSummaryMismatch);
         }
-        if expected.is_none() || expected.as_deref() != packaged {
-            issues.push(FabricationIntegrityIssue::ManifestBytesMismatch);
+        if let Err(issue) = packaged
+            .ok_or(FabricationIntegrityIssue::MissingManifest)
+            .and_then(|bytes| self.manifest.check_bytes(bytes))
+        {
+            issues.push(issue);
         }
         issues
     }
@@ -1469,9 +1524,8 @@ fn manifest_file(file: &FabricationFile) -> FabricationManifestFile {
 }
 
 /// Write deterministic pretty JSON with a single final line feed for byte replay.
-fn serialize_manifest(manifest: &FabricationManifest) -> Result<Vec<u8>, FabricationPackageError> {
-    let mut bytes = serde_json::to_vec_pretty(manifest)
-        .map_err(|error| FabricationPackageError::Manifest(error.to_string()))?;
+fn serialize_manifest(manifest: &FabricationManifest) -> Result<Vec<u8>, serde_json::Error> {
+    let mut bytes = serde_json::to_vec_pretty(manifest)?;
     bytes.push(b'\n');
     Ok(bytes)
 }

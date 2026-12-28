@@ -1317,3 +1317,40 @@ fn manufacturing_release_rejects_invalid_capability_before_packaging() {
         Some(&CapabilityProfileError::Blank("id"))
     );
 }
+
+/// A caller can edit the public retained manifest after generating a report.
+/// Matching old bytes and stored issue lists cannot validate the edited report.
+#[cfg(feature = "interchange")]
+#[test]
+fn fabrication_report_requires_current_manifest() {
+    let checked = fluent_release_design();
+    let document = SemanticDocument::new(checked.circuit, Some(checked.schematic))
+        .unwrap()
+        .with_pcb(checked.layout)
+        .unwrap();
+    let mut report = document.release_report(ReleaseOptions::default()).unwrap();
+    let build = |report: &hypercircuit::ReleaseReport| {
+        ManufacturingReleaseBundle::from_report(
+            &document,
+            report,
+            ManufacturingReleaseOptions::for_document(&document),
+        )
+    };
+    report.fabrication.manifest.version = u32::MAX;
+    assert!(matches!(
+        build(&report),
+        Err(
+            hypercircuit::ManufacturingReleaseError::FabricationManifest(
+                hypercircuit::FabricationManifestError::UnsupportedVersion(u32::MAX)
+            )
+        )
+    ));
+    report.fabrication.manifest.version = hypercircuit::FABRICATION_MANIFEST_VERSION;
+    report.fabrication.represented_drills += 1;
+    assert!(
+        matches!(build(&report), Err(hypercircuit::ManufacturingReleaseError::Evidence(detail))
+        if detail.contains("fabrication integrity"))
+    );
+    report.fabrication.represented_drills -= 1;
+    build(&report).unwrap().verify().unwrap();
+}

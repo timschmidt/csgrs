@@ -62923,6 +62923,69 @@ Local evidence branch `rustdoc-circuit-arcs-20261227` at
 `1377a79ac40d2445423d1439ea840aa105c995ad` retains `docs/evidence/2026-12-27-circuit-arcs`
 (92 files, 346,620 bytes, digest `9dc5a16941f1d602679b5f8d7946d9888d769fd8c2356ff93f44639dfb238e6f`).
 
+## Fabrication inventory and manufacturing release replay (27 December 2026)
+
+**Admission.** On `047023c44`, checked public and decoded fabrication
+manifests, changed packages and unsigned bundles carrying recomputed
+outer catalogs (P6, P19, P27, P29–P30, P35–P37). All 183 parent tests
+passed. Seven added cases failed. Matching JSON could authorize an
+unsupported retained header, a duplicate counted twice, and an edited
+report could package stale evidence. Full verification accepted a
+second manifest, a conflicting file role, a different semantic PCB
+and fabricated blocker counts. The checks use the original board ZIP
+and an intact via package. Outer integrity passes before the new
+release evidence assertions.
+
+**Review.** Traced the header, optional manifest copy, canonical encoding,
+payload evidence and CAM replay paths in `crates/hypercircuit/src/fabrication.rs`.
+Retained and decoded headers now share family-first admission. Inventory
+checks preserve separate file damage. CAM replay exposes typed integrity,
+profile, unit and test-point issues. Count each extra manifest once,
+including on early decode failure. Encoding errors remain distinguishable
+from byte disagreement. Reviewed the issue consumers and assertions in
+`crates/hypercircuit/tests/fabrication.rs`.
+
+Followed the fabrication checks from `crates/hypercircuit/src/workflow.rs`
+through report packaging, catalog roles, semantic PCB identity, blocker
+reconciliation and ZIP replay in `crates/hypercircuit/src/manufacturing_release.rs`
+and `crates/hypercircuit/tests/workflow.rs`. The release checks a one-to-one
+inventory under `fabrication/`. It retains the source distinction between
+Gerber X2 and X3 under one release role. A reported connectivity omission
+survives an exact ZIP round trip with production still blocked. Board ID
+equality alone cannot establish geometric fidelity. Updated the caller
+guide, manufacturing release guide, capability matrix and changelog.
+
+**Evidence.** Passed 191 tests across the library, fabrication, stitching
+and both workflow targets, 118 downstream tests and one doctest. After
+removing two clones from assertions, repeated all 29 fabrication tests
+and 20 geometry-only tests. Passed formatting, all-target all-feature
+Hypercircuit Clippy with warnings denied and workspace all-target checks.
+The existing root `doc-image-embed` warning remains. Full CI was waived.
+
+Checked all-feature public and private docs, private geometry and DRC
+docs and corresponding JSON. Link checks covered 863, 1,685, 1,387 and
+1,440 pages respectively. Derived method checks covered 2,980, 3,143,
+2,281 and 2,339 methods. Private field counts were 4,687, 3,780 and
+3,953. Verified 163 expanded tests in three binaries and eleven negative
+inventory mutations. Passed 15 registrar and 14 interval fixtures and
+115 integration digests. The source scan found 1,257 documented locals,
+101,305 literal docs, 1,791 inner docs and three README sources across
+103,099 parsed declarations. These inventories do not grant whole-file
+review credit.
+
+**Local cost.** The unoptimized comparison used identical dependencies
+and the pinned 22-file release. All eight complete reads and re-exports
+verified clean and reproduced all 134,503 bytes. After warming each
+variant once, three alternating pairs gave median elapsed times of
+7.408 s on the parent and 7.413 s here. Peak process RSS was 40,240
+and 40,344 KiB respectively. The development probe grew from 83,659,696
+to 83,740,432 bytes. This single-board observation does not establish a
+performance change, resource bound or release artifact size.
+
+Local evidence branch `rustdoc-circuit-manifests-20261227` at
+`686bd41b9904b2439f9dec48dcfc3a6ffcfc6692` retains `docs/evidence/2026-12-27-circuit-manifests`
+(78 files, 298,191 bytes, digest `ff3b448e7b0933d677945f67cd94b2474634b57f592a99d056415e45aa22dd18`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -62932,8 +62995,11 @@ Follow [native DRC inputs](#native-drc-check-inputs-27-december-2026)
 into `crates/hyperdrc/src/kicad/model.rs`. Distinguish the fallible
 binary64 report projections from compatibility names. Trace ownership
 and allocation failures in `covers_by_size` and both handoff feature lists.
-Check whether a self-consistent but unsupported fabrication schema is
-distinguished from byte integrity by package and release consumers.
+Follow [fabrication replay](#fabrication-inventory-and-manufacturing-release-replay-27-december-2026)
+into Gerber Job dimensions in `crates/hypercircuit/src/fabrication.rs`.
+Trace the binary64 board and layer thickness projections, omitted linear
+extents, and how CAM replay treats these claims. Exercise small positive
+dimensions, nonfinite output and undecided extrema independently.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed
