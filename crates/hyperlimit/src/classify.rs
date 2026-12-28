@@ -176,30 +176,40 @@ pub enum CircleLineRelation {
     DegenerateLine,
 }
 
-/// Relation between a 2D circle boundary and a closed segment.
+/// Position of a closed segment relative to a circle and its open disk.
 ///
-/// The labels follow the current endpoint-distance partition. In particular,
-/// Tangent is not a differential tangency certificate and Secant does not
-/// promise two boundary intersections. The circle is specified by its center
-/// and nonnegative squared radius in the producing classifier.
+/// The classification is independent of traversal. Inside and outside
+/// mean strictly nearer and farther than the radius. A zero radius gives
+/// a singleton boundary and an empty interior. Retain the predicate
+/// receipt before treating a label as proof. No contact point is constructed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CircleSegmentRelation {
-    /// The segment does not meet the circle boundary.
+    /// Every point of the segment is strictly outside the closed disk.
     Disjoint,
-    /// The point-segment is on the circle, one endpoint is on and the other
-    /// strictly inside, or two outside endpoints have minimum distance equal
-    /// to the radius. The endpoint case need not be geometrically tangent.
-    Tangent,
-    /// Both distinct endpoints are on the circle, one is on and the other
-    /// outside, one is inside and the other outside, or two outside endpoints
-    /// have minimum distance less than the radius.
-    ///
-    /// This can describe just one boundary point: for the unit circle, the
-    /// segment from (1, 0) to (2, 0) receives this label.
-    Secant,
-    /// Both endpoints lie strictly inside the disk, including a coincident
-    /// point-segment; there is no boundary intersection.
+    /// Both endpoints lie strictly inside the disk, so the entire segment
+    /// lies inside. This includes a collapsed segment in the open disk.
     ContainedInside,
+    /// Both endpoints are the same boundary point.
+    BoundaryPoint,
+    /// One endpoint lies on the circle and the other strictly inside.
+    /// Only the boundary endpoint meets the circle.
+    BoundaryToInside,
+    /// One endpoint lies on the circle and the other strictly outside.
+    /// The segment may leave immediately or meet the circle again. The
+    /// endpoint tests alone decide neither tangency nor a second contact.
+    BoundaryToOutside,
+    /// Two distinct boundary endpoints enclose a segment inside the disk.
+    Chord,
+    /// One endpoint lies strictly inside and the other strictly outside.
+    /// There is exactly one crossing in the open segment.
+    InsideToOutside,
+    /// Both endpoints lie outside and the open segment enters the disk
+    /// and leaves it again at two distinct boundary points.
+    TwoCrossings,
+    /// Both endpoints lie outside and the minimum distance equals the
+    /// radius. The single contact is in the open segment. At radius zero
+    /// this is point incidence without a circle tangent.
+    InteriorTouch,
 }
 
 /// Location of a point relative to an oriented convex region.

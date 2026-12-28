@@ -644,7 +644,7 @@ fn predicate_invariants(input: Input) {
     );
     assert_eq!(
         classify_circle_segment2(&a, &zero, &a, &a, APPROX).value(),
-        Some(hyperlimit::CircleSegmentRelation::Tangent),
+        Some(hyperlimit::CircleSegmentRelation::BoundaryPoint),
         "zero-radius circle and degenerate segment at the center touch exactly once"
     );
     let circle_segment_batch = [(a.clone(), zero.clone(), a.clone(), a.clone())];

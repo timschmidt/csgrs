@@ -63875,6 +63875,85 @@ Local evidence branch `rustdoc-segment-identity-20261228` at
 `6afeac204cb0e4950dbc6e67448f95d179fe186a` retains `docs/evidence/2026-12-28-segment-identity`
 (112 files, 427,284 bytes, digest `bf08570de06690b77f6619178a689d85d14f6832848e8e12216288c0305b25af`).
 
+## Distance receipts and circle contacts (28 December 2026)
+
+Revisited the [distance review](#hyperlimit-squared-distances-and-circleball-contacts)
+at `e7938f8b4` under P5, P6 and P8–P11. Traced finite Real points,
+segments, lines, triangles, planes, circles and balls through
+`crates/hyperlimit/src/predicates/distance.rs`, including rational
+dispatch and degenerate branches. Reviewed the affected items in
+`src/classify.rs`, `src/predicates/decision.rs`, `src/batch.rs`,
+`src/lib.rs`, the README and downstream matches. Earlier detailed
+audit entries describe their original revisions.
+
+**A wrong equality carried an exact receipt.** Let h = 2⁻⁶⁴⁰.
+The segment from (0,0) to (h,0) has minimum squared distance
+(1−h)² < 1 to (1,0). The direct dyadic input certifies Less.
+Adding sin(e+1) − sin(e)cos(1) − cos(e)sin(1) to h preserves the
+geometry. STRICT requested refinement. APPROXIMATE_512 treated the
+squared direction as zero, chose the first endpoint and published
+Equal with Exact certainty. The selected point comparison alone
+cannot certify the branch. The terminal still returns Equal for
+this symbolic case, now with Approximate certainty and Refined
+stage. A strict retry remains unresolved.
+
+Two regression tests failed on the parent. In
+`crates/hyperlimit/tests/composite_policy.rs`, checked norm and
+projection guards in both dimensions, both projection bounds, plane
+normal, both ball radii, triangle edge minima, circle classification,
+sequential and parallel batches and the nonzero control. Retained
+the selected guard receipts through the shared decision trace,
+including the nondegenerate circle-line path. Removed duplicate
+distance rank functions and kept their assertions on the shared
+ranks. The separate sufficient witness for Less on a single
+triangle edge remains valid. A zero-normal plane still compares
+the squared offset. Nonnegative squared radii remain caller
+preconditions. No new resource guarantees follow.
+
+**Circle partition.** For the unit circle, (1,0) to (0,0) formerly
+gave Tangent and (1,0) to (2,0) gave Secant. Both lie on the same
+radial line and each has one contact. The rational and generic
+paths now share a traversal-independent classification. Checked
+all nine labels in both directions at scales 1 and 1/3, the
+zero-radius cases, and the three distinct geometric possibilities
+for `BoundaryToOutside`. No extra predicate runs to decide the
+second contact. See the [caller migration](../MIGRATIONS.md#circle-contacts-and-distance-receipts-2026-12-28).
+Updated `tests/adversarial_props.rs`, the typed target in
+`fuzz/fuzz_targets/predicate_invariants.rs` and
+`crates/comparisons/tests/geometry_2d.rs`. Reviewed the closed-disk
+test in `crates/hyperdrc/src/checks/distance/finite_legacy.rs`
+and the benchmark consumers. The closed-disk test already includes
+every case except Disjoint.
+
+**Evidence.** On 52 paired debug and optimized probes all dispatch
+paths and counts matched across revisions. Fourteen symbolic results
+now disclose consumed approximation. The degenerate circle-line
+case already did. Ten release smoke cases passed on each revision.
+See [measured size changes](feature-tradeoffs.md#distance-receipts-and-circle-contacts-28-december-2026).
+No speed or memory conclusion.
+
+Passed 486 all-feature and 457 default Hyperlimit tests, 48
+HyperDRC distance tests and 78 comparison tests. Seven upstream
+discrepancies remain ignored. Passed targeted Clippy with warnings
+denied, formatting, 14 interval and 15 Rustdoc tool tests. Ran
+32 fixed 69-byte fuzz inputs and separately confirmed all decoded.
+The short smoke run supplies no coverage-guided fuzzing claim.
+Full CI waived for this session.
+
+Checked 1,470 library declarations, 260 local fields, 390 named
+re-exports, 654 private and 317 public derived methods, and links
+on 1,026 private and 632 public pages. Checked test-mode JSON,
+355 documented test registrations across four targets, the benchmark
+and the fuzz target including 18 derived methods. Confirmed 115
+integration digests and 1,265 documented block locals. Of 103,320
+parsed declarations, 101,522 used literal documentation, 1,795
+used inner module documentation and three included READMEs.
+This inventory leaves the global semantic review open.
+
+Local evidence branch `rustdoc-circle-segment-20261228` at
+`c73dda925568665240b498ccb862e91d5fcebfc7` retains `docs/evidence/2026-12-28-circle-segment`
+(121 files, 442,800 bytes, digest `6a274459b3c5d7b32f9073a39801ea5216d5a86abb14c73f2146f2fb3191963e`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -63885,11 +63964,11 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [segment identity](#segment-identity-and-coplanar-candidates-28-december-2026)
-into `CircleSegmentRelation` and the classifiers in
-`crates/hyperlimit/src/predicates/distance.rs`. Check endpoint
-partitions, tangency and the retained certainty of direction and
-projection guards across rational and generic paths. Continue
+actually run for each adapter. Follow [distance receipts](#distance-receipts-and-circle-contacts-28-december-2026)
+into `SphereIntersection` and `AabbSphereIntersection`, including
+the public names, zero radii, degenerate boxes, containment and
+negative radii. Separate closed-ball incidence from surface
+intersection and from positive volume. Continue
 the planar oracle review with distance and circle queries in
 `crates/comparisons/src/lib.rs`. Revisit the unequal outputs of the two
 inverse workloads before drawing timing comparisons.

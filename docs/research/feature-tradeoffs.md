@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Distance receipts and circle contacts (28 December 2026)
+
+**Keep the guard evidence and distinguish endpoint positions.**
+The [distance review](rustdoc-audit.md#distance-receipts-and-circle-contacts-28-december-2026)
+found a certified equality for a strictly smaller squared distance.
+The repaired query retains the approximation used to select the
+endpoint. The circle classifier now distinguishes nine geometric
+cases using the same comparisons. All recorded paths and counts
+matched `e7938f8b4` on the 52 debug queries.
+
+On this x86-64 build, the all-feature release Hyperlimit archive
+gained 667 bytes of text (1,215,695 to 1,216,362). Data stayed at
+4,288 bytes. Hypertri text and data were unchanged. Two stripped
+development clients grew from 2,560,096 to 2,561,200 bytes and
+from 2,465,240 to 2,471,040 bytes. The second isolates a very short
+segment, including symbolic and rational descriptions. Ten benchmark
+smoke cases passed on each revision. Shipped size, throughput and
+peak memory remain unmeasured. Recheck the costs if the distance
+queries gain another projection or endpoint test.
+
 ### Planar line and segment observations (28 December 2026)
 
 **Keep exact arity and resolve ambiguous zero projections.** The

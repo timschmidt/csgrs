@@ -202,6 +202,18 @@ A point or segment strictly inside another box counts as `Touching`. Only
 a certified `Overlapping` result proves positive intersection area.
 Use `aabb2_facts` separately to inspect the structural extent of one box.
 
+For `classify_circle_segment2`, supply a nonnegative squared radius.
+The relation describes the endpoints in either traversal and uses the
+minimum distance when both are outside. For example, from (1,0) on
+the unit circle, both (2,0) and (−2,0) give `BoundaryToOutside` as
+the other endpoint. Only the second segment meets the circle again.
+Use `compare_point_segment2_distance_squared` when you need the
+minimum distance compared with a threshold.
+
+Inspect the certainty on distance and contact results. A direction
+or projection test can require approximation even when the final
+scalar comparison is exact.
+
 ### Planes and exact constructions
 
 Construct `Plane3` with its public `normal: Point3` and `offset: Real` fields.

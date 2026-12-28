@@ -1046,3 +1046,211 @@ fn coplanar_edge_refusal_survives_spatial_classification_and_replay() {
         }
     }
 }
+
+/// A terminal zero selects the formula while the selected comparison alone
+/// could certify. A strict retry must still request refinement. Dispatch
+/// totals count only the scalar call, excluding fixture construction.
+fn check_distance_guard<T: Copy + core::fmt::Debug + Eq>(
+    policy: PredicatePolicy,
+    expected: T,
+    counts: [u64; 2],
+    query: impl FnOnce() -> PredicateOutcome<T>,
+) {
+    use hyperlimit::{Escalation, RefinementNeed};
+    #[cfg(feature = "dispatch-trace")]
+    let actual = {
+        use hyperreal::dispatch_trace as trace;
+        trace::reset();
+        let outcome = trace::with_recording(query);
+        let index = usize::from(policy == PredicatePolicy::APPROXIMATE_512);
+        assert_eq!(trace::take_trace().layer_count("hyperlimit"), counts[index]);
+        outcome
+    };
+    #[cfg(not(feature = "dispatch-trace"))]
+    let actual = {
+        let _ = counts;
+        query()
+    };
+    let receipt = if policy == PredicatePolicy::STRICT {
+        PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+    } else {
+        PredicateOutcome::decided(expected, Certainty::Approximate, Escalation::Refined)
+    };
+    assert_eq!(actual, receipt);
+}
+
+/// At a symbolic zero direction the segment reduces to its first point.
+/// A query two units above that point projects to the lower or upper
+/// endpoint according to traversal. Both endpoints are outside its unit
+/// disk, so circle classification must consume the projection receipt.
+#[test]
+fn planar_distance_guards_survive_circle_and_batch_classification() {
+    use core::cmp::Ordering::{Greater, Less};
+    use hyperlimit::{
+        CircleLineRelation, CircleSegmentRelation, Point2, classify_circle_line2,
+        classify_circle_segment2, classify_circle_segment2_batch,
+        compare_point_segment2_distance_squared,
+    };
+    let a = Point2::new(0.into(), 0.into());
+    let b = Point2::new(terminal_zero(), 0.into());
+    let u = Point2::new(1.into(), 0.into());
+    let c = Point2::new(terminal_zero(), 2.into());
+    let r = Real::one();
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        check_distance_guard(policy, Less, [5, 11], || {
+            compare_point_segment2_distance_squared(&a, &a, &b, &r, policy)
+        });
+        check_distance_guard(policy, CircleLineRelation::DegenerateLine, [5, 5], || {
+            classify_circle_line2(&a, &r, &a, &b, policy)
+        });
+        check_distance_guard(
+            policy,
+            CircleSegmentRelation::ContainedInside,
+            [5, 11],
+            || classify_circle_segment2(&a, &r, &a, &b, policy),
+        );
+        for (start, end, dist, circle) in [(&a, &u, [8, 14], [23, 29]), (&u, &a, [9, 15], [24, 30])]
+        {
+            check_distance_guard(policy, Greater, dist, || {
+                compare_point_segment2_distance_squared(&c, start, end, &r, policy)
+            });
+            check_distance_guard(policy, CircleSegmentRelation::Disjoint, circle, || {
+                classify_circle_segment2(&c, &r, start, end, policy)
+            });
+        }
+        let cases = [
+            (a.clone(), r.clone(), a.clone(), b.clone()),
+            (c.clone(), r.clone(), u.clone(), a.clone()),
+        ];
+        let expected = cases
+            .each_ref()
+            .map(|(center, r, start, end)| classify_circle_segment2(center, r, start, end, policy));
+        assert_eq!(classify_circle_segment2_batch(&cases, policy), expected);
+        #[cfg(feature = "parallel")]
+        assert_eq!(
+            hyperlimit::classify_circle_segment2_batch_parallel(&cases, policy),
+            expected
+        );
+    }
+}
+
+/// Exercise direction, projection, plane-normal and both radius guards.
+/// A collapsed triangle repeats the projection test through edge minima.
+/// The plane expectation follows the zero-normal scalar convention.
+#[test]
+fn spatial_distance_guards_survive_edge_minima_and_radius_validation() {
+    use core::cmp::Ordering::{Greater, Less};
+    use hyperlimit::{
+        SphereIntersection, classify_sphere3_intersection, compare_point_line3_distance_squared,
+        compare_point_plane_distance_squared, compare_point_segment3_distance_squared,
+        compare_point_triangle3_distance_squared,
+    };
+    let a = point(0, 0, 0.into());
+    let b = Point3::new(terminal_zero(), 0.into(), 0.into());
+    let u = point(1, 0, 0.into());
+    let c = Point3::new(terminal_zero(), 2.into(), 0.into());
+    let plane = Plane3::new(b.clone(), 0.into());
+    let r = Real::one();
+    let z = terminal_zero();
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        check_distance_guard(policy, Less, [6, 15], || {
+            compare_point_line3_distance_squared(&a, &a, &b, &r, policy)
+        });
+        check_distance_guard(policy, Less, [6, 15], || {
+            compare_point_segment3_distance_squared(&a, &a, &b, &r, policy)
+        });
+        check_distance_guard(policy, Greater, [10, 19], || {
+            compare_point_segment3_distance_squared(&c, &a, &u, &r, policy)
+        });
+        check_distance_guard(policy, Greater, [11, 20], || {
+            compare_point_segment3_distance_squared(&c, &u, &a, &r, policy)
+        });
+        check_distance_guard(policy, Less, [4, 5], || {
+            compare_point_plane_distance_squared(&a, &plane, &r, policy)
+        });
+        check_distance_guard(policy, Greater, [50, 68], || {
+            compare_point_triangle3_distance_squared(&c, &a, &u, &u, &r, policy)
+        });
+        check_distance_guard(policy, SphereIntersection::Overlapping, [3, 15], || {
+            classify_sphere3_intersection(&a, &z, &a, &r, policy)
+        });
+        check_distance_guard(policy, SphereIntersection::Overlapping, [4, 15], || {
+            classify_sphere3_intersection(&a, &r, &a, &z, policy)
+        });
+    }
+}
+
+/// The segment from zero to h = 2^-640 on the x axis enters the unit
+/// disk centered at (1,0). Its squared distance is (1-h)^2 < 1. Adding
+/// an unresolved angle-addition zero preserves the geometry but lets
+/// the 512-bit terminal mistake h² for zero. Neither the resulting
+/// equality nor the collapsed point may carry a certified receipt.
+#[test]
+fn nonzero_segment_below_terminal_resolution_cannot_certify_collapse() {
+    use core::cmp::Ordering;
+    use hyperlimit::{
+        CircleSegmentRelation, Escalation, Point2, RefinementNeed, classify_circle_segment2,
+        compare_point_segment2_distance_squared,
+    };
+    let a = Point2::new(0.into(), 0.into());
+    let center = Point2::new(1.into(), 0.into());
+    let h = Real::from(2).powi_i64(-640).unwrap();
+    let exact = Point2::new(h.clone(), 0.into());
+    let symbolic = Point2::new(terminal_zero() + h, 0.into());
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        let distance =
+            |b| compare_point_segment2_distance_squared(&center, &a, b, &Real::one(), policy);
+        let relation = |b| classify_circle_segment2(&center, &Real::one(), &a, b, policy);
+        assert_eq!(
+            distance(&exact),
+            PredicateOutcome::decided(Ordering::Less, Certainty::Exact, Escalation::Exact)
+        );
+        assert_eq!(
+            relation(&exact),
+            PredicateOutcome::decided(
+                CircleSegmentRelation::BoundaryToInside,
+                Certainty::Exact,
+                Escalation::Exact
+            )
+        );
+        if policy == PredicatePolicy::STRICT {
+            assert_eq!(
+                distance(&symbolic),
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+            assert_eq!(
+                relation(&symbolic),
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+        } else {
+            assert_eq!(
+                distance(&symbolic),
+                PredicateOutcome::decided(
+                    Ordering::Equal,
+                    Certainty::Approximate,
+                    Escalation::Refined
+                )
+            );
+            assert_eq!(
+                relation(&symbolic),
+                PredicateOutcome::decided(
+                    CircleSegmentRelation::BoundaryPoint,
+                    Certainty::Approximate,
+                    Escalation::Refined
+                )
+            );
+        }
+    }
+}

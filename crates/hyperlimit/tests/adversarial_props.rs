@@ -398,9 +398,9 @@ proptest! {
             CircleLineRelation::Disjoint
         };
         let segment_relation = if y.abs() < 5 {
-            CircleSegmentRelation::Secant
+            CircleSegmentRelation::TwoCrossings
         } else if y.abs() == 5 {
-            CircleSegmentRelation::Tangent
+            CircleSegmentRelation::InteriorTouch
         } else {
             CircleSegmentRelation::Disjoint
         };

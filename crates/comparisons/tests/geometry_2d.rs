@@ -416,16 +416,39 @@ fn circle_line_and_segment_boundary_relations_match() {
     }
 
     let segment_cases = [
-        ([0, 0, -10, 0, 10, 0], CircleSegmentRelation::Secant, -1),
+        (
+            [0, 0, -10, 0, 10, 0],
+            CircleSegmentRelation::TwoCrossings,
+            -1,
+        ),
         (
             [0, 0, -1, 0, 1, 0],
             CircleSegmentRelation::ContainedInside,
             -1,
         ),
-        // Hyperlimit calls a transverse endpoint boundary hit a secant; CORE's
-        // minimum boundary distance is still exactly zero.
-        ([0, 0, 5, 0, 5, 3], CircleSegmentRelation::Secant, 0),
-        ([0, 0, -10, 5, 10, 5], CircleSegmentRelation::Tangent, 0),
+        // The vertical segment is tangent at (5,0). The radial one
+        // leaves the disk immediately. The third passes through it.
+        // Endpoint positions alone cannot distinguish these cases.
+        (
+            [0, 0, 5, 0, 8, 0],
+            CircleSegmentRelation::BoundaryToOutside,
+            0,
+        ),
+        (
+            [0, 0, 5, 0, -8, 0],
+            CircleSegmentRelation::BoundaryToOutside,
+            -1,
+        ),
+        (
+            [0, 0, 5, 0, 5, 3],
+            CircleSegmentRelation::BoundaryToOutside,
+            0,
+        ),
+        (
+            [0, 0, -10, 5, 10, 5],
+            CircleSegmentRelation::InteriorTouch,
+            0,
+        ),
         ([0, 0, 6, 0, 9, 0], CircleSegmentRelation::Disjoint, 1),
     ];
     for (coordinates, expected, expected_core_sign) in segment_cases {

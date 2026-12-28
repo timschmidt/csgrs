@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Circle contacts and distance receipts (2026-12-28)
+
+Update matches on Hyperlimit's `CircleSegmentRelation`, including
+scalar and batch results. The labels are independent of traversal.
+The squared radius must be nonnegative. `CircleLineRelation` retains
+its separate infinite-line classification.
+
+| Former segment label | Current segment labels |
+| --- | --- |
+| `Tangent` | `BoundaryPoint`, `BoundaryToInside`, `InteriorTouch` |
+| `Secant` | `BoundaryToOutside`, `Chord`, `InsideToOutside`, `TwoCrossings` |
+| `Disjoint` | `Disjoint` |
+| `ContainedInside` | `ContainedInside` |
+
+For closed-disk incidence, exclude only `Disjoint`. For boundary
+incidence, also exclude `ContainedInside`. `BoundaryToOutside` leaves
+the second intersection unresolved. For instance, the unit-circle
+segments from (1,0) to (1,1), (2,0) and (−2,0) have the same endpoint
+classification. Only the first is tangent and only the last has two
+boundary contacts. Recompute from the source if an older record lacks
+the distinction you need.
+
+Retain the full `PredicateOutcome` when consuming distances and
+contacts. A successful direction, projection, normal or radius test
+now contributes to the result's certainty and escalation stage.
+An approximate branch can select a different feature even when the
+last comparison is exact. Strict unresolved comparisons still return
+`Unknown`. A zero-normal plane still uses its scalar offset convention.
+
 ## Segment identity and coplanar candidates (2026-12-28)
 
 Update these Hyperlimit calls directly. Each replacement accepts the

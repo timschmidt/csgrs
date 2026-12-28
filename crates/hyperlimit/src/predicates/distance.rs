@@ -2,9 +2,9 @@
 //!
 //! Rational kernels preserve exact arithmetic; generic expressions use explicit
 //! predicate policies and can return Unknown or approximate decisions. Squared
-//! formulas avoid square roots, but some composite paths discard branch receipts;
-//! each entrypoint documents its aggregation limits. Degenerate-carrier conventions
-//! and circle/segment endpoint labels are not universal geometric certificates.
+//! formulas avoid square roots. Each composite decision retains the weakest
+//! certainty and highest stage of the comparisons supporting its claim.
+//! An unresolved comparison carries its own reason and stage.
 //! These functions supply no separate total-work or coefficient-growth budget.
 
 use core::cmp::Ordering;
@@ -15,6 +15,9 @@ use crate::classify::{
 };
 use crate::geometry::{Point2, Point3};
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, PredicatePolicy, RefinementNeed};
+use crate::predicates::decision::{
+    DecisionTrace, UnknownDecision, decided, max_certainty, max_stage,
+};
 use crate::predicates::order::compare_reals_with_policy;
 use crate::real::{add_ref, mul_ref, sub_ref};
 use hyperreal::{Rational, Real};
@@ -66,10 +69,8 @@ pub fn compare_point3_distance_squared_with_policy(
 /// Nonnegative squared radius is a caller precondition, not checked here.
 ///
 /// A borrowed nondyadic rational squared radius enables the all-rational fast path.
-/// Otherwise the direction-norm guard runs before the discriminant. Its receipt
-/// is retained for DegenerateLine but discarded on the nondegenerate path, whose
-/// outcome contains only the final comparison receipt. Thus approximate-policy
-/// branch qualification is not fully aggregated. Encountered Unknown propagates.
+/// Otherwise both the direction test and any discriminant comparison
+/// contribute to the receipt. An unresolved test returns Unknown.
 pub fn classify_circle_line2_with_policy(
     center: &Point2,
     radius_squared: &Real,
@@ -84,18 +85,20 @@ pub fn classify_circle_line2_with_policy(
     }
     let direction = vector2_between(a, b);
     let direction_norm = norm_squared2(&direction);
-    match compare_reals_with_policy(&direction_norm, &0.into(), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Equal,
-            certainty,
-            stage,
-        } => {
-            return PredicateOutcome::decided(CircleLineRelation::DegenerateLine, certainty, stage);
+    let mut trace = DecisionTrace::default();
+    match decided(
+        compare_reals_with_policy(&direction_norm, &0.into(), policy),
+        &mut trace,
+    ) {
+        Ok(Ordering::Equal) => {
+            return PredicateOutcome::decided(
+                CircleLineRelation::DegenerateLine,
+                trace.certainty,
+                trace.stage,
+            );
         }
-        PredicateOutcome::Decided { .. } => {}
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
+        Ok(_) => {}
+        Err(unknown) => return unknown.into_outcome(),
     }
 
     let offset = vector2_between(a, center);
@@ -105,39 +108,65 @@ pub fn classify_circle_line2_with_policy(
     );
     let numerator = mul_ref(&cross, &cross);
     let scaled_radius = mul_ref(radius_squared, &direction_norm);
-    match compare_reals_with_policy(&numerator, &scaled_radius, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => {
-            let relation = match value {
-                Ordering::Less => CircleLineRelation::Secant,
-                Ordering::Equal => CircleLineRelation::Tangent,
-                Ordering::Greater => CircleLineRelation::Disjoint,
-            };
-            PredicateOutcome::decided(relation, certainty, stage)
-        }
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
+    let relation = match decided(
+        compare_reals_with_policy(&numerator, &scaled_radius, policy),
+        &mut trace,
+    ) {
+        Ok(Ordering::Less) => CircleLineRelation::Secant,
+        Ok(Ordering::Equal) => CircleLineRelation::Tangent,
+        Ok(Ordering::Greater) => CircleLineRelation::Disjoint,
+        Err(unknown) => return unknown.into_outcome(),
+    };
+    PredicateOutcome::decided(relation, trace.certainty, trace.stage)
+}
+
+/// Classify a collapsed segment by the distance of its sole point.
+fn circle_point_relation(distance: Ordering) -> CircleSegmentRelation {
+    match distance {
+        Ordering::Less => CircleSegmentRelation::ContainedInside,
+        Ordering::Equal => CircleSegmentRelation::BoundaryPoint,
+        Ordering::Greater => CircleSegmentRelation::Disjoint,
     }
 }
 
-/// Classify a circle boundary and closed segment using endpoint-distance partitions.
+/// Classify distinct endpoints by their squared distances relative to
+/// the squared radius. Only two outside endpoints require a minimum
+/// distance test. Reversing traversal leaves the relation unchanged.
+fn circle_endpoint_relation(a: Ordering, b: Ordering) -> Option<CircleSegmentRelation> {
+    use Ordering::{Equal, Greater, Less};
+    Some(match (a, b) {
+        (Less, Less) => CircleSegmentRelation::ContainedInside,
+        (Equal, Equal) => CircleSegmentRelation::Chord,
+        (Less, Equal) | (Equal, Less) => CircleSegmentRelation::BoundaryToInside,
+        (Greater, Equal) | (Equal, Greater) => CircleSegmentRelation::BoundaryToOutside,
+        (Greater, Less) | (Less, Greater) => CircleSegmentRelation::InsideToOutside,
+        (Greater, Greater) => return None,
+    })
+}
+
+/// Resolve two outside endpoints by minimum squared distance. Strict
+/// convexity along a nonconstant segment makes an interior minimum on
+/// the boundary unique. A smaller minimum forces two crossings.
+fn circle_outside_relation(minimum: Ordering) -> CircleSegmentRelation {
+    match minimum {
+        Ordering::Less => CircleSegmentRelation::TwoCrossings,
+        Ordering::Equal => CircleSegmentRelation::InteriorTouch,
+        Ordering::Greater => CircleSegmentRelation::Disjoint,
+    }
+}
+
+/// Classify a closed segment by endpoint position and, when both endpoints
+/// are outside, by the minimum distance to the center.
 ///
-/// Requires a nonnegative squared radius; this is not validated. A collapsed
-/// segment is ContainedInside, Tangent, or Disjoint according to its point distance.
-/// For distinct endpoints, two on-boundary points give Secant; one on-boundary
-/// endpoint gives Tangent if the other is inside, and Secant if it is outside.
-/// One inside/one outside gives Secant; two inside give ContainedInside. For two
-/// outside endpoints, minimum segment distance selects Secant/Tangent/Disjoint.
-/// These labels do not certify differential tangency or the number of boundary
-/// intersections; see [`CircleSegmentRelation`].
+/// Requires a nonnegative squared radius without checking its sign.
+/// A collapsed segment uses its sole point. For distinct endpoints,
+/// [boundary to outside](CircleSegmentRelation::BoundaryToOutside) leaves
+/// a possible second contact open. No tangency test runs in this case.
 ///
-/// Tries the rational kernel for a borrowed nondyadic rational squared radius.
-/// The generic path discards the direction-norm guard's receipt, then combines endpoint and
-/// any minimum-distance receipts. The latter helper also discards its projection
-/// guards, so the outer receipt may omit branch qualification. Both endpoint calls
-/// run before the first Unknown is selected; other encountered Unknown propagates.
+/// A borrowed nondyadic rational squared radius enables the rational
+/// kernel. Otherwise the receipt includes direction, endpoint and any
+/// minimum-distance decisions. Both endpoint calls run before selecting
+/// the first Unknown for a noncollapsed segment.
 pub fn classify_circle_segment2_with_policy(
     center: &Point2,
     radius_squared: &Real,
@@ -151,111 +180,49 @@ pub fn classify_circle_segment2_with_policy(
         return outcome;
     }
     let direction_norm = norm_squared2(&vector2_between(a, b));
-    match compare_reals_with_policy(&direction_norm, &0.into(), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Equal,
-            ..
-        } => {
-            return match compare_point2_distance_squared_to_threshold_with_policy(
-                a,
-                center,
-                radius_squared,
-                policy,
-            ) {
-                PredicateOutcome::Decided {
-                    value,
-                    certainty,
-                    stage,
-                } => {
-                    let relation = match value {
-                        Ordering::Less => CircleSegmentRelation::ContainedInside,
-                        Ordering::Equal => CircleSegmentRelation::Tangent,
-                        Ordering::Greater => CircleSegmentRelation::Disjoint,
-                    };
-                    PredicateOutcome::decided(relation, certainty, stage)
-                }
-                PredicateOutcome::Unknown { needed, stage } => {
-                    PredicateOutcome::unknown(needed, stage)
-                }
-            };
-        }
-        PredicateOutcome::Decided { .. } => {}
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    }
-
+    let mut trace = DecisionTrace::default();
+    let collapsed = match decided(
+        compare_reals_with_policy(&direction_norm, &0.into(), policy),
+        &mut trace,
+    ) {
+        Ok(order) => order == Ordering::Equal,
+        Err(unknown) => return unknown.into_outcome(),
+    };
     let a_cmp =
         compare_point2_distance_squared_to_threshold_with_policy(a, center, radius_squared, policy);
+    if collapsed {
+        return match decided(a_cmp, &mut trace) {
+            Ok(order) => PredicateOutcome::decided(
+                circle_point_relation(order),
+                trace.certainty,
+                trace.stage,
+            ),
+            Err(unknown) => unknown.into_outcome(),
+        };
+    }
     let b_cmp =
         compare_point2_distance_squared_to_threshold_with_policy(b, center, radius_squared, policy);
-    let (a_order, b_order, certainty, stage) = match (a_cmp, b_cmp) {
-        (
-            PredicateOutcome::Decided {
-                value: a_value,
-                certainty: a_certainty,
-                stage: a_stage,
-            },
-            PredicateOutcome::Decided {
-                value: b_value,
-                certainty: b_certainty,
-                stage: b_stage,
-            },
-        ) => (
-            a_value,
-            b_value,
-            max_distance_certainty(a_certainty, b_certainty),
-            max_distance_stage(a_stage, b_stage),
-        ),
-        (PredicateOutcome::Unknown { needed, stage }, _)
-        | (_, PredicateOutcome::Unknown { needed, stage }) => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
+    let endpoints = match (decided(a_cmp, &mut trace), decided(b_cmp, &mut trace)) {
+        (Ok(a_order), Ok(b_order)) => circle_endpoint_relation(a_order, b_order),
+        (Err(unknown), _) | (_, Err(unknown)) => return unknown.into_outcome(),
     };
-
-    if a_order == Ordering::Equal && b_order == Ordering::Equal {
-        return PredicateOutcome::decided(CircleSegmentRelation::Secant, certainty, stage);
-    }
-    if a_order == Ordering::Equal || b_order == Ordering::Equal {
-        let other = if a_order == Ordering::Equal {
-            b_order
-        } else {
-            a_order
-        };
-        let relation = if other == Ordering::Less {
-            CircleSegmentRelation::Tangent
-        } else {
-            CircleSegmentRelation::Secant
-        };
-        return PredicateOutcome::decided(relation, certainty, stage);
-    }
-    if (a_order == Ordering::Less) != (b_order == Ordering::Less) {
-        return PredicateOutcome::decided(CircleSegmentRelation::Secant, certainty, stage);
-    }
-    if a_order == Ordering::Less && b_order == Ordering::Less {
-        return PredicateOutcome::decided(CircleSegmentRelation::ContainedInside, certainty, stage);
-    }
-
-    match compare_point_segment2_distance_squared_with_policy(center, a, b, radius_squared, policy)
-    {
-        PredicateOutcome::Decided {
-            value,
-            certainty: distance_certainty,
-            stage: distance_stage,
-        } => {
-            let relation = match value {
-                Ordering::Less => CircleSegmentRelation::Secant,
-                Ordering::Equal => CircleSegmentRelation::Tangent,
-                Ordering::Greater => CircleSegmentRelation::Disjoint,
-            };
-            PredicateOutcome::decided(
-                relation,
-                max_distance_certainty(certainty, distance_certainty),
-                max_distance_stage(stage, distance_stage),
-            )
-        }
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+    let relation = match endpoints {
+        Some(relation) => relation,
+        None => match decided(
+            compare_point_segment2_distance_squared_with_policy(
+                center,
+                a,
+                b,
+                radius_squared,
+                policy,
+            ),
+            &mut trace,
+        ) {
+            Ok(minimum) => circle_outside_relation(minimum),
+            Err(unknown) => return unknown.into_outcome(),
+        },
+    };
+    PredicateOutcome::decided(relation, trace.certainty, trace.stage)
 }
 
 /// Compare squared distance to the infinite spatial line ab with a scalar threshold.
@@ -266,8 +233,7 @@ pub fn classify_circle_segment2_with_policy(
 /// a negative value is compared algebraically rather than rejected.
 ///
 /// A borrowed nondyadic rational threshold enables the rational kernel. The
-/// generic path drops the direction-norm guard's receipt and returns the selected
-/// distance comparison's receipt, so qualification may omit a branch decision.
+/// generic path retains both the direction check and the selected comparison.
 /// An unresolved guard or final comparison returns Unknown.
 pub fn compare_point_line3_distance_squared_with_policy(
     point: &Point3,
@@ -284,29 +250,56 @@ pub fn compare_point_line3_distance_squared_with_policy(
     }
     let direction = vector3_between(a, b);
     let direction_norm = norm_squared3(&direction);
-    match compare_reals_with_policy(&direction_norm, &0.into(), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Equal,
-            ..
-        } => {
-            return compare_point3_distance_squared_to_threshold_with_policy(
-                point,
-                a,
-                threshold_squared,
-                policy,
-            );
+    let mut trace = DecisionTrace::default();
+    let outcome = match decided(
+        compare_reals_with_policy(&direction_norm, &0.into(), policy),
+        &mut trace,
+    ) {
+        Ok(Ordering::Equal) => compare_point3_distance_squared_to_threshold_with_policy(
+            point,
+            a,
+            threshold_squared,
+            policy,
+        ),
+        Ok(_) => {
+            let offset = vector3_between(a, point);
+            let cross = cross3(&offset, &direction);
+            let numerator = norm_squared3(&cross);
+            let scaled_threshold = mul_ref(threshold_squared, &direction_norm);
+            compare_reals_with_policy(&numerator, &scaled_threshold, policy)
         }
-        PredicateOutcome::Decided { .. } => {}
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    }
+        Err(unknown) => return unknown.into_outcome(),
+    };
+    merge_distance_outcome(outcome, trace.certainty, trace.stage)
+}
 
-    let offset = vector3_between(a, point);
-    let cross = cross3(&offset, &direction);
-    let numerator = norm_squared3(&cross);
-    let scaled_threshold = mul_ref(threshold_squared, &direction_norm);
-    compare_reals_with_policy(&numerator, &scaled_threshold, policy)
+/// Clamp the projection numerator to a segment with nonzero squared
+/// direction norm. Return the nearer endpoint at or beyond either
+/// bound, or None for a projection strictly between them. A lower
+/// clamp skips the upper test. Each consumed comparison updates trace.
+fn projected_endpoint<'a, P>(
+    a: &'a P,
+    b: &'a P,
+    projection: &Real,
+    direction_norm: &Real,
+    policy: PredicatePolicy,
+    trace: &mut DecisionTrace,
+) -> Result<Option<&'a P>, UnknownDecision> {
+    if decided(
+        compare_reals_with_policy(projection, &0.into(), policy),
+        trace,
+    )? != Ordering::Greater
+    {
+        return Ok(Some(a));
+    }
+    if decided(
+        compare_reals_with_policy(projection, direction_norm, policy),
+        trace,
+    )? != Ordering::Less
+    {
+        return Ok(Some(b));
+    }
+    Ok(None)
 }
 
 /// Compare squared distance to closed segment ab with a scalar threshold.
@@ -316,10 +309,9 @@ pub fn compare_point_line3_distance_squared_with_policy(
 /// them. No division or square root is needed; negative thresholds are not rejected.
 ///
 /// A borrowed nondyadic rational threshold enables the rational kernel. In the
-/// generic path, norm and projection guard receipts are discarded; only the chosen
-/// distance outcome is returned. The interior line helper checks the norm again.
-/// Unknown guards propagate, but successful approximate guards are not necessarily
-/// represented by the final receipt.
+/// generic path, direction, projection and selected distance receipts
+/// are combined. The interior line helper checks the norm again. An
+/// unresolved guard or distance comparison returns Unknown.
 pub fn compare_point_segment3_distance_squared_with_policy(
     point: &Point3,
     a: &Point3,
@@ -335,61 +327,38 @@ pub fn compare_point_segment3_distance_squared_with_policy(
     }
     let direction = vector3_between(a, b);
     let direction_norm = norm_squared3(&direction);
-    match compare_reals_with_policy(&direction_norm, &0.into(), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Equal,
-            ..
-        } => {
-            return compare_point3_distance_squared_to_threshold_with_policy(
-                point,
-                a,
-                threshold_squared,
-                policy,
-            );
+    let mut trace = DecisionTrace::default();
+    let endpoint_distance = |endpoint| {
+        compare_point3_distance_squared_to_threshold_with_policy(
+            point,
+            endpoint,
+            threshold_squared,
+            policy,
+        )
+    };
+    let outcome = match decided(
+        compare_reals_with_policy(&direction_norm, &0.into(), policy),
+        &mut trace,
+    ) {
+        Ok(Ordering::Equal) => endpoint_distance(a),
+        Ok(_) => {
+            let ap = vector3_between(a, point);
+            let projection = dot3(&ap, &direction);
+            match projected_endpoint(a, b, &projection, &direction_norm, policy, &mut trace) {
+                Ok(Some(endpoint)) => endpoint_distance(endpoint),
+                Ok(None) => compare_point_line3_distance_squared_with_policy(
+                    point,
+                    a,
+                    b,
+                    threshold_squared,
+                    policy,
+                ),
+                Err(unknown) => return unknown.into_outcome(),
+            }
         }
-        PredicateOutcome::Decided { .. } => {}
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    }
-
-    let ap = vector3_between(a, point);
-    let projection = dot3(&ap, &direction);
-    match compare_reals_with_policy(&projection, &0.into(), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Less | Ordering::Equal,
-            ..
-        } => {
-            return compare_point3_distance_squared_to_threshold_with_policy(
-                point,
-                a,
-                threshold_squared,
-                policy,
-            );
-        }
-        PredicateOutcome::Decided { .. } => {}
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    }
-    match compare_reals_with_policy(&projection, &direction_norm, policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Greater | Ordering::Equal,
-            ..
-        } => {
-            return compare_point3_distance_squared_to_threshold_with_policy(
-                point,
-                b,
-                threshold_squared,
-                policy,
-            );
-        }
-        PredicateOutcome::Decided { .. } => {}
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    }
-    compare_point_line3_distance_squared_with_policy(point, a, b, threshold_squared, policy)
+        Err(unknown) => return unknown.into_outcome(),
+    };
+    merge_distance_outcome(outcome, trace.certainty, trace.stage)
 }
 
 /// Compare squared distance to a closed spatial triangle with a scalar threshold.
@@ -404,8 +373,7 @@ pub fn compare_point_segment3_distance_squared_with_policy(
 /// A decided negative squared normal becomes Unsupported with that decision's stage.
 ///
 /// The generic path aggregates its decided normal/barycentric receipts with the
-/// selected distance outcome. Edge helpers currently discard some internal branch
-/// receipts, so this aggregation does not restore all inherited qualification.
+/// selected distance outcome, including projection decisions on contributing edges.
 /// Negative scalar thresholds are accepted for comparison, not validated as radii.
 /// No closest point or barycentric coordinates are constructed.
 pub fn compare_point_triangle3_distance_squared_with_policy(
@@ -445,8 +413,8 @@ pub fn compare_point_triangle3_distance_squared_with_policy(
             certainty: decision_certainty,
             stage: decision_stage,
         } => {
-            certainty = max_distance_certainty(certainty, decision_certainty);
-            stage = max_distance_stage(stage, decision_stage);
+            certainty = max_certainty(certainty, decision_certainty);
+            stage = max_stage(stage, decision_stage);
         }
         PredicateOutcome::Decided {
             value: Ordering::Less,
@@ -480,8 +448,8 @@ pub fn compare_point_triangle3_distance_squared_with_policy(
                 certainty: decision_certainty,
                 stage: decision_stage,
             } => {
-                certainty = max_distance_certainty(certainty, decision_certainty);
-                stage = max_distance_stage(stage, decision_stage);
+                certainty = max_certainty(certainty, decision_certainty);
+                stage = max_stage(stage, decision_stage);
                 outside |= value == Ordering::Less;
             }
             PredicateOutcome::Unknown { needed, stage } => {
@@ -520,9 +488,8 @@ pub fn compare_point_triangle3_distance_squared_with_policy(
 /// invalid planes are not rejected. Negative thresholds are also not rejected.
 ///
 /// A borrowed nondyadic rational threshold enables the rational kernel. The
-/// generic path discards the normal-norm guard's receipt, returning only the
-/// selected comparison outcome. Unknown propagates, but successful branch
-/// qualification may be missing from the final receipt.
+/// generic path retains the normal test together with the comparison
+/// selected by it. An unresolved test returns Unknown.
 pub fn compare_point_plane_distance_squared_with_policy(
     point: &Point3,
     plane: &crate::plane::Plane3,
@@ -538,18 +505,19 @@ pub fn compare_point_plane_distance_squared_with_policy(
     let expression = point_plane_expression(point, plane);
     let numerator = mul_ref(&expression, &expression);
     let normal_norm = squared_point3_norm(&plane.normal);
-    match compare_reals_with_policy(&normal_norm, &0.into(), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Equal,
-            ..
-        } => return compare_reals_with_policy(&numerator, threshold_squared, policy),
-        PredicateOutcome::Decided { .. } => {}
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
+    let mut trace = DecisionTrace::default();
+    let outcome = match decided(
+        compare_reals_with_policy(&normal_norm, &0.into(), policy),
+        &mut trace,
+    ) {
+        Ok(Ordering::Equal) => compare_reals_with_policy(&numerator, threshold_squared, policy),
+        Ok(_) => {
+            let scaled_threshold = mul_ref(threshold_squared, &normal_norm);
+            compare_reals_with_policy(&numerator, &scaled_threshold, policy)
         }
-    }
-    let scaled_threshold = mul_ref(threshold_squared, &normal_norm);
-    compare_reals_with_policy(&numerator, &scaled_threshold, policy)
+        Err(unknown) => return unknown.into_outcome(),
+    };
+    merge_distance_outcome(outcome, trace.certainty, trace.stage)
 }
 
 /// Classify intersection of two closed balls using radii, not squared radii.
@@ -560,8 +528,8 @@ pub fn compare_point_plane_distance_squared_with_policy(
 /// Less/equal/greater means Overlapping/Touching/Disjoint, including containment
 /// and zero-radius cases; it does not classify intersection of surface spheres.
 ///
-/// Successful radius-validation receipts are discarded. The result carries only
-/// the distance-comparison receipt, which may omit approximate domain decisions.
+/// Both radius checks contribute to the final receipt. A qualified
+/// nonnegative decision leaves the intersection claim qualified too.
 pub fn classify_sphere3_intersection_with_policy(
     first_center: &Point3,
     first_radius: &Real,
@@ -569,35 +537,37 @@ pub fn classify_sphere3_intersection_with_policy(
     second_radius: &Real,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<SphereIntersection> {
-    if let Some(outcome) = reject_negative_radius(first_radius, policy) {
-        return outcome;
+    let mut trace = DecisionTrace::default();
+    for radius in [first_radius, second_radius] {
+        match decided(
+            compare_reals_with_policy(radius, &0.into(), policy),
+            &mut trace,
+        ) {
+            Ok(Ordering::Less) => {
+                return PredicateOutcome::unknown(
+                    RefinementNeed::Unsupported,
+                    Escalation::Undecided,
+                );
+            }
+            Ok(_) => {}
+            Err(unknown) => return unknown.into_outcome(),
+        }
     }
-    if let Some(outcome) = reject_negative_radius(second_radius, policy) {
-        return outcome;
-    }
-
     let radius_sum = add_ref(first_radius, second_radius);
     let radius_sum_squared = mul_ref(&radius_sum, &radius_sum);
-    match compare_point3_distance_squared_to_threshold_with_policy(
+    let distance = compare_point3_distance_squared_to_threshold_with_policy(
         first_center,
         second_center,
         &radius_sum_squared,
         policy,
-    ) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => {
-            let relation = match value {
-                Ordering::Less => SphereIntersection::Overlapping,
-                Ordering::Equal => SphereIntersection::Touching,
-                Ordering::Greater => SphereIntersection::Disjoint,
-            };
-            PredicateOutcome::decided(relation, certainty, stage)
-        }
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+    );
+    let relation = match decided(distance, &mut trace) {
+        Ok(Ordering::Less) => SphereIntersection::Overlapping,
+        Ok(Ordering::Equal) => SphereIntersection::Touching,
+        Ok(Ordering::Greater) => SphereIntersection::Disjoint,
+        Err(unknown) => return unknown.into_outcome(),
+    };
+    PredicateOutcome::decided(relation, trace.certainty, trace.stage)
 }
 
 /// Compare a ball's squared radius with its center's minimum squared distance to a box.
@@ -647,8 +617,8 @@ pub fn classify_aabb3_sphere_intersection_with_policy(
             };
             PredicateOutcome::decided(
                 relation,
-                max_distance_certainty(trace.0, certainty),
-                max_distance_stage(trace.1, stage),
+                max_certainty(trace.0, certainty),
+                max_stage(trace.1, stage),
             )
         }
         PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
@@ -684,29 +654,6 @@ pub fn classify_point_sphere3_with_policy(
     }
 }
 
-/// Return a typed Unknown for a negative or unresolved radius; None permits continuation.
-///
-/// Negative maps to Unsupported/Undecided. Successful nonnegative comparisons lose
-/// their receipts, including approximate qualification; None is not proof data.
-fn reject_negative_radius<T>(
-    radius: &Real,
-    policy: PredicatePolicy,
-) -> Option<PredicateOutcome<T>> {
-    match compare_reals_with_policy(radius, &0.into(), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Less,
-            ..
-        } => Some(PredicateOutcome::unknown(
-            crate::predicate::RefinementNeed::Unsupported,
-            crate::predicate::Escalation::Undecided,
-        )),
-        PredicateOutcome::Decided { .. } => None,
-        PredicateOutcome::Unknown { needed, stage } => {
-            Some(PredicateOutcome::unknown(needed, stage))
-        }
-    }
-}
-
 /// Compute distance to the interval spanned by two endpoints, accumulating decision receipts.
 ///
 /// Orders endpoints first, then compares with the lower bound; a strict lower
@@ -727,8 +674,8 @@ fn outside_interval_delta(
             certainty,
             stage,
         } => {
-            trace.0 = max_distance_certainty(trace.0, certainty);
-            trace.1 = max_distance_stage(trace.1, stage);
+            trace.0 = max_certainty(trace.0, certainty);
+            trace.1 = max_stage(trace.1, stage);
             if value == Ordering::Greater {
                 (second, first)
             } else {
@@ -745,8 +692,8 @@ fn outside_interval_delta(
             certainty,
             stage,
         } => {
-            trace.0 = max_distance_certainty(trace.0, certainty);
-            trace.1 = max_distance_stage(trace.1, stage);
+            trace.0 = max_certainty(trace.0, certainty);
+            trace.1 = max_stage(trace.1, stage);
             if ordering == Ordering::Less {
                 return Ok(sub_ref(min, value));
             }
@@ -761,8 +708,8 @@ fn outside_interval_delta(
             certainty,
             stage,
         } => {
-            trace.0 = max_distance_certainty(trace.0, certainty);
-            trace.1 = max_distance_stage(trace.1, stage);
+            trace.0 = max_certainty(trace.0, certainty);
+            trace.1 = max_stage(trace.1, stage);
             Ok(if ordering == Ordering::Greater {
                 sub_ref(value, max)
             } else {
@@ -781,7 +728,6 @@ fn outside_interval_delta(
 /// immediately with that edge's receipt, even after earlier Unknown or weaker
 /// decisions. Otherwise remembers the first Unknown and returns it after the scan;
 /// only an entirely decided scan can yield Equal or Greater with combined receipts.
-/// Does not repair receipts omitted by the segment helpers.
 fn compare_point_triangle_edge_minimum(
     point: &Point3,
     a: &Point3,
@@ -813,8 +759,8 @@ fn compare_point_triangle_edge_minimum(
                 stage: decision_stage,
             } => {
                 equal |= value == Ordering::Equal;
-                certainty = max_distance_certainty(certainty, decision_certainty);
-                stage = max_distance_stage(stage, decision_stage);
+                certainty = max_certainty(certainty, decision_certainty);
+                stage = max_stage(stage, decision_stage);
             }
             PredicateOutcome::Unknown {
                 needed,
@@ -852,8 +798,8 @@ fn merge_distance_outcome(
             stage: decision_stage,
         } => PredicateOutcome::decided(
             value,
-            max_distance_certainty(certainty, decision_certainty),
-            max_distance_stage(stage, decision_stage),
+            max_certainty(certainty, decision_certainty),
+            max_stage(stage, decision_stage),
         ),
         PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
     }
@@ -907,10 +853,9 @@ fn compare_point2_distance_squared_to_threshold_with_policy(
 /// `cross(point-a,b-a)^2` versus `threshold_squared * |b-a|^2`. Coincident endpoints
 /// use distance to a; negative thresholds are compared without rejection.
 ///
-/// Unlike the spatial entrypoint, has no whole-segment rational dispatch. Norm and
-/// projection guards discard their successful receipts; the returned outcome is
-/// only the chosen distance comparison, so branch qualification can be lost.
-/// An encountered Unknown propagates.
+/// No whole-segment rational dispatch runs here. The receipt combines
+/// the norm, each projection test reached and the selected distance
+/// comparison. An encountered Unknown propagates.
 pub fn compare_point_segment2_distance_squared_with_policy(
     point: &Point2,
     a: &Point2,
@@ -920,65 +865,38 @@ pub fn compare_point_segment2_distance_squared_with_policy(
 ) -> PredicateOutcome<Ordering> {
     let direction = vector2_between(a, b);
     let direction_norm = norm_squared2(&direction);
-    match compare_reals_with_policy(&direction_norm, &0.into(), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Equal,
-            ..
-        } => {
-            return compare_point2_distance_squared_to_threshold_with_policy(
-                point,
-                a,
-                threshold_squared,
-                policy,
-            );
+    let mut trace = DecisionTrace::default();
+    let endpoint_distance = |endpoint| {
+        compare_point2_distance_squared_to_threshold_with_policy(
+            point,
+            endpoint,
+            threshold_squared,
+            policy,
+        )
+    };
+    let outcome = match decided(
+        compare_reals_with_policy(&direction_norm, &0.into(), policy),
+        &mut trace,
+    ) {
+        Ok(Ordering::Equal) => endpoint_distance(a),
+        Ok(_) => {
+            let ap = vector2_between(a, point);
+            let projection = dot2(&ap, &direction);
+            match projected_endpoint(a, b, &projection, &direction_norm, policy, &mut trace) {
+                Ok(Some(endpoint)) => endpoint_distance(endpoint),
+                Ok(None) => {
+                    let cross =
+                        sub_ref(&mul_ref(&ap.x, &direction.y), &mul_ref(&ap.y, &direction.x));
+                    let numerator = mul_ref(&cross, &cross);
+                    let scaled_threshold = mul_ref(threshold_squared, &direction_norm);
+                    compare_reals_with_policy(&numerator, &scaled_threshold, policy)
+                }
+                Err(unknown) => return unknown.into_outcome(),
+            }
         }
-        PredicateOutcome::Decided { .. } => {}
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    }
-
-    let ap = vector2_between(a, point);
-    let projection = dot2(&ap, &direction);
-    match compare_reals_with_policy(&projection, &0.into(), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Less | Ordering::Equal,
-            ..
-        } => {
-            return compare_point2_distance_squared_to_threshold_with_policy(
-                point,
-                a,
-                threshold_squared,
-                policy,
-            );
-        }
-        PredicateOutcome::Decided { .. } => {}
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    }
-    match compare_reals_with_policy(&projection, &direction_norm, policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Greater | Ordering::Equal,
-            ..
-        } => {
-            return compare_point2_distance_squared_to_threshold_with_policy(
-                point,
-                b,
-                threshold_squared,
-                policy,
-            );
-        }
-        PredicateOutcome::Decided { .. } => {}
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    }
-
-    let cross = sub_ref(&mul_ref(&ap.x, &direction.y), &mul_ref(&ap.y, &direction.x));
-    let numerator = mul_ref(&cross, &cross);
-    let scaled_threshold = mul_ref(threshold_squared, &direction_norm);
-    compare_reals_with_policy(&numerator, &scaled_threshold, policy)
+        Err(unknown) => return unknown.into_outcome(),
+    };
+    merge_distance_outcome(outcome, trace.certainty, trace.stage)
 }
 
 /// Construct `(right.x-left.x)^2 + (right.y-left.y)^2` as Real expressions.
@@ -1185,7 +1103,7 @@ fn exact_rational_circle_line2(
 /// Requires borrowed rationals for all coordinates and radius_squared, otherwise
 /// None; does not validate the radius domain. Handles collapse, endpoint contacts,
 /// inside/outside partitions, and the projected minimum for two outside endpoints.
-/// Uses the same Tangent/Secant conventions as [`CircleSegmentRelation`] and returns
+/// Shares the generic [`CircleSegmentRelation`] partition and returns
 /// Exact/Exact. Dyadic values are supported when this helper is called directly.
 #[inline]
 fn exact_rational_circle_segment2(
@@ -1206,11 +1124,7 @@ fn exact_rational_circle_segment2(
     let direction_norm = Rational::signed_product_sum([true; 2], [[&dx, &dx], [&dy, &dy]]);
     let a_distance = exact_rational_point2_distance_threshold(a, center, radius_squared)?;
     if direction_norm.is_zero() {
-        let relation = match a_distance {
-            Ordering::Less => CircleSegmentRelation::ContainedInside,
-            Ordering::Equal => CircleSegmentRelation::Tangent,
-            Ordering::Greater => CircleSegmentRelation::Disjoint,
-        };
+        let relation = circle_point_relation(a_distance);
         return Some(PredicateOutcome::decided(
             relation,
             Certainty::Exact,
@@ -1218,23 +1132,8 @@ fn exact_rational_circle_segment2(
         ));
     }
     let b_distance = exact_rational_point2_distance_threshold(b, center, radius_squared)?;
-    let relation = if a_distance == Ordering::Equal && b_distance == Ordering::Equal {
-        CircleSegmentRelation::Secant
-    } else if a_distance == Ordering::Equal || b_distance == Ordering::Equal {
-        let other = if a_distance == Ordering::Equal {
-            b_distance
-        } else {
-            a_distance
-        };
-        if other == Ordering::Less {
-            CircleSegmentRelation::Tangent
-        } else {
-            CircleSegmentRelation::Secant
-        }
-    } else if (a_distance == Ordering::Less) != (b_distance == Ordering::Less) {
-        CircleSegmentRelation::Secant
-    } else if a_distance == Ordering::Less {
-        CircleSegmentRelation::ContainedInside
+    let relation = if let Some(relation) = circle_endpoint_relation(a_distance, b_distance) {
+        relation
     } else {
         let apx = cx - ax;
         let apy = cy - ay;
@@ -1250,11 +1149,7 @@ fn exact_rational_circle_segment2(
                 [[&cross, &cross], [radius, &direction_norm]],
             )
         };
-        match distance_ordering {
-            Ordering::Less => CircleSegmentRelation::Secant,
-            Ordering::Equal => CircleSegmentRelation::Tangent,
-            Ordering::Greater => CircleSegmentRelation::Disjoint,
-        }
+        circle_outside_relation(distance_ordering)
     };
     Some(PredicateOutcome::decided(
         relation,
@@ -1708,44 +1603,6 @@ fn point_plane_expression(point: &Point3, plane: &crate::plane::Plane3) -> Real 
     )
 }
 
-/// Select the weaker qualification in the order Exact, Filtered, Approximate.
-fn max_distance_certainty(
-    left: crate::predicate::Certainty,
-    right: crate::predicate::Certainty,
-) -> crate::predicate::Certainty {
-    match (left, right) {
-        (crate::predicate::Certainty::Approximate, _)
-        | (_, crate::predicate::Certainty::Approximate) => crate::predicate::Certainty::Approximate,
-        (crate::predicate::Certainty::Filtered, _) | (_, crate::predicate::Certainty::Filtered) => {
-            crate::predicate::Certainty::Filtered
-        }
-        _ => crate::predicate::Certainty::Exact,
-    }
-}
-
-/// Select the more advanced distance escalation stage, retaining left on an equal rank.
-fn max_distance_stage(
-    left: crate::predicate::Escalation,
-    right: crate::predicate::Escalation,
-) -> crate::predicate::Escalation {
-    if distance_stage_rank(left) >= distance_stage_rank(right) {
-        left
-    } else {
-        right
-    }
-}
-
-/// Rank Structural, Filter, Exact, Refined, Undecided as 0 through 4 for receipt aggregation.
-fn distance_stage_rank(stage: crate::predicate::Escalation) -> u8 {
-    match stage {
-        crate::predicate::Escalation::Structural => 0,
-        crate::predicate::Escalation::Filter => 1,
-        crate::predicate::Escalation::Exact => 2,
-        crate::predicate::Escalation::Refined => 3,
-        crate::predicate::Escalation::Undecided => 4,
-    }
-}
-
 /// Finite distance, contact-label, rational-kernel, and policy-receipt controls.
 ///
 /// Most tests compare values; the rational and AABB-specific controls also inspect
@@ -1838,7 +1695,7 @@ mod tests {
             exact_rational_circle_segment2(&zero2, &threshold, &line_a2, &line_b2)
                 .unwrap()
                 .value(),
-            Some(CircleSegmentRelation::Tangent)
+            Some(CircleSegmentRelation::InteriorTouch)
         );
 
         let point = rp3((0, 1), (1, 3), (0, 1));
@@ -1998,7 +1855,7 @@ mod tests {
                 APPROX
             )
             .value(),
-            Some(CircleSegmentRelation::Secant)
+            Some(CircleSegmentRelation::TwoCrossings)
         );
         assert_eq!(
             crate::classify_circle_segment2(
@@ -2009,7 +1866,7 @@ mod tests {
                 APPROX
             )
             .value(),
-            Some(CircleSegmentRelation::Tangent)
+            Some(CircleSegmentRelation::InteriorTouch)
         );
         assert_eq!(
             crate::classify_circle_segment2(
@@ -2388,7 +2245,7 @@ mod tests {
 
     /// Check translated distance/contact fixtures using shared pi/e coordinate shifts.
     ///
-    /// Includes the current endpoint Tangent/Secant partition and reversed box corners.
+    /// Includes boundary endpoints paired with inside and outside points, and reversed box corners.
     /// Tests expected values, not selected dispatches or complete certainty receipts.
     #[test]
     fn symbolic_translations_exercise_generic_distance_cascades() {
@@ -2436,14 +2293,14 @@ mod tests {
 
         for (a, b, expected) in [
             ((0, 0), (0, 0), CircleSegmentRelation::ContainedInside),
-            ((5, 0), (5, 0), CircleSegmentRelation::Tangent),
+            ((5, 0), (5, 0), CircleSegmentRelation::BoundaryPoint),
             ((6, 0), (6, 0), CircleSegmentRelation::Disjoint),
-            ((-5, 0), (5, 0), CircleSegmentRelation::Secant),
-            ((5, 0), (0, 0), CircleSegmentRelation::Tangent),
-            ((5, 0), (10, 0), CircleSegmentRelation::Secant),
-            ((0, 0), (10, 0), CircleSegmentRelation::Secant),
+            ((-5, 0), (5, 0), CircleSegmentRelation::Chord),
+            ((5, 0), (0, 0), CircleSegmentRelation::BoundaryToInside),
+            ((5, 0), (10, 0), CircleSegmentRelation::BoundaryToOutside),
+            ((0, 0), (10, 0), CircleSegmentRelation::InsideToOutside),
             ((-2, 0), (2, 0), CircleSegmentRelation::ContainedInside),
-            ((-10, 5), (10, 5), CircleSegmentRelation::Tangent),
+            ((-10, 5), (10, 5), CircleSegmentRelation::InteriorTouch),
             ((6, 0), (10, 0), CircleSegmentRelation::Disjoint),
         ] {
             assert_eq!(
@@ -2573,7 +2430,7 @@ mod tests {
             (
                 rp2((1, 3), (0, 1)),
                 rp2((1, 3), (0, 1)),
-                CircleSegmentRelation::Tangent,
+                CircleSegmentRelation::BoundaryPoint,
             ),
             (
                 rp2((1, 1), (0, 1)),
@@ -2583,7 +2440,7 @@ mod tests {
             (
                 rp2((-1, 1), (0, 1)),
                 rp2((1, 1), (0, 1)),
-                CircleSegmentRelation::Secant,
+                CircleSegmentRelation::TwoCrossings,
             ),
             (
                 rp2((-1, 6), (0, 1)),
@@ -3127,6 +2984,90 @@ mod tests {
         );
     }
 
+    /// On the unit circle, the x axis meets the boundary at ±1 and
+    /// y = 1 meets it only at x = 0. Test every partition in both
+    /// traversals, then scale by 1/3 to select the rational dispatch.
+    /// Three different departures from (1,0) share endpoint evidence.
+    #[test]
+    fn circle_segment_partitions_are_scale_and_traversal_independent() {
+        use CircleSegmentRelation::*;
+        let center = p2(0, 0);
+        for (start, end, relation, calls) in [
+            ((-2, 2), (2, 2), Disjoint, 28),
+            ((0, 0), (0, 0), ContainedInside, 9),
+            ((1, 0), (1, 0), BoundaryPoint, 9),
+            ((1, 0), (0, 0), BoundaryToInside, 15),
+            ((1, 0), (2, 0), BoundaryToOutside, 15),
+            ((1, 0), (1, 1), BoundaryToOutside, 15),
+            ((1, 0), (-2, 0), BoundaryToOutside, 15),
+            ((1, 0), (-1, 0), Chord, 15),
+            ((0, 0), (2, 0), InsideToOutside, 15),
+            ((-2, 0), (2, 0), TwoCrossings, 28),
+            ((-2, 1), (2, 1), InteriorTouch, 28),
+        ] {
+            for denominator in [1, 3] {
+                let scaled = |(x, y)| rp2((x, denominator), (y, denominator));
+                let a = scaled(start);
+                let b = scaled(end);
+                let radius_squared = r(1, denominator * denominator);
+                for (a, b) in [(&a, &b), (&b, &a)] {
+                    for policy in [PredicatePolicy::STRICT, APPROX] {
+                        #[cfg(feature = "dispatch-trace")]
+                        let _recording = {
+                            hyperreal::dispatch_trace::reset();
+                            hyperreal::dispatch_trace::recording_scope()
+                        };
+                        let result =
+                            crate::classify_circle_segment2(&center, &radius_squared, a, b, policy);
+                        assert_eq!(
+                            result,
+                            PredicateOutcome::decided(
+                                relation,
+                                Certainty::Exact,
+                                Escalation::Exact
+                            )
+                        );
+                        #[cfg(feature = "dispatch-trace")]
+                        assert_eq!(
+                            hyperreal::dispatch_trace::take_trace().layer_count("hyperlimit"),
+                            if denominator == 1 { calls } else { 0 },
+                            "{relation:?}"
+                        );
+                        #[cfg(not(feature = "dispatch-trace"))]
+                        let _ = calls;
+                    }
+                }
+            }
+        }
+    }
+
+    /// A zero-radius circle has no open disk. A segment can meet its
+    /// singleton boundary at a collapsed point, endpoint or interior point.
+    #[test]
+    fn zero_radius_preserves_contact_position() {
+        use CircleSegmentRelation::*;
+        for (start, end, relation) in [
+            (0, 0, BoundaryPoint),
+            (0, 1, BoundaryToOutside),
+            (-1, 1, InteriorTouch),
+            (1, 2, Disjoint),
+        ] {
+            for policy in [PredicatePolicy::STRICT, APPROX] {
+                let actual = crate::classify_circle_segment2(
+                    &p2(0, 0),
+                    &Real::zero(),
+                    &p2(start, 0),
+                    &p2(end, 0),
+                    policy,
+                );
+                assert_eq!(
+                    actual,
+                    PredicateOutcome::decided(relation, Certainty::Exact, Escalation::Exact)
+                );
+            }
+        }
+    }
+
     /// Check seven rational segment cases, including endpoint-label conventions and outside projection intervals.
     #[test]
     fn exact_circle_segment_kernel_covers_endpoint_and_interval_partitions() {
@@ -3138,11 +3079,23 @@ mod tests {
                 .expect("rational circle/segment query should decide")
         };
 
-        assert_eq!(relation(p2(-1, 0), p2(1, 0)), CircleSegmentRelation::Secant);
-        assert_eq!(relation(p2(1, 0), p2(0, 0)), CircleSegmentRelation::Tangent);
-        assert_eq!(relation(p2(1, 0), p2(2, 0)), CircleSegmentRelation::Secant);
-        assert_eq!(relation(p2(0, 0), p2(1, 0)), CircleSegmentRelation::Tangent);
-        assert_eq!(relation(p2(0, 0), p2(2, 0)), CircleSegmentRelation::Secant);
+        assert_eq!(relation(p2(-1, 0), p2(1, 0)), CircleSegmentRelation::Chord);
+        assert_eq!(
+            relation(p2(1, 0), p2(0, 0)),
+            CircleSegmentRelation::BoundaryToInside
+        );
+        assert_eq!(
+            relation(p2(1, 0), p2(2, 0)),
+            CircleSegmentRelation::BoundaryToOutside
+        );
+        assert_eq!(
+            relation(p2(0, 0), p2(1, 0)),
+            CircleSegmentRelation::BoundaryToInside
+        );
+        assert_eq!(
+            relation(p2(0, 0), p2(2, 0)),
+            CircleSegmentRelation::InsideToOutside
+        );
         assert_eq!(
             relation(p2(2, 1), p2(3, 1)),
             CircleSegmentRelation::Disjoint
@@ -3247,23 +3200,24 @@ mod tests {
     /// Check selected certainty/stage maxima and every stage rank, not every pair of ranks.
     #[test]
     fn distance_trace_ranking_covers_all_certainties_and_stages() {
+        use crate::predicates::decision::stage_rank;
         assert_eq!(
-            max_distance_certainty(Certainty::Exact, Certainty::Filtered),
+            max_certainty(Certainty::Exact, Certainty::Filtered),
             Certainty::Filtered
         );
         assert_eq!(
-            max_distance_certainty(Certainty::Filtered, Certainty::Approximate),
+            max_certainty(Certainty::Filtered, Certainty::Approximate),
             Certainty::Approximate
         );
         assert_eq!(
-            max_distance_stage(Escalation::Filter, Escalation::Exact),
+            max_stage(Escalation::Filter, Escalation::Exact),
             Escalation::Exact
         );
-        assert_eq!(distance_stage_rank(Escalation::Structural), 0);
-        assert_eq!(distance_stage_rank(Escalation::Filter), 1);
-        assert_eq!(distance_stage_rank(Escalation::Exact), 2);
-        assert_eq!(distance_stage_rank(Escalation::Refined), 3);
-        assert_eq!(distance_stage_rank(Escalation::Undecided), 4);
+        assert_eq!(stage_rank(Escalation::Structural), 0);
+        assert_eq!(stage_rank(Escalation::Filter), 1);
+        assert_eq!(stage_rank(Escalation::Exact), 2);
+        assert_eq!(stage_rank(Escalation::Refined), 3);
+        assert_eq!(stage_rank(Escalation::Undecided), 4);
     }
 
     /// Check nondyadic point thresholds, a second-endpoint boundary label, and selected strict Unknown paths.
@@ -3302,7 +3256,7 @@ mod tests {
                 PredicatePolicy::STRICT,
             )
             .value(),
-            Some(CircleSegmentRelation::Tangent)
+            Some(CircleSegmentRelation::BoundaryToInside)
         );
 
         let unresolved = terminal_zero();
