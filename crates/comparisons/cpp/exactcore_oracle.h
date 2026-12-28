@@ -8,16 +8,27 @@
 extern "C" {
 #endif
 
-/* The caller supplies live NUL-terminated rationals in GMP base-zero syntax.
- * Parse failure and zero denominators are rejected before normalization.
- * A single text output returns its byte count excluding NUL, a pair returns
- * zero. Discard both outputs on error. Text buffer refusal returns -2 and
- * caught exceptions (including invalid fractions) return -4. Comparison
- * uses -2 for an exception, keeping -1 available for strictly less. */
-int ec_rational_binary(int operation, const char *left, const char *right, char *out, size_t out_len);
-int ec_rational_unary(int operation, const char *value, char *out, size_t out_len);
+/* A text query lends one complete decimal result or two together to
+ * receive exactly once on success. Lengths exclude the terminators.
+ * A null second pointer and zero length mean a single result. Copy
+ * during the call. Do not throw, reenter, or retain either pointer.
+ * Return zero to accept, or a failure status that the query propagates.
+ * Both context and receive are required. */
+typedef struct {
+    void *context;
+    int (*receive)(void *context, const char *first, size_t first_len,
+                   const char *second, size_t second_len);
+} OracleTextReceiver;
+
+/* Text queries return zero on success. Errors include invalid arguments
+ * (-1), invalid fractions or other exceptions (-4), caught allocation
+ * failures (-5) and unrepresentable lengths (-6). Use live NUL-terminated
+ * GMP base-zero inputs. Comparison uses -2 for exceptions, preserving
+ * -1 for strictly less. */
+int ec_rational_binary(int operation, const char *left, const char *right, OracleTextReceiver out);
+int ec_rational_unary(int operation, const char *value, OracleTextReceiver out);
 int ec_rational_compare(const char *left, const char *right);
-int ec_rational_parts(const char *value, char *numerator, size_t numerator_len, char *denominator, size_t denominator_len);
+int ec_rational_parts(const char *value, OracleTextReceiver out);
 
 /* Binary64 observations use NaN for invalid text, real domain errors and
  * caught exceptions. Power parses both arguments and requires an absolute
@@ -28,11 +39,11 @@ double ec_expr_constant(int operation);
 /* Rational input. Return -1, 0 or 1, -2 on invalid input or
    exception, and -3 for a native zero without an exact zero witness. */
 int ec_expr_sign_unary(int operation, const char *value, uint32_t root_degree);
-int ec_expr_floor_ceil(int operation, const char *value, char *out, size_t out_len);
+int ec_expr_floor_ceil(int operation, const char *value, OracleTextReceiver out);
 
 int ec_complex_binary(int operation, const char *ar, const char *ai, const char *br, const char *bi,
-                      char *real_out, size_t real_len, char *imag_out, size_t imag_len);
-int ec_complex_norm_squared(const char *real, const char *imag, char *out, size_t out_len);
+                      OracleTextReceiver out);
+int ec_complex_norm_squared(const char *real, const char *imag, OracleTextReceiver out);
 
 double ec_vector_dot(uint32_t dimension, const int64_t *left, const int64_t *right);
 int ec_vector_binary(int operation, uint32_t dimension, const int64_t *left, const int64_t *right, double *out);
@@ -68,17 +79,17 @@ double ec_segment3_point_distance(const int64_t *coordinates);
 double ec_plane3_point_distance(const int64_t *coordinates);
 int ec_triangle3_relation(int operation, const int64_t *coordinates);
 
-int ec_polynomial_eval(const int64_t *coefficients, size_t coefficient_count, int64_t x, char *out, size_t out_len);
+int ec_polynomial_eval(const int64_t *coefficients, size_t coefficient_count, int64_t x, OracleTextReceiver out);
 /* Selector 3 uses CORE's reduction scale. Reject a zero divisor with -3. */
 int ec_polynomial_binary_eval(int operation, const int64_t *left, size_t left_count,
                               const int64_t *right, size_t right_count, int64_t x,
-                              char *out, size_t out_len);
+                              OracleTextReceiver out);
 int ec_polynomial_derivative_eval(const int64_t *coefficients, size_t coefficient_count,
-                                  uint32_t order, int64_t x, char *out, size_t out_len);
+                                  uint32_t order, int64_t x, OracleTextReceiver out);
 int ec_polynomial_resultant(const int64_t *left, size_t left_count,
-                            const int64_t *right, size_t right_count, char *out, size_t out_len);
+                            const int64_t *right, size_t right_count, OracleTextReceiver out);
 int ec_polynomial_discriminant(const int64_t *coefficients, size_t coefficient_count,
-                               char *out, size_t out_len);
+                               OracleTextReceiver out);
 int ec_polynomial_gcd_degree(const int64_t *left, size_t left_count,
                              const int64_t *right, size_t right_count);
 int ec_polynomial_square_free_degree(const int64_t *coefficients, size_t coefficient_count);
@@ -102,10 +113,10 @@ int ec_polynomial_root_interval_projections(
     int (*reserve)(void *context, size_t count, double (**out)[2]), void *context);
 
 int ec_bivariate_eval(const int64_t *coefficients, size_t x_count, size_t y_count,
-                      int64_t x, int64_t y, char *out, size_t out_len);
+                      int64_t x, int64_t y, OracleTextReceiver out);
 int ec_bivariate_resultant(int eliminate_y, const int64_t *left, const int64_t *right,
                            size_t x_count, size_t y_count, int64_t retained_value,
-                           char *out, size_t out_len);
+                           OracleTextReceiver out);
 
 /* Borrow point_count consecutive XY pairs. Enumerate noncollinear triples
  * with an empty open circumdisk in lexicographic index order. For a nonempty

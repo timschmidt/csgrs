@@ -9,11 +9,15 @@
 //! including octal for a leading zero. A parse error or zero denominator yields
 //! status −4 for text outputs, −2 for comparison and unary sign, or NaN for
 //! floating observations. Respect each operation's mathematical domain.
-//! Interior NULs and violated shape assertions panic. Native assertions
-//! and process failures are outside the adapter's exception handling.
+//! Interior NULs are invalid input. Violated shape assertions panic.
+//! Native assertions and allocator aborts can terminate the process.
 //!
-//! Text outputs have a 65,536-byte limit including the terminator. A negative
-//! text status becomes an [`OracleError`]. Floating-point observations lose
+//! Decimal text queries deliver one complete string or both components
+//! together. [`OracleError::status`] includes malformed delivery (−2),
+//! caught allocation failure (−5), unrepresentable size (−6) and caught
+//! callback panic (255). CORE's decimal buffer size, including sign,
+//! possible separator and terminator, must fit a C++ int. This is no
+//! bound on arithmetic work or native memory. Floating-point observations lose
 //! exactness and may be NaN on native failure. Integer relations can include
 //! negative geometric outcomes as well as adapter errors. No common sign test
 //! distinguishes the two. The fixtures assume a 64-bit C++ long for integer
@@ -26,11 +30,14 @@
 //! Supply valid divisors and nondegenerate supports where required.
 
 use hyperlimit::{Certainty, PredicateOutcome};
-use std::ffi::{CStr, CString, c_char, c_double, c_int, c_void};
+use std::ffi::{c_char, c_double, c_int, c_void};
 use std::fmt;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::rc::Rc;
+
+mod text;
+use text::{TextReceiver, c_string, text_output, text_pair};
 
 pub mod cubic_benchmark;
 #[cfg(feature = "curve")]
@@ -76,9 +83,6 @@ fn certified<T: std::fmt::Debug>(outcome: PredicateOutcome<T>) -> T {
     }
 }
 
-/// Fixed byte capacity of each text output buffer, including its C terminator.
-const STRING_CAPACITY: usize = 65_536;
-
 /// Link anchor used by the feature-gated memory worker.
 ///
 /// The worker calls this no-op so Cargo propagates this crate's native static
@@ -120,26 +124,14 @@ unsafe extern "C" {
         operation: c_int,
         left: *const c_char,
         right: *const c_char,
-        out: *mut c_char,
-        out_len: usize,
+        out: TextReceiver,
     ) -> c_int;
     /// Write a canonical unary fraction result. Reciprocating zero returns −3.
-    fn ec_rational_unary(
-        operation: c_int,
-        value: *const c_char,
-        out: *mut c_char,
-        out_len: usize,
-    ) -> c_int;
+    fn ec_rational_unary(operation: c_int, value: *const c_char, out: TextReceiver) -> c_int;
     /// Order two fractions as −1, 0 or 1, with −2 for a caught exception.
     fn ec_rational_compare(left: *const c_char, right: *const c_char) -> c_int;
     /// Write separate reduced numerator and denominator strings, stopping on error.
-    fn ec_rational_parts(
-        value: *const c_char,
-        numerator: *mut c_char,
-        numerator_len: usize,
-        denominator: *mut c_char,
-        denominator_len: usize,
-    ) -> c_int;
+    fn ec_rational_parts(value: *const c_char, out: TextReceiver) -> c_int;
     /// Approximate one rational-based expression. Invalid text, degree or domain gives NaN.
     fn ec_expr_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_double;
     /// Parse both strings, using the separate signed exponent for integer power.
@@ -154,12 +146,7 @@ unsafe extern "C" {
     /// Return a sign, −2 on invalid input or exception, or −3 on unproved zero.
     fn ec_expr_sign_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_int;
     /// Write integer text after floor for selector zero or ceiling otherwise.
-    fn ec_expr_floor_ceil(
-        operation: c_int,
-        value: *const c_char,
-        out: *mut c_char,
-        out_len: usize,
-    ) -> c_int;
+    fn ec_expr_floor_ceil(operation: c_int, value: *const c_char, out: TextReceiver) -> c_int;
     /// Read two pairs of fraction strings and write real and imaginary outputs.
     fn ec_complex_binary(
         operation: c_int,
@@ -167,17 +154,13 @@ unsafe extern "C" {
         ai: *const c_char,
         br: *const c_char,
         bi: *const c_char,
-        real_out: *mut c_char,
-        real_len: usize,
-        imag_out: *mut c_char,
-        imag_len: usize,
+        out: TextReceiver,
     ) -> c_int;
     /// Write the rational sum of the squares of the two Cartesian components.
     fn ec_complex_norm_squared(
         real: *const c_char,
         imag: *const c_char,
-        out: *mut c_char,
-        out_len: usize,
+        out: TextReceiver,
     ) -> c_int;
     /// Accumulate a rational dot product of two nonempty arrays and convert to binary64.
     fn ec_vector_dot(dimension: u32, left: *const i64, right: *const i64) -> c_double;
@@ -266,8 +249,7 @@ unsafe extern "C" {
         coefficients: *const i64,
         coefficient_count: usize,
         x: i64,
-        out: *mut c_char,
-        out_len: usize,
+        out: TextReceiver,
     ) -> c_int;
     /// Combine two polynomial arrays before evaluation and write integer text.
     /// Selector 3 returns −3 for an all-zero divisor, including padded encodings.
@@ -278,8 +260,7 @@ unsafe extern "C" {
         right: *const i64,
         right_count: usize,
         x: i64,
-        out: *mut c_char,
-        out_len: usize,
+        out: TextReceiver,
     ) -> c_int;
     /// Differentiate the input the supplied number of times, then write its value at x.
     fn ec_polynomial_derivative_eval(
@@ -287,8 +268,7 @@ unsafe extern "C" {
         coefficient_count: usize,
         order: u32,
         x: i64,
-        out: *mut c_char,
-        out_len: usize,
+        out: TextReceiver,
     ) -> c_int;
     /// Write the native resultant of two integer polynomials.
     fn ec_polynomial_resultant(
@@ -296,15 +276,13 @@ unsafe extern "C" {
         left_count: usize,
         right: *const i64,
         right_count: usize,
-        out: *mut c_char,
-        out_len: usize,
+        out: TextReceiver,
     ) -> c_int;
     /// Write the legacy disc result without correcting its sign or scaling.
     fn ec_polynomial_discriminant(
         coefficients: *const i64,
         coefficient_count: usize,
-        out: *mut c_char,
-        out_len: usize,
+        out: TextReceiver,
     ) -> c_int;
     /// Return the degree of the native polynomial GCD or −4 on exception.
     fn ec_polynomial_gcd_degree(
@@ -341,8 +319,7 @@ unsafe extern "C" {
         y_count: usize,
         x: i64,
         y: i64,
-        out: *mut c_char,
-        out_len: usize,
+        out: TextReceiver,
     ) -> c_int;
     /// Eliminate one coordinate from two same-shaped grids and evaluate in the other.
     fn ec_bivariate_resultant(
@@ -352,8 +329,7 @@ unsafe extern "C" {
         x_count: usize,
         y_count: usize,
         retained_value: i64,
-        out: *mut c_char,
-        out_len: usize,
+        out: TextReceiver,
     ) -> c_int;
     /// Borrow interleaved coordinates. Deliver a nonempty result in one
     /// synchronous call with the flat index count. No pointers are retained.
@@ -381,7 +357,8 @@ pub struct PreparedBenchmark {
 
 impl PreparedBenchmark {
     /// Constructs a retained fixture from a Criterion ID. Unknown IDs and
-    /// native construction failures return status −1. An embedded NUL panics.
+    /// native construction failures return status −1, as does an embedded
+    /// NUL. A refused Rust copy of the fixture ID returns −5.
     pub fn new(operation_id: &str) -> Result<Self, OracleError> {
         let (native, constructor) = if let Some(query) = TriangleBenchmark::from_id(operation_id) {
             let coordinates = query.coordinates();
@@ -397,7 +374,7 @@ impl PreparedBenchmark {
         } else if let Some(query) = RelationBenchmark::find(operation_id) {
             (query.native(), "ec_benchmark_relation_new")
         } else {
-            let operation = c_string(operation_id);
+            let operation = c_string(operation_id, "ec_benchmark_fixture_new", -1)?;
             // SAFETY: `operation` is a live NUL-terminated string for this call.
             let native = unsafe { ec_benchmark_fixture_new(operation.as_ptr()) };
             (native, "ec_benchmark_fixture_new")
@@ -451,26 +428,6 @@ impl fmt::Display for OracleError {
 }
 
 impl std::error::Error for OracleError {}
-
-/// Terminate an adapter input and panic on an interior NUL.
-fn c_string(value: &str) -> CString {
-    CString::new(value).expect("exactCore oracle input must not contain NUL")
-}
-
-/// Allocate a zeroed, fixed-capacity native numeric text destination.
-fn output_buffer() -> Vec<c_char> {
-    vec![0; STRING_CAPACITY]
-}
-
-/// Copy the terminated text of a successful native call. Requires a NUL in
-/// the buffer and panics if the prefix is invalid UTF-8.
-fn read_output(buffer: &[c_char]) -> String {
-    // SAFETY: every successful exactCore string function writes a terminating NUL.
-    unsafe { CStr::from_ptr(buffer.as_ptr()) }
-        .to_str()
-        .expect("exactCore emits ASCII numeric text")
-        .to_owned()
-}
 
 /// Preserve the native operation and negative status on failure. Discard
 /// nonnegative success codes when the payload is delivered separately.
@@ -600,44 +557,27 @@ pub fn rational_binary(
     left: &str,
     right: &str,
 ) -> Result<String, OracleError> {
-    let left = c_string(left);
-    let right = c_string(right);
-    let mut out = output_buffer();
-    // SAFETY: pointers are valid for the duration of the call and output has declared capacity.
-    let status = unsafe {
-        ec_rational_binary(
-            operation as i32,
-            left.as_ptr(),
-            right.as_ptr(),
-            out.as_mut_ptr(),
-            out.len(),
-        )
-    };
-    status_result(status, "rational_binary")?;
-    Ok(read_output(&out))
+    let left = c_string(left, "rational_binary", -4)?;
+    let right = c_string(right, "rational_binary", -4)?;
+    text_output("rational_binary", |out| {
+        // SAFETY: all terminated inputs live through the synchronous call.
+        unsafe { ec_rational_binary(operation as i32, left.as_ptr(), right.as_ptr(), out) }
+    })
 }
 
 /// Evaluates one unary exact-rational operation in CORE.
 pub fn rational_unary(operation: RationalUnary, value: &str) -> Result<String, OracleError> {
-    let value = c_string(value);
-    let mut out = output_buffer();
-    // SAFETY: pointers are valid and output has declared capacity.
-    let status = unsafe {
-        ec_rational_unary(
-            operation as i32,
-            value.as_ptr(),
-            out.as_mut_ptr(),
-            out.len(),
-        )
-    };
-    status_result(status, "rational_unary")?;
-    Ok(read_output(&out))
+    let value = c_string(value, "rational_unary", -4)?;
+    text_output("rational_unary", |out| {
+        // SAFETY: all terminated inputs live through the synchronous call.
+        unsafe { ec_rational_unary(operation as i32, value.as_ptr(), out) }
+    })
 }
 
 /// Compares two exact rationals, returning `-1`, `0`, or `1`.
 pub fn rational_compare(left: &str, right: &str) -> Result<i32, OracleError> {
-    let left = c_string(left);
-    let right = c_string(right);
+    let left = c_string(left, "rational_compare", -2)?;
+    let right = c_string(right, "rational_compare", -2)?;
     // SAFETY: both C strings live through the call.
     let status = unsafe { ec_rational_compare(left.as_ptr(), right.as_ptr()) };
     if (-1..=1).contains(&status) {
@@ -652,39 +592,37 @@ pub fn rational_compare(left: &str, right: &str) -> Result<i32, OracleError> {
 
 /// Returns CORE's reduced numerator and denominator.
 pub fn rational_parts(value: &str) -> Result<(String, String), OracleError> {
-    let value = c_string(value);
-    let mut numerator = output_buffer();
-    let mut denominator = output_buffer();
-    // SAFETY: input and both output buffers are valid through the call.
-    let status = unsafe {
-        ec_rational_parts(
-            value.as_ptr(),
-            numerator.as_mut_ptr(),
-            numerator.len(),
-            denominator.as_mut_ptr(),
-            denominator.len(),
-        )
-    };
-    status_result(status, "rational_parts")?;
-    Ok((read_output(&numerator), read_output(&denominator)))
+    let value = c_string(value, "rational_parts", -4)?;
+    text_pair("rational_parts", |out| {
+        // SAFETY: all terminated inputs live through the synchronous call.
+        unsafe { ec_rational_parts(value.as_ptr(), out) }
+    })
 }
 
 /// Recognize exact zeros on rational inputs before constructing the unary
 /// expression, including acos(1). Otherwise return CORE's binary64 projection,
-/// which may underflow. Invalid text, degree or real domain and caught exceptions give NaN.
+/// which may underflow. Invalid text, degree or real domain, input allocation
+/// refusal and caught exceptions give NaN.
 pub fn expr_unary(operation: ExprUnary, value: &str, root_degree: u32) -> f64 {
-    let value = c_string(value);
+    let Ok(value) = c_string(value, "expr_unary", -4) else {
+        return f64::NAN;
+    };
     // SAFETY: the C string lives through the call.
     unsafe { ec_expr_unary(operation as i32, value.as_ptr(), root_degree) }
 }
 
 /// Convert a binary CORE expression to binary64. Invalid text, division by zero
 /// and negative powers of zero give NaN. Integer power parses both inputs and
-/// uses the separate exponent. Its magnitude must fit a C++ long or the result
+/// uses the separate exponent. Input allocation refusal gives NaN.
+/// Its magnitude must fit a C++ long or the result
 /// is NaN. Keep it small because CORE builds a factor per repetition.
 pub fn expr_binary(operation: ExprBinary, left: &str, right: &str, integer_parameter: i64) -> f64 {
-    let left = c_string(left);
-    let right = c_string(right);
+    let Ok(left) = c_string(left, "expr_binary", -4) else {
+        return f64::NAN;
+    };
+    let Ok(right) = c_string(right, "expr_binary", -4) else {
+        return f64::NAN;
+    };
     // SAFETY: both C strings live through the call.
     unsafe {
         ec_expr_binary(
@@ -706,24 +644,25 @@ pub fn expr_constant(operation: i32) -> f64 {
 /// rational argument identities establish zeros. Other signs come from
 /// CORE before binary64 projection. CORE can assert a conditional zero at
 /// its refinement limit. Such a zero returns −3, while an invalid root
-/// degree, domain violation, invalid text or caught exception returns −2.
+/// degree, domain violation, invalid text, refused input copy or caught
+/// exception returns −2.
 /// Neither code denotes a sign.
 /// CORE supplies no separate certainty receipt and can log diagnostics.
 pub fn expr_sign_unary(operation: ExprUnary, value: &str, root_degree: u32) -> i32 {
-    let value = c_string(value);
+    let Ok(value) = c_string(value, "expr_sign_unary", -2) else {
+        return -2;
+    };
     // SAFETY: the C string lives through the call.
     unsafe { ec_expr_sign_unary(operation as i32, value.as_ptr(), root_degree) }
 }
 
 /// Computes exact floor (`false`) or ceil (`true`) through CORE `Expr`.
 pub fn expr_floor_ceil(ceil: bool, value: &str) -> Result<String, OracleError> {
-    let value = c_string(value);
-    let mut out = output_buffer();
-    // SAFETY: pointers are valid and output has declared capacity.
-    let status =
-        unsafe { ec_expr_floor_ceil(i32::from(ceil), value.as_ptr(), out.as_mut_ptr(), out.len()) };
-    status_result(status, "expr_floor_ceil")?;
-    Ok(read_output(&out))
+    let value = c_string(value, "expr_floor_ceil", -4)?;
+    text_output("expr_floor_ceil", |out| {
+        // SAFETY: all terminated inputs live through the synchronous call.
+        unsafe { ec_expr_floor_ceil(i32::from(ceil), value.as_ptr(), out) }
+    })
 }
 
 /// Computes one exact Cartesian complex operation.
@@ -732,41 +671,33 @@ pub fn complex_binary(
     left: (&str, &str),
     right: (&str, &str),
 ) -> Result<(String, String), OracleError> {
-    let ar = c_string(left.0);
-    let ai = c_string(left.1);
-    let br = c_string(right.0);
-    let bi = c_string(right.1);
-    let mut real = output_buffer();
-    let mut imag = output_buffer();
-    // SAFETY: all pointers and buffers are valid through the call.
-    let status = unsafe {
-        ec_complex_binary(
-            operation as i32,
-            ar.as_ptr(),
-            ai.as_ptr(),
-            br.as_ptr(),
-            bi.as_ptr(),
-            real.as_mut_ptr(),
-            real.len(),
-            imag.as_mut_ptr(),
-            imag.len(),
-        )
-    };
-    status_result(status, "complex_binary")?;
-    Ok((read_output(&real), read_output(&imag)))
+    let ar = c_string(left.0, "complex_binary", -4)?;
+    let ai = c_string(left.1, "complex_binary", -4)?;
+    let br = c_string(right.0, "complex_binary", -4)?;
+    let bi = c_string(right.1, "complex_binary", -4)?;
+    text_pair("complex_binary", |out| {
+        // SAFETY: all terminated inputs live through the synchronous call.
+        unsafe {
+            ec_complex_binary(
+                operation as i32,
+                ar.as_ptr(),
+                ai.as_ptr(),
+                br.as_ptr(),
+                bi.as_ptr(),
+                out,
+            )
+        }
+    })
 }
 
 /// Computes `re² + im²` with CORE exact rationals.
 pub fn complex_norm_squared(real: &str, imag: &str) -> Result<String, OracleError> {
-    let real = c_string(real);
-    let imag = c_string(imag);
-    let mut out = output_buffer();
-    // SAFETY: all pointers are valid through the call.
-    let status = unsafe {
-        ec_complex_norm_squared(real.as_ptr(), imag.as_ptr(), out.as_mut_ptr(), out.len())
-    };
-    status_result(status, "complex_norm_squared")?;
-    Ok(read_output(&out))
+    let real = c_string(real, "complex_norm_squared", -4)?;
+    let imag = c_string(imag, "complex_norm_squared", -4)?;
+    text_output("complex_norm_squared", |out| {
+        // SAFETY: all terminated inputs live through the synchronous call.
+        unsafe { ec_complex_norm_squared(real.as_ptr(), imag.as_ptr(), out) }
+    })
 }
 
 /// Return a dimension usable by both the unsigned ABI and the native signed
@@ -1110,25 +1041,12 @@ pub fn triangle3_relation(operation: i32, coordinates: &[i64]) -> i32 {
     unsafe { ec_triangle3_relation(operation, coordinates.as_ptr()) }
 }
 
-/// Provide a fixed text buffer to one native computation and read it only
-/// after checking the operation-specific status for failure.
-fn polynomial_output(
-    operation: &'static str,
-    call: impl FnOnce(*mut c_char, usize) -> i32,
-) -> Result<String, OracleError> {
-    let mut out = output_buffer();
-    let out_len = out.len();
-    let status = call(out.as_mut_ptr(), out_len);
-    status_result(status, operation)?;
-    Ok(read_output(&out))
-}
-
 /// Evaluates an ascending-coefficient integer polynomial in CORE.
 pub fn polynomial_eval(coefficients: &[i64], x: i64) -> Result<String, OracleError> {
     assert!(!coefficients.is_empty());
-    polynomial_output("polynomial_eval", |out, out_len| {
-        // SAFETY: coefficient and output buffers match their declared lengths.
-        unsafe { ec_polynomial_eval(coefficients.as_ptr(), coefficients.len(), x, out, out_len) }
+    text_output("polynomial_eval", |out| {
+        // SAFETY: the coefficient slice stays live through synchronous delivery.
+        unsafe { ec_polynomial_eval(coefficients.as_ptr(), coefficients.len(), x, out) }
     })
 }
 
@@ -1147,8 +1065,8 @@ pub fn polynomial_binary_eval(
     x: i64,
 ) -> Result<String, OracleError> {
     assert!(!left.is_empty() && !right.is_empty());
-    polynomial_output("polynomial_binary_eval", |out, out_len| {
-        // SAFETY: all buffers match their declared lengths.
+    text_output("polynomial_binary_eval", |out| {
+        // SAFETY: the input slices cover the declared lengths.
         unsafe {
             ec_polynomial_binary_eval(
                 operation,
@@ -1158,7 +1076,6 @@ pub fn polynomial_binary_eval(
                 right.len(),
                 x,
                 out,
-                out_len,
             )
         }
     })
@@ -1173,17 +1090,10 @@ pub fn polynomial_derivative_eval(
     x: i64,
 ) -> Result<String, OracleError> {
     assert!(!coefficients.is_empty());
-    polynomial_output("polynomial_derivative_eval", |out, out_len| {
-        // SAFETY: coefficient and output buffers match their declared lengths.
+    text_output("polynomial_derivative_eval", |out| {
+        // SAFETY: the coefficient slice stays live through synchronous delivery.
         unsafe {
-            ec_polynomial_derivative_eval(
-                coefficients.as_ptr(),
-                coefficients.len(),
-                order,
-                x,
-                out,
-                out_len,
-            )
+            ec_polynomial_derivative_eval(coefficients.as_ptr(), coefficients.len(), order, x, out)
         }
     })
 }
@@ -1193,17 +1103,10 @@ pub fn polynomial_derivative_eval(
 /// sign and magnitude. A shared factor can hide both discrepancies.
 pub fn polynomial_resultant(left: &[i64], right: &[i64]) -> Result<String, OracleError> {
     assert!(!left.is_empty() && !right.is_empty());
-    polynomial_output("polynomial_resultant", |out, out_len| {
-        // SAFETY: all buffers match their declared lengths.
+    text_output("polynomial_resultant", |out| {
+        // SAFETY: the input slices cover the declared lengths.
         unsafe {
-            ec_polynomial_resultant(
-                left.as_ptr(),
-                left.len(),
-                right.as_ptr(),
-                right.len(),
-                out,
-                out_len,
-            )
+            ec_polynomial_resultant(left.as_ptr(), left.len(), right.as_ptr(), right.len(), out)
         }
     })
 }
@@ -1213,11 +1116,9 @@ pub fn polynomial_resultant(left: &[i64], right: &[i64]) -> Result<String, Oracl
 /// CORE's resultant can itself differ from the Sylvester determinant.
 pub fn polynomial_discriminant(coefficients: &[i64]) -> Result<String, OracleError> {
     assert!(!coefficients.is_empty());
-    polynomial_output("polynomial_discriminant", |out, out_len| {
-        // SAFETY: all buffers match their declared lengths.
-        unsafe {
-            ec_polynomial_discriminant(coefficients.as_ptr(), coefficients.len(), out, out_len)
-        }
+    text_output("polynomial_discriminant", |out| {
+        // SAFETY: the input slices cover the declared lengths.
+        unsafe { ec_polynomial_discriminant(coefficients.as_ptr(), coefficients.len(), out) }
     })
 }
 
@@ -1384,9 +1285,9 @@ pub fn bivariate_eval(
     y: i64,
 ) -> Result<String, OracleError> {
     check_grid(coefficients.len(), x_count, y_count);
-    polynomial_output("bivariate_eval", |out, out_len| {
-        // SAFETY: the coefficient grid and output buffer match declared sizes.
-        unsafe { ec_bivariate_eval(coefficients.as_ptr(), x_count, y_count, x, y, out, out_len) }
+    text_output("bivariate_eval", |out| {
+        // SAFETY: the checked grid outlives the synchronous call.
+        unsafe { ec_bivariate_eval(coefficients.as_ptr(), x_count, y_count, x, y, out) }
     })
 }
 
@@ -1403,8 +1304,8 @@ pub fn bivariate_resultant_eval(
 ) -> Result<String, OracleError> {
     check_grid(left.len(), x_count, y_count);
     check_grid(right.len(), x_count, y_count);
-    polynomial_output("bivariate_resultant", |out, out_len| {
-        // SAFETY: both coefficient grids and output match declared sizes.
+    text_output("bivariate_resultant", |out| {
+        // SAFETY: both checked grids outlive the synchronous call.
         unsafe {
             ec_bivariate_resultant(
                 i32::from(eliminate_y),
@@ -1414,7 +1315,6 @@ pub fn bivariate_resultant_eval(
                 y_count,
                 retained_value,
                 out,
-                out_len,
             )
         }
     })

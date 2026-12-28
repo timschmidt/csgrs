@@ -123,3 +123,79 @@ fn root_pairs_reserve_only_for_real_roots() {
     assert_eq!(one.len(), 1);
     assert_eq!(one.capacity(), 1);
 }
+
+/// Run the native allocation regression as a separate executable so
+/// overriding C++ allocation cannot affect the test harness or profiler.
+#[test]
+fn native_formatting_never_publishes_a_prefix() {
+    use std::path::Path;
+    use std::process::Command;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = Path::new(env!("OUT_DIR"));
+    let binary = out.join(format!("native-text-{}", std::process::id()));
+    let compiled = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "g++".into()))
+        .args(["-std=c++11", "-I"])
+        .arg(root.join("cpp"))
+        .arg(root.join("tests/native_text.cpp"))
+        .arg(out.join("libexactcore_oracle.a"))
+        .args(["-lmpfr", "-lgmp", "-o"])
+        .arg(&binary)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let run = Command::new(&binary).status();
+    std::fs::remove_file(binary).unwrap();
+    assert!(run.unwrap().success());
+}
+
+/// Refuse each Rust allocation in turn. No refusal may commit a partial
+/// string or pair. Permit exactly the input and result copies on retry.
+fn check_text_reservations<T: std::fmt::Debug + PartialEq>(
+    name: &'static str,
+    allocations: usize,
+    query: impl Fn() -> Result<T, exactcore_hyper_comparison::OracleError>,
+    expected: T,
+) {
+    for n in 0..allocations {
+        ALLOW.set(Some(n));
+        let failure = query();
+        assert_eq!(ALLOW.replace(None), None, "{name} allocation {n}");
+        let error = failure.unwrap_err();
+        assert_eq!(error.operation, name);
+        assert_eq!(error.status, -5);
+    }
+    ALLOW.set(Some(allocations));
+    let result = query();
+    assert_eq!(ALLOW.replace(None), Some(0), "{name} allocation count");
+    assert_eq!(result.unwrap(), expected);
+}
+
+/// Cover queries with zero, one, two and four textual inputs and both
+/// result shapes. The fraction and complex queries used to allocate
+/// two 64 KiB buffers and copy each component a second time.
+#[test]
+fn input_and_output_refusals_are_recoverable() {
+    use exactcore_hyper_comparison::{
+        ComplexBinary, complex_binary, polynomial_eval, rational_compare, rational_parts,
+    };
+    check_text_reservations(
+        "polynomial_eval",
+        1,
+        || polynomial_eval(&[3, 2], 1),
+        "5".into(),
+    );
+    check_text_reservations(
+        "rational_parts",
+        3,
+        || rational_parts("7/13"),
+        ("7".into(), "13".into()),
+    );
+    check_text_reservations("rational_compare", 2, || rational_compare("1", "2"), -1);
+    check_text_reservations(
+        "complex_binary",
+        6,
+        || complex_binary(ComplexBinary::Add, ("1", "2"), ("3", "4")),
+        ("4".into(), "6".into()),
+    );
+}

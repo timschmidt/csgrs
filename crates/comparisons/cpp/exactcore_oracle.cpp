@@ -6,7 +6,6 @@
 #include <limits>
 #include <memory>
 #include <new>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -31,19 +30,41 @@
 
 namespace {
 
-template <typename T>
-std::string render(const T &value) {
-    std::ostringstream stream;
-    stream << value;
-    return stream.str();
+// CORE's decimal get_str uses signed int for the GMP buffer length.
+// Check its bounds before narrowing. Stream insertion can swallow a
+// bad_alloc and return a valid-looking prefix of the intended integer.
+std::string render(const CORE::BigInt &value) {
+    if (mpz_sizeinbase(value.mp(), 10) > std::numeric_limits<int>::max() - 2u)
+        throw std::length_error("integer text");
+    return value.get_str();
 }
 
-int write_string(const std::string &value, char *out, std::size_t out_len) {
-    if (out == 0 || out_len == 0 || value.size() + 1 > out_len) {
-        return -2;
+std::string render(const CORE::BigRat &value) {
+    const std::size_t limit = std::numeric_limits<int>::max() - 3u;
+    const std::size_t num = mpz_sizeinbase(mpq_numref(value.mp()), 10);
+    if (num > limit || mpz_sizeinbase(mpq_denref(value.mp()), 10) > limit - num)
+        throw std::length_error("fraction text");
+    return value.get_str();
+}
+
+int publish(OracleTextReceiver out, const std::string &first,
+            const std::string &second = {}) {
+    return out.receive(out.context, first.data(), first.size(),
+                       second.empty() ? nullptr : second.data(), second.size());
+}
+
+template <typename Query>
+int text_query(OracleTextReceiver out, Query query) {
+    if (!out.context || !out.receive) return -1;
+    try {
+        return query();
+    } catch (const std::bad_alloc &) {
+        return -5;
+    } catch (const std::length_error &) {
+        return -6;
+    } catch (...) {
+        return -4;
     }
-    std::memcpy(out, value.c_str(), value.size() + 1);
-    return static_cast<int>(value.size());
 }
 
 CORE::BigRat rational(const char *text) {
@@ -93,6 +114,10 @@ CORE::BiPoly<CORE::BigInt> bivariate(
     const std::int64_t *coefficients,
     std::size_t x_count,
     std::size_t y_count) {
+    const std::size_t limit = std::numeric_limits<int>::max();
+    if (x_count > limit || y_count > limit ||
+        x_count > std::numeric_limits<std::size_t>::max() / sizeof(*coefficients) / y_count)
+        throw std::length_error("coefficient grid");
     std::vector<CORE::Polynomial<CORE::BigInt> > rows;
     rows.reserve(y_count);
     for (std::size_t y = 0; y < y_count; ++y) {
@@ -129,9 +154,8 @@ extern "C" int ec_rational_binary(
     int operation,
     const char *left,
     const char *right,
-    char *out,
-    std::size_t out_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
         const CORE::BigRat a = rational(left);
         const CORE::BigRat b = rational(right);
         CORE::BigRat result;
@@ -146,18 +170,15 @@ extern "C" int ec_rational_binary(
             default: return -1;
         }
         result.canonicalize();
-        return write_string(render(result), out, out_len);
-    } catch (...) {
-        return -4;
-    }
+        return publish(out, render(result));
+    });
 }
 
 extern "C" int ec_rational_unary(
     int operation,
     const char *text,
-    char *out,
-    std::size_t out_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
         const CORE::BigRat value = rational(text);
         CORE::BigRat result;
         switch (operation) {
@@ -170,10 +191,8 @@ extern "C" int ec_rational_unary(
             default: return -1;
         }
         result.canonicalize();
-        return write_string(render(result), out, out_len);
-    } catch (...) {
-        return -4;
-    }
+        return publish(out, render(result));
+    });
 }
 
 extern "C" int ec_rational_compare(const char *left, const char *right) {
@@ -188,21 +207,12 @@ extern "C" int ec_rational_compare(const char *left, const char *right) {
 
 extern "C" int ec_rational_parts(
     const char *text,
-    char *numerator,
-    std::size_t numerator_len,
-    char *denominator,
-    std::size_t denominator_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
         const CORE::BigRat value = rational(text);
-        const int numerator_status =
-            write_string(render(value.numerator()), numerator, numerator_len);
-        if (numerator_status < 0) return numerator_status;
-        const int denominator_status =
-            write_string(render(value.denominator()), denominator, denominator_len);
-        return denominator_status < 0 ? denominator_status : 0;
-    } catch (...) {
-        return -4;
-    }
+        const std::string numerator = render(value.numerator());
+        return publish(out, numerator, render(value.denominator()));
+    });
 }
 
 enum class UnaryStatus { Invalid, ExactZero, Expression };
@@ -340,15 +350,12 @@ extern "C" int ec_expr_sign_unary(int operation, const char *text, std::uint32_t
 extern "C" int ec_expr_floor_ceil(
     int operation,
     const char *text,
-    char *out,
-    std::size_t out_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
         const CORE::Expr value = expression(text);
         const CORE::BigInt result = operation == 0 ? CORE::floor(value) : CORE::ceil(value);
-        return write_string(render(result), out, out_len);
-    } catch (...) {
-        return -4;
-    }
+        return publish(out, render(result));
+    });
 }
 
 extern "C" int ec_complex_binary(
@@ -357,11 +364,8 @@ extern "C" int ec_complex_binary(
     const char *ai,
     const char *br,
     const char *bi,
-    char *real_out,
-    std::size_t real_len,
-    char *imag_out,
-    std::size_t imag_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
         const ComplexT<CORE::BigRat> a(rational(ar), rational(ai));
         const ComplexT<CORE::BigRat> b(rational(br), rational(bi));
         ComplexT<CORE::BigRat> result;
@@ -375,27 +379,20 @@ extern "C" int ec_complex_binary(
                 break;
             default: return -1;
         }
-        const int real_status = write_string(render(result.re()), real_out, real_len);
-        if (real_status < 0) return real_status;
-        const int imaginary_status = write_string(render(result.im()), imag_out, imag_len);
-        return imaginary_status < 0 ? imaginary_status : 0;
-    } catch (...) {
-        return -4;
-    }
+        const std::string real = render(result.re());
+        return publish(out, real, render(result.im()));
+    });
 }
 
 extern "C" int ec_complex_norm_squared(
     const char *real,
     const char *imag,
-    char *out,
-    std::size_t out_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
         const CORE::BigRat re = rational(real);
         const CORE::BigRat im = rational(imag);
-        return write_string(render(re * re + im * im), out, out_len);
-    } catch (...) {
-        return -4;
-    }
+        return publish(out, render(re * re + im * im));
+    });
 }
 
 extern "C" double ec_vector_dot(
@@ -879,15 +876,13 @@ extern "C" int ec_polynomial_eval(
     const std::int64_t *coefficients,
     std::size_t coefficient_count,
     std::int64_t x,
-    char *out,
-    std::size_t out_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
+        if (!coefficients || !coefficient_count) return -1;
         const CORE::Polynomial<CORE::BigInt> value =
             polynomial<CORE::BigInt>(coefficients, coefficient_count);
-        return write_string(render(value.eval(CORE::BigInt(std::to_string(x)))), out, out_len);
-    } catch (...) {
-        return -4;
-    }
+        return publish(out, render(value.eval(CORE::BigInt(std::to_string(x)))));
+    });
 }
 
 extern "C" int ec_polynomial_binary_eval(
@@ -897,9 +892,10 @@ extern "C" int ec_polynomial_binary_eval(
     const std::int64_t *right,
     std::size_t right_count,
     std::int64_t x,
-    char *out,
-    std::size_t out_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
+        if (!left || !right || !left_count || !right_count) return -1;
+        if (right_count > static_cast<std::size_t>(std::numeric_limits<int>::max())) return -6;
         // CORE tests the original divisor's storage degree during pseudo-division
         // even after contracting a copy. Align both degrees and reject zero
         // before reduceStep can be called on an empty polynomial.
@@ -921,10 +917,8 @@ extern "C" int ec_polynomial_binary_eval(
             case 4: result = composeHorner(a, b); break;
             default: return -1;
         }
-        return write_string(render(result.eval(CORE::BigInt(std::to_string(x)))), out, out_len);
-    } catch (...) {
-        return -4;
-    }
+        return publish(out, render(result.eval(CORE::BigInt(std::to_string(x)))));
+    });
 }
 
 extern "C" int ec_polynomial_derivative_eval(
@@ -932,18 +926,16 @@ extern "C" int ec_polynomial_derivative_eval(
     std::size_t coefficient_count,
     std::uint32_t order,
     std::int64_t x,
-    char *out,
-    std::size_t out_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
+        if (!coefficients || !coefficient_count) return -1;
         CORE::Polynomial<CORE::BigInt> value =
             polynomial<CORE::BigInt>(coefficients, coefficient_count);
         // Repeated differentiation stays zero after exhausting the degree.
-        if (order >= coefficient_count) return write_string("0", out, out_len);
+        if (order >= coefficient_count) return publish(out, "0");
         for (std::uint32_t index = 0; index < order; ++index) value.differentiate();
-        return write_string(render(value.eval(CORE::BigInt(std::to_string(x)))), out, out_len);
-    } catch (...) {
-        return -4;
-    }
+        return publish(out, render(value.eval(CORE::BigInt(std::to_string(x)))));
+    });
 }
 
 extern "C" int ec_polynomial_resultant(
@@ -951,33 +943,23 @@ extern "C" int ec_polynomial_resultant(
     std::size_t left_count,
     const std::int64_t *right,
     std::size_t right_count,
-    char *out,
-    std::size_t out_len) {
-    try {
-        return write_string(
-            render(CORE::res(
-                polynomial<CORE::BigInt>(left, left_count),
-                polynomial<CORE::BigInt>(right, right_count))),
-            out,
-            out_len);
-    } catch (...) {
-        return -4;
-    }
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
+        if (!left || !right || !left_count || !right_count) return -1;
+        return publish(out, render(CORE::res(
+            polynomial<CORE::BigInt>(left, left_count),
+            polynomial<CORE::BigInt>(right, right_count))));
+    });
 }
 
 extern "C" int ec_polynomial_discriminant(
     const std::int64_t *coefficients,
     std::size_t coefficient_count,
-    char *out,
-    std::size_t out_len) {
-    try {
-        return write_string(
-            render(CORE::disc(polynomial<CORE::BigInt>(coefficients, coefficient_count))),
-            out,
-            out_len);
-    } catch (...) {
-        return -4;
-    }
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
+        if (!coefficients || !coefficient_count) return -1;
+        return publish(out, render(CORE::disc(polynomial<CORE::BigInt>(coefficients, coefficient_count))));
+    });
 }
 
 extern "C" int ec_polynomial_gcd_degree(
@@ -1095,16 +1077,14 @@ extern "C" int ec_bivariate_eval(
     std::size_t y_count,
     std::int64_t x,
     std::int64_t y,
-    char *out,
-    std::size_t out_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
+        if (!coefficients || !x_count || !y_count) return -1;
         const CORE::BiPoly<CORE::BigInt> value = bivariate(coefficients, x_count, y_count);
         const CORE::BigInt result = value.eval(
             CORE::BigInt(std::to_string(x)), CORE::BigInt(std::to_string(y)));
-        return write_string(render(result), out, out_len);
-    } catch (...) {
-        return -4;
-    }
+        return publish(out, render(result));
+    });
 }
 
 extern "C" int ec_bivariate_resultant(
@@ -1114,18 +1094,15 @@ extern "C" int ec_bivariate_resultant(
     std::size_t x_count,
     std::size_t y_count,
     std::int64_t retained_value,
-    char *out,
-    std::size_t out_len) {
-    try {
+    OracleTextReceiver out) {
+    return text_query(out, [&]() -> int {
+        if (!left || !right || !x_count || !y_count) return -1;
         CORE::BiPoly<CORE::BigInt> a = bivariate(left, x_count, y_count);
         CORE::BiPoly<CORE::BigInt> b = bivariate(right, x_count, y_count);
         const CORE::Polynomial<CORE::BigInt> resultant =
             eliminate_y ? CORE::resY(a, b) : CORE::resX(a, b);
-        return write_string(
-            render(resultant.eval(CORE::BigInt(std::to_string(retained_value)))), out, out_len);
-    } catch (...) {
-        return -4;
-    }
+        return publish(out, render(resultant.eval(CORE::BigInt(std::to_string(retained_value)))));
+    });
 }
 
 extern "C" int ec_empty_circle_triples(

@@ -475,7 +475,7 @@ fn native_unary_zeros_follow_the_exact_input() {
 #[test]
 fn rational_text_must_parse_before_normalization() {
     use exactcore_hyper_comparison::{ComplexBinary, complex_binary, complex_norm_squared};
-    for bad in ["x", "", "1x", "1/", "0/0", "4/00", "7/-0"] {
+    for bad in ["x", "", "1x", "1/", "0/0", "4/00", "7/-0", "1\0", "1\0/2"] {
         assert_eq!(rational_parts(bad).unwrap_err().status, -4, "{bad:?}");
         assert_eq!(rational_compare("0", bad).unwrap_err().status, -2);
         assert_eq!(
@@ -529,4 +529,25 @@ fn native_expression_domain_checks_precede_construction() {
     assert!(expr_binary(ExprBinary::IntegerPower, "1", "1", i64::MIN).is_nan());
     assert_eq!(expr_binary(ExprBinary::IntegerPower, "0", "0", 0), 1.0);
     assert_eq!(expr_unary(ExprUnary::RootN, "-8", 3), -2.0);
+}
+
+/// Round-trip integers across the old 65,535-digit payload boundary.
+/// A paired result must preserve a large second component independently
+/// of its small first component, even when fed back to the one-shot API.
+#[test]
+fn decimal_output_keeps_every_digit_across_the_old_limit() {
+    for digits in [1_000, 65_535, 65_536] {
+        let seven = "7".repeat(digits);
+        let integer = rational_unary(RationalUnary::Absolute, &seven).unwrap();
+        assert_eq!(integer, seven);
+        let fraction = rational_unary(RationalUnary::Reciprocal, &integer).unwrap();
+        assert_eq!(fraction, format!("1/{seven}"));
+        let (num, den) = rational_parts(&fraction).unwrap();
+        assert_eq!(num, "1");
+        assert_eq!(den, seven);
+        assert_eq!(
+            rational_binary(RationalBinary::Multiply, &fraction, &den).unwrap(),
+            "1"
+        );
+    }
 }

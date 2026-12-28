@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Decimal comparison results (27 December 2026)
+
+**Keep the synchronous receiver and checked decimal conversion.** The
+[text review](rustdoc-audit.md#decimal-comparison-results-27-december-2026)
+reproduced partial integer success on allocation failure. Reconsider
+the transfer if the native formatter's signed size limit becomes a
+practical obstacle.
+
+Eight release fixtures against `5718c5b97` returned identical strings.
+Peak requested Rust bytes for the parts of 7/13 fell from 131,080
+to 8. For 3+2x at x=1 they fell from 65,537 to 1. A single output
+saved one allocation and a pair saved two. These figures exclude
+native allocations. Development probe text grew by 4,092 bytes.
+
+Six alternating process pairs on one CPU ran 10,000 checked calls per
+sample during other builds. Median times for those two fixtures changed
+from 6.56 to 0.75 µs and 4.29 to 1.19 µs respectively. The archive
+includes all eight workloads and sample ranges. These probes cover
+small one-shot calls only.
+
 ### Sturm comparison queries (27 December 2026)
 
 **Keep exact bounds and one checked output reservation.** The

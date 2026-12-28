@@ -1,0 +1,85 @@
+// Isolate operator new interposition from the Rust test runner and from
+// the memory profiler. The only permissible success is the full integer.
+#include "exactcore_oracle.h"
+#include <cassert>
+#include <climits>
+#include <cstdlib>
+#include <cstring>
+#include <new>
+
+static int remaining = -1;
+
+void *operator new(std::size_t size) {
+    if (remaining >= 0 && remaining-- == 0) throw std::bad_alloc();
+    if (void *p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+
+void operator delete(void *p) noexcept { std::free(p); }
+// Cover the temporary GMP character arrays as well. Providing both pairs
+// keeps the separate memory profiler object out of this executable.
+void *operator new[](std::size_t size) { return ::operator new(size); }
+void operator delete[](void *p) noexcept { ::operator delete(p); }
+
+struct Expected {
+    const char *first;
+    const char *second;
+    int calls;
+    int status;
+};
+
+extern "C" int check(void *context, const char *first, std::size_t first_len,
+                     const char *second, std::size_t second_len) {
+    Expected &expected = *static_cast<Expected *>(context);
+    ++expected.calls;
+    assert(expected.calls == 1);
+    assert(first && first_len == std::strlen(expected.first));
+    assert(std::memcmp(first, expected.first, first_len) == 0);
+    if (expected.second) {
+        assert(second && second_len == std::strlen(expected.second));
+        assert(std::memcmp(second, expected.second, second_len) == 0);
+    } else {
+        assert(!second && second_len == 0);
+    }
+    return expected.status;
+}
+
+int main() {
+    // Stream growth previously lost all but 15 or 512 of these 1000 digits.
+    char text[1001];
+    std::memset(text, '7', 1000);
+    text[1000] = 0;
+    Expected expected = {text, nullptr, 0, 0};
+    OracleTextReceiver out = {&expected, check};
+    int failures = 0;
+    for (int i = 0; i < 32; ++i) {
+        remaining = i;
+        const int status = ec_rational_unary(1, text, out);
+        remaining = -1;
+        if (status == 0) {
+            assert(expected.calls == 1);
+            break;
+        }
+        assert(status == -5 && expected.calls == 0);
+        ++failures;
+    }
+    assert(failures > 0 && expected.calls == 1);
+
+    // Refusals apply to both components. Retrying must deliver both again.
+    expected = {"3", "1009", 0, 255};
+    assert(ec_rational_parts("3/1009", out) == 255 && expected.calls == 1);
+    expected = {"3", "1000", 0, -5};
+    assert(ec_complex_binary(0, "1", "999", "2", "1", out) == -5 && expected.calls == 1);
+    expected.calls = expected.status = 0;
+    assert(ec_complex_binary(0, "1", "999", "2", "1", out) == 0 && expected.calls == 1);
+    assert(ec_rational_parts("1/2", {nullptr, check}) == -1);
+    assert(ec_rational_parts("1/2", {&expected, nullptr}) == -1);
+    assert(ec_polynomial_eval(nullptr, 1, 0, out) == -1);
+    assert(ec_bivariate_eval(nullptr, 1, 1, 0, 0, out) == -1);
+    const int64_t c = 1;
+    const std::size_t oversized = static_cast<std::size_t>(INT_MAX) + 1;
+    assert(ec_bivariate_resultant(1, &c, nullptr, 1, 1, 0, out) == -1);
+    assert(ec_bivariate_eval(&c, 1, 0, 0, 0, out) == -1);
+    assert(ec_bivariate_eval(&c, oversized, 1, 0, 0, out) == -6);
+    assert(ec_polynomial_binary_eval(3, &c, 1, &c, oversized, 0, out) == -6);
+}

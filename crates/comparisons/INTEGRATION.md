@@ -59,6 +59,29 @@ concurrent deallocation failure. The `memory-profile` feature remains separate
 from timed Criterion measurements. Existing ignored tests are retained known
 contract differences or failures; they do not count as passing comparisons.
 
+## Decimal results
+
+The one-shot oracle formats integers and fractions with CORE's decimal
+conversion after checking its signed buffer length. A failed stream
+insertion can leave a plausible prefix, so the adapter avoids stream
+formatting. [The C receiver](cpp/exactcore_oracle.h) borrows complete
+byte ranges from the same query. For `rational_parts` they hold the
+numerator and denominator. For `complex_binary` they hold the real
+and imaginary parts. All other decimal queries supply one range.
+
+The [Rust adapter](src/text.rs) validates each range, reserves the
+reported length, and returns the owned strings only after a successful
+call with the requested number of components. Work and memory in
+CORE and GMP still depend on the input. Native process aborts cannot
+be caught as Rust errors.
+
+[The storage suite](tests/oracle_storage.rs) compiles and runs
+[a separate executable](tests/native_text.cpp) with the package's
+C++ compiler and oracle archive. It injects allocation failures during
+formatting without changing the allocator in the Rust process.
+[The scalar tests](tests/scalars.rs) round-trip a 65,536-digit result
+through reciprocal, decomposition and multiplication.
+
 ## Empty-circle triples
 
 `empty_circle_triples` borrows the interleaved coordinates of a slice of

@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Decimal comparison results (2026-12-27)
+
+C callers of the standalone comparison oracle now pass an
+`OracleTextReceiver` to every text-producing query. Replace destination
+buffers and lengths with a callback and context. Copy the supplied
+byte ranges during the callback. One call delivers both components
+of a pair. Return zero to accept. A nonzero query status means the
+caller must discard the result. See the
+[C declarations](../crates/comparisons/cpp/exactcore_oracle.h).
+
+Rust callers receive the same string shapes. Embedded NULs now
+follow each query's invalid-input path. Handle −5 for a refused
+allocation and −6 for an unrepresentable native size on text queries.
+The 65,535-byte payload limit is gone. The native decimal conversion
+still requires its buffer length to fit a signed C++ integer.
+
 ## Sturm comparison queries (2026-12-27)
 
 In the standalone comparison crate, handle the `Result` from

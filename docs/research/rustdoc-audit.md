@@ -63561,6 +63561,73 @@ Local evidence branch `rustdoc-oracle-roots-20261227` at
 `cb28b52bea857d9b480168fcf23a2d7a746ffacc` retains `docs/evidence/2026-12-27-oracle-roots`
 (110 files, 350,458 bytes, digest `a65ac01a480b4553c38f330d0e4bcc213d09e17770d98cb98af0b0715a89af20`).
 
+## Decimal comparison results (27 December 2026)
+
+On `5718c5b97` reviewed decimal transport and all thirteen producing
+queries in `crates/comparisons/src/lib.rs`,
+`crates/comparisons/cpp/exactcore_oracle.cpp` and
+`crates/comparisons/cpp/exactcore_oracle.h`. Traced the shared input
+conversion through comparison, expression and fixture callers. Checked
+the one-shot uses in `crates/comparisons/benches/comparable.rs`,
+`crates/comparisons/tests/linear_algebra.rs` and
+`crates/comparisons/tests/polynomial.rs`. Review covers these paths,
+including failure, without qualifying the underlying numerical oracles.
+P6, P28, P30 and P35–37 apply to conversion and complete publication.
+
+**Reproduction.** On the parent, denying a C++ allocation during
+stream formatting of 1,000 sevens returned a successful prefix of
+15 or 512 digits. Both pair writers modified the first destination
+before rejecting a short second destination. Rust aborted in 15
+isolated runs refusing successive allocations in decomposition,
+complex addition and polynomial evaluation. An interior NUL panicked.
+A 65,535-digit payload succeeded while one more digit gave −2.
+Inspection also found an unbounded NUL scan and signed size narrowing
+inside the pinned formatter. No oversized native buffer was constructed.
+
+The [new C interface](../MIGRATIONS.md#decimal-comparison-results-2026-12-27)
+delivers whole byte ranges once. CORE's decimal conversion now has
+an explicit signed capacity check for each representation. Both
+strings are ready before delivery. Reviewed the complete input and
+output helpers in `crates/comparisons/src/text.rs`. Rust checks the
+reported extents, decimal syntax, arity and final status. It reserves
+each copy fallibly and keeps incomplete results private. Numeric
+observation functions still use NaN or an integer failure code.
+Native aborts and total arithmetic costs remain outside the bridge's
+control.
+
+Reviewed `crates/comparisons/tests/oracle_storage.rs`,
+`crates/comparisons/tests/native_text.cpp` and the parsing and
+round-trip cases in `crates/comparisons/tests/scalars.rs`. The native
+test isolates allocation interposition. An initial link conflict with
+the memory profiler required both array and scalar operator pairs.
+The test also exposed an inconsistent null-grid status, fixed before
+construction. A C11 client exercised paired refusal and retry. The
+[transfer notes](../../crates/comparisons/INTEGRATION.md#decimal-results)
+and [eight paired probes](feature-tradeoffs.md#decimal-comparison-results-27-december-2026)
+record caller obligations and costs.
+
+**Checks.** Verified 85 pinned CORE files at `e9b4e4af4` and MPFR
+4.2.2 development inputs. Serial tests passed 122 with 13 ignored by
+default and 162 with 18 ignored under all features. The release
+subset passed 76 with four ignored. Ran 417 comparable benchmark
+smoke cases, 26 comparison tooling tests including the optimized
+repeat, standalone all-feature all-target Clippy with warnings denied,
+and repository and standalone formatting checks. Full CI remains waived.
+
+Nightly Rustdoc checked 360 library declarations, 21 fields,
+30 private and 23 public derived methods and links on 270 private
+and 133 public pages. JSON covered 371 test-mode library declarations,
+four integration binaries and 22 benchmark declarations. Expanded
+registrations matched 39 library and 55 integration tests. Passed
+15 Rustdoc and 14 interval tool tests. The inventory counted 1,265
+documented block locals and 101,465 literal comments among 103,261
+parsed declarations. Another 1,793 modules used inner documentation
+and three included READMEs. Semantic review remains open.
+
+Local evidence branch `rustdoc-oracle-text-20261227` at
+`ae01bbb4c4a0034537f641e419ddb8c06a184d5d` retains `docs/evidence/2026-12-27-oracle-text`
+(106 files, 284,530 bytes, digest `23e6f7021feda57b23e0339842e24c62e1f147edf11298d1582e48bedbe6049c`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -63571,10 +63638,10 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [the Sturm review](#sturm-comparison-queries-27-december-2026)
-into `output_buffer`, `read_output` and their callers in
-`crates/comparisons/src/lib.rs`. Check allocation refusal, text bounds,
-terminators and atomic publication of paired outputs.
+actually run for each adapter. Follow [decimal transfers](#decimal-comparison-results-27-december-2026)
+into the vector and matrix operations in `crates/comparisons/src/lib.rs`.
+Check allocation refusal, matrix dimensions, native integer conversions,
+projection names and the treatment of zero and singular matrices.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check
