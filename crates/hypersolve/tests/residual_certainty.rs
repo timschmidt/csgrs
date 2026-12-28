@@ -152,12 +152,12 @@ fn interval_box_facades_preserve_residual_uncertainty() {
                     let report = certify_interval_box_candidate(
                         &problem.analyze(),
                         &EvaluationContext::default(),
-                        &[],
+                        vec![],
                         package,
                         policy,
                     );
-                    assert_eq!(report.status, IntervalBoxCertificationStatus::Unknown);
-                    let inner = report.certification.as_ref().unwrap();
+                    assert_eq!(report.status(), IntervalBoxCertificationStatus::Unknown);
+                    let inner = report.certification().unwrap();
                     assert_eq!(inner.certified_satisfied_rows, 0);
                     assert_eq!(inner.certified_violation_rows, 0);
                     assert_eq!(inner.bounded_unknown_rows, 1);

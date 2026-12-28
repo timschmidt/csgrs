@@ -1051,9 +1051,6 @@ pub use hyperlimit::classify_real_sign as classify_real_sign_predicate;
 /// when consuming equality, especially on the approximate terminal path.
 ///
 pub use hyperlimit::compare_reals as compare_real_predicate;
-/// Identifies invalid inputs to affine variable-box certification.
-///
-pub use interval::AffineIntervalError;
 /// Records an attempted uniqueness proof for a square affine system on a box.
 ///
 pub use interval::AffineKrawczykReport;
@@ -1069,9 +1066,12 @@ pub use interval::IntervalBoxCertificationPackage;
 /// Keeps the supplied variable radii alongside the box certification outcome.
 ///
 pub use interval::IntervalBoxCertificationReport;
-/// Distinguishes proven residual results from uncertainty and invalid box input.
+/// Distinguishes whole-box evidence, an inconclusive replay and a typed failure.
 ///
 pub use interval::IntervalBoxCertificationStatus;
+/// Preserves radius, center binding and work failures for interval proofs.
+///
+pub use interval::IntervalBoxError;
 /// Preserves pivot evidence, scalar failure or work denial for square box proofs.
 ///
 pub use interval::KrawczykSystemError;
@@ -1087,9 +1087,6 @@ pub use interval::MultivariateQuadraticKrawczykStatus;
 /// Records the image bounds used to check one variable's inclusion.
 ///
 pub use interval::MultivariateQuadraticKrawczykVariable;
-/// Identifies quadratic interval input, proof and resource failures.
-///
-pub use interval::QuadraticIntervalError;
 /// Collects per-row attempts to prove a unique quadratic root.
 ///
 pub use interval::QuadraticKrawczykReport;

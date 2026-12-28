@@ -6959,7 +6959,7 @@ proptest! {
         let report = certify_interval_box_candidate(
             &problem.analyze(),
             &context_from_problem(&problem),
-            &[VariableBall {
+            vec![VariableBall {
                 symbol: SymbolId(0),
                 radius: Real::from(radius),
             }],
@@ -6969,7 +6969,7 @@ proptest! {
         let delta = (center - target).abs();
 
         prop_assert_eq!(
-            report.status,
+            report.status(),
             if delta == 0 && radius == 0 {
                 IntervalBoxCertificationStatus::Certified
             } else if delta > radius {
@@ -6978,8 +6978,8 @@ proptest! {
                 IntervalBoxCertificationStatus::Unknown
             }
         );
-        prop_assert_eq!(report.variable_balls.len(), 1);
-        prop_assert!(report.certification.is_some());
+        prop_assert_eq!(report.variable_balls().len(), 1);
+        prop_assert!(report.certification().is_some());
     }
 
     /// Build two diagonal affine equations with known integer roots. Verify each signed Krawczyk

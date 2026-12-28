@@ -123,10 +123,11 @@ pub fn check(input: [u8; 11]) {
         + c.abs() * dy * dy;
     let must_decide = radius == 0 || center.abs() > radius;
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let report = certify_interval_box_candidate(&analysis, &ctx, &balls, package, policy);
-        assert_eq!(report.package, package);
-        assert_eq!(report.variable_balls, balls);
-        let proof = report.certification.unwrap();
+        let report =
+            certify_interval_box_candidate(&analysis, &ctx, balls.to_vec(), package, policy);
+        assert_eq!(report.package(), package);
+        assert_eq!(report.variable_balls(), balls);
+        let proof = report.certification().unwrap();
         let [row] = proof.rows.as_slice() else {
             panic!("expected one conic row")
         };
@@ -180,7 +181,7 @@ pub fn check(input: [u8; 11]) {
             }
             ref other => panic!("missing whole-box receipt for {coeffs:?}: {other:?}"),
         };
-        assert_eq!(report.status, expected);
+        assert_eq!(report.status(), expected);
         assert_eq!(
             proof.certified_satisfied_rows,
             usize::from(expected == Status::Certified)

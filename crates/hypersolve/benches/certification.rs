@@ -7808,7 +7808,7 @@ fn certification(c: &mut Criterion) {
             certify_interval_box_candidate(
                 &quadratic_analysis,
                 &quadratic_context,
-                &[VariableBall {
+                vec![VariableBall {
                     symbol: SymbolId(0),
                     radius: r(1),
                 }],

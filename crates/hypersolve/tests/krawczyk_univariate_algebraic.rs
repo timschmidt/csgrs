@@ -249,7 +249,7 @@ fn invalid_box_cannot_create_a_constraint_in_an_empty_problem() {
         .unwrap_err();
         assert_eq!(
             report,
-            hypersolve::QuadraticIntervalError::NegativeVariableRadius {
+            hypersolve::IntervalBoxError::NegativeVariableRadius {
                 symbol: SymbolId(19)
             }
         );
@@ -396,7 +396,7 @@ fn scalar_proof_derivative_distinguishes_zero_from_an_unresolved_nonzero() {
 #[test]
 fn scalar_proof_denial_precedes_publication() {
     use hypersolve::{
-        QuadraticIntervalError, certify_univariate_quadratic_alpha,
+        IntervalBoxError, certify_univariate_quadratic_alpha,
         work_budget::{
             CancellationToken, WorkBudget, WorkKind, consume, exhaustion, with_budget,
             with_cancellable_budget,
@@ -414,7 +414,7 @@ fn scalar_proof_denial_precedes_publication() {
                 let receipt = exhaustion().unwrap();
                 let k = certify_univariate_quadratic_krawczyk_box(&a, &ctx, &bounds, policy)
                     .unwrap_err();
-                assert_eq!(k, QuadraticIntervalError::WorkDenied(receipt));
+                assert_eq!(k, IntervalBoxError::WorkDenied(receipt));
                 assert_eq!(
                     std::error::Error::source(&k).unwrap().downcast_ref(),
                     Some(&receipt)

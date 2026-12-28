@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Whole-box replay and radius storage (28 December 2026)
+
+Keep the typed interval failures and read-only report. The report takes
+ownership of the supplied vector. An initial trial also copied each
+radius into the validation table. Peak requested bytes rose from 828
+to 884 for one variable and from 2,576 to 3,024 for eight. Borrowing
+the radii and reusing the table for the final verdict avoided that growth.
+
+Nine alternating optimized pairs on shared logical CPU 3 compared
+`bc29d77e6` with this change. Each batch examined 30,000 nonnegative
+constraints over origin-centered unit boxes under strict policy.
+Rows were 3 + xᵢ, 3 + xᵢ² or 3 + xᵢx₀. With one variable the last
+two expressions coincide. Both clients started from prepared slices,
+materialized owned reports, checked the verdict and row proofs, and
+dropped the reports. Values show requested bytes per call, peak extra
+live requested bytes and median batch time.
+
+| Package | Variables | Bytes before → after | Peak before → after | µs before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Affine | 1 | 1,160 → 756 | 828 → 724 | 50,441 → 49,174 |
+| Univariate | 1 | 1,128 → 724 | 828 → 724 | 54,445 → 50,956 |
+| Multivariate | 1 | 1,372 → 968 | 828 → 724 | 61,891 → 58,599 |
+| Affine | 8 | 7,340 → 5,292 | 2,576 → 2,384 | 140,390 → 135,823 |
+| Univariate | 8 | 6,572 → 4,524 | 2,576 → 2,384 | 47,655 → 44,758 |
+| Multivariate | 8 | 8,524 → 6,476 | 2,576 → 2,384 | 62,713 → 60,098 |
+
+Timing ranges overlap. Recheck mixed sparse boxes and repeated symbols
+before generalizing. Analysis, allocator metadata and stack are excluded.
+The development timing and diagnostic binaries grew 17,720 and 6,224
+bytes respectively. These figures establish no shipped size bound.
+[Checks and evidence](rustdoc-audit.md#whole-box-replay-and-radius-diagnostics-28-december-2026)
+
 ### Univariate proof batches (28 December 2026)
 
 Keep the read-only alpha and Krawczyk reports. Dropping rows could

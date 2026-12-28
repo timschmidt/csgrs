@@ -100,128 +100,121 @@ pub enum IntervalBoxCertificationPackage {
     MultivariateQuadratic,
 }
 
-/// Status for an interval-box certification report.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// Verdict for the whole variable box or the reason no replay was published.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IntervalBoxCertificationStatus {
-    /// The interval-box replay completed and every active row was certified
-    /// satisfied.
+    /// Every active row holds throughout the box. Requires at least one active row.
     Certified,
-    /// The interval-box replay completed and at least one active row was
-    /// certified violated.
+    /// At least one active row is violated throughout the box.
     Violation,
-    /// The interval-box replay completed but at least one active row remained
-    /// explicitly unknown.
+    /// Replay completed without proving either verdict. This includes
+    /// empty active sets and point evidence on varying coordinates.
     Unknown,
-    /// The supplied variable balls or retained residual package were invalid
-    /// for this proof stage.
-    InvalidInput,
+    /// Validation, enclosure construction or work admission failed.
+    Failed(
+        /// Original failure from the selected package or work scope.
+        IntervalBoxError,
+    ),
 }
 
-/// Report-bearing interval-box certification payload.
+/// Immutable record of the requested box and its proof attempt.
 ///
-/// This wrapper retains the exact variable-ball inputs alongside the ordinary
-/// candidate-certification report. It exists for cross-crate replay surfaces:
-/// physics, circuit, path, and packing crates can pass local candidate boxes
-/// through `hypersolve` without losing the proof payload that bounded the
-/// candidate. The interval shape follows Moore's interval arithmetic
-/// formulation, while the retained report/evidence boundary follows the exact
-/// exact-object model; see classical interval analysis, and the exact-decision discipline.
+/// A replay may contain center-only evidence. Use [`Self::status`] for the
+/// whole-box verdict. Retain the original problem and candidate separately
+/// to repeat the computation.
+///
+/// ```compile_fail,E0616
+/// fn change_box(mut report: hypersolve::IntervalBoxCertificationReport) {
+///     report.variable_balls.clear();
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct IntervalBoxCertificationReport {
-    /// Retained residual package used for the proof attempt.
-    pub package: IntervalBoxCertificationPackage,
-    /// Exact variable balls supplied by the caller.
-    pub variable_balls: Vec<VariableBall>,
-    /// Candidate replay, including any point-only rows. Use the outer status
-    /// for the verdict on the entire box.
-    pub certification: Option<crate::CandidateCertificationReport>,
-    /// Final report status.
-    pub status: IntervalBoxCertificationStatus,
-    /// Compact invalid-input or uncertainty reason.
-    pub message: Option<String>,
+    /// Selected enclosure rules.
+    package: IntervalBoxCertificationPackage,
+    /// Input order and duplicate entries are preserved even after failure.
+    variable_balls: Vec<VariableBall>,
+    /// Completed replay, absent exactly when the attempt failed.
+    certification: Option<crate::CandidateCertificationReport>,
+    /// Whole-box conclusion or typed failure for this replay.
+    status: IntervalBoxCertificationStatus,
 }
 
-/// Errors that make affine interval certification invalid.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AffineIntervalError {
-    /// One supplied variable radius was proved negative.
-    NegativeVariableRadius {
-        /// Symbol whose radius was invalid.
-        symbol: SymbolId,
-    },
-    /// A supplied variable radius sign was unresolved under the caller policy.
-    UnknownVariableRadiusSign {
-        /// Symbol whose radius was undecided.
-        symbol: SymbolId,
-    },
-    /// A coefficient sign was not certifiable, so `|coefficient|` could not be
-    /// formed without an approximate branch.
-    UnknownCoefficientSign {
-        /// Source constraint index.
-        constraint_index: usize,
-        /// Variable column in source-problem order.
-        variable_column: usize,
-    },
+impl IntervalBoxCertificationReport {
+    /// Enclosure rules selected by the caller.
+    pub fn package(&self) -> IntervalBoxCertificationPackage {
+        self.package
+    }
+
+    /// Borrow the original radius requests before coalescing repeated symbols.
+    pub fn variable_balls(&self) -> &[VariableBall] {
+        &self.variable_balls
+    }
+
+    /// Borrow the active-row evidence, including any point-only or uncertain rows.
+    /// A failed attempt returns no partial replay.
+    pub fn certification(&self) -> Option<&crate::CandidateCertificationReport> {
+        self.certification.as_ref()
+    }
+
+    /// Read the whole-box verdict without extrapolating a point result.
+    pub fn status(&self) -> IntervalBoxCertificationStatus {
+        self.status
+    }
 }
 
-/// Input, proof or resource failure during quadratic interval certification.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum QuadraticIntervalError {
-    /// The univariate Krawczyk batch stopped before publishing any rows.
+/// Failure before a complete interval replay or univariate Krawczyk batch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IntervalBoxError {
+    /// The active scope cancelled or denied work before publication.
     WorkDenied(
-        /// Original cancellation or exhaustion receipt from the active scope.
+        /// First denial recorded by the work scope.
         BudgetExceeded,
     ),
-    /// One supplied variable radius was proved negative.
+    /// One supplied radius was proved strictly negative.
     NegativeVariableRadius {
-        /// Symbol whose radius was invalid.
+        /// Symbol associated with the rejected radius.
         symbol: SymbolId,
     },
-    /// A supplied variable radius sign was unresolved under the caller policy.
+    /// The radius sign remains open. Its mathematical validity is unknown.
     UnknownVariableRadiusSign {
-        /// Symbol whose radius was undecided.
+        /// Symbol whose radius requires a sign proof.
         symbol: SymbolId,
+        /// Request and stage from the comparison with zero.
+        reason: PredicateRefinement,
     },
-    /// The candidate did not bind the variable used by a quadratic row.
+    /// A quadratic Taylor enclosure needed a missing center coordinate.
     UnboundCandidateSymbol {
         /// Symbol required by the quadratic form.
         symbol: SymbolId,
     },
-    /// A coefficient, derivative, or Taylor term sign was not certifiable, so
-    /// an absolute value could not be formed without an approximate branch.
-    UnknownMagnitudeSign {
-        /// Source constraint index.
-        constraint_index: usize,
-    },
 }
 
-impl std::fmt::Display for QuadraticIntervalError {
-    /// Identify the offending symbol or source constraint in the interval diagnostic.
+impl std::fmt::Display for IntervalBoxError {
+    /// Identify the input or work scope that stopped the attempt.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::WorkDenied(receipt) => receipt.fmt(f),
             Self::NegativeVariableRadius { symbol } => {
                 write!(f, "negative variable radius for symbol {symbol:?}")
             }
-            Self::UnknownVariableRadiusSign { symbol } => {
-                write!(f, "unknown variable radius sign for symbol {symbol:?}")
-            }
+            Self::UnknownVariableRadiusSign { symbol, reason } => write!(
+                f,
+                "unknown variable radius sign for symbol {symbol:?} ({reason})"
+            ),
             Self::UnboundCandidateSymbol { symbol } => {
                 write!(f, "unbound candidate symbol {symbol:?}")
             }
-            Self::UnknownMagnitudeSign { constraint_index } => write!(
-                f,
-                "unknown interval magnitude sign at constraint {constraint_index}"
-            ),
         }
     }
 }
 
-impl std::error::Error for QuadraticIntervalError {
-    /// Expose a work denial for callers that inspect the error chain.
+impl std::error::Error for IntervalBoxError {
+    /// Preserve the scope receipt or predicate diagnostic for error-chain consumers.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::WorkDenied(receipt) => Some(receipt),
+            Self::UnknownVariableRadiusSign { reason, .. } => Some(reason),
             _ => None,
         }
     }
@@ -544,8 +537,6 @@ pub enum MultivariateQuadraticKrawczykStatus {
         /// Failure retained from the square-system proof.
         KrawczykSystemError,
     ),
-    /// An exact magnitude needed by the Krawczyk bound was undecidable.
-    UnknownMagnitude,
     /// A Krawczyk image coordinate was not proved inside its variable ball.
     ImageOutsideBox {
         /// Symbol whose image bound exceeded the supplied radius.
@@ -633,34 +624,52 @@ impl MultivariateQuadraticKrawczykReport {
 /// retained affine forms, this computes an exact residual ball and asks
 /// `hyperlimit` to certify the whole ball sign. Missing variable radii are
 /// treated as exact zero-radius variables.
+///
+/// Every supplied radius must be certified nonnegative. The last valid
+/// radius per symbol applies. A denied scope returns its original receipt.
+/// Rows without an applicable enclosure may retain only center evidence.
+/// Use [`certify_interval_box_candidate`] for a verdict over the entire box.
 pub fn certify_affine_interval_candidate(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
     variable_balls: &[VariableBall],
     policy: PredicatePolicy,
-) -> Result<crate::CandidateCertificationReport, AffineIntervalError> {
-    let radius_by_symbol = validate_variable_balls(variable_balls)?;
+) -> Result<crate::CandidateCertificationReport, IntervalBoxError> {
+    let radii = validate_variable_balls(variable_balls)?;
+    affine_interval_rows(analysis, context, &radii, policy)
+}
+
+/// Construct affine residual balls using the validated symbol table.
+/// Keep source order and address only active rows in the replay.
+fn affine_interval_rows(
+    analysis: &ProblemAnalysis<'_>,
+    context: &EvaluationContext,
+    radius_by_symbol: &HashMap<SymbolId, &Real>,
+    policy: PredicatePolicy,
+) -> Result<crate::CandidateCertificationReport, IntervalBoxError> {
     let mut residual_balls = Vec::new();
     let mut active_row = 0_usize;
 
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
+        check_work().map_err(IntervalBoxError::WorkDenied)?;
         if !constraint.active {
             continue;
         }
         if let Some(affine) = &analysis.affine_residuals()[constraint_index] {
-            let radius = affine_box_radius(analysis, affine, &radius_by_symbol);
+            let radius = affine_box_radius(analysis, affine, radius_by_symbol);
             residual_balls.push(CandidateResidualBall { active_row, radius });
         }
         active_row += 1;
     }
 
-    if residual_balls.is_empty() {
-        return Ok(certify_candidate(analysis, context));
-    }
-    Ok(
+    let report = if residual_balls.is_empty() {
+        certify_candidate(analysis, context)
+    } else {
         certify_candidate_with_residual_balls(analysis, context, &residual_balls, policy)
-            .expect("ball ordinals come from the same active constraint traversal"),
-    )
+            .expect("ball ordinals come from the same active constraint traversal")
+    };
+    check_work().map_err(IntervalBoxError::WorkDenied)?;
+    Ok(report)
 }
 
 /// Sum absolute coefficients times the corresponding variable radii in source column order.
@@ -668,12 +677,12 @@ pub fn certify_affine_interval_candidate(
 fn affine_box_radius(
     analysis: &ProblemAnalysis<'_>,
     affine: &crate::AffineResidual,
-    radius_by_symbol: &HashMap<SymbolId, Real>,
+    radius_by_symbol: &HashMap<SymbolId, &Real>,
 ) -> Real {
     let mut radius = Real::zero();
     for (column, coefficient) in affine.coefficients().iter().enumerate() {
         let variable = &analysis.problem().variables[column];
-        let Some(variable_radius) = radius_by_symbol.get(&variable.symbol) else {
+        let Some(&variable_radius) = radius_by_symbol.get(&variable.symbol) else {
             continue;
         };
         let coefficient_abs = abs_real(coefficient);
@@ -684,18 +693,25 @@ fn affine_box_radius(
 
 /// Certify a candidate interval box and retain the proof payload.
 ///
-/// This is a report-oriented facade over the existing affine and quadratic
-/// interval certifiers. It is intentionally conservative: invalid variable
-/// radii, missing candidate bindings, and undecided magnitudes become explicit
-/// `InvalidInput` reports rather than panics or primitive-float fallbacks.
+/// The report takes ownership of the radius list and retains its exact
+/// order even on failure. Every radius must be certified nonnegative.
+/// The final entry for each symbol applies. Omitted coordinates are fixed.
+/// A proved negative, an unresolved sign and a missing Taylor center
+/// produce distinct [`IntervalBoxError`] values.
+///
+/// Work denial takes precedence at entry and before publication. Polls
+/// during validation and row construction are cooperative. They do not
+/// interrupt scalar operations or charge for arithmetic or storage.
 ///
 /// # Current proof coverage
 ///
 /// The aggregate status uses only evidence that covers the whole box. A
 /// certified violation needs box evidence on at least one row, and universal
 /// satisfaction needs it on every active row. Both quadratic packages enclose
-/// varying affine rows over the box. Rows checked only at the center remain in
-/// the retained replay but cannot decide the aggregate.
+/// varying affine rows over the box. A point verdict covers a row when
+/// all its dependencies are fixed or the retained affine form has a
+/// structurally zero image radius. Otherwise a center-only verdict stays
+/// in the replay without proving the row throughout the box.
 ///
 /// The affine package encloses the half-space residual below. Its center `x = 1`
 /// satisfies the constraint, while the box `[-1, 3]` contains both signs.
@@ -715,57 +731,47 @@ fn affine_box_radius(
 /// let report = certify_interval_box_candidate(
 ///     &problem.analyze(),
 ///     &context_from_problem(&problem),
-///     &[VariableBall { symbol: x, radius: 2.into() }],
+///     vec![VariableBall { symbol: x, radius: 2.into() }],
 ///     IntervalBoxCertificationPackage::Affine,
 ///     PredicatePolicy::STRICT,
 /// );
-/// assert_eq!(report.status, IntervalBoxCertificationStatus::Unknown);
-/// assert!(report.certification.unwrap().has_only_uncertainty());
+/// assert_eq!(report.status(), IntervalBoxCertificationStatus::Unknown);
+/// assert!(report.certification().unwrap().has_only_uncertainty());
 /// ```
 pub fn certify_interval_box_candidate(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
-    variable_balls: &[VariableBall],
+    variable_balls: Vec<VariableBall>,
     package: IntervalBoxCertificationPackage,
     policy: PredicatePolicy,
 ) -> IntervalBoxCertificationReport {
-    let result = match package {
-        IntervalBoxCertificationPackage::Affine => {
-            certify_affine_interval_candidate(analysis, context, variable_balls, policy)
-                .map_err(interval_box_affine_error_message)
-        }
-        IntervalBoxCertificationPackage::UnivariateQuadratic => {
-            certify_quadratic_interval_candidate(analysis, context, variable_balls, policy)
-                .map_err(|error| error.to_string())
-        }
-        IntervalBoxCertificationPackage::MultivariateQuadratic => {
-            certify_multivariate_quadratic_interval_candidate(
-                analysis,
-                context,
-                variable_balls,
-                policy,
-            )
-            .map_err(|error| error.to_string())
-        }
-    };
-    match result {
-        Ok(certification) => {
-            let status = interval_box_status(analysis, variable_balls, &certification);
-            IntervalBoxCertificationReport {
-                package,
-                variable_balls: variable_balls.to_vec(),
-                certification: Some(certification),
-                status,
-                message: None,
+    let result = validate_variable_balls(&variable_balls).and_then(|radii| {
+        let certification = match package {
+            IntervalBoxCertificationPackage::Affine => {
+                affine_interval_rows(analysis, context, &radii, policy)
             }
-        }
-        Err(message) => IntervalBoxCertificationReport {
-            package,
-            variable_balls: variable_balls.to_vec(),
-            certification: None,
-            status: IntervalBoxCertificationStatus::InvalidInput,
-            message: Some(message),
-        },
+            IntervalBoxCertificationPackage::UnivariateQuadratic => {
+                quadratic_interval_rows(analysis, context, &radii, policy)
+            }
+            IntervalBoxCertificationPackage::MultivariateQuadratic => {
+                multivariate_quadratic_interval_rows(analysis, context, &radii, policy)
+            }
+        }?;
+        let status = interval_box_status(analysis, &radii, &certification);
+        Ok((status, certification))
+    });
+    let (status, certification) = match check_work()
+        .map_err(IntervalBoxError::WorkDenied)
+        .and(result)
+    {
+        Ok((status, certification)) => (status, Some(certification)),
+        Err(error) => (IntervalBoxCertificationStatus::Failed(error), None),
+    };
+    IntervalBoxCertificationReport {
+        package,
+        variable_balls,
+        certification,
+        status,
     }
 }
 
@@ -773,18 +779,13 @@ pub fn certify_interval_box_candidate(
 /// satisfaction requires box evidence on every active row.
 fn interval_box_status(
     analysis: &ProblemAnalysis<'_>,
-    variable_balls: &[VariableBall],
+    radius_by_symbol: &HashMap<SymbolId, &Real>,
     certification: &crate::CandidateCertificationReport,
 ) -> IntervalBoxCertificationStatus {
     let has_violation = certification.has_certified_violation();
     if !has_violation && !certification.all_satisfied() {
         return IntervalBoxCertificationStatus::Unknown;
     }
-    // Later bindings of a symbol take precedence, as in the variable lookup below.
-    let radius_by_symbol: HashMap<SymbolId, Real> = variable_balls
-        .iter()
-        .map(|ball| (ball.symbol, ball.radius.clone()))
-        .collect();
     let active_constraints = analysis.constraints().iter().filter(|facts| facts.active);
     for (row, facts) in certification.rows.iter().zip(active_constraints) {
         if has_violation && !row.status.is_certified_violation() {
@@ -798,7 +799,7 @@ fn interval_box_status(
             .get(row.constraint_index)
             .and_then(Option::as_ref)
             .is_some_and(|affine| {
-                affine_box_radius(analysis, affine, &radius_by_symbol).definitely_zero()
+                affine_box_radius(analysis, affine, radius_by_symbol).definitely_zero()
             });
         let covers_box = constant_over_box
             || matches!(
@@ -806,13 +807,11 @@ fn interval_box_status(
                 crate::CertifiedCandidateStatus::BallCertified { .. }
             )
             || facts.residual.dependencies.iter().all(|symbol| {
-                variable_balls
-                    .iter()
-                    .rev()
-                    .find(|ball| ball.symbol == *symbol)
-                    .is_none_or(|ball| match ball.radius.immediate_sign() {
+                radius_by_symbol
+                    .get(symbol)
+                    .is_none_or(|radius| match radius.immediate_sign() {
                         Some(sign) => sign == RealSign::Zero,
-                        None => variable_radius_sign(&ball.radius) == Some(Ordering::Equal),
+                        None => variable_radius_sign(radius) == Ok(Ordering::Equal),
                     })
             });
         if has_violation && covers_box {
@@ -1031,20 +1030,20 @@ pub fn certify_affine_krawczyk_box(
 /// or contraction comparison cannot establish a unique root.
 ///
 /// Every supplied radius must have a certified nonnegative sign. A negative or
-/// undecided radius returns a [`QuadraticIntervalError`] before row examination.
+/// undecided radius returns a [`IntervalBoxError`] before row examination.
 /// Every occurrence is checked. The last radius per symbol applies.
 /// With valid radii, each active constraint receives its own result in source order.
 /// A failed Newton step preserves both point measurements. Separate successful
 /// rows may enclose different roots.
 ///
 /// A prior work denial takes precedence at entry. Polls between radii and
-/// rows and before publication return [`QuadraticIntervalError::WorkDenied`]
+/// rows and before publication return [`IntervalBoxError::WorkDenied`]
 /// with the scope receipt and discard partial rows. Polling neither charges
 /// arithmetic units nor interrupts an individual scalar operation.
 ///
 /// ```
 /// use hypersolve::{certify_univariate_quadratic_krawczyk_box, Constraint, EvaluationContext,
-///     Expr, PredicatePolicy, Problem, QuadraticIntervalError, QuadraticKrawczykStatus, VariableBall};
+///     Expr, PredicatePolicy, Problem, IntervalBoxError, QuadraticKrawczykStatus, VariableBall};
 ///
 /// let mut problem = Problem::default();
 /// let x = problem.add_variable("x", 2.into()).into();
@@ -1059,20 +1058,20 @@ pub fn certify_affine_krawczyk_box(
 /// let report = certify_univariate_quadratic_krawczyk_box(&analysis, &candidate, &balls, PredicatePolicy::STRICT)?;
 /// assert_eq!(report.rows()[0].status, QuadraticKrawczykStatus::CertifiedUniqueRoot);
 /// assert_eq!(report.rows()[0].residual, Some(0.into()));
-/// # Ok::<(), QuadraticIntervalError>(())
+/// # Ok::<(), IntervalBoxError>(())
 /// ```
 pub fn certify_univariate_quadratic_krawczyk_box(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
     variable_balls: &[VariableBall],
     policy: PredicatePolicy,
-) -> Result<QuadraticKrawczykReport, QuadraticIntervalError> {
-    check_work().map_err(QuadraticIntervalError::WorkDenied)?;
+) -> Result<QuadraticKrawczykReport, IntervalBoxError> {
+    check_work().map_err(IntervalBoxError::WorkDenied)?;
     let radius_by_symbol = validate_quadratic_krawczyk_variable_balls(variable_balls, policy)?;
     let mut rows = Vec::with_capacity(analysis.facts().active_constraint_count);
 
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
-        check_work().map_err(QuadraticIntervalError::WorkDenied)?;
+        check_work().map_err(IntervalBoxError::WorkDenied)?;
         if !constraint.active {
             continue;
         }
@@ -1091,7 +1090,7 @@ pub fn certify_univariate_quadratic_krawczyk_box(
             continue;
         };
         let symbol = quadratic.symbol();
-        let radius = radius_by_symbol.get(&symbol);
+        let radius = radius_by_symbol.get(&symbol).copied();
         let Some(candidate) = context.bindings().get(&symbol) else {
             rows.push(QuadraticKrawczykRow {
                 symbol: Some(symbol),
@@ -1132,7 +1131,7 @@ pub fn certify_univariate_quadratic_krawczyk_box(
         rows.push(row);
     }
 
-    check_work().map_err(QuadraticIntervalError::WorkDenied)?;
+    check_work().map_err(IntervalBoxError::WorkDenied)?;
     Ok(QuadraticKrawczykReport { rows })
 }
 
@@ -1437,38 +1436,45 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
 /// treated as zero-radius variables. Retained affine rows use their exact linear
 /// image over the same box, so callers can use this as a strict point
 /// replay with optional local proof radii.
+///
+/// Every supplied radius must be certified nonnegative. The last valid
+/// radius per symbol applies. A denied scope returns its original receipt.
+/// Rows without an applicable enclosure may retain only center evidence.
+/// Use [`certify_interval_box_candidate`] for a verdict over the entire box.
 pub fn certify_quadratic_interval_candidate(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
     variable_balls: &[VariableBall],
     policy: PredicatePolicy,
-) -> Result<crate::CandidateCertificationReport, QuadraticIntervalError> {
-    let radius_by_symbol =
-        validate_variable_balls(variable_balls).map_err(|error| match error {
-            AffineIntervalError::NegativeVariableRadius { symbol } => {
-                QuadraticIntervalError::NegativeVariableRadius { symbol }
-            }
-            AffineIntervalError::UnknownVariableRadiusSign { symbol } => {
-                QuadraticIntervalError::UnknownVariableRadiusSign { symbol }
-            }
-            AffineIntervalError::UnknownCoefficientSign { .. } => {
-                unreachable!("variable-ball validation cannot produce coefficient-sign errors")
-            }
-        })?;
+) -> Result<crate::CandidateCertificationReport, IntervalBoxError> {
+    let radii = validate_variable_balls(variable_balls)?;
+    quadratic_interval_rows(analysis, context, &radii, policy)
+}
+
+/// Construct univariate quadratic residual balls using the validated symbol table.
+/// Keep source order and address only active rows in the replay.
+fn quadratic_interval_rows(
+    analysis: &ProblemAnalysis<'_>,
+    context: &EvaluationContext,
+    radius_by_symbol: &HashMap<SymbolId, &Real>,
+    policy: PredicatePolicy,
+) -> Result<crate::CandidateCertificationReport, IntervalBoxError> {
     let mut residual_balls = Vec::new();
     let mut active_row = 0_usize;
 
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
+        check_work().map_err(IntervalBoxError::WorkDenied)?;
         if !constraint.active {
             continue;
         }
         if let Some(quadratic) = &analysis.univariate_quadratic_residuals()[constraint_index] {
             let variable_radius = radius_by_symbol
                 .get(&quadratic.symbol())
+                .copied()
                 .cloned()
                 .unwrap_or_else(Real::zero);
             let candidate = context.bindings().get(&quadratic.symbol()).ok_or(
-                QuadraticIntervalError::UnboundCandidateSymbol {
+                IntervalBoxError::UnboundCandidateSymbol {
                     symbol: quadratic.symbol(),
                 },
             )?;
@@ -1483,13 +1489,7 @@ pub fn certify_quadratic_interval_candidate(
         active_row += 1;
     }
 
-    Ok(certify_mixed_degree_balls(
-        analysis,
-        context,
-        &residual_balls,
-        &radius_by_symbol,
-        policy,
-    ))
+    certify_mixed_degree_balls(analysis, context, &residual_balls, radius_by_symbol, policy)
 }
 
 /// Certify a candidate using multivariate quadratic interval enclosures.
@@ -1508,28 +1508,34 @@ pub fn certify_quadratic_interval_candidate(
 /// The formula is a Taylor-model style bound over the retained polynomial
 /// package; it does not certify uniqueness of a nonlinear root. That later
 /// step belongs to interval Newton/Krawczyk proof operators.
+///
+/// Every supplied radius must be certified nonnegative. The last valid
+/// radius per symbol applies. A denied scope returns its original receipt.
+/// Rows without an applicable enclosure may retain only center evidence.
+/// Use [`certify_interval_box_candidate`] for a verdict over the entire box.
 pub fn certify_multivariate_quadratic_interval_candidate(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
     variable_balls: &[VariableBall],
     policy: PredicatePolicy,
-) -> Result<crate::CandidateCertificationReport, QuadraticIntervalError> {
-    let radius_by_symbol =
-        validate_variable_balls(variable_balls).map_err(|error| match error {
-            AffineIntervalError::NegativeVariableRadius { symbol } => {
-                QuadraticIntervalError::NegativeVariableRadius { symbol }
-            }
-            AffineIntervalError::UnknownVariableRadiusSign { symbol } => {
-                QuadraticIntervalError::UnknownVariableRadiusSign { symbol }
-            }
-            AffineIntervalError::UnknownCoefficientSign { .. } => {
-                unreachable!("variable-ball validation cannot produce coefficient-sign errors")
-            }
-        })?;
+) -> Result<crate::CandidateCertificationReport, IntervalBoxError> {
+    let radii = validate_variable_balls(variable_balls)?;
+    multivariate_quadratic_interval_rows(analysis, context, &radii, policy)
+}
+
+/// Construct multivariate quadratic residual balls using the validated symbol table.
+/// Keep source order and address only active rows in the replay.
+fn multivariate_quadratic_interval_rows(
+    analysis: &ProblemAnalysis<'_>,
+    context: &EvaluationContext,
+    radius_by_symbol: &HashMap<SymbolId, &Real>,
+    policy: PredicatePolicy,
+) -> Result<crate::CandidateCertificationReport, IntervalBoxError> {
     let mut residual_balls = Vec::new();
     let mut active_row = 0_usize;
 
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
+        check_work().map_err(IntervalBoxError::WorkDenied)?;
         if !constraint.active {
             continue;
         }
@@ -1542,9 +1548,9 @@ pub fn certify_multivariate_quadratic_interval_candidate(
                 let first_value = context
                     .bindings()
                     .get(&term.first)
-                    .ok_or(QuadraticIntervalError::UnboundCandidateSymbol { symbol: term.first })?;
+                    .ok_or(IntervalBoxError::UnboundCandidateSymbol { symbol: term.first })?;
                 let second_value = context.bindings().get(&term.second).ok_or(
-                    QuadraticIntervalError::UnboundCandidateSymbol {
+                    IntervalBoxError::UnboundCandidateSymbol {
                         symbol: term.second,
                     },
                 )?;
@@ -1567,6 +1573,7 @@ pub fn certify_multivariate_quadratic_interval_candidate(
             for (symbol, gradient) in gradients {
                 let variable_radius = radius_by_symbol
                     .get(&symbol)
+                    .copied()
                     .cloned()
                     .unwrap_or_else(Real::zero);
                 let gradient_abs = abs_real(&gradient);
@@ -1575,10 +1582,12 @@ pub fn certify_multivariate_quadratic_interval_candidate(
             for term in quadratic.quadratic_terms() {
                 let first_radius = radius_by_symbol
                     .get(&term.first)
+                    .copied()
                     .cloned()
                     .unwrap_or_else(Real::zero);
                 let second_radius = radius_by_symbol
                     .get(&term.second)
+                    .copied()
                     .cloned()
                     .unwrap_or_else(Real::zero);
                 let coefficient_abs = abs_real(&term.coefficient);
@@ -1589,23 +1598,29 @@ pub fn certify_multivariate_quadratic_interval_candidate(
         active_row += 1;
     }
 
-    Ok(certify_mixed_degree_balls(
-        analysis,
-        context,
-        &residual_balls,
-        &radius_by_symbol,
-        policy,
-    ))
+    certify_mixed_degree_balls(analysis, context, &residual_balls, radius_by_symbol, policy)
 }
 
-/// A radius is admissible only with a certified sign. The same decision
-/// establishes when a point proof covers an entire input coordinate.
-fn variable_radius_sign(radius: &Real) -> Option<Ordering> {
+/// Keep the request and stage of an unresolved certified ordering.
+fn interval_ordering(outcome: PredicateOutcome<Ordering>) -> Result<Ordering, PredicateRefinement> {
+    match outcome {
+        PredicateOutcome::Decided { value, .. } => Ok(value),
+        PredicateOutcome::Unknown { needed, stage } => Err(PredicateRefinement { needed, stage }),
+    }
+}
+
+/// Use structural signs first, then strict comparison for the radius
+/// precondition and for transport of a point verdict to a fixed coordinate.
+fn variable_radius_sign(radius: &Real) -> Result<Ordering, PredicateRefinement> {
     match radius.structural_facts().sign {
-        Some(RealSign::Zero) => Some(Ordering::Equal),
-        Some(RealSign::Positive) => Some(Ordering::Greater),
-        Some(RealSign::Negative) => Some(Ordering::Less),
-        None => compare_reals(radius, &Real::zero(), PredicatePolicy::STRICT).value(),
+        Some(RealSign::Zero) => Ok(Ordering::Equal),
+        Some(RealSign::Positive) => Ok(Ordering::Greater),
+        Some(RealSign::Negative) => Ok(Ordering::Less),
+        None => interval_ordering(compare_reals(
+            radius,
+            &Real::zero(),
+            PredicatePolicy::STRICT,
+        )),
     }
 }
 
@@ -1615,9 +1630,9 @@ fn certify_mixed_degree_balls(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
     quadratic_balls: &[CandidateResidualBall],
-    radii: &HashMap<SymbolId, Real>,
+    radii: &HashMap<SymbolId, &Real>,
     policy: PredicatePolicy,
-) -> crate::CandidateCertificationReport {
+) -> Result<crate::CandidateCertificationReport, IntervalBoxError> {
     let mut report = if quadratic_balls.is_empty() {
         certify_candidate(analysis, context)
     } else {
@@ -1628,9 +1643,10 @@ fn certify_mixed_degree_balls(
         && analysis.facts().affine_form_active_rows != 0
         && analysis.facts().structural_jacobian_nonzeros != 0
     {
-        refine_affine_box_rows(&mut report, analysis, radii, policy.certified_only());
+        refine_affine_box_rows(&mut report, analysis, radii, policy.certified_only())?;
     }
-    report
+    check_work().map_err(IntervalBoxError::WorkDenied)?;
+    Ok(report)
 }
 
 /// Apply whole-box sign replay to nonconstant affine rows whose radius lacks a definite zero,
@@ -1639,11 +1655,12 @@ fn certify_mixed_degree_balls(
 fn refine_affine_box_rows(
     report: &mut crate::CandidateCertificationReport,
     analysis: &ProblemAnalysis<'_>,
-    radii: &HashMap<SymbolId, Real>,
+    radii: &HashMap<SymbolId, &Real>,
     policy: PredicatePolicy,
-) {
+) -> Result<(), IntervalBoxError> {
     let mut changed = false;
     for row in &mut report.rows {
+        check_work().map_err(IntervalBoxError::WorkDenied)?;
         if let Some(affine) = &analysis.affine_residuals()[row.constraint_index]
             && !affine.is_constant()
         {
@@ -1657,76 +1674,54 @@ fn refine_affine_box_rows(
     if changed {
         crate::certification::recompute_report_counts(report);
     }
+    Ok(())
 }
 
 /// Require a certified nonnegative radius for every entry, retaining the last supplied value per
 /// symbol.
 fn validate_variable_balls(
     variable_balls: &[VariableBall],
-) -> Result<HashMap<SymbolId, Real>, AffineIntervalError> {
+) -> Result<HashMap<SymbolId, &Real>, IntervalBoxError> {
+    validated_radii(variable_balls, variable_radius_sign)
+}
+
+/// Validate every supplied radius in order using the caller's sign proof.
+/// The table borrows the final certified radius for each symbol from the
+/// original input. Unused and superseded entries still need valid signs.
+fn validated_radii(
+    variable_balls: &[VariableBall],
+    sign: impl Fn(&Real) -> Result<Ordering, PredicateRefinement>,
+) -> Result<HashMap<SymbolId, &Real>, IntervalBoxError> {
+    check_work().map_err(IntervalBoxError::WorkDenied)?;
     let mut radii = HashMap::new();
     for ball in variable_balls {
-        match variable_radius_sign(&ball.radius) {
-            Some(Ordering::Less) => {
-                return Err(AffineIntervalError::NegativeVariableRadius {
-                    symbol: ball.symbol,
-                });
+        check_work().map_err(IntervalBoxError::WorkDenied)?;
+        let symbol = ball.symbol;
+        match sign(&ball.radius) {
+            Ok(Ordering::Less) => return Err(IntervalBoxError::NegativeVariableRadius { symbol }),
+            Ok(Ordering::Equal | Ordering::Greater) => {
+                radii.insert(symbol, &ball.radius);
             }
-            Some(Ordering::Equal | Ordering::Greater) => {}
-            None => {
-                return Err(AffineIntervalError::UnknownVariableRadiusSign {
-                    symbol: ball.symbol,
-                });
+            Err(reason) => {
+                return Err(IntervalBoxError::UnknownVariableRadiusSign { symbol, reason });
             }
         }
-        radii.insert(ball.symbol, ball.radius.clone());
     }
     Ok(radii)
 }
 
-/// Describe the failed radius or coefficient when packaging an affine certification error.
-fn interval_box_affine_error_message(error: AffineIntervalError) -> String {
-    match error {
-        AffineIntervalError::NegativeVariableRadius { symbol } => {
-            format!("negative variable radius for symbol {:?}", symbol)
-        }
-        AffineIntervalError::UnknownVariableRadiusSign { symbol } => {
-            format!("unknown variable radius sign for symbol {:?}", symbol)
-        }
-        AffineIntervalError::UnknownCoefficientSign {
-            constraint_index,
-            variable_column,
-        } => format!(
-            "unknown affine coefficient sign at constraint {constraint_index}, variable column {variable_column}"
-        ),
-    }
-}
-
-/// Validate every supplied radius before visiting any source row, retaining the last valid radius per symbol.
+/// Validate scalar Krawczyk radii using only the certified stages of this policy.
 fn validate_quadratic_krawczyk_variable_balls(
     variable_balls: &[VariableBall],
     policy: PredicatePolicy,
-) -> Result<HashMap<SymbolId, Real>, QuadraticIntervalError> {
-    let mut radii = HashMap::new();
-    for ball in variable_balls {
-        check_work().map_err(QuadraticIntervalError::WorkDenied)?;
-        match compare_reals(&ball.radius, &Real::zero(), policy.certified_only()).value() {
-            Some(Ordering::Less) => {
-                return Err(QuadraticIntervalError::NegativeVariableRadius {
-                    symbol: ball.symbol,
-                });
-            }
-            Some(Ordering::Equal | Ordering::Greater) => {
-                radii.insert(ball.symbol, ball.radius.clone());
-            }
-            None => {
-                return Err(QuadraticIntervalError::UnknownVariableRadiusSign {
-                    symbol: ball.symbol,
-                });
-            }
-        }
-    }
-    Ok(radii)
+) -> Result<HashMap<SymbolId, &Real>, IntervalBoxError> {
+    validated_radii(variable_balls, |radius| {
+        interval_ordering(compare_reals(
+            radius,
+            &Real::zero(),
+            policy.certified_only(),
+        ))
+    })
 }
 
 /// Build the symbol-radius table in input order, stopping at the first negative or undecided sign
@@ -1917,10 +1912,7 @@ fn quadratic_krawczyk_bounds_status(
     denominator: &Real,
     policy: PredicatePolicy,
 ) -> QuadraticKrawczykStatus {
-    let compare = |left: &Real, right: &Real| match compare_reals(left, right, policy) {
-        PredicateOutcome::Decided { value, .. } => Ok(value),
-        PredicateOutcome::Unknown { needed, stage } => Err(PredicateRefinement { needed, stage }),
-    };
+    let compare = |left: &Real, right: &Real| interval_ordering(compare_reals(left, right, policy));
     let containment = compare(image_radius, radius);
     let contraction = compare(numerator, denominator);
     match (containment, contraction) {

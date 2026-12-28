@@ -11839,7 +11839,7 @@ fn affine_interval_candidate_rejects_negative_variable_radius() {
 
     assert_eq!(
         error,
-        hypersolve::AffineIntervalError::NegativeVariableRadius {
+        hypersolve::IntervalBoxError::NegativeVariableRadius {
             symbol: SymbolId(0)
         }
     );
@@ -11868,7 +11868,7 @@ fn affine_interval_candidate_refines_nonstructural_radius_sign() {
 
     assert_eq!(
         error,
-        hypersolve::AffineIntervalError::NegativeVariableRadius {
+        hypersolve::IntervalBoxError::NegativeVariableRadius {
             symbol: SymbolId(0)
         }
     );
@@ -12129,7 +12129,7 @@ fn multivariate_quadratic_interval_candidate_rejects_missing_binding() {
 
     assert_eq!(
         error,
-        hypersolve::QuadraticIntervalError::UnboundCandidateSymbol {
+        hypersolve::IntervalBoxError::UnboundCandidateSymbol {
             symbol: SymbolId(1)
         }
     );
@@ -12161,7 +12161,7 @@ fn quadratic_interval_candidate_rejects_invalid_inputs() {
     .expect_err("negative variable radius must be rejected");
     assert_eq!(
         negative_radius,
-        hypersolve::QuadraticIntervalError::NegativeVariableRadius {
+        hypersolve::IntervalBoxError::NegativeVariableRadius {
             symbol: SymbolId(0)
         }
     );
@@ -12178,7 +12178,7 @@ fn quadratic_interval_candidate_rejects_invalid_inputs() {
     .expect_err("quadratic interval certification needs the candidate center");
     assert_eq!(
         missing_binding,
-        hypersolve::QuadraticIntervalError::UnboundCandidateSymbol {
+        hypersolve::IntervalBoxError::UnboundCandidateSymbol {
             symbol: SymbolId(0)
         }
     );
@@ -12222,7 +12222,7 @@ fn interval_box_report_retains_payload_and_status() {
     let report = certify_interval_box_candidate(
         &prepared,
         &context,
-        &[VariableBall {
+        vec![VariableBall {
             symbol: SymbolId(0),
             radius: real(1),
         }],
@@ -12230,23 +12230,29 @@ fn interval_box_report_retains_payload_and_status() {
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
     );
 
-    assert_eq!(report.status, IntervalBoxCertificationStatus::Violation);
-    assert_eq!(report.variable_balls.len(), 1);
-    assert!(report.certification.unwrap().has_certified_violation());
+    assert_eq!(report.status(), IntervalBoxCertificationStatus::Violation);
+    assert_eq!(report.variable_balls().len(), 1);
+    assert!(report.certification().unwrap().has_certified_violation());
 
     let invalid = certify_interval_box_candidate(
         &prepared,
         &context,
-        &[VariableBall {
+        vec![VariableBall {
             symbol: SymbolId(0),
             radius: real(-1),
         }],
         IntervalBoxCertificationPackage::Affine,
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
     );
-    assert_eq!(invalid.status, IntervalBoxCertificationStatus::InvalidInput);
-    assert!(invalid.certification.is_none());
-    assert!(invalid.message.is_some());
+    let error = hypersolve::IntervalBoxError::NegativeVariableRadius {
+        symbol: SymbolId(0),
+    };
+    assert_eq!(
+        invalid.status(),
+        IntervalBoxCertificationStatus::Failed(error)
+    );
+    assert!(invalid.certification().is_none());
+    assert!(error.to_string().contains("negative variable radius"));
 }
 
 /// Solve a two-row integer system for (2, 1) and replay the assignments. Check shape

@@ -292,7 +292,7 @@ fn trace_roots_and_interval_certification() -> TraceRow {
         black_box(certify_interval_box_candidate(
             &analysis,
             &context,
-            &[VariableBall {
+            vec![VariableBall {
                 symbol: SymbolId(0),
                 radius: r(1),
             }],

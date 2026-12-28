@@ -2223,11 +2223,11 @@ fn certification(atlas: &mut Atlas) {
                 let status = certify_interval_box_candidate(
                     &analysis,
                     &context_from_problem(problem),
-                    balls,
+                    balls.to_vec(),
                     IntervalBoxCertificationPackage::MultivariateQuadratic,
                     POLICY,
                 )
-                .status;
+                .status();
                 completed(
                     status,
                     &[

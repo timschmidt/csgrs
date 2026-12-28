@@ -43,15 +43,15 @@ fn cubic_center_cannot_certify_a_box_that_contains_both_outcomes() {
                 let report = certify_interval_box_candidate(
                     &analysis,
                     &context,
-                    &[ball(0, 1)],
+                    vec![ball(0, 1)],
                     package,
                     policy,
                 );
-                let point = report.certification.unwrap();
+                let point = report.certification().unwrap();
                 assert_eq!(point.all_satisfied(), center == 0);
                 assert_eq!(point.has_certified_violation(), center == 1);
                 assert_eq!(
-                    report.status,
+                    report.status(),
                     Status::Unknown,
                     "center={center}, {package:?}"
                 );
@@ -82,11 +82,11 @@ fn constant_dependencies_and_singleton_coordinates_transport_point_evidence() {
                 let report = certify_interval_box_candidate(
                     &analysis,
                     &context,
-                    &radii,
+                    radii.to_vec(),
                     Package::Affine,
                     policy,
                 );
-                assert_eq!(report.status, expected);
+                assert_eq!(report.status(), expected);
             }
         }
     }
@@ -116,19 +116,19 @@ fn only_a_whole_box_violation_decides_a_mixed_report() {
                     let report = certify_interval_box_candidate(
                         &analysis,
                         &context,
-                        &[ball(0, 1)],
+                        vec![ball(0, 1)],
                         Package::Affine,
                         policy,
                     );
                     assert_eq!(
-                        report.status,
+                        report.status(),
                         if y_target == 7 {
                             Status::Violation
                         } else {
                             Status::Unknown
                         }
                     );
-                    let replay = report.certification.unwrap();
+                    let replay = report.certification().unwrap();
                     assert_eq!(replay.rows.len(), 2);
                     for (index, row) in replay.rows.iter().enumerate() {
                         assert_eq!(row.constraint_index, index + 1);
@@ -157,17 +157,20 @@ fn external_context_symbols_and_repeated_ball_bindings_follow_replay() {
         for (radii, expected) in [
             (vec![ball(37, 0), ball(37, 1)], Status::Unknown),
             (vec![ball(37, 1), ball(37, 0)], Status::Violation),
-            (vec![ball(37, -1), ball(37, 0)], Status::InvalidInput),
+            (
+                vec![ball(37, -1), ball(37, 0)],
+                Status::Failed(hypersolve::IntervalBoxError::NegativeVariableRadius { symbol }),
+            ),
         ] {
             let report = certify_interval_box_candidate(
                 &analysis,
                 &context,
-                &radii,
+                radii.to_vec(),
                 Package::Affine,
                 policy,
             );
-            assert_eq!(report.status, expected);
-            assert_eq!(report.variable_balls, radii);
+            assert_eq!(report.status(), expected);
+            assert_eq!(report.variable_balls(), radii);
         }
     }
 }
@@ -192,11 +195,11 @@ fn approximate_ball_receipt_is_preserved_without_a_box_certificate() {
     let report = certify_interval_box_candidate(
         &problem.analyze(),
         &context_from_problem(&problem),
-        &[],
+        vec![],
         Package::Affine,
         PredicatePolicy::APPROXIMATE_512,
     );
-    let replay = report.certification.unwrap();
+    let replay = report.certification().unwrap();
     assert!(matches!(
         replay.rows[0].status,
         hypersolve::CertifiedCandidateStatus::BallCertified {
@@ -204,7 +207,7 @@ fn approximate_ball_receipt_is_preserved_without_a_box_certificate() {
             ..
         }
     ));
-    assert_eq!(report.status, Status::Unknown);
+    assert_eq!(report.status(), Status::Unknown);
     assert_eq!(replay.certified_satisfied_rows, 0);
     assert_eq!(replay.certified_violation_rows, 0);
     assert_eq!(replay.bounded_unknown_rows, 1);

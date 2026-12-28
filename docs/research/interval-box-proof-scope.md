@@ -20,10 +20,17 @@ All three residual packages certified the constant equality on that input.
 The affine Krawczyk certifier for `x = 0` and both quadratic Krawczyk certifiers
 for `x² + x = 0` returned `CertifiedUniqueRoot` at zero. The supplied interval
 was invalid. Commit `e45bb6b62` restricts the four radius comparisons to
-certified decisions. Both policies now return the existing
-`UnknownVariableRadiusSign` diagnostic for the hidden negative. The public
-box facade reports `InvalidInput` with no certificate. An ordinary negative
-radius still receives its proved-negative diagnostic. Zero and positive
+certified decisions. At that revision the public box facade grouped
+unresolved and negative radii under `InvalidInput` with no certificate.
+
+The current report retains the original radius vector. Every occurrence
+requires a certified nonnegative sign and the last one for each symbol
+determines the box. Both policies return `Failed` with
+`IntervalBoxError::UnknownVariableRadiusSign` and the refinement diagnostic
+for the hidden negative and its hidden positive counterpart. A proved
+negative receives `NegativeVariableRadius`. A denied work scope returns
+`WorkDenied`. These attempts publish no replay. A completed replay can
+still be `Unknown` if the evidence applies only at the center. Zero and positive
 radii can be used on the same analysis and context after rejection.
 [Regression tests](../../crates/hypersolve/tests/interval_box_radius.rs)
 

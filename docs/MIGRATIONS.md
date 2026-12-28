@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Whole-box replay and interval errors (2026-12-28)
+
+Move a `Vec<VariableBall>` into `certify_interval_box_candidate`. Access
+the retained request and evidence through `package()`, `variable_balls()`,
+`status()` and `certification()`. Replace `InvalidInput` and message
+parsing with `IntervalBoxCertificationStatus::Failed(error)`. Use the
+error's display text for people. Match the typed cause for decisions.
+`Unknown` is a completed replay without a whole-box verdict.
+
+Replace `AffineIntervalError` and `QuadraticIntervalError` with
+`IntervalBoxError` in the individual interval APIs and the univariate
+Krawczyk API. The individual interval calls still borrow radius slices.
+Handle `WorkDenied` before retrying. `UnknownVariableRadiusSign` carries
+the predicate request and stage in `reason`. Only `NegativeVariableRadius`
+proves negativity. Remove matches on the unused `UnknownCoefficientSign`
+and `UnknownMagnitudeSign` interval variants and the multivariate
+Krawczyk `UnknownMagnitude` variant. Magnitudes use exact absolute values.
+
 ## Univariate quadratic proof reports (2026-12-28)
 
 Handle the `Result` from `certify_univariate_quadratic_alpha`. It returns

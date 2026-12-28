@@ -61,12 +61,21 @@ fn mixed_degree_boxes_enclose_each_active_affine_row_in_source_coordinates() {
         };
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             for package in [Package::UnivariateQuadratic, Package::MultivariateQuadratic] {
-                let report =
-                    certify_interval_box_candidate(&analysis, &ctx, &balls, package, policy);
-                assert_eq!(report.status, expected, "{package:?} {policy:?} {cx} {cy}");
-                assert_eq!(report.package, package);
-                assert_eq!(report.variable_balls, balls);
-                let proof = report.certification.unwrap();
+                let report = certify_interval_box_candidate(
+                    &analysis,
+                    &ctx,
+                    balls.to_vec(),
+                    package,
+                    policy,
+                );
+                assert_eq!(
+                    report.status(),
+                    expected,
+                    "{package:?} {policy:?} {cx} {cy}"
+                );
+                assert_eq!(report.package(), package);
+                assert_eq!(report.variable_balls(), balls);
+                let proof = report.certification().unwrap();
                 assert_eq!(proof.rows.len(), 2);
                 assert_eq!(
                     (
@@ -136,9 +145,10 @@ fn a_hidden_face_crossing_cannot_certify_the_half_space() {
     }];
     for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
         for package in [Package::UnivariateQuadratic, Package::MultivariateQuadratic] {
-            let report = certify_interval_box_candidate(&analysis, &ctx, &bounds, package, policy);
-            assert_eq!(report.status, Status::Unknown);
-            let rows = report.certification.unwrap();
+            let report =
+                certify_interval_box_candidate(&analysis, &ctx, bounds.to_vec(), package, policy);
+            assert_eq!(report.status(), Status::Unknown);
+            let rows = report.certification().unwrap();
             assert!(rows.has_only_uncertainty());
             assert_eq!(rows.bounded_unknown_rows, 1);
         }

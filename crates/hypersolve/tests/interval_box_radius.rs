@@ -3,11 +3,17 @@
 use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, compare_reals};
 use hyperreal::Real;
 use hypersolve::{
-    AffineIntervalError, Constraint, Expr, IntervalBoxCertificationPackage as Package,
-    IntervalBoxCertificationStatus as Status, Problem, QuadraticIntervalError, SymbolId,
-    VariableBall, certify_affine_interval_candidate, certify_interval_box_candidate,
+    Constraint, Expr, IntervalBoxCertificationPackage as Package,
+    IntervalBoxCertificationStatus as Status, IntervalBoxError, Problem, SymbolId, VariableBall,
+    certify_affine_interval_candidate, certify_interval_box_candidate,
     certify_multivariate_quadratic_interval_candidate, certify_quadratic_interval_candidate,
     context_from_problem,
+};
+
+/// Both masked signs stop at the certified refinement boundary.
+const OPEN: hyperlimit::PredicateRefinement = hyperlimit::PredicateRefinement {
+    needed: hyperlimit::RefinementNeed::RealRefinement,
+    stage: hyperlimit::Escalation::Undecided,
 };
 
 /// Subtract 2⁻²⁰⁴⁸ from the exact zero given by the sine addition identity at e and one.
@@ -46,7 +52,10 @@ fn terminal_zero_cannot_validate_a_negative_box_radius() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         assert_eq!(
             certify_affine_interval_candidate(&analysis, &context, &bounds, policy),
-            Err(AffineIntervalError::UnknownVariableRadiusSign { symbol })
+            Err(IntervalBoxError::UnknownVariableRadiusSign {
+                symbol,
+                reason: OPEN
+            })
         );
         for result in [
             certify_quadratic_interval_candidate(&analysis, &context, &bounds, policy),
@@ -54,7 +63,10 @@ fn terminal_zero_cannot_validate_a_negative_box_radius() {
         ] {
             assert_eq!(
                 result,
-                Err(QuadraticIntervalError::UnknownVariableRadiusSign { symbol })
+                Err(IntervalBoxError::UnknownVariableRadiusSign {
+                    symbol,
+                    reason: OPEN
+                })
             );
         }
         for package in [
@@ -62,29 +74,37 @@ fn terminal_zero_cannot_validate_a_negative_box_radius() {
             Package::UnivariateQuadratic,
             Package::MultivariateQuadratic,
         ] {
-            let report =
-                certify_interval_box_candidate(&analysis, &context, &bounds, package, policy);
-            assert_eq!(report.status, Status::InvalidInput);
-            assert!(report.certification.is_none());
-            assert!(
-                report
-                    .message
-                    .unwrap()
-                    .contains("unknown variable radius sign")
+            let report = certify_interval_box_candidate(
+                &analysis,
+                &context,
+                bounds.to_vec(),
+                package,
+                policy,
+            );
+            let error = IntervalBoxError::UnknownVariableRadiusSign {
+                symbol,
+                reason: OPEN,
+            };
+            assert_eq!(report.status(), Status::Failed(error));
+            assert!(report.certification().is_none());
+            assert!(error.to_string().contains("unknown variable radius sign"));
+            assert_eq!(
+                std::error::Error::source(&error).unwrap().downcast_ref(),
+                Some(&OPEN)
             );
             // The same solver analysis and context remain usable after rejection.
             for radius in [0, 1] {
                 let retry = certify_interval_box_candidate(
                     &analysis,
                     &context,
-                    &[VariableBall {
+                    vec![VariableBall {
                         symbol,
                         radius: Real::from(radius),
                     }],
                     package,
                     policy,
                 );
-                assert_eq!(retry.status, Status::Certified);
+                assert_eq!(retry.status(), Status::Certified);
             }
         }
     }
@@ -120,9 +140,239 @@ fn krawczyk_packages_validate_the_box_before_using_a_radius() {
             (linear.status, univariate.unwrap_err(), multivariate.status),
             (
                 AffineKrawczykStatus::UnknownVariableRadiusSign { symbol },
-                QuadraticIntervalError::UnknownVariableRadiusSign { symbol },
+                IntervalBoxError::UnknownVariableRadiusSign {
+                    symbol,
+                    reason: OPEN
+                },
                 MultivariateQuadraticKrawczykStatus::UnknownVariableRadiusSign { symbol }
             )
         );
+    }
+}
+
+include!("support/hidden_positive.rs");
+
+/// A strictly positive masked radius can have an unresolved sign, even though
+/// the same explicit dyadic is admissible. Neither case proves invalid input.
+#[test]
+fn box_attempt_unresolved_radius_is_distinct_from_proved_negative() {
+    let mut p = Problem::default();
+    let symbol = SymbolId::from(p.add_variable("x", Real::zero()));
+    p.add_constraint(Constraint::equality("zero", Expr::int(0)));
+    let a = p.analyze();
+    let ctx = context_from_problem(&p);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for package in [
+            Package::Affine,
+            Package::UnivariateQuadratic,
+            Package::MultivariateQuadratic,
+        ] {
+            let run = |radius| {
+                certify_interval_box_candidate(
+                    &a,
+                    &ctx,
+                    vec![VariableBall { symbol, radius }],
+                    package,
+                    policy,
+                )
+            };
+            let hidden = run(hidden_positive());
+            let negative = run(-Real::one());
+            assert_ne!(hidden.status(), negative.status());
+            assert_eq!(
+                hidden.status(),
+                Status::Failed(IntervalBoxError::UnknownVariableRadiusSign {
+                    symbol,
+                    reason: OPEN
+                })
+            );
+            assert_eq!(
+                negative.status(),
+                Status::Failed(IntervalBoxError::NegativeVariableRadius { symbol })
+            );
+            assert!(hidden.certification().is_none() && negative.certification().is_none());
+            assert_eq!(
+                run(Real::from(2).powi_i64(-2048).unwrap()).status(),
+                Status::Certified
+            );
+        }
+    }
+}
+
+/// Inspect the attempted report inside the scope before the budget wrapper discards it.
+#[test]
+fn box_attempt_withholds_proof_when_cancelled() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, consume, exhaustion, with_budget,
+        with_cancellable_budget,
+    };
+    let token = CancellationToken::new();
+    token.cancel();
+    for populated in [true, false] {
+        let mut p = Problem::default();
+        let symbol = SymbolId::from(p.add_variable("x", Real::zero()));
+        if populated {
+            p.add_constraint(Constraint::equality(
+                "point",
+                Expr::anonymous_symbol(symbol),
+            ));
+        }
+        let a = p.analyze();
+        let ctx = context_from_problem(&p);
+        let bounds = [VariableBall {
+            symbol,
+            radius: Real::zero(),
+        }];
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let packages = [
+                Package::Affine,
+                Package::UnivariateQuadratic,
+                Package::MultivariateQuadratic,
+            ];
+            let denied = || {
+                let receipt = exhaustion().unwrap();
+                let error = IntervalBoxError::WorkDenied(receipt);
+                assert_eq!(
+                    std::error::Error::source(&error).unwrap().downcast_ref(),
+                    Some(&receipt)
+                );
+                for result in [
+                    certify_affine_interval_candidate(&a, &ctx, &bounds, policy),
+                    certify_quadratic_interval_candidate(&a, &ctx, &bounds, policy),
+                    certify_multivariate_quadratic_interval_candidate(&a, &ctx, &bounds, policy),
+                ] {
+                    assert_eq!(result.unwrap_err(), error);
+                }
+                for package in packages {
+                    let report =
+                        certify_interval_box_candidate(&a, &ctx, bounds.to_vec(), package, policy);
+                    assert_ne!(report.status(), Status::Certified);
+                    assert_eq!(report.status(), Status::Failed(error));
+                    assert_eq!(report.package(), package);
+                    assert_eq!(report.variable_balls(), bounds);
+                    assert!(report.certification().is_none());
+                }
+            };
+            let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, denied);
+            assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let exhausted = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                denied();
+            });
+            assert_eq!(
+                exhausted.result.unwrap_err().kind(),
+                WorkKind::RootRefinement
+            );
+            with_budget(WorkBudget::ZERO, || {
+                for package in packages {
+                    let report =
+                        certify_interval_box_candidate(&a, &ctx, bounds.to_vec(), package, policy);
+                    assert_eq!(
+                        report.status(),
+                        if populated {
+                            Status::Certified
+                        } else {
+                            Status::Unknown
+                        }
+                    );
+                    assert_eq!(
+                        report.certification().unwrap().rows.len(),
+                        usize::from(populated)
+                    );
+                }
+            })
+            .result
+            .unwrap();
+        }
+    }
+}
+
+/// A quadratic gradient requires a bound center. A valid point retry on the same
+/// analysis must be usable after either Taylor package reports the missing symbol.
+#[test]
+fn box_attempt_retains_missing_center_and_radius_order() {
+    let mut p = Problem::default();
+    let symbol = SymbolId::from(p.add_variable("x", Real::zero()));
+    p.add_constraint(Constraint::equality(
+        "square",
+        Expr::anonymous_symbol(symbol).powi(2),
+    ));
+    let a = p.analyze();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for package in [Package::UnivariateQuadratic, Package::MultivariateQuadratic] {
+            let balls = [Real::one(), Real::zero()].map(|radius| VariableBall { symbol, radius });
+            let report = certify_interval_box_candidate(
+                &a,
+                &hypersolve::EvaluationContext::default(),
+                balls.to_vec(),
+                package,
+                policy,
+            );
+            assert_eq!(
+                report.status(),
+                Status::Failed(IntervalBoxError::UnboundCandidateSymbol { symbol })
+            );
+            assert_eq!(report.variable_balls(), balls);
+            assert!(report.certification().is_none());
+            let retry = certify_interval_box_candidate(
+                &a,
+                &context_from_problem(&p),
+                balls.to_vec(),
+                package,
+                policy,
+            );
+            assert_eq!(retry.status(), Status::Certified);
+            assert!(retry.certification().unwrap().all_satisfied());
+        }
+    }
+}
+
+/// All packages enclose x over the unit box once. Only the affine
+/// package sends the fixed zero-radius row through the ball filter.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn box_attempt_preserves_certified_comparison_counts() {
+    use hyperreal::dispatch_trace;
+    let mut p = Problem::default();
+    let symbol = SymbolId::from(p.add_variable("x", Real::zero()));
+    p.add_constraint(Constraint::equality(
+        "point",
+        Expr::anonymous_symbol(symbol),
+    ));
+    let a = p.analyze();
+    let ctx = context_from_problem(&p);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for package in [
+            Package::Affine,
+            Package::UnivariateQuadratic,
+            Package::MultivariateQuadratic,
+        ] {
+            for (radius, expected) in [
+                (Real::zero(), Status::Certified),
+                (Real::one(), Status::Unknown),
+            ] {
+                let uses_ball = package == Package::Affine || expected == Status::Unknown;
+                let balls = vec![VariableBall { symbol, radius }];
+                dispatch_trace::reset();
+                let report = dispatch_trace::with_recording(|| {
+                    certify_interval_box_candidate(&a, &ctx, balls, package, policy)
+                });
+                assert_eq!(report.status(), expected);
+                let trace = dispatch_trace::take_trace();
+                let counts = trace
+                    .dispatch
+                    .iter()
+                    .filter(|entry| {
+                        entry.layer == "hyperlimit" && entry.operation == "compare_reals"
+                    })
+                    .map(|entry| (entry.path, entry.count))
+                    .collect::<Vec<_>>();
+                if uses_ball {
+                    assert_eq!(counts, [("exact-rational", 3)]);
+                } else {
+                    assert!(counts.is_empty());
+                }
+            }
+        }
     }
 }

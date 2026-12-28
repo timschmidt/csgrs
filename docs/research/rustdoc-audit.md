@@ -65314,6 +65314,73 @@ Local evidence branch `rustdoc-row-derivatives-20261228` at
 `655b04dfc73b605f7c591f9559a99b1defed78b4` retains `docs/evidence/2026-12-28-row-derivatives`
 (106 files, 440,919 bytes, digest `4f29887ff2537095fbc95e4931c8aed3af76f97a1d804fe7029c1dcdf25efdd7`).
 
+## Whole-box replay and radius diagnostics (28 December 2026)
+
+Followed [univariate proofs](#univariate-quadratic-proof-reports-28-december-2026)
+on `bc29d77e6` through the three interval replay entry points, validation,
+Taylor centers, active rows, proof coverage and aggregate status in
+`crates/hypersolve/src/interval.rs`. Checked the univariate Krawczyk
+error path, re-exports and callers including conic support, Hyperpath,
+benchmarks and the performance atlas (P4, P6, P8, P9, P11, P19, P30,
+P35–P37). This review covers those paths within the file.
+
+Two regressions failed on the parent. A radius of −1 and a positive
+2⁻²⁰⁴⁸ obscured by the sine addition identity both produced
+`InvalidInput`. Only the text distinguished them. The point box for
+x = 0 still yielded `Certified` inside a pre-cancelled callback.
+The outer scope withheld that result. The optimized probe captured
+both behaviors in all three packages under both policies.
+
+The wrapper now owns the original ordered requests. It exposes a
+read-only report. A compile-fail test covers clearing the box. All
+supplied radii need sign proofs, including unused and superseded
+entries. The table borrows the last valid radius for each symbol.
+`IntervalBoxError` distinguishes proved negativity, missing sign
+evidence with its refinement request, a missing candidate value and
+work denial with the scope receipt. A failure carries no partial replay.
+Work polling is cooperative and imposes no total arithmetic or storage
+bound. Removed unreachable magnitude and coefficient sign errors.
+[Caller changes](../MIGRATIONS.md#whole-box-replay-and-interval-errors-2026-12-28)
+include the shared error in univariate Krawczyk.
+
+A completed replay can retain center evidence without proving the row
+over the box. A point verdict suffices for fixed dependencies or a
+retained affine form with structurally zero image radius. Universal
+satisfaction requires coverage for every active row. A violation needs
+one covered violating row. The point and crossing controls still give
+`Certified` and `Unknown` respectively. The 24 dispatch snapshots
+matched. Regression tests check comparison counts, original order,
+missing centers, denial and retry. Borrowing radii reduced peak
+requested memory in all six [measured cases](feature-tradeoffs.md#whole-box-replay-and-radius-storage-28-december-2026).
+The timing intervals overlap. The probes grew. Measurements preceded
+formatting the re-export list.
+
+Focused runs passed 89 debug and 123 optimized cases. The wider
+solver run passed 845, the default guide and residual runs 11, and
+the all-feature and downstream runs 1,302 including doctests and
+the example. Counts overlap. Three Criterion cases, dispatch trace,
+the conic fuzz build, formatting and all-target Clippy for Hypersolve,
+Hyperphysics and Hyperpath passed. Full CI waived.
+
+Public and private Rustdoc, local fields, derived methods and links
+passed for default, dispatch-trace and all features of Hypersolve and
+default and all features of Hyperphysics. The solver union contained
+9,439 source keys across 124 files. The selected 21 expanded harnesses
+had 1,209 documented tests. Checked both benches and the example with
+Cargo's compiler arguments. The source scan found literal comments
+on 102,345 of 104,166 declarations and all 1,265 block-local items.
+The remaining 1,821 resolved to 1,818 inner comments and three README
+inclusions. All 115 integration digests matched. Refreshed affected
+interval candidates. Repository-wide semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the saved sources, build instructions, 40 failures, four
+controls and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-box-reports-20261228` at
+`9a28d0d26d06c827296dd6b5b55254588b0e8c5c` retains `docs/evidence/2026-12-28-box-reports`
+(105 files, 433,244 bytes, digest `5d5bd06f68f7c102bbf2d555809d061e65448f909aa4effe245de57a0a11f5db`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66055,11 +66122,11 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Follow [univariate proofs](#univariate-quadratic-proof-reports-28-december-2026)
-into `certify_interval_box_candidate` in `crates/hypersolve/src/interval.rs`.
-Check the invalid-input mapping for undecidable radii, typed error
-retention, work denial, unused magnitude variants and the source of
-whole-box claims. Review alpha classification diagnostics and the
+Follow [whole-box replay](#whole-box-replay-and-radius-diagnostics-28-december-2026)
+into the square Krawczyk radius checks in `crates/hypersolve/src/interval.rs`.
+Check retention of predicate requests, then test whether iteration of the
+gradient hash table changes symbolic multivariate enclosures or downstream
+decisions. Review alpha classification diagnostics and the
 remaining cost of tall augmented rank searches. Check selected source
 identity in recursive field axis merging and retention of optional
 point witnesses across retries. Continue reconciling partial reviews

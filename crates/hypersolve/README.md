@@ -567,7 +567,13 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   changing the problem or the candidate.
 - `certify_candidate_domains` preflights division, powers, square root,
   logarithm, inverse circular functions, and inverse hyperbolic functions.
-- Interval APIs certify exact residual ranges over candidate boxes.
+- `certify_interval_box_candidate` takes the radius vector and preserves
+  every entry. All radii need certified nonnegative signs. Repeated symbols
+  use the final value. Missing radii fix their coordinates. Use `status()`
+  for the whole box. A completed `Unknown` replay can still contain point
+  evidence in `certification()`. A `Failed` attempt preserves the typed
+  `IntervalBoxError` and publishes no partial replay. In particular, a
+  radius with an unresolved sign may be mathematically valid.
 - Affine and multivariate quadratic Krawczyk proofs concern a square
   system. The univariate Krawczyk and alpha reports certify individual
   equations. Two rows can succeed with different roots of the same variable.

@@ -64,7 +64,7 @@ fn check_receipt(
             (min == 0 && max == 0, min > 0 || max < 0)
         }
     };
-    let report = result.certification.expect("valid polynomial box");
+    let report = result.certification().expect("valid polynomial box");
     assert_eq!(report.rows.len(), 1);
     match report.rows[0].status {
         CertifiedCandidateStatus::BallCertified {
@@ -83,7 +83,7 @@ fn check_receipt(
             );
             assert!(if satisfied { all } else { none });
             assert_eq!(
-                result.status,
+                result.status(),
                 if satisfied {
                     Status::Certified
                 } else {
@@ -92,7 +92,7 @@ fn check_receipt(
             );
         }
         CertifiedCandidateStatus::BoundedUnknown { .. } => {
-            assert_eq!(result.status, Status::Unknown);
+            assert_eq!(result.status(), Status::Unknown);
             assert!(
                 !must_decide,
                 "expected a decision for extrema [{min}, {max}] on {kind:?}"
@@ -126,8 +126,13 @@ fn check_quadratic(a: i64, b: i64, c: i64, kind: ConstraintKind, center: i64) {
         let balls = [ball(0, radius)];
         for policy in POLICIES {
             for package in [Package::UnivariateQuadratic, Package::MultivariateQuadratic] {
-                let report =
-                    certify_interval_box_candidate(&analysis, &context, &balls, package, policy);
+                let report = certify_interval_box_candidate(
+                    &analysis,
+                    &context,
+                    balls.to_vec(),
+                    package,
+                    policy,
+                );
                 // The singleton has exact rational sign. A shift of 256
                 // dominates every varying term throughout this corpus.
                 check_receipt(report, extrema, kind, radius == 0 || c.abs() == 256);
@@ -186,7 +191,7 @@ fn bilinear_box_certificates_respect_rectangular_corner_extrema() {
                         let report = certify_interval_box_candidate(
                             &analysis,
                             &context,
-                            &balls,
+                            balls.to_vec(),
                             Package::MultivariateQuadratic,
                             policy,
                         );

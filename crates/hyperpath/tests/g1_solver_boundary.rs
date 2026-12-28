@@ -83,14 +83,19 @@ fn rebound_join_models_certify_the_entire_axial_tangent_box() {
                         Package::MultivariateQuadratic,
                     ] {
                         let report = certify_interval_box_candidate(
-                            &analysis, &context, &bounds, package, policy,
+                            &analysis,
+                            &context,
+                            bounds.to_vec(),
+                            package,
+                            policy,
                         );
                         assert_eq!(
-                            report.status, expected,
+                            report.status(),
+                            expected,
                             "{target} {center} {radius} {package:?} {policy:?}"
                         );
-                        assert_eq!(report.variable_balls, bounds);
-                        let proof = report.certification.unwrap();
+                        assert_eq!(report.variable_balls(), bounds);
+                        let proof = report.certification().unwrap();
                         assert_eq!(proof.rows.len(), 4);
                         assert_eq!(proof.all_satisfied(), expected == Status::Certified);
                         assert_eq!(
