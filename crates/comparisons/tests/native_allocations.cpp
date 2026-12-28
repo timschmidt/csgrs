@@ -104,4 +104,16 @@ int main() {
     assert(remaining == -1 && result[0] == 4 && result[1] == -2);
     assert(ec_line2_intersection_projection(8, cross, result) == 0);
     assert(result[0] == 2 && result[1] == 2);
+
+    // A failed metric must leave the caller's sentinel untouched.
+    const int64_t singleton[] = {3, 4, 3, 4, 0, 0};
+    scalar = 17;
+    remaining = 0;
+    assert(ec_segment2_point_distance_projection(6, singleton, &scalar) == -5);
+    assert(remaining == -1 && scalar == 17);
+    assert(ec_segment2_point_distance_projection(6, singleton, &scalar) == 0 && scalar == 5);
+    remaining = 0;
+    assert(ec_circle2_segment_excess_sign(3, 6, cross) == -5);
+    assert(remaining == -1);
+    assert(ec_circle2_segment_excess_sign(3, 6, cross) == 1);
 }

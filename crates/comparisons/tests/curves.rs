@@ -6,7 +6,10 @@ use exactcore_hyper_comparison::lines::{
     Line2IntersectionProjection, line2_intersection_projection, line2_orientation,
     segment2_contains, segment2_reported_dimension,
 };
-use exactcore_hyper_comparison::{circle2_distance, circle2_relation, point2_distance};
+use exactcore_hyper_comparison::metrics::{
+    circle2_point_excess_projection, disk2_gap_projection, disk2_line_gap_sign,
+    point2_distance_projection,
+};
 use hypercurve::{
     CircleCircleRelation, CircularArc2, IntersectionKind, LineCircleRelation, LineLineIntersection,
     LineSeg2, LineSide, Point2, Real, Segment2, SegmentIntersection,
@@ -60,7 +63,7 @@ fn line_segment_geometry_and_point_metric_match() {
     assert_eq!(dy, r(-6));
     assert_eq!(segment.length_squared(), r(100));
     assert_close(
-        point2_distance([-2, 3, 6, -3]),
+        point2_distance_projection([-2, 3, 6, -3]).unwrap(),
         as_f64(&segment.length_squared().sqrt().unwrap()),
         "segment length",
     );
@@ -212,7 +215,7 @@ fn supporting_line_circle_relation_matches_core_coarse_distance_contract() {
             "relation was {relation:?}"
         );
         assert_eq!(
-            circle2_relation(0, 5, [0, 0, x0, y0, x1, y1]),
+            disk2_line_gap_sign(5, [0, 0, x0, y0, x1, y1]).unwrap(),
             expected_core_sign
         );
         let expected = match y0 {
@@ -246,7 +249,7 @@ fn circle_point_signed_distance_matches_supporting_circle_geometry() {
             .to_f64_lossy()
             .unwrap();
         assert_close(
-            circle2_distance(0, 5, 0, [0, 0, x, y]),
+            circle2_point_excess_projection(5, [0, 0, x, y]).unwrap(),
             radial_distance - 5.0,
             "signed circle-point distance",
         );
@@ -277,7 +280,7 @@ fn circle_pair_relation_and_clamped_separation_match() {
         let actual = first.circle_relation(&second).unwrap();
         assert_eq!(actual, expected_kind, "circle relation at x = {center_x}");
         assert_close(
-            circle2_distance(1, 5, 5, [0, 0, center_x, 0]),
+            disk2_gap_projection(5, 5, [0, 0, center_x, 0]).unwrap(),
             expected_separation,
             "clamped circle separation",
         );
@@ -292,7 +295,7 @@ fn core_circle_distance_cannot_distinguish_secant_from_tangent() {
         .circle_relation(&radius_five_arc(0))
         .unwrap();
     assert!(matches!(secant, CircleCircleRelation::Secant { .. }));
-    assert!(circle2_distance(1, 5, 5, [0, 0, 8, 0]) < 0.0);
+    assert!(disk2_gap_projection(5, 5, [0, 0, 8, 0]).unwrap() < 0.0);
 }
 
 #[test]

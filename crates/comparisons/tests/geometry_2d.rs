@@ -11,10 +11,12 @@ use exactcore_hyper_comparison::lines::{
     line2_vertical, segment2_coincident, segment2_contains, segment2_parallel,
     segment2_reported_dimension,
 };
-use exactcore_hyper_comparison::{
-    area2, circle2_relation, incircle2, line2_point_distance, orientation2, point2_distance,
-    segment2_point_distance,
+use exactcore_hyper_comparison::metrics::{
+    circle2_point_excess_projection, circle2_segment_excess_sign, disk2_gap_projection,
+    disk2_line_gap_sign, line2_point_distance_projection, point2_distance_projection,
+    segment2_point_distance_projection,
 };
+use exactcore_hyper_comparison::{area2, incircle2, orientation2};
 use hyperlimit::{
     CircleLineRelation, CircleSegmentRelation, LineSide, Point2, PointSegmentLocation,
     PredicatePolicy, SegmentIntersection, Sign, classify_circle_line2, classify_circle_segment2,
@@ -354,7 +356,7 @@ fn point_line_and_segment_distances_match() {
         let a = p(coordinates[0], coordinates[1]);
         let b = p(coordinates[2], coordinates[3]);
         assert_close(
-            point2_distance(coordinates),
+            point2_distance_projection(coordinates).unwrap(),
             point_distance_hyper(&a, &b),
             "point distance",
         );
@@ -374,12 +376,12 @@ fn point_line_and_segment_distances_match() {
         let b = p(coordinates[2], coordinates[3]);
         let query = p(coordinates[4], coordinates[5]);
         assert_close(
-            line2_point_distance(coordinates),
+            line2_point_distance_projection(coordinates).unwrap(),
             line_distance_hyper(&a, &b, &query),
             "line-point distance",
         );
         assert_close(
-            segment2_point_distance(coordinates),
+            segment2_point_distance_projection(coordinates).unwrap(),
             segment_distance_hyper(&a, &b, &query),
             "segment-point distance",
         );
@@ -405,7 +407,7 @@ fn circle_line_and_segment_boundary_relations_match() {
             .value()
             .unwrap();
         assert_eq!(hyper, expected);
-        let core_sign = circle2_relation(0, 5, coordinates);
+        let core_sign = disk2_line_gap_sign(5, coordinates).unwrap();
         let hyper_sign = match hyper {
             // CORE's Circle2d::distance(Line2d) clamps negative distances to
             // zero, so secants and tangencies intentionally collapse here.
@@ -460,7 +462,10 @@ fn circle_line_and_segment_boundary_relations_match() {
             .value()
             .unwrap();
         assert_eq!(hyper, expected);
-        assert_eq!(circle2_relation(1, 5, coordinates), expected_core_sign);
+        assert_eq!(
+            circle2_segment_excess_sign(5, coordinates).unwrap(),
+            expected_core_sign
+        );
     }
 }
 
@@ -515,7 +520,7 @@ fn exactcore_line_member_orientation_does_not_match_free_orientation2d() {
 #[ignore = "known exactCorelib Circle2d line distance clamps secants to zero"]
 /// Require negative distance excess for a diameter line, which the oracle clamps to zero.
 fn exactcore_circle_line_distance_is_not_a_signed_boundary_distance() {
-    assert_eq!(circle2_relation(0, 5, [0, 0, -10, 0, 10, 0]), -1);
+    assert_eq!(disk2_line_gap_sign(5, [0, 0, -10, 0, 10, 0]).unwrap(), -1);
 }
 
 /// The strict middle point distinguishes correct argument order from testing
@@ -536,16 +541,15 @@ fn strict_between_benchmark_uses_the_middle_point() {
 /// Only the final distance may be converted, even when both radii are large.
 #[test]
 fn circle_distance_preserves_integer_radii_before_subtraction() {
-    use exactcore_hyper_comparison::circle2_distance;
     let n = 1_i64 << 53;
     let radius = n + 1;
     assert_eq!(
         [
-            circle2_distance(0, radius, 0, [0, 0, n, 0]),
-            circle2_distance(0, radius, 0, [0, 0, radius, 0]),
-            circle2_distance(1, radius, 5, [0, 0, radius + 6, 0]),
-            circle2_distance(1, 5, radius, [0, 0, radius + 6, 0]),
-            circle2_distance(1, radius, radius, [0, 0, 2 * radius, 0]),
+            circle2_point_excess_projection(radius, [0, 0, n, 0]).unwrap(),
+            circle2_point_excess_projection(radius, [0, 0, radius, 0]).unwrap(),
+            disk2_gap_projection(radius, 5, [0, 0, radius + 6, 0]).unwrap(),
+            disk2_gap_projection(5, radius, [0, 0, radius + 6, 0]).unwrap(),
+            disk2_gap_projection(radius, radius, [0, 0, 2 * radius, 0]).unwrap(),
         ],
         [-1.0, 0.0, 1.0, 1.0, 0.0]
     );
@@ -630,6 +634,108 @@ fn small_rational_intersections_survive_zero_resolution() {
                 sign as f64 * 2_f64.powi(-126),
                 2_f64.powi(-63)
             ]))
+        );
+    }
+}
+
+/// All four native calls used to terminate the process on a zero line
+/// denominator. A singleton segment has distance five to the origin,
+/// while a repeated point defines no unique supporting line.
+#[test]
+fn planar_metric_collapse_preserves_singletons_and_rejects_lines() {
+    use exactcore_hyper_comparison::OracleError;
+    let repeated = [3, 4, 3, 4, 0, 0];
+    let centered = [0, 0, 3, 4, 3, 4];
+    assert_eq!(
+        line2_point_distance_projection(repeated),
+        Err(OracleError {
+            operation: "line2_point_distance_projection",
+            status: -3
+        })
+    );
+    assert_eq!(
+        disk2_line_gap_sign(5, centered),
+        Err(OracleError {
+            operation: "disk2_line_gap_sign",
+            status: -3
+        })
+    );
+    assert_eq!(segment2_point_distance_projection(repeated), Ok(5.0));
+    assert_eq!(segment_distance_hyper(&p(3, 4), &p(3, 4), &p(0, 0)), 5.0);
+    for (radius, sign) in [(0, 1), (4, 1), (5, 0), (6, -1)] {
+        assert_eq!(circle2_segment_excess_sign(radius, centered), Ok(sign));
+    }
+    assert_eq!(circle2_segment_excess_sign(0, [0; 6]), Ok(0));
+    assert_eq!(segment2_point_distance_projection([0; 6]), Ok(0.0));
+}
+
+/// Distinguish invalid radii from the geometric negative sign and
+/// exercise the singleton disk on both sides of the contact threshold.
+#[test]
+fn planar_metric_domains_keep_negative_excess_separate_from_errors() {
+    let xy = [0, 0, 3, 4];
+    let span = [0, 0, 3, 4, 3, -4];
+    for radius in [-1, i64::MIN] {
+        assert_eq!(
+            circle2_point_excess_projection(radius, xy)
+                .unwrap_err()
+                .status,
+            -3
+        );
+        assert_eq!(disk2_gap_projection(radius, 0, xy).unwrap_err().status, -3);
+        assert_eq!(disk2_gap_projection(0, radius, xy).unwrap_err().status, -3);
+        assert_eq!(
+            circle2_segment_excess_sign(radius, span)
+                .unwrap_err()
+                .status,
+            -3
+        );
+        assert_eq!(disk2_line_gap_sign(radius, span).unwrap_err().status, -3);
+    }
+    assert_eq!(circle2_segment_excess_sign(4, span), Ok(-1));
+    assert_eq!(circle2_point_excess_projection(6, xy), Ok(-1.0));
+    assert_eq!(disk2_gap_projection(0, 0, xy), Ok(5.0));
+    assert_eq!(disk2_gap_projection(0, 6, xy), Ok(0.0));
+    assert_eq!(disk2_line_gap_sign(0, span), Ok(1));
+    assert_eq!(disk2_line_gap_sign(0, [0, 0, -1, 0, 1, 0]), Ok(0));
+}
+
+/// For M = i64::MAX, sqrt(M² + 1) − M is positive and smaller
+/// than 1/(2M). Rounding the norm first loses that gap completely.
+/// The long support has determinant one against the query offset.
+#[test]
+fn planar_metric_projection_follows_exact_cancellation() {
+    let m = i64::MAX;
+    let right = [0, 0, m, 1];
+    let excess = circle2_point_excess_projection(m, right).unwrap();
+    assert!(excess > 0.0);
+    assert_eq!(excess, 2.0_f64.powi(-64));
+    assert_eq!(disk2_gap_projection(m - 1, 1, right), Ok(excess));
+    assert_eq!(disk2_gap_projection(1, m - 1, right), Ok(excess));
+    assert_eq!(disk2_gap_projection(m - 1, 1, [0, 0, m, 0]), Ok(0.0));
+    let long = [-m, -m, m, m - 1, -m + 1, -m + 1];
+    let d = line2_point_distance_projection(long).unwrap();
+    assert!(d > 2.0_f64.powi(-65) && d < 2.0_f64.powi(-64));
+    assert_eq!(segment2_point_distance_projection(long), Ok(d));
+}
+
+/// Consecutive odd integers above 2^53 are exact half-way cases.
+/// Their nearest even significands lie on opposite sides of the ties.
+#[test]
+fn planar_projection_rounds_integer_ties_in_both_directions() {
+    let n = 1_i64 << 53;
+    for (x, rounded) in [(n + 1, n), (n + 3, n + 4)] {
+        let xy = [0, 0, x, 0];
+        assert_eq!(point2_distance_projection(xy), Ok(rounded as f64));
+        assert_eq!(circle2_point_excess_projection(0, xy), Ok(rounded as f64));
+        assert_eq!(disk2_gap_projection(0, 0, xy), Ok(rounded as f64));
+        assert_eq!(
+            line2_point_distance_projection([0, 0, 0, 1, x, 0]),
+            Ok(rounded as f64)
+        );
+        assert_eq!(
+            segment2_point_distance_projection([0, 0, 0, 1, x, 0]),
+            Ok(rounded as f64)
         );
     }
 }

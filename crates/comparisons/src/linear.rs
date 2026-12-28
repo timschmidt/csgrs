@@ -13,7 +13,7 @@
 //! These guards do not bound native arithmetic or prevent allocator aborts.
 //! Run small fixtures serially.
 
-use super::OracleError;
+use super::{OracleError, finish};
 use std::ffi::c_int;
 
 /// The two componentwise operations on equal-length vectors.
@@ -144,15 +144,6 @@ fn output(len: usize, operation: &'static str) -> Result<Vec<f64>, OracleError> 
     })?;
     out.resize(len, 0.0);
     Ok(out)
-}
-
-/// Return only completed observations. Drop any partially filled buffer.
-fn finish<T>(operation: &'static str, status: c_int, value: T) -> Result<T, OracleError> {
-    if status == 0 {
-        Ok(value)
-    } else {
-        Err(OracleError { operation, status })
-    }
 }
 
 /// Project the exact dot product of equal-length integer vectors.

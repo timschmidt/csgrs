@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Planar comparison metrics (28 December 2026)
+
+**Keep checked projections and singleton handling.** The
+[review](rustdoc-audit.md#planar-comparison-metrics-28-december-2026)
+reproduced four native process exits and different disk gaps for
+the same pair in opposite orders. Compared with `b59509172`, the
+development probe gained 3,476 text bytes on x86-64. The isolated
+segment sign now avoids constructing an unused circle. Requested
+C++ and GMP bytes fell from 11,472 to 7,992 and peak live bytes
+from 8,672 to 6,832. The five ordinary projection cases requested
+64 to 256 more bytes each. Peak increases ranged from 0 to 112
+bytes. The cancellation control requested 152 more bytes with
+unchanged peak. Each case returned to zero tracked live bytes
+after cache release.
+
+Eight alternating process pairs on one CPU ran 2,000 calls per
+sample. The median segment sign fell from 9.96 to 6.95 µs. On
+the segment distance fixture, checking projection raised the
+median from 24.34 to 29.38 µs. The corrected cancellation case
+took 34.25 µs. The parent gave the wrong value. These measurements
+cover native comparison fixtures only. Revisit the projection
+cost at the next harness review.
+
 ### Planar circle radius validation (28 December 2026)
 
 **Keep the domain check.** The

@@ -3,7 +3,10 @@
 
 use criterion::Criterion;
 use exactcore_hyper_comparison::lines::{between2, line2_horizontal, segment2_coincident};
-use exactcore_hyper_comparison::{circle2_distance, circle2_relation, point2_distance};
+use exactcore_hyper_comparison::metrics::{
+    circle2_point_excess_projection, circle2_segment_excess_sign, disk2_gap_projection,
+    point2_distance_projection,
+};
 use hyperlimit::PredicatePolicy;
 
 /// Permit terminal approximation for path construction and classification.
@@ -23,7 +26,7 @@ fn path_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "path.line_length.checked",
-        checked(|| point2_distance([-2, 3, 6, -3]), 10.0),
+        checked(|| point2_distance_projection([-2, 3, 6, -3]).unwrap(), 10.0),
         path_benchmark::line_length(POLICY),
     );
     pair(
@@ -50,19 +53,25 @@ fn path_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "path.circle_point_membership.checked",
-        checked(|| circle2_distance(0, 5, 0, [0, 0, 3, 4]), 0.0),
+        checked(
+            || circle2_point_excess_projection(5, [0, 0, 3, 4]).unwrap(),
+            0.0,
+        ),
         path_benchmark::circle_point_membership(POLICY),
     );
     pair(
         criterion,
         "path.circle_segment_intersection.checked",
-        checked(|| circle2_relation(1, 5, [0, 0, -10, 0, 10, 0]), -1),
+        checked(
+            || circle2_segment_excess_sign(5, [0, 0, -10, 0, 10, 0]).unwrap(),
+            -1,
+        ),
         path_benchmark::circle_segment_intersection(POLICY),
     );
     pair(
         criterion,
         "path.circle_circle_relation.checked",
-        checked(|| circle2_distance(1, 5, 5, [0, 0, 12, 0]), 2.0),
+        checked(|| disk2_gap_projection(5, 5, [0, 0, 12, 0]).unwrap(), 2.0),
         path_benchmark::circle_circle_relation(POLICY),
     );
 }

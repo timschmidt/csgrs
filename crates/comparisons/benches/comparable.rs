@@ -15,17 +15,22 @@ use exactcore_hyper_comparison::linear::{
 use exactcore_hyper_comparison::lines::{
     Line2IntersectionProjection, line2_intersection_projection,
 };
+use exactcore_hyper_comparison::metrics::{
+    circle2_point_excess_projection, circle2_segment_excess_sign, disk2_gap_projection,
+    disk2_line_gap_sign, line2_point_distance_projection, point2_distance_projection,
+    segment2_point_distance_projection,
+};
 use exactcore_hyper_comparison::{
     ComplexBinary, ExprBinary, ExprUnary, RELATION_BENCHMARKS, RationalBinary, RationalUnary,
     RealRootCount, TriangleBenchmark, area2, bivariate_eval, bivariate_resultant_eval,
-    circle2_distance, circle2_relation, complex_binary, complex_norm_squared, cubic_benchmark,
-    expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary, incircle2,
-    line2_point_distance, line3_point_distance, orientation2, orientation3, plane3_point_distance,
-    point2_distance, point3_distance, polynomial_binary_eval, polynomial_derivative_eval,
-    polynomial_discriminant, polynomial_eval, polynomial_gcd_degree, polynomial_resultant,
-    polynomial_root_count, polynomial_root_count_interval, polynomial_root_interval_projections,
-    polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
-    rational_unary, segment2_point_distance, segment3_point_distance, triangle3_relation, volume3,
+    complex_binary, complex_norm_squared, cubic_benchmark, expr_binary, expr_constant,
+    expr_floor_ceil, expr_sign_unary, expr_unary, incircle2, line3_point_distance, orientation2,
+    orientation3, plane3_point_distance, point3_distance, polynomial_binary_eval,
+    polynomial_derivative_eval, polynomial_discriminant, polynomial_eval, polynomial_gcd_degree,
+    polynomial_resultant, polynomial_root_count, polynomial_root_count_interval,
+    polynomial_root_interval_projections, polynomial_square_free_degree, rational_binary,
+    rational_compare, rational_parts, rational_unary, segment3_point_distance, triangle3_relation,
+    volume3,
 };
 use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4};
 use hyperlimit::{
@@ -513,20 +518,23 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "geometry2.circle_line.checked",
-        checked(|| circle2_relation(0, 5, [0, 0, -10, 7, 10, 7]), 1),
+        checked(|| disk2_line_gap_sign(5, [0, 0, -10, 7, 10, 7]).unwrap(), 1),
         planar_benchmark::circle_line(POLICY),
     );
     pair(
         criterion,
         "geometry2.circle_segment.checked",
-        checked(|| circle2_relation(1, 5, [0, 0, -10, 7, 10, 7]), 1),
+        checked(
+            || circle2_segment_excess_sign(5, [0, 0, -10, 7, 10, 7]).unwrap(),
+            1,
+        ),
         planar_benchmark::circle_segment(POLICY),
     );
     pair(
         criterion,
         "geometry2.circle_point_distance.checked",
         planar_benchmark::projected_metric(
-            || circle2_distance(0, 5, 0, [0, 0, 13, 7]),
+            || circle2_point_excess_projection(5, [0, 0, 13, 7]).unwrap(),
             218_f64.sqrt() - 5.0,
         ),
         planar_benchmark::circle_point_distance(),
@@ -535,7 +543,7 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
         criterion,
         "geometry2.circle_circle_distance.checked",
         planar_benchmark::projected_metric(
-            || circle2_distance(1, 5, 7, [0, 0, 17, 4]),
+            || disk2_gap_projection(5, 7, [0, 0, 17, 4]).unwrap(),
             305_f64.sqrt() - 12.0,
         ),
         planar_benchmark::circle_gap(POLICY),
@@ -543,13 +551,13 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "geometry2.point_distance.checked",
-        checked(|| point2_distance([0, 0, 3, 4]), 5.0),
+        checked(|| point2_distance_projection([0, 0, 3, 4]).unwrap(), 5.0),
         planar_benchmark::point_distance(),
     );
     pair(
         criterion,
         "geometry2.line_point_distance",
-        || line2_point_distance([0, 0, 13, 2, 3, 17]),
+        || line2_point_distance_projection([0, 0, 13, 2, 3, 17]).unwrap(),
         || {
             let direction = &b - &a;
             (direction.wedge(&(&query - &a)).abs() / direction.norm()).unwrap()
@@ -558,7 +566,7 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "geometry2.segment_point_distance",
-        || segment2_point_distance([0, 0, 13, 2, 3, 17]),
+        || segment2_point_distance_projection([0, 0, 13, 2, 3, 17]).unwrap(),
         || {
             let direction = &b - &a;
             let offset = &query - &a;

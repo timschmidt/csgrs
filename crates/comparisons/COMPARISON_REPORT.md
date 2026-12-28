@@ -45,6 +45,11 @@ A collapsed operand inside another segment exposed a dimension error.
 The headline counts include this divergence and the two additional
 retained fixture constructors declared in the current benchmark header.
 
+The [planar metrics](INTEGRATION.md#planar-metrics) review reproduced
+four process exits on collapsed supports. The counts now include a
+singleton segment adapter and separate calls for the two signs and
+two circle-related projections.
+
 **Qualification update, 2026-12-18.** The August inventory lists 70
 passing tests and 19 ignored witnesses. Its original headline said 71
 passes, but the eleven suite rows account for 70. These historical totals
@@ -67,8 +72,8 @@ There is a substantial, useful common kernel. exactCore and Hyper agree througho
 the tested domains for exact rational arithmetic, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 48 match
-directly, 3 match after an explicit convention adapter, 13 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 47 match
+directly, 4 match after an explicit convention adapter, 13 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -98,11 +103,11 @@ The historical counterexample table below identifies later changes in test statu
 | Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
 | Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 48 (73.8% of all rows) |
-| Adapted/convention matches | 3 (4.6%) |
+| Direct matches | 47 (72.3% of all rows) |
+| Adapted/convention matches | 4 (6.2%) |
 | Known divergences | 13 (20.0%) |
 | Unsafe blocked family | 1 (1.5%) |
-| Native exactCore C ABI entry points | 59 (54 oracle + 5 benchmark-fixture) |
+| Native exactCore C ABI entry points | 61 (56 oracle + 5 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
 | Ignored counterexample tests | 19 |
 | Paired benchmark cases | 160 (480 Criterion functions across three tiers) |
@@ -369,8 +374,8 @@ checks in the feature suites.
 | `circle-point-distance` | matched | center distance minus radius | Hyper center norm minus radius / supporting-circle APIs | Signed values agree for the tested points. The bridge now preserves integer radii above 2⁵³ through subtraction. |
 | `circle-pair-distance` | adapted | nonnegative clamped circle separation | circle relation plus explicitly clamped supporting distance | Results agree under clamping; exactCore cannot distinguish tangent from secant/overlapping circles by distance alone |
 | `point-distance-2d` | matched | `Point2d::distance` | `Point2` displacement norm | Euclidean distances agree |
-| `line-point-distance-2d` | matched | `Line2d::distance` | wedge magnitude over direction norm | Supporting-line distances agree |
-| `segment-point-distance-2d` | matched | `Segment2d::distance` | projection-clamped segment metric | Endpoint, interior-projection and off-support cases agree |
+| `line-point-distance-2d` | matched | `Line2d::distance` | wedge magnitude over direction norm | Distinct endpoints agree. Collapse gives an error. |
+| `segment-point-distance-2d` | adapted | `Segment2d::distance` for distinct endpoints and `Point2d::distance` for a singleton | projection-clamped segment metric | A singleton enters native line division by zero without this adapter. |
 
 The free function `orientation2d` is correct on the exercised domain; the reversal
 is specifically in `Line2d::orientation`. The line intersection constructor checks
@@ -391,7 +396,7 @@ checks in [`tests/meshes.rs`](tests/meshes.rs).
 | `segment-relations-3d` | matched | containment, coincidence, coplanarity and intersections | `classify_point_segment3`, segment intersection classifier | Point, crossing, touch, overlap and disjoint topology agree |
 | `plane-relations-3d` | divergent | point/line/segment/plane side, containment and intersection | `Plane3` predicates and `hypermesh::Plane` | Point/line/segment basics agree; `Plane3d::isCoincident` is inverted, breaking equal and transverse plane relations |
 | `point-distance-3d` | matched | `Point3d::distance` | `Point3` displacement norm | Euclidean distances agree |
-| `line-point-distance-3d` | matched | `Line3d::distance` | cross-product line metric | Supporting-line distances agree |
+| `line-point-distance-3d` | matched | `Line3d::distance` | cross-product line metric | Distinct endpoints agree. Collapse gives an error. |
 | `segment-point-distance-3d` | matched | `Segment3d::distance` | projection-clamped segment metric | Endpoint, interior and off-support cases agree |
 | `plane-point-distance-3d` | matched | absolute plane expression over normal norm | `Plane3` expression metric | Values and zero-set classification agree |
 | `triangle-relations-3d` | divergent | point/segment/line/triangle containment and intersections | triangle classifiers and `hypermesh::ConvexPolygon` | [Named cases](INTEGRATION.md#spatial-triangle-workloads) check planar membership and transverse hits. The oracle accepts off-plane and beyond-edge points and converts disjoint dimension `-1` to boolean `true` in several paths |
@@ -660,7 +665,7 @@ measured with one test worker because parallel exactCore calls are unsafe.
 
 ## Native oracle inventory
 
-All 54 oracle entry points declared in `cpp/exactcore_oracle.h` are mapped to at least one nonblocked manifest
+All 56 oracle entry points declared in `cpp/exactcore_oracle.h` are mapped to at least one nonblocked manifest
 row and are referenced by both test and benchmark source. They are grouped as:
 
 - Rational (4): `ec_rational_binary`, `ec_rational_unary`,
@@ -669,8 +674,8 @@ row and are referenced by both test and benchmark source. They are grouped as:
   `ec_expr_sign_unary`, `ec_expr_floor_ceil`.
 - Complex/vector/matrix (10): `ec_complex_binary`,
   `ec_complex_norm_squared`, four vector calls and four matrix calls.
-- 2D geometry (12): orientation, area, betweenness, line relation/witness,
-  segment relation, incircle, circle relation/distance, and three metric calls.
+- 2D geometry (14): orientation, area, betweenness, line relation/witness,
+  segment relation, incircle, two metric signs and five distance projections.
 - 3D geometry (10): orientation, volume, line/segment/plane/triangle relations,
   and four metric calls.
 - Univariate polynomial (10): evaluation, binary evaluation, derivative,

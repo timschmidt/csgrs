@@ -2,11 +2,13 @@
 //! Segment-to-center distance minus radius measures disk penetration. Boundary
 //! contacts also depend on the finite segment endpoints and selected arc sweep.
 
+use exactcore_hyper_comparison::expr_constant;
 use exactcore_hyper_comparison::lines::{
     between2, line2_horizontal, line2_vertical, segment2_coincident,
 };
-use exactcore_hyper_comparison::{
-    circle2_distance, circle2_relation, expr_constant, point2_distance,
+use exactcore_hyper_comparison::metrics::{
+    circle2_point_excess_projection, circle2_segment_excess_sign, disk2_gap_projection,
+    point2_distance_projection,
 };
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{
@@ -62,7 +64,7 @@ fn line_path_segment_metric_direction_and_axis_facts_match() {
     let diagonal = line(-2, 3, 6, -3);
     assert_eq!(diagonal.length_squared(), r(100));
     assert_close(
-        point2_distance([-2, 3, 6, -3]),
+        point2_distance_projection([-2, 3, 6, -3]).unwrap(),
         diagonal.euclidean_length().unwrap().to_f64_lossy().unwrap(),
         "line path length",
     );
@@ -146,7 +148,7 @@ fn cardinal_arc_circle_geometry_and_symbolic_length_match() {
     assert_eq!(arc.end(), p(2, 2));
     assert_eq!(arc.chord_length_squared(), r(50));
     assert_close(
-        point2_distance([7, -3, 2, 2]),
+        point2_distance_projection([7, -3, 2, 2]).unwrap(),
         arc.chord_length_squared()
             .sqrt()
             .unwrap()
@@ -161,8 +163,14 @@ fn cardinal_arc_circle_geometry_and_symbolic_length_match() {
         arc.exact_length().to_f64_lossy().unwrap(),
         "quarter-circle length",
     );
-    assert_eq!(circle2_distance(0, 5, 0, [2, -3, 7, -3]), 0.0);
-    assert_eq!(circle2_distance(0, 5, 0, [2, -3, 2, 2]), 0.0);
+    assert_eq!(
+        circle2_point_excess_projection(5, [2, -3, 7, -3]).unwrap(),
+        0.0
+    );
+    assert_eq!(
+        circle2_point_excess_projection(5, [2, -3, 2, 2]).unwrap(),
+        0.0
+    );
 }
 
 /// Check on-circle, interior and exterior queries against the zero set of the point distance.
@@ -176,7 +184,7 @@ fn full_circle_point_membership_matches_core_signed_distance_zero_set() {
     ] {
         let hyper = circle.classify_point(&p(x, y), POLICY);
         assert_eq!(hyper, expected);
-        let distance = circle2_distance(0, 5, 0, [0, 0, x, y]);
+        let distance = circle2_point_excess_projection(5, [0, 0, x, y]).unwrap();
         assert_eq!(distance, signed_distance);
         assert_eq!(
             distance == 0.0,
@@ -200,7 +208,10 @@ fn full_circle_segment_boundary_intersections_match() {
         let axis = circle.intersect_axis_aligned_segment(&segment, POLICY);
         assert_eq!(general.class, expected);
         assert_eq!(axis.class, expected);
-        assert_eq!(circle2_relation(1, 5, [0, 0, x0, y0, x1, y1]), core_sign);
+        assert_eq!(
+            circle2_segment_excess_sign(5, [0, 0, x0, y0, x1, y1]).unwrap(),
+            core_sign
+        );
     }
 }
 
@@ -223,7 +234,7 @@ fn retained_circle_relation_matches_core_clamped_separation() {
         let report = base.classify_circle_relation(&other, POLICY);
         assert_eq!(report.class, expected);
         assert_close(
-            circle2_distance(1, 5, radius, [0, 0, center_x, 0]),
+            disk2_gap_projection(5, radius, [0, 0, center_x, 0]).unwrap(),
             separation,
             "circle separation",
         );
@@ -242,7 +253,10 @@ fn disk_penetration_preserves_distinct_segment_boundary_contacts() {
         (-10, 10, Secant, vec![p(-5, 0), p(5, 0)]),
     ] {
         let segment = line(start, 0, end, 0);
-        assert_eq!(circle2_relation(1, 5, [0, 0, start, 0, end, 0]), -1);
+        assert_eq!(
+            circle2_segment_excess_sign(5, [0, 0, start, 0, end, 0]).unwrap(),
+            -1
+        );
         for hit in [
             circle.intersect_segment(&segment, POLICY),
             circle.intersect_axis_aligned_segment(&segment, POLICY),

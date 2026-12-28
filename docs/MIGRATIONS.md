@@ -5,6 +5,32 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Planar comparison metrics (2026-12-28)
+
+In the standalone comparison harness import the named calls from
+`exactcore_hyper_comparison::metrics`. Handle `Result<_, OracleError>`
+before reading a sign or a binary64 observation. The coordinate arrays
+retain their original XY order. Pass ordinary integer radii.
+
+| Previous call | Current call |
+| --- | --- |
+| `circle2_relation(0, r, xy)` | `disk2_line_gap_sign(r, xy)` |
+| `circle2_relation(1, r, xy)` | `circle2_segment_excess_sign(r, xy)` |
+| `circle2_distance(0, r, 0, xy)` | `circle2_point_excess_projection(r, xy)` |
+| `circle2_distance(1, r, s, xy)` | `disk2_gap_projection(r, s, xy)` |
+| `point2_distance(xy)` | `point2_distance_projection(xy)` |
+| `line2_point_distance(xy)` | `line2_point_distance_projection(xy)` |
+| `segment2_point_distance(xy)` | `segment2_point_distance_projection(xy)` |
+
+Coincident line endpoints and negative radii now give status −3.
+A singleton segment uses point distance. A segment excess sign of
+−1 means penetration, which leaves the boundary count open.
+[C callers](../crates/comparisons/cpp/exactcore_oracle.h) use the
+same names prefixed with `ec_`, supply the coordinate count before
+the array and pass separate output storage for projections. Read
+that storage only on status zero. See the
+[projection limits](../crates/comparisons/INTEGRATION.md#planar-metrics).
+
 ## Planar circle radius validation (2026-12-28)
 
 Handle the outer `hyperlimit::error::Result` from

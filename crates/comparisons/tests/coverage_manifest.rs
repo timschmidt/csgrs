@@ -653,3 +653,31 @@ fn august_suite_inventory_reconciles_with_the_headline() {
             .any(|line| line.contains("`exactcore_sturm_counts_three_simple_integer_roots`"))
     );
 }
+
+/// A call in another suite cannot justify credit for a particular file.
+/// Each planar metric has one direct Rust wrapper named after the C
+/// entry point. Check those calls in every listed test and benchmark
+/// source. This textual check does not establish runtime correctness.
+#[test]
+fn planar_metrics_are_called_in_each_credited_source() {
+    let root = project_root();
+    let metrics = c_oracle_symbols(&fs::read_to_string(root.join("src/metrics.rs")).unwrap());
+    assert!(!metrics.is_empty());
+    let rows = read_tsv(
+        &root.join("coverage/comparable-api.tsv"),
+        &COMPARISON_HEADER,
+    );
+    for row in rows {
+        for symbol in row[5].split(';').filter(|name| metrics.contains(*name)) {
+            let call = format!("{}(", symbol.strip_prefix("ec_").unwrap());
+            for path in listed_paths(&row[6]).chain(listed_paths(&row[7])) {
+                let source = fs::read_to_string(root.join(path)).unwrap();
+                assert!(
+                    source.contains(&call),
+                    "{} credits {path} with {symbol}",
+                    row[0]
+                );
+            }
+        }
+    }
+}

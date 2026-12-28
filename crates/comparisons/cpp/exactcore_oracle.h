@@ -94,12 +94,26 @@ int ec_segment2_relation(int operation, size_t count, const int64_t *coordinates
  * An unresolved coordinate interval spanning zero returns -8. */
 int ec_line2_intersection_projection(size_t count, const int64_t *coordinates, double *output);
 int ec_incircle2(const int64_t *coordinates);
-int ec_circle2_relation(int operation, int64_t radius, const int64_t *coordinates);
-double ec_circle2_distance(int operation, int64_t first_radius, int64_t second_radius,
-                           const int64_t *coordinates);
-double ec_point2_distance(const int64_t *coordinates);
-double ec_line2_point_distance(const int64_t *coordinates);
-double ec_segment2_point_distance(const int64_t *coordinates);
+/* Planar metrics take consecutive XY pairs. Counts are numbers of
+ * coordinates. Supply four for two points, center and point or two
+ * centers. Supply six for center then endpoints, or endpoints then
+ * query point. A singleton segment uses point distance.
+ * The line gap sign is 0 for contact or crossing, 1 for separation.
+ * The segment sign compares minimum distance to radius (-1, 0, 1).
+ * Projections write one finite double only on success (0). Point
+ * excess subtracts the radius, disk gap clamps overlap to zero.
+ * Invalid pointer/count gives -2, negative radius or collapsed line
+ * -3, exception -4, caught allocation failure -5, nonfinite value -7 and unresolved
+ * nearest-even rounding after refinement -8. */
+int ec_disk2_line_gap_sign(int64_t radius, size_t count, const int64_t *coordinates);
+int ec_circle2_segment_excess_sign(int64_t radius, size_t count, const int64_t *coordinates);
+int ec_circle2_point_excess_projection(int64_t radius, size_t count,
+                                       const int64_t *coordinates, double *out);
+int ec_disk2_gap_projection(int64_t first_radius, int64_t second_radius,
+                            size_t count, const int64_t *coordinates, double *out);
+int ec_point2_distance_projection(size_t count, const int64_t *coordinates, double *out);
+int ec_line2_point_distance_projection(size_t count, const int64_t *coordinates, double *out);
+int ec_segment2_point_distance_projection(size_t count, const int64_t *coordinates, double *out);
 
 int ec_orientation3(const int64_t *coordinates);
 double ec_volume3(const int64_t *coordinates);

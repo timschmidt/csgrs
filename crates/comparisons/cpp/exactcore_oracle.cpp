@@ -675,80 +675,101 @@ extern "C" int ec_incircle2(const std::int64_t *coordinates) {
     }
 }
 
-extern "C" int ec_circle2_relation(
-    int operation,
-    std::int64_t radius,
-    const std::int64_t *coordinates) {
-    try {
-        if (radius < 0) return -3;
+namespace {
+
+// A relative enclosure can have a badly rounded midpoint after
+// cancellation, especially when two large radii are subtracted.
+// Accept only a shared nearest-even result. Try absolute refinement
+// once before refusing to publish an ambiguous projection.
+int project_metric(CORE::Expr value, double *out) {
+    const auto rounded = [&](const CORE::BigFloat2 &bounds) {
+        const double low = bounds.getLeft().get_d(MPFR_RNDN);
+        const double high = bounds.getRight().get_d(MPFR_RNDN);
+        if (low != high) return -8;
+        return project(low, out);
+    };
+    const int status = rounded(value.r_approx(64));
+    if (status != -8) return status;
+    if (CORE::sign(value) == 0) return project(0.0, out);
+    return rounded(value.a_approx(256));
+}
+
+// CORE projects even a singleton onto its undefined supporting line.
+// For equal endpoints use the sole point, preserving exact Expr arithmetic.
+CORE::Expr closed_segment_distance(const std::int64_t *ends, const ::Point2d &query) {
+    const auto start = point2(ends);
+    if (!comparison_lines::proper(ends)) return start.distance(query);
+    return ::Segment2d(start, point2(ends + 2)).distance(query);
+}
+
+} // namespace
+
+extern "C" int ec_disk2_line_gap_sign(
+    std::int64_t radius, std::size_t count, const std::int64_t *coordinates) {
+    if (!coordinates || count != 6) return -2;
+    if (radius < 0 || !comparison_lines::proper(coordinates + 2)) return -3;
+    return checked_query([&]() -> int {
         ::Circle2d circle(point2(coordinates), integer_expression(radius));
-        const ::Point2d a = point2(coordinates + 2);
-        const ::Point2d b = point2(coordinates + 4);
-        CORE::Expr distance;
-        switch (operation) {
-            case 0:
-                distance = circle.distance(::Line2d(a, b));
-                break;
-            case 1:
-                distance = ::Segment2d(a, b).distance(point2(coordinates))
-                    - integer_expression(radius);
-                break;
-            default: return -1;
-        }
-        return CORE::sign(distance);
-    } catch (...) {
-        return -2;
-    }
+        return CORE::sign(circle.distance(::Line2d(point2(coordinates + 2), point2(coordinates + 4))));
+    });
 }
 
-extern "C" double ec_circle2_distance(
-    int operation,
-    std::int64_t first_radius,
-    std::int64_t second_radius,
-    const std::int64_t *coordinates) {
-    try {
-        if (first_radius < 0 || second_radius < 0) {
-            return std::numeric_limits<double>::quiet_NaN();
-        }
+extern "C" int ec_circle2_segment_excess_sign(
+    std::int64_t radius, std::size_t count, const std::int64_t *coordinates) {
+    if (!coordinates || count != 6) return -2;
+    if (radius < 0) return -3;
+    return checked_query([&]() -> int {
+        const auto distance = closed_segment_distance(coordinates + 2, point2(coordinates));
+        return CORE::sign(distance - integer_expression(radius));
+    });
+}
+
+extern "C" int ec_circle2_point_excess_projection(
+    std::int64_t radius, std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 4 || !out) return -2;
+    if (radius < 0) return -3;
+    return checked_query([&]() -> int {
+        ::Circle2d circle(point2(coordinates), integer_expression(radius));
+        return project_metric(circle.distance(point2(coordinates + 2)), out);
+    });
+}
+
+extern "C" int ec_disk2_gap_projection(
+    std::int64_t first_radius, std::int64_t second_radius,
+    std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 4 || !out) return -2;
+    if (first_radius < 0 || second_radius < 0) return -3;
+    return checked_query([&]() -> int {
         ::Circle2d first(point2(coordinates), integer_expression(first_radius));
-        switch (operation) {
-            case 0:
-                return numeric(first.distance(point2(coordinates + 2)));
-            case 1: {
-                ::Circle2d second(
-                    point2(coordinates + 2), integer_expression(second_radius));
-                return numeric(first.distance(second));
-            }
-            default:
-                return std::numeric_limits<double>::quiet_NaN();
-        }
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+        ::Circle2d second(point2(coordinates + 2), integer_expression(second_radius));
+        return project_metric(first.distance(second), out);
+    });
 }
 
-extern "C" double ec_point2_distance(const std::int64_t *coordinates) {
-    try {
-        return numeric(point2(coordinates).distance(point2(coordinates + 2)));
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_point2_distance_projection(
+    std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 4 || !out) return -2;
+    return checked_query([&]() -> int {
+        return project_metric(point2(coordinates).distance(point2(coordinates + 2)), out);
+    });
 }
 
-extern "C" double ec_line2_point_distance(const std::int64_t *coordinates) {
-    try {
-        return numeric(::Line2d(point2(coordinates), point2(coordinates + 2)).distance(point2(coordinates + 4)));
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_line2_point_distance_projection(
+    std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 6 || !out) return -2;
+    if (!comparison_lines::proper(coordinates)) return -3;
+    return checked_query([&]() -> int {
+        const ::Line2d line(point2(coordinates), point2(coordinates + 2));
+        return project_metric(line.distance(point2(coordinates + 4)), out);
+    });
 }
 
-extern "C" double ec_segment2_point_distance(const std::int64_t *coordinates) {
-    try {
-        return numeric(::Segment2d(point2(coordinates), point2(coordinates + 2)).distance(point2(coordinates + 4)));
-    } catch (...) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
+extern "C" int ec_segment2_point_distance_projection(
+    std::size_t count, const std::int64_t *coordinates, double *out) {
+    if (!coordinates || count != 6 || !out) return -2;
+    return checked_query([&]() -> int {
+        return project_metric(closed_segment_distance(coordinates, point2(coordinates + 4)), out);
+    });
 }
 
 extern "C" int ec_orientation3(const std::int64_t *coordinates) {

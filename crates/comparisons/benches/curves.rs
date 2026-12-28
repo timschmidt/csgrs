@@ -6,8 +6,11 @@ use exactcore_hyper_comparison::lines::{
     Line2IntersectionProjection, line2_intersection_projection, line2_orientation,
     segment2_contains, segment2_reported_dimension,
 };
+use exactcore_hyper_comparison::metrics::{
+    circle2_point_excess_projection, disk2_gap_projection, disk2_line_gap_sign,
+    point2_distance_projection,
+};
 use exactcore_hyper_comparison::planar_benchmark;
-use exactcore_hyper_comparison::{circle2_distance, circle2_relation, point2_distance};
 
 /// Shared timing and retained-fixture setup.
 mod support;
@@ -24,7 +27,10 @@ fn curve_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "curve.line_length.checked",
-        planar_benchmark::projected_metric(|| point2_distance([0, 0, 13, 2]), 173_f64.sqrt()),
+        planar_benchmark::projected_metric(
+            || point2_distance_projection([0, 0, 13, 2]).unwrap(),
+            173_f64.sqrt(),
+        ),
         curve_benchmark::line_length(),
     );
     pair(
@@ -63,14 +69,14 @@ fn curve_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "curve.supporting_line_circle.checked",
-        checked(|| circle2_relation(0, 5, [0, 0, -10, 7, 10, 7]), 1),
+        checked(|| disk2_line_gap_sign(5, [0, 0, -10, 7, 10, 7]).unwrap(), 1),
         curve_benchmark::supporting_line_circle(),
     );
     pair(
         criterion,
         "curve.circle_point_distance.checked",
         planar_benchmark::projected_metric(
-            || circle2_distance(0, 5, 0, [0, 0, 13, 7]),
+            || circle2_point_excess_projection(5, [0, 0, 13, 7]).unwrap(),
             218_f64.sqrt() - 5.0,
         ),
         curve_benchmark::circle_point_distance(),
@@ -78,7 +84,7 @@ fn curve_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "curve.circle_circle_relation.checked",
-        checked(|| circle2_distance(1, 5, 5, [0, 0, 12, 0]), 2.0),
+        checked(|| disk2_gap_projection(5, 5, [0, 0, 12, 0]).unwrap(), 2.0),
         curve_benchmark::circle_circle_relation(),
     );
 }

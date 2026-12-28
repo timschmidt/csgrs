@@ -397,6 +397,41 @@ enclosure outside this bound gives −8. The adapter writes neither
 coordinate until both succeed. Finite nonzero projections can still
 lose information, as shown by the distinct lines x = 2⁵³ and x = 2⁵³+1.
 
+## Planar metrics
+
+The [metric adapter](src/metrics.rs) borrows consecutive integer XY
+pairs. Circle queries take the center first. Point-to-support queries
+take the two endpoints first. Each radius is an ordinary nonnegative
+integer. A zero radius selects the center alone.
+
+A repeated line endpoint leaves the direction undefined. The pinned
+CORE implementation divides by zero for this input and also for a
+singleton segment, whose distance routine projects onto that line.
+The adapter rejects a collapsed line and uses point distance for a
+singleton segment. Treat the latter as an adapted comparison.
+The line gap sign is zero for crossing and tangency. The segment
+excess sign compares minimum distance with radius, so −1 admits
+zero, one or two boundary hits. Only the disk gap projection clamps
+negative separation to zero. Point excess retains its sign.
+
+For M = 2⁶³ − 1, place the centers at (0,0) and (M,1) with radii
+M − 1 and 1. The gap is 1 / (√(M² + 1) + M). Its nearest binary64
+value is 2⁻⁶⁴. The original native conversion returned 1.125 times
+this value and reversing the radii gave 1.0625 times the value.
+The [C++ adapter](cpp/exactcore_oracle.cpp) now compares nearest-even
+roundings of both endpoints of CORE's 64-bit relative enclosure.
+If they differ, an exact sign test can establish zero. Otherwise
+it requests 256 bits of absolute precision. Remaining disagreement
+gives status −8. A failed projection leaves the output untouched.
+Even an agreed binary64 value loses information. Compute topology
+from the exact predicates.
+
+[Metric regressions](tests/geometry_2d.rs) cover the two orders,
+integer ties, signed inputs and collapsed supports. The
+[allocation probe](tests/native_allocations.cpp) checks failure
+and retry. Run native calls serially. Precision requests impose no
+total work or memory bound.
+
 ## Line, segment and plane workloads
 
 The August campaigns and the current suite each include 29 discrete

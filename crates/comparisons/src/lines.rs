@@ -12,7 +12,7 @@
 //! A successful report can reproduce a native defect. Arithmetic cost
 //! and native process aborts remain outside the adapter's control.
 
-use super::OracleError;
+use super::{OracleError, signed_result};
 use std::ffi::c_int;
 
 unsafe extern "C" {
@@ -51,14 +51,6 @@ fn boolean_result(operation: &'static str, status: i32) -> Result<bool, OracleEr
     match status {
         0 => Ok(false),
         1 => Ok(true),
-        _ => Err(OracleError { status, operation }),
-    }
-}
-
-/// For orientations and dimensions, −1 is a geometric observation.
-fn signed_result(operation: &'static str, status: i32) -> Result<i32, OracleError> {
-    match status {
-        -1..=1 => Ok(status),
         _ => Err(OracleError { status, operation }),
     }
 }

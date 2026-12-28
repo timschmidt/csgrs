@@ -64099,6 +64099,77 @@ Local evidence branch `rustdoc-circle-radii-20261228` at
 `afcd72098cdf133dfddff3afe92c48fd7c1422d0` retains `docs/evidence/2026-12-28-circle-radii`
 (121 files, 539,698 bytes, digest `ae5b4562d71e1a8895e0f5eb8845a4bd2852152e073e4684314af0e3c0a52a3c`).
 
+## Planar comparison metrics (28 December 2026)
+
+Followed [circle radius validation](#planar-circle-radius-validation-28-december-2026)
+and [planar line observations](#planar-line-and-segment-observations-28-december-2026)
+at `b59509172`. P6, P28–30 and P35–37 govern the standalone
+comparison adapter, exact integer input, native failure reporting
+and projection limits. The oracle has no modeling authority.
+
+With repeated endpoints (3,4) and query or center (0,0), each of
+the line and segment distance calls and both circle relation calls
+terminated its process with a native division by zero. The pinned
+CORE segment implementation enters the supporting-line calculation
+for equal endpoints. Reviewed the Rust and C signatures and calls
+in `crates/comparisons/src/lib.rs`, `crates/comparisons/cpp/exactcore_oracle.h`
+and `crates/comparisons/cpp/exactcore_oracle.cpp`. Read all of
+`crates/comparisons/src/metrics.rs`. Moved the common success and
+signed result readers out of `crates/comparisons/src/linear.rs` and
+`crates/comparisons/src/lines.rs` and checked their consumers.
+
+The [named calls](../MIGRATIONS.md#planar-comparison-metrics-2026-12-28)
+reject invalid counts and pointers before reading coordinates.
+A collapsed line or negative radius gives −3. Singleton segments
+use point distance. Signed observations preserve negative excess
+separately from errors. The [projection contract](../../crates/comparisons/INTEGRATION.md#planar-metrics)
+checks both native interval endpoints before returning a finite
+binary64 sample. A caught allocation failure gives −5. Failure and
+retry leave no partial value in the output slot, as exercised in
+`crates/comparisons/tests/native_allocations.cpp`.
+
+**Cancellation.** With M = 2⁶³ − 1 and center displacement (M,1),
+the gap after subtracting radii M − 1 and 1 should round to 2⁻⁶⁴.
+The parent returned 1.125 times this result and the opposite order
+gave 1.0625 times the expected gap. The first new test failed at
+the same subtraction. Both orders and the point excess now agree.
+Checked 330 observations against an independent 160-digit decimal
+calculation with no mismatches. This sample leaves general native
+enclosure correctness open. See the
+[allocation and timing record](feature-tradeoffs.md#planar-comparison-metrics-28-december-2026).
+
+Reviewed affected metric paths in `crates/comparisons/tests/geometry_2d.rs`,
+`tests/curves.rs`, `tests/paths.rs`, `benches/comparable.rs`,
+`benches/curves.rs` and `benches/paths.rs` within that package.
+The earlier suite-wide search gave two files credit for a segment
+projection neither called. Reproduced four incorrect file references
+in two rows. Corrected `crates/comparisons/coverage/comparable-api.tsv`
+and `crates/comparisons/COMPARISON_REPORT.md`. The per-file check in
+`crates/comparisons/tests/coverage_manifest.rs` now covers 44 metric
+references. It checks source text. Runtime coverage is separate.
+
+**Validation.** Serialized comparison suites passed 185 tests
+with 18 ignored under all features and 144 with 13 ignored by
+default. The release subset passed 106 with six ignored. Explicit
+runs of the two ignored circle discrepancies still failed because
+CORE clamps line crossing and disk overlap to zero. Retained both
+controls. Passed 465 benchmark smoke cases, 26 comparison tooling
+tests including the optimized repeat, all-feature all-target
+comparison Clippy with warnings denied and formatting. Full CI waived.
+
+Checked 390 library declarations and 24 fields, 37 private and 30
+public derived methods and links on 292 private and 150 public pages.
+Checked test and benchmark JSON and matched 95 registrations across
+five targets. Passed 14 interval and 15 Rustdoc tool tests. Matched
+115 integration digests and 1,265 documented block locals. Of 103,335
+parsed declarations 101,536 used literal documentation, 1,796 used
+inner module documentation and three included READMEs. Semantic
+review remains open.
+
+Local evidence branch `rustdoc-planar-oracle-20261228` at
+`89f632444f2daaa46ba0ad030ecf4c0b3275cfe6` retains `docs/evidence/2026-12-28-planar-oracle`
+(102 files, 330,846 bytes, digest `c8fc396a3acdf938a40be7e81bc43ee06f759e14861179e75af1f5ef8c33f999`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64109,8 +64180,8 @@ into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
 Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-december-2026)
 into the mapping between declared capability fields and checks
-actually run for each adapter. Follow [circle radius validation](#planar-circle-radius-validation-28-december-2026)
-into the planar oracle review of distance and circle queries in
+actually run for each adapter. Follow [planar comparison metrics](#planar-comparison-metrics-28-december-2026)
+into the spatial oracle review of directions, planes and distances in
 `crates/comparisons/src/lib.rs`. Revisit the unequal outputs of the two
 inverse workloads before drawing timing comparisons.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)

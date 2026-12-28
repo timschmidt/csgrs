@@ -22,7 +22,9 @@
 //! negative geometric outcomes as well as adapter errors. No common sign test
 //! distinguishes the two. See [`linear`] for the limitations of matrix
 //! and vector observations. [`lines`] separates native planar relation
-//! failures from signed observations. Integer powers require an exponent magnitude
+//! failures from signed observations. [`metrics`] checks planar distance
+//! domains and keeps metric signs separate from projections.
+//! Integer powers require an exponent magnitude
 //! that fits C++ long.
 //!
 //! Matrix inputs are row-major squares with a signed C++ int element count.
@@ -48,6 +50,7 @@ pub mod linear;
 pub mod lines;
 #[cfg(feature = "mesh")]
 pub mod mesh_benchmark;
+pub mod metrics;
 /// Concrete workload names accepted by both measurement paths.
 mod operation_catalog;
 #[cfg(feature = "path")]
@@ -172,21 +175,6 @@ unsafe extern "C" {
     fn ec_area2(coordinates: *const i64) -> c_double;
     /// Test the fourth XY pair against the oriented circle of the first three.
     fn ec_incircle2(coordinates: *const i64) -> c_int;
-    /// Read center and endpoints and sign the native line metric or segment distance excess.
-    fn ec_circle2_relation(operation: c_int, radius: i64, coordinates: *const i64) -> c_int;
-    /// Read two XY pairs for circle-to-point or circle-to-circle distance.
-    fn ec_circle2_distance(
-        operation: c_int,
-        first_radius: i64,
-        second_radius: i64,
-        coordinates: *const i64,
-    ) -> c_double;
-    /// Convert the distance between two XY pairs to binary64.
-    fn ec_point2_distance(coordinates: *const i64) -> c_double;
-    /// Measure the third XY pair against the infinite line of the first two.
-    fn ec_line2_point_distance(coordinates: *const i64) -> c_double;
-    /// Measure the third XY pair against the finite segment of the first two.
-    fn ec_segment2_point_distance(coordinates: *const i64) -> c_double;
     /// Read four XYZ triples and return orientation or −2 on exception.
     fn ec_orientation3(coordinates: *const i64) -> c_int;
     /// Multiply the tetrahedral volume determinant magnitude by its orientation.
@@ -391,6 +379,23 @@ impl fmt::Display for OracleError {
 }
 
 impl std::error::Error for OracleError {}
+
+/// For signs and dimensions, −1 is a geometric observation.
+fn signed_result(operation: &'static str, status: i32) -> Result<i32, OracleError> {
+    match status {
+        -1..=1 => Ok(status),
+        _ => Err(OracleError { status, operation }),
+    }
+}
+
+/// Return only completed observations. Drop any partially filled buffer.
+fn finish<T>(operation: &'static str, status: c_int, value: T) -> Result<T, OracleError> {
+    if status == 0 {
+        Ok(value)
+    } else {
+        Err(OracleError { operation, status })
+    }
+}
 
 /// Preserve the native operation and negative status on failure. Discard
 /// nonnegative success codes when the payload is delivered separately.
@@ -667,55 +672,6 @@ pub fn area2(coordinates: [i64; 6]) -> f64 {
 pub fn incircle2(coordinates: [i64; 8]) -> i32 {
     // SAFETY: the C++ adapter reads eight elements.
     unsafe { ec_incircle2(coordinates.as_ptr()) }
-}
-
-/// Returns the sign of CORE's signed distance from a circle boundary to an
-/// infinite line (`0`) or closed segment (`1`). Coordinates are center, start,
-/// and end. For a segment the sign compares the minimum center distance with
-/// the radius. Negative permits zero, one or two boundary hits. The native
-/// line metric can clamp overlaps to zero. A caught exception gives −2.
-pub fn circle2_relation(operation: i32, radius: i64, coordinates: [i64; 6]) -> i32 {
-    assert!(matches!(operation, 0 | 1));
-    assert!(radius >= 0);
-    // SAFETY: the C++ adapter reads six coordinate elements.
-    unsafe { ec_circle2_relation(operation, radius, coordinates.as_ptr()) }
-}
-
-/// Pass integer centers and radii exactly and project only the final distance
-/// to binary64. The first coordinate pair is the first center. The second
-/// pair is the query point for selector 0 or the second center for selector 1.
-/// Selector 0 subtracts the first radius from the point distance.
-/// Selector 1 subtracts both radii and clamps negative results to zero, so
-/// containment, contact and overlap can all produce zero. Negative radii or
-/// other selectors panic. Native exceptions return NaN.
-pub fn circle2_distance(
-    operation: i32,
-    first_radius: i64,
-    second_radius: i64,
-    coordinates: [i64; 4],
-) -> f64 {
-    assert!(matches!(operation, 0 | 1));
-    assert!(first_radius >= 0 && second_radius >= 0);
-    // SAFETY: the adapter reads four coordinate elements.
-    unsafe { ec_circle2_distance(operation, first_radius, second_radius, coordinates.as_ptr()) }
-}
-
-/// CORE 2D point-to-point distance.
-pub fn point2_distance(coordinates: [i64; 4]) -> f64 {
-    // SAFETY: the C++ adapter reads four elements.
-    unsafe { ec_point2_distance(coordinates.as_ptr()) }
-}
-
-/// CORE 2D point-to-line distance; points are line start, line end, query.
-pub fn line2_point_distance(coordinates: [i64; 6]) -> f64 {
-    // SAFETY: the C++ adapter reads six elements.
-    unsafe { ec_line2_point_distance(coordinates.as_ptr()) }
-}
-
-/// CORE 2D point-to-segment distance; points are segment start, end, query.
-pub fn segment2_point_distance(coordinates: [i64; 6]) -> f64 {
-    // SAFETY: the C++ adapter reads six elements.
-    unsafe { ec_segment2_point_distance(coordinates.as_ptr()) }
 }
 
 /// Orientation sign of four 3D integer points.
