@@ -66279,6 +66279,87 @@ Local evidence branch `rustdoc-gerber-templates-20261228` at
 `c74a787c3419a44776bf927e51718a461cd90307` retains `docs/evidence/2026-12-28-gerber-templates`
 (121 files, 379,808 bytes, digest `f8a8e23c7855b804c720cc74397799703b85c3d23d03cbdaf33ca60599063ec4`).
 
+## Gerber repeat grids and native contacts (28 December 2026)
+
+Followed [template admission](#gerber-template-references-and-decimal-underflow-28-december-2026)
+through decimal transforms, exposure, region construction and
+polarity. CSGRS owns input validation, placement, explicit failure
+and composition receipts (P6, P19, P25–P27, P30, P35–P37).
+See the [migration](../MIGRATIONS.md#gerber-repeat-grids-and-native-contacts-2026-12-28)
+and [cost record](feature-tradeoffs.md#gerber-repeat-grids-and-native-contacts-28-december-2026).
+
+### Source and constructed models
+
+Reviewed framing and the retained arguments in
+`src/io/gerber/records.rs`, both coordinate paths in
+`src/io/gerber.rs`, their aperture, contour and repeat consumers
+and the helpers and witnesses in `tests/gerber_import.rs`.
+Compared gerber_parser 0.4.0's decimal conversions, optional axes,
+step counts and embedded command matches with the preflight and
+interpreter. Opening SR, LS, OF and SF commands consume original
+records in order. Aperture arguments follow numeric IDs. Each
+exposure repeats on the final axes before polarity composition.
+Count and capacity checks precede copy construction.
+
+The clean parent `46d2db1b7` passed 38 importer tests. With the
+final 20 additions it passed 41 and failed 17. A maximal grid
+panicked on vector capacity. Other cases included a lost positive
+gap, hidden transform prefixes, nonfinite moves and unequal
+decimal scales accepted as a circular map. Exact pitch alone
+split 18 of 28 touching rectangle cases across both policies
+and units. All 28 were connected on the parent and are connected
+again. Native flash dimensions, centers and straight rings now
+agree with the pitch. The tests distinguish an overlap, exact
+contact and a gap of 10⁻¹⁷ mm and exercise replay of the joint.
+
+Corrected one new inch expectation after proving binary64 12.7
+lies inside the exact right edge. Checked both the rounded point
+and the true translated edge. A first native pen pass broke the
+existing incremental full-turn endpoint test. Kept its assertion
+and restored projected vertices throughout each sampled ring,
+including straight segments before an arc. Added mixed-ring
+coverage. Nonzero strokes, sampled boundaries, subnormal flash
+normalization and aperture rotations retain finite-model limits.
+Projection checks can reject a native construction. No general
+source-fidelity guarantee or total resource cap follows.
+
+### Checks and evidence
+
+Default integration suites passed 107 tests. Gerber-only filters
+passed 82. Both Clippy selections, workspace formatting and 15
+test-documentation checks passed. The previous binary64 vertex
+probe stopped at a changed straight decimal. A rational oracle
+checked all four directed edges for 1,328 certified rectangles.
+Repeated the declaration table, 1,518 polygon and 1,976 decimal
+checks and 128-name macro cases. Two unchanged integer workloads
+matched bytes and receipts with higher development probe medians.
+
+HyperDRC passed 85 executions (84 distinct), three CLI controls
+and 17 error cases. Hypercircuit passed 244 all-feature library
+and selected integration tests including complete package replay.
+The partial CAM probe checked 15 layers per Gerber kind, including
+one touching grid and two malformed transform records.
+
+Nightly checked 511 fields, 451 private and 255 public derived
+methods. Link checks passed on 938 private, 529 public and 704
+Gerber-only private pages. Corrected a misplaced shell terminator
+in the rendered-text probe and checked all three trees. Compared
+the importer test expansion and registered binary (58/58) and
+checked its test-mode JSON. The source inventory found literal
+documentation on 1,265 block locals and 102,130 of
+103,948 declarations. Resolved 1,815 inner comments and
+three README inclusions. Checked 115 integration digests and
+14 interval inventory tests. Semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived code, commands, serial and quotient counts and
+leak sizes. No new CORE execution or upstream finding. These
+contact failures belong to the Gerber reader.
+
+Local evidence branch `rustdoc-gerber-repeats-20261228` at
+`1ca70340ea87993d4ff92aa001c3082c6dcb7ef5` retains `docs/evidence/2026-12-28-gerber-repeats`
+(136 files, 616,822 bytes, digest `a6a72e3de30f65923a8900f0687f2a68fbf52cfa84214111f0214c77ff450f25`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66307,10 +66388,9 @@ Check typed failures for the mask subtraction and extrusion
 omissions. Follow
 [Gerber pen coordinates](#gerber-pen-coordinates-and-arc-directions-28-december-2026)
 into circular stroke caps and hole subtraction after projection.
-Follow [template admission](#gerber-template-references-and-decimal-underflow-28-december-2026)
-into image and aperture transforms, step-repeat pitch and
-nonzero dimensions lost during scaling. Check very short nonzero
-strokes under APPROXIMATE_512 and repeated ownership queries
+Follow [repeat grids](#gerber-repeat-grids-and-native-contacts-28-december-2026)
+into very short nonzero strokes under APPROXIMATE_512, subnormal
+contacts and aperture rotation. Check repeated ownership queries
 after certified transformations with multiple exteriors. Follow the
 [writer checks](#gerber-output-grid-and-layer-failures-28-december-2026)
 into new contacts, crossings, hole containment and clearances

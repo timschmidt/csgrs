@@ -5,7 +5,19 @@
 
 use super::{IoError, gerber_construction};
 use crate::solid::reserve_additional;
-use std::{borrow::Cow, collections::HashSet};
+use std::{borrow::Cow, collections::HashMap};
+
+/// Framed parser input and the original decimal fields lost by its
+/// binary64 length representation.
+pub(super) struct PreparedInput<'a> {
+    /// One command per line apart from multiline macro bodies.
+    pub(super) commands: Cow<'a, [u8]>,
+    /// Original template arguments keyed by the parser's numeric tool ID.
+    pub(super) parameters: HashMap<i32, &'a str>,
+    /// LS, SF, OF and opening SR records in command order. Closing a
+    /// grid does not consume a record.
+    pub(super) lengths: Vec<&'a str>,
+}
 
 /// Check declarations and fixed-point records in source order and give
 /// the dependency one command per line. Track numeric aperture IDs and
@@ -17,15 +29,16 @@ use std::{borrow::Cow, collections::HashSet};
 /// the external parser nor the later geometric work.
 /// Lexical errors here name the original one-based line. Diagnostics from
 /// the dependency refer to the resulting command lines.
-pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
+pub(super) fn preflight(data: &[u8]) -> Result<PreparedInput<'_>, IoError> {
     let source = std::str::from_utf8(data)
         .map_err(|error| IoError::GerberParsing(format!("Invalid UTF-8: {error}")))?;
     let mut tail = source;
     let mut line = 1;
     let mut width = None;
     let mut units_declared = false;
-    let mut apertures = HashSet::new();
-    let mut macros = HashSet::new();
+    let mut apertures = HashMap::new();
+    let mut macros = HashMap::new();
+    let mut lengths = Vec::new();
     let mut mode = "G01";
     let mut output = Vec::new();
     let mut copied = 0;
@@ -53,7 +66,7 @@ pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
         } else if let Some(definition) = record.strip_prefix("%AM") {
             let name =
                 macro_name(definition).ok_or_else(|| error("invalid aperture macro name"))?;
-            if !register(&mut macros, name)? {
+            if !register(&mut macros, name, ())? {
                 return Err(error(&format!("repeated aperture macro {name}")));
             }
         } else if record.starts_with("%AD") {
@@ -70,14 +83,27 @@ pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
             let digits = body.bytes().take_while(u8::is_ascii_digit).count();
             let code = aperture_code(&body[..digits])
                 .ok_or_else(|| error("invalid aperture number"))?;
-            if !register(&mut apertures, code)? {
+            let template = &body[digits..];
+            let (name, args) = template.split_once(',').unwrap_or((template, ""));
+            if !register(&mut apertures, code, args)? {
                 return Err(error(&format!("repeated aperture definition D{code}")));
             }
-            check_template(&body[digits..], &macros).map_err(error)?;
+            check_template(name, args, &macros).map_err(error)?;
         } else if !units_declared
             && (record.starts_with("%OF") || (record.starts_with("%SR") && record != "%SR*%"))
         {
             return Err(error("image offset or repeat pitch before unit declaration"));
+        } else if record != "%SR*%"
+            && matches!(
+                record.get(..3),
+                Some("%SR" | "%OF" | "%SF" | "%LR" | "%LS" | "%LM" | "%MI" | "%IR" | "%AS")
+            )
+        {
+            check_transform(record).map_err(error)?;
+            if matches!(&record[..3], "%SR" | "%OF" | "%SF" | "%LS") {
+                reserve_additional(&mut lengths, 1).map_err(gerber_construction)?;
+                lengths.push(record);
+            }
         } else if record.starts_with('M') {
             if record != "M02*" || !rest.trim().is_empty() {
                 return Err(error("expected M02* as the final command"));
@@ -85,7 +111,7 @@ pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
         } else if !record.starts_with('%') && !record.starts_with("G04") {
             let command = &record[..record.len() - 1];
             if let Some(code) = command.strip_prefix('D').and_then(aperture_code) {
-                if !apertures.contains(&code) {
+                if !apertures.contains_key(&code) {
                     return Err(error(&format!("D{code} selected before definition")));
                 }
             } else {
@@ -118,23 +144,63 @@ pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
         line += newlines(record);
         tail = rest;
     }
-    if copied == 0 {
-        return Ok(Cow::Borrowed(data));
+    let commands = if copied == 0 {
+        Cow::Borrowed(data)
+    } else {
+        reserve_additional(&mut output, data.len() - copied).map_err(gerber_construction)?;
+        output.extend_from_slice(&data[copied..]);
+        Cow::Owned(output)
+    };
+    Ok(PreparedInput {
+        commands,
+        parameters: apertures,
+        lengths,
+    })
+}
+
+/// Reject an embedded command prefix or an offset, scale or rotation
+/// that overflows or loses its nonzero value in the parser. The parser
+/// checks the axis order, permitted signs and discrete transform codes.
+fn check_transform(record: &str) -> Result<(), &'static str> {
+    let body = &record[3..record.len() - 2];
+    if body.contains('%') {
+        return Err("unexpected delimiter in transform");
     }
-    reserve_additional(&mut output, data.len() - copied).map_err(gerber_construction)?;
-    output.extend_from_slice(&data[copied..]);
-    Ok(Cow::Owned(output))
+    if matches!(&record[..3], "%OF" | "%SF" | "%LR" | "%LS") {
+        for raw in body.split(['A', 'B']).filter(|s| !s.is_empty()) {
+            if let Ok(value) = raw.parse::<f64>()
+                && (!value.is_finite() || rounded_to_zero(raw, value))
+            {
+                return Err("transform parameter outside binary64 range");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Detect underflow to either signed zero without counting exponent
+/// digits as evidence of a nonzero significand.
+fn rounded_to_zero(raw: &str, value: f64) -> bool {
+    value == 0.0
+        && raw
+            .bytes()
+            .take_while(|b| !matches!(b, b'e' | b'E'))
+            .any(|b| matches!(b, b'1'..=b'9'))
 }
 
 /// Reserve space before recording a declaration. Return false for a
 /// duplicate key and propagate allocation failure as a construction error.
-fn register<K: Eq + std::hash::Hash>(seen: &mut HashSet<K>, key: K) -> Result<bool, IoError> {
+fn register<K: Eq + std::hash::Hash, V>(
+    seen: &mut HashMap<K, V>,
+    key: K,
+    value: V,
+) -> Result<bool, IoError> {
     seen.try_reserve(1).map_err(|_| {
         gerber_construction(crate::errors::ValidationError::AllocationFailed {
             elements: seen.len() + 1,
         })
     })?;
-    Ok(seen.insert(key))
+    Ok(seen.insert(key, value).is_none())
 }
 
 /// Distinguish the four built-in names from case-sensitive macro names.
@@ -162,11 +228,14 @@ fn macro_name(definition: &str) -> Option<&str> {
 /// templates reject nonzero decimals that parse as signed zero. Inspect
 /// only the significand for nonzero digits so that 0e-400 remains zero.
 /// Leave syntax, arity and the integer polygon vertex count to the parser.
-fn check_template(template: &str, macros: &HashSet<&str>) -> Result<(), &'static str> {
-    let (name, args) = template.split_once(',').unwrap_or((template, ""));
+fn check_template(
+    name: &str,
+    args: &str,
+    macros: &HashMap<&str, ()>,
+) -> Result<(), &'static str> {
     if !standard_template(name) {
         return macros
-            .contains(name)
+            .contains_key(name)
             .then_some(())
             .ok_or("aperture macro used before definition");
     }
@@ -175,11 +244,9 @@ fn check_template(template: &str, macros: &HashSet<&str>) -> Result<(), &'static
             continue;
         }
         let value = arg.trim();
-        if value.parse::<f64>() == Ok(0.0)
-            && value
-                .bytes()
-                .take_while(|b| !matches!(b, b'e' | b'E'))
-                .any(|b| matches!(b, b'1'..=b'9'))
+        if value
+            .parse::<f64>()
+            .is_ok_and(|parsed| rounded_to_zero(value, parsed))
         {
             return Err("nonzero aperture parameter rounds to zero");
         }

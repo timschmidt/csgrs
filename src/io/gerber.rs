@@ -3,8 +3,9 @@
 //! The implementation uses `gerber-types` for code generation and `gerber_parser`
 //! for parsing. Region contours and supported aperture exposures become filled
 //! Hypercurve regions. Both stroke channels stay empty. The reader resolves
-//! modal positions and sweep classes on the parsed grid before projecting
-//! coordinates to binary64 and sampling curved boundaries. Predicate
+//! modal positions and sweep classes on the parsed grid. Straight rings and
+//! flash centers keep decimal transforms. Curved rings and nonzero strokes
+//! use binary64 positions. Predicate
 //! certification concerns the constructed regions. It cannot establish
 //! fidelity to analytic artwork or preservation through export quantization.
 
@@ -56,6 +57,20 @@ fn required_real(value: f64, field: &'static str) -> Result<Real, IoError> {
         field,
         target: "Real",
     })
+}
+
+/// Reject overflow and underflow to zero at a binary64 scaling boundary.
+/// An explicit zero operand may yield zero. Surviving products can round.
+fn scaled_value(value: f64, scale: f64, field: &'static str) -> Result<f64, IoError> {
+    let product = value * scale;
+    if !product.is_finite() || (product == 0.0 && value != 0.0 && scale != 0.0) {
+        return Err(IoError::UnrepresentableCoordinate {
+            format: "Gerber",
+            field,
+            target: "f64",
+        });
+    }
+    Ok(product)
 }
 
 /// Requires a finite strictly positive boundary dimension, reporting malformed input otherwise.
@@ -146,11 +161,13 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 /// diameter less than D cos(π/n). Invalid dimensions return
 /// [`IoError::MalformedInput`]. Flash construction rechecks clearance after
 /// binary64 unit conversion and aperture scaling. Lost clearance returns
-/// [`IoError::UnrepresentableCoordinate`]. Flash radii and half extents
-/// are computed exactly from those scaled values. Flashes whose largest
-/// dimension is subnormal use a local power-of-two scale before exact
-/// placement. These checks cannot recover decimal precision lost by the
-/// parser or guarantee that later predicates will decide.
+/// [`IoError::UnrepresentableCoordinate`]. For ordinary flashes, native
+/// construction uses the original decimal lengths and LS factor and
+/// requires positive clearance again. If the largest scaled dimension is
+/// subnormal, the entire flash uses the parsed binary64 dimensions in
+/// a local power-of-two frame. Both paths halve dimensions exactly before
+/// placement. Aperture rotations can still introduce binary64 rounding.
+///
 ///
 /// The fixed-point format must give matching X and Y widths of one to six
 /// integer digits and zero to six fractional digits. Leading and trailing
@@ -163,13 +180,18 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 /// diagnostics can refer to normalized command lines. Packed commands,
 /// center-only draws and explicit plus signs can require a copy of the
 /// input. Preflight also stores one key per defined aperture and one
-/// borrowed name per macro.
+/// borrowed name per macro. It retains references to aperture parameters
+/// and to LS, OF, SF and opening SR records in command order.
 /// Buffer growth failures return [`IoError::Construction`].
 ///
-/// The modal pen uses
-/// integer tenths of a nanometer, preserving both millimeter and inch inputs
-/// at the parser's millionth-unit precision. Image transforms and interpolation
-/// geometry use binary64 millimeters. Accumulated positions may round here.
+/// The modal pen uses integer tenths of a nanometer, preserving both
+/// millimeter and inch inputs at the parser's millionth-unit precision.
+/// Flash centers and straight region rings use decimal image scale and
+/// offset on this grid. Nonzero strokes and any ring containing an arc
+/// use projected binary64 positions throughout. Even native commands must
+/// pass projection checks. Nonfinite image points, nonzero products lost
+/// to zero and merged linear endpoints return
+/// [`IoError::UnrepresentableCoordinate`]. Other rounding remains possible.
 ///
 /// Circular commands use source endpoint identity and strict orientation to
 /// distinguish minor, half, major and full turns. Image quarter turns permute
@@ -190,14 +212,24 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 ///
 /// Supports region contours with EvenOdd fill, standard flashes, straight
 /// standard-aperture strokes, circular-aperture arc strokes, polarity and
-/// step-repeat. Clear exposure subtracts from preceding dark material. Aperture
+/// step-repeat. An SR block must be balanced and cannot nest. Supply
+/// positive u32 X and Y counts and unsigned decimal I and J pitches in
+/// file units. Each completed exposure is copied in X-major/Y-minor order
+/// before the next exposure. Multiply each index by its exact pitch
+/// (127/5 mm per inch) along the final image axes. Zero pitch still creates
+/// copies. Instance count overflow returns [`IoError::SizeOverflow`].
+/// Reservation, native scalar and composition failures propagate through
+/// [`IoError::Construction`]. A representable grid can still exhaust memory.
+///
+/// Clear exposure subtracts from preceding dark material. Aperture
 /// holes are applied to flashes but ignored for nonzero-length strokes. Aperture
 /// macro exposures, aperture blocks, negative unbounded image polarity,
 /// non-circular curved strokes and partial circular strokes reaching
 /// the interpolation center fail explicitly.
 /// Quadrant-mode commands are ignored; offsets use the direct signed-center rule.
 /// Image transforms act on positions/arc offsets, not the complete aperture shape;
-/// circular interpolation requires finite nonzero scales of equal magnitude.
+/// circular interpolation requires finite nonzero scales of equal magnitude
+/// in both the decimal and projected models.
 ///
 /// Native composition uses the selected policy. Grid, clearance and orientation
 /// checks use the crate's strict policy. Empty accumulated material can succeed. Both
@@ -231,7 +263,7 @@ fn parse_gerber(
 ) -> Result<CurveRegion2, IoError> {
     let input = records::preflight(gerber_data)?;
 
-    let reader = BufReader::new(Cursor::new(input));
+    let reader = BufReader::new(Cursor::new(input.commands));
     let parsed = catch_unwind(AssertUnwindSafe(|| gerber_parser::parse(reader)))
         .map_err(|_| IoError::GerberParsing("Gerber parser panicked".to_string()))?;
     let doc = parsed.map_err(|(_doc, error)| IoError::GerberParsing(format!("{error:?}")))?;
@@ -249,7 +281,7 @@ fn parse_gerber(
     let units = doc.units.ok_or_else(|| {
         IoError::MalformedInput("Gerber input does not declare units".into())
     })?;
-    let mut state = ImportState::new(units, decisions);
+    let mut state = ImportState::new(units, input.parameters, input.lengths, decisions);
     for command in doc.commands() {
         state.apply_command(command, &doc.apertures)?;
     }
@@ -361,10 +393,8 @@ struct ImportState<'a> {
     unit: Unit,
     /// Absolute versus incremental interpretation of supplied coordinates.
     coordinate_mode: CoordinateMode,
-    /// Modal point in tenths of a nanometer before projection or image transformation.
-    source_current: Coord<i128>,
-    /// Resolved image-space pen position at the last move, interpolation or flash.
-    current: Coord<f64>,
+    /// Grid, projected and native positions at the last command with coordinates.
+    pen: Pen,
     /// Previously defined D-code, resolved in the parser’s table on exposure.
     selected_aperture: Option<i32>,
     /// Linear or oriented circular interpolation mode.
@@ -375,28 +405,58 @@ struct ImportState<'a> {
     aperture_transform: ApertureTransform,
     /// Modal image mapping for coordinates and circular offsets.
     image_transform: ImageTransform,
+    /// Aperture arguments borrowed from the original declarations.
+    parameters: HashMap<i32, &'a str>,
+    /// Decimal-bearing transform and grid records, consumed in parser order.
+    lengths: std::vec::IntoIter<&'a str>,
+    /// Native image scale in image-axis order before mirroring.
+    image_scale: Coord<Real>,
+    /// Native image translation in millimeters after rotation.
+    image_offset: Coord<Real>,
+    /// Exact source scale for native flash lengths. Stroke samples use
+    /// the binary64 factor stored in the aperture transform.
+    flash_scale: Real,
     /// Optional grid of copies, whose spacing is fixed in millimeters when opened.
     step_repeat: Option<StepRepeatState>,
     /// Active region-contour accumulator, if region mode is open.
-    region: Option<RegionBuilder>,
+    region: Option<RegionBuilder<'a>>,
 }
 
 impl<'a> ImportState<'a> {
     /// Starts with empty material, origin coordinates, dark/linear/absolute modes and identity transforms.
-    fn new(unit: Unit, decisions: &'a GeometryDecisions) -> Self {
+    fn new(
+        unit: Unit,
+        parameters: HashMap<i32, &'a str>,
+        lengths: Vec<&'a str>,
+        decisions: &'a GeometryDecisions,
+    ) -> Self {
         Self {
             decisions,
             curve: CurveRegion2::empty(),
             pending_dark: Vec::new(),
             unit,
             coordinate_mode: CoordinateMode::Absolute,
-            source_current: Coord { x: 0, y: 0 },
-            current: Coord { x: 0.0, y: 0.0 },
+            pen: Pen {
+                source: Coord { x: 0, y: 0 },
+                finite: Coord { x: 0.0, y: 0.0 },
+                native: [Real::zero(), Real::zero()],
+            },
             selected_aperture: None,
             interpolation_mode: InterpolationMode::Linear,
             polarity: Polarity::Dark,
             aperture_transform: ApertureTransform::default(),
             image_transform: ImageTransform::default(),
+            parameters,
+            lengths: lengths.into_iter(),
+            image_scale: Coord {
+                x: Real::one(),
+                y: Real::one(),
+            },
+            image_offset: Coord {
+                x: Real::zero(),
+                y: Real::zero(),
+            },
+            flash_scale: Real::one(),
             step_repeat: None,
             region: None,
         }
@@ -414,8 +474,24 @@ impl<'a> ImportState<'a> {
                 "Gerber input ends inside a step-repeat block".into(),
             ));
         }
+        if self.lengths.len() != 0 {
+            return Err(IoError::GerberParsing(
+                "unconsumed transform or step-repeat record".into(),
+            ));
+        }
         self.flush_pending_dark()?;
         Ok(self.curve)
+    }
+
+    /// Match the next original decimal record to its typed command.
+    /// Reject a mismatch before applying another command's parameters.
+    fn arguments(&mut self, prefix: &str) -> Result<&'a str, IoError> {
+        self.lengths
+            .next()
+            .and_then(|record| record.strip_prefix(prefix)?.strip_suffix("*%"))
+            .ok_or_else(|| {
+                IoError::GerberParsing(format!("missing source record for {prefix}"))
+            })
     }
 
     /// Updates modal state or executes one command in document order.
@@ -445,6 +521,7 @@ impl<'a> ImportState<'a> {
                 self.aperture_transform.mirroring = *mirroring;
             },
             Command::ExtendedCode(ExtendedCode::LoadScaling(scaling)) => {
+                self.flash_scale = decimal(self.arguments("%LS")?)?;
                 self.aperture_transform.scaling = *scaling;
             },
             Command::ExtendedCode(ExtendedCode::LoadRotation(rotation)) => {
@@ -460,9 +537,11 @@ impl<'a> ImportState<'a> {
                 self.image_transform.mirroring = *mirroring;
             },
             Command::ExtendedCode(ExtendedCode::OffsetImage(offset)) => {
+                self.image_offset = image_axes(self.arguments("%OF")?, Some(self.unit))?;
                 self.image_transform.offset = *offset;
             },
             Command::ExtendedCode(ExtendedCode::ScaleImage(scaling)) => {
+                self.image_scale = image_axes(self.arguments("%SF")?, None)?;
                 self.image_transform.scaling = *scaling;
             },
             Command::ExtendedCode(ExtendedCode::RotateImage(rotation)) => {
@@ -501,14 +580,14 @@ impl<'a> ImportState<'a> {
                             "Gerber region mode was opened while already active".into(),
                         ));
                     }
-                    self.region = Some(RegionBuilder::new());
+                    self.region = Some(RegionBuilder::new(self.decisions));
                 } else {
                     let region = self.region.take().ok_or_else(|| {
                         IoError::MalformedInput(
                             "Gerber region mode was closed while not active".into(),
                         )
                     })?;
-                    let curve = region.into_curve(self.decisions)?;
+                    let curve = region.into_curve()?;
                     self.apply_polarity(curve)?;
                 }
             },
@@ -533,38 +612,37 @@ impl<'a> ImportState<'a> {
         Ok(())
     }
 
-    /// Opens/closes one nonnested repeat grid, validating positive counts and finite scaled spacing.
-    /// Zero/negative spacing is allowed. Image transforms do not remap these grid offsets.
+    /// Open a nonnested grid with positive counts. Recover the validated
+    /// unsigned I/J decimals directly from the input, including a trailing
+    /// decimal point. Zero pitch repeats a location. Image transforms do
+    /// not remap these offsets. An unmatched close or missing pair fails.
     fn apply_step_repeat(&mut self, step_repeat: &StepAndRepeat) -> Result<(), IoError> {
         self.step_repeat = match *step_repeat {
             StepAndRepeat::Open {
-                repeat_x,
-                repeat_y,
-                distance_x,
-                distance_y,
+                repeat_x, repeat_y, ..
             } => {
                 if self.step_repeat.is_some() {
                     return Err(IoError::MalformedInput(
                         "Gerber step-repeat was opened while already active".into(),
                     ));
                 }
-                let distance_x = distance_x * unit_scale(self.unit);
-                let distance_y = distance_y * unit_scale(self.unit);
-                if repeat_x == 0
-                    || repeat_y == 0
-                    || !distance_x.is_finite()
-                    || !distance_y.is_finite()
-                {
+                if repeat_x == 0 || repeat_y == 0 {
                     return Err(IoError::MalformedInput(
-                        "Gerber step-repeat requires positive counts and finite distances"
-                            .into(),
+                        "Gerber step-repeat requires positive counts".into(),
                     ));
                 }
+                let (x, y) = self
+                    .arguments("%SRX")?
+                    .split_once('I')
+                    .and_then(|(_, pitch)| pitch.split_once('J'))
+                    .ok_or_else(|| {
+                        IoError::GerberParsing("missing step-repeat pitch".into())
+                    })?;
                 Some(StepRepeatState {
                     repeat_x,
                     repeat_y,
-                    distance_x,
-                    distance_y,
+                    distance_x: decimal_mm(x, self.unit)?,
+                    distance_y: decimal_mm(y, self.unit)?,
                 })
             },
             StepAndRepeat::Close => {
@@ -579,27 +657,25 @@ impl<'a> ImportState<'a> {
         Ok(())
     }
 
-    /// Expands the current repeat grid and queues dark copies or subtracts clear copies in order.
-    /// Clear exposure first flushes pending dark material; native failures become geometry text.
+    /// Queue dark copies directly. For a clear exposure, complete all
+    /// translations before flushing dark material and subtracting in order.
+    /// Preserve the native Boolean failure if composition cannot finish.
     fn apply_polarity(&mut self, curve: CurveRegion2) -> Result<(), IoError> {
-        let curves = repeat_curves(curve, self.step_repeat, self.decisions)?;
-        for curve in curves {
-            match self.polarity {
-                Polarity::Dark => self.pending_dark.push(curve),
-                Polarity::Clear => {
-                    self.flush_pending_dark()?;
-                    self.curve = self
-                        .decisions
-                        .exact_curve(|| {
-                            self.curve
-                                .boolean_region(&curve, hypercurve::BooleanOp::Difference)
-                        })
-                        .map_err(|error| IoError::Geometry {
-                            format: "Gerber",
-                            detail: error.to_string(),
-                        })?;
-                },
-            }
+        let mut clear = Vec::new();
+        let output = match self.polarity {
+            Polarity::Dark => &mut self.pending_dark,
+            Polarity::Clear => &mut clear,
+        };
+        append_copies(output, curve, self.step_repeat.as_ref(), self.decisions)?;
+        for copy in clear {
+            self.flush_pending_dark()?;
+            self.curve = self
+                .decisions
+                .exact_curve(|| {
+                    self.curve
+                        .boolean_region(&copy, hypercurve::BooleanOp::Difference)
+                })
+                .map_err(gerber_construction)?;
         }
         Ok(())
     }
@@ -618,7 +694,8 @@ impl<'a> ImportState<'a> {
         }
         let mut level = std::mem::take(&mut self.pending_dark);
         while level.len() > 1 {
-            let mut next = Vec::with_capacity(level.len().div_ceil(2));
+            let mut next = crate::solid::reserved(level.len().div_ceil(2))
+                .map_err(gerber_construction)?;
             let mut profiles = level.into_iter();
             while let Some(left) = profiles.next() {
                 let Some(right) = profiles.next() else {
@@ -630,10 +707,7 @@ impl<'a> ImportState<'a> {
                         .exact_curve(|| {
                             left.boolean_region(&right, hypercurve::BooleanOp::Union)
                         })
-                        .map_err(|error| IoError::Geometry {
-                            format: "Gerber",
-                            detail: error.to_string(),
-                        })?,
+                        .map_err(gerber_construction)?,
                 );
             }
             level = next;
@@ -646,10 +720,7 @@ impl<'a> ImportState<'a> {
         } else {
             self.decisions
                 .exact_curve(|| self.curve.boolean_region(&dark, hypercurve::BooleanOp::Union))
-                .map_err(|error| IoError::Geometry {
-                    format: "Gerber",
-                    detail: error.to_string(),
-                })?
+                .map_err(gerber_construction)?
         };
         Ok(())
     }
@@ -657,12 +728,9 @@ impl<'a> ImportState<'a> {
     /// Resolves the source grid point before projecting it to image millimeters.
     /// Omitted absolute axes retain their values and omitted increments are zero.
     /// An absent coordinate record keeps both pen positions unchanged.
-    fn resolve_coordinates(
-        &self,
-        coords: Option<&Coordinates>,
-    ) -> Result<(Coord<i128>, Coord<f64>), IoError> {
+    fn resolve_coordinates(&self, coords: Option<&Coordinates>) -> Result<Pen, IoError> {
         let Some(coords) = coords else {
-            return Ok((self.source_current, self.current));
+            return Ok(self.pen.clone());
         };
         let axis = |value: Option<CoordinateNumber>, current| {
             let Some(value) = value else {
@@ -675,13 +743,28 @@ impl<'a> ImportState<'a> {
             })
         };
         let source = Coord {
-            x: axis(coords.x, self.source_current.x)?,
-            y: axis(coords.y, self.source_current.y)?,
+            x: axis(coords.x, self.pen.source.x)?,
+            y: axis(coords.y, self.pen.source.y)?,
         };
         let image = self
             .image_transform
-            .apply_point(source.millimeters(), unit_scale(self.unit));
-        Ok((source, image))
+            .apply_point(source.millimeters(), unit_scale(self.unit))?;
+        let (x, y) = self.image_transform.axes(source);
+        let component = |ticks, scale: &Real| {
+            (Real::from(ticks) * scale / Real::from(10_000_000)).map_err(gerber_construction)
+        };
+        let exact = self.image_transform.orient(
+            component(x, &self.image_scale.x)?,
+            component(y, &self.image_scale.y)?,
+        );
+        Ok(Pen {
+            source,
+            finite: image,
+            native: [
+                exact.x + &self.image_offset.x,
+                exact.y + &self.image_offset.y,
+            ],
+        })
     }
 
     /// Executes a move, interpolation or flash using current coordinate/image/aperture modes.
@@ -698,17 +781,20 @@ impl<'a> ImportState<'a> {
     ) -> Result<(), IoError> {
         match operation {
             Operation::Move(coords) => {
-                (self.source_current, self.current) =
-                    self.resolve_coordinates(coords.as_ref())?;
+                self.pen = self.resolve_coordinates(coords.as_ref())?;
                 if let Some(region) = &mut self.region {
-                    region.move_to(self.current)?;
+                    region.move_to(&self.pen)?;
                 }
             },
             Operation::Interpolate(coords, offset) => {
-                let (source_target, target) = self.resolve_coordinates(coords.as_ref())?;
+                let next = self.resolve_coordinates(coords.as_ref())?;
+                let (source_target, target) = (next.source, next.finite);
                 let arc = match (self.interpolation_mode, offset) {
                     (InterpolationMode::Linear, _) | (_, None) => {
-                        if self.source_current != source_target && self.current == target {
+                        if self.pen.finite == target
+                            && (self.pen.source != source_target
+                                || self.pen.native != next.native)
+                        {
                             return Err(IoError::UnrepresentableCoordinate {
                                 format: "Gerber",
                                 field: "linear interpolation endpoints",
@@ -722,7 +808,9 @@ impl<'a> ImportState<'a> {
                         | InterpolationMode::CounterclockwiseCircular,
                         Some(offset),
                     ) => {
-                        let reversed = self.image_transform.circular_orientation_reversed()?;
+                        let reversed = self
+                            .image_transform
+                            .circular_orientation_reversed(&self.image_scale)?;
                         let axis = |value: Option<CoordinateNumber>| {
                             value.map_or(Ok(0), |n| source_ticks(n, self.unit))
                         };
@@ -733,11 +821,11 @@ impl<'a> ImportState<'a> {
                         let clockwise =
                             self.interpolation_mode == InterpolationMode::ClockwiseCircular;
                         let extent =
-                            arc_extent(self.source_current, source_target, offset, clockwise)?;
+                            arc_extent(self.pen.source, source_target, offset, clockwise)?;
                         Some(circular_interpolation(
-                            self.current,
+                            self.pen.finite,
                             target,
-                            self.image_transform.apply_vector(offset.millimeters()),
+                            self.image_transform.apply_vector(offset.millimeters())?,
                             clockwise ^ reversed,
                             extent,
                         )?)
@@ -745,7 +833,7 @@ impl<'a> ImportState<'a> {
                 };
 
                 if let Some(region) = &mut self.region {
-                    region.interpolate(self.current, target, arc.as_ref())?;
+                    region.interpolate(&self.pen, &next, arc.as_ref())?;
                 } else {
                     let Some(code) = self.selected_aperture else {
                         return Err(IoError::MalformedInput(
@@ -766,9 +854,12 @@ impl<'a> ImportState<'a> {
                             self.aperture_transform,
                             self.decisions,
                         )?,
+                        None if self.pen.finite == target => {
+                            self.flash_to_curve(code, aperture)?
+                        },
                         None => trace_to_curve(
                             aperture,
-                            self.current,
+                            self.pen.finite,
                             target,
                             unit_scale(self.unit),
                             self.aperture_transform,
@@ -777,11 +868,10 @@ impl<'a> ImportState<'a> {
                     };
                     self.apply_polarity(curve)?;
                 }
-                (self.source_current, self.current) = (source_target, target);
+                self.pen = next;
             },
             Operation::Flash(coords) => {
-                (self.source_current, self.current) =
-                    self.resolve_coordinates(coords.as_ref())?;
+                self.pen = self.resolve_coordinates(coords.as_ref())?;
 
                 let Some(code) = self.selected_aperture else {
                     return Err(IoError::MalformedInput(
@@ -793,13 +883,7 @@ impl<'a> ImportState<'a> {
                         "Gerber flash references unknown aperture D{code}"
                     )));
                 };
-                let curve = flash_to_curve(
-                    aperture,
-                    self.current,
-                    unit_scale(self.unit),
-                    self.aperture_transform,
-                    self.decisions,
-                )?;
+                let curve = self.flash_to_curve(code, aperture)?;
                 self.apply_polarity(curve)?;
             },
         }
@@ -808,25 +892,41 @@ impl<'a> ImportState<'a> {
     }
 }
 
-/// Finite polyline contours collected during a G36/G37 region block.
-struct RegionBuilder {
-    /// Active contour, possibly not yet explicitly closed.
-    current_ring: Vec<[f64; 2]>,
-    /// Completed explicitly closed contours awaiting EvenOdd native admission.
-    rings: Vec<Vec<[f64; 2]>>,
+/// One resolved command position. Later mode changes do not move the pen.
+#[derive(Clone)]
+struct Pen {
+    /// Tenths of a nanometer before image transforms, for modal increments and arc class.
+    source: Coord<i128>,
+    /// Projected position for sampled strokes and arc checks.
+    finite: Coord<f64>,
+    /// Exact transformed position in millimeters for flashes and straight rings.
+    native: [Real; 2],
 }
 
-/// Validated repeat counts and finite spacing captured when a step-repeat block opens.
-#[derive(Clone, Copy, Debug)]
+/// Assemble each ring in one coordinate model. Straight rings use the
+/// native grid. An arc selects the sampled model for the entire ring.
+struct RegionBuilder<'a> {
+    /// Shared predicate policy and receipts for contour and region admission.
+    decisions: &'a GeometryDecisions,
+    /// Projected vertices including command positions before the first arc.
+    projected: Vec<[f64; 2]>,
+    /// Exact command positions until the first arc discards this alternative.
+    linear: Option<Vec<[Real; 2]>>,
+    /// Completed contours awaiting EvenOdd native admission.
+    rings: Vec<Contour2>,
+}
+
+/// Validated repeat counts and exact decimal spacing captured when a step-repeat block opens.
+#[derive(Debug)]
 struct StepRepeatState {
     /// Number of copies along X, including the zero-offset copy.
     repeat_x: u32,
     /// Number of copies along Y, including the zero-offset copy.
     repeat_y: u32,
     /// Millimeter X spacing, before multiplication by the instance index.
-    distance_x: f64,
+    distance_x: Real,
     /// Millimeter Y spacing, before multiplication by the instance index.
-    distance_y: f64,
+    distance_y: Real,
 }
 
 /// Modal aperture-local settings; dimensions absorb scale before mirror/rotation application.
@@ -894,101 +994,108 @@ impl Default for ImageTransform {
     }
 }
 
-impl RegionBuilder {
-    /// Starts without a contour or completed rings.
-    const fn new() -> Self {
+impl<'a> RegionBuilder<'a> {
+    /// Begin with an empty straight contour.
+    const fn new(decisions: &'a GeometryDecisions) -> Self {
         Self {
-            current_ring: Vec::new(),
+            decisions,
+            projected: Vec::new(),
+            linear: Some(Vec::new()),
             rings: Vec::new(),
         }
     }
 
-    /// Finishes the prior ring before starting a new one at the supplied finite point.
-    fn move_to(&mut self, point: Coord<f64>) -> Result<(), IoError> {
-        self.finish_ring()?;
-        self.current_ring.push(point_from_coord(point));
+    /// Keep the projected endpoint available if a later command adds an arc.
+    fn push(&mut self, point: &Pen) -> Result<(), IoError> {
+        crate::solid::reserve_additional(&mut self.projected, 1)
+            .map_err(gerber_construction)?;
+        self.projected.push(point_from_coord(point.finite));
+        if let Some(linear) = &mut self.linear {
+            crate::solid::reserve_additional(linear, 1).map_err(gerber_construction)?;
+            linear.push(point.native.clone());
+        }
         Ok(())
     }
 
-    /// Seeds an empty ring from the pen and appends one line or sampled arc.
-    /// Only interior vertices use trigonometry. Keeping the resolved end closes
-    /// full turns at their start and preserves the joint with the next command.
-    /// A flattened arc aborts the import before the ring can be admitted.
+    /// Finish the prior ring and start a fresh contour at the supplied pen.
+    fn move_to(&mut self, point: &Pen) -> Result<(), IoError> {
+        self.finish_ring()?;
+        self.push(point)
+    }
+
+    /// Seed a missing move from the previous pen. An arc keeps both
+    /// projected joints and inserts only interior samples. Reject an arc
+    /// flattened by projection before admitting the surrounding contour.
     fn interpolate(
         &mut self,
-        start: Coord<f64>,
-        end: Coord<f64>,
+        start: &Pen,
+        end: &Pen,
         arc: Option<&CircularInterpolation>,
     ) -> Result<(), IoError> {
-        if self.current_ring.is_empty() {
-            self.current_ring.push(point_from_coord(start));
+        if self.projected.is_empty() {
+            self.push(start)?;
         }
-        let first = self.current_ring.len() - 1;
-        if let Some(arc) = arc {
-            let samples = arc_samples(arc.center, arc.radius, arc.start_angle, arc.sweep, 32);
-            let interior = samples.len() - 2;
-            self.current_ring
-                .extend(samples.skip(1).take(interior).map(point_from_coord));
-        }
-        self.current_ring.push(point_from_coord(end));
-        if arc.is_some() {
-            require_planar_span(&self.current_ring[first..])?;
-        }
-        Ok(())
+        let Some(arc) = arc else {
+            return self.push(end);
+        };
+        self.linear = None;
+        let first = self.projected.len() - 1;
+        let samples = arc_samples(arc.center, arc.radius, arc.start_angle, arc.sweep, 32);
+        let count = samples.len();
+        crate::solid::reserve_additional(&mut self.projected, count - 1)
+            .map_err(gerber_construction)?;
+        self.projected
+            .extend(samples.skip(1).take(count - 2).map(point_from_coord));
+        self.push(end)?;
+        require_planar_span(&self.projected[first..])
     }
 
-    /// Moves a nonempty ring to completed storage after requiring three stored entries.
-    /// Closes by exact binary64 endpoint equality; distinct-point/nondegeneracy
-    /// checks are left to native contour admission, and an absent ring is a no-op.
+    /// Close a nonempty ring implicitly. Match finite-ring normalization
+    /// by removing adjacent duplicates and a repeated closing endpoint
+    /// from native input. Each new ring chooses its own coordinate model.
     fn finish_ring(&mut self) -> Result<(), IoError> {
-        if self.current_ring.is_empty() {
+        if self.projected.is_empty() {
             return Ok(());
         }
-        if self.current_ring.len() < 3 {
+        if self.projected.len() < 3 {
             return Err(IoError::MalformedInput(
                 "Gerber region contour has fewer than three points".into(),
             ));
         }
-
-        if self.current_ring.first() != self.current_ring.last() {
-            let first = self.current_ring[0];
-            self.current_ring.push(first);
-        }
-
-        self.rings.push(std::mem::take(&mut self.current_ring));
+        let contour = self
+            .decisions
+            .exact_curve(|| match &mut self.linear {
+                Some(ring) => {
+                    ring.dedup();
+                    if ring.first() == ring.last() {
+                        ring.pop();
+                    }
+                    Contour2::from_real_ring(ring)
+                },
+                None => Contour2::from_finite_ring(&self.projected),
+            })
+            .map_err(gerber_construction)?;
+        crate::solid::reserve_additional(&mut self.rings, 1).map_err(gerber_construction)?;
+        self.rings.push(contour);
+        self.projected.clear();
+        self.linear.get_or_insert_default().clear();
         Ok(())
     }
 
-    /// Promotes closed finite contours and admits their EvenOdd filled region under the selected policy.
-    /// Requires at least one ring. Native contour/arrangement failures remain text;
-    /// exactness after promotion is relative to the finite contour coordinates.
-    fn into_curve(mut self, decisions: &GeometryDecisions) -> Result<CurveRegion2, IoError> {
+    /// Admit closed contours under EvenOdd fill, retaining contour and
+    /// arrangement errors and the aggregate predicate receipt.
+    fn into_curve(mut self) -> Result<CurveRegion2, IoError> {
         self.finish_ring()?;
-
-        let mut rings = self.rings;
-        if rings.is_empty() {
+        if self.rings.is_empty() {
             return Err(IoError::MalformedInput(
                 "Gerber region contains no valid closed contours".into(),
             ));
         }
-        let contours = rings
-            .drain(..)
-            .map(|ring| {
-                Contour2::from_finite_ring(&ring).map_err(|error| IoError::Geometry {
-                    format: "Gerber",
-                    detail: format!("invalid region contour: {error}"),
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let region = decisions
+        self.decisions
             .exact_curve(|| {
-                CurveRegion2::try_from_native_boundary_contours(&contours, FillRule::EvenOdd)
+                CurveRegion2::try_from_native_boundary_contours(&self.rings, FillRule::EvenOdd)
             })
-            .map_err(|error| IoError::Geometry {
-                format: "Gerber",
-                detail: error.to_string(),
-            })?;
-        Ok(region)
+            .map_err(gerber_construction)
     }
 }
 
@@ -1191,17 +1298,17 @@ impl Coord<i128> {
 }
 
 impl ImageTransform {
-    /// Requires finite nonzero scales of equal magnitude. Axis exchange and
+    /// Requires finite nonzero scales of equal magnitude in both models. Axis exchange and
     /// each individual sign flip reverse orientation. Quadrant rotations
     /// preserve it. No product of the scales needs to fit in binary64.
-    fn circular_orientation_reversed(self) -> Result<bool, IoError> {
+    fn circular_orientation_reversed(self, scale: &Coord<Real>) -> Result<bool, IoError> {
         let ImageScaling { a, b } = self.scaling;
         if !a.is_finite() || !b.is_finite() || a == 0.0 || b == 0.0 {
             return Err(IoError::MalformedInput(
                 "Gerber circular interpolation requires finite nonzero image scales".into(),
             ));
         }
-        if a.abs() != b.abs() {
+        if a.abs() != b.abs() || (scale.x != scale.y && scale.x != -&scale.y) {
             return Err(IoError::Unsupported {
                 format: "Gerber",
                 detail: "circular interpolation under non-uniform image scaling".into(),
@@ -1214,23 +1321,44 @@ impl ImageTransform {
     }
 
     /// Applies the same linear map as I/J, then adds the unit-scaled image
-    /// translation. Binary64 addition can erase a small displacement.
-    fn apply_point(self, point: Coord<f64>, unit_scale: f64) -> Coord<f64> {
-        let mut point = self.apply_vector(point);
+    /// translation. Reject a nonfinite result even for a move without an
+    /// exposure. Binary64 addition can still erase a small displacement.
+    fn apply_point(self, point: Coord<f64>, unit_scale: f64) -> Result<Coord<f64>, IoError> {
+        let mut point = self.apply_vector(point)?;
         point.x += self.offset.a * unit_scale;
         point.y += self.offset.b * unit_scale;
-        point
+        if !point.x.is_finite() || !point.y.is_finite() {
+            return Err(IoError::UnrepresentableCoordinate {
+                format: "Gerber",
+                field: "image point",
+                target: "f64",
+            });
+        }
+        Ok(point)
     }
 
     /// Exchanges axes, scales and mirrors in image coordinates, then applies
     /// the specified quarter turns by signed permutation. Translation is excluded.
-    fn apply_vector(self, vector: Coord<f64>) -> Coord<f64> {
-        let (mut x, mut y) = match self.axis_select {
+    /// Fail on nonfinite products or nonzero components rounded to zero
+    /// by a nonzero scale, before the final permutation.
+    fn apply_vector(self, vector: Coord<f64>) -> Result<Coord<f64>, IoError> {
+        let (x, y) = self.axes(vector);
+        Ok(self.orient(
+            scaled_value(x, self.scaling.a, "image vector")?,
+            scaled_value(y, self.scaling.b, "image vector")?,
+        ))
+    }
+
+    /// Exchange source axes before component scaling in either scalar model.
+    fn axes<T>(self, vector: Coord<T>) -> (T, T) {
+        match self.axis_select {
             AxisSelect::AXBY => (vector.x, vector.y),
             AxisSelect::AYBX => (vector.y, vector.x),
-        };
-        x *= self.scaling.a;
-        y *= self.scaling.b;
+        }
+    }
+
+    /// Apply mirroring and quarter turns by signed permutations after scaling.
+    fn orient<T: std::ops::Neg<Output = T>>(self, mut x: T, mut y: T) -> Coord<T> {
         if matches!(self.mirroring, ImageMirroring::A | ImageMirroring::AB) {
             x = -x;
         }
@@ -1293,42 +1421,107 @@ fn aperture_hole_fits(span: f64, sides: Option<u8>, hole: f64) -> Result<bool, I
     if !hole.is_finite() || hole <= 0.0 || hole >= span {
         return Ok(false);
     }
-    let Some(n) = sides else { return Ok(true) };
-    let fraction = (Real::one() / Real::from(n)).map_err(gerber_construction)?;
-    let clearance = required_real(span, "polygon diameter")? * fraction.cos_pi()
-        - required_real(hole, "polygon hole diameter")?;
+    if sides.is_none() {
+        return Ok(true);
+    }
+    native_hole_fits(
+        &required_real(span, "polygon diameter")?,
+        sides,
+        &required_real(hole, "polygon hole diameter")?,
+    )
+}
+
+/// Require positive clearance in the consumed scalar model. Inputs are
+/// positive diameters. Only polygons require an inscribed-disk correction.
+fn native_hole_fits(span: &Real, sides: Option<u8>, hole: &Real) -> Result<bool, IoError> {
+    let clearance = if let Some(n) = sides {
+        let fraction = (Real::one() / Real::from(n)).map_err(gerber_construction)?;
+        span * fraction.cos_pi() - hole
+    } else {
+        span - hole
+    };
     let sign = GeometryDecisions::new(GeometryContext::STRICT)
-        .sign(&clearance, "Gerber polygon aperture hole clearance")
+        .sign(&clearance, "Gerber aperture hole clearance")
         .map_err(gerber_construction)?;
     Ok(sign == hyperreal::RealSign::Positive)
 }
 
-/// Halve a scaled flash dimension after exact binary64 promotion so that
-/// even the smallest positive diameter yields a nonzero native radius.
-fn aperture_half(value: f64, field: &'static str) -> Result<Real, IoError> {
-    (required_real(value, field)? / Real::from(2_u8)).map_err(gerber_construction)
+/// Decode optional A and B fields after dependency validation. Omitted
+/// offsets default to zero and omitted scale factors to one. For scales
+/// use the identity conversion so both values remain dimensionless.
+fn image_axes(raw: &str, unit: Option<Unit>) -> Result<Coord<Real>, IoError> {
+    let default = if unit.is_some() { "0" } else { "1" };
+    let parse = |value: &str| match unit {
+        Some(unit) => decimal_mm(value, unit),
+        None => decimal(value),
+    };
+    let (a, b) = raw.split_once('B').unwrap_or((raw, default));
+    Ok(Coord {
+        x: parse(a.strip_prefix('A').unwrap_or(default))?,
+        y: parse(b)?,
+    })
 }
 
-/// Recheck a declared hole after independent rounding of the scaled
-/// lengths. Subtract its 64-sided polygon only with strict clearance.
-/// The native construction and subtraction contribute their receipts.
+/// Read a decimal length with the same unit conversion for aperture
+/// dimensions and repeat pitches. The dependency checked the grammar.
+/// An inch is exactly 127/5 millimeters.
+fn decimal_mm(raw: &str, unit: Unit) -> Result<Real, IoError> {
+    let value = decimal(raw)?;
+    match unit {
+        Unit::Millimeters => Ok(value),
+        Unit::Inches => (value * Real::from(127) / Real::from(5)).map_err(gerber_construction),
+    }
+}
+
+/// Read a checked length or scale. A trailing point is legal even
+/// without fractional digits.
+fn decimal(raw: &str) -> Result<Real, IoError> {
+    let raw = raw.trim();
+    raw.strip_suffix('.')
+        .unwrap_or(raw)
+        .parse::<Real>()
+        .map_err(gerber_construction)
+}
+
+/// A flash length in local construction units. The finite value enforces
+/// the parser and scaling limits. The native value determines geometry.
+struct FlashLength {
+    /// Scaled binary64 value used to recheck the existing clearance limit.
+    projected: f64,
+    /// Exact scaled decimal, or the promoted binary64 length when the
+    /// complete flash uses the subnormal construction frame.
+    native: Real,
+}
+
+/// Halve after promotion so the smallest diameter has a nonzero native radius.
+fn aperture_half(value: &Real) -> Result<Real, IoError> {
+    (value / Real::from(2)).map_err(gerber_construction)
+}
+
+/// Recheck projected and native clearance before subtracting a centered
+/// 64-sided polygon. Preserve both construction and subtraction receipts.
 fn subtract_flash_hole(
     outer: CurveRegion2,
-    span: f64,
+    span: &FlashLength,
     sides: Option<u8>,
-    hole: Option<f64>,
+    hole: Option<FlashLength>,
     decisions: &GeometryDecisions,
 ) -> Result<CurveRegion2, IoError> {
     let Some(hole) = hole else { return Ok(outer) };
-    if !aperture_hole_fits(span, sides, hole)? {
+    if !aperture_hole_fits(span.projected, sides, hole.projected)? {
         return Err(IoError::UnrepresentableCoordinate {
             format: "Gerber",
             field: "aperture hole clearance",
             target: "f64",
         });
     }
+    if !native_hole_fits(&span.native, sides, &hole.native)? {
+        return Err(IoError::MalformedInput(
+            "Gerber aperture hole must clear the exact aperture edges".into(),
+        ));
+    }
     let inner = curve::circle_with_context(
-        aperture_half(hole, "aperture hole diameter")?,
+        aperture_half(&hole.native)?,
         64,
         GeometryContext::new(decisions.predicate_policy()),
     )
@@ -1337,135 +1530,122 @@ fn subtract_flash_hole(
     add_aperture_hole(outer, inner, decisions)
 }
 
-/// Construct a standard flash in local millimeters, subtract a centered
-/// hole, then mirror, rotate and translate. Circles use 64 sides and
-/// obrounds use sixteen chords per quarter. Macros fail explicitly.
-/// When the largest scaled dimension is subnormal, construct and cut
-/// the aperture in units of the smallest normal binary64 length. The
-/// exact power-of-two change of units keeps the local predicates away
-/// from underflow. Restore millimeters before placement.
-fn flash_to_curve(
-    aperture: &Aperture,
-    center: Coord<f64>,
-    unit_scale: f64,
-    aperture_transform: ApertureTransform,
-    decisions: &GeometryDecisions,
-) -> Result<CurveRegion2, IoError> {
-    let largest = match aperture {
-        Aperture::Circle(c) => c.diameter,
-        Aperture::Rectangle(r) | Aperture::Obround(r) => r.x.max(r.y),
-        Aperture::Polygon(p) => p.diameter,
-        Aperture::Macro(..) => {
-            return Err(IoError::Unsupported {
-                format: "Gerber",
-                detail: "aperture macro flashes are not supported".into(),
-            });
-        },
-    };
-    let scaled = |size| aperture_transform.scale_length(size * unit_scale);
-    let normalize = scaled(largest).is_subnormal();
-    let length = |size| {
-        let size = scaled(size);
-        if normalize {
-            size / f64::MIN_POSITIVE
-        } else {
-            size
-        }
-    };
-    let mut curve = match aperture {
-        Aperture::Circle(circle) => {
-            let diameter = positive(length(circle.diameter), "circle aperture diameter")?;
-            let curve = curve::circle_with_context(
-                aperture_half(diameter, "circle aperture radius")?,
-                64,
-                GeometryContext::new(decisions.predicate_policy()),
-            )
-            .map(|outcome| decisions.consume_geometry(outcome))
-            .map_err(|error| IoError::Construction {
-                format: "Gerber",
-                source: error,
-            })?;
-            subtract_flash_hole(
-                curve,
-                diameter,
-                None,
-                circle.hole_diameter.map(length),
-                decisions,
-            )?
-        },
-        Aperture::Rectangle(rect) | Aperture::Obround(rect) => aperture_rect_curve(
-            length(rect.x),
-            length(rect.y),
-            rect.hole_diameter.map(length),
-            matches!(aperture, Aperture::Obround(_)),
-            decisions,
-        )?,
-        Aperture::Polygon(polygon) => {
-            if polygon.vertices < 3 {
-                return Err(IoError::MalformedInput(
-                    "Gerber polygon aperture requires at least three vertices".into(),
-                ));
-            }
-            let diameter = positive(length(polygon.diameter), "polygon aperture diameter")?;
-            let rotation = polygon.rotation.unwrap_or(0.0);
-            let curve = curve::rotated_with_context(
-                &curve::regular_ngon_with_context(
-                    polygon.vertices as usize,
-                    aperture_half(diameter, "polygon aperture radius")?,
-                    GeometryContext::new(decisions.predicate_policy()),
-                )
-                .map(|outcome| decisions.consume_geometry(outcome))
-                .map_err(|error| IoError::Construction {
+impl ImportState<'_> {
+    /// Construct a standard flash at the current pen position, with local
+    /// mirroring and rotation after hole subtraction. Preserve exact decimal
+    /// dimensions and scale so abutting copies share their edge. When the
+    /// largest scaled length is subnormal, use the parsed binary64 model
+    /// in a local power-of-two frame and restore millimeters before placement.
+    /// Circles have 64 sides and obrounds sixteen chords per quarter.
+    fn flash_to_curve(&self, code: i32, aperture: &Aperture) -> Result<CurveRegion2, IoError> {
+        let largest = match aperture {
+            Aperture::Circle(c) => c.diameter,
+            Aperture::Rectangle(r) | Aperture::Obround(r) => r.x.max(r.y),
+            Aperture::Polygon(p) => p.diameter,
+            Aperture::Macro(..) => {
+                return Err(IoError::Unsupported {
                     format: "Gerber",
-                    source: error,
-                })?,
-                required_real(rotation, "polygon rotation")?,
-                GeometryContext::new(decisions.predicate_policy()),
-            )
-            .map(|outcome| decisions.consume_geometry(outcome))
-            .map_err(|error| IoError::Construction {
-                format: "Gerber",
-                source: error,
+                    detail: "aperture macro flashes are not supported".into(),
+                });
+            },
+        };
+        let raw = self.parameters.get(&code).ok_or_else(|| {
+            IoError::GerberParsing(format!("missing aperture source D{code}"))
+        })?;
+        let scaled = |size| {
+            self.aperture_transform
+                .scale_length(size * unit_scale(self.unit))
+        };
+        let normalize = scaled(largest)?.is_subnormal();
+        let length = |index, size| -> Result<FlashLength, IoError> {
+            let projected = positive(scaled(size)?, "aperture dimension")?;
+            if normalize {
+                let projected = projected / f64::MIN_POSITIVE;
+                return Ok(FlashLength {
+                    projected,
+                    native: required_real(projected, "aperture dimension")?,
+                });
+            }
+            let text = raw.split('X').nth(index).ok_or_else(|| {
+                IoError::GerberParsing(format!("missing aperture parameter for D{code}"))
             })?;
-            subtract_flash_hole(
-                curve,
-                diameter,
-                Some(polygon.vertices),
-                polygon.hole_diameter.map(length),
+            let native = decimal_mm(text, self.unit)? * &self.flash_scale;
+            Ok(FlashLength { projected, native })
+        };
+        let decisions = self.decisions;
+        let context = GeometryContext::new(decisions.predicate_policy());
+        let mut curve = match aperture {
+            Aperture::Circle(c) => {
+                let diameter = length(0, c.diameter)?;
+                let disk = decisions.consume_geometry(
+                    curve::circle_with_context(aperture_half(&diameter.native)?, 64, context)
+                        .map_err(gerber_construction)?,
+                );
+                subtract_flash_hole(
+                    disk,
+                    &diameter,
+                    None,
+                    c.hole_diameter.map(|h| length(1, h)).transpose()?,
+                    decisions,
+                )?
+            },
+            Aperture::Rectangle(r) | Aperture::Obround(r) => aperture_rect_curve(
+                length(0, r.x)?,
+                length(1, r.y)?,
+                r.hole_diameter.map(|h| length(2, h)).transpose()?,
+                matches!(aperture, Aperture::Obround(_)),
                 decisions,
-            )?
-        },
-        Aperture::Macro(..) => unreachable!("macro rejected before dimension conversion"),
-    };
-
-    if normalize {
-        let unit = required_real(f64::MIN_POSITIVE, "flash scale")?;
-        curve = curve::scaled_with_context(
+            )?,
+            Aperture::Polygon(p) => {
+                let diameter = length(0, p.diameter)?;
+                let polygon = decisions.consume_geometry(
+                    curve::regular_ngon_with_context(
+                        p.vertices as usize,
+                        aperture_half(&diameter.native)?,
+                        context,
+                    )
+                    .map_err(gerber_construction)?,
+                );
+                let rotated = decisions.consume_geometry(
+                    curve::rotated_with_context(
+                        &polygon,
+                        required_real(p.rotation.unwrap_or(0.0), "polygon rotation")?,
+                        context,
+                    )
+                    .map_err(gerber_construction)?,
+                );
+                subtract_flash_hole(
+                    rotated,
+                    &diameter,
+                    Some(p.vertices),
+                    p.hole_diameter.map(|h| length(3, h)).transpose()?,
+                    decisions,
+                )?
+            },
+            Aperture::Macro(..) => unreachable!("macro rejected before dimension conversion"),
+        };
+        if normalize {
+            let unit = required_real(f64::MIN_POSITIVE, "flash scale")?;
+            curve = decisions.consume_geometry(
+                curve::scaled_with_context(&curve, unit.clone(), unit, context)
+                    .map_err(gerber_construction)?,
+            );
+        }
+        curve = apply_aperture_transform(curve, self.aperture_transform, decisions)?;
+        curve::translated_with_context(
             &curve,
-            unit.clone(),
-            unit,
-            GeometryContext::new(decisions.predicate_policy()),
+            self.pen.native[0].clone(),
+            self.pen.native[1].clone(),
+            context,
         )
         .map(|outcome| decisions.consume_geometry(outcome))
-        .map_err(gerber_construction)?;
+        .map_err(gerber_construction)
     }
-    curve = apply_aperture_transform(curve, aperture_transform, decisions)?;
-    curve::translated_with_context(
-        &curve,
-        required_real(center.x, "flash center x")?,
-        required_real(center.y, "flash center y")?,
-        GeometryContext::new(decisions.predicate_policy()),
-    )
-    .map(|outcome| decisions.consume_geometry(outcome))
-    .map_err(|error| IoError::Construction {
-        format: "Gerber",
-        source: error,
-    })
 }
 
 /// Subtracts a centered aperture hole with native regularized Boolean decisions.
-/// Consumes operation certainty and maps failures to Gerber geometry diagnostics;
-/// this operation alone does not certify containment of the hole in the aperture.
+/// Consume operation certainty and retain the exact Boolean failure.
+/// This operation alone does not certify containment of the hole in the aperture.
 fn add_aperture_hole(
     outer: CurveRegion2,
     hole: CurveRegion2,
@@ -1473,16 +1653,20 @@ fn add_aperture_hole(
 ) -> Result<CurveRegion2, IoError> {
     decisions
         .exact_curve(|| outer.boolean_region(&hole, hypercurve::BooleanOp::Difference))
-        .map_err(|error| IoError::Geometry {
-            format: "Gerber",
-            detail: format!("aperture-hole subtraction failed: {error}"),
-        })
+        .map_err(gerber_construction)
 }
 
 impl ApertureTransform {
-    /// Multiplies a dimension by the modal binary64 scale; callers validate positivity.
-    fn scale_length(self, value: f64) -> f64 {
-        value * self.scaling.scale
+    /// Apply the modal scale to a millimeter dimension. Reject nonfinite
+    /// results and lost nonzero lengths. Callers check positivity.
+    fn scale_length(self, value: f64) -> Result<f64, IoError> {
+        scaled_value(value, self.scaling.scale, "scaled aperture dimension")
+    }
+
+    /// A sampled stroke needs a representable binary64 half dimension.
+    /// Flashes instead halve after promotion to the native scalar.
+    fn stroke_half(self, value: f64) -> Result<f64, IoError> {
+        scaled_value(self.scale_length(value)?, 0.5, "stroke half dimension")
     }
 }
 
@@ -1491,55 +1675,49 @@ impl ApertureTransform {
 /// as radius and sixteen chords per quarter. A hole must be positive and smaller
 /// than both dimensions. Mirror/rotation are applied by the caller afterward.
 fn aperture_rect_curve(
-    width: f64,
-    height: f64,
-    hole: Option<f64>,
+    width: FlashLength,
+    height: FlashLength,
+    hole: Option<FlashLength>,
     rounded: bool,
     decisions: &GeometryDecisions,
 ) -> Result<CurveRegion2, IoError> {
-    let width = positive(width, "rectangular aperture width")?;
-    let height = positive(height, "rectangular aperture height")?;
-    let curve = curve::translated_with_context(
-        &if rounded {
-            curve::rounded_rectangle_with_context(
-                required_real(width, "rectangular aperture width")?,
-                required_real(height, "rectangular aperture height")?,
-                aperture_half(width.min(height), "obround aperture radius")?,
-                16,
-                GeometryContext::new(decisions.predicate_policy()),
-            )
-            .map(|outcome| decisions.consume_geometry(outcome))
-            .map_err(|error| IoError::Construction {
-                format: "Gerber",
-                source: error,
-            })?
-        } else {
-            curve::rectangle_with_context(
-                required_real(width, "rectangular aperture width")?,
-                required_real(height, "rectangular aperture height")?,
-                GeometryContext::new(decisions.predicate_policy()),
-            )
-            .map(|outcome| decisions.consume_geometry(outcome))
-            .map_err(|error| IoError::Construction {
-                format: "Gerber",
-                source: error,
-            })?
-        },
-        aperture_half(-width, "rectangular aperture x origin")?,
-        aperture_half(-height, "rectangular aperture y origin")?,
-        GeometryContext::new(decisions.predicate_policy()),
+    let context = GeometryContext::new(decisions.predicate_policy());
+    let min = match GeometryDecisions::new(GeometryContext::STRICT)
+        .sign(
+            &(&width.native - &height.native),
+            "Gerber aperture shorter axis",
+        )
+        .map_err(gerber_construction)?
+    {
+        hyperreal::RealSign::Positive => &height,
+        _ => &width,
+    };
+    let outer = if rounded {
+        curve::rounded_rectangle_with_context(
+            width.native.clone(),
+            height.native.clone(),
+            aperture_half(&min.native)?,
+            16,
+            context,
+        )
+    } else {
+        curve::rectangle_with_context(width.native.clone(), height.native.clone(), context)
+    }
+    .map(|outcome| decisions.consume_geometry(outcome))
+    .map_err(gerber_construction)?;
+    let centered = curve::translated_with_context(
+        &outer,
+        -aperture_half(&width.native)?,
+        -aperture_half(&height.native)?,
+        context,
     )
     .map(|outcome| decisions.consume_geometry(outcome))
-    .map_err(|error| IoError::Construction {
-        format: "Gerber",
-        source: error,
-    })?;
-
-    subtract_flash_hole(curve, width.min(height), None, hole, decisions)
+    .map_err(gerber_construction)?;
+    subtract_flash_hole(centered, min, None, hole, decisions)
 }
 
 /// Builds a straight standard-aperture exposure from the hull of endpoint outlines.
-/// Equal endpoints use flash construction, including holes. Nonzero-length strokes
+/// The caller routes equal endpoints through flash construction. Nonzero-length strokes
 /// ignore aperture holes; circles use sampled caps, other standard apertures use
 /// finite outlines, and macros fail. Hull predicates use the crate's strict policy.
 fn trace_to_curve(
@@ -1550,13 +1728,9 @@ fn trace_to_curve(
     aperture_transform: ApertureTransform,
     decisions: &GeometryDecisions,
 ) -> Result<CurveRegion2, IoError> {
-    if start == end {
-        return flash_to_curve(aperture, start, unit_scale, aperture_transform, decisions);
-    }
-
     match aperture {
         Aperture::Circle(circle) => {
-            let radius = aperture_transform.scale_length(circle.diameter * unit_scale) * 0.5;
+            let radius = aperture_transform.stroke_half(circle.diameter * unit_scale)?;
             linear_circular_sweep_curve(start, end, radius, decisions)
         },
         Aperture::Rectangle(_) | Aperture::Obround(_) | Aperture::Polygon(_) => {
@@ -1617,7 +1791,7 @@ fn trace_arc_to_curve(
 ) -> Result<CurveRegion2, IoError> {
     match aperture {
         Aperture::Circle(circle) => {
-            let radius = aperture_transform.scale_length(circle.diameter * unit_scale) * 0.5;
+            let radius = aperture_transform.stroke_half(circle.diameter * unit_scale)?;
             circular_arc_sweep_curve(arc, radius, decisions)
         },
         Aperture::Rectangle(_) | Aperture::Obround(_) | Aperture::Polygon(_) => {
@@ -1724,18 +1898,18 @@ fn aperture_outline_points(
     let points = match aperture {
         Aperture::Circle(circle) => {
             let radius = positive(
-                aperture_transform.scale_length(circle.diameter * unit_scale) * 0.5,
+                aperture_transform.stroke_half(circle.diameter * unit_scale)?,
                 "circle stroke radius",
             )?;
             circle_points(radius, 64)
         },
         Aperture::Rectangle(rect) => {
             let hw = positive(
-                aperture_transform.scale_length(rect.x * unit_scale) * 0.5,
+                aperture_transform.stroke_half(rect.x * unit_scale)?,
                 "rectangular stroke half-width",
             )?;
             let hh = positive(
-                aperture_transform.scale_length(rect.y * unit_scale) * 0.5,
+                aperture_transform.stroke_half(rect.y * unit_scale)?,
                 "rectangular stroke half-height",
             )?;
             vec![
@@ -1747,14 +1921,19 @@ fn aperture_outline_points(
         },
         Aperture::Obround(rect) => {
             let width = positive(
-                aperture_transform.scale_length(rect.x * unit_scale),
+                aperture_transform.scale_length(rect.x * unit_scale)?,
                 "obround stroke width",
             )?;
             let height = positive(
-                aperture_transform.scale_length(rect.y * unit_scale),
+                aperture_transform.scale_length(rect.y * unit_scale)?,
                 "obround stroke height",
             )?;
-            rounded_rect_points(width, height, width.min(height) * 0.5, 16)
+            rounded_rect_points(
+                width,
+                height,
+                scaled_value(width.min(height), 0.5, "stroke half dimension")?,
+                16,
+            )
         },
         Aperture::Polygon(polygon) => {
             if polygon.vertices < 3 {
@@ -1763,7 +1942,7 @@ fn aperture_outline_points(
                 ));
             }
             let radius = positive(
-                aperture_transform.scale_length(polygon.diameter * unit_scale) * 0.5,
+                aperture_transform.stroke_half(polygon.diameter * unit_scale)?,
                 "polygon stroke radius",
             )?;
             let rotation = polygon.rotation.unwrap_or(0.0).to_radians();
@@ -2078,17 +2257,21 @@ const fn point_from_coord(coord: Coord<f64>) -> [f64; 2] {
     [coord.x, coord.y]
 }
 
-/// Materializes repeat instances in X-major/Y-minor order, consuming translation receipts.
-/// Without repeat state, returns the original region. Count multiplication is
-/// checked, but allocations/work have no total bound. Translation products are
-/// binary64 before exact promotion; zero spacing can retain duplicate instances.
-fn repeat_curves(
+/// Reserve the complete destination range before appending copies in
+/// X-major/Y-minor order. Multiply the exact millimeter pitch by each
+/// integer index and consume every translation receipt. Without a grid
+/// move the original into the destination. Count or inline byte overflow
+/// and failed vector growth are typed. Total geometric work is unbounded.
+fn append_copies(
+    output: &mut Vec<CurveRegion2>,
     curve: CurveRegion2,
-    step_repeat: Option<StepRepeatState>,
+    step_repeat: Option<&StepRepeatState>,
     decisions: &GeometryDecisions,
-) -> Result<Vec<CurveRegion2>, IoError> {
+) -> Result<(), IoError> {
     let Some(step_repeat) = step_repeat else {
-        return Ok(vec![curve]);
+        crate::solid::reserve_additional(output, 1).map_err(gerber_construction)?;
+        output.push(curve);
+        return Ok(());
     };
 
     let repeat_x =
@@ -2105,37 +2288,22 @@ fn repeat_curves(
         format: "Gerber",
         limit: "step-repeat instance count",
     })?;
-    let mut curves = Vec::with_capacity(count);
+    crate::solid::reserve_additional(output, count).map_err(gerber_construction)?;
     for x in 0..step_repeat.repeat_x {
+        let dx = Real::from(x) * &step_repeat.distance_x;
         for y in 0..step_repeat.repeat_y {
-            curves.push(
-                curve::translated_with_context(
-                    &curve,
-                    real(f64::from(x) * step_repeat.distance_x).ok_or(
-                        IoError::UnrepresentableCoordinate {
-                            format: "Gerber",
-                            field: "step-repeat x translation",
-                            target: "Real",
-                        },
-                    )?,
-                    real(f64::from(y) * step_repeat.distance_y).ok_or(
-                        IoError::UnrepresentableCoordinate {
-                            format: "Gerber",
-                            field: "step-repeat y translation",
-                            target: "Real",
-                        },
-                    )?,
-                    GeometryContext::new(decisions.predicate_policy()),
-                )
-                .map(|outcome| decisions.consume_geometry(outcome))
-                .map_err(|error| IoError::Construction {
-                    format: "Gerber",
-                    source: error,
-                })?,
-            );
+            let dy = Real::from(y) * &step_repeat.distance_y;
+            let copy = curve::translated_with_context(
+                &curve,
+                dx.clone(),
+                dy,
+                GeometryContext::new(decisions.predicate_policy()),
+            )
+            .map_err(gerber_construction)?;
+            output.push(decisions.consume_geometry(copy));
         }
     }
-    Ok(curves)
+    Ok(())
 }
 
 /// Applies native aperture mirroring followed by rotation, retaining policy receipts.

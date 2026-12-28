@@ -5,6 +5,44 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber repeat grids and native contacts (2026-12-28)
+
+Use positive X and Y counts and unsigned decimal I and J pitches
+in file units. Close each grid with `%SR*%` before opening another.
+For example, the two 0.3 mm flashes below now share one internal
+edge. Changing I to 0.30000000000000001 leaves a gap.
+
+```text
+%FSLAX46Y46*%%MOMM*%
+%ADD10R,0.3X1*%D10*
+%SRX2Y1I0.3J0*%X0Y0D03*%SR*%M02*
+```
+
+Each completed exposure repeats along the final image axes. Copies
+follow X-major, Y-minor order. A clear exposure acts on previously
+accumulated material. Zero pitch still incurs the full copy count.
+Allow for `IoError::SizeOverflow` on count overflow and
+`IoError::Construction` on failed reservations or native operations.
+Limit input sizes separately when a total work or memory bound matters.
+
+For exact point queries on straight rings and ordinary unrotated
+rectangular flashes, use the original decimal values and convert
+inches by 127/5. A binary64 query at 12.7 mm can lie strictly inside
+an inch-wide rectangle centered at zero. Image offsets and scales,
+flash dimensions, aperture scale and repeat translations now retain
+their decimal values on this path. Recheck any expected areas,
+contacts and exported grids that depended on intermediate rounding.
+
+Rings containing arcs and nonzero strokes still use projected pen
+positions. If the largest scaled flash dimension is subnormal, all
+its lengths use the parsed binary64 model. Rotation and sampling
+also limit source fidelity. A circular draw requires equal absolute
+image scales before and after rounding. Check for line-specific
+`IoError::GerberParsing` on malformed transforms or lost input
+magnitudes, `IoError::UnrepresentableCoordinate` on failed projection
+and `IoError::MalformedInput` on invalid native hole clearance.
+See the [contact audit](research/rustdoc-audit.md#gerber-repeat-grids-and-native-contacts-28-december-2026).
+
 ## Gerber template references and decimal underflow (2026-12-28)
 
 Declare a macro once, before defining an aperture that names it.

@@ -640,3 +640,366 @@ fn gerber_checks_templates_after_valid_material() {
     rejected(&format!("{prefix}%ADD11MISSING*%M02*"), 2);
     rejected(&format!("{prefix}%ADD11P,4X4X1e-400*%M02*"), 2);
 }
+
+/// Check the number of profiles and a known translated boundary point under both policies.
+fn repeated_boundary(data: &str, copies: usize, x: Real, y: Real) {
+    let point = Point2::new(x, y).into();
+    for context in POLICIES {
+        let region = image(data, context);
+        assert_eq!(region.boundary_profiles().unwrap().len(), copies);
+        assert_eq!(
+            region.classify_point(&point).unwrap(),
+            RegionPointLocation::Boundary,
+            "{data}"
+        );
+    }
+}
+
+/// Neither the decimal pitch nor its product by the third index should
+/// acquire an extra binary rounding. A packed second block changes axes.
+#[test]
+fn gerber_repeats_preserve_decimal_pitch() {
+    let data = "%MOMM*%%FSLAX46Y46*%%ADD10R,2X2*%D10*%SRX4Y1I2.1J0*%X0Y0D03*%SR*%\n%SRX1Y3I0J3.2*%X20000000Y0D03*%SR*%M02*";
+    repeated_boundary(data, 7, "7.3".parse().unwrap(), Real::zero());
+    repeated_boundary(data, 7, Real::from(21), "6.4".parse().unwrap());
+}
+
+/// An inch is exactly 127/5 mm for both the aperture and the pitch.
+/// The binary64 approximation to half an inch lies inside the right edge.
+#[test]
+fn gerber_converts_repeat_inches_before_translation() {
+    let data = "%MOIN*%%FSLAX46Y46*%%ADD10R,1X1*%D10*%SRX2Y2I2.J3*%X0Y0D03*%SR*%M02*";
+    repeated_boundary(data, 4, "63.5".parse().unwrap(), "76.2".parse().unwrap());
+    let half = Real::try_from(12.7).unwrap();
+    assert!(half < "12.7".parse::<Real>().unwrap());
+    let previous = Point2::new(
+        (Real::from(254) / Real::from(5)).unwrap() + half,
+        "76.2".parse().unwrap(),
+    )
+    .into();
+    for context in POLICIES {
+        assert_eq!(
+            image(data, context).classify_point(&previous).unwrap(),
+            RegionPointLocation::Inside
+        );
+    }
+}
+
+/// A gap beyond binary64 resolution keeps the two filled sets disjoint.
+#[test]
+fn gerber_repeats_keep_a_positive_gap() {
+    let data = "%MOMM*%%FSLAX46Y46*%%ADD10R,2X2*%D10*%SRX2Y1I2.00000000000000001J0*%X0Y0D03*%SR*%M02*";
+    repeated_boundary(data, 2, "3.00000000000000001".parse().unwrap(), Real::zero());
+}
+
+/// A finite decimal translation may exceed the range of the dependency's
+/// binary64 field. Native positions and the copied shape remain finite.
+#[test]
+fn gerber_repeats_preserve_large_decimal_pitch() {
+    let pitch = format!("1{}", "0".repeat(309));
+    let data =
+        format!("%MOMM*%%FSLAX46Y46*%%ADD10R,2X2*%D10*%SRX2Y1I{pitch}J0*%X0Y0D03*%SR*%M02*");
+    repeated_boundary(
+        &data,
+        2,
+        pitch.parse::<Real>().unwrap() + Real::one(),
+        Real::zero(),
+    );
+}
+
+/// A maximal grid cannot fit in a vector even on a 64-bit host. Count
+/// multiplication or byte capacity must fail before any copy is made.
+#[test]
+fn gerber_repeat_capacity_is_typed() {
+    use csgrs::errors::ValidationError;
+    let data = b"%MOMM*%%FSLAX46Y46*%%ADD10R,2X2*%D10*%SRX4294967295Y4294967295I3J4*%X0Y0D03*%SR*%M02*";
+    for context in POLICIES {
+        assert!(matches!(
+            import_gerber_with_context(data, context),
+            Err(IoError::Construction {
+                format: "Gerber",
+                source: ValidationError::CapacityOverflow
+            }) | Err(IoError::SizeOverflow {
+                format: "Gerber",
+                limit: "step-repeat instance count"
+            })
+        ));
+    }
+}
+
+/// Repeated clear flashes subtract from the full dark image. Duplicate
+/// locations from a zero pitch and a subsequent block close are valid.
+#[test]
+fn gerber_repeat_clear_and_close_preserve_ownership() {
+    let data = "%MOMM*%%FSLAX46Y46*%%ADD10R,20X8*%%ADD11R,2X2*%D10*X0Y0D03*%LPC*%D11*%SRX2Y2I6J0*%X0Y0D03*%SR*%%LPD*%X16000000Y0D03*M02*";
+    for context in POLICIES {
+        let region = image(data, context);
+        assert_eq!(region.filled_area().unwrap(), Some(Real::from(156)));
+        let profiles = region.boundary_profiles().unwrap();
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles.iter().filter(|p| p.holes().len() == 2).count(), 1);
+        for x in [0, 6, 22] {
+            assert_eq!(location(&region, x, 0), RegionPointLocation::Outside);
+        }
+        for x in [3, 16] {
+            assert_eq!(location(&region, x, 0), RegionPointLocation::Inside);
+        }
+    }
+}
+
+/// A nested delimiter cannot replace a transform or an entire repeat header.
+#[test]
+fn gerber_rejects_hidden_transform_and_repeat_prefixes() {
+    for record in [
+        "%SRXbad%SRX1Y1I0J0*%%SR*%",
+        "%OFbad%OFA2*%",
+        "%SFbad%SFA2*%",
+        "%LRbad%LR90*%",
+        "%LSbad%LS2*%",
+        "%MIbad%MIA1*%",
+        "%LMbad%LMY*%",
+        "%IRbad%IR180*%",
+        "%ASbad%ASAYBX*%",
+    ] {
+        rejected(&format!("%MOMM*%\n{record}M02*"), 2);
+    }
+}
+
+/// Do not silently replace a nonzero offset, rotation or scale by zero,
+/// or let an infinite transform enter modal state before a reset.
+#[test]
+fn gerber_rejects_unrepresentable_transform_parameters() {
+    for value in [format!("0.{}1", "0".repeat(324)), "9".repeat(310)] {
+        for field in ["OFA", "OFB", "SFA", "SFB", "LR", "LS"] {
+            rejected(&format!("%MOMM*%\n%{field}{value}*%M02*"), 2);
+        }
+    }
+}
+
+/// A nonzero grid position can underflow during multiplication by a
+/// representable subnormal image scale. A move alone must report it.
+#[test]
+fn gerber_rejects_image_component_underflow() {
+    let scale = format!("0.{}5", "0".repeat(323));
+    for (axis, point) in [("A", "X1"), ("B", "Y1")] {
+        let data = format!("%MOMM*%%FSLAX46Y46*%%SF{axis}{scale}*%{point}D02*M02*");
+        for context in POLICIES {
+            assert!(matches!(
+                import_gerber_with_context(data.as_bytes(), context),
+                Err(IoError::UnrepresentableCoordinate {
+                    format: "Gerber",
+                    field: "image vector",
+                    target: "f64"
+                })
+            ));
+        }
+    }
+}
+
+/// Loading a finite factor does not make every length representable.
+/// A vanished aperture or stroke radius is a projection failure.
+#[test]
+fn gerber_reports_lost_aperture_scale_products() {
+    let tiny = format!("0.{}5", "0".repeat(323));
+    for template in ["R,0.1X1", "O,1X0.1", "P,0.1X4", "C,0.1", "C,2X0.1"] {
+        let data =
+            format!("%MOMM*%%FSLAX46Y46*%%ADD10{template}*%%LS{tiny}*%D10*X0Y0D03*M02*");
+        for context in POLICIES {
+            assert!(
+                matches!(
+                    import_gerber_with_context(data.as_bytes(), context),
+                    Err(IoError::UnrepresentableCoordinate {
+                        format: "Gerber",
+                        field: "scaled aperture dimension",
+                        target: "f64"
+                    })
+                ),
+                "{template}"
+            );
+        }
+    }
+    for template in ["C,1", "R,1X2", "P,1X4", "O,1X2"] {
+        let data = format!(
+            "%MOMM*%%FSLAX46Y46*%%ADD10{template}*%%LS{tiny}*%D10*X0Y0D02*X1000000Y0D01*M02*"
+        );
+        for context in POLICIES {
+            assert!(
+                matches!(
+                    import_gerber_with_context(data.as_bytes(), context),
+                    Err(IoError::UnrepresentableCoordinate {
+                        format: "Gerber",
+                        field: "stroke half dimension",
+                        target: "f64"
+                    })
+                ),
+                "{template}"
+            );
+        }
+    }
+}
+
+/// Finite scale and offset inputs can overflow at a moved pen, even if
+/// the next command ends the document without exposing the bad position.
+#[test]
+fn gerber_rejects_nonfinite_pen_positions() {
+    let large = format!("1{}", "0".repeat(308));
+    for (transform, x, expected) in [
+        (format!("%SFA{large}*%"), 2000000, "image vector"),
+        (format!("%SFA{large}*%%OFA{large}*%"), 1000000, "image point"),
+    ] {
+        let data = format!("%MOMM*%%FSLAX46Y46*%{transform}X{x}Y0D02*M02*");
+        for context in POLICIES {
+            assert!(matches!(import_gerber_with_context(data.as_bytes(),context),
+            Err(IoError::UnrepresentableCoordinate{format:"Gerber",field,target:"f64"}) if field==expected));
+        }
+    }
+}
+
+/// A zero offset and rotation are legitimate. The repeat vector lives
+/// in output axes after the image transform acts on the flash position.
+#[test]
+fn gerber_repeat_pitch_is_independent_of_image_transforms() {
+    let data = "%MOMM*%%FSLAX46Y46*%%ADD10R,2X4*%%OFA-0B+0.0*%%LR0*%%LS1*%%ASAYBX*%%SFA2B1*%%IR90*%D10*%SRX2Y1I4J0*%X1000000Y2000000D03*%SR*%M02*";
+    for context in POLICIES {
+        let region = image(data, context);
+        assert_eq!(region.boundary_profiles().unwrap().len(), 2);
+        assert_eq!(location(&region, -1, 4), RegionPointLocation::Inside);
+        assert_eq!(location(&region, 3, 4), RegionPointLocation::Inside);
+        assert_eq!(location(&region, 1, 4), RegionPointLocation::Outside);
+    }
+}
+
+/// Decimal widths equal to the pitch must share the full edge in both
+/// unit systems. Nonzero gaps must not be snapped shut either.
+#[test]
+fn gerber_repeats_keep_declared_contacts() {
+    for (unit, mm) in [("MM", Real::one()), ("IN", "25.4".parse().unwrap())] {
+        for (width, scale, pitch) in [
+            ("0.3", "1", "0.3"),
+            ("1", "1", "1"),
+            ("1", "0.7", "0.7"),
+            (".23", "10", "2.3"),
+        ] {
+            let source = format!(
+                "%MO{unit}*%%FSLAX46Y46*%%ADD10R,{width}X1*%%LS{scale}*%D10*%SRX2Y1I{pitch}J0*%X0Y0D03*%SR*%M02*"
+            );
+            let expected = Real::from(2)
+                * pitch.parse::<Real>().unwrap()
+                * scale.parse::<Real>().unwrap()
+                * &mm
+                * &mm;
+            for context in POLICIES {
+                let region = image(&source, context);
+                assert_eq!(region.boundary_profiles().unwrap().len(), 1, "{source}");
+                assert_eq!(
+                    region.filled_area().unwrap().as_ref(),
+                    Some(&expected),
+                    "{source}"
+                );
+            }
+        }
+    }
+}
+
+/// At the same authored width, keep the positive gap and the small
+/// overlap distinct from full-edge contact, including on the Y axis.
+#[test]
+fn gerber_repeated_rectangles_resolve_both_sides_of_contact() {
+    for (pitch, count) in [
+        ("0.29999999999999999", 1),
+        ("0.3", 1),
+        ("0.30000000000000001", 2),
+    ] {
+        let data = format!(
+            "%MOMM*%%FSLAX46Y46*%%ADD10R,1X0.3*%D10*%SRX1Y2I0J{pitch}*%X0Y0D03*%SR*%M02*"
+        );
+        repeated_boundary(
+            &data,
+            count,
+            Real::zero(),
+            pitch.parse::<Real>().unwrap() + "0.15".parse::<Real>().unwrap(),
+        );
+    }
+}
+
+/// The rightmost point of a flash must retain its decimal diameter or
+/// width through both explicit flashes and zero-length interpolations.
+#[test]
+fn gerber_decimal_flash_extents_survive_repetition() {
+    for tool in ["C,0.3", "P,0.3X4", "R,0.3X1", "O,0.3X1"] {
+        for op in ["X0Y0D03*", "X0Y0D02*X0Y0D01*"] {
+            let source =
+                format!("%MOMM*%%FSLAX46Y46*%%ADD10{tool}*%D10*%SRX2Y1I1.1J0*%{op}%SR*%M02*");
+            repeated_boundary(&source, 2, "1.25".parse().unwrap(), Real::zero());
+        }
+    }
+}
+
+/// A decimal width must meet its translated copy at the same grid value,
+/// whether the second center is explicit, incremental or set before D03.
+#[test]
+fn gerber_grid_positions_meet_decimal_flash_extents() {
+    for (mode, placement) in [
+        ("A", "X100000D03*"),
+        ("I", "X100000D02*D03*"),
+        ("A", "%SFA0.1*%X1000000D03*"),
+        ("A", "%OFA0.1*%X0D02*%OFA9*%D03*"),
+    ] {
+        let data =
+            format!("%MOMM*%%FSL{mode}X46Y46*%%ADD10R,0.1X1*%D10*X0Y0D03*{placement}M02*");
+        repeated_boundary(&data, 1, "0.15".parse().unwrap(), Real::zero());
+    }
+}
+
+/// Adjacent repeated regions share their full vertical edge on the
+/// command grid. The resulting set and its area survive export and replay.
+#[test]
+fn gerber_repeated_region_contacts_survive_replay() {
+    let data = "%MOMM*%%FSLAX46Y46*%%SRX2Y1I0.3J0*%G36*X0Y0D02*X300000D01*Y1000000D01*X0D01*Y0D01*G37*%SR*%M02*";
+    for context in POLICIES {
+        let region = image(data, context);
+        let replay = import_gerber(&export_gerber(&region).unwrap()).unwrap().0;
+        for set in [&region, &replay] {
+            assert_eq!(set.boundary_profiles().unwrap().len(), 1);
+            assert_eq!(set.filled_area().unwrap(), Some("0.6".parse().unwrap()));
+            let joint = Point2::new("0.3".parse().unwrap(), "0.5".parse().unwrap()).into();
+            assert_eq!(
+                set.classify_point(&joint).unwrap(),
+                RegionPointLocation::Inside
+            );
+        }
+    }
+}
+
+/// Rounding can move a hole from outside the inscribed disk to inside.
+/// Reject the source violation even when the binary64 comparison passes.
+#[test]
+fn gerber_checks_source_clearance_on_flash() {
+    let h = "2.12132034355964258";
+    let decimal = h.parse::<Real>().unwrap();
+    let projected = Real::try_from(h.parse::<f64>().unwrap()).unwrap();
+    assert!(Real::from(2) * &decimal * &decimal > Real::from(9));
+    assert!(Real::from(2) * &projected * &projected < Real::from(9));
+    malformed_aperture(&format!("P,3X4X0X{h}"), "D10*X0Y0D03*");
+}
+
+/// Binary64 rounding can hide unequal decimal scales. Such a transform
+/// sends a circle to an ellipse even if its projected radii agree.
+#[test]
+fn gerber_circular_image_requires_equal_decimal_scales() {
+    let data = b"%FSLAX46Y46*%%MOMM*%%SFA1.00000000000000001B1*%G75*G36*X1000000Y0D02*G03*I-1000000J0D01*G37*M02*";
+    for context in POLICIES {
+        assert!(matches!(
+            import_gerber_with_context(data, context),
+            Err(IoError::Unsupported { detail, .. }) if detail.contains("non-uniform")
+        ));
+    }
+}
+
+/// An arc makes the entire contour sampled, including its initial straight
+/// edge. Both ends of the vertical edge share the same projected abscissa.
+#[test]
+fn gerber_mixed_ring_keeps_projected_joints() {
+    let data = "%FSLAX46Y46*%%MOMM*%G75*G36*X300000Y0D02*X300000Y2000000D01*G02*X300000Y0I0J-1000000D01*G37*M02*";
+    repeated_boundary(data, 1, Real::try_from(0.3).unwrap(), Real::from(1));
+}

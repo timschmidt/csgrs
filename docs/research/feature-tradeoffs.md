@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Gerber repeat grids and native contacts (28 December 2026)
+
+The reader retains borrowed aperture arguments and ordered decimal
+transform and repeat records. Exact pitch alone opened false gaps
+against rounded widths. Flash placement and straight contours now
+carry native values alongside projection checks. Each active region
+ring keeps projected points and, until its first arc, native points.
+Completed rings keep native contours. Ordinary flashes parse their
+dimensions on exposure. Reuse would need to account for active
+scale, clearance and the subnormal construction frame.
+
+Dark copies append directly after reserving the full destination
+range. Clear copies still require temporary storage before subtraction.
+Count checks and fallible growth do not bound downstream work, memory
+or the number of coincident copies.
+
+At `46d2db1b7` and with the revision, seven alternating fresh
+process pairs followed a warm-up pair on CPU 3. Both policies
+certified each import and export. Each workload matched the
+parent's output bytes. RSS is the largest measured process
+sample. All builds used the development profile without debug
+information.
+
+| Work per process | Probe bytes | Median time (µs) | RSS (KiB) |
+| --- | ---: | ---: | ---: |
+| 50 round trips of three rectangles with tool reuse and area checks, default features | 60,357,192 → 60,478,880 | 270,205 → 274,117 | 23,712 → 24,004 |
+| Two round trips of a 4 by 2 grid, eight profiles and area 32, Gerber only | 59,619,728 → 59,735,416 | 52,116 → 53,187 | 23,756 → 23,948 |
+
+Both medians and peak samples increased. Concurrent work and
+unoptimized builds limit interpretation. These integer controls
+exclude changed decimal contacts. Revisit per-exposure parsing
+and the extra ring buffer on large mixed artwork. See the
+[contact audit](rustdoc-audit.md#gerber-repeat-grids-and-native-contacts-28-december-2026).
+
 ### Gerber template references and decimal underflow (28 December 2026)
 
 **Keep the source checks.** A set of borrowed macro names lives
