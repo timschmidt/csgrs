@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Mixed square proofs and read-only reports (28 December 2026)
+
+Keep the square solver's affine admission and shared residual storage.
+Report accessors borrow evidence. Storing source indices and consuming
+the report's residuals directly avoids a second set of values and bounds.
+
+Nine alternating optimized pairs on shared CPU 3 compared `36bdee0d4`
+and this change on the same [prepared systems and replay control](#square-proofs-and-multivariate-taylor-bounds-28-december-2026).
+The square quadratic workloads prove xᵢ² + xᵢ = 0 on quarter-radius
+boxes at zero. The one-variable case requested 1,148 → 1,020 bytes per
+call with a peak of 740 → 612 extra live bytes. The eight-variable case
+requested 29,452 → 28,588 bytes with the same 11,552-byte peak.
+Median times for 14,000 and 300 calls were 49,382 → 47,457 µs and
+29,722 → 29,679 µs. Affine system and interval replay allocations
+were unchanged. All timing ranges overlap. The timing and diagnostic
+development binaries shrank 2,824 and 800 bytes. No shipped size,
+stack or allocator overhead claim follows.
+
+For x + y = 1/8 and y + y² = 0, the parent rejected the affine row
+in either order. The new proof completed with both policies and row
+orders. Each call requested 2,316 bytes with a peak of 1,204 extra live
+bytes. Nine optimized batches of 5,000 calls per configuration had
+medians between 39,801 and 40,115 µs. This is a new completion case.
+Check larger mixed systems before generalizing.
+[Checks and evidence](rustdoc-audit.md#square-report-integrity-and-mixed-rows-28-december-2026)
+
 ### Square proofs and multivariate Taylor bounds (28 December 2026)
 
 Keep the borrowed radii and ordered gradient. An initial deterministic

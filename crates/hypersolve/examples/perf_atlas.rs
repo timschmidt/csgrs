@@ -2193,7 +2193,7 @@ fn certification(atlas: &mut Atlas) {
                         balls,
                         POLICY,
                     )
-                    .status,
+                    .status(),
                     &[MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot],
                 )
             },
@@ -2261,7 +2261,7 @@ fn certification(atlas: &mut Atlas) {
                     balls,
                     POLICY,
                 )
-                .status,
+                .status(),
                 &[AffineKrawczykStatus::CertifiedUniqueRoot],
             )
         },

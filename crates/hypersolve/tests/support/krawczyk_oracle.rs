@@ -68,10 +68,14 @@ impl Case {
             first
         };
         for [a, b] in self.rows {
-            problem.add_constraint(Constraint::equality(
-                "mixed row",
-                Expr::int(a) * first.clone() + Expr::int(b) * second.clone(),
-            ));
+            // Omit a zero multiple so analysis sees a genuine degree-one row.
+            let linear = Expr::int(b) * second.clone();
+            let residual = if a == 0 {
+                linear
+            } else {
+                Expr::int(a) * first.clone() + linear
+            };
+            problem.add_constraint(Constraint::equality("mixed row", residual));
         }
         problem
     }
@@ -115,6 +119,14 @@ pub fn check(bytes: [u8; 8]) {
     check_affine(&case, &balls);
     check_univariate(&case, u);
     check_coupled(&case, u, &balls);
+
+    // Keep the original two quadratic rows above. A second invertible
+    // transformation leaves one affine equation in the same system.
+    let mut rows = [[1, m], [0, gain]];
+    if mode & 32 != 0 {
+        rows.swap(0, 1);
+    }
+    check_coupled(&Case { rows, ..case }, u, &balls);
 }
 
 /// Check both solver policies against the same independent integer expectations.
@@ -132,9 +144,32 @@ fn check_affine(c: &Case, balls: &[VariableBall]) {
     });
     for policy in POLICIES {
         let report = certify_affine_krawczyk_box(&analysis, &context, balls, policy);
-        assert_eq!(report.status, expected);
-        assert_eq!(report.steps.len(), outside.unwrap_or(2));
-        for (i, step) in report.steps.iter().enumerate() {
+        assert_eq!(report.status(), expected);
+        assert_eq!(report.steps().len(), outside.unwrap_or(2));
+        assert_eq!(report.certified_unique_root(), outside.is_none());
+        let system =
+            certify_multivariate_quadratic_krawczyk_box(&analysis, &context, balls, policy);
+        assert_eq!(
+            system.status(),
+            outside.map_or(Multi::CertifiedUniqueRoot, |i| {
+                Multi::ImageBoundExceedsRadius {
+                    symbol: SymbolId(i as u32),
+                }
+            })
+        );
+        assert_eq!(system.variables().len(), outside.unwrap_or(2));
+        assert_eq!(system.residuals().len(), 2);
+        for row in system.residuals() {
+            assert_eq!(row.remainder_radius, Real::zero());
+        }
+        for (i, v) in system.variables().iter().enumerate() {
+            let step = root[i] - c.center[i];
+            assert_eq!(v.symbol, SymbolId(i as u32));
+            assert_eq!(v.step, Real::from(step));
+            assert_eq!(v.image_radius, Real::from(step.abs()));
+            assert_eq!(v.contraction_bound, Real::zero());
+        }
+        for (i, step) in report.steps().iter().enumerate() {
             assert_eq!(step.symbol, SymbolId(i as u32));
             assert_eq!(step.candidate, Real::from(c.center[i]));
             assert_eq!(step.radius, ratio(c.radii[i], 4));
@@ -164,9 +199,9 @@ fn check_univariate(c: &Case, u: i64) {
     let expected = if d == 0 {
         Uni::ZeroDerivative
     } else if 16 * residual.abs() + 2 * radius * radius > 4 * radius * d {
-        Uni::ImageOutsideBox
+        Uni::ImageBoundExceedsRadius
     } else if 2 * radius >= 4 * d {
-        Uni::NonContractiveDerivative
+        Uni::ContractionBoundAtLeastOne
     } else {
         Uni::CertifiedUniqueRoot
     };
@@ -222,23 +257,30 @@ fn check_coupled(c: &Case, u: i64, balls: &[VariableBall]) {
     let width = c.radii[0] + c.s.abs() * c.radii[1];
     let p = c.system(true);
     let analysis = p.analyze();
+    for (i, [a, _]) in c.rows.iter().enumerate() {
+        assert_eq!(analysis.affine_residuals()[i].is_some(), *a == 0);
+        assert_eq!(analysis.quadratic_residuals()[i].is_some(), *a != 0);
+    }
     let context = context_from_problem(&p);
     for policy in POLICIES {
         let report =
             certify_multivariate_quadratic_krawczyk_box(&analysis, &context, balls, policy);
-        assert_eq!((report.variable_count, report.equality_rows), (2, 2));
+        assert_eq!(
+            (report.variable_count(), report.assembled_row_count()),
+            (2, 2)
+        );
         if det == 0 {
             assert_eq!(
-                report.status,
+                report.status(),
                 Multi::SystemError(hypersolve::KrawczykSystemError::Singular {
                     pivot: usize::from(a != 0 || f != 0)
                 })
             );
-            assert!(report.variables.is_empty());
+            assert!(report.variables().is_empty());
             continue;
         }
-        assert_eq!(report.residuals.len(), 2);
-        for (i, row) in report.residuals.iter().enumerate() {
+        assert_eq!(report.residuals().len(), 2);
+        for (i, row) in report.residuals().iter().enumerate() {
             assert_eq!(row.constraint_index, i);
             assert_eq!(row.residual, Real::from(values[i]));
             assert_eq!(
@@ -255,14 +297,14 @@ fn check_coupled(c: &Case, u: i64, balls: &[VariableBall]) {
             let image = 16 * step.abs() + weight * width * width;
             let contraction = 2 * weight * width * (1 + c.s.abs());
             if image > 4 * c.radii[i] * det.abs() {
-                expected = Multi::ImageOutsideBox { symbol };
+                expected = Multi::ImageBoundExceedsRadius { symbol };
                 break;
             }
             if contraction >= 4 * det.abs() {
-                expected = Multi::NonContractiveDerivative { symbol };
+                expected = Multi::ContractionBoundAtLeastOne { symbol };
                 break;
             }
-            let v = &report.variables[i];
+            let v = &report.variables()[i];
             assert_eq!(v.symbol, symbol);
             assert_eq!(v.candidate, Real::from(c.center[i]));
             assert_eq!(v.radius, ratio(c.radii[i], 4));
@@ -271,8 +313,8 @@ fn check_coupled(c: &Case, u: i64, balls: &[VariableBall]) {
             assert_eq!(v.contraction_bound, ratio(contraction, 4 * det.abs()));
             certified_coordinates += 1;
         }
-        assert_eq!(report.status, expected);
-        assert_eq!(report.variables.len(), certified_coordinates);
+        assert_eq!(report.status(), expected);
+        assert_eq!(report.variables().len(), certified_coordinates);
         if report.certified_unique_root() {
             assert_ne!(c.p, c.q);
             assert_eq!([c.p, c.q].into_iter().filter(|&r| c.inside(r)).count(), 1);

@@ -19,7 +19,8 @@ fn factored_roots_and_mixed_rows_certify_the_same_original_system() {
     }
 }
 
-/// Replay all seven stored packets through the affine, scalar quadratic, and coupled quadratic paths.
+/// Replay all seven packets through affine and scalar proofs and through the
+/// square solver with affine, mixed and all-quadratic rows.
 #[test]
 fn retained_solver_inputs_replay_under_both_policies() {
     for input in [

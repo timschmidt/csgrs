@@ -14,7 +14,7 @@ fn ratio(n: i64, d: u64) -> Real {
 }
 
 /// Check both coordinates of a strict uniqueness certificate, then narrow the
-/// y radius until the computed image extends beyond that face of the box.
+/// y radius until the bound loses enough cancellation to miss containment.
 fn main() {
     let mut problem = Problem::default();
     let x = problem.add_variable("x", ratio(3, 2)).into();
@@ -53,14 +53,14 @@ fn main() {
 
     let report = certify(ratio(1, 4));
     assert_eq!(
-        report.status,
+        report.status(),
         MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot
     );
-    assert_eq!(report.variables.len(), 2);
+    assert_eq!(report.variables().len(), 2);
     // Both Newton displacements are -1/12. The two residual remainders
     // are bounded by 1/16 and 1/8. Applying the absolute inverse Jacobian
     // gives different image radii for x and y.
-    for (coordinate, (name, symbol, image, contraction)) in report.variables.iter().zip([
+    for (coordinate, (name, symbol, image, contraction)) in report.variables().iter().zip([
         ("x", x, ratio(5, 48), ratio(1, 6)),
         ("y", y, ratio(7, 48), ratio(1, 2)),
     ]) {
@@ -76,11 +76,26 @@ fn main() {
     println!("Certified one root in [5/4, 7/4] × [5/4, 7/4].");
 
     // The tighter y interval [45/32, 51/32] still contains sqrt(2), since
-    // 45² < 2·32² < 51². The computed y image still exceeds its radius.
+    // 45² < 2·32² < 51². Check what the failed bound actually means.
     let tighter = certify(ratio(3, 32));
     assert_eq!(
-        tighter.status,
-        MultivariateQuadraticKrawczykStatus::ImageOutsideBox { symbol: y }
+        tighter.status(),
+        MultivariateQuadraticKrawczykStatus::ImageBoundExceedsRadius { symbol: y }
     );
-    println!("With y radius 3/32 the image extends outside the box on y.");
+    // At the center (3/2, 3/2), the second inverse row is (−1/3, 1/3).
+    // Taking absolute values counts the x² remainder twice. Subtracting
+    // the equations first gives the exact displacement −1/12 − (y−3/2)²/3.
+    let [first, second] = tighter.residuals() else {
+        panic!("expected both Taylor remainders")
+    };
+    let y_radius = ratio(3, 32);
+    let bound = ratio(1, 12) + (&first.remainder_radius + &second.remainder_radius) * ratio(1, 3);
+    let actual = ratio(1, 12) + &y_radius * &y_radius * ratio(1, 3);
+    assert_eq!(bound, ratio(393, 3072));
+    assert_eq!(actual, ratio(265, 3072));
+    assert!(actual < y_radius && y_radius < bound);
+    assert_eq!(tighter.variables().len(), 1);
+    println!(
+        "The y image fits inside radius {y_radius}. Its maximum displacement is {actual}, but the bound is {bound}."
+    );
 }

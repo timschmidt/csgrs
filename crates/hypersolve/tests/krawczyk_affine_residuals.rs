@@ -46,15 +46,15 @@ fn pivot_order_preserves_all_three_original_equations() {
             for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
                 let report = certify_affine_krawczyk_box(&analysis, &context, &bounds, policy);
                 assert_eq!(
-                    report.status,
+                    report.status(),
                     AffineKrawczykStatus::CertifiedUniqueRoot,
                     "{order:?} {policy:?}"
                 );
-                assert_eq!(report.steps.len(), symbols.len());
+                assert_eq!(report.steps().len(), symbols.len());
                 let mut root = EvaluationContext::default();
                 for ((step, symbol), expected) in
                     report
-                        .steps
+                        .steps()
                         .iter()
                         .zip(symbols)
                         .zip([Real::one(), -c.clone(), c.clone()])
@@ -108,21 +108,21 @@ fn unresolved_elimination_factor_survives_row_swaps_and_box_faces() {
                 VariableBall { symbol: y, radius },
             ];
             let report = certify_affine_krawczyk_box(&analysis, &context, &bounds, policy);
-            assert_eq!(report.status, expected, "{policy:?}");
-            assert_eq!(report.steps[0].symbol, x);
-            oracle::assert_equal(&report.steps[0].certified_root, &Real::one());
+            assert_eq!(report.status(), expected, "{policy:?}");
+            assert_eq!(report.steps()[0].symbol, x);
+            oracle::assert_equal(&report.steps()[0].certified_root, &Real::one());
             if expected == AffineKrawczykStatus::CertifiedUniqueRoot {
-                assert_eq!(report.steps.len(), 2);
-                assert_eq!(report.steps[1].symbol, y);
+                assert_eq!(report.steps().len(), 2);
+                assert_eq!(report.steps()[1].symbol, y);
                 let mut root = EvaluationContext::default();
-                for step in report.steps {
-                    root.bind(step.symbol, step.certified_root);
+                for step in report.steps() {
+                    root.bind(step.symbol, step.certified_root.clone());
                 }
                 for row in [&row_x, &row_y] {
                     oracle::assert_exact_zero(&row.eval_real(root.bindings()).unwrap());
                 }
             } else {
-                assert_eq!(report.steps.len(), 1);
+                assert_eq!(report.steps().len(), 1);
             }
         }
     }
@@ -160,9 +160,9 @@ fn point_box_requires_certified_equality_at_the_only_point() {
         let context = context_from_problem(&problem);
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             let report = certify_affine_krawczyk_box(&analysis, &context, &bounds, policy);
-            assert_eq!(report.status, expected);
+            assert_eq!(report.status(), expected);
             assert_eq!(
-                report.steps.len(),
+                report.steps().len(),
                 usize::from(expected == AffineKrawczykStatus::CertifiedUniqueRoot)
             );
         }
@@ -189,7 +189,7 @@ fn exact_point_box_keeps_the_certified_comparison_sequence() {
         let report = dispatch_trace::with_recording(|| {
             certify_affine_krawczyk_box(&analysis, &context, &bounds, policy)
         });
-        assert_eq!(report.status, AffineKrawczykStatus::CertifiedUniqueRoot);
+        assert_eq!(report.status(), AffineKrawczykStatus::CertifiedUniqueRoot);
         let trace = dispatch_trace::take_trace();
         let counts: Vec<_> = trace
             .dispatch
@@ -243,12 +243,15 @@ fn a_point_solving_both_rows_does_not_establish_unique_rank() {
         for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
             let report = certify_affine_krawczyk_box(&analysis, &context, &bounds, policy);
             assert_eq!(
-                report.status,
+                report.status(),
                 AffineKrawczykStatus::SystemError(error),
                 "{policy:?}"
             );
-            assert!(report.steps.is_empty());
-            assert_eq!((report.variable_count, report.equality_rows), (2, 2));
+            assert!(report.steps().is_empty());
+            assert_eq!(
+                (report.variable_count(), report.assembled_row_count()),
+                (2, 2)
+            );
         }
     }
 }

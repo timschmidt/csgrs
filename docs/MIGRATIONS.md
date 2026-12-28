@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Square proof reports and quadratic bounds (2026-12-28)
+
+Read `AffineKrawczykReport` and `MultivariateQuadraticKrawczykReport`
+through `status()`, `variable_count()` and `assembled_row_count()`. The
+last accessor replaces the `equality_rows` field and counts rows accepted
+before assembly stopped. Both reports expose `certified_unique_root()`.
+Borrow the coordinate prefix with `steps()` or `variables()` and the
+quadratic system's Taylor data with `residuals()`. A failed proof can
+have a nonempty prefix. The zero-dimensional system can succeed with
+empty slices.
+
+In both quadratic status enums replace `ImageOutsideBox` with
+`ImageBoundExceedsRadius` and `NonContractiveDerivative` with
+`ContractionBoundAtLeastOne`. These describe sufficient tests. Neither
+failure rules out a unique root.
+
+`certify_multivariate_quadratic_krawczyk_box` now accepts retained affine
+rows, including constants. A mixed system can reach shape, inversion or
+coordinate checks where an affine row previously stopped assembly. The
+univariate certifier still requires a retained univariate quadratic.
+
 ## Square Krawczyk box diagnostics (2026-12-28)
 
 For `AffineKrawczykStatus` and `MultivariateQuadraticKrawczykStatus`,

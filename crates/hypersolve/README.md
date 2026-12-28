@@ -44,8 +44,8 @@ cargo run -p hypersolve --example basic
 
 The Krawczyk example certifies a box around the positive solution of
 `x² = 2` and `x² + y² = 4`. It checks each coordinate's Newton displacement,
-image radius and contraction bound. Tightening the box shows how an image
-containment check can fail even when the root lies inside.
+image bound and contraction bound. Tightening the box shows how the
+computed bound can exceed a radius even when the fixed-point image fits.
 
 ```sh
 cargo run -p hypersolve --example krawczyk_certificate
@@ -575,7 +575,15 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   `IntervalBoxError` and publishes no partial replay. In particular, a
   radius with an unresolved sign may be mathematically valid.
 - Affine and multivariate quadratic Krawczyk proofs concern a square
-  system. The univariate Krawczyk and alpha reports certify individual
+  system of active equalities. The multivariate solver accepts retained
+  affine and quadratic forms together. An affine row has zero remainder
+  and constant gradient. The supplied box includes every variable,
+  independently of fixed flags and solver update limits.
+  Use `status()` or `certified_unique_root()` for the system verdict.
+  A failure can preserve a prefix in `steps()` or `variables()`.
+  With no variables and no active rows, the empty tuple is the unique
+  solution when the supplied radii pass validation.
+- The univariate Krawczyk and alpha reports certify individual
   equations. Two rows can succeed with different roots of the same variable.
   Read `rows()` in source order and use `certified_rows()` for the count.
   Alpha skips non-equalities and rows without a retained univariate quadratic

@@ -6692,12 +6692,12 @@ proptest! {
         );
 
         prop_assert_eq!(
-            &report.status,
+            &report.status(),
             &MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot
         );
         prop_assert!(report.certified_unique_root());
-        prop_assert_eq!(report.variables.len(), 2);
-        let all_variables_bounded = report.variables.iter().all(|variable| {
+        prop_assert_eq!(report.variables().len(), 2);
+        let all_variables_bounded = report.variables().iter().all(|variable| {
             variable.step == Real::zero()
                 && variable.image_radius <= variable.radius
                 && variable.contraction_bound < Real::from(1)
@@ -7026,13 +7026,13 @@ proptest! {
         );
 
         prop_assert_eq!(
-            report.status,
+            report.status(),
             hypersolve::AffineKrawczykStatus::CertifiedUniqueRoot
         );
-        prop_assert_eq!(report.steps[0].certified_root.clone(), Real::from(i64::from(x_root)));
-        prop_assert_eq!(report.steps[1].certified_root.clone(), Real::from(i64::from(y_root)));
-        prop_assert_eq!(report.steps[0].step.clone(), Real::from(-i64::from(x_step)));
-        prop_assert_eq!(report.steps[1].step.clone(), Real::from(-i64::from(y_step)));
+        prop_assert_eq!(report.steps()[0].certified_root.clone(), Real::from(i64::from(x_root)));
+        prop_assert_eq!(report.steps()[1].certified_root.clone(), Real::from(i64::from(y_root)));
+        prop_assert_eq!(report.steps()[0].step.clone(), Real::from(-i64::from(x_step)));
+        prop_assert_eq!(report.steps()[1].step.clone(), Real::from(-i64::from(y_step)));
     }
 
     /// Solve two independent unit-coefficient affine equations. Check the assignments against their

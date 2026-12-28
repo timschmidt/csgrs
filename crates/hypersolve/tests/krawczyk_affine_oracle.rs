@@ -52,16 +52,20 @@ fn coupled_affine_certificates_preserve_the_root_and_closed_faces() {
                         let report =
                             certify_affine_krawczyk_box(&analysis, &context, &bounds, policy);
                         assert_eq!(
-                            report.status, expected,
+                            report.status(),
+                            expected,
                             "matrix {matrix:?}, root {root:?}, radii ({rx},{ry}), {policy:?}"
                         );
-                        assert_eq!((report.variable_count, report.equality_rows), (2, 2));
+                        assert_eq!(
+                            (report.variable_count(), report.assembled_row_count()),
+                            (2, 2)
+                        );
                         let contained = [(dx, rx), (dy, ry)]
                             .into_iter()
                             .take_while(|(delta, radius)| delta.abs() <= *radius)
                             .count();
-                        assert_eq!(report.steps.len(), contained);
-                        for (i, step) in report.steps.iter().enumerate() {
+                        assert_eq!(report.steps().len(), contained);
+                        for (i, step) in report.steps().iter().enumerate() {
                             assert_eq!(step.symbol, bounds[i].symbol);
                             assert_eq!(step.candidate, Real::from(center[i]));
                             assert_eq!(step.step, Real::from(root[i] - center[i]));

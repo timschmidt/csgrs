@@ -269,7 +269,7 @@ pub enum KrawczykSystemError {
 /// For a square system of active affine equalities, the Jacobian is constant.
 /// Certified elimination gives the exact Newton displacement. Success requires
 /// that displacement to fit every closed variable ball.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AffineKrawczykStatus {
     /// The exact affine Newton/Krawczyk image lies inside every variable ball.
     CertifiedUniqueRoot,
@@ -329,22 +329,60 @@ pub struct AffineKrawczykVariableStep {
     pub radius: Real,
 }
 
-/// Report for a square affine interval-Newton/Krawczyk proof attempt.
+/// Immutable result of an affine interval-Newton proof attempt.
+///
+/// A failed containment check can leave a prefix of exact root coordinates.
+/// Use [`Self::status`] to determine whether the entire root fits. Keep the
+/// source problem and bindings separately to repeat the computation.
+///
+/// ```compile_fail,E0616
+/// fn discard_steps(mut proof: hypersolve::AffineKrawczykReport) {
+///     proof.steps.clear();
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct AffineKrawczykReport {
-    /// Final proof status.
-    pub status: AffineKrawczykStatus,
-    /// Number of variables in the source problem.
-    pub variable_count: usize,
-    /// Number of active affine rows assembled before row validation stopped, or the
-    /// full count after assembly finished.
-    pub equality_rows: usize,
-    /// Contained coordinates in problem order. A box failure retains the preceding
-    /// coordinates. A system error produces an empty vector.
-    pub steps: Vec<AffineKrawczykVariableStep>,
+    /// System verdict or the first failure encountered.
+    status: AffineKrawczykStatus,
+    /// Source column count including fixed variables.
+    variable_count: usize,
+    /// Number of accepted active equalities at the end of assembly or on early exit.
+    equality_rows: usize,
+    /// Contained coordinates in problem order.
+    steps: Vec<AffineKrawczykVariableStep>,
 }
 
 impl AffineKrawczykReport {
+    /// Return the verdict for the whole system, including any failure diagnostic.
+    pub fn status(&self) -> AffineKrawczykStatus {
+        self.status
+    }
+
+    /// Whether the active equalities have a certified unique root in the
+    /// requested box. The empty system in zero dimensions has one solution,
+    /// the empty tuple. Solver update limits are outside this claim.
+    pub fn certified_unique_root(&self) -> bool {
+        self.status == AffineKrawczykStatus::CertifiedUniqueRoot
+    }
+
+    /// Count all problem variables, including fixed and unused columns.
+    pub fn variable_count(&self) -> usize {
+        self.variable_count
+    }
+
+    /// Count the active equalities assembled before stopping. This count
+    /// excludes a rejected row and can be zero if validation stopped early.
+    pub fn assembled_row_count(&self) -> usize {
+        self.equality_rows
+    }
+
+    /// Borrow the exact displacements and root coordinates that passed
+    /// containment. The first failing coordinate is excluded. A system
+    /// error, including work denial, leaves this slice empty.
+    pub fn steps(&self) -> &[AffineKrawczykVariableStep] {
+        &self.steps
+    }
+
     /// Preserve the scope's first denial and the assembly progress, discarding partial proofs.
     fn denied(receipt: BudgetExceeded, variable_count: usize, equality_rows: usize) -> Self {
         Self {
@@ -400,10 +438,11 @@ pub enum QuadraticKrawczykStatus {
         /// Scalar failure from the proof-backed inverse.
         hyperreal::Problem,
     ),
-    /// The computed image radius exceeds the supplied radius.
-    ImageOutsideBox,
+    /// The computed image bound exceeds the supplied radius. The fixed-point
+    /// image itself may still fit inside the box.
+    ImageBoundExceedsRadius,
     /// The derivative variation bound is at least the center derivative magnitude.
-    NonContractiveDerivative,
+    ContractionBoundAtLeastOne,
     /// Neither bound proved failure and at least one comparison remains open.
     UndecidedBounds {
         /// Missing evidence for image containment, absent when containment was proved.
@@ -430,7 +469,7 @@ pub struct QuadraticKrawczykRow {
     pub derivative: Option<Real>,
     /// Exact Newton displacement `-f(x0)/f'(x0)`.
     pub step: Option<Real>,
-    /// Exact nonlinear Krawczyk remainder radius
+    /// Bound from the derivative interval, evaluated exactly as
     /// `|2*a/f'(x0)| * radius^2`.
     pub remainder_radius: Option<Real>,
     /// Exact derivative contraction numerator `|2*a|*radius`.
@@ -482,11 +521,11 @@ impl QuadraticKrawczykReport {
 
 /// Status for a square multivariate quadratic Krawczyk certificate.
 ///
-/// For a square system of retained quadratic rows, use the inverse center
+/// For a square system of retained affine and quadratic rows, use the inverse center
 /// Jacobian `C` to bound the fixed-point map `x - C*f(x)` on the closed box.
 /// The quadratic Taylor remainder bounds its image. A separate infinity-norm
 /// bound on the derivative establishes strict contraction and hence uniqueness.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MultivariateQuadraticKrawczykStatus {
     /// The Krawczyk image is contained in the supplied variable box and the
     /// derivative-variation bound is contractive in every coordinate.
@@ -503,7 +542,7 @@ pub enum MultivariateQuadraticKrawczykStatus {
         /// Source constraint index.
         constraint_index: usize,
     },
-    /// An active equality row did not have a retained quadratic block.
+    /// An active equality row had no usable affine or quadratic form.
     NonQuadraticRow {
         /// Source constraint index.
         constraint_index: usize,
@@ -519,12 +558,14 @@ pub enum MultivariateQuadraticKrawczykStatus {
         KrawczykSystemError,
     ),
     /// The computed image bound strictly exceeded the variable radius.
-    ImageOutsideBox {
+    /// Cancellation between remainders can make the true image smaller.
+    ImageBoundExceedsRadius {
         /// Symbol whose image bound exceeded the supplied radius.
         symbol: SymbolId,
     },
     /// The derivative-variation row bound was proved to be at least one.
-    NonContractiveDerivative {
+    /// The fixed-point map may still be a contraction.
+    ContractionBoundAtLeastOne {
         /// Symbol whose coordinate contraction bound was at least one.
         symbol: SymbolId,
     },
@@ -573,23 +614,75 @@ pub struct MultivariateQuadraticKrawczykVariable {
     pub contraction_bound: Real,
 }
 
-/// Report for a square multivariate quadratic Krawczyk proof attempt.
+/// Immutable result of a square quadratic fixed-point proof attempt.
+///
+/// A residual bound or a prefix of accepted coordinates alone cannot prove
+/// a root. Use [`Self::status`] for the system verdict. Keep the source
+/// problem, bindings and box separately to repeat the computation.
+///
+/// ```compile_fail,E0616
+/// fn discard_rows(mut proof: hypersolve::MultivariateQuadraticKrawczykReport) {
+///     proof.residuals.clear();
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// fn discard_coordinates(mut proof: hypersolve::MultivariateQuadraticKrawczykReport) {
+///     proof.variables.clear();
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct MultivariateQuadraticKrawczykReport {
-    /// Final proof status.
-    pub status: MultivariateQuadraticKrawczykStatus,
-    /// Number of variables in the source problem.
-    pub variable_count: usize,
-    /// Active quadratic equalities assembled before stopping, zero on radius validation failure.
-    pub equality_rows: usize,
-    /// All residuals and remainder bounds after successful inversion, empty on work denial.
-    pub residuals: Vec<MultivariateQuadraticKrawczykResidual>,
-    /// Coordinates that passed both checks, in problem order. The first failed
-    /// coordinate is excluded. Work denial discards the entire prefix.
-    pub variables: Vec<MultivariateQuadraticKrawczykVariable>,
+    /// System verdict or the first failure encountered.
+    status: MultivariateQuadraticKrawczykStatus,
+    /// Source column count including fixed variables.
+    variable_count: usize,
+    /// Number of accepted active equalities at the end of assembly or on early exit.
+    equality_rows: usize,
+    /// Source-indexed Taylor remainders after successful inversion.
+    residuals: Vec<MultivariateQuadraticKrawczykResidual>,
+    /// Coordinates that passed both bounds, in problem order.
+    variables: Vec<MultivariateQuadraticKrawczykVariable>,
 }
 
 impl MultivariateQuadraticKrawczykReport {
+    /// Return the verdict for the whole system, including any failure diagnostic.
+    pub fn status(&self) -> MultivariateQuadraticKrawczykStatus {
+        self.status
+    }
+
+    /// Whether the active equalities have a certified unique root in the
+    /// requested box. The empty system in zero dimensions has one solution,
+    /// the empty tuple. Solver update limits are outside this claim.
+    pub fn certified_unique_root(&self) -> bool {
+        self.status == MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot
+    }
+
+    /// Count all problem variables, including fixed and unused columns.
+    pub fn variable_count(&self) -> usize {
+        self.variable_count
+    }
+
+    /// Count the active equalities assembled before stopping. This count
+    /// excludes a rejected row and can be zero if validation stopped early.
+    pub fn assembled_row_count(&self) -> usize {
+        self.equality_rows
+    }
+
+    /// Borrow all center residuals and Taylor remainder bounds after
+    /// successful inversion, even if a later coordinate fails. Earlier
+    /// failures and work denial leave this slice empty.
+    pub fn residuals(&self) -> &[MultivariateQuadraticKrawczykResidual] {
+        &self.residuals
+    }
+
+    /// Borrow the prefix in problem order that passed containment and
+    /// contraction. The first failing coordinate is excluded. Work
+    /// denial discards the entire prefix.
+    pub fn variables(&self) -> &[MultivariateQuadraticKrawczykVariable] {
+        &self.variables
+    }
+
     /// Preserve the scope's first denial and the assembly progress, discarding partial proofs.
     fn denied(receipt: BudgetExceeded, variable_count: usize, equality_rows: usize) -> Self {
         Self {
@@ -601,11 +694,6 @@ impl MultivariateQuadraticKrawczykReport {
             residuals: Vec::new(),
             variables: Vec::new(),
         }
-    }
-
-    /// Returns true when the report certifies a unique root in the supplied box.
-    pub fn certified_unique_root(&self) -> bool {
-        self.status == MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot
     }
 }
 
@@ -833,6 +921,12 @@ fn interval_box_status(
 /// An unresolved displacement comparison stops at that coordinate and
 /// retains the preceding contained steps.
 ///
+/// The proof uses the active equalities and the supplied box, including
+/// all problem variables. Fixed flags and lower or upper solver update
+/// limits do not restrict this box. With no variables and no active rows
+/// the box contains exactly the empty tuple. Supplied radii still require
+/// validation.
+///
 /// A denied scope takes precedence at entry and report construction.
 /// Cancellation is cooperative. Polls between radii and rows do not interrupt scalar
 /// operations or charge units for matrix storage and arithmetic.
@@ -1028,7 +1122,7 @@ pub fn certify_affine_krawczyk_box(
 ///
 /// `| -f(x0)/f'(x0) | + |2*a/f'(x0)| * r^2`.
 ///
-/// A row is certified only when that image lies inside the supplied radius
+/// A row is certified only when that bound fits inside the supplied radius
 /// `r` and the derivative interval is contractive:
 ///
 /// `|2*a|*r < |f'(x0)|`.
@@ -1145,6 +1239,11 @@ pub fn certify_univariate_quadratic_krawczyk_box(
 
 /// Certify a square multivariate quadratic system with a Krawczyk box.
 ///
+/// Each active equality must have a retained affine or quadratic form.
+/// An affine row supplies its constant gradient and has zero remainder
+/// and zero derivative variation. A constant row has a zero gradient,
+/// so it cannot produce an invertible center Jacobian.
+///
 /// For retained residuals
 /// `f_m(x) = c_m + sum_i l_mi*x_i + sum_ij q_mij*x_i*x_j`, this constructs the
 /// exact center Jacobian `J(x0)` and solves with `C = J(x0)^-1`. The image
@@ -1164,6 +1263,12 @@ pub fn certify_univariate_quadratic_krawczyk_box(
 /// a radius. Check coordinates in problem order, containment first and
 /// contraction only after containment succeeds. An unresolved comparison
 /// retains its request and stage together with the completed prefix.
+///
+/// The proof uses the active equalities and the supplied box, including
+/// all problem variables. Fixed flags and lower or upper solver update
+/// limits do not restrict this box. With no variables and no active rows
+/// the box contains exactly the empty tuple. Supplied radii still require
+/// validation.
 ///
 /// A denied scope takes precedence at entry and report construction.
 /// Cancellation is cooperative. Polls between radii and rows do not interrupt scalar
@@ -1216,7 +1321,9 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
                 Vec::new(),
             );
         }
-        let Some(quadratic) = &analysis.quadratic_residuals()[constraint_index] else {
+        if analysis.quadratic_residuals()[constraint_index].is_none()
+            && analysis.affine_residuals()[constraint_index].is_none()
+        {
             return multivariate_quadratic_krawczyk_report(
                 MultivariateQuadraticKrawczykStatus::NonQuadraticRow { constraint_index },
                 variable_count,
@@ -1224,8 +1331,8 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
                 Vec::new(),
                 Vec::new(),
             );
-        };
-        rows.push((constraint_index, quadratic));
+        }
+        rows.push(constraint_index);
     }
 
     if rows.len() != variable_count {
@@ -1270,11 +1377,11 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
         }
     }
 
-    let mut residual_values = Vec::with_capacity(variable_count);
+    let columns = &analysis.problem().variables;
+    let mut residual_payloads = Vec::with_capacity(variable_count);
     let mut jacobian = Vec::with_capacity(variable_count);
-    let mut remainder_radii = Vec::with_capacity(variable_count);
     let mut derivative_variation = Vec::with_capacity(variable_count);
-    for (constraint_index, quadratic) in &rows {
+    for &constraint_index in &rows {
         if let Err(receipt) = check_work() {
             return MultivariateQuadraticKrawczykReport::denied(
                 receipt,
@@ -1282,11 +1389,9 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
                 rows.len(),
             );
         }
-        let residual = match quadratic
-            .eval_real(analysis.problem().variables.as_slice(), context.bindings())
-        {
+        let residual = match analysis.evaluate_constraint_residual(constraint_index, context) {
             Ok(value) => value,
-            Err(crate::symbolic::ExprEvalError::UnboundSymbol(symbol)) => {
+            Err(crate::EvalError::Expr(crate::symbolic::ExprEvalError::UnboundSymbol(symbol))) => {
                 return multivariate_quadratic_krawczyk_report(
                     MultivariateQuadraticKrawczykStatus::BoxError(
                         IntervalBoxError::UnboundCandidateSymbol { symbol: symbol.id },
@@ -1299,9 +1404,7 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
             }
             Err(_) => {
                 return multivariate_quadratic_krawczyk_report(
-                    MultivariateQuadraticKrawczykStatus::NonQuadraticRow {
-                        constraint_index: *constraint_index,
-                    },
+                    MultivariateQuadraticKrawczykStatus::NonQuadraticRow { constraint_index },
                     variable_count,
                     rows.len(),
                     Vec::new(),
@@ -1309,20 +1412,30 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
                 );
             }
         };
-        residual_values.push(residual);
-        jacobian.push(quadratic_gradient(
-            quadratic,
-            analysis.problem().variables.as_slice(),
-            context,
-        ));
-        let remainder_radius = add_quadratic_remainder(Real::zero(), quadratic, &radius_by_symbol);
-        remainder_radii.push(remainder_radius);
-        let variation = quadratic_derivative_variation(
-            quadratic,
-            analysis.problem().variables.as_slice(),
-            &radius_by_symbol,
-        );
-        derivative_variation.push(variation);
+        let remainder_radius =
+            if let Some(quadratic) = &analysis.quadratic_residuals()[constraint_index] {
+                jacobian.push(quadratic_gradient(quadratic, columns, context));
+                let radius = add_quadratic_remainder(Real::zero(), quadratic, &radius_by_symbol);
+                derivative_variation.push(quadratic_derivative_variation(
+                    quadratic,
+                    columns,
+                    &radius_by_symbol,
+                ));
+                radius
+            } else {
+                let affine = analysis.affine_residuals()[constraint_index]
+                    .as_ref()
+                    .expect("row admission requires an affine or quadratic form");
+                jacobian.push(affine.coefficients().to_vec());
+                // No varying partial derivatives for this row.
+                derivative_variation.push(Vec::new());
+                Real::zero()
+            };
+        residual_payloads.push(MultivariateQuadraticKrawczykResidual {
+            constraint_index,
+            residual,
+            remainder_radius,
+        });
     }
 
     let inverse = match invert_exact_matrix(jacobian, policy) {
@@ -1337,19 +1450,6 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
             );
         }
     };
-    let residual_payloads = rows
-        .iter()
-        .zip(residual_values.iter())
-        .zip(remainder_radii.iter())
-        .map(|(((constraint_index, _), residual), remainder_radius)| {
-            MultivariateQuadraticKrawczykResidual {
-                constraint_index: *constraint_index,
-                residual: residual.clone(),
-                remainder_radius: remainder_radius.clone(),
-            }
-        })
-        .collect::<Vec<_>>();
-
     let mut variables = Vec::with_capacity(variable_count);
     for (variable_index, variable) in analysis.problem().variables.iter().enumerate() {
         if let Err(receipt) = check_work() {
@@ -1359,9 +1459,10 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
                 rows.len(),
             );
         }
-        let step = negative_matrix_vector_entry(&inverse[variable_index], &residual_values);
+        let step = center_displacement(&inverse[variable_index], &residual_payloads);
         let step_abs = abs_real(&step);
-        let remainder_image_radius = weighted_sum_abs(&inverse[variable_index], &remainder_radii);
+        let remainder_image_radius =
+            weighted_remainder_radius(&inverse[variable_index], &residual_payloads);
         let image_radius = step_abs + remainder_image_radius;
         let contraction_bound =
             contraction_row_bound(&inverse[variable_index], &derivative_variation);
@@ -1372,7 +1473,7 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
             Ok(Ordering::Less | Ordering::Equal) => {}
             Ok(Ordering::Greater) => {
                 return multivariate_quadratic_krawczyk_report(
-                    MultivariateQuadraticKrawczykStatus::ImageOutsideBox {
+                    MultivariateQuadraticKrawczykStatus::ImageBoundExceedsRadius {
                         symbol: variable.symbol,
                     },
                     variable_count,
@@ -1398,7 +1499,7 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
             Ok(Ordering::Less) => {}
             Ok(Ordering::Equal | Ordering::Greater) => {
                 return multivariate_quadratic_krawczyk_report(
-                    MultivariateQuadraticKrawczykStatus::NonContractiveDerivative {
+                    MultivariateQuadraticKrawczykStatus::ContractionBoundAtLeastOne {
                         symbol: variable.symbol,
                     },
                     variable_count,
@@ -1897,25 +1998,28 @@ fn quadratic_derivative_variation(
 
 /// Accumulate one coordinate of −C f from a row of the inverse center Jacobian and the residual
 /// vector.
-fn negative_matrix_vector_entry(row: &[Real], values: &[Real]) -> Real {
+fn center_displacement(row: &[Real], values: &[MultivariateQuadraticKrawczykResidual]) -> Real {
     let mut value = Real::zero();
     for (coefficient, residual) in row.iter().zip(values) {
-        value -= coefficient.clone() * residual.clone();
+        value -= coefficient.clone() * residual.residual.clone();
     }
     value
 }
 
 /// Combine nonnegative remainder radii with the absolute weights of one inverse row.
-fn weighted_sum_abs(weights: &[Real], values: &[Real]) -> Real {
+fn weighted_remainder_radius(
+    weights: &[Real],
+    values: &[MultivariateQuadraticKrawczykResidual],
+) -> Real {
     let mut sum = Real::zero();
     for (weight, value) in weights.iter().zip(values) {
-        sum += abs_real(weight) * value.clone();
+        sum += abs_real(weight) * value.remainder_radius.clone();
     }
     sum
 }
 
 /// Bound one infinity-norm row sum of I − C J(X) using the absolute inverse and Jacobian
-/// variation.
+/// variation. An empty variation row represents a constant gradient.
 fn contraction_row_bound(inverse_row: &[Real], derivative_variation: &[Vec<Real>]) -> Real {
     // For g(x) = x - C*f(x), C = J(x0)^-1, the derivative is
     // -C*(J(x)-J(x0)). Its infinity-norm row bound is
@@ -1924,6 +2028,9 @@ fn contraction_row_bound(inverse_row: &[Real], derivative_variation: &[Vec<Real>
     // factor that can be compared with one.
     let mut bound = Real::zero();
     for (weight, row_variation) in inverse_row.iter().zip(derivative_variation) {
+        if row_variation.is_empty() {
+            continue;
+        }
         let mut row_sum = Real::zero();
         for variation in row_variation {
             row_sum += variation.clone();
@@ -1950,9 +2057,9 @@ fn quadratic_krawczyk_bounds_status(
         (Ok(Ordering::Less | Ordering::Equal), Ok(Ordering::Less)) => {
             QuadraticKrawczykStatus::CertifiedUniqueRoot
         }
-        (Ok(Ordering::Greater), _) => QuadraticKrawczykStatus::ImageOutsideBox,
+        (Ok(Ordering::Greater), _) => QuadraticKrawczykStatus::ImageBoundExceedsRadius,
         (_, Ok(Ordering::Equal | Ordering::Greater)) => {
-            QuadraticKrawczykStatus::NonContractiveDerivative
+            QuadraticKrawczykStatus::ContractionBoundAtLeastOne
         }
         _ => QuadraticKrawczykStatus::UndecidedBounds {
             containment: containment.err(),
@@ -2691,8 +2798,8 @@ mod tests {
         // but the derivative operator has norm two, not the radius-weighted 1/2.
         let report = scalar_quadratic_box(quarter.clone(), Real::zero(), quarter);
         assert_eq!(
-            report.status,
-            MultivariateQuadraticKrawczykStatus::NonContractiveDerivative {
+            report.status(),
+            MultivariateQuadraticKrawczykStatus::ContractionBoundAtLeastOne {
                 symbol: SymbolId(0)
             },
         );
@@ -2712,24 +2819,24 @@ mod tests {
                     match radius_numerator {
                         0 | 1 => {
                             assert_eq!(
-                                report.status,
+                                report.status(),
                                 MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot
                             );
-                            assert_eq!(report.variables[0].step, Real::zero());
+                            assert_eq!(report.variables()[0].step, Real::zero());
                             assert_eq!(
-                                report.variables[0].contraction_bound,
+                                report.variables()[0].contraction_bound,
                                 (Real::from(radius_numerator) / Real::from(2)).unwrap(),
                             );
                         }
                         2 | 4 => assert_eq!(
-                            report.status,
-                            MultivariateQuadraticKrawczykStatus::NonContractiveDerivative {
+                            report.status(),
+                            MultivariateQuadraticKrawczykStatus::ContractionBoundAtLeastOne {
                                 symbol: SymbolId(0)
                             }
                         ),
                         8 => assert_eq!(
-                            report.status,
-                            MultivariateQuadraticKrawczykStatus::ImageOutsideBox {
+                            report.status(),
+                            MultivariateQuadraticKrawczykStatus::ImageBoundExceedsRadius {
                                 symbol: SymbolId(0)
                             }
                         ),
@@ -2777,15 +2884,15 @@ mod tests {
             PredicatePolicy::STRICT,
         );
         assert_eq!(
-            report.status,
+            report.status(),
             MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot
         );
         // C = [[3,-1],[-1,2]]/5, V = [[22,2],[6,20]]/100.
         // These constants are the row sums of |C|*V, without radius scaling.
-        assert_eq!(report.variables[0].contraction_bound, fraction(49, 250));
-        assert_eq!(report.variables[1].contraction_bound, fraction(19, 125));
-        assert_eq!(report.variables[0].image_radius, fraction(83, 25000));
-        assert_eq!(report.variables[1].image_radius, fraction(227, 50000));
+        assert_eq!(report.variables()[0].contraction_bound, fraction(49, 250));
+        assert_eq!(report.variables()[1].contraction_bound, fraction(19, 125));
+        assert_eq!(report.variables()[0].image_radius, fraction(83, 25000));
+        assert_eq!(report.variables()[1].image_radius, fraction(227, 50000));
     }
 
     /// Exercise quadratic division and elimination at an algebraic pivot with a certified nonzero sign.

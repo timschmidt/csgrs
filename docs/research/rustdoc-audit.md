@@ -65455,6 +65455,84 @@ Local evidence branch `rustdoc-square-radii-20261228` at
 `82ac56fd2880ec4d3d37904da549f4500d709c54` retains `docs/evidence/2026-12-28-square-radii`
 (118 files, 592,043 bytes, digest `c5a33ff768b559cabebc33903dac1af4ee82f9f6e8c73330a85cf6238cbcc275`).
 
+## Square report integrity and mixed rows (28 December 2026)
+
+Followed [square box diagnostics](#square-box-diagnostics-and-gradient-order-28-december-2026)
+at `36bdee0d4` through both system reports, their constructors, accepted
+coordinate prefixes, scalar and multivariate bound statuses, active
+row selection and inverse products in `crates/hypersolve/src/interval.rs`.
+Checked analysis and retained evaluation, the benchmark and example
+consumers, integer oracles and affected property and smoke calls
+(P4, P6, P8, P9, P11, P19, P30, P35–P37).
+
+Two parent regressions cleared the affine steps or the quadratic
+residuals and coordinates. Both success claims survived. The reports
+now keep the status, counts and buffers private. Three compile-fail
+doctests preserve those edits separately. Read [the migrated API](../MIGRATIONS.md#square-proof-reports-and-quadratic-bounds-2026-12-28)
+to distinguish assembly progress from contained coordinates. Both
+solvers accept the empty tuple in zero dimensions after validation.
+A free variable without a row yields shape mismatch. A fixed flag and
+a solver upper limit of zero leave the explicit box for x = 1 intact.
+The verdict concerns the active equalities over the requested box.
+
+The original [example](../../crates/hypersolve/examples/krawczyk_certificate.rs)
+claimed that the image escapes the smaller box. At (3/2, 3/2) the y
+displacement is −1/12 − (y − 3/2)²/3. Its maximum magnitude 265/3072
+fits in 3/32 despite the computed bound 131/1024. Both quadratic APIs
+now name failed sufficient bounds explicitly. Separate regressions
+show a contained scalar image and a contracting two-variable map
+whose respective sufficient tests fail.
+
+A new regression found that analysis retained x = 1 as affine and
+the multivariate solver rejected it. The optimized parent also
+rejected x + y = 1/8 paired with y + y² = 0 in both row orders.
+The multivariate solver now accepts retained affine rows, replays
+their exact values, uses their coefficient vectors as Jacobian rows
+and assigns zero Taylor remainder and variation. It uses the residual
+payloads directly for the inverse products. On the quarter box the
+mixed map (1/8 + y², −y²) has coordinate bounds 3/16 and 1/16 and
+contraction bound 1/2. The tests verify both orders, inactive source
+indices, a narrower box, a singular constant row and an unsupported
+cubic. They pin 10 and 11 rational comparisons respectively for
+affine-first and quadratic-first order under both policies.
+
+Reviewed the [integer oracle](../../crates/hypersolve/tests/support/krawczyk_oracle.rs)
+and [packet driver](../../crates/hypersolve/tests/krawczyk_certificates.rs).
+All 2,025 grid packets and seven saved packets now check all-affine
+and mixed systems alongside the existing quadratic systems. The
+expectations use integer roots, adjugates and scaled inequalities.
+The 28 existing dispatch snapshots matched. The
+[measurements](feature-tradeoffs.md#mixed-square-proofs-and-read-only-reports-28-december-2026)
+separate the new completion from matched workloads. Neither a tighter
+enclosure nor universal solver completeness follows from these tests.
+
+Focused runs passed 158 debug and 133 optimized cases. The wider
+solver run passed 855, default guide and residual runs 11, and
+all-feature and downstream runs 1,315 including doctests and the atlas.
+Counts overlap. Ran the certificate example, nine Criterion smoke
+cases, dispatch trace, both conic and Krawczyk fuzz builds, formatting
+and all-target Clippy for Hypersolve, Hyperphysics and Hyperpath.
+Full CI waived.
+
+Public and private Rustdoc, fields, derived methods and links passed
+for default, dispatch-trace and all features of Hypersolve and default
+and all features of Hyperphysics. The solver union contained 9,443
+source keys in 124 files. The selected 21 expanded harnesses had
+1,219 documented tests. Checked two benches and both examples with
+Cargo's compiler arguments. The source scan found literal comments
+on 102,358 of 104,179 declarations and all 1,265 block-local items.
+The remaining 1,821 resolved to 1,818 inner comments and three README
+inclusions. All 115 integration digests matched. Refreshed affected
+interval candidates. Repository-wide semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved sources, build instructions, 40 failures, four controls
+and separate probes. No fresh upstream run or new finding.
+
+Local evidence branch `rustdoc-square-reports-20261228` at
+`5154c8a9a1a381a75b697123815f024ae3f5a4ad` retains `docs/evidence/2026-12-28-square-reports`
+(120 files, 441,435 bytes, digest `4dfb81c6b631a750f23c0569843d7cde44a083cb876cf27199d0fb34bbbe2346`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66196,10 +66274,10 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Follow [square box diagnostics](#square-box-diagnostics-and-gradient-order-28-december-2026)
-into the mutable square report payloads and their certification queries.
-Check empty systems, coordinate evidence and the status after editing
-a returned report. Review alpha classification diagnostics and the
+Follow [square reports](#square-report-integrity-and-mixed-rows-28-december-2026)
+into `crates/hypersolve/src/alpha.rs`. Check which comparisons are
+unresolved, whether exact threshold equality remains distinct and
+how the source coefficient and derivative qualify the result. Check the
 remaining cost of tall augmented rank searches. Check selected source
 identity in recursive field axis merging and retention of optional
 point witnesses across retries. Continue reconciling partial reviews

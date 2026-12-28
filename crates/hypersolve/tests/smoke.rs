@@ -11119,7 +11119,7 @@ fn univariate_quadratic_alpha_reports_multiple_root_and_failed_bound() {
 }
 
 /// Check a certified one-variable Krawczyk image and zero step at the root, a singular
-/// derivative and an image outside its box.
+/// derivative and an image bound exceeding the box radius.
 #[test]
 fn univariate_quadratic_krawczyk_certifies_unique_root_and_reports_failures() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11190,7 +11190,7 @@ fn univariate_quadratic_krawczyk_certifies_unique_root_and_reports_failures() {
     .unwrap();
     assert_eq!(
         far_report.rows()[0].status,
-        hypersolve::QuadraticKrawczykStatus::ImageOutsideBox
+        hypersolve::QuadraticKrawczykStatus::ImageBoundExceedsRadius
     );
 }
 
@@ -11229,15 +11229,15 @@ fn multivariate_quadratic_krawczyk_certifies_coupled_square_system() {
     );
 
     assert_eq!(
-        report.status,
+        report.status(),
         MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot
     );
     assert!(report.certified_unique_root());
-    assert_eq!(report.variable_count, 2);
-    assert_eq!(report.equality_rows, 2);
-    assert_eq!(report.residuals.len(), 2);
-    assert_eq!(report.variables.len(), 2);
-    assert!(report.variables.iter().all(|variable| {
+    assert_eq!(report.variable_count(), 2);
+    assert_eq!(report.assembled_row_count(), 2);
+    assert_eq!(report.residuals().len(), 2);
+    assert_eq!(report.variables().len(), 2);
+    assert!(report.variables().iter().all(|variable| {
         variable.step == Real::zero()
             && variable.image_radius <= variable.radius
             && variable.contraction_bound < Real::from(1)
@@ -11259,7 +11259,7 @@ fn multivariate_quadratic_krawczyk_certifies_coupled_square_system() {
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
     );
     assert_eq!(
-        tiny_box.status,
+        tiny_box.status(),
         MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot
     );
 
@@ -11284,7 +11284,7 @@ fn multivariate_quadratic_krawczyk_certifies_coupled_square_system() {
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
     );
     assert_eq!(
-        singular_report.status,
+        singular_report.status(),
         MultivariateQuadraticKrawczykStatus::SystemError(
             hypersolve::KrawczykSystemError::Singular { pivot: 0 }
         )
@@ -11911,15 +11911,15 @@ fn affine_krawczyk_box_certifies_unique_root_inside_exact_box() {
     );
 
     assert_eq!(
-        report.status,
+        report.status(),
         hypersolve::AffineKrawczykStatus::CertifiedUniqueRoot
     );
-    assert_eq!(report.variable_count, 2);
-    assert_eq!(report.equality_rows, 2);
-    assert_eq!(report.steps[0].step, real(1));
-    assert_eq!(report.steps[0].certified_root, real(3));
-    assert_eq!(report.steps[1].step, Real::zero());
-    assert_eq!(report.steps[1].certified_root, real(2));
+    assert_eq!(report.variable_count(), 2);
+    assert_eq!(report.assembled_row_count(), 2);
+    assert_eq!(report.steps()[0].step, real(1));
+    assert_eq!(report.steps()[0].certified_root, real(3));
+    assert_eq!(report.steps()[1].step, Real::zero());
+    assert_eq!(report.steps()[1].certified_root, real(2));
 }
 
 /// Separate an excluded root of a nonsingular system from the singular pivot of a system
@@ -11955,7 +11955,7 @@ fn affine_krawczyk_box_reports_outside_and_singular_cases() {
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
     );
     assert_eq!(
-        outside_report.status,
+        outside_report.status(),
         hypersolve::AffineKrawczykStatus::RootOutsideBox {
             symbol: SymbolId(0)
         }
@@ -11982,7 +11982,7 @@ fn affine_krawczyk_box_reports_outside_and_singular_cases() {
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
     );
     assert_eq!(
-        singular_report.status,
+        singular_report.status(),
         hypersolve::AffineKrawczykStatus::SystemError(hypersolve::KrawczykSystemError::Singular {
             pivot: 1
         })

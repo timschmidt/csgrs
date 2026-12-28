@@ -59,14 +59,17 @@ fn check_singular_matrix(matrix: [[i64; 2]; 2]) {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             let report = certify_affine_krawczyk_box(&analysis, &context, &balls, policy);
             assert_eq!(
-                report.status,
+                report.status(),
                 AffineKrawczykStatus::SystemError(hypersolve::KrawczykSystemError::Singular {
                     pivot
                 }),
                 "matrix={matrix:?}, rhs={rhs:?}, policy={policy:?}"
             );
-            assert!(report.steps.is_empty());
-            assert_eq!((report.variable_count, report.equality_rows), (2, 2));
+            assert!(report.steps().is_empty());
+            assert_eq!(
+                (report.variable_count(), report.assembled_row_count()),
+                (2, 2)
+            );
         }
     }
 }
@@ -105,16 +108,19 @@ fn an_unavailable_pivot_can_belong_to_an_invertible_system() {
         }];
         for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
             let report = certify_affine_krawczyk_box(&analysis, &center, &balls, policy);
-            assert_eq!(report.status, expected);
-            assert_eq!((report.variable_count, report.equality_rows), (1, 1));
+            assert_eq!(report.status(), expected);
+            assert_eq!(
+                (report.variable_count(), report.assembled_row_count()),
+                (1, 1)
+            );
             if expected == AffineKrawczykStatus::CertifiedUniqueRoot {
-                let [step] = report.steps.as_slice() else {
+                let [step] = report.steps() else {
                     panic!("expected one contained coordinate")
                 };
                 assert_eq!(step.symbol, x);
                 assert_eq!(step.certified_root, Real::one());
             } else {
-                assert!(report.steps.is_empty());
+                assert!(report.steps().is_empty());
             }
         }
     }
@@ -169,8 +175,8 @@ fn center_pivot_diagnostics_distinguish_hidden_nonzero_from_zero() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let zero = center_reports(Some(Real::zero()), policy);
         let hidden = center_reports(Some(hidden_positive()), policy);
-        assert_ne!(zero.0.status, hidden.0.status);
-        assert_ne!(zero.1.status, hidden.1.status);
+        assert_ne!(zero.0.status(), hidden.0.status());
+        assert_ne!(zero.1.status(), hidden.1.status());
         use hypersolve::MultivariateQuadraticKrawczykStatus as Multi;
         for ((a, q), error) in [
             (zero, hypersolve::KrawczykSystemError::Singular { pivot: 0 }),
@@ -186,12 +192,12 @@ fn center_pivot_diagnostics_distinguish_hidden_nonzero_from_zero() {
                 },
             ),
         ] {
-            assert_eq!(a.status, AffineKrawczykStatus::SystemError(error));
-            assert_eq!(q.status, Multi::SystemError(error));
-            assert!(a.steps.is_empty() && q.variables.is_empty() && q.residuals.is_empty());
+            assert_eq!(a.status(), AffineKrawczykStatus::SystemError(error));
+            assert_eq!(q.status(), Multi::SystemError(error));
+            assert!(a.steps().is_empty() && q.variables().is_empty() && q.residuals().is_empty());
         }
         let tiny = center_reports(Some(Real::from(2).powi_i64(-2048).unwrap()), policy);
-        assert_eq!(tiny.0.status, AffineKrawczykStatus::CertifiedUniqueRoot);
+        assert_eq!(tiny.0.status(), AffineKrawczykStatus::CertifiedUniqueRoot);
         assert!(tiny.1.certified_unique_root());
     }
 }
@@ -206,18 +212,20 @@ fn center_proofs_stop_on_denial_and_allow_retry() {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             for coefficient in [None, Some(Real::one())] {
                 let (a, q) = center_reports(coefficient, policy);
-                assert_ne!(a.status, AffineKrawczykStatus::CertifiedUniqueRoot);
+                assert_ne!(a.status(), AffineKrawczykStatus::CertifiedUniqueRoot);
                 assert!(!q.certified_unique_root());
                 let error = hypersolve::KrawczykSystemError::WorkDenied(
                     hypersolve::work_budget::exhaustion().unwrap(),
                 );
-                assert_eq!(a.status, AffineKrawczykStatus::SystemError(error));
+                assert_eq!(a.status(), AffineKrawczykStatus::SystemError(error));
                 assert_eq!(
-                    q.status,
+                    q.status(),
                     hypersolve::MultivariateQuadraticKrawczykStatus::SystemError(error)
                 );
-                assert_eq!((a.equality_rows, q.equality_rows), (0, 0));
-                assert!(a.steps.is_empty() && q.residuals.is_empty() && q.variables.is_empty());
+                assert_eq!((a.assembled_row_count(), q.assembled_row_count()), (0, 0));
+                assert!(
+                    a.steps().is_empty() && q.residuals().is_empty() && q.variables().is_empty()
+                );
             }
         }
     };
@@ -243,10 +251,95 @@ fn center_proofs_stop_on_denial_and_allow_retry() {
     with_budget(WorkBudget::ZERO, || {
         for coefficient in [None, Some(Real::one())] {
             let (a, q) = center_reports(coefficient, PredicatePolicy::STRICT);
-            assert_eq!(a.status, AffineKrawczykStatus::CertifiedUniqueRoot);
+            assert_eq!(a.status(), AffineKrawczykStatus::CertifiedUniqueRoot);
             assert!(q.certified_unique_root());
         }
     })
     .result
     .unwrap();
+}
+
+/// A zero-dimensional box contains the empty tuple. A free variable with
+/// no equation instead gives a nonsquare system. Input checks still apply.
+#[test]
+fn square_report_empty_tuple_requires_zero_columns_and_valid_inputs() {
+    use hypersolve::{
+        IntervalBoxError, MultivariateQuadraticKrawczykStatus as Multi,
+        certify_multivariate_quadratic_krawczyk_box,
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let (a, q) = center_reports(None, policy);
+        assert_eq!((a.variable_count(), a.assembled_row_count()), (0, 0));
+        assert_eq!((q.variable_count(), q.assembled_row_count()), (0, 0));
+        assert!(a.steps().is_empty() && q.variables().is_empty() && q.residuals().is_empty());
+        assert!(a.certified_unique_root() && q.certified_unique_root());
+        let mut p = Problem::default();
+        let ctx = context_from_problem(&p);
+        let bad = [VariableBall {
+            symbol: SymbolId(0),
+            radius: -Real::one(),
+        }];
+        let error = IntervalBoxError::NegativeVariableRadius {
+            symbol: bad[0].symbol,
+        };
+        let a = certify_affine_krawczyk_box(&p.analyze(), &ctx, &bad, policy);
+        let q = certify_multivariate_quadratic_krawczyk_box(&p.analyze(), &ctx, &bad, policy);
+        assert_eq!(a.status(), AffineKrawczykStatus::BoxError(error));
+        assert_eq!(q.status(), Multi::BoxError(error));
+        p.add_variable("free", Real::zero());
+        let ctx = context_from_problem(&p);
+        let a = certify_affine_krawczyk_box(&p.analyze(), &ctx, &[], policy);
+        let q = certify_multivariate_quadratic_krawczyk_box(&p.analyze(), &ctx, &[], policy);
+        assert_eq!(
+            a.status(),
+            AffineKrawczykStatus::ShapeMismatch {
+                variables: 1,
+                equality_rows: 0
+            }
+        );
+        assert_eq!(
+            q.status(),
+            Multi::ShapeMismatch {
+                variables: 1,
+                equality_rows: 0
+            }
+        );
+        assert!(!a.certified_unique_root() && !q.certified_unique_root());
+    }
+}
+
+/// The explicit box contains x = 1. The update rules would keep x = 0.
+/// Both solvers use the active equality and preserve its original index
+/// wherever a residual payload is returned.
+#[test]
+fn square_report_separates_box_roots_from_update_limits() {
+    let mut p = Problem::default();
+    let symbol = SymbolId::from(p.add_variable("fixed", Real::zero()));
+    p.variables[0].fixed = true;
+    p.variables[0].upper = Some(Real::zero());
+    let mut inactive = Constraint::equality("ignored", Expr::int(1));
+    inactive.active = false;
+    p.add_constraint(inactive);
+    p.add_constraint(Constraint::equality(
+        "one",
+        Expr::anonymous_symbol(symbol) - Expr::int(1),
+    ));
+    let ctx = context_from_problem(&p);
+    let analysis = p.analyze();
+    let b = [VariableBall {
+        symbol,
+        radius: Real::one(),
+    }];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let a = certify_affine_krawczyk_box(&analysis, &ctx, &b, policy);
+        let q =
+            hypersolve::certify_multivariate_quadratic_krawczyk_box(&analysis, &ctx, &b, policy);
+        assert!(a.certified_unique_root() && q.certified_unique_root());
+        assert_eq!((a.variable_count(), a.assembled_row_count()), (1, 1));
+        assert_eq!((q.variable_count(), q.assembled_row_count()), (1, 1));
+        assert_eq!(a.steps()[0].certified_root, Real::one());
+        assert_eq!(q.residuals()[0].constraint_index, 1);
+        assert_eq!(q.variables()[0].step, Real::one());
+        assert_eq!(p.variables[0].value, Real::zero());
+    }
 }

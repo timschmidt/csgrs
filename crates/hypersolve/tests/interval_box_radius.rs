@@ -133,7 +133,11 @@ fn krawczyk_packages_validate_the_box_before_using_a_radius() {
         let multivariate =
             certify_multivariate_quadratic_krawczyk_box(&q, &context, &bounds, policy);
         assert_eq!(
-            (linear.status, univariate.unwrap_err(), multivariate.status),
+            (
+                linear.status(),
+                univariate.unwrap_err(),
+                multivariate.status()
+            ),
             (
                 AffineKrawczykStatus::BoxError(IntervalBoxError::UnknownVariableRadiusSign {
                     symbol,
@@ -420,10 +424,10 @@ fn square_proofs_preserve_box_inputs_and_validation_order() {
         let check = |ctx: &EvaluationContext, bounds: &[VariableBall], error: IntervalBoxError| {
             let linear = certify_affine_krawczyk_box(&a, ctx, bounds, policy);
             let coupled = certify_multivariate_quadratic_krawczyk_box(&q, ctx, bounds, policy);
-            assert_eq!(linear.status, A::BoxError(error));
-            assert_eq!(coupled.status, Q::BoxError(error));
-            assert!(linear.steps.is_empty());
-            assert!(coupled.variables.is_empty() && coupled.residuals.is_empty());
+            assert_eq!(linear.status(), A::BoxError(error));
+            assert_eq!(coupled.status(), Q::BoxError(error));
+            assert!(linear.steps().is_empty());
+            assert!(coupled.variables().is_empty() && coupled.residuals().is_empty());
         };
         check(
             &context,
@@ -453,16 +457,16 @@ fn square_proofs_preserve_box_inputs_and_validation_order() {
         for (bounds, expected) in [
             (
                 [point.clone(), wide.clone()],
-                Q::NonContractiveDerivative { symbol },
+                Q::ContractionBoundAtLeastOne { symbol },
             ),
             ([wide.clone(), point.clone()], Q::CertifiedUniqueRoot),
         ] {
             let linear = certify_affine_krawczyk_box(&a, &context, &bounds, policy);
-            assert_eq!(linear.status, A::CertifiedUniqueRoot);
-            assert_eq!(linear.steps[0].radius, bounds[1].radius);
+            assert_eq!(linear.status(), A::CertifiedUniqueRoot);
+            assert_eq!(linear.steps()[0].radius, bounds[1].radius);
             let coupled =
                 certify_multivariate_quadratic_krawczyk_box(&q, &context, &bounds, policy);
-            assert_eq!(coupled.status, expected);
+            assert_eq!(coupled.status(), expected);
         }
     }
 }

@@ -41,8 +41,8 @@ fn algebraic_center_and_radius_preserve_the_signed_derivative_and_original_equat
                 }];
                 let expected = match quarters.cmp(&4) {
                     Ordering::Less => Status::CertifiedUniqueRoot,
-                    Ordering::Equal => Status::NonContractiveDerivative,
-                    Ordering::Greater => Status::ImageOutsideBox,
+                    Ordering::Equal => Status::ContractionBoundAtLeastOne,
+                    Ordering::Greater => Status::ImageBoundExceedsRadius,
                 };
                 for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
                     let report = certify_univariate_quadratic_krawczyk_box(
@@ -172,7 +172,7 @@ fn strict_contraction_distinguishes_the_boundary_from_an_unresolved_radius() {
     let half = Real::from(2).powi_i64(-1).unwrap();
     for (radius, expected) in [
         (Real::zero(), Status::CertifiedUniqueRoot),
-        (half.clone(), Status::NonContractiveDerivative),
+        (half.clone(), Status::ContractionBoundAtLeastOne),
         (
             half - hidden_positive(),
             Status::UndecidedBounds {
@@ -510,5 +510,36 @@ fn scalar_proof_selection_preserves_original_indices() {
         assert_eq!((alpha.certified_rows(), k.certified_rows()), (1, 1));
         assert!(!alpha.all_examined_rows_certified());
         assert!(!k.all_examined_rows_certified());
+    }
+}
+
+/// For x² + x − 1/4 on [−1/4, 1/4], the fixed-point map sends x to
+/// 1/4 − x². Its exact image [3/16, 1/4] fits. The derivative-interval
+/// bound adds 1/8 to the step magnitude, so this sufficient test fails.
+#[test]
+fn scalar_proof_image_bound_can_exceed_a_contained_image() {
+    let r = Real::from(2).powi_i64(-2).unwrap();
+    let p = quadratic_rows(&[-r.clone()]);
+    let a = p.analyze();
+    let ctx = context_from_problem(&p);
+    let b = [VariableBall {
+        symbol: SymbolId(0),
+        radius: r.clone(),
+    }];
+    let actual_lower = &r - &r * &r;
+    assert_eq!(
+        actual_lower,
+        Real::from(3) * Real::from(2).powi_i64(-4).unwrap()
+    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let report = certify_univariate_quadratic_krawczyk_box(&a, &ctx, &b, policy).unwrap();
+        let row = &report.rows()[0];
+        assert_eq!(row.status, Status::ImageBoundExceedsRadius);
+        assert_eq!(row.step.as_ref(), Some(&r));
+        assert_eq!(
+            row.remainder_radius,
+            Some(Real::from(2).powi_i64(-3).unwrap())
+        );
+        assert!(!report.all_examined_rows_certified());
     }
 }
