@@ -179,10 +179,16 @@ dense BGA workloads remain open.
   the source history separately. `PcbLayout::materialize` unions exact
   round strokes for a line-only route. An arc or cubic segment switches
   the entire route, including straight neighbours, to a binary64 polyline
-  and polygonal stroke. The report and fabrication manifest retain the
-  requested centerline chord or flatness targets. These targets cannot
-  certify error or topology for the final copper outline. The distinction
-  also applies under `MaterializationContext::STRICT`.
+  and polygonal stroke. Inputs round to nearest with even ties. A
+  failed conversion retains the field and Hyperreal error. A vanished
+  half-width or radial vector blocks the stroke. Arc sampling uses a
+  finite sagitta target. Cubic subdivision tests the distance of both
+  rounded interior controls to each closed chord, including the end
+  caps. Ambiguous floating-point comparisons use a strict predicate on
+  those binary64 values. The report and fabrication manifest retain the
+  requested targets. Neither the targets nor `MaterializationContext::STRICT`
+  certify the final copper outline against the original route. Input
+  rounding, midpoint arithmetic, joins and caps can change the result.
 - **KiCad PCB.** Copper lines and directed arcs, placements,
   vias, zones, stackup and model references have subset round trips.
   Inspect decimal projections on dimensions, positions, rotations and
@@ -207,7 +213,8 @@ dense BGA workloads remain open.
   original geometry from decimal coordinates.
 - **Manufacturing.** Gerber profiles support lines and circular arcs.
   Cubic profiles require an explicit positive chord-error policy.
-  The manifest records contour, segment, requested bound and generated
+  The same local cubic test precedes six-place CAM rounding. The
+  manifest records contour, segment, requested distance and leaf
   count. Inspect independent parse results, assembly reconciliation,
   DRC dispositions and omissions before release. Clean evidence under
   one profile cannot certify a factory process.

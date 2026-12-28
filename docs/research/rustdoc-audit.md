@@ -65204,6 +65204,67 @@ Local evidence branch `rustdoc-pcb-projection-20261228` at
 `4351b3c27c9e7fb607b7c614abed770ebb75a85d` retains `docs/evidence/2026-12-28-pcb-projection`
 (64 files, 264,804 bytes, digest `52d8b8fe3794925e192ffbaeef93f89de93b622b37b832db06fd2157e1030812`).
 
+## Mixed route projection (28 December 2026)
+
+Followed [PCB previews](#pcb-preview-projections-28-december-2026)
+into the route options, receipts, errors, `route_profile` and
+finite stroke helpers in `crates/hypercircuit/src/materialize.rs`.
+Read `crates/hypercircuit/src/materialize/projection.rs` and
+the corresponding policy, errors and `write_profile_contour` in
+`crates/hypercircuit/src/fabrication.rs`. Checked the mixed-route
+fixture and changed assertions in
+`crates/hypercircuit/tests/curved_routing.rs` and traced contour
+and fabrication consumers. The larger modules remain under review.
+
+**Contract and evidence.** Under P6, P19, P27, P29–30 and P35–37,
+one curved segment selects a projected stroke for the route.
+Gerber cubic profiles require explicit opt-in. On `61141d643`,
+five regressions failed. With chord length and height 2⁻⁶⁰⁰,
+a cross product vanished for interior controls. A constant
+x of 2¹⁰⁰⁰ hid a 2⁻²⁰⁰ excursion on a closed chord. A cached
+unresolved zero passed as a coordinate, a positive width lost
+its half-width, and a CAM failure lost its scalar cause. A
+further regression exposed a vanished radial vector when
+rounding a unit arc centered at (2⁶⁰, 0).
+
+**Repair.** Require checked nearest-even binary64 conversion with
+a −4096 refinement floor. Keep field paths and scalar failures.
+Reject vanishing half-widths and radial vectors. Test rounded
+interior controls against the closed chord with a bounded-error
+filter. Outside its scale range or near a threshold, compare the
+exact dyadic inputs through Hyperlimit under strict policy.
+Retain the original endpoint and any undecided comparison.
+The leaf test excludes earlier input and midpoint rounding and
+later stroke and CAM arithmetic. No total allocation, work or
+source topology guarantee follows. Checked chord equality and
+adjacent thresholds, both caps, reversed chords, the analytic
+midpoints, cancellation and retry, and a mixed-route failure
+under both policies. See the
+[migration](../MIGRATIONS.md#mixed-route-projection-2026-12-28)
+and [debug timings](feature-tradeoffs.md#mixed-route-projection-28-december-2026).
+These issues are local to Hypercircuit.
+
+**Validation.** Passed 72 geometry tests and 324 all-feature
+library, integration and documentation tests, including fabrication,
+materialization, curved routes and outlines, release workflow,
+auto-routing, CLI, preview and stitching. Passed workspace formatting,
+all-feature all-target Hypercircuit Clippy with warnings denied,
+14 interval and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 775 root re-exports, 9,741 declarations, 4,746 fields,
+3,165 private and 2,980 public derived methods and links on
+1,706 private and 863 public pages. Checked private geometry
+and DRC builds separately and matched 154 compiled test
+registrations across four targets. Matched all 115 integration
+digests and all 1,265 block locals. Of 103,693 parsed declarations,
+101,876 had literal documentation, 1,814 used inner module docs
+and three included READMEs. Repository-wide semantic review
+remains open.
+
+Local evidence branch `rustdoc-route-strokes-20261228` at
+`9de6bcdf5f8728e178c5d088706ba26b3f2bf9f2` retains `docs/evidence/2026-12-28-route-strokes`
+(79 files, 260,921 bytes, digest `ee54b01386c1595b9eebfef863046c091231b7c2a262bc7dee7b18a6e019f75d`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -65223,12 +65284,12 @@ Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
 current with independently reproduced upstream findings. Keep
 adapter failures separate.
-Follow [PCB previews](#pcb-preview-projections-28-december-2026)
-into mixed route strokes, cubic flatness and circular subdivision
-in `crates/hypercircuit/src/materialize.rs`. Check source conversion
-failures and finite arithmetic through the fabrication consumer
-in `crates/hypercircuit/src/fabrication.rs`. Keep display, exact
-materialization and fabrication error contracts separate.
+Follow [mixed route projection](#mixed-route-projection-28-december-2026)
+through cap endpoints and the fallback joint polygons in
+`crates/hypercircuit/src/materialize.rs`. Check whether the last
+semicircle sample repeats the next side vertex and whether rounding
+changes the selected stroke. Trace generated chords through CAM
+coordinate rounding and contour reconstruction.
 
 Follow [region owners](#loop-roles-region-owners-and-retained-evaluators-26-december-2026)
 into fragment payloads, remaining segment and path buffers, signed

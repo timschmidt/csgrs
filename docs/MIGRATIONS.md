@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Mixed route projection (2026-12-28)
+
+Handle `GeometryMaterializationError::Projection { field, source }` for
+binary64 input rounding and `UndecidedFlatness` for an inconclusive
+strict control-distance test. A projected segment with zero or
+nonfinite length now returns `RouteOutline`. An arc endpoint that
+rounds onto its center or a width that loses its half-width also
+blocks construction.
+
+For cubic Gerber contours, match `FabricationPackageError::Projection`
+for scalar conversion and `ContourProjection` for subdivision or
+predicate failures. Use the nested error and zero-based segment
+path when diagnosing failures. Regenerate projected copper and
+profiles if earlier builds flattened small bends. The requested
+distance applies to rounded subcurve controls before stroking and
+CAM rounding. The semantic route and board contour remain authoritative.
+
 ## PCB preview projections (2026-12-28)
 
 For board and negotiated-route previews, replace

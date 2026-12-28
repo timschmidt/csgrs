@@ -415,3 +415,33 @@ fn chord_selects_the_sweep_without_a_cached_cross_sign() {
         );
     }
 }
+
+/// Mixed strokes must identify the offending control before publishing copper.
+/// Permitting approximate predicates does not permit failed scalar rounding.
+#[test]
+fn mixed_route_reports_the_unrepresentable_control() {
+    use hypercircuit::{GeometryMaterializationError, MaterializationContext};
+    let (circuit, mut layout) = fixture();
+    layout.routes[0].segments[2] = CubicBezier::new(
+        p(10, 5),
+        Point2::new(Real::from(11), "1e400".parse().unwrap()),
+        p(14, 6),
+        p(15, 5),
+    )
+    .into();
+    for context in [
+        MaterializationContext::STRICT,
+        MaterializationContext::APPROXIMATE_512,
+    ] {
+        let error = layout
+            .materialize(&circuit, &context, MaterializationOptions::default())
+            .unwrap_err();
+        assert_eq!(
+            error,
+            GeometryMaterializationError::Projection {
+                field: "rf-bend[2].control0.y".into(),
+                source: hyperreal::Problem::OutOfRange,
+            }
+        );
+    }
+}

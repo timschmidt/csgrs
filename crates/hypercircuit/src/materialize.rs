@@ -13,6 +13,8 @@
 //! products with source ids and net identities, so a boolean union never
 //! destroys the information needed by `hyperdrc` or an interchange adapter.
 
+pub(crate) mod projection;
+
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -231,7 +233,9 @@ pub struct MaterializationOptions {
     pub production_text: Option<ProductionTextPolicy>,
     /// Finite positive sagitta target for route arc centerlines in source units.
     pub route_arc_chord_error: f64,
-    /// Finite positive cubic flatness target in source units, before stroke construction.
+    /// Finite positive distance in source units from each rounded subcurve's
+    /// interior controls to its closed chord. This local test excludes input
+    /// and subdivision rounding, stroke construction and topology changes.
     pub route_bezier_chord_error: f64,
 }
 
@@ -288,16 +292,16 @@ pub enum MaterializationProjection {
     CubicBezierRoutePolyline {
         /// Stable semantic route source.
         source: String,
-        /// Requested maximum flatness/chord error as a deterministic decimal string.
+        /// Requested local control-to-chord distance as a deterministic decimal string.
         chord_error: String,
     },
-    /// Exact board-contour cubic Bezier projected to bounded line segments for CAM.
+    /// Cubic board edge subdivided before the separate CAM decimal rounding.
     CubicBezierBoardContourPolyline {
         /// Stable semantic contour source (`board.exterior` or `board.cutout[n]`).
         source: String,
         /// Zero-based segment index within the retained contour.
         segment: usize,
-        /// Requested maximum flatness/chord error as a deterministic decimal string.
+        /// Requested local control-to-chord distance as a deterministic decimal string.
         chord_error: String,
         /// Number of emitted linear interpolation segments.
         generated_segments: usize,
@@ -1038,7 +1042,23 @@ pub enum GeometryMaterializationError {
     ),
     /// Structural circuit or layout validation failed.
     InvalidSourceModel,
-    /// Exact division required by a feature could not be represented.
+    /// Checked rounding of a source scalar failed before constructing a stroke or CAM chord.
+    Projection {
+        /// Route or board segment and the affected coordinate or width.
+        field: String,
+        /// Original overflow, undecided rounding or resource failure.
+        source: hyperreal::Problem,
+    },
+    /// The strict control-to-chord comparison was inconclusive.
+    UndecidedFlatness {
+        /// Cubic segment undergoing subdivision.
+        field: String,
+        /// Requested refinement or unavailable resource.
+        needed: hyperlimit::RefinementNeed,
+        /// Last predicate stage reached.
+        stage: hyperlimit::Escalation,
+    },
+    /// A derived coordinate or required division could not be represented.
     Arithmetic,
     /// The authoritative board exterior or one of its cutouts failed admission.
     BoardBoundary(
@@ -1055,7 +1075,7 @@ pub enum GeometryMaterializationError {
         /// Route or stroked primitive whose centerline is invalid.
         String,
     ),
-    /// Exact route outlining was uncertain or unsupported.
+    /// Route or contour projection, subdivision or stroke construction failed.
     RouteOutline(
         /// Stroke, subdivision or coordinate projection diagnostic.
         String,
@@ -1091,15 +1111,23 @@ impl Display for GeometryMaterializationError {
             Self::RouteGeometry(issue) => std::fmt::Display::fmt(issue, formatter),
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidSourceModel => formatter.write_str("circuit or PCB layout is invalid"),
+            Self::Projection { field, source } => {
+                write!(formatter, "cannot project {field}: {source}")
+            }
+            Self::UndecidedFlatness {
+                field,
+                needed,
+                stage,
+            } => write!(
+                formatter,
+                "undecided cubic flatness at {field} after {stage:?}: {needed:?}"
+            ),
             Self::Arithmetic => formatter.write_str("PCB geometry arithmetic failed"),
             Self::BoardBoundary(source) => write!(formatter, "board outline: {source}"),
             Self::InvalidPolygon(source) => write!(formatter, "invalid PCB polygon: {source}"),
             Self::InvalidRoute(source) => write!(formatter, "invalid PCB route: {source}"),
             Self::RouteOutline(source) => {
-                write!(
-                    formatter,
-                    "PCB route outline could not be certified: {source}"
-                )
+                write!(formatter, "PCB outline construction failed: {source}")
             }
             Self::Boolean(source) => write!(formatter, "PCB profile boolean failed: {source}"),
             Self::ZoneIsland(source) => {
@@ -1117,9 +1145,10 @@ impl Display for GeometryMaterializationError {
 }
 
 impl std::error::Error for GeometryMaterializationError {
-    /// Expose original pad, dimension, route, stitching, boundary, bounds and modeling failures when retained.
+    /// Expose the original scalar or geometry failure when retained.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Projection { source, .. } => Some(source),
             Self::PadGeometry(issue) => Some(issue.as_ref()),
             Self::Dimension(issue) => Some(issue),
             Self::RouteGeometry(issue) => Some(issue),
@@ -3745,7 +3774,11 @@ fn transform_point(point: &Point2, placement: &PcbPlacement) -> Point2 {
 
 /// Union round strokes for line-only routes. A mixed route projects every
 /// segment into one binary64 stroke, recording each curved family present.
-/// Reject unresolved arc steps, unavailable coordinates and invalid outlines.
+/// Round inputs to nearest with even ties. Sample an arc by the requested
+/// sagitta, using endpoint comparisons to identify full circles. Reject
+/// collapsed radial vectors, unresolved steps and unavailable coordinates.
+/// Each cubic uses the rounded control test in [`projection`]. The resulting
+/// geometry carries no error bound relative to the exact stroke.
 fn route_profile(
     route: &crate::layout::PcbRoute,
     options: &MaterializationOptions,
@@ -3796,25 +3829,26 @@ fn route_profile(
         .iter()
         .any(|segment| matches!(segment, crate::PcbRouteSegment::CubicBezier(_)));
     let mut points = vec![route.segments[0].start().clone()];
-    for segment in &route.segments {
+    for (index, segment) in route.segments.iter().enumerate() {
         match segment {
             crate::PcbRouteSegment::Line(segment) => points.push(segment.end().clone()),
             crate::PcbRouteSegment::CircularArc(arc) => {
-                let finite = |value: &Real| {
-                    value
-                        .to_f64_lossy()
-                        .filter(|value| value.is_finite())
-                        .ok_or(GeometryMaterializationError::Arithmetic)
+                let field = format!("{source}[{index}]");
+                let [cx, cy] = projection::point(arc.center(), format_args!("{field}.center"))?;
+                let radius = projection::scalar(arc.radius(), format_args!("{field}.radius"))?;
+                let [sx, sy] = projection::point(arc.start(), format_args!("{field}.start"))?;
+                let [ex, ey] = projection::point(arc.end(), format_args!("{field}.end"))?;
+                let angle = |x: f64, y: f64, endpoint: &str| {
+                    let (dx, dy) = (x - cx, y - cy);
+                    if !dx.is_finite() || !dy.is_finite() || (dx == 0.0 && dy == 0.0) {
+                        return Err(GeometryMaterializationError::RouteOutline(format!(
+                            "{field}.{endpoint} radial vector cannot be resolved in binary64"
+                        )));
+                    }
+                    Ok(dy.atan2(dx))
                 };
-                let cx = finite(&arc.center().x)?;
-                let cy = finite(&arc.center().y)?;
-                let radius = finite(arc.radius())?;
-                let sx = finite(&arc.start().x)?;
-                let sy = finite(&arc.start().y)?;
-                let ex = finite(&arc.end().x)?;
-                let ey = finite(&arc.end().y)?;
-                let start_angle = (sy - cy).atan2(sx - cx);
-                let end_angle = (ey - cy).atan2(ex - cx);
+                let start_angle = angle(sx, sy, "start")?;
+                let end_angle = angle(ex, ey, "end")?;
                 let mut sweep = if arc.direction() == hyperpath::ArcDirection::Ccw {
                     (end_angle - start_angle).rem_euclid(std::f64::consts::TAU)
                 } else {
@@ -3839,16 +3873,16 @@ fn route_profile(
                     || sweep <= 0.0
                 {
                     return Err(GeometryMaterializationError::RouteOutline(format!(
-                        "{source} arc sweep or chord step cannot be resolved in binary64"
+                        "{field} arc sweep or chord step cannot be resolved in binary64"
                     )));
                 }
                 let steps = (sweep / maximum_step).ceil().max(1.0) as usize;
                 points.try_reserve(steps).map_err(|_| {
                     GeometryMaterializationError::RouteOutline(format!(
-                        "{source} arc projection exceeds addressable memory"
+                        "{field} arc projection exceeds addressable memory"
                     ))
                 })?;
-                for step in 1..=steps {
+                for step in 1..steps {
                     let fraction = step as f64 / steps as f64;
                     let angle = if arc.direction() == hyperpath::ArcDirection::Ccw {
                         start_angle + sweep * fraction
@@ -3862,17 +3896,14 @@ fn route_profile(
                             .map_err(|_| GeometryMaterializationError::Arithmetic)?,
                     ));
                 }
-                if let Some(last) = points.last_mut() {
-                    *last = arc.end().clone();
-                }
+                points.push(arc.end().clone());
             }
             crate::PcbRouteSegment::CubicBezier(bezier) => {
-                sample_cubic_bezier(
+                points.extend(projection::project_cubic_bezier(
                     bezier,
                     options.route_bezier_chord_error,
-                    source,
-                    &mut points,
-                )?;
+                    &format!("{source}[{index}]"),
+                )?);
             }
         }
     }
@@ -3893,175 +3924,6 @@ fn route_profile(
     Ok((profile, projections))
 }
 
-/// Append projected subdivision endpoints without repeating the start already in the route.
-fn sample_cubic_bezier(
-    bezier: &hyperpath::CubicBezier,
-    chord_error: f64,
-    source: &str,
-    points: &mut Vec<Point2>,
-) -> Result<(), GeometryMaterializationError> {
-    points.extend(project_cubic_bezier(bezier, chord_error, source)?);
-    Ok(())
-}
-
-/// Lower finite binary64 controls with a positive source-unit flatness target.
-/// Return successive endpoints excluding the start, restoring the exact end.
-/// Reject failed conversions, stalled subdivision or failed scratch reservation.
-pub(crate) fn project_cubic_bezier(
-    bezier: &hyperpath::CubicBezier,
-    chord_error: f64,
-    source: &str,
-) -> Result<Vec<Point2>, GeometryMaterializationError> {
-    if !chord_error.is_finite() || chord_error <= 0.0 {
-        return Err(GeometryMaterializationError::RouteOutline(format!(
-            "{source} cubic Bezier projection requires a finite positive chord error"
-        )));
-    }
-    let finite_point = |point: &Point2| {
-        Ok([
-            point
-                .x
-                .to_f64_lossy()
-                .filter(|value| value.is_finite())
-                .ok_or(GeometryMaterializationError::Arithmetic)?,
-            point
-                .y
-                .to_f64_lossy()
-                .filter(|value| value.is_finite())
-                .ok_or(GeometryMaterializationError::Arithmetic)?,
-        ])
-    };
-    let start = finite_point(bezier.start())?;
-    let control0 = finite_point(bezier.control0())?;
-    let control1 = finite_point(bezier.control1())?;
-    let end = finite_point(bezier.end())?;
-    let mut sampled = Vec::new();
-    flatten_cubic(
-        start,
-        control0,
-        control1,
-        end,
-        chord_error,
-        source,
-        &mut sampled,
-    )?;
-    let mut points = Vec::with_capacity(sampled.len());
-    for point in sampled {
-        points.push(Point2::new(
-            Real::try_from(point[0]).map_err(|_| GeometryMaterializationError::Arithmetic)?,
-            Real::try_from(point[1]).map_err(|_| GeometryMaterializationError::Arithmetic)?,
-        ));
-    }
-    if let Some(last) = points.last_mut() {
-        *last = bezier.end().clone();
-    }
-    Ok(points)
-}
-
-/// Visit de Casteljau halves left first using an explicit stack. Append only
-/// accepted chord ends. Work and memory depend on the requested tolerance.
-#[allow(clippy::too_many_arguments)]
-fn flatten_cubic(
-    start: [f64; 2],
-    control0: [f64; 2],
-    control1: [f64; 2],
-    end: [f64; 2],
-    chord_error: f64,
-    source: &str,
-    output: &mut Vec<[f64; 2]>,
-) -> Result<(), GeometryMaterializationError> {
-    /// Start, two controls and end of a pending subdivision.
-    type Cubic = [[f64; 2]; 4];
-
-    let midpoint = |left: [f64; 2], right: [f64; 2]| {
-        [
-            left[0] * 0.5 + right[0] * 0.5,
-            left[1] * 0.5 + right[1] * 0.5,
-        ]
-    };
-    let allocation_error = || {
-        GeometryMaterializationError::RouteOutline(format!(
-            "{source} cubic Bezier projection exceeds addressable memory"
-        ))
-    };
-    let mut pending = Vec::<Cubic>::new();
-    pending.try_reserve(1).map_err(|_| allocation_error())?;
-    pending.push([start, control0, control1, end]);
-
-    while let Some(segment @ [start, control0, control1, end]) = pending.pop() {
-        if cubic_within_chord_error(start, control0, control1, end, chord_error) {
-            output.try_reserve(1).map_err(|_| allocation_error())?;
-            output.push(end);
-            continue;
-        }
-
-        let a = midpoint(start, control0);
-        let b = midpoint(control0, control1);
-        let c = midpoint(control1, end);
-        let d = midpoint(a, b);
-        let e = midpoint(b, c);
-        let middle = midpoint(d, e);
-        let left = [start, a, d, middle];
-        let right = [middle, e, c, end];
-        if left == segment || right == segment {
-            return Err(GeometryMaterializationError::RouteOutline(format!(
-                "{source} cubic Bezier projection stagnated before meeting its chord error"
-            )));
-        }
-        pending.try_reserve(2).map_err(|_| allocation_error())?;
-        pending.push(right);
-        pending.push(left);
-    }
-    Ok(())
-}
-
-/// Compare both controls to the finite chord segment, including excursions
-/// past either end. Normalize coordinates before subtracting to avoid overflow.
-/// The test is a binary64 flatness estimate, without an exact error certificate.
-fn cubic_within_chord_error(
-    start: [f64; 2],
-    control0: [f64; 2],
-    control1: [f64; 2],
-    end: [f64; 2],
-    chord_error: f64,
-) -> bool {
-    let scale = start
-        .into_iter()
-        .chain(control0)
-        .chain(control1)
-        .chain(end)
-        .map(f64::abs)
-        .fold(1.0_f64, f64::max);
-    let normalize = |point: [f64; 2]| [point[0] / scale, point[1] / scale];
-    let start = normalize(start);
-    let control0 = normalize(control0);
-    let control1 = normalize(control1);
-    let end = normalize(end);
-    let dx = end[0] - start[0];
-    let dy = end[1] - start[1];
-    let chord = dx.hypot(dy);
-    let flatness = if chord == 0.0 {
-        (control0[0] - start[0])
-            .hypot(control0[1] - start[1])
-            .max((control1[0] - start[0]).hypot(control1[1] - start[1]))
-    } else {
-        let distance = |point: [f64; 2]| {
-            let x = point[0] - start[0];
-            let y = point[1] - start[1];
-            let along = x * (dx / chord) + y * (dy / chord);
-            if along <= 0.0 {
-                x.hypot(y)
-            } else if along >= chord {
-                (point[0] - end[0]).hypot(point[1] - end[1])
-            } else {
-                (dy * x - dx * y).abs() / chord
-            }
-        };
-        distance(control0).max(distance(control1))
-    };
-    flatness <= chord_error / scale
-}
-
 /// Build a binary64 outline with miter lengths capped at four half-widths
 /// and twelve steps per semicircle. Refuse collapsed segments and retry
 /// invalid outlines as unions of projected rectangles and joints.
@@ -4071,30 +3933,32 @@ fn finite_stroked_polyline_profile(
     source: &str,
     decisions: &MaterializationDecisions,
 ) -> Result<CurveRegion2, GeometryMaterializationError> {
-    let finite = |value: &Real| {
-        value
-            .to_f64_lossy()
-            .filter(|value| value.is_finite())
-            .ok_or(GeometryMaterializationError::Arithmetic)
-    };
     let points = points
         .iter()
-        .map(|point| Ok([finite(&point.x)?, finite(&point.y)?]))
-        .collect::<Result<Vec<_>, GeometryMaterializationError>>()?;
+        .enumerate()
+        .map(|(index, point)| {
+            projection::point(point, format_args!("{source}.centerline[{index}]"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     if points.len() < 2 {
         return Err(GeometryMaterializationError::InvalidRoute(
             source.to_owned(),
         ));
     }
-    let half_width = finite(width)? / 2.0;
+    let half_width = projection::scalar(width, format_args!("{source}.width"))? / 2.0;
+    if half_width <= 0.0 {
+        return Err(GeometryMaterializationError::RouteOutline(format!(
+            "{source} half-width vanished in binary64"
+        )));
+    }
     let direction = |a: [f64; 2], b: [f64; 2]| -> Result<[f64; 2], GeometryMaterializationError> {
         let dx = b[0] - a[0];
         let dy = b[1] - a[1];
         let length = dx.hypot(dy);
         if !length.is_finite() || length == 0.0 {
-            return Err(GeometryMaterializationError::InvalidRoute(
-                source.to_owned(),
-            ));
+            return Err(GeometryMaterializationError::RouteOutline(format!(
+                "{source} centerline segment has zero or nonfinite binary64 length"
+            )));
         }
         Ok([dx / length, dy / length])
     };
@@ -4390,8 +4254,9 @@ fn half(value: &Real) -> Result<Real, GeometryMaterializationError> {
 mod tests {
     use super::{
         MaterializationContext, MaterializationDecisions, MaterializationOptions,
-        exact_circle_profile, exact_compound_composition, half, pad_profile, project_cubic_bezier,
-        stroked_path_profile, thermal_spoke_mask, transform_drill, transform_pad_profile,
+        exact_circle_profile, exact_compound_composition, half, pad_profile,
+        projection::project_cubic_bezier, stroked_path_profile, thermal_spoke_mask,
+        transform_drill, transform_pad_profile,
     };
     use crate::{
         BoardSide, CircuitInstanceId, DrillShape, LandPatternId, LandPatternPad, PadId, PadShape,
@@ -5049,6 +4914,34 @@ mod tests {
         );
     }
 
+    /// Both endpoints are exact on the unit circle. Subtracting the
+    /// rounded center from the rounded start loses the westward radius.
+    #[test]
+    fn arc_projection_rejects_a_vanished_radius_vector() {
+        let x = Real::from(1_i64 << 60);
+        let arc = hyperpath::ExplicitCircularArc::new(
+            Point2::new(x.clone(), Real::zero()),
+            Real::one(),
+            Point2::new(&x - &Real::one(), Real::zero()),
+            Point2::new(x, Real::one()),
+            hyperpath::ArcDirection::Cw,
+            hyperlimit::PredicatePolicy::STRICT,
+        )
+        .unwrap();
+        let route = crate::PcbRoute {
+            id: crate::RouteId::new("west").unwrap(),
+            net: crate::NetId::new("N").unwrap(),
+            layer: TraceLayer(0),
+            width: Real::one(),
+            segments: vec![arc.into()],
+        };
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        assert!(matches!(
+            super::route_profile(&route, &MaterializationOptions::default(), &decisions),
+            Err(super::GeometryMaterializationError::RouteOutline(message)) if message.contains("west[0].start")
+        ));
+    }
+
     /// Three spokes have no west ray. The opposite of the east ray must remain clear.
     #[test]
     fn odd_spoke_counts_have_no_opposite_ray() {
@@ -5075,5 +4968,85 @@ mod tests {
             );
         }
         assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+    }
+
+    /// At t = 1/2 this cubic reaches 3/4 of its control height.
+    /// Squaring the scale in binary64 loses the entire cross product.
+    #[test]
+    fn projected_cubic_keeps_tiny_bends() {
+        let edge = 2.0_f64.powi(-600);
+        let small = Real::try_from(edge).unwrap();
+        for offset in [0.0, edge / 4.0] {
+            let curve = CubicBezier::new(
+                Point2::origin(),
+                Point2::new(Real::try_from(offset).unwrap(), small.clone()),
+                Point2::new(Real::try_from(edge - offset).unwrap(), small.clone()),
+                Point2::new(small.clone(), Real::zero()),
+            );
+            let result = project_cubic_bezier(&curve, edge / 8.0, "tiny").unwrap();
+            assert!(result.contains(&Point2::new(
+                Real::try_from(edge / 2.0).unwrap(),
+                Real::try_from(0.75 * edge).unwrap()
+            )));
+            assert_eq!(result.last(), Some(curve.end()));
+        }
+    }
+
+    /// Scaling both axes by a huge constant x must not hide a y excursion
+    /// on a closed cubic. The midpoint is three times the requested error.
+    #[test]
+    fn projected_cubic_checks_a_collapsed_chord_across_scales() {
+        let height = 2.0_f64.powi(-200);
+        let p = |y| {
+            Point2::new(
+                Real::try_from(2.0_f64.powi(1000)).unwrap(),
+                Real::try_from(y).unwrap(),
+            )
+        };
+        let curve = CubicBezier::new(p(0.0), p(height), p(height), p(0.0));
+        let result = project_cubic_bezier(&curve, height / 4.0, "translated").unwrap();
+        assert_eq!(result, vec![p(height * 0.75), p(0.0)]);
+    }
+
+    /// A warmed approximate zero does not establish the finite coordinate.
+    #[test]
+    fn projected_cubic_refuses_uncertainty() {
+        let x = terminally_unresolved_zero();
+        let _ = x.to_f64_lossy();
+        let curve = CubicBezier::new(
+            Point2::origin(),
+            Point2::new(x, Real::one()),
+            Point2::new(Real::one(), Real::one()),
+            Point2::new(Real::one(), Real::zero()),
+        );
+        let error = project_cubic_bezier(&curve, 0.125, "uncertain").unwrap_err();
+        assert_eq!(
+            error,
+            super::GeometryMaterializationError::Projection {
+                field: "uncertain.control0.x".into(),
+                source: hyperreal::Problem::UnknownZero
+            }
+        );
+        assert_eq!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<hyperreal::Problem>(),
+            Some(&hyperreal::Problem::UnknownZero)
+        );
+    }
+
+    /// Width is positive in the source and rounds to a nonzero binary64.
+    /// Halving the rounded width must not create a zero-width outline.
+    #[test]
+    fn projected_cubic_checks_half_width_before_outlining() {
+        let points = [Point2::origin(), Point2::new(Real::one(), Real::zero())];
+        let width = "5e-324".parse().unwrap();
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let result = super::finite_stroked_polyline_profile(&points, &width, "thin", &decisions);
+        assert!(matches!(
+            result,
+            Err(super::GeometryMaterializationError::RouteOutline(message))
+                if message.contains("thin") && message.contains("half-width")
+        ));
     }
 }

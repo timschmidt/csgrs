@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Mixed route projection (28 December 2026)
+
+**Keep the filtered comparison.** The
+[route audit](rustdoc-audit.md#mixed-route-projection-28-december-2026)
+reproduced lost bends and scalar failures on `61141d643`.
+A geometry development probe projected the cubic (0,0), (0,4),
+(8,4), (8,0) at 0.01 source units. All three variants returned the
+same 32 vertices. After warm-up, seven alternating x86-64 runs on
+one CPU gave these medians for 64 projections per process.
+
+| Variant | Time (µs) | Development executable (bytes) |
+| --- | ---: | ---: |
+| Parent | 5,276 | 53,561,616 |
+| Strict predicate on every leaf and split | 151,974 | 53,688,792 |
+| Filter with strict fallback | 6,017 | 53,728,152 |
+
+The filtered run cost 14% more than the parent on this example.
+Peak process RSS was 13,136 KiB in all three series, which cannot
+resolve allocation differences within the projection. Executables
+include tests. Recheck release workloads and the fallback rate for
+small chords before further optimization.
+
 ### PCB preview projections (28 December 2026)
 
 **Keep the checked conversion.** The

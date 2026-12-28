@@ -114,7 +114,10 @@ pub enum FabricationContourProjectionPolicy {
     /// Reject cubic contours rather than introducing an implicit approximation.
     #[default]
     RejectCubicBezier,
-    /// Subdivide binary64 control polygons until the flatness test passes.
+    /// Round to nearest binary64 with even ties and subdivide there.
+    /// Each leaf must have both interior controls within the requested
+    /// distance of its closed chord. Input and midpoint rounding and the
+    /// final six-place CAM conversion are outside that local test.
     CubicBezierPolyline {
         /// Finite positive flatness target in source units, before CAM rounding.
         chord_error: f64,
@@ -788,7 +791,12 @@ pub enum FabricationPackageError {
         /// Path after replacing unsafe filename characters.
         String,
     ),
-    /// Six-place CAM or binary64 Job projection failed at the scalar boundary.
+    /// A cubic contour failed during subdivision or chord classification.
+    ContourProjection(
+        /// Original materialization failure, including any undecided predicate.
+        Box<crate::GeometryMaterializationError>,
+    ),
+    /// A CAM decimal, cubic control or Job scalar could not be projected.
     Projection {
         /// Source feature or coordinate being projected.
         field: String,
@@ -861,6 +869,7 @@ impl Display for FabricationPackageError {
                 write!(formatter, "inconsistent fabrication layers: {detail}")
             }
             Self::DuplicateFile(name) => write!(formatter, "duplicate fabrication path: {name}"),
+            Self::ContourProjection(error) => write!(formatter, "board contour: {error}"),
             Self::Projection { field, source } => {
                 write!(formatter, "cannot project {field}: {source}")
             }
@@ -917,10 +926,11 @@ impl Display for FabricationPackageError {
 }
 
 impl std::error::Error for FabricationPackageError {
-    /// Preserve the original transform or scalar projection error for downcasting.
+    /// Expose the original transform, contour or scalar failure for downcasting.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Construction(error) => Some(error),
+            Self::ContourProjection(error) => Some(error.as_ref()),
             Self::Projection { source, .. } => Some(source),
             _ => None,
         }
@@ -1954,6 +1964,8 @@ fn profile_gerber(
 
 /// Move to the first point and emit lines and circular arcs with signed center
 /// offsets. Reject empty contours and require opt-in subdivision for cubic edges.
+/// Record the leaf count after encoding a cubic. The caller discards the
+/// partial buffer on failure, including an undecided control projection.
 fn write_profile_contour(
     output: &mut String,
     contour: &crate::BoardContour,
@@ -2012,8 +2024,17 @@ fn write_profile_contour(
                         "cubic board profile {source}[{index}] requires an explicit fabrication projection policy"
                     )));
                 };
-                let points = crate::materialize::project_cubic_bezier(bezier, chord_error, source)
-                    .map_err(|error| FabricationPackageError::Gerber(error.to_string()))?;
+                let points = crate::materialize::projection::project_cubic_bezier(
+                    bezier,
+                    chord_error,
+                    &format!("{source}[{index}]"),
+                )
+                .map_err(|error| match error {
+                    crate::GeometryMaterializationError::Projection { field, source } => {
+                        FabricationPackageError::Projection { field, source }
+                    }
+                    other => FabricationPackageError::ContourProjection(Box::new(other)),
+                })?;
                 for point in &points {
                     writeln!(
                         output,
@@ -2156,7 +2177,7 @@ fn sanitize(value: &str) -> String {
         .collect()
 }
 
-/// Check net identity at the IPC-356 text boundary.
+/// Check IPC-356 net identity and Gerber contour projection failures.
 #[cfg(test)]
 mod tests {
     use super::ipc356_net_token;
@@ -2171,5 +2192,44 @@ mod tests {
             ipc356_net_token("HYPERHEX_authored"),
             "HYPERHEX_48595045524845585f617574686f726564"
         );
+    }
+
+    /// An oversized control cannot be converted to a finite display point.
+    /// Preserve its scalar failure before attempting to encode a CAM chord.
+    #[test]
+    fn projected_cubic_gerber_keeps_scalar_failure() {
+        use hyperlattice::Point2;
+        use hyperreal::{Problem, Real};
+        let curve = hyperpath::CubicBezier::new(
+            Point2::origin(),
+            Point2::new(Real::zero(), "1e400".parse().unwrap()),
+            Point2::new(Real::one(), Real::one()),
+            Point2::new(Real::one(), Real::zero()),
+        );
+        let contour = crate::BoardContour::from_segments(vec![curve.into()]);
+        let mut projections = Vec::new();
+        let error = super::write_profile_contour(
+            &mut String::new(),
+            &contour,
+            &Real::one(),
+            "board.exterior",
+            super::FabricationContourProjectionPolicy::CubicBezierPolyline { chord_error: 0.01 },
+            &mut projections,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            super::FabricationPackageError::Projection {
+                field: "board.exterior[0].control0.y".into(),
+                source: Problem::OutOfRange,
+            }
+        );
+        assert_eq!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<Problem>(),
+            Some(&Problem::OutOfRange)
+        );
+        assert!(projections.is_empty());
     }
 }
