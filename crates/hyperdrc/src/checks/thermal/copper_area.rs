@@ -29,7 +29,7 @@ pub fn thermal_copper_area_readiness(
             .filter(|f| f.kind == CopperKind::Zone)
             .filter(|f| f.net.as_deref().is_some_and(looks_thermal_or_power_net))
             .collect::<Vec<_>>();
-        let index = NativePointSpatialIndex::new(zones.iter().map(|f| &f.location), search_radius);
+        let index = NativePointSpatialIndex::new(zones.iter().map(|f| &f.location), search_radius)?;
         let mut candidate_count = 0;
         let mut exact_count = 0;
         for feature in features {
@@ -46,7 +46,7 @@ pub fn thermal_copper_area_readiness(
             else {
                 continue;
             };
-            let candidates = index.candidates_near(&feature.location);
+            let candidates = index.candidates_near(&feature.location)?;
             candidate_count += candidates.len();
             let nearby = measurements::any_match(candidates, |other| {
                 let zone = zones[other];

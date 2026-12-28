@@ -244,9 +244,9 @@ fn native_drill_candidates_retain_every_certified_spacing_violation() {
         Scalar::one(),
         scalar("1e400"),
     ] {
-        let index = super::spatial::DrillSpatialIndex::new(&drills, &spacing);
+        let index = super::spatial::DrillSpatialIndex::new(&drills, &spacing).unwrap();
         for (i, left) in drills.iter().enumerate() {
-            let candidates = index.later_candidates_within_spacing(i, &spacing);
+            let candidates = index.later_candidates_within_spacing(i, &spacing).unwrap();
             assert!(candidates.windows(2).all(|pair| pair[0] < pair[1]));
             assert!(candidates.iter().all(|&candidate| candidate > i));
             for (j, right) in drills.iter().enumerate().skip(i + 1) {
@@ -264,15 +264,18 @@ fn native_drill_candidates_retain_every_certified_spacing_violation() {
 fn cold_and_warm_drill_indices_retain_candidates_under_budget_denial() {
     let drills = pair();
     let spacing = Scalar::one();
-    let warm = super::spatial::DrillSpatialIndex::new(&drills, &spacing);
+    let warm = super::spatial::DrillSpatialIndex::new(&drills, &spacing).unwrap();
     let result = hypercurve::evaluate_with_budget(
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
             crate::test_support::deny_refinement();
-            let cold = super::spatial::DrillSpatialIndex::new(&drills, &spacing);
+            let cold = super::spatial::DrillSpatialIndex::new(&drills, &spacing).unwrap();
             for index in [&warm, &cold] {
-                assert_eq!(index.later_candidates_within_spacing(0, &spacing), vec![1]);
+                assert_eq!(
+                    index.later_candidates_within_spacing(0, &spacing).unwrap(),
+                    vec![1]
+                );
             }
             assert!(super::measurements::drill_edge_gap(&drills[0], &drills[1]).is_err());
             uncertain(&drill_spacing(&drills, &[], &spacing));
@@ -796,8 +799,9 @@ fn native_drill_rule_skips_only_inapplicable_slots_during_denial() {
 fn native_keepout_grid_rejects_certified_axis_gaps() {
     let pads = [finger(0.), finger(4.), finger(8.)];
     let index =
-        super::spatial::NativeRegionSpatialIndex::new(pads.iter().map(|f| &f.region), &16.into());
-    let at = |x: Scalar, r: Scalar| index.candidates_near_point(&[x, 0.into()], &r);
+        super::spatial::NativeRegionSpatialIndex::new(pads.iter().map(|f| &f.region), &16.into())
+            .unwrap();
+    let at = |x: Scalar, r: Scalar| index.candidates_near_point(&[x, 0.into()], &r).unwrap();
     assert_eq!(at(2.into(), scalar("1.5")), [0, 1]);
     assert_eq!(at(2.into(), 1.into()), Vec::<usize>::new());
     assert_eq!(at(2.into(), scalar("1e400")), [0, 1, 2]);

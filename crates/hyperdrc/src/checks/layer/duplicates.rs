@@ -41,11 +41,11 @@ pub fn board_outline_duplicate_readiness(layer_name: &str, outline: &PcbRegion) 
         let profiles = outline.native_profiles()?;
         let tolerance = crate::scalar::scalar(BOARD_OUTLINE_GEOMETRY_TOLERANCE);
         let zero = Scalar::zero();
-        let index = NativeRegionSpatialIndex::from_profiles(&profiles, layer_name, &zero);
+        let index = NativeRegionSpatialIndex::from_profiles(&profiles, layer_name, &zero)?;
         let mut found = false;
         let mut locations = Vec::new();
         for (i, &left) in profiles.iter().enumerate() {
-            for j in index.later_candidates_near(i, &zero) {
+            for j in index.later_candidates_near(i, &zero)? {
                 let duplicate = profiles_are_duplicate(
                     left,
                     profiles[j],
@@ -275,12 +275,12 @@ pub fn duplicate_layer_island_readiness(
                     .then_some(profile)
             })
             .collect::<Vec<_>>();
-        let index = LayerPolygonSpatialIndex::from_profiles(&comparable, layer_name);
+        let index = LayerPolygonSpatialIndex::from_profiles(&comparable, layer_name)?;
         let tolerance = crate::scalar::scalar(BOARD_OUTLINE_GEOMETRY_TOLERANCE);
         let mut found = false;
         let mut locations = Vec::new();
         for (i, &left) in comparable.iter().enumerate() {
-            for j in index.later_candidates_near(i, 0.) {
+            for j in index.later_candidates_near(i, 0.)? {
                 let duplicate = profiles_are_duplicate(
                     left,
                     comparable[j],
@@ -381,9 +381,16 @@ where
                 if let Some(Some((overlap, coverage))) =
                     record_result(&mut pair, left.compare(right, &tolerance))
                 {
-                    let shapes = super::material_shapes(
-                        &overlap, left.name, min_area, SANITY, &labels, &mut pair,
-                    );
+                    let mut shapes = Vec::new();
+                    super::append_material_shapes(
+                        &overlap,
+                        left.name,
+                        min_area,
+                        SANITY,
+                        &labels,
+                        &mut pair,
+                        &mut shapes,
+                    )?;
                     let message = format!(
                         "layers appear to contain duplicate geometry ({:.6}% overlap by area); review for duplicate or stale fabrication outputs",
                         coverage * crate::scalar::scalar("100")

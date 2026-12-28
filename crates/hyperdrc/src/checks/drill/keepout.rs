@@ -107,7 +107,7 @@ impl DiskReview {
         run_geometry_check(check, &sources, || {
             crate::operations::evaluate(check, Some(&board.source), || {
                 let index =
-                    NativeRegionSpatialIndex::new(copper.iter().map(|f| &f.region), clearance);
+                    NativeRegionSpatialIndex::new(copper.iter().map(|f| &f.region), clearance)?;
                 let mut findings = Vec::new();
                 let mut candidates = 0;
                 let mut intersections = 0usize;
@@ -141,7 +141,7 @@ impl DiskReview {
                         Self::Mounting => &radius + clearance.abs(),
                         _ => radius.clone(),
                     };
-                    let nearby = index.candidates_near_point(&drill.location, &search);
+                    let nearby = index.candidates_near_point(&drill.location, &search)?;
                     candidates += nearby.len();
                     let mut selected = nearby
                         .into_iter()

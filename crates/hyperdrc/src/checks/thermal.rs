@@ -43,7 +43,8 @@ pub fn thermal_relief_readiness(
             .copied()
             .filter(|f| f.kind == CopperKind::Zone)
             .collect();
-        let index = NativeRegionSpatialIndex::new(zones.iter().map(|f| &f.region), &Scalar::zero());
+        let index =
+            NativeRegionSpatialIndex::new(zones.iter().map(|f| &f.region), &Scalar::zero())?;
         let mut candidates = 0;
         for anchor in features
             .into_iter()
@@ -52,7 +53,7 @@ pub fn thermal_relief_readiness(
             if hypersolve::work_budget::exhaustion().is_some() {
                 break;
             }
-            let nearby = index.candidates_near_by_axis(&anchor.region, &Scalar::zero());
+            let nearby = index.candidates_near_by_axis(&anchor.region, &Scalar::zero())?;
             candidates += nearby.len();
             for zone in nearby
                 .into_iter()
@@ -110,7 +111,7 @@ pub fn thermal_pad_via_readiness(
             .copied()
             .filter(|f| f.kind == CopperKind::Via)
             .collect();
-        let index = NativeRegionSpatialIndex::new(vias.iter().map(|f| &f.region), &Scalar::zero());
+        let index = NativeRegionSpatialIndex::new(vias.iter().map(|f| &f.region), &Scalar::zero())?;
         let mut candidates = 0;
         let mut tested = 0;
         for pad in features.into_iter().filter(|f| f.kind == CopperKind::Pad) {
@@ -133,7 +134,7 @@ pub fn thermal_pad_via_readiness(
             {
                 continue;
             }
-            let nearby = index.candidates_near_by_axis(&pad.region, &Scalar::zero());
+            let nearby = index.candidates_near_by_axis(&pad.region, &Scalar::zero())?;
             candidates += nearby.len();
             let applicable = nearby
                 .into_iter()
@@ -210,7 +211,7 @@ pub fn hot_component_spacing_readiness(
     const CHECK: &str = "hot-component-spacing-readiness";
     review(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
-        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), spacing);
+        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), spacing)?;
         let mut candidates = 0;
         let mut tested = 0;
         for &hot in features.iter().filter(|f| {
@@ -220,7 +221,7 @@ pub fn hot_component_spacing_readiness(
             if hypersolve::work_budget::exhaustion().is_some() {
                 break;
             }
-            let nearby = index.candidates_near_by_axis(&hot.region, spacing);
+            let nearby = index.candidates_near_by_axis(&hot.region, spacing)?;
             candidates += nearby.len();
             let mut selected = nearby
                 .into_iter()

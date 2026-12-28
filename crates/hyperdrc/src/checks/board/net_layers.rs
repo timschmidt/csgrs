@@ -74,7 +74,7 @@ pub fn reference_plane_void_readiness(
             return Ok(());
         }
         let zero = Scalar::zero();
-        let index = NativeRegionSpatialIndex::new(zones.iter().map(|f| &f.region), &zero);
+        let index = NativeRegionSpatialIndex::new(zones.iter().map(|f| &f.region), &zero)?;
         let mut candidates = 0;
         for feature in features {
             if hypersolve::work_budget::exhaustion().is_some() {
@@ -87,7 +87,7 @@ pub fn reference_plane_void_readiness(
                 continue;
             }
             let layers = [feature.layer.as_str(), GROUND];
-            let nearby = index.candidates_near_by_axis(&feature.region, &zero);
+            let nearby = index.candidates_near_by_axis(&feature.region, &zero)?;
             candidates += nearby.len();
             let remainder;
             let exposed = if nearby.is_empty() {

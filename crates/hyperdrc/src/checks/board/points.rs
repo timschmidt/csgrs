@@ -49,7 +49,7 @@ impl<'a> GroundSearch<'a> {
         features: &[&'a CopperFeature],
         radius: &'a Scalar,
         scope: GroundScope,
-    ) -> Self {
+    ) -> Result<Self, PcbGeometryUncertainty> {
         let ground = features
             .iter()
             .copied()
@@ -58,20 +58,20 @@ impl<'a> GroundSearch<'a> {
                     && f.net.as_deref().is_some_and(looks_ground_net)
             })
             .collect::<Vec<_>>();
-        let index = NativePointSpatialIndex::new(ground.iter().map(|f| &f.location), radius);
-        Self {
+        let index = NativePointSpatialIndex::new(ground.iter().map(|f| &f.location), radius)?;
+        Ok(Self {
             ground,
             index,
             radius,
             scope,
-        }
+        })
     }
 
     /// Require a closed native distance match after any layer filter.
     /// A negative radius matches nothing. An unresolved candidate can
     /// block absence but cannot invalidate a separate proved match.
     pub(super) fn covers(&self, feature: &CopperFeature) -> Result<bool, PcbGeometryUncertainty> {
-        measurements::any_match(self.index.candidates_near(&feature.location), |i| {
+        measurements::any_match(self.index.candidates_near(&feature.location)?, |i| {
             let ground = self.ground[i];
             if matches!(self.scope, GroundScope::SameLayer) && ground.layer != feature.layer {
                 return Ok(false);
@@ -190,7 +190,7 @@ impl GroundRule<'_> {
                 return Ok(());
             }
             let features = selected_copper_features(board, layers);
-            let search = GroundSearch::new(&features, radius, scope);
+            let search = GroundSearch::new(&features, radius, scope)?;
             let mut candidates = 0;
             let mut matched = 0;
             for feature in features {
@@ -311,7 +311,7 @@ pub fn power_via_array_readiness(
             let index = NativePointSpatialIndex::new(
                 usage.locations.iter().copied(),
                 maximum_isolated_pitch,
-            );
+            )?;
             indexed_nets += 1;
             spatial_buckets += index.bucket_count();
             let mut isolated = Vec::new();
@@ -320,7 +320,7 @@ pub fn power_via_array_readiness(
                 if hypersolve::work_budget::exhaustion().is_some() {
                     break;
                 }
-                let candidates = index.candidates_near(location);
+                let candidates = index.candidates_near(location)?;
                 candidate_count += candidates.len();
                 match usage.isolated_marker(i, candidates, maximum_isolated_pitch) {
                     Ok(Some(point)) => isolated.push(point),

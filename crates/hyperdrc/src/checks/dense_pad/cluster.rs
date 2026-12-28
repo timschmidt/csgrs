@@ -105,20 +105,20 @@ pub(super) fn dense_cluster_context(
     {
         return Ok(None);
     }
-    let index = NativePointSpatialIndex::new(pads.iter().map(|pad| &pad.location), threshold);
-    let pairs = (0..pads.len()).flat_map(|left| {
-        index
-            .later_candidates_near(left)
-            .into_iter()
-            .map(move |right| (left, right))
-    });
-    let pitch = select_below(
-        pairs.map(|(left, right)| {
-            measurements::point_distance(&pads[left].location, &pads[right].location)
-                .map(|pitch| Some(((), pitch)))
-        }),
-        threshold,
-        true,
+    let index = NativePointSpatialIndex::new(pads.iter().map(|pad| &pad.location), threshold)?;
+    let pitch = crate::checks::spatial::with_candidate_pairs(
+        pads.len(),
+        |left| index.later_candidates_near(left),
+        |pairs| {
+            select_below(
+                pairs.map(|(left, right)| {
+                    measurements::point_distance(&pads[left].location, &pads[right].location)
+                        .map(|pitch| Some(((), pitch)))
+                }),
+                threshold,
+                true,
+            )
+        },
     )?;
     Ok(pitch.map(|pitch| DenseCluster {
         pitch,

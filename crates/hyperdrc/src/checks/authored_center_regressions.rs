@@ -539,19 +539,26 @@ fn variable_point_query_keeps_original_indices_and_unbounded_fallbacks() {
         [Scalar::zero(), Scalar::zero()],
         [Scalar::from(100), Scalar::zero()],
     ];
-    let index = super::spatial::NativePointSpatialIndex::new(&points, &Scalar::one());
-    let candidates = index.candidates_near_with_radius(&points[2], &Scalar::from(2));
+    let index = super::spatial::NativePointSpatialIndex::new(&points, &Scalar::one()).unwrap();
+    let candidates = index
+        .candidates_near_with_radius(&points[2], &Scalar::from(2))
+        .unwrap();
     assert_eq!(candidates, [0, 1, 2]);
     assert_eq!(
-        index.candidates_near_with_radius(&points[2], &scalar("1e400")),
+        index
+            .candidates_near_with_radius(&points[2], &scalar("1e400"))
+            .unwrap(),
         [0, 1, 2, 3]
     );
     assert_eq!(
-        index.candidates_near_with_radius(&points[1], &Scalar::one()),
+        index
+            .candidates_near_with_radius(&points[1], &Scalar::one())
+            .unwrap(),
         [0, 1, 2, 3]
     );
-    let near_boundary =
-        index.candidates_near_with_radius(&points[2], &(Scalar::from(2) + unknown_zero()));
+    let near_boundary = index
+        .candidates_near_with_radius(&points[2], &(Scalar::from(2) + unknown_zero()))
+        .unwrap();
     assert!(near_boundary.contains(&0));
     assert!(near_boundary.windows(2).all(|pair| pair[0] < pair[1]));
 }

@@ -63227,17 +63227,92 @@ Local evidence branch `rustdoc-drc-kicad-20261227` at
 `e07b968d92c7f61c43be33fa7b9a5149dff078a7` retains `docs/evidence/2026-12-27-drc-kicad`
 (142 files, 743,834 bytes, digest `8ce2651243d777a2e75656d19c0682cb59d9366fafdaf230e119aea8fff3236f`).
 
+## HyperDRC spatial reservations (27 December 2026)
+
+Followed [KiCad profile admission](#kicad-track-range-and-sampled-graphics-27-december-2026)
+on `b9b280e69`. Reviewed the grid and its callers across the 58 Rust
+paths in `paths.txt`. This entry covers candidate selection, delivery
+of failures and grouped material output. Unrelated declarations in
+those files retain their previous review status. The governing
+properties are P6, P18–20, P27, P29–30 and P36.
+
+**Candidate completeness.** In `crates/hyperdrc/src/checks/spatial.rs`
+and `spatial/{envelope,drill}.rs`, enclosure conversion still rounds
+outward. A missing or oversized box retains the original source
+position. A large query may visit every position. The 256-cell cap
+applies to one closed grid rectangle. Axis refinement retains contact
+and the narrow predicate still decides the geometry. Sorting removes
+repeated hits for one source while preserving coincident peers.
+
+Bounds, positive spans, fallback positions, cell table growth, bucket
+lists and query hits now use checked reservations. No incomplete
+neighborhood can be returned as a successful search. The lazy pair
+walk preserves an early decision without evaluating later searches.
+A requested search that fails overrides the consumer's answer about
+its prefix. Unordered probe radii require every search to succeed.
+The check boundary records the requested rule and affected layers or
+board on geometry uncertainty. Existing handling of independent
+findings remains local to each rule.
+
+**Material reports.** Native profile enumeration reserves each leaf
+before appending its occurrences. The shared layer helper streams
+qualifying shapes into the caller's group. A failure growing this
+group rejects it. Component integrals and individual projection
+errors retain their separate handling. No changes to successful report
+semantics or the public API were intended. Kept check version 24.
+The new failure cases aborted before producing any report on the
+parent. The native kernel, feature selection, metadata, ring copies
+and diagnostic creation still allocate independently. No whole-check
+memory limit has been established.
+
+**Reproduction and verification.** On the parent, separate allocator
+denials aborted the process for span storage, a bucket, duplicate
+candidate hits, drill bounds, the ninth residual and a native profile
+list. The same controls in `tests/coverage_reservation.rs` require
+one blocker and successful same-owner retries. Checked a cross-input
+drill overlap, nine complete squares and distinct aperture indexes
+for two coincident sources. Two library regressions check typed
+capacity overflow, early exit, fused truncation and alternative radii.
+
+All-feature HyperDRC passed 2,425 library tests, 168 integration tests,
+five example tests and five doctests. The eight reservation tests also
+passed against the optimized library. Hypercircuit with DRC and
+interchange passed 11 EasyDuino, 15 workflow and 40 DRC and manufacturing
+library release tests. Excluded three complex-project timing tests,
+the independent full-fidelity Nano policy case, the complete ordinary
+release pipeline and full CI under the session waiver. See the
+[tradeoff measurements](feature-tradeoffs.md#hyperdrc-spatial-reservations-27-december-2026)
+for paired certified output under both outer policies, memory, sizes
+and drill timings including the slower samples.
+
+Formatting, all-feature all-target HyperDRC Clippy with warnings denied
+and workspace checking passed. The root manifest still warns about
+unused `csgrs-wasm-docs` and `doc-image-embed`. Nightly Rustdoc with
+warnings denied checked 4,358 library declarations and 1,496 fields,
+777 private and 592 public derived methods, and links on 2,017 private
+and 655 public pages. Test JSON covered 4,923 library declarations and
+1,502 fields. Expanded tests matched documentation for 2,428 library
+and eight allocation test registrations. The 15 Rustdoc and 14 interval
+tooling tests passed. Across tracked Rust files, 1,263 local declarations
+had documentation. Of 103,206 parsed items, 101,411 had direct comments,
+1,792 used inner documentation and three included README files. These
+counts do not establish full semantic review.
+
+Local evidence branch `rustdoc-drc-spatial-20261227` at
+`c76e9ae9dca714dcba08cd488a579a72657bf0ab` retains `docs/evidence/2026-12-27-drc-spatial`
+(105 files, 493,828 bytes, digest `c22743a29cd9d634d0661d35c7235ae6d2bc445e88ee6025f30c0257240bc73b`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
 [retained extrema review](#retained-extrema-and-box-containment-27-december-2026)
 located unannotated compatibility inputs. See `callers.txt` in its archive.
-Follow [KiCad track range](#kicad-track-range-and-sampled-graphics-27-december-2026)
-into the remaining allocation boundaries in HyperDRC
-`src/geometry/region.rs` and `src/region/projection.rs`. Check the
-spatial index in `src/checks/spatial/envelope.rs` and residual shapes
-in `src/checks/layer/coverage.rs`. Exercise denial and retry before
-claiming wider bounds. Trace sampled normals and profile views.
+Follow [spatial reservations](#hyperdrc-spatial-reservations-27-december-2026)
+into the remaining HyperDRC allocation boundaries in
+`src/geometry/region.rs`, `src/region/projection.rs` and
+`src/geometry/violations.rs`. Check aggregate report copies, generated
+rings, the area gate and sampled normals. Exercise cold and warm cache
+denial, source multiplicity and retries before claiming wider bounds.
 Follow [checked rounding](#checked-binary64-and-gerber-job-dimensions-27-december-2026)
 into `crates/hypercircuit/src/tscircuit_routing.rs`. Trace exact values
 through binary64, decimal formatting and JSON number emission. Check

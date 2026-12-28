@@ -100,6 +100,21 @@ signoff. They should be deterministic, explainable, and conservative:
   Optional outward finite bounds only schedule candidates. Missing bounds keep
   candidates in the query. Report chords cannot supply an exact metric.
 
+The [spatial index](spatial/envelope.rs) stores source positions in a
+two-dimensional grid. A box spanning more than 256 cells stays in a
+fallback list. A query that large starts with every position. Missing
+bounds keep the same conservative behavior. Closed contacts survive
+outward axis refinement. The result is sorted in source order with
+duplicate cell hits removed. Repeated source positions remain distinct.
+
+A reservation error during construction rejects the index. During a
+query it rejects that candidate list, including any hits already found.
+[Pair searches](spatial.rs) can stop at a decisive witness. A failed
+search that was actually requested blocks any conclusion based on a
+prefix. Independent checks can still report their own findings.
+The cell limit bounds one grid rectangle. It does not bound memory,
+fallback work or the number of exact tests.
+
 The [native distance queries](distance/native.rs) require line or circular
 arc contours. They validate the input regions before treating an empty
 boundary as having no minimum and no close pairs. A nonempty clearance query

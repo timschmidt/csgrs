@@ -11,6 +11,9 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Report failed spatial index and candidate reservations as geometry
+  uncertainty. Reject incomplete groups of uncovered shapes and preserve
+  repeated profiles on retry.
 - Preserve source order and multiplicity when aggregating KiCad layers.
   Report buffer reservation failures before publishing the aggregate.
 - Admit exact straight tracks independently of report range. Preserve

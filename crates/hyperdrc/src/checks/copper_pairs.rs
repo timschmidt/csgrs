@@ -19,7 +19,7 @@ use super::{
 };
 use crate::kicad::{BoardModel, CopperFeature};
 use crate::report::{Severity, Violation};
-use crate::{Check, Scalar};
+use crate::{Check, PcbGeometryUncertainty, Scalar};
 
 /// Index selected copper by native shape, independently of report markers.
 pub(super) struct NearbyCopper<'a> {
@@ -37,35 +37,39 @@ impl<'a> NearbyCopper<'a> {
         features: &[&'a CopperFeature],
         radius: &'a Scalar,
         accept: impl Fn(&CopperFeature) -> bool,
-    ) -> Self {
+    ) -> Result<Self, PcbGeometryUncertainty> {
         let entries = features
             .iter()
             .copied()
             .enumerate()
             .filter(|(_, f)| accept(f))
             .collect::<Vec<_>>();
-        let index = NativeRegionSpatialIndex::new(entries.iter().map(|(_, f)| &f.region), radius);
-        Self {
+        let index = NativeRegionSpatialIndex::new(entries.iter().map(|(_, f)| &f.region), radius)?;
+        Ok(Self {
             entries,
             index,
             radius,
-        }
+        })
     }
 
     /// Reject only proved axis separation or a different layer.
     pub(super) fn near(
         &self,
         source: &CopperFeature,
-    ) -> impl Iterator<Item = (usize, &'a CopperFeature)> {
-        self.index
-            .candidates_near_by_axis(&source.region, self.radius)
-            .into_iter()
-            .map(|i| self.entries[i])
-            .filter(|(_, f)| f.layer == source.layer)
+    ) -> Result<impl ExactSizeIterator<Item = (usize, &'a CopperFeature)>, PcbGeometryUncertainty>
+    {
+        let mut hits = self
+            .index
+            .candidates_near_by_axis(&source.region, self.radius)?;
+        hits.retain(|&i| self.entries[i].1.layer == source.layer);
+        Ok(hits.into_iter().map(|i| self.entries[i]))
     }
 
     /// Ground selected by the board naming convention for signal guards.
-    pub(super) fn guards(features: &[&'a CopperFeature], radius: &'a Scalar) -> Self {
+    pub(super) fn guards(
+        features: &[&'a CopperFeature],
+        radius: &'a Scalar,
+    ) -> Result<Self, PcbGeometryUncertainty> {
         Self::new(features, radius, |f| {
             f.net.as_deref().is_some_and(looks_ground_net)
         })
@@ -79,7 +83,13 @@ impl<'a> NearbyCopper<'a> {
         check: &str,
         counts: &mut GuardCounts,
     ) -> Result<bool, Box<Violation>> {
-        let candidates = self.near(source).collect::<Vec<_>>();
+        let candidates = self.near(source).map_err(|error| {
+            Box::new(crate::checks::geometry_uncertainty_violation(
+                check,
+                vec![source.layer.clone()],
+                error,
+            ))
+        })?;
         counts.candidates += candidates.len();
         any_match(candidates, |(_, f)| {
             counts.contacts += 1;
@@ -230,9 +240,9 @@ impl PairRule<'_> {
             }
             let features = selected_copper_features(board, layers);
             let neighbors =
-                NearbyCopper::new(&features, limit, |f| self.neighbor(f.net.as_deref()));
+                NearbyCopper::new(&features, limit, |f| self.neighbor(f.net.as_deref()))?;
             let guards = match self {
-                Self::Mixed(radius) => Some(NearbyCopper::guards(&features, radius)),
+                Self::Mixed(radius) => Some(NearbyCopper::guards(&features, radius)?),
                 _ => None,
             };
             let mut require_positive = matches!(self, Self::Inductor);
@@ -248,7 +258,7 @@ impl PairRule<'_> {
                     continue;
                 }
                 let mut candidates = neighbors
-                    .near(left)
+                    .near(left)?
                     .inspect(|_| scheduled += 1)
                     .filter(|&(j, right)| {
                         left.net != right.net

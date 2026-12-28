@@ -238,18 +238,22 @@ impl Sides<'_> {
         limit: &Scalar,
         counts: &mut GapQueries,
     ) -> Result<Option<Violation>, PcbGeometryUncertainty> {
-        let index = NativeRegionSpatialIndex::new(self.negative.iter().map(|f| &f.region), limit);
-        let candidates = self.positive.iter().flat_map(|positive| {
-            index
-                .candidates_near_by_axis(&positive.region, limit)
-                .into_iter()
-                .map(move |i| (*positive, self.negative[i]))
-        });
-        if any_match(candidates, |(positive, negative)| {
-            counts.candidates += 1;
-            counts.exact += 1;
-            region_boundaries_within(&positive.region, &negative.region, limit)
-        })? {
+        let index = NativeRegionSpatialIndex::new(self.negative.iter().map(|f| &f.region), limit)?;
+        if crate::checks::spatial::with_candidate_pairs(
+            self.positive.len(),
+            |i| index.candidates_near_by_axis(&self.positive[i].region, limit),
+            |pairs| {
+                any_match(pairs, |(i, j)| {
+                    counts.candidates += 1;
+                    counts.exact += 1;
+                    region_boundaries_within(
+                        &self.positive[i].region,
+                        &self.negative[j].region,
+                        limit,
+                    )
+                })
+            },
+        )? {
             return Ok(None);
         }
         let closest = minimum_metric(

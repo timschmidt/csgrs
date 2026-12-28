@@ -8,8 +8,10 @@
 //!
 //! Feature inputs are consumed once. Component, cover, erosion input
 //! and index input vectors reject reservation failures before subtraction.
-//! Component owners, metadata, index internals and report construction
-//! still allocate separately. There is no whole-check memory cap.
+//! Grid construction, candidate lists and the grouped residual shapes
+//! also reject reservation failure. Component owners, metadata, ring
+//! drawings and diagnostics allocate separately. There is no memory cap
+//! for the complete check.
 
 use super::LayerPair;
 use crate::checks::{
@@ -154,7 +156,7 @@ impl LayerPair<'_> {
             let mut bounds =
                 crate::operations::buffer(covers.len(), "coverage-index-inputs", None)?;
             bounds.extend(covers.iter().map(|c| c.bounds));
-            let index = NativeRegionSpatialIndex::from_enclosures(bounds, radius);
+            let index = NativeRegionSpatialIndex::from_enclosures(bounds, radius)?;
             let layer = subject
                 .metadata()
                 .as_ref()
@@ -162,7 +164,7 @@ impl LayerPair<'_> {
             let mut shapes = Vec::new();
             for component in subjects {
                 let current = PcbRegion::new_shared(component.clone(), subject.metadata().clone());
-                let candidates = index.candidates_near_by_axis(&current, radius);
+                let candidates = index.candidates_near_by_axis(&current, radius)?;
                 let result = self.subtract(
                     current,
                     &mut covers,
@@ -172,14 +174,15 @@ impl LayerPair<'_> {
                 let Some(Some(remainder)) = record_result(findings, result) else {
                     continue;
                 };
-                shapes.extend(super::material_shapes(
+                super::append_material_shapes(
                     &remainder,
                     layer,
                     min_area,
                     self.check,
                     &self.layers,
                     findings,
-                ));
+                    &mut shapes,
+                )?;
             }
             self.report(shapes, findings);
             Ok(())

@@ -305,8 +305,15 @@ impl WidthRule {
         let island = profile.region(name);
         let loss = super::openings::opening_loss(&island, &crate::scalar::half(width), check, name);
         if let Some(lost) = crate::checks::record_result(&mut result.failures, loss) {
-            result.shapes =
-                super::material_shapes(&lost, name, min_area, check, &[name], &mut result.failures);
+            super::append_material_shapes(
+                &lost,
+                name,
+                min_area,
+                check,
+                &[name],
+                &mut result.failures,
+                &mut result.shapes,
+            )?;
             if self == Self::Legend
                 && narrow
                 && result.shapes.is_empty()

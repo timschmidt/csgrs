@@ -205,80 +205,82 @@ pub fn drill_to_copper_clearance(
     if features.is_empty() {
         return Vec::new();
     }
-    let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), clearance);
-    let mut violations = Vec::new();
-    let mut candidate_pairs = 0_usize;
-    let mut exact_intersections = 0_usize;
-    for drill in board.drills.iter().chain(extra_drills) {
-        let Some(radius) = geometry_result_for_check(
-            drill_radius_with_clearance(drill, clearance),
-            CHECK,
-            &[&board.source],
-            &mut violations,
-        ) else {
-            continue;
-        };
-        let candidates = index.candidates_near_point(&drill.location, &radius);
-        candidate_pairs += candidates.len();
-        let mut selected = candidates
-            .into_iter()
-            .map(|i| features[i])
-            .filter(|copper| !(drill.plated && drill.net.is_some() && drill.net == copper.net))
-            .peekable();
-        if selected.peek().is_none() {
-            continue;
-        }
-        let Some(keepout) = geometry_result_for_check(
-            drill_keepout_region(drill, radius, "drill keepout"),
-            CHECK,
-            &[&board.source],
-            &mut violations,
-        ) else {
-            continue;
-        };
-        for copper in selected {
-            exact_intersections += 1;
-            let overlap = match intersection_for_check(
-                &keepout,
-                &copper.region,
+    crate::checks::run_geometry_check(CHECK, &[&board.source], || {
+        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), clearance)?;
+        let mut violations = Vec::new();
+        let mut candidate_pairs = 0_usize;
+        let mut exact_intersections = 0_usize;
+        for drill in board.drills.iter().chain(extra_drills) {
+            let Some(radius) = geometry_result_for_check(
+                drill_radius_with_clearance(drill, clearance),
                 CHECK,
-                vec![copper.layer.clone()],
-            ) {
-                Ok(region) => region,
-                Err(finding) => {
-                    violations.push(*finding);
-                    continue;
-                }
+                &[&board.source],
+                &mut violations,
+            ) else {
+                continue;
             };
-            let result = drill_finding_geometry(&overlap, drill, min_area);
-            if let Some(Some((shapes, location))) =
-                geometry_result_for_check(result, CHECK, &[&copper.layer], &mut violations)
-            {
-                violations.push(Violation::new(
+            let candidates = index.candidates_near_point(&drill.location, &radius)?;
+            candidate_pairs += candidates.len();
+            let mut selected = candidates
+                .into_iter()
+                .map(|i| features[i])
+                .filter(|copper| !(drill.plated && drill.net.is_some() && drill.net == copper.net))
+                .peekable();
+            if selected.peek().is_none() {
+                continue;
+            }
+            let Some(keepout) = geometry_result_for_check(
+                drill_keepout_region(drill, radius, "drill keepout"),
+                CHECK,
+                &[&board.source],
+                &mut violations,
+            ) else {
+                continue;
+            };
+            for copper in selected {
+                exact_intersections += 1;
+                let overlap = match intersection_for_check(
+                    &keepout,
+                    &copper.region,
                     CHECK,
-                    Severity::Error,
                     vec![copper.layer.clone()],
-                    None,
-                    shapes,
-                    vec![location],
-                    Some(format!(
-                        "drill keepout with clearance {clearance} intersects copper"
-                    )),
-                ));
+                ) {
+                    Ok(region) => region,
+                    Err(finding) => {
+                        violations.push(*finding);
+                        continue;
+                    }
+                };
+                let result = drill_finding_geometry(&overlap, drill, min_area);
+                if let Some(Some((shapes, location))) =
+                    geometry_result_for_check(result, CHECK, &[&copper.layer], &mut violations)
+                {
+                    violations.push(Violation::new(
+                        CHECK,
+                        Severity::Error,
+                        vec![copper.layer.clone()],
+                        None,
+                        shapes,
+                        vec![location],
+                        Some(format!(
+                            "drill keepout with clearance {clearance} intersects copper"
+                        )),
+                    ));
+                }
             }
         }
-    }
-    log::trace!(
-        "drill-to-copper clearance: source={} drills={} copper_features={} spatial_buckets={} candidate_pairs={} exact_intersections={} clearance={clearance:.6} violations={}",
-        board.source,
-        board.drills.len() + extra_drills.len(),
-        features.len(),
-        index.bucket_count(),
-        candidate_pairs,
-        exact_intersections,
-        violations.len()
-    );
-    violations
+        log::trace!(
+            "drill-to-copper clearance: source={} drills={} copper_features={} spatial_buckets={} candidate_pairs={} exact_intersections={} clearance={clearance:.6} violations={}",
+            board.source,
+            board.drills.len() + extra_drills.len(),
+            features.len(),
+            index.bucket_count(),
+            candidate_pairs,
+            exact_intersections,
+            violations.len()
+        );
+        Ok(violations)
+    })
 }
 
 /// Report circular drill pairs whose signed edge gap is strictly below
@@ -291,8 +293,9 @@ pub fn drill_to_copper_clearance(
 /// for the native gap check, which runs at most once per pair.
 ///
 /// Invalid diameters, failed comparisons and unprojectable finding markers
-/// produce uncertainty for the affected pairs. Shared solver budget
-/// exhaustion replaces the check's results with one uncertainty finding.
+/// produce uncertainty for the affected pairs. Shared solver exhaustion
+/// or a refused drill list, grid or candidate reservation replaces the
+/// check's results with one uncertainty finding.
 pub fn drill_spacing(
     board_drills: &[DrillFeature],
     extra_drills: &[DrillFeature],
@@ -300,14 +303,17 @@ pub fn drill_spacing(
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("drill-spacing", &["drills"], || {
         crate::operations::evaluate("drill-spacing", None, || {
-            let mut drills = board_drills.to_vec();
-            drills.extend_from_slice(extra_drills);
-            let drill_index = DrillSpatialIndex::new(&drills, clearance);
+            let drills = crate::operations::collect_buffer(
+                board_drills.iter().chain(extra_drills).cloned(),
+                "drill-inputs",
+                Some("drills"),
+            )?;
+            let drill_index = DrillSpatialIndex::new(&drills, clearance)?;
             let mut violations = Vec::new();
             let mut candidate_pairs = 0_usize;
             for (left_index, left) in drills.iter().enumerate() {
                 for right_index in
-                    drill_index.later_candidates_within_spacing(left_index, clearance)
+                    drill_index.later_candidates_within_spacing(left_index, clearance)?
                 {
                     candidate_pairs += 1;
                     let right = &drills[right_index];
@@ -650,12 +656,12 @@ pub fn drill_table_consistency(
                 let extra_index = NativePointSpatialIndex::new(
                     extra_drills.iter().map(|drill| &drill.location),
                     tolerance,
-                );
+                )?;
                 // Keep every source index, including points without finite report coordinates.
                 let ipc_index = NativePointSpatialIndex::new(
                     ipc356_points.iter().map(|point| &point.location),
                     tolerance,
-                );
+                )?;
                 let mut violations = Vec::new();
                 let mut candidate_pairs = 0_usize;
                 let mut review_pair = |sources: [&str; 2],
@@ -673,7 +679,7 @@ pub fn drill_table_consistency(
                     }
                 };
                 for board_drill in board_drills {
-                    for index in extra_index.candidates_near(&board_drill.location) {
+                    for index in extra_index.candidates_near(&board_drill.location)? {
                         candidate_pairs += 1;
                         let other = &extra_drills[index];
                         review_pair(
@@ -688,7 +694,7 @@ pub fn drill_table_consistency(
                     }
                 }
                 for extra_drill in extra_drills {
-                    for index in ipc_index.candidates_near(&extra_drill.location) {
+                    for index in ipc_index.candidates_near(&extra_drill.location)? {
                         candidate_pairs += 1;
                         let point = &ipc356_points[index];
                         let Some(diameter) = &point.diameter else {

@@ -75,7 +75,7 @@ pub fn local_fiducial_readiness(
         let index = NativePointSpatialIndex::new(
             fiducials.iter().map(|feature| &feature.location),
             search_radius,
-        );
+        )?;
 
         let mut candidate_count = 0;
         let mut exact_distance_count = 0;
@@ -90,7 +90,7 @@ pub fn local_fiducial_readiness(
                 let Some(cluster) = dense_cluster_context(&pads, pitch_threshold)? else {
                     return Ok(None);
                 };
-                let candidates = index.candidates_near(&cluster.center);
+                let candidates = index.candidates_near(&cluster.center)?;
                 candidate_count += candidates.len();
                 let count = capped_match_count(candidates, 2, |other| {
                     let feature = fiducials[other];
@@ -157,7 +157,7 @@ pub fn dense_pad_escape_readiness(
     review_board(board, CHECK, |violations| {
         let (pads_by_layer, vias) = dense_pad_inputs(board, selected_layers);
         let index =
-            NativePointSpatialIndex::new(vias.iter().map(|via| &via.location), via_search_radius);
+            NativePointSpatialIndex::new(vias.iter().map(|via| &via.location), via_search_radius)?;
 
         let mut candidate_count = 0;
         let mut exact_distance_count = 0;
@@ -169,7 +169,7 @@ pub fn dense_pad_escape_readiness(
                 let Some(cluster) = dense_cluster_context(&pads, pitch_threshold)? else {
                     return Ok(None);
                 };
-                let candidates = index.candidates_near(&cluster.center);
+                let candidates = index.candidates_near(&cluster.center)?;
                 candidate_count += candidates.len();
                 let has_via = measurements::any_match(candidates, |other| {
                     exact_distance_count += 1;

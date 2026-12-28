@@ -45,8 +45,16 @@ pub fn copper_overlap(
         ) else {
             return Ok(());
         };
-        let shapes =
-            super::material_shapes(&overlap, left_name, min_area, CHECK, &rule.layers, findings);
+        let mut shapes = Vec::new();
+        super::append_material_shapes(
+            &overlap,
+            left_name,
+            min_area,
+            CHECK,
+            &rule.layers,
+            findings,
+            &mut shapes,
+        )?;
         rule.report(shapes, findings);
         Ok(())
     })
@@ -98,7 +106,7 @@ pub fn copper_overlap_with_ipc356(
         if parts.is_empty() {
             return Ok(());
         }
-        classify_nets(&mut parts, ipc356_points, &layers, findings);
+        classify_nets(&mut parts, ipc356_points, &layers, findings)?;
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for part in parts {
             if let Some(nets) = part.nets {
@@ -156,16 +164,16 @@ fn classify_nets<'a>(
     points: &'a [Ipc356Point],
     layers: &[&str],
     findings: &mut Vec<Violation>,
-) {
+) -> Result<(), crate::PcbGeometryUncertainty> {
     use hypercurve::RegionPointLocation::Inside;
     let zero = Scalar::zero();
-    let index = NativeRegionSpatialIndex::new(parts.iter().map(|p| &p.owner), &zero);
+    let index = NativeRegionSpatialIndex::new(parts.iter().map(|p| &p.owner), &zero)?;
     for point in points {
         let net = point.net.trim();
         if net.is_empty() {
             continue;
         }
-        for i in index.candidates_near_point(&point.location, &zero) {
+        for i in index.candidates_near_point(&point.location, &zero)? {
             let part = &mut parts[i];
             let Some(names) = &mut part.nets else {
                 continue;
@@ -185,4 +193,5 @@ fn classify_nets<'a>(
             }
         }
     }
+    Ok(())
 }

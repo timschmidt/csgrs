@@ -137,30 +137,34 @@ impl LayerPair<'_> {
 
 /// Aggregate all candidate profiles using their native owners, with
 /// the original process layer label for subsequent diagnostics.
+/// Reject either owner or reference buffer denial before aggregation.
 fn joined_profiles(
     regions: impl Iterator<Item = PcbRegion>,
     name: &str,
 ) -> Result<PcbRegion, crate::PcbGeometryUncertainty> {
-    let owned = regions.collect::<Vec<_>>();
-    crate::geometry::regions_to_profile(&owned.iter().collect::<Vec<_>>(), Some(metadata(name)))
+    let owned = crate::operations::collect_buffer(regions, "profile-owners", Some(name))?;
+    let inputs = crate::operations::collect_buffer(owned.iter(), "profile-inputs", Some(name))?;
+    crate::geometry::regions_to_profile(&inputs, Some(metadata(name)))
 }
 
 /// Measure each regularized result component independently before
 /// projecting it. Retain other shapes after a failed integral or report.
-fn material_shapes(
+/// Append directly in encounter order. If the shared list cannot grow,
+/// the caller must discard the group, including any earlier components.
+fn append_material_shapes(
     region: &PcbRegion,
     name: &str,
     min_area: &Scalar,
     check: &str,
     layers: &[&str],
     findings: &mut Vec<Violation>,
-) -> Vec<crate::report::ViolationPolygon> {
+    shapes: &mut Vec<crate::report::ViolationPolygon>,
+) -> Result<(), crate::PcbGeometryUncertainty> {
     use crate::checks::geometry_result_for_check;
-    let mut shapes = Vec::new();
     let Some(parts) =
         geometry_result_for_check(region.exact_component_regions(), check, layers, findings)
     else {
-        return shapes;
+        return Ok(());
     };
     for part in parts {
         let profile = crate::projection::NativeProfile::Component(part);
@@ -170,10 +174,18 @@ fn material_shapes(
             layers,
             findings,
         ) {
+            shapes.try_reserve(polygons.len()).map_err(|error| {
+                crate::operations::reservation_failure(
+                    "material-shapes",
+                    Some(name),
+                    polygons.len(),
+                    error,
+                )
+            })?;
             shapes.extend(polygons);
         }
     }
-    shapes
+    Ok(())
 }
 
 /// Reject only a proved gap along an axis. Treat negative clearance

@@ -43,13 +43,13 @@ pub fn trace_junction_acid_trap_readiness(
             .filter(|f| f.kind == CopperKind::Segment && f.net.is_some())
             .collect::<Vec<_>>();
         let zero = Scalar::zero();
-        let index = NativeRegionSpatialIndex::new(segments.iter().map(|f| &f.region), &zero);
+        let index = NativeRegionSpatialIndex::new(segments.iter().map(|f| &f.region), &zero)?;
         let mut pairs = 0;
         for (i, left) in segments.iter().enumerate() {
             if hypersolve::work_budget::exhaustion().is_some() {
                 break;
             }
-            for j in index.later_candidates_near(i, &zero) {
+            for j in index.later_candidates_near(i, &zero)? {
                 if hypersolve::work_budget::exhaustion().is_some() {
                     break;
                 }

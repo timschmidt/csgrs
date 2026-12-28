@@ -230,9 +230,9 @@ fn native_point_candidates_cover_exact_contacts_across_representations() {
         [-&huge, zero.clone()],
     ];
     for radius in [zero, tiny, Scalar::one(), Scalar::from(2), huge] {
-        let index = NativePointSpatialIndex::new(points.iter(), &radius);
+        let index = NativePointSpatialIndex::new(points.iter(), &radius).unwrap();
         for left in 0..points.len() {
-            let candidates = index.later_candidates_near(left);
+            let candidates = index.later_candidates_near(left).unwrap();
             assert!(candidates.windows(2).all(|pair| pair[0] < pair[1]));
             for right in left + 1..points.len() {
                 if super::super::measurements::points_within_radius(
@@ -257,8 +257,8 @@ fn native_point_candidates_cover_exact_contacts_across_representations() {
 fn native_point_candidates_keep_unknown_threshold_pairs() {
     let points = [[Scalar::zero(), Scalar::zero()], [2.into(), Scalar::zero()]];
     let radius = Scalar::from(2) + unknown_zero();
-    let index = NativePointSpatialIndex::new(points.iter(), &radius);
-    assert_eq!(index.later_candidates_near(0), vec![1]);
+    let index = NativePointSpatialIndex::new(points.iter(), &radius).unwrap();
+    assert_eq!(index.later_candidates_near(0).unwrap(), vec![1]);
     assert!(
         super::super::measurements::points_within_radius(&points[0], &points[1], &radius).is_err()
     );
@@ -291,7 +291,7 @@ fn squared_native_distance_handles_huge_and_radical_exact_contacts() {
 fn denied_native_point_queries_retain_candidates_and_fail_then_retry() {
     let points = [[Scalar::zero(), Scalar::zero()], [2.into(), Scalar::zero()]];
     let radius = Scalar::from(2);
-    let warm = NativePointSpatialIndex::new(points.iter(), &radius);
+    let warm = NativePointSpatialIndex::new(points.iter(), &radius).unwrap();
     assert!(
         super::super::measurements::points_within_radius(&points[0], &points[1], &radius).unwrap()
     );
@@ -300,9 +300,9 @@ fn denied_native_point_queries_retain_candidates_and_fail_then_retry() {
         hypercurve::WorkBudget::ZERO,
         || {
             crate::test_support::deny_refinement();
-            let cold = NativePointSpatialIndex::new(points.iter(), &radius);
-            assert_eq!(warm.later_candidates_near(0), vec![1]);
-            assert_eq!(cold.later_candidates_near(0), vec![1]);
+            let cold = NativePointSpatialIndex::new(points.iter(), &radius).unwrap();
+            assert_eq!(warm.later_candidates_near(0).unwrap(), vec![1]);
+            assert_eq!(cold.later_candidates_near(0).unwrap(), vec![1]);
             assert!(
                 super::super::measurements::points_within_radius(&points[0], &points[1], &radius)
                     .is_err()

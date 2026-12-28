@@ -51,10 +51,10 @@ pub fn differential_pair_via_proximity_readiness(
                             let index = NativePointSpatialIndex::new(
                                 opposite.locations.iter().copied(),
                                 maximum_via_pair_gap,
-                            );
+                            )?;
                             spatial_buckets += index.bucket_count();
                             for location in &side.locations {
-                                let candidates = index.candidates_near(location);
+                                let candidates = index.candidates_near(location)?;
                                 candidate_count += candidates.len();
                                 let nearby = measurements::any_match(candidates, |other| {
                                     measurements::points_within_radius(
@@ -128,7 +128,7 @@ pub fn differential_pair_via_return_readiness(
                     let index = NativePointSpatialIndex::new(
                         ground.iter().map(|feature| &feature.location),
                         stitching_distance,
-                    );
+                    )?;
                     let mut violations = Vec::new();
                     let mut candidate_count = 0;
                     for (pair, usage) in pairs {
@@ -143,7 +143,7 @@ pub fn differential_pair_via_return_readiness(
                             .iter()
                             .chain(&usage.negative.locations)
                         {
-                            let candidates = index.candidates_near(location);
+                            let candidates = index.candidates_near(location)?;
                             candidate_count += candidates.len();
                             let nearby = measurements::any_match(candidates, |other| {
                                 measurements::points_within_radius(

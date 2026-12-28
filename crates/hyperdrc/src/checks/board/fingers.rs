@@ -199,7 +199,7 @@ pub fn gold_finger_drill_keepout_readiness(
         if fingers.is_empty() {
             return Ok(());
         }
-        let index = NativeRegionSpatialIndex::new(fingers.iter().map(|f| &f.region), keepout);
+        let index = NativeRegionSpatialIndex::new(fingers.iter().map(|f| &f.region), keepout)?;
         let mut exact_pairs = 0_usize;
         for drill in board.drills.iter().chain(extra_drills) {
             if hypersolve::work_budget::exhaustion().is_some() {
@@ -213,7 +213,7 @@ pub fn gold_finger_drill_keepout_readiness(
             ) else {
                 continue;
             };
-            for i in index.candidates_near_point(&drill.location, &radius) {
+            for i in index.candidates_near_point(&drill.location, &radius)? {
                 if hypersolve::work_budget::exhaustion().is_some() {
                     break;
                 }

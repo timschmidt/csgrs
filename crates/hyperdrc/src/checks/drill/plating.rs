@@ -23,7 +23,7 @@ pub fn plating_intent(
             let index = NativePointSpatialIndex::new(
                 features.iter().map(|feature| &feature.location),
                 tolerance,
-            );
+            )?;
 
             let mut candidate_hits = 0;
             let violations =
@@ -34,7 +34,7 @@ pub fn plating_intent(
                         measurements::drill_radius(&drill.diameter)? + tolerance
                     };
                     let candidates =
-                        index.candidates_near_with_radius(&drill.location, &search_radius);
+                        index.candidates_near_with_radius(&drill.location, &search_radius)?;
                     candidate_hits += candidates.len();
                     let has_copper = measurements::any_match(candidates, |other| {
                         let feature = features[other];

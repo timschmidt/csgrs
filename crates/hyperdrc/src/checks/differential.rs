@@ -217,106 +217,108 @@ pub fn differential_pair_to_pair_spacing_readiness(
 ) -> Vec<Violation> {
     /// Keep distance failures and proximity findings under the same request.
     const CHECK: &str = "differential-pair-to-pair-spacing-readiness";
-    let mut features = Vec::new();
-    let mut violations = Vec::new();
-    for feature in selected_copper_features(board, selected_layers) {
-        if feature.kind == CopperKind::Via {
-            continue;
-        }
-        let Some((pair, _)) = feature.net.as_deref().and_then(differential_pair_key) else {
-            continue;
-        };
-        if geometry_result_for_check(
-            feature.region.try_is_empty(),
-            CHECK,
-            &[&feature.layer],
-            &mut violations,
-        ) == Some(false)
-        {
-            features.push((feature, pair));
-        }
-    }
-    let index = NativeRegionSpatialIndex::new(
-        features.iter().map(|(feature, _)| &feature.region),
-        minimum_pair_to_pair_gap,
-    );
-    log::trace!(
-        "differential pair-to-pair spacing readiness: source={} features={} buckets={} selected_layers={} threshold={:.6}",
-        board.source,
-        features.len(),
-        index.bucket_count(),
-        selected_layers.len(),
-        minimum_pair_to_pair_gap
-    );
-    let mut seen_pairs = BTreeSet::new();
-    let mut candidate_pairs = 0_usize;
-    let mut exact_pairs = 0_usize;
-    for (left_index, (left, left_pair)) in features.iter().enumerate() {
-        for right_index in index.later_candidates_near(left_index, minimum_pair_to_pair_gap) {
-            let (right, right_pair) = &features[right_index];
-            if left.layer != right.layer {
+    crate::checks::run_geometry_check(CHECK, &[&board.source], || {
+        let mut features = Vec::new();
+        let mut violations = Vec::new();
+        for feature in selected_copper_features(board, selected_layers) {
+            if feature.kind == CopperKind::Via {
                 continue;
             }
-            candidate_pairs += 1;
-            if left_pair == right_pair {
-                continue;
-            }
-            exact_pairs += 1;
-            let Some(gap) = super::boundary_distance_for_check(
-                &left.region,
-                &right.region,
-                CHECK,
-                &[&left.layer],
-                &mut violations,
-            ) else {
+            let Some((pair, _)) = feature.net.as_deref().and_then(differential_pair_key) else {
                 continue;
             };
-            if super::metric_cmp_for_check(
-                &gap,
-                minimum_pair_to_pair_gap,
+            if geometry_result_for_check(
+                feature.region.try_is_empty(),
                 CHECK,
-                &[&left.layer],
+                &[&feature.layer],
                 &mut violations,
-            )
-            .is_none_or(|order| order.is_gt())
+            ) == Some(false)
             {
-                continue;
+                features.push((feature, pair));
             }
-            let (first_pair, second_pair) = if left_pair < right_pair {
-                (left_pair, right_pair)
-            } else {
-                (right_pair, left_pair)
-            };
-            let key = (&left.layer, first_pair, second_pair);
-            if seen_pairs.contains(&key) {
-                continue;
-            }
-            let locations = left
-                .try_location_f64()
-                .and_then(|a| right.try_location_f64().map(|b| vec![a, b]));
-            let Some(locations) =
-                geometry_result_for_check(locations, CHECK, &[&left.layer], &mut violations)
-            else {
-                continue;
-            };
-            seen_pairs.insert(key);
-            violations.push(Violation::new(
+        }
+        let index = NativeRegionSpatialIndex::new(
+            features.iter().map(|(feature, _)| &feature.region),
+            minimum_pair_to_pair_gap,
+        )?;
+        log::trace!(
+            "differential pair-to-pair spacing readiness: source={} features={} buckets={} selected_layers={} threshold={:.6}",
+            board.source,
+            features.len(),
+            index.bucket_count(),
+            selected_layers.len(),
+            minimum_pair_to_pair_gap
+        );
+        let mut seen_pairs = BTreeSet::new();
+        let mut candidate_pairs = 0_usize;
+        let mut exact_pairs = 0_usize;
+        for (left_index, (left, left_pair)) in features.iter().enumerate() {
+            for right_index in index.later_candidates_near(left_index, minimum_pair_to_pair_gap)? {
+                let (right, right_pair) = &features[right_index];
+                if left.layer != right.layer {
+                    continue;
+                }
+                candidate_pairs += 1;
+                if left_pair == right_pair {
+                    continue;
+                }
+                exact_pairs += 1;
+                let Some(gap) = super::boundary_distance_for_check(
+                    &left.region,
+                    &right.region,
+                    CHECK,
+                    &[&left.layer],
+                    &mut violations,
+                ) else {
+                    continue;
+                };
+                if super::metric_cmp_for_check(
+                    &gap,
+                    minimum_pair_to_pair_gap,
+                    CHECK,
+                    &[&left.layer],
+                    &mut violations,
+                )
+                .is_none_or(|order| order.is_gt())
+                {
+                    continue;
+                }
+                let (first_pair, second_pair) = if left_pair < right_pair {
+                    (left_pair, right_pair)
+                } else {
+                    (right_pair, left_pair)
+                };
+                let key = (&left.layer, first_pair, second_pair);
+                if seen_pairs.contains(&key) {
+                    continue;
+                }
+                let locations = left
+                    .try_location_f64()
+                    .and_then(|a| right.try_location_f64().map(|b| vec![a, b]));
+                let Some(locations) =
+                    geometry_result_for_check(locations, CHECK, &[&left.layer], &mut violations)
+                else {
+                    continue;
+                };
+                seen_pairs.insert(key);
+                violations.push(Violation::new(
                 CHECK, Severity::Warning, vec![left.layer.clone()], None, Vec::new(), locations,
                 Some(format!(
                     "likely differential pairs {first_pair} and {second_pair} have pair-to-pair copper spacing {gap:.6} on {}, at or below review threshold {minimum_pair_to_pair_gap:.6}; review crosstalk, impedance, and routing constraints",
                     left.layer
                 )),
             ));
+            }
         }
-    }
-    log::trace!(
-        "differential pair-to-pair spacing readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-        board.source,
-        candidate_pairs,
-        exact_pairs,
-        violations.len()
-    );
-    violations
+        log::trace!(
+            "differential pair-to-pair spacing readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
+            board.source,
+            candidate_pairs,
+            exact_pairs,
+            violations.len()
+        );
+        Ok(violations)
+    })
 }
 
 /// Keep both side measurements and the evidence needed for a potential warning.

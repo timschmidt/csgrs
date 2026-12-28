@@ -532,28 +532,38 @@ fn native_shape_index_retains_unavailable_enclosures_and_original_indices() {
             .with_exact_construction_error("unavailable stored enclosure"),
         rectangle(100.0, 1.0),
     ];
-    let index = NativeRegionSpatialIndex::new(&regions, &Scalar::zero());
+    let index = NativeRegionSpatialIndex::new(&regions, &Scalar::zero()).unwrap();
     assert_eq!(
-        index.candidates_near(&rectangle(0.5, 1.0), &Scalar::zero()),
+        index
+            .candidates_near(&rectangle(0.5, 1.0), &Scalar::zero())
+            .unwrap(),
         [0, 1]
     );
     assert_eq!(
-        index.candidates_near(&regions[1], &Scalar::zero()),
+        index.candidates_near(&regions[1], &Scalar::zero()).unwrap(),
         [0, 1, 2]
     );
     assert_eq!(
-        index.candidates_near(&regions[0], &scalar("1e400")),
+        index
+            .candidates_near(&regions[0], &scalar("1e400"))
+            .unwrap(),
         [0, 1, 2]
     );
-    assert_eq!(index.later_candidates_near(1, &Scalar::zero()), [2]);
+    assert_eq!(
+        index.later_candidates_near(1, &Scalar::zero()).unwrap(),
+        [2]
+    );
 }
 /// Wide grid cells should not force boundary queries for provably remote neighbors.
 #[test]
 fn native_shape_index_rejects_separated_boxes_in_a_shared_cell() {
     let regions = [rectangle(1., 1.), rectangle(3., 1.), rectangle(5., 1.)];
-    let index = super::spatial::NativeRegionSpatialIndex::new(&regions, &10.into());
-    assert_eq!(index.later_candidates_near(0, &1.into()), [1]);
-    assert_eq!(index.later_candidates_near(0, &scalar("1e400")), [1, 2]);
+    let index = super::spatial::NativeRegionSpatialIndex::new(&regions, &10.into()).unwrap();
+    assert_eq!(index.later_candidates_near(0, &1.into()).unwrap(), [1]);
+    assert_eq!(
+        index.later_candidates_near(0, &scalar("1e400")).unwrap(),
+        [1, 2]
+    );
 }
 
 /// Check candidate inclusion against native axis gaps at unit and large scales.
@@ -568,12 +578,12 @@ fn native_shape_index_keeps_exact_closed_contacts_across_scales() {
         native_rectangle_at(scalar("1e20"), Scalar::one(), Scalar::one()),
         native_rectangle_at(scalar("1e20") + Scalar::one(), Scalar::one(), Scalar::one()),
     ];
-    let index = NativeRegionSpatialIndex::new(&regions, &Scalar::zero());
+    let index = NativeRegionSpatialIndex::new(&regions, &Scalar::zero()).unwrap();
     for radius in [Scalar::zero(), scalar("0.125"), scalar("1e30")] {
         for (left, region) in regions.iter().enumerate() {
             let bounds = region.try_native_bounds().unwrap().unwrap();
-            let candidates = index.candidates_near(region, &radius);
-            let later = index.later_candidates_near(left, &radius);
+            let candidates = index.candidates_near(region, &radius).unwrap();
+            let later = index.later_candidates_near(left, &radius).unwrap();
             assert!(candidates.windows(2).all(|pair| pair[0] < pair[1]));
             for (right, other) in regions.iter().enumerate() {
                 let other_bounds = other.try_native_bounds().unwrap().unwrap();

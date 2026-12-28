@@ -1,19 +1,80 @@
 //! Small spatial indexes shared by readiness checks.
 //!
-//! These indexes are broad-phase filters only: callers must still run their
-//! exact CSG or distance predicate on every returned candidate. The design is
-//! intentionally simple and deterministic because readiness reports are easier
-//! to review when candidate ordering is stable across platforms and runs.
+//! The indexes schedule candidates. Callers use exact CSG or distance
+//! predicates for geometric decisions. Source order stays deterministic
+//! across grid layouts so repeated checks can be compared.
+//!
+//! Building or querying a grid returns a reservation error if the
+//! enclosure, grid or candidate buffers cannot grow. This is distinct
+//! from missing bounds, which conservatively retain candidates. The
+//! checks still allocate for native data and diagnostic output.
 
 mod drill;
 mod envelope;
 
 pub(super) use drill::{DrillSpatialIndex, NativeCircleSpatialIndex};
 
+use crate::PcbGeometryUncertainty;
 #[cfg(test)]
 use crate::geometry::Polygon;
 use crate::geometry::Rect;
 use crate::kicad::CopperFeature;
+use crate::operations::collect_buffer;
+
+/// Ordered source indexes or a failed reservation. A partial search
+/// cannot establish absence of contact.
+type Candidates = Result<Vec<usize>, PcbGeometryUncertainty>;
+
+/// One selected source and its complete neighbor list, or the error
+/// encountered gathering that list.
+type Neighborhood = Result<(usize, Vec<usize>), PcbGeometryUncertainty>;
+
+/// Stream candidate pairs in source order, retaining one neighborhood.
+/// An early decision skips later searches. If a requested search fails,
+/// discard any conclusion the consumer drew from the truncated sequence.
+/// In particular, a partial minimum cannot certify the nearest pair.
+pub(super) fn with_candidate_pairs<T>(
+    count: usize,
+    mut search: impl FnMut(usize) -> Candidates,
+    consume: impl FnOnce(&mut dyn Iterator<Item = (usize, usize)>) -> Result<T, PcbGeometryUncertainty>,
+) -> Result<T, PcbGeometryUncertainty> {
+    let mut failure = None;
+    let mut pairs = (0..count)
+        .map_while(|i| match search(i) {
+            Ok(hits) => Some(hits.into_iter().map(move |j| (i, j))),
+            Err(error) => {
+                failure = Some(error);
+                None
+            }
+        })
+        .fuse()
+        .flatten();
+    let result = consume(&mut pairs);
+    failure.map_or(result, Err)
+}
+
+/// Merge complete searches over alternative conservative radii. An
+/// unresolved ordering of these radii cannot exclude a candidate.
+/// Return each position once or reject the entire union.
+pub(super) fn combined_candidates(
+    radii: &[crate::Scalar],
+    mut search: impl FnMut(&crate::Scalar) -> Candidates,
+) -> Candidates {
+    let Some((first, rest)) = radii.split_first() else {
+        return Ok(Vec::new());
+    };
+    let mut hits = search(first)?;
+    for radius in rest {
+        let mut part = search(radius)?;
+        hits.try_reserve(part.len()).map_err(|e| {
+            crate::operations::reservation_failure("spatial-candidates", None, part.len(), e)
+        })?;
+        hits.append(&mut part);
+    }
+    hits.sort_unstable();
+    hits.dedup();
+    Ok(hits)
+}
 
 /// Minimum positive grid stride. This affects scheduling only and never merges geometry.
 const SPATIAL_GRID_EPSILON: f64 = 1.0e-9;
@@ -31,38 +92,43 @@ impl LayerPolygonSpatialIndex {
     pub(super) fn from_profiles(
         profiles: &[crate::projection::NativeProfile<'_>],
         name: &str,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, PcbGeometryUncertainty> {
+        Ok(Self {
             envelopes: NativeRegionSpatialIndex::from_profiles(
                 profiles,
                 name,
                 &crate::Scalar::zero(),
-            )
+            )?
             .envelopes,
-        }
+        })
     }
 
     /// Build one entry per test polygon. Missing bounds never shift indices.
     #[cfg(test)]
-    pub(super) fn new(polygons: &[Polygon<f64>], nominal_radius: f64) -> Self {
-        Self {
+    pub(super) fn new(
+        polygons: &[Polygon<f64>],
+        nominal_radius: f64,
+    ) -> Result<Self, PcbGeometryUncertainty> {
+        Ok(Self {
             envelopes: envelope::EnvelopeSpatialIndex::new(
-                polygons.iter().map(Polygon::conservative_bounds).collect(),
+                collect_buffer(
+                    polygons.iter().map(Polygon::conservative_bounds),
+                    "spatial-bounds",
+                    None,
+                )?,
                 nominal_radius,
-            ),
-        }
+            )?,
+        })
     }
     /// Count occupied cells for diagnostics, excluding the fallback list.
     pub(super) fn bucket_count(&self) -> usize {
         self.envelopes.bucket_count()
     }
     /// Search around a valid input index, excluding the query polygon itself.
-    pub(super) fn candidates_near(&self, polygon_index: usize, radius: f64) -> Vec<usize> {
-        self.envelopes
-            .near_index(polygon_index, radius)
-            .into_iter()
-            .filter(|&index| index != polygon_index)
-            .collect()
+    pub(super) fn candidates_near(&self, polygon_index: usize, radius: f64) -> Candidates {
+        let mut hits = self.envelopes.near_index(polygon_index, radius)?;
+        hits.retain(|&index| index != polygon_index);
+        Ok(hits)
     }
     /// Exercise external queries against the enclosure grid, including
     /// the all-candidate fallback for a missing query box.
@@ -71,16 +137,15 @@ impl LayerPolygonSpatialIndex {
         &self,
         polygon: &Polygon<f64>,
         radius: f64,
-    ) -> Vec<usize> {
+    ) -> Candidates {
         self.envelopes
             .near_enclosure(polygon.conservative_bounds(), radius)
     }
     /// Restrict the ordinary search to larger indices so each pair is scheduled once.
-    pub(super) fn later_candidates_near(&self, polygon_index: usize, radius: f64) -> Vec<usize> {
-        self.candidates_near(polygon_index, radius)
-            .into_iter()
-            .filter(|&index| index > polygon_index)
-            .collect()
+    pub(super) fn later_candidates_near(&self, polygon_index: usize, radius: f64) -> Candidates {
+        let mut hits = self.candidates_near(polygon_index, radius)?;
+        hits.retain(|&index| index > polygon_index);
+        Ok(hits)
     }
 }
 
@@ -109,9 +174,13 @@ impl NativeRegionSpatialIndex {
         parts: &[crate::projection::NativeProfile<'_>],
         name: &str,
         radius: &crate::Scalar,
-    ) -> Self {
+    ) -> Result<Self, PcbGeometryUncertainty> {
         Self::from_enclosures(
-            parts.iter().map(|part| part.enclosure(name)).collect(),
+            collect_buffer(
+                parts.iter().map(|part| part.enclosure(name)),
+                "spatial-bounds",
+                None,
+            )?,
             radius,
         )
     }
@@ -121,32 +190,40 @@ impl NativeRegionSpatialIndex {
     pub(super) fn new<'a>(
         regions: impl IntoIterator<Item = &'a crate::PcbRegion>,
         radius: &crate::Scalar,
-    ) -> Self {
+    ) -> Result<Self, PcbGeometryUncertainty> {
         Self::from_enclosures(
-            regions
-                .into_iter()
-                .map(crate::PcbRegion::conservative_bounds)
-                .collect(),
+            collect_buffer(
+                regions
+                    .into_iter()
+                    .map(crate::PcbRegion::conservative_bounds),
+                "spatial-bounds",
+                None,
+            )?,
             radius,
         )
     }
 
     /// Reuse outward native enclosures in the caller's chosen order. A missing
     /// box keeps its original position and remains eligible for every query.
-    pub(super) fn from_enclosures(bounds: Vec<Option<Rect<f64>>>, radius: &crate::Scalar) -> Self {
-        Self {
-            envelopes: envelope::EnvelopeSpatialIndex::new(bounds, native_radius_upper(radius)),
-        }
+    pub(super) fn from_enclosures(
+        bounds: Vec<Option<Rect<f64>>>,
+        radius: &crate::Scalar,
+    ) -> Result<Self, PcbGeometryUncertainty> {
+        Ok(Self {
+            envelopes: envelope::EnvelopeSpatialIndex::new(bounds, native_radius_upper(radius))?,
+        })
     }
 
     /// Also enclose authored feature anchors for rules that accept
     /// either an interior center or copper contact. A detached anchor
     /// can enlarge a shape box. Missing either enclosure keeps that
     /// feature eligible on every query.
-    pub(super) fn including_anchors(features: &[&CopperFeature], radius: &crate::Scalar) -> Self {
-        let bounds = features
-            .iter()
-            .map(|f| {
+    pub(super) fn including_anchors(
+        features: &[&CopperFeature],
+        radius: &crate::Scalar,
+    ) -> Result<Self, PcbGeometryUncertainty> {
+        let bounds = collect_buffer(
+            features.iter().map(|f| {
                 let region = f.region.conservative_bounds()?;
                 let anchor = native_point_enclosure(&f.location)?;
                 Some(Rect::new(
@@ -159,8 +236,10 @@ impl NativeRegionSpatialIndex {
                         y: region.max().y.max(anchor.max().y),
                     },
                 ))
-            })
-            .collect();
+            }),
+            "spatial-bounds",
+            None,
+        )?;
         Self::from_enclosures(bounds, radius)
     }
 
@@ -175,7 +254,7 @@ impl NativeRegionSpatialIndex {
         &self,
         region: &crate::PcbRegion,
         radius: &crate::Scalar,
-    ) -> Vec<usize> {
+    ) -> Candidates {
         self.envelopes
             .near_enclosure(region.conservative_bounds(), native_radius_upper(radius))
     }
@@ -186,7 +265,7 @@ impl NativeRegionSpatialIndex {
         &self,
         region: &crate::PcbRegion,
         radius: &crate::Scalar,
-    ) -> Vec<usize> {
+    ) -> Candidates {
         self.envelopes
             .near_enclosure_by_axis(region.conservative_bounds(), native_radius_upper(radius))
     }
@@ -198,7 +277,7 @@ impl NativeRegionSpatialIndex {
         &self,
         point: &[crate::Scalar; 2],
         radius: &crate::Scalar,
-    ) -> Vec<usize> {
+    ) -> Candidates {
         self.envelopes
             .near_enclosure_by_axis(native_point_enclosure(point), native_radius_upper(radius))
     }
@@ -208,7 +287,7 @@ impl NativeRegionSpatialIndex {
     pub(super) fn neighborhoods(
         &self,
         radius: &crate::Scalar,
-    ) -> impl Iterator<Item = (usize, Vec<usize>)> {
+    ) -> impl Iterator<Item = Neighborhood> {
         self.neighborhoods_where(radius, |_| true)
     }
 
@@ -219,14 +298,14 @@ impl NativeRegionSpatialIndex {
         &self,
         radius: &crate::Scalar,
         select: impl Fn(usize) -> bool,
-    ) -> impl Iterator<Item = (usize, Vec<usize>)> {
+    ) -> impl Iterator<Item = Neighborhood> {
         self.envelopes
             .neighborhoods(native_radius_upper(radius), select)
     }
 
     /// Schedule each unordered pair once, using an outward radius and
     /// axis separation to reject disjoint closed neighborhoods.
-    pub(super) fn later_candidates_near(&self, index: usize, radius: &crate::Scalar) -> Vec<usize> {
+    pub(super) fn later_candidates_near(&self, index: usize, radius: &crate::Scalar) -> Candidates {
         self.envelopes
             .later_candidates_near(index, native_radius_upper(radius))
     }
@@ -237,20 +316,24 @@ impl NativePointSpatialIndex {
     pub(super) fn new<'a>(
         points: impl IntoIterator<Item = &'a [crate::Scalar; 2]>,
         radius: &crate::Scalar,
-    ) -> Self {
+    ) -> Result<Self, PcbGeometryUncertainty> {
         let radius = native_radius_upper(radius);
         let envelopes = envelope::EnvelopeSpatialIndex::new(
-            points.into_iter().map(native_point_enclosure).collect(),
+            collect_buffer(
+                points.into_iter().map(native_point_enclosure),
+                "spatial-bounds",
+                None,
+            )?,
             radius,
-        );
-        Self { envelopes, radius }
+        )?;
+        Ok(Self { envelopes, radius })
     }
     /// Count occupied point cells, excluding unindexed entries.
     pub(super) fn bucket_count(&self) -> usize {
         self.envelopes.bucket_count()
     }
     /// Query the closed default neighborhood with possible false positives.
-    pub(super) fn candidates_near(&self, point: &[crate::Scalar; 2]) -> Vec<usize> {
+    pub(super) fn candidates_near(&self, point: &[crate::Scalar; 2]) -> Candidates {
         self.envelopes
             .near_enclosure(native_point_enclosure(point), self.radius)
     }
@@ -260,17 +343,15 @@ impl NativePointSpatialIndex {
         &self,
         point: &[crate::Scalar; 2],
         radius: &crate::Scalar,
-    ) -> Vec<usize> {
+    ) -> Candidates {
         self.envelopes
             .near_enclosure(native_point_enclosure(point), native_radius_upper(radius))
     }
     /// Keep larger source indices near a valid input position at the default radius.
-    pub(super) fn later_candidates_near(&self, index: usize) -> Vec<usize> {
-        self.envelopes
-            .near_index(index, self.radius)
-            .into_iter()
-            .filter(|&other| other > index)
-            .collect()
+    pub(super) fn later_candidates_near(&self, index: usize) -> Candidates {
+        let mut hits = self.envelopes.near_index(index, self.radius)?;
+        hits.retain(|&other| other > index);
+        Ok(hits)
     }
 }
 
@@ -319,6 +400,65 @@ mod tests {
         NativeRegionSpatialIndex,
     };
 
+    /// A failure after a successful neighborhood overrides the prefix.
+    /// A decisive consumer that never asks for that search still succeeds.
+    #[test]
+    fn pair_walk_distinguishes_early_exit_from_truncation() {
+        let mut visited = Vec::new();
+        let mut search = |i| {
+            visited.push(i);
+            if i == 0 {
+                Ok(vec![2, 3])
+            } else {
+                crate::operations::collect_buffer(0..usize::MAX, "spatial-candidates", None)
+            }
+        };
+        let first = super::with_candidate_pairs(3, &mut search, |pairs| Ok(pairs.next())).unwrap();
+        assert_eq!(first, Some((0, 2)));
+        let error = super::with_candidate_pairs(3, search, |pairs| {
+            assert_eq!(pairs.next(), Some((0, 2)));
+            assert_eq!(pairs.next(), Some((0, 3)));
+            assert_eq!(pairs.next(), None);
+            assert_eq!(pairs.next(), None);
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(visited, [0, 0, 1]);
+        assert_eq!(error.operation, "spatial-candidates");
+        assert!(matches!(
+            error.cause,
+            Some(crate::PcbGeometryCause::Reservation(_))
+        ));
+    }
+
+    /// Merge alternative probe radii in original source order, and
+    /// require all requested searches even after an exact hit.
+    #[test]
+    fn alternative_radii_require_complete_searches() {
+        let radii = [crate::Scalar::zero(), 1.into()];
+        let hits = super::combined_candidates(&radii, |radius| {
+            Ok(if radius == &radii[0] {
+                vec![1, 4]
+            } else {
+                vec![0, 1]
+            })
+        })
+        .unwrap();
+        assert_eq!(hits, [0, 1, 4]);
+        let error = super::combined_candidates(&radii, |radius| {
+            if radius == &radii[0] {
+                Ok(vec![1, 4])
+            } else {
+                crate::operations::buffer(usize::MAX, "spatial-candidates", None)
+            }
+        })
+        .unwrap_err();
+        assert!(matches!(
+            error.cause,
+            Some(crate::PcbGeometryCause::Reservation(_))
+        ));
+    }
+
     /// Retain the near endpoint of a long trace but exclude back-layer copper.
     #[test]
     fn same_layer_near_feature_keeps_large_remote_centers_reachable() {
@@ -329,10 +469,12 @@ mod tests {
         let index = NativeRegionSpatialIndex::new(
             features.iter().map(|f| &f.region),
             &crate::scalar::scalar("0.25"),
-        );
+        )
+        .unwrap();
 
-        let mut candidates =
-            index.candidates_near_by_axis(&antenna.region, &crate::scalar::scalar("0.5"));
+        let mut candidates = index
+            .candidates_near_by_axis(&antenna.region, &crate::scalar::scalar("0.5"))
+            .unwrap();
         assert!(candidates.contains(&2));
         candidates.retain(|&i| features[i].layer == antenna.layer);
 
@@ -347,9 +489,12 @@ mod tests {
         let pad = copper_line("GND", "F.Cu", [0.0, 0.0], [0.6, 0.0], 0.60);
         let far = copper_line("GND", "F.Cu", [100.0, 0.0], [100.6, 0.0], 0.60);
         let features = [&pad, &far];
-        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into());
+        let index =
+            NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into()).unwrap();
 
-        let candidates = index.candidates_near_by_axis(&via.region, &0.into());
+        let candidates = index
+            .candidates_near_by_axis(&via.region, &0.into())
+            .unwrap();
 
         assert_eq!(candidates, vec![0]);
     }
@@ -362,8 +507,9 @@ mod tests {
         let far_ground = copper_line("GND", "F.Cu", [2.0, 0.0], [2.1, 0.0], 0.10);
         let features = [&ground, &far_ground];
         let radius = crate::scalar::scalar("0.5");
-        let index = NativePointSpatialIndex::new(features.iter().map(|f| &f.location), &radius);
-        let mut candidates = index.candidates_near(&rf.location);
+        let index =
+            NativePointSpatialIndex::new(features.iter().map(|f| &f.location), &radius).unwrap();
+        let mut candidates = index.candidates_near(&rf.location).unwrap();
         candidates.retain(|&i| {
             features[i].layer == rf.layer
                 && crate::checks::measurements::points_within_radius(
@@ -387,9 +533,11 @@ mod tests {
         let index = super::NativeRegionSpatialIndex::new(
             [&top.region, &bottom.region, &far.region],
             &radius,
-        );
-        let candidates =
-            index.candidates_near_point(&[radius.clone(), crate::Scalar::zero()], &radius);
+        )
+        .unwrap();
+        let candidates = index
+            .candidates_near_point(&[radius.clone(), crate::Scalar::zero()], &radius)
+            .unwrap();
 
         assert!(candidates.contains(&0));
         assert!(candidates.contains(&1));
@@ -403,9 +551,12 @@ mod tests {
         let reference = copper_line("GND", "In1.Cu", [0.0, 0.1], [1.0, 0.1], 0.10);
         let far_reference = copper_line("GND", "In1.Cu", [8.0, 0.0], [9.0, 0.0], 0.10);
         let features = [&reference, &far_reference];
-        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into());
+        let index =
+            NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into()).unwrap();
 
-        let candidates = index.candidates_near_by_axis(&signal.region, &0.into());
+        let candidates = index
+            .candidates_near_by_axis(&signal.region, &0.into())
+            .unwrap();
 
         assert_eq!(candidates, vec![0]);
     }
@@ -418,11 +569,11 @@ mod tests {
             rect_polygon([1.08, 0.0], [1.0, 1.0], 0.0),
             rect_polygon([100.0, 0.0], [1.0, 1.0], 0.0),
         ];
-        let index = LayerPolygonSpatialIndex::new(&polygons, 0.10);
+        let index = LayerPolygonSpatialIndex::new(&polygons, 0.10).unwrap();
 
-        assert_eq!(index.candidates_near(0, 0.10), vec![1]);
-        assert_eq!(index.later_candidates_near(0, 0.10), vec![1]);
-        assert!(index.candidates_near(2, 0.10).is_empty());
+        assert_eq!(index.candidates_near(0, 0.10).unwrap(), vec![1]);
+        assert_eq!(index.later_candidates_near(0, 0.10).unwrap(), vec![1]);
+        assert!(index.candidates_near(2, 0.10).unwrap().is_empty());
     }
 
     /// Preserve the original oversized query and check source order on a bounded grid walk too.
@@ -435,9 +586,9 @@ mod tests {
         ];
 
         for _ in 0..32 {
-            let index = LayerPolygonSpatialIndex::new(&polygons, 0.2);
+            let index = LayerPolygonSpatialIndex::new(&polygons, 0.2).unwrap();
             assert_eq!(
-                index.candidates_near_polygon(&polygons[1], 2.0),
+                index.candidates_near_polygon(&polygons[1], 2.0).unwrap(),
                 vec![0, 1, 2]
             );
         }
@@ -448,18 +599,18 @@ mod tests {
         let mut mixed = polygons;
         mixed.push(rect_polygon([50.0, 0.0], [0.2, 0.2], 0.0));
         mixed.push(rect_polygon([0.0, 0.0], [100.0, 100.0], 0.0));
-        let fine = LayerPolygonSpatialIndex::new(&mixed, 0.2);
+        let fine = LayerPolygonSpatialIndex::new(&mixed, 0.2).unwrap();
         assert_eq!(
-            fine.candidates_near_polygon(&mixed[1], 2.0),
+            fine.candidates_near_polygon(&mixed[1], 2.0).unwrap(),
             vec![0, 1, 2, 3, 4]
         );
 
         // With unit cells, source 4 comes from the fallback list first.
         // The grid then visits 1, 2 and 0, each in multiple buckets.
         for _ in 0..32 {
-            let index = LayerPolygonSpatialIndex::new(&mixed, 1.0);
+            let index = LayerPolygonSpatialIndex::new(&mixed, 1.0).unwrap();
             assert_eq!(
-                index.candidates_near_polygon(&mixed[1], 2.0),
+                index.candidates_near_polygon(&mixed[1], 2.0).unwrap(),
                 vec![0, 1, 2, 4]
             );
         }
@@ -473,9 +624,9 @@ mod tests {
             rect_polygon([50.0, 0.0], [1.0, 1.0], 0.0),
         ];
         let query = rect_polygon([0.8, 0.0], [0.2, 0.2], 0.0);
-        let index = LayerPolygonSpatialIndex::new(&polygons, 0.0);
+        let index = LayerPolygonSpatialIndex::new(&polygons, 0.0).unwrap();
 
-        assert_eq!(index.candidates_near_polygon(&query, 0.0), vec![0]);
+        assert_eq!(index.candidates_near_polygon(&query, 0.0).unwrap(), vec![0]);
     }
 
     /// Schedule the first two holes once and discard the distant third hole.
@@ -486,14 +637,17 @@ mod tests {
             drill([0.55, 0.0], 0.40),
             drill([5.0, 0.0], 0.40),
         ];
-        let index = DrillSpatialIndex::new(&drills, &crate::scalar::scalar("0.20"));
+        let index = DrillSpatialIndex::new(&drills, &crate::scalar::scalar("0.20")).unwrap();
 
-        let candidates = index.later_candidates_within_spacing(0, &crate::scalar::scalar("0.20"));
+        let candidates = index
+            .later_candidates_within_spacing(0, &crate::scalar::scalar("0.20"))
+            .unwrap();
 
         assert_eq!(candidates, vec![1]);
         assert!(
             index
                 .later_candidates_within_spacing(1, &crate::scalar::scalar("0.20"))
+                .unwrap()
                 .is_empty()
         );
     }
@@ -509,19 +663,23 @@ mod tests {
         let drill_index = super::NativePointSpatialIndex::new(
             drills.iter().map(|drill| &drill.location),
             &crate::scalar::scalar("0.10"),
-        );
+        )
+        .unwrap();
         let points = [
             [crate::scalar::scalar("0.05"), 0.into()],
             [crate::scalar::scalar("0.30"), 0.into()],
         ];
         let point_index =
-            NativePointSpatialIndex::new(points.iter(), &crate::scalar::scalar("0.10"));
+            NativePointSpatialIndex::new(points.iter(), &crate::scalar::scalar("0.10")).unwrap();
 
         assert_eq!(
-            drill_index.candidates_near(&[0.into(), 0.into()]),
+            drill_index.candidates_near(&[0.into(), 0.into()]).unwrap(),
             vec![0, 1]
         );
-        assert_eq!(point_index.candidates_near(&[0.into(), 0.into()]), vec![0]);
+        assert_eq!(
+            point_index.candidates_near(&[0.into(), 0.into()]).unwrap(),
+            vec![0]
+        );
     }
 
     /// Construct a finite round-ended copper trace anchored at its midpoint.
@@ -592,12 +750,14 @@ mod projection_index_regressions {
         let unknown = far.clone().with_exact_construction_error("unbounded query");
         let limit = Scalar::zero();
         let index =
-            super::NativeRegionSpatialIndex::new([&near, &unknown, &near, &far, &near], &limit);
+            super::NativeRegionSpatialIndex::new([&near, &unknown, &near, &far, &near], &limit)
+                .unwrap();
         let selected = index
             .neighborhoods_where(&limit, |i| i == 2)
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(selected, [(2, vec![0, 1, 4])]);
-        assert_eq!(index.neighborhoods(&limit).count(), 5);
+        assert_eq!(index.neighborhoods(&limit).map(Result::unwrap).count(), 5);
     }
 
     /// Test fallback for an invalid query as well as an invalid indexed shape.
@@ -612,19 +772,27 @@ mod projection_index_regressions {
         );
         let other_layer = feature(make(), "B.Cu", 0);
         let features = [&unknown, &other_layer];
-        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into());
-        let mut same_layer = index.candidates_near_by_axis(&known.region, &0.into());
+        let index =
+            NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into()).unwrap();
+        let mut same_layer = index
+            .candidates_near_by_axis(&known.region, &0.into())
+            .unwrap();
         same_layer.retain(|&i| features[i].layer == known.layer);
         assert_eq!(same_layer, [0]);
         assert_eq!(
-            index.candidates_near_by_axis(&known.region, &0.into()),
+            index
+                .candidates_near_by_axis(&known.region, &0.into())
+                .unwrap(),
             [0, 1]
         );
         let known_features = [&known];
         let known_index =
-            NativeRegionSpatialIndex::new(known_features.iter().map(|f| &f.region), &0.into());
+            NativeRegionSpatialIndex::new(known_features.iter().map(|f| &f.region), &0.into())
+                .unwrap();
         assert_eq!(
-            known_index.candidates_near_by_axis(&unknown.region, &0.into()),
+            known_index
+                .candidates_near_by_axis(&unknown.region, &0.into())
+                .unwrap(),
             [0]
         );
     }
@@ -636,7 +804,13 @@ mod projection_index_regressions {
         let query = feature(shape(), "F.Cu", 100);
         let displaced_anchor = feature(shape(), "F.Cu", 0);
         let features = [&displaced_anchor];
-        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into());
-        assert_eq!(index.candidates_near_by_axis(&query.region, &0.into()), [0]);
+        let index =
+            NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into()).unwrap();
+        assert_eq!(
+            index
+                .candidates_near_by_axis(&query.region, &0.into())
+                .unwrap(),
+            [0]
+        );
     }
 }

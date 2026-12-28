@@ -96,12 +96,20 @@ fn boundaries(outline: &PcbRegion, name: &str) -> Result<Vec<Boundary>, PcbGeome
 /// only after all candidate pairs have been visited.
 fn classify(contours: &mut [Boundary], check: &str, layers: &[&str]) -> Result<(), Box<Violation>> {
     let zero = Scalar::zero();
-    let index = NativeRegionSpatialIndex::new(contours.iter().map(|c| &c.fill), &zero);
+    let failure = |error| {
+        Box::new(crate::checks::geometry_uncertainty_violation(
+            check,
+            layers.iter().map(|l| (*l).to_owned()).collect(),
+            error,
+        ))
+    };
+    let index =
+        NativeRegionSpatialIndex::new(contours.iter().map(|c| &c.fill), &zero).map_err(failure)?;
     for i in 0..contours.len() {
         if contours[i].repeated {
             continue;
         }
-        for j in index.later_candidates_near(i, &zero) {
+        for j in index.later_candidates_near(i, &zero).map_err(failure)? {
             if contours[j].repeated {
                 continue;
             }
@@ -265,14 +273,16 @@ pub fn board_outline_cutout_clearance(
                 continue;
             };
             let before = findings.len();
-            let shapes = super::material_shapes(
+            let mut shapes = Vec::new();
+            super::append_material_shapes(
                 &intrusion,
                 subject_name,
                 min_area,
                 CLEARANCE,
                 &layers,
                 findings,
-            );
+                &mut shapes,
+            )?;
             if shapes.is_empty()
                 && (findings.len() != before
                     || order.is_lt()

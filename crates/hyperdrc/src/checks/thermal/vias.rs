@@ -70,7 +70,7 @@ fn review_zones(
             .copied()
             .filter(|f| f.kind == CopperKind::Via)
             .collect();
-        let index = NativeRegionSpatialIndex::including_anchors(&vias, tolerance);
+        let index = NativeRegionSpatialIndex::including_anchors(&vias, tolerance)?;
         let mut candidates = 0;
         for zone in features.into_iter().filter(|f| f.kind == CopperKind::Zone) {
             let Some(net) = zone.net.as_deref().filter(|n| looks_high_current_net(n)) else {
@@ -79,7 +79,7 @@ fn review_zones(
             if hypersolve::work_budget::exhaustion().is_some() {
                 break;
             }
-            let nearby = index.candidates_near_by_axis(&zone.region, tolerance);
+            let nearby = index.candidates_near_by_axis(&zone.region, tolerance)?;
             candidates += nearby.len();
             let Some(matched) = record(
                 findings,

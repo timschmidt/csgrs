@@ -64,7 +64,7 @@ pub fn mouse_bite_readiness(
         let index = NativePointSpatialIndex::new(
             candidates.iter().map(|c| &c.drill.location),
             maximum_spacing,
-        );
+        )?;
         for candidate in &candidates {
             if hypersolve::work_budget::exhaustion().is_some() {
                 return Ok(());
@@ -100,7 +100,7 @@ pub fn mouse_bite_readiness(
                 continue;
             }
             let left = candidate.drill;
-            let mut nearby = index.candidates_near(&left.location);
+            let mut nearby = index.candidates_near(&left.location)?;
             nearby.retain(|&other| other != left_index);
             neighbor_hits += nearby.len();
             review_finding(board, CHECK, violations, || {

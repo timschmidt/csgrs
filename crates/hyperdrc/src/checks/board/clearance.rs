@@ -198,13 +198,14 @@ fn review_copper(
                     && f.net.as_deref().is_some_and(super::looks_gold_finger_net)
             });
         }
-        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), limit);
+        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), limit)?;
         let mut exact_pairs = 0usize;
         let initiates = |i: usize| match rule {
             CopperRule::Spacing => features[i].net.is_some(),
             CopperRule::Registration | CopperRule::Fingers => true,
         };
-        for (i, neighbors) in index.neighborhoods_where(limit, initiates) {
+        for neighborhood in index.neighborhoods_where(limit, initiates) {
+            let (i, neighbors) = neighborhood?;
             if hypersolve::work_budget::exhaustion().is_some() {
                 break;
             }
@@ -334,10 +335,13 @@ pub fn panelization_clearance(
                 min_area,
             },
             copper: &board.copper,
-            index: NativeRegionSpatialIndex::new(board.copper.iter().map(|f| &f.region), clearance),
+            index: NativeRegionSpatialIndex::new(
+                board.copper.iter().map(|f| &f.region),
+                clearance,
+            )?,
         };
         if let Some(graphics) = &board.panel_features {
-            panel.review_group(graphics, "KiCad panel features", findings);
+            panel.review_group(graphics, "KiCad panel features", findings)?;
         }
         for (drills, label) in [
             (extra_drills, "Excellon panel drills"),
@@ -350,7 +354,7 @@ pub fn panelization_clearance(
                 && let Some(blocker) =
                     record_result(findings, drills_to_region(drills, label, CHECK))
             {
-                panel.review_group(&blocker, label, findings);
+                panel.review_group(&blocker, label, findings)?;
             }
         }
         Ok(())
@@ -371,12 +375,17 @@ impl PanelReview<'_> {
     /// Preserve authored profile multiplicity and generated component order
     /// without projecting blockers. Include a layer only after its polygon
     /// or required marker is available. Do not borrow another pair's marker.
-    fn review_group(&self, blocker: &PcbRegion, label: &str, findings: &mut Vec<Violation>) {
+    fn review_group(
+        &self,
+        blocker: &PcbRegion,
+        label: &str,
+        findings: &mut Vec<Violation>,
+    ) -> Result<(), crate::PcbGeometryUncertainty> {
         let check = self.rule.check;
         let Some(profiles) =
             geometry_result_for_check(blocker.native_profiles(), check, &[label], findings)
         else {
-            return;
+            return Ok(());
         };
         let mut shapes = Vec::new();
         let mut locations = Vec::new();
@@ -385,12 +394,12 @@ impl PanelReview<'_> {
         let limit = self.rule.limit;
         for profile in &profiles {
             if hypersolve::work_budget::exhaustion().is_some() {
-                return;
+                return Ok(());
             }
             let piece = profile.region(label);
-            for i in self.index.candidates_near_by_axis(&piece, limit) {
+            for i in self.index.candidates_near_by_axis(&piece, limit)? {
                 if hypersolve::work_budget::exhaustion().is_some() {
-                    return;
+                    return Ok(());
                 }
                 exact_pairs += 1;
                 let copper = &self.copper[i];
@@ -435,5 +444,6 @@ impl PanelReview<'_> {
                 Some(format!("copper is within panel feature clearance {limit}")),
             ));
         }
+        Ok(())
     }
 }

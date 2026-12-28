@@ -65,12 +65,12 @@ pub fn different_net_short_readiness(
                 _ => a.is_none().cmp(&b.is_none()),
             });
             let (features, bounds): (Vec<_>, Vec<_>) = ordered.into_iter().unzip();
-            let index = NativeRegionSpatialIndex::from_enclosures(bounds, &zero);
+            let index = NativeRegionSpatialIndex::from_enclosures(bounds, &zero)?;
             for (i, &left) in features.iter().enumerate() {
                 if hypersolve::work_budget::exhaustion().is_some() {
                     break;
                 }
-                for j in index.later_candidates_near(i, &zero) {
+                for j in index.later_candidates_near(i, &zero)? {
                     if hypersolve::work_budget::exhaustion().is_some() {
                         break;
                     }

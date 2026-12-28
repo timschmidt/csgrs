@@ -2,9 +2,11 @@
 
 use std::collections::HashMap;
 
+use crate::PcbGeometryUncertainty;
 use crate::geometry::Rect;
+use crate::operations::{buffer, collect_buffer, reservation_failure};
 
-use super::{SPATIAL_GRID_EPSILON, bucket_coordinate};
+use super::{Candidates, Neighborhood, SPATIAL_GRID_EPSILON, bucket_coordinate};
 
 /// Each indexed enclosure occupies all cells between its endpoint keys.
 /// Monotone conversion preserves closed contacts despite rounding/saturation.
@@ -25,15 +27,24 @@ pub(super) struct EnvelopeSpatialIndex {
 impl EnvelopeSpatialIndex {
     /// Size the grid from finite positive spans and the nominal radius.
     /// Retain source indexes when a box is missing or spans too many cells.
-    pub(super) fn new(bounds: Vec<Option<Rect<f64>>>, nominal_radius: f64) -> Self {
-        let mut spans = bounds
-            .iter()
-            .flatten()
-            .map(|bounds| bounds.width().max(bounds.height()))
-            .filter(|span| span.is_finite() && *span > 0.0)
-            .collect::<Vec<_>>();
+    /// A refused span, cell, bucket or fallback allocation rejects the
+    /// entire index. A missing enclosure remains an ordinary candidate.
+    pub(super) fn new(
+        bounds: Vec<Option<Rect<f64>>>,
+        nominal_radius: f64,
+    ) -> Result<Self, PcbGeometryUncertainty> {
+        let mut spans = collect_buffer(
+            bounds
+                .iter()
+                .flatten()
+                .map(|bounds| bounds.width().max(bounds.height()))
+                .filter(|span| span.is_finite() && *span > 0.0),
+            "spatial-spans",
+            None,
+        )?;
         spans.sort_unstable_by(f64::total_cmp);
         let median = spans.get(spans.len() / 2).copied().unwrap_or(0.0);
+        drop(spans);
         let radius = if nominal_radius.is_finite() {
             nominal_radius.max(0.0)
         } else {
@@ -47,21 +58,34 @@ impl EnvelopeSpatialIndex {
                 .as_ref()
                 .and_then(|bound| cell_range(bound, 0.0, cell_size))
             else {
+                unindexed
+                    .try_reserve(1)
+                    .map_err(|e| reservation_failure("spatial-unindexed", None, 1, e))?;
                 unindexed.push(index);
                 continue;
             };
             for x in min_x..=max_x {
                 for y in min_y..=max_y {
-                    buckets.entry((x, y)).or_default().push(index);
+                    // Only a new key can require growth at capacity.
+                    if buckets.len() == buckets.capacity() && !buckets.contains_key(&(x, y)) {
+                        buckets
+                            .try_reserve(1)
+                            .map_err(|e| reservation_failure("spatial-cells", None, 1, e))?;
+                    }
+                    let bucket = buckets.entry((x, y)).or_default();
+                    bucket
+                        .try_reserve(1)
+                        .map_err(|e| reservation_failure("spatial-bucket", None, 1, e))?;
+                    bucket.push(index);
                 }
             }
         }
-        Self {
+        Ok(Self {
             buckets,
             bounds,
             unindexed,
             cell_size,
-        }
+        })
     }
 
     /// Count occupied cells, excluding the unindexed fallback list.
@@ -71,38 +95,39 @@ impl EnvelopeSpatialIndex {
 
     /// Query an indexed enclosure, including its own position. The caller
     /// supplies a valid source index and an upper bound on the radius.
-    pub(super) fn near_index(&self, index: usize, radius: f64) -> Vec<usize> {
+    pub(super) fn near_index(&self, index: usize, radius: f64) -> Candidates {
         self.near_enclosure(self.bounds[index], radius)
     }
 
     /// Query only the selected sources, in order. Apply the filter before
     /// searching the grid. Every other entry remains a possible neighbor,
     /// including skipped sources, unknown bounds and coincident profiles.
+    /// A refused candidate list yields an error at that source.
     pub(super) fn neighborhoods(
         &self,
         radius: f64,
         select: impl Fn(usize) -> bool,
-    ) -> impl Iterator<Item = (usize, Vec<usize>)> {
+    ) -> impl Iterator<Item = Neighborhood> {
         self.bounds
             .iter()
             .enumerate()
             .filter(move |(i, _)| select(*i))
             .map(move |(i, &bounds)| {
-                let mut nearby = self.near_enclosure_by_axis(bounds, radius);
+                let mut nearby = self.near_enclosure_by_axis(bounds, radius)?;
                 nearby.retain(|&j| i != j);
-                (i, nearby)
+                Ok((i, nearby))
             })
     }
 
     /// Keep only later entries whose closed boxes may be within the
     /// radius along both axes. A shared grid cell can be much wider than
     /// the actual query. Round sums outward and keep missing bounds.
-    pub(super) fn later_candidates_near(&self, index: usize, radius: f64) -> Vec<usize> {
-        let mut candidates = self.near_index(index, radius);
+    pub(super) fn later_candidates_near(&self, index: usize, radius: f64) -> Candidates {
+        let mut candidates = self.near_index(index, radius)?;
         candidates.retain(|&other| {
             other > index && may_be_within(self.bounds[index], self.bounds[other], radius)
         });
-        candidates
+        Ok(candidates)
     }
 
     /// Refine the grid result with outward axis bounds, keeping source
@@ -111,33 +136,39 @@ impl EnvelopeSpatialIndex {
         &self,
         bounds: Option<Rect<f64>>,
         radius: f64,
-    ) -> Vec<usize> {
-        let mut candidates = self.near_enclosure(bounds, radius);
+    ) -> Candidates {
+        let mut candidates = self.near_enclosure(bounds, radius)?;
         candidates.retain(|&other| may_be_within(bounds, self.bounds[other], radius));
-        candidates
+        Ok(candidates)
     }
 
     /// Return unique ascending source indices. A missing box or a query
     /// beyond the cell limit returns the full source range. Otherwise merge
     /// unindexed sources with bucket hits, including repeated hits for boxes
     /// that cross cells, before sorting and deduplicating.
-    pub(super) fn near_enclosure(&self, bounds: Option<Rect<f64>>, radius: f64) -> Vec<usize> {
+    /// Fail before returning any hits if a buffer cannot grow, even if
+    /// those hits might disappear during deduplication or axis refinement.
+    pub(super) fn near_enclosure(&self, bounds: Option<Rect<f64>>, radius: f64) -> Candidates {
         let Some((min_x, max_x, min_y, max_y)) =
             bounds.and_then(|bounds| cell_range(&bounds, radius, self.cell_size))
         else {
-            return (0..self.bounds.len()).collect();
+            return collect_buffer(0..self.bounds.len(), "spatial-candidates", None);
         };
-        let mut candidates = self.unindexed.clone();
+        let mut candidates = buffer(self.unindexed.len(), "spatial-candidates", None)?;
+        candidates.extend_from_slice(&self.unindexed);
         for x in min_x..=max_x {
             for y in min_y..=max_y {
                 if let Some(bucket) = self.buckets.get(&(x, y)) {
-                    candidates.extend(bucket.iter().copied());
+                    candidates.try_reserve(bucket.len()).map_err(|e| {
+                        reservation_failure("spatial-candidates", None, bucket.len(), e)
+                    })?;
+                    candidates.extend_from_slice(bucket);
                 }
             }
         }
         candidates.sort_unstable();
         candidates.dedup();
-        candidates
+        Ok(candidates)
     }
 }
 

@@ -134,7 +134,7 @@ fn esd_review(
                 })
             })
             .collect::<Vec<_>>();
-        let index = NativePointSpatialIndex::new(targets.iter().map(|f| &f.location), radius);
+        let index = NativePointSpatialIndex::new(targets.iter().map(|f| &f.location), radius)?;
         let mut comparisons = 0;
         let mut candidates = 0;
         for feature in features {
@@ -162,7 +162,7 @@ fn esd_review(
                 } else {
                     None
                 };
-                let nearby = index.candidates_near(&feature.location);
+                let nearby = index.candidates_near(&feature.location)?;
                 candidates += nearby.len();
                 let found = any_match(nearby, |i| {
                     let target = targets[i];

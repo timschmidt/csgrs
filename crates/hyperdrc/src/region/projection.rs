@@ -232,6 +232,8 @@ impl PcbRegion {
     /// order and multiplicity. Generated components keep their original order
     /// across a successful report projection. A failed source or decomposition
     /// blocks enumeration because subsequent indices would be unreliable.
+    /// Reserve space per leaf before appending any of its profiles. A
+    /// refused reservation drops the list and leaves the owners retryable.
     pub(crate) fn native_profiles(&self) -> Result<Vec<NativeProfile<'_>>, PcbGeometryUncertainty> {
         let label = self.metadata().as_ref().map(|m| m.name.as_str());
         evaluate("native-profiles", label, || {
@@ -239,20 +241,23 @@ impl PcbRegion {
             if self.finite_projection_sources.is_some() {
                 self.ensure_exact_geometry("native-profiles")?;
             }
+            let reserve = |profiles: &mut Vec<_>, count| {
+                profiles.try_reserve(count).map_err(|error| {
+                    crate::operations::reservation_failure("native-profiles", label, count, error)
+                })
+            };
             for source in self.report_sources() {
                 if let Some(polygons) = source.views.finite_projection.get() {
                     source.ensure_exact_geometry("native-profiles")?;
+                    reserve(&mut profiles, polygons.0.len())?;
                     for polygon in &polygons.0 {
                         polygon.try_exact_region()?;
                         profiles.push(NativeProfile::Retained(polygon));
                     }
                 } else {
-                    profiles.extend(
-                        source
-                            .exact_component_regions()?
-                            .iter()
-                            .map(NativeProfile::Component),
-                    );
+                    let parts = source.exact_component_regions()?;
+                    reserve(&mut profiles, parts.len())?;
+                    profiles.extend(parts.iter().map(NativeProfile::Component));
                 }
             }
             Ok(profiles)

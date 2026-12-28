@@ -41,7 +41,7 @@ pub fn split_plane_crossing_readiness(
         let features = selected_copper_features(board, selected_layers);
         let zones = NearbyCopper::new(&features, search_distance, |f| {
             f.kind == CopperKind::Zone && f.net.as_deref().is_some_and(looks_ground_net)
-        });
+        })?;
         let mut segments = 0;
         for feature in features {
             if hypersolve::work_budget::exhaustion().is_some() {
@@ -110,7 +110,7 @@ fn split_ground(
     radius: &Scalar,
 ) -> Result<Option<(crate::PcbRegion, usize)>, PcbGeometryUncertainty> {
     let mut nearby = Vec::new();
-    for (_, zone) in zones.near(feature) {
+    for (_, zone) in zones.near(feature)? {
         if region_boundaries_within(&feature.region, &zone.region, radius)? {
             nearby.push(&zone.region);
         }
@@ -149,7 +149,7 @@ pub fn return_path_proximity_readiness(
         let features = selected_copper_features(board, selected_layers);
         let grounds = NearbyCopper::new(&features, maximum_return_distance, |f| {
             f.net.as_deref().is_some_and(looks_ground_net)
-        });
+        })?;
         let mut pairs = 0;
         for feature in features {
             if hypersolve::work_budget::exhaustion().is_some() {
@@ -166,7 +166,7 @@ pub fn return_path_proximity_readiness(
                 continue;
             };
             review_finding(board, CHECK, findings, || {
-                if any_match(grounds.near(feature), |(_, ground)| {
+                if any_match(grounds.near(feature)?, |(_, ground)| {
                     pairs += 1;
                     region_boundaries_within(
                         &feature.region,

@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC spatial reservations (27 December 2026)
+
+**Keep checked candidate lists and direct residual grouping.**
+The [spatial audit](rustdoc-audit.md#hyperdrc-spatial-reservations-27-december-2026)
+reproduced six allocator aborts against `b9b280e69`. Reconsider list
+growth when measuring dense neighborhoods with many repeated cell hits.
+
+The paired release fixture checked 1,025 drills, nine uncovered squares
+and 128 apertures including a coincident pair. Findings serialized
+identically under `STRICT` and `APPROXIMATE_512`, on initial and repeat
+calls. Each run used 15 fewer allocation calls and requested 364,272
+fewer cumulative bytes. The peak increase fell from 1,036,360 to
+839,928 bytes. The live increase while holding results was unchanged.
+The counters exclude fixture construction, serialization and allocator
+overhead. Development text grew by 11,956 bytes in that probe and
+5,900 bytes in the drill benchmark. Shipped size was unmeasured.
+
+Each benchmark sample required zero findings over 200 passes on 10,003
+drills. Four alternating pairs on one CPU after the workspace build
+gave medians of 4,105.83 → 4,153.51 ms. Two earlier series overlapped
+builds and tests. Their medians were 6,116.27 → 9,684.57 ms without
+affinity and 4,917.04 → 5,724.46 ms on one CPU. Host load varied.
+The evidence archive retains all samples in `measure`, `pinned` and
+`repeat`, plus the allocation and report comparison in `pairedProbe`.
+
 ### KiCad tracks and copper reports (27 December 2026)
 
 **Keep native track construction and checked report reservations.**

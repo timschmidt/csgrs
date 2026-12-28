@@ -46,7 +46,7 @@ pub fn sensitive_return_readiness(
     const CHECK: &str = "sensitive-return-readiness";
     review_board(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
-        let guards = NearbyCopper::guards(&features, guard_distance);
+        let guards = NearbyCopper::guards(&features, guard_distance)?;
         let mut counts = GuardCounts::default();
         for feature in features {
             if hypersolve::work_budget::exhaustion().is_some() {

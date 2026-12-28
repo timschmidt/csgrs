@@ -39,7 +39,7 @@ impl<'a> Spacing<'a> {
         expansion: Scalar,
     ) -> Result<Self, crate::PcbGeometryUncertainty> {
         let parts = layer.native_profiles()?;
-        let index = NativeRegionSpatialIndex::from_profiles(&parts, name, spacing);
+        let index = NativeRegionSpatialIndex::from_profiles(&parts, name, spacing)?;
         let expanded = (0..parts.len())
             .map(|_| std::cell::OnceCell::new())
             .collect();
@@ -140,15 +140,17 @@ impl<'a> Spacing<'a> {
         severity: Severity,
         message: &str,
         findings: &mut Vec<Violation>,
-    ) {
-        let shapes = super::material_shapes(
+    ) -> Result<(), crate::PcbGeometryUncertainty> {
+        let mut shapes = Vec::new();
+        super::append_material_shapes(
             overlap,
             self.name,
             min_area,
             self.check,
             &[self.name],
             findings,
-        );
+            &mut shapes,
+        )?;
         if !shapes.is_empty() {
             findings.push(Violation::new(
                 self.check,
@@ -160,6 +162,7 @@ impl<'a> Spacing<'a> {
                 Some(message.into()),
             ));
         }
+        Ok(())
     }
 }
 
@@ -188,11 +191,12 @@ pub fn paste_aperture_spacing(
             crate::scalar::half(min_spacing),
         )?;
         let message = format!("paste apertures are closer than minimum spacing {min_spacing}");
-        for (i, nearby) in review.index.neighborhoods(min_spacing) {
+        for neighborhood in review.index.neighborhoods(min_spacing) {
+            let (i, nearby) = neighborhood?;
             let Some(overlap) = review.paste(i, nearby, min_spacing, findings) else {
                 continue;
             };
-            review.report(i, &overlap, min_area, Severity::Warning, &message, findings);
+            review.report(i, &overlap, min_area, Severity::Warning, &message, findings)?;
         }
         log::trace!(
             "{CHECK}: layer={paste_name} profiles={} buckets={} findings={}",
@@ -232,7 +236,8 @@ fn mask_pairs(
     };
     review_layers(check, &[name], |findings| {
         let review = Spacing::new(check, name, layer, &spacing, expansion)?;
-        for (i, nearby) in review.index.neighborhoods(&spacing) {
+        for neighborhood in review.index.neighborhoods(&spacing) {
+            let (i, nearby) = neighborhood?;
             for j in nearby {
                 if j <= i || !review.possible(i, j, &spacing) {
                     continue;
@@ -240,7 +245,7 @@ fn mask_pairs(
                 let Some(overlap) = record_result(findings, review.pair(i, j)) else {
                     continue;
                 };
-                review.report(i, &overlap, min_area, severity, &message, findings);
+                review.report(i, &overlap, min_area, severity, &message, findings)?;
             }
         }
         log::trace!(

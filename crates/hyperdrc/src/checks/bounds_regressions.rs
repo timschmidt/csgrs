@@ -22,17 +22,23 @@ fn coarse_unknown_bounds() -> Polygon<f64> {
 /// Keep a stored polygon eligible when its report samples miss the query and its native bounds are undecided.
 #[test]
 fn layer_index_retains_stored_polygons_with_unknown_native_bounds() {
-    let index = LayerPolygonSpatialIndex::new(&[coarse_unknown_bounds()], 0.0);
+    let index = LayerPolygonSpatialIndex::new(&[coarse_unknown_bounds()], 0.0).unwrap();
     let candidate = rect_polygon([0.94, 0.02], [0.005, 0.005], 0.0);
-    assert_eq!(index.candidates_near_polygon(&candidate, 0.0), vec![0]);
+    assert_eq!(
+        index.candidates_near_polygon(&candidate, 0.0).unwrap(),
+        vec![0]
+    );
 }
 /// Querying with undecided native bounds must retain the indexed rectangle near the omitted corner.
 #[test]
 fn layer_index_retains_candidates_for_unknown_query_bounds() {
     let index =
-        LayerPolygonSpatialIndex::new(&[rect_polygon([0.94, 0.02], [0.005, 0.005], 0.0)], 0.0);
+        LayerPolygonSpatialIndex::new(&[rect_polygon([0.94, 0.02], [0.005, 0.005], 0.0)], 0.0)
+            .unwrap();
     assert_eq!(
-        index.candidates_near_polygon(&coarse_unknown_bounds(), 0.0),
+        index
+            .candidates_near_polygon(&coarse_unknown_bounds(), 0.0)
+            .unwrap(),
         vec![0]
     );
 }
@@ -41,9 +47,11 @@ fn layer_index_retains_candidates_for_unknown_query_bounds() {
 fn layer_index_retains_failed_sources_for_required_diagnostics() {
     let failed = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0)
         .with_exact_construction_error("retained index failure");
-    let index = LayerPolygonSpatialIndex::new(&[failed], 0.0);
+    let index = LayerPolygonSpatialIndex::new(&[failed], 0.0).unwrap();
     assert_eq!(
-        index.candidates_near_polygon(&rect_polygon([100.0, 0.0], [1.0, 1.0], 0.0), 0.0),
+        index
+            .candidates_near_polygon(&rect_polygon([100.0, 0.0], [1.0, 1.0], 0.0), 0.0)
+            .unwrap(),
         vec![0]
     );
 }
@@ -63,11 +71,11 @@ fn native_grid_preserves_closed_contacts_across_scales_and_cell_boundaries() {
         rect_polygon([1.3e308, 0.0], [4e307, 1e-310], 0.0),
         rect_polygon([1.3e308, 0.0], [2e307, 1e-310], 0.0),
     ];
-    let index = LayerPolygonSpatialIndex::new(&polygons, 0.0);
+    let index = LayerPolygonSpatialIndex::new(&polygons, 0.0).unwrap();
     for radius in [0.0, 0.125, 1e300] {
         let clearance = crate::Scalar::try_from(radius).unwrap();
         for (left, polygon) in polygons.iter().enumerate() {
-            let candidates = index.candidates_near_polygon(polygon, radius);
+            let candidates = index.candidates_near_polygon(polygon, radius).unwrap();
             let left_bounds = polygon.try_bounds().unwrap().unwrap();
             for (right, other) in polygons.iter().enumerate() {
                 let right_bounds = other.try_bounds().unwrap().unwrap();
@@ -104,22 +112,27 @@ fn native_grid_retains_large_boxes_and_nonfinite_search_radii() {
         rect_polygon([100.0, 0.0], [0.1, 0.1], 0.0),
         rect_polygon([1000.0, 0.0], [0.1, 0.1], 0.0),
     ];
-    let index = LayerPolygonSpatialIndex::new(&polygons, 0.0);
+    let index = LayerPolygonSpatialIndex::new(&polygons, 0.0).unwrap();
     assert!(
         index
             .candidates_near_polygon(&polygons[1], 0.0)
+            .unwrap()
             .contains(&0)
     );
     assert_eq!(
-        index.candidates_near_polygon(&polygons[0], 0.0),
+        index.candidates_near_polygon(&polygons[0], 0.0).unwrap(),
         vec![0, 1, 2]
     );
     assert_eq!(
-        index.candidates_near_polygon(&polygons[1], f64::INFINITY),
+        index
+            .candidates_near_polygon(&polygons[1], f64::INFINITY)
+            .unwrap(),
         vec![0, 1, 2]
     );
     assert_eq!(
-        index.candidates_near_polygon(&polygons[1], f64::NAN),
+        index
+            .candidates_near_polygon(&polygons[1], f64::NAN)
+            .unwrap(),
         vec![0, 1, 2]
     );
 }

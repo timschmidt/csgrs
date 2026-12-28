@@ -73,7 +73,7 @@ fn bonding_readiness(
             let index = NativePointSpatialIndex::new(
                 ground.iter().map(|feature| &feature.location),
                 grounding_distance,
-            );
+            )?;
             let mut candidate_holes = 0;
             let mut candidate_count = 0;
             let mut exact_distance_count = 0;
@@ -100,7 +100,7 @@ fn bonding_readiness(
                     }
                     candidate_holes += 1;
                     let radius = measurements::drill_radius(&drill.diameter)? + grounding_distance;
-                    let candidates = index.candidates_near_with_radius(&drill.location, &radius);
+                    let candidates = index.candidates_near_with_radius(&drill.location, &radius)?;
                     candidate_count += candidates.len();
                     let has_ground = measurements::any_match(candidates, |other| {
                         exact_distance_count += 1;

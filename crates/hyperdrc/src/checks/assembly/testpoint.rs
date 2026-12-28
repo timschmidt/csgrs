@@ -100,7 +100,7 @@ pub fn testpoint_copper_clearance_readiness(
     const CHECK: &str = "testpoint-copper-clearance-readiness";
     review_board(board, CHECK, |violations| {
         let copper = selected_copper_features(board, selected_layers);
-        let index = NativeRegionSpatialIndex::new(copper.iter().map(|f| &f.region), clearance);
+        let index = NativeRegionSpatialIndex::new(copper.iter().map(|f| &f.region), clearance)?;
 
         let mut candidates_count = 0;
         let mut exact_count = 0;
@@ -109,12 +109,10 @@ pub fn testpoint_copper_clearance_readiness(
                 break;
             }
             let point_net = normalize_net(&point.net);
-            let mut candidates = probe::candidate_radii(point, minimum_diameter, clearance)
-                .iter()
-                .flat_map(|radius| index.candidates_near_point(&point.location, radius))
-                .collect::<Vec<_>>();
-            candidates.sort_unstable();
-            candidates.dedup();
+            let candidates = crate::checks::spatial::combined_candidates(
+                &probe::candidate_radii(point, minimum_diameter, clearance),
+                |radius| index.candidates_near_point(&point.location, radius),
+            )?;
             candidates_count += candidates.len();
             let mut radii = None;
             for other in candidates {

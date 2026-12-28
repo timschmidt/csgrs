@@ -322,7 +322,7 @@ impl EdgeRule<'_> {
             let features = selected_copper_features(board, selected_layers);
             let stitches = match self {
                 Self::Stitching(_, radius) => {
-                    Some(GroundSearch::new(&features, radius, GroundScope::Vias))
+                    Some(GroundSearch::new(&features, radius, GroundScope::Vias)?)
                 }
                 _ => None,
             };

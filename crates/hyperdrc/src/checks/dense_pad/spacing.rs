@@ -75,7 +75,7 @@ pub(super) fn dense_pad_via_spacing_readiness_with_stats(
         }
         let (pads_by_layer, vias) = dense_pad_inputs(board, selected_layers);
         let via_index =
-            NativePointSpatialIndex::new(vias.iter().map(|via| &via.location), via_search_radius);
+            NativePointSpatialIndex::new(vias.iter().map(|via| &via.location), via_search_radius)?;
 
         let mut pad_buckets = 0;
         for (layer, pads) in pads_by_layer {
@@ -94,9 +94,9 @@ pub(super) fn dense_pad_via_spacing_readiness_with_stats(
             let pad_index = NativeRegionSpatialIndex::new(
                 pads.iter().map(|pad| &pad.region),
                 min_via_clearance,
-            );
+            )?;
             pad_buckets += pad_index.bucket_count();
-            let candidates = via_index.candidates_near(&cluster.center);
+            let candidates = via_index.candidates_near(&cluster.center)?;
             stats.via_candidates += candidates.len();
             for other in candidates {
                 if hypersolve::work_budget::exhaustion().is_some() {
@@ -112,7 +112,7 @@ pub(super) fn dense_pad_via_spacing_readiness_with_stats(
                     )? {
                         return Ok(None);
                     }
-                    let candidates = pad_index.candidates_near(&via.region, min_via_clearance);
+                    let candidates = pad_index.candidates_near(&via.region, min_via_clearance)?;
                     stats.pad_candidates += candidates.len();
                     let nearest = select_below(
                         candidates.into_iter().map(|index| {
@@ -204,23 +204,25 @@ pub fn dense_pad_mask_bridge_readiness(
                 let Some(cluster) = dense_cluster_context(&pads, pitch_threshold)? else {
                     return Ok(None);
                 };
-                let index =
-                    NativeRegionSpatialIndex::new(pads.iter().map(|pad| &pad.region), min_mask_web);
-                let mut candidate_count = 0;
-                let pairs = (0..pads.len()).flat_map(|left| {
-                    index
-                        .later_candidates_near(left, min_mask_web)
-                        .into_iter()
-                        .map(move |right| (left, right))
-                });
-                let nearest = select_below(
-                    pairs.map(|(left, right)| {
-                        candidate_count += 1;
-                        region_boundary_distance(&pads[left].region, &pads[right].region)
-                            .map(|value| value.map(|value| ((left, right), value)))
-                    }),
+                let index = NativeRegionSpatialIndex::new(
+                    pads.iter().map(|pad| &pad.region),
                     min_mask_web,
-                    false,
+                )?;
+                let mut candidate_count = 0;
+                let nearest = crate::checks::spatial::with_candidate_pairs(
+                    pads.len(),
+                    |left| index.later_candidates_near(left, min_mask_web),
+                    |pairs| {
+                        select_below(
+                            pairs.map(|(left, right)| {
+                                candidate_count += 1;
+                                region_boundary_distance(&pads[left].region, &pads[right].region)
+                                    .map(|value| value.map(|value| ((left, right), value)))
+                            }),
+                            min_mask_web,
+                            false,
+                        )
+                    },
                 )?;
                 log::trace!(
                     "dense pad mask-bridge readiness: source={} layer={layer} pads={} buckets={} candidate_pairs={candidate_count} qualified={}",

@@ -99,14 +99,14 @@ impl Keepout {
                 }
             }
             let index =
-                NativeRegionSpatialIndex::new(neighbors.iter().map(|f| &f.region), distance);
+                NativeRegionSpatialIndex::new(neighbors.iter().map(|f| &f.region), distance)?;
             let mut candidates = 0;
             let mut tested = 0;
             for &source in &sources {
                 if hypersolve::work_budget::exhaustion().is_some() {
                     break;
                 }
-                let nearby = index.candidates_near_by_axis(&source.region, distance);
+                let nearby = index.candidates_near_by_axis(&source.region, distance)?;
                 candidates += nearby.len();
                 let mut selected = nearby
                     .into_iter()

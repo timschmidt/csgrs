@@ -90,7 +90,7 @@ fn review_lands(
             })
             .collect::<Vec<_>>();
         let zero = Scalar::zero();
-        let index = NativeRegionSpatialIndex::new(lands.iter().map(|land| &land.region), &zero);
+        let index = NativeRegionSpatialIndex::new(lands.iter().map(|land| &land.region), &zero)?;
         let mut measured = 0;
         let mut pairs = 0;
         for source in features
@@ -101,7 +101,7 @@ fn review_lands(
                 break;
             }
             let mut candidates = index
-                .candidates_near_by_axis(&source.region, &zero)
+                .candidates_near_by_axis(&source.region, &zero)?
                 .into_iter()
                 .map(|i| lands[i])
                 .filter(|land| source.layer == land.layer && source.net == land.net)

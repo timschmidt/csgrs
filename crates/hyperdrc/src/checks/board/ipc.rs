@@ -30,11 +30,11 @@ pub fn apply_ipc356_nets(
             let copper_index = NativePointSpatialIndex::new(
                 board.copper.iter().map(|feature| &feature.location),
                 tolerance,
-            );
+            )?;
             let drill_index = NativePointSpatialIndex::new(
                 board.drills.iter().map(|drill| &drill.location),
                 tolerance,
-            );
+            )?;
             // Borrow only proposed metadata; cloning board geometry is unnecessary.
             let mut copper_nets: Vec<Option<&str>> = vec![None; board.copper.len()];
             let mut drill_nets: Vec<Option<&str>> = vec![None; board.drills.len()];
@@ -42,7 +42,7 @@ pub fn apply_ipc356_nets(
             for point in points {
                 let named = !point.net.trim().is_empty();
                 if named {
-                    for index in copper_index.candidates_near(&point.location) {
+                    for index in copper_index.candidates_near(&point.location)? {
                         let copper = &board.copper[index];
                         if copper.net.is_some() || copper_nets[index].is_some() {
                             continue;
@@ -56,7 +56,7 @@ pub fn apply_ipc356_nets(
                         }
                     }
                 }
-                for index in drill_index.candidates_near(&point.location) {
+                for index in drill_index.candidates_near(&point.location)? {
                     let drill = &board.drills[index];
                     let needs_net = named && drill.net.is_none() && drill_nets[index].is_none();
                     let diameter = drill_diameters[index].unwrap_or(&drill.diameter);
@@ -143,13 +143,13 @@ pub fn ipc356_coverage(
         let copper_index = NativePointSpatialIndex::new(
             board.copper.iter().map(|feature| &feature.location),
             tolerance,
-        );
+        )?;
 
         for point in points {
             review_finding(board, CHECK, violations, || {
                 let mut uncertainty = None;
                 let mut has_copper = false;
-                for index in copper_index.candidates_near(&point.location) {
+                for index in copper_index.candidates_near(&point.location)? {
                     match measurements::points_within_radius(
                         &board.copper[index].location,
                         &point.location,
@@ -221,14 +221,14 @@ pub fn ipc356_drill_diameter(
         let drill_index = NativePointSpatialIndex::new(
             board.drills.iter().map(|drill| &drill.location),
             tolerance,
-        );
+        )?;
         let mut candidate_count = 0_usize;
 
         for point in points {
             let Some(ipc_diameter) = &point.diameter else {
                 continue;
             };
-            for index in drill_index.candidates_near(&point.location) {
+            for index in drill_index.candidates_near(&point.location)? {
                 candidate_count += 1;
                 review_finding(board, CHECK, violations, || {
                     let drill = &board.drills[index];

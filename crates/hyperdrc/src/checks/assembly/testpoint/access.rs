@@ -39,7 +39,7 @@ pub fn testpoint_accessibility_readiness(
             .filter(|f| copper_side(&f.layer).is_some())
             .collect::<Vec<_>>();
         let index =
-            NativePointSpatialIndex::new(features.iter().map(|f| &f.location), minimum_spacing);
+            NativePointSpatialIndex::new(features.iter().map(|f| &f.location), minimum_spacing)?;
         // Retain one slot per record so a rejected diameter cannot shift pair indices.
         let mut declared = Vec::with_capacity(points.len());
         let minimum = if points.is_empty() {
@@ -115,8 +115,7 @@ pub fn testpoint_accessibility_readiness(
                 });
             }
         }
-        spacing_findings(board, points, &declared, minimum_spacing, violations);
-        Ok(())
+        spacing_findings(board, points, &declared, minimum_spacing, violations)
     })
 }
 
@@ -196,12 +195,9 @@ fn side_parity(
         .chain(declared_radius)
         .flat_map(|radius| [radius + minimum_spacing, radius + &quarter])
         .collect::<Vec<_>>();
-    let mut candidates = radii
-        .iter()
-        .flat_map(|radius| index.candidates_near_with_radius(&point.location, radius))
-        .collect::<Vec<_>>();
-    candidates.sort_unstable();
-    candidates.dedup();
+    let candidates = crate::checks::spatial::combined_candidates(&radii, |radius| {
+        index.candidates_near_with_radius(&point.location, radius)
+    })?;
     let net = normalize_net(&point.net);
     let (same, opposite): (Vec<_>, Vec<_>) = candidates
         .into_iter()
@@ -281,27 +277,27 @@ fn spacing_findings(
     declared: &[Option<Scalar>],
     minimum_spacing: &Scalar,
     findings: &mut Vec<Violation>,
-) {
+) -> Result<(), crate::PcbGeometryUncertainty> {
     let index = NativeCircleSpatialIndex::new(
         points.iter().map(|p| (&p.location, p.diameter.as_ref())),
         minimum_spacing,
-    );
+    )?;
     let start = findings.len();
     let mut candidate_count = 0;
     let mut exact_count = 0;
     for (left_index, left) in points.iter().enumerate() {
         if hypersolve::work_budget::exhaustion().is_some() {
-            return;
+            return Ok(());
         }
         let Some(left_radius) = &declared[left_index] else {
             continue;
         };
-        let candidates = index.later_candidates_within_spacing(left_index, minimum_spacing);
+        let candidates = index.later_candidates_within_spacing(left_index, minimum_spacing)?;
         candidate_count += candidates.len();
         for right_index in candidates {
             let right = &points[right_index];
             if hypersolve::work_budget::exhaustion().is_some() {
-                return;
+                return Ok(());
             }
             let Some(right_radius) = &declared[right_index] else {
                 continue;
@@ -346,4 +342,5 @@ fn spacing_findings(
         findings.len() - start
     );
     debug_assert!(exact_count <= candidate_count);
+    Ok(())
 }

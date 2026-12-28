@@ -38,7 +38,7 @@ impl<'a> Apertures<'a> {
     /// Validate and index every source without requiring a report projection.
     fn new(name: &'a str, paste: &'a PcbRegion) -> Result<Self, PcbGeometryUncertainty> {
         let parts = paste.native_profiles()?;
-        let index = NativeRegionSpatialIndex::from_profiles(&parts, name, &Scalar::zero());
+        let index = NativeRegionSpatialIndex::from_profiles(&parts, name, &Scalar::zero())?;
         Ok(Self {
             name,
             parts,
@@ -48,10 +48,12 @@ impl<'a> Apertures<'a> {
     }
 
     /// Retain possible contact, including tangency, in source order.
-    fn near(&mut self, region: &PcbRegion) -> Vec<usize> {
-        let candidates = self.index.candidates_near_by_axis(region, &Scalar::zero());
+    fn near(&mut self, region: &PcbRegion) -> Result<Vec<usize>, PcbGeometryUncertainty> {
+        let candidates = self
+            .index
+            .candidates_near_by_axis(region, &Scalar::zero())?;
         self.candidates += candidates.len();
-        candidates
+        Ok(candidates)
     }
 
     /// Measure the regularized union of pad intersections. For windowpanes,
@@ -69,7 +71,7 @@ impl<'a> Apertures<'a> {
         let layers = [self.name, copper];
         let mut overlaps = Vec::new();
         let mut openings = Vec::new();
-        for i in self.near(island) {
+        for i in geometry_result_for_check(self.near(island), check, &layers, findings)? {
             let aperture = self.parts[i].region(self.name);
             let overlap = record_result(
                 findings,
@@ -449,10 +451,10 @@ pub fn tombstone_paste_imbalance_readiness(
             }
         }
         let centers =
-            NativePointSpatialIndex::new(pads.iter().map(|pad| &pad.center), max_pair_gap);
+            NativePointSpatialIndex::new(pads.iter().map(|pad| &pad.center), max_pair_gap)?;
         let mut pairs = 0;
         'pads: for (i, left) in pads.iter().enumerate() {
-            for j in centers.later_candidates_near(i) {
+            for j in centers.later_candidates_near(i)? {
                 if hypersolve::work_budget::exhaustion().is_some() {
                     break 'pads;
                 }
@@ -583,7 +585,7 @@ pub fn paste_via_exposure_readiness(
             {
                 continue;
             }
-            let candidates = apertures.near(&opening);
+            let candidates = apertures.near(&opening)?;
             if candidates.is_empty() {
                 continue;
             }

@@ -241,7 +241,7 @@ impl PadRule<'_> {
                 return Ok(());
             }
             let parts = openings.native_profiles()?;
-            let index = NativeRegionSpatialIndex::from_profiles(&parts, name, radius);
+            let index = NativeRegionSpatialIndex::from_profiles(&parts, name, radius)?;
             let pads = copper.native_profiles()?;
             let mut scheduled = 0usize;
             for (i, pad) in pads.into_iter().enumerate() {
@@ -262,7 +262,7 @@ impl PadRule<'_> {
                 ) {
                     continue;
                 }
-                let candidates = index.candidates_near_by_axis(&island, radius);
+                let candidates = index.candidates_near_by_axis(&island, radius)?;
                 scheduled += candidates.len();
                 let nearby = candidates.into_iter().map(|j| parts[j].region(name));
                 let (shapes, message) = match self {
@@ -297,14 +297,16 @@ impl PadRule<'_> {
                         ) else {
                             continue;
                         };
-                        let shapes = super::material_shapes(
+                        let mut shapes = Vec::new();
+                        super::append_material_shapes(
                             &missing,
                             copper_name,
                             min_area,
                             check,
                             &layers,
                             findings,
-                        );
+                            &mut shapes,
+                        )?;
                         if shapes.is_empty() {
                             continue;
                         }
@@ -443,8 +445,16 @@ pub fn solder_mask_sliver(
         else {
             return Ok(());
         };
-        let mut shapes =
-            super::material_shapes(&lost, mask_name, min_area, CHECK, &[mask_name], findings);
+        let mut shapes = Vec::new();
+        super::append_material_shapes(
+            &lost,
+            mask_name,
+            min_area,
+            CHECK,
+            &[mask_name],
+            findings,
+            &mut shapes,
+        )?;
         let fallback = shapes.is_empty() && findings.is_empty();
         if fallback {
             shapes = narrow_profiles(mask, mask_name, min_width, min_area, findings)?;

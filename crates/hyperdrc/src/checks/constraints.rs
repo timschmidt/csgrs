@@ -1437,60 +1437,61 @@ fn differential_pair_spacing_violations(
         return Vec::new();
     }
 
-    let negative_index = NativeRegionSpatialIndex::new(
-        negative_features.iter().map(|feature| &feature.region),
-        &query_spacing,
-    );
-    let negative_bounds = negative_features
-        .iter()
-        .map(|feature| native_region_bounds_scalar(&feature.region))
-        .collect::<Vec<_>>();
-    let mut exact_pair_count = 0_usize;
-    let mut observed_upper_bound = None;
-    let mut has_pair_within_max = max_spacing.is_none();
-    let mut violations = Vec::new();
+    crate::checks::run_geometry_check("net-constraint-readiness", &[], || {
+        let negative_index = NativeRegionSpatialIndex::new(
+            negative_features.iter().map(|feature| &feature.region),
+            &query_spacing,
+        )?;
+        let negative_bounds = negative_features
+            .iter()
+            .map(|feature| native_region_bounds_scalar(&feature.region))
+            .collect::<Vec<_>>();
+        let mut exact_pair_count = 0_usize;
+        let mut observed_upper_bound = None;
+        let mut has_pair_within_max = max_spacing.is_none();
+        let mut violations = Vec::new();
 
-    for positive in &positive_features {
-        let positive_bounds = native_region_bounds_scalar(&positive.region);
-        for index in negative_index.candidates_near(&positive.region, &query_spacing) {
-            let negative = negative_features[index];
-            if positive.layer != negative.layer {
-                continue;
-            }
-            if positive_bounds
-                .as_ref()
-                .zip(negative_bounds[index].as_ref())
-                .is_some_and(|(left, right)| {
-                    !exact_bounds_may_be_within(left, right, &query_spacing)
-                })
-            {
-                continue;
-            }
-            let Some(gap) = crate::checks::boundary_distance_for_check(
-                &positive.region,
-                &negative.region,
-                "net-constraint-readiness",
-                &[&positive.layer],
-                &mut violations,
-            ) else {
-                continue;
-            };
-            exact_pair_count += 1;
-            if !has_pair_within_max && observed_upper_bound.is_none() {
-                observed_upper_bound = Some(gap.clone());
-            }
-
-            if let Some(min_spacing) = min_spacing.as_ref()
-                && crate::checks::metric_cmp_for_check(
-                    &gap,
-                    min_spacing,
+        for positive in &positive_features {
+            let positive_bounds = native_region_bounds_scalar(&positive.region);
+            for index in negative_index.candidates_near(&positive.region, &query_spacing)? {
+                let negative = negative_features[index];
+                if positive.layer != negative.layer {
+                    continue;
+                }
+                if positive_bounds
+                    .as_ref()
+                    .zip(negative_bounds[index].as_ref())
+                    .is_some_and(|(left, right)| {
+                        !exact_bounds_may_be_within(left, right, &query_spacing)
+                    })
+                {
+                    continue;
+                }
+                let Some(gap) = crate::checks::boundary_distance_for_check(
+                    &positive.region,
+                    &negative.region,
                     "net-constraint-readiness",
                     &[&positive.layer],
                     &mut violations,
-                )
-                .is_some_and(|order| order.is_lt())
-            {
-                violations.push(located_finding(
+                ) else {
+                    continue;
+                };
+                exact_pair_count += 1;
+                if !has_pair_within_max && observed_upper_bound.is_none() {
+                    observed_upper_bound = Some(gap.clone());
+                }
+
+                if let Some(min_spacing) = min_spacing.as_ref()
+                    && crate::checks::metric_cmp_for_check(
+                        &gap,
+                        min_spacing,
+                        "net-constraint-readiness",
+                        &[&positive.layer],
+                        &mut violations,
+                    )
+                    .is_some_and(|order| order.is_lt())
+                {
+                    violations.push(located_finding(
                     "net-constraint-readiness",
                     Severity::Error,
                     vec![positive.layer.clone()],
@@ -1504,41 +1505,41 @@ fn differential_pair_spacing_violations(
                         min_spacing = min_spacing.diagnostic_decimal(-256),
                     ),
                 ));
-            }
-            if let Some(max_spacing) = max_spacing.as_ref()
-                && crate::checks::metric_cmp_for_check(
-                    &gap,
-                    max_spacing,
-                    "net-constraint-readiness",
-                    &[&positive.layer],
-                    &mut violations,
-                )
-                .is_some_and(|order| !order.is_gt())
-            {
-                has_pair_within_max = true;
+                }
+                if let Some(max_spacing) = max_spacing.as_ref()
+                    && crate::checks::metric_cmp_for_check(
+                        &gap,
+                        max_spacing,
+                        "net-constraint-readiness",
+                        &[&positive.layer],
+                        &mut violations,
+                    )
+                    .is_some_and(|order| !order.is_gt())
+                {
+                    has_pair_within_max = true;
+                }
             }
         }
-    }
 
-    if !has_pair_within_max
-        && let Some(max_spacing) = max_spacing.as_ref()
-        && let Some(closest) = nearest_same_layer_pair_gap(
-            &positive_features,
-            &negative_features,
-            &negative_index,
-            observed_upper_bound.as_ref(),
-            &mut violations,
-        )
-        && crate::checks::metric_cmp_for_check(
-            &closest.gap,
-            max_spacing,
-            "net-constraint-readiness",
-            &[&closest.positive.layer],
-            &mut violations,
-        )
-        .is_some_and(|order| order.is_gt())
-    {
-        violations.push(located_finding(
+        if !has_pair_within_max
+            && let Some(max_spacing) = max_spacing.as_ref()
+            && let Some(closest) = nearest_same_layer_pair_gap(
+                &positive_features,
+                &negative_features,
+                &negative_index,
+                observed_upper_bound.as_ref(),
+                &mut violations,
+            )
+            && crate::checks::metric_cmp_for_check(
+                &closest.gap,
+                max_spacing,
+                "net-constraint-readiness",
+                &[&closest.positive.layer],
+                &mut violations,
+            )
+            .is_some_and(|order| order.is_gt())
+        {
+            violations.push(located_finding(
             "net-constraint-readiness",
             Severity::Warning,
             vec![closest.positive.layer.clone()],
@@ -1552,17 +1553,18 @@ fn differential_pair_spacing_violations(
                 max_spacing = max_spacing.diagnostic_decimal(-256),
             ),
         ));
-    }
+        }
 
-    log::trace!(
-        "net-constraint differential-pair spacing readiness: pair={} positives={} negatives={} exact_pairs={} violations={}",
-        pair,
-        positive_features.len(),
-        negative_features.len(),
-        exact_pair_count,
-        violations.len()
-    );
-    violations
+        log::trace!(
+            "net-constraint differential-pair spacing readiness: pair={} positives={} negatives={} exact_pairs={} violations={}",
+            pair,
+            positive_features.len(),
+            negative_features.len(),
+            exact_pair_count,
+            violations.len()
+        );
+        Ok(violations)
+    })
 }
 
 /// Same-layer boundary distance and the source features used to locate the finding.
@@ -1586,23 +1588,29 @@ fn nearest_same_layer_pair_gap<'a>(
     violations: &mut Vec<Violation>,
 ) -> Option<DifferentialGap<'a>> {
     crate::checks::geometry_result_for_check(
-        minimum_metric(
-            positive_features
-                .iter()
-                .flat_map(|positive| {
-                    let candidates = match observed_upper_bound {
-                        Some(radius) => negative_index.candidates_near(&positive.region, radius),
-                        None => (0..negative_features.len()).collect(),
-                    };
-                    candidates
-                        .into_iter()
-                        .map(move |index| (*positive, negative_features[index]))
-                })
-                .filter(|(positive, negative)| positive.layer == negative.layer)
-                .map(|(positive, negative)| {
-                    region_boundary_distance(&positive.region, &negative.region)
-                        .map(|gap| gap.map(|gap| ((positive, negative), gap)))
-                }),
+        crate::checks::spatial::with_candidate_pairs(
+            positive_features.len(),
+            |i| match observed_upper_bound {
+                Some(radius) => {
+                    negative_index.candidates_near(&positive_features[i].region, radius)
+                }
+                None => crate::operations::collect_buffer(
+                    0..negative_features.len(),
+                    "spatial-candidates",
+                    None,
+                ),
+            },
+            |pairs| {
+                minimum_metric(
+                    pairs
+                        .map(|(i, j)| (positive_features[i], negative_features[j]))
+                        .filter(|(positive, negative)| positive.layer == negative.layer)
+                        .map(|(positive, negative)| {
+                            region_boundary_distance(&positive.region, &negative.region)
+                                .map(|gap| gap.map(|gap| ((positive, negative), gap)))
+                        }),
+                )
+            },
         ),
         "net-constraint-readiness",
         &[],

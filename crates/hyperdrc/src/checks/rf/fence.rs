@@ -34,7 +34,7 @@ pub fn rf_via_fence_readiness(
         let index = NativePointSpatialIndex::new(
             ground_vias.iter().map(|feature| &feature.location),
             fence_distance,
-        );
+        )?;
 
         let mut rf_feature_count = 0;
         let mut candidate_count = 0;
@@ -55,7 +55,7 @@ pub fn rf_via_fence_readiness(
             }
             rf_feature_count += 1;
             let candidates = index
-                .candidates_near(&feature.location)
+                .candidates_near(&feature.location)?
                 .into_iter()
                 .filter(|&other| ground_vias[other].layer == feature.layer)
                 .collect::<Vec<_>>();

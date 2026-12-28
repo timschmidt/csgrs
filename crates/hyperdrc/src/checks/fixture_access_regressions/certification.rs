@@ -329,11 +329,16 @@ fn circle_index_retains_missing_unknown_and_huge_entries() {
             .zip(&sizes)
             .map(|(p, d)| (&p.location, d.as_ref())),
         &Scalar::zero(),
-    );
-    let candidates = index.later_candidates_within_spacing(1, &Scalar::zero());
+    )
+    .unwrap();
+    let candidates = index
+        .later_candidates_within_spacing(1, &Scalar::zero())
+        .unwrap();
     assert_eq!(candidates, [2, 3, 4]);
     assert_eq!(
-        index.later_candidates_within_spacing(0, &scalar("1e400")),
+        index
+            .later_candidates_within_spacing(0, &scalar("1e400"))
+            .unwrap(),
         [1, 2, 3, 4]
     );
 }

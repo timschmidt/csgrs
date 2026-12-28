@@ -89,48 +89,50 @@ impl Spacing {
             }
             let mut candidates = 0;
             let mut tested = 0;
-            for (i, j) in candidate_pairs(&pads, clearance, check) {
-                candidates += 1;
-                if hypersolve::work_budget::exhaustion().is_some() {
-                    break;
-                }
-                let (left, right) = match self {
-                    Self::Component => (pads[i], pads[j]),
-                    Self::Connector => {
-                        if connectors[i] == connectors[j] || pads[i].net == pads[j].net {
-                            continue;
-                        }
-                        if connectors[i] {
-                            (pads[i], pads[j])
-                        } else {
-                            (pads[j], pads[i])
-                        }
+            review_pairs(&pads, clearance, check, |pairs| {
+                for (i, j) in pairs {
+                    candidates += 1;
+                    if hypersolve::work_budget::exhaustion().is_some() {
+                        break;
                     }
-                };
-                tested += 1;
-                let Some(gap) = short_gap(
-                    &left.region,
-                    &right.region,
-                    clearance,
-                    check,
-                    &left.layer,
-                    findings,
-                ) else {
-                    continue;
-                };
-                let gap = gap.diagnostic_decimal(-256);
-                let limit = clearance.diagnostic_decimal(-256);
-                let message = match self {
-                    Self::Component => format!(
-                        "large component pad proxies are {gap:#.6} apart, below assembly component spacing {limit:#.6}; review courtyard/body clearance and rework access"
-                    ),
-                    Self::Connector => format!(
-                        "likely connector pad on net {:?} is {gap:#.6} from neighboring pad, below rework clearance {limit:#.6}; review soldering iron and connector rework access",
-                        left.net
-                    ),
-                };
-                report_pair(left, right, check, message, findings);
-            }
+                    let (left, right) = match self {
+                        Self::Component => (pads[i], pads[j]),
+                        Self::Connector => {
+                            if connectors[i] == connectors[j] || pads[i].net == pads[j].net {
+                                continue;
+                            }
+                            if connectors[i] {
+                                (pads[i], pads[j])
+                            } else {
+                                (pads[j], pads[i])
+                            }
+                        }
+                    };
+                    tested += 1;
+                    let Some(gap) = short_gap(
+                        &left.region,
+                        &right.region,
+                        clearance,
+                        check,
+                        &left.layer,
+                        findings,
+                    ) else {
+                        continue;
+                    };
+                    let gap = gap.diagnostic_decimal(-256);
+                    let limit = clearance.diagnostic_decimal(-256);
+                    let message = match self {
+                        Self::Component => format!(
+                            "large component pad proxies are {gap:#.6} apart, below assembly component spacing {limit:#.6}; review courtyard/body clearance and rework access"
+                        ),
+                        Self::Connector => format!(
+                            "likely connector pad on net {:?} is {gap:#.6} from neighboring pad, below rework clearance {limit:#.6}; review soldering iron and connector rework access",
+                            left.net
+                        ),
+                    };
+                    report_pair(left, right, check, message, findings);
+                }
+            })?;
             log::trace!(
                 "{check} source={} pads={} connectors={} candidate_pairs={candidates} exact_pairs={tested} clearance={:#.6} minimum_pad_dimension={:#.6} violations={}",
                 board.source,
@@ -184,46 +186,49 @@ pub fn pad_pair_asymmetry_readiness(
         }
         let mut candidates = 0;
         let mut tested = 0;
-        for (i, j) in candidate_pairs(&pads, max_pair_gap, CHECK) {
-            candidates += 1;
-            if hypersolve::work_budget::exhaustion().is_some() {
-                break;
-            }
-            let (left, right) = (pads[i], pads[j]);
-            if left.net.is_some() && left.net == right.net {
-                continue;
-            }
-            tested += 1;
-            let ratio = || {
-                let Some(gap) = distance::region_boundary_distance(&left.region, &right.region)?
-                else {
-                    return Ok(None);
-                };
-                if distance::compare_metrics(&gap, max_pair_gap)?.is_gt() {
-                    return Ok(None);
+        review_pairs(&pads, max_pair_gap, CHECK, |pairs| {
+            for (i, j) in pairs {
+                candidates += 1;
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    break;
                 }
-                let (a, b) = if crate::scalar::try_compare(&areas[i], &areas[j])?.is_ge() {
-                    (i, j)
-                } else {
-                    (j, i)
+                let (left, right) = (pads[i], pads[j]);
+                if left.net.is_some() && left.net == right.net {
+                    continue;
+                }
+                tested += 1;
+                let ratio = || {
+                    let Some(gap) =
+                        distance::region_boundary_distance(&left.region, &right.region)?
+                    else {
+                        return Ok(None);
+                    };
+                    if distance::compare_metrics(&gap, max_pair_gap)?.is_gt() {
+                        return Ok(None);
+                    }
+                    let (a, b) = if crate::scalar::try_compare(&areas[i], &areas[j])?.is_ge() {
+                        (i, j)
+                    } else {
+                        (j, i)
+                    };
+                    let ratio = crate::scalar::try_divide(&areas[a], &areas[b])?;
+                    Ok(crate::scalar::try_compare(&ratio, max_area_ratio)?
+                        .is_gt()
+                        .then_some(ratio))
                 };
-                let ratio = crate::scalar::try_divide(&areas[a], &areas[b])?;
-                Ok(crate::scalar::try_compare(&ratio, max_area_ratio)?
-                    .is_gt()
-                    .then_some(ratio))
-            };
-            let Some(Some(area_ratio)) =
-                geometry_result_for_check(ratio(), CHECK, &[&left.layer], findings)
-            else {
-                continue;
-            };
-            let message = format!(
-                "neighboring small pads have copper area ratio {area_ratio:#.3}, above {max_area_ratio:#.3}; review two-terminal land pattern symmetry and tombstoning risk",
-                area_ratio = area_ratio.diagnostic_decimal(-256),
-                max_area_ratio = max_area_ratio.diagnostic_decimal(-256),
-            );
-            report_pair(left, right, CHECK, message, findings);
-        }
+                let Some(Some(area_ratio)) =
+                    geometry_result_for_check(ratio(), CHECK, &[&left.layer], findings)
+                else {
+                    continue;
+                };
+                let message = format!(
+                    "neighboring small pads have copper area ratio {area_ratio:#.3}, above {max_area_ratio:#.3}; review two-terminal land pattern symmetry and tombstoning risk",
+                    area_ratio = area_ratio.diagnostic_decimal(-256),
+                    max_area_ratio = max_area_ratio.diagnostic_decimal(-256),
+                );
+                report_pair(left, right, CHECK, message, findings);
+            }
+        })?;
         log::trace!(
             "{CHECK} source={} candidate_pairs={candidates} exact_pairs={tested} max_pair_gap={:#.6} max_area_ratio={:#.3} max_pad_dimension={:#.6} violations={}",
             board.source,
@@ -255,26 +260,28 @@ fn spans_meet_limit(
     .map(|excluded| !excluded)
 }
 
-/// Stream unordered pairs in board order. Keep only a single query's
-/// candidate list at a time, even when every shape box overlaps.
-fn candidate_pairs<'a>(
-    pads: &'a [&CopperFeature],
-    limit: &'a Scalar,
+/// Review unordered same-layer pairs in board order.
+/// Keep a single candidate list even if all shape boxes overlap.
+fn review_pairs(
+    pads: &[&CopperFeature],
+    limit: &Scalar,
     check: &'static str,
-) -> impl Iterator<Item = (usize, usize)> + 'a {
-    let index = NativeRegionSpatialIndex::new(pads.iter().map(|p| &p.region), limit);
+    review: impl FnOnce(&mut dyn Iterator<Item = (usize, usize)>),
+) -> Result<(), PcbGeometryUncertainty> {
+    let index = NativeRegionSpatialIndex::new(pads.iter().map(|p| &p.region), limit)?;
     log::trace!(
         "{check} pads={} buckets={}",
         pads.len(),
         index.bucket_count()
     );
-    (0..pads.len()).flat_map(move |i| {
-        index
-            .later_candidates_near(i, limit)
-            .into_iter()
-            .filter(move |&j| pads[i].layer == pads[j].layer)
-            .map(move |j| (i, j))
-    })
+    crate::checks::spatial::with_candidate_pairs(
+        pads.len(),
+        |i| index.later_candidates_near(i, limit),
+        |pairs| {
+            review(&mut pairs.filter(|&(i, j)| pads[i].layer == pads[j].layer));
+            Ok(())
+        },
+    )
 }
 
 /// Require both finite markers for a proved warning. A projection

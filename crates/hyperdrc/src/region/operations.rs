@@ -74,6 +74,24 @@ pub(crate) fn buffer<T>(
     Ok(values)
 }
 
+/// Collect a source sequence in order, reserving the lower size hint
+/// and checking growth even for iterators with an inexact hint. Failure
+/// drops the partial buffer. Element construction can allocate separately.
+pub(crate) fn collect_buffer<T>(
+    values: impl Iterator<Item = T>,
+    operation: &str,
+    source: Option<&str>,
+) -> Result<Vec<T>, PcbGeometryUncertainty> {
+    let mut result = buffer(values.size_hint().0, operation, source)?;
+    for value in values {
+        result
+            .try_reserve(1)
+            .map_err(|error| reservation_failure(operation, source, 1, error))?;
+        result.push(value);
+    }
+    Ok(result)
+}
+
 impl PcbRegion {
     /// Validate retained construction status before lending the native region to a strict operation.
     pub(crate) fn evaluate_native<T>(

@@ -465,7 +465,12 @@ Paste overhang and solder-mask expansion accept iterators of borrowed
 copper regions. Each feature keeps its source order. For erosion the
 check first joins adjacent lands so their shared seam stays inside the
 copper. Cover buffer reservation failures block the affected comparison.
-Allocations inside the geometry kernel and spatial index are separate.
+If a spatial search cannot reserve its grid or candidate list, the
+affected check reports geometry uncertainty. It cannot use a partial
+search to certify clearance. A missing finite bound keeps the feature
+eligible for native review. A refused reservation for a group of
+uncovered shapes rejects the group. Native geometry, individual
+drawings and diagnostics still allocate separately.
 
 Stencil pad-pair candidates share that enclosure grid using native centers and
 a certified upper radius. Unrepresentable projections retain candidates. The

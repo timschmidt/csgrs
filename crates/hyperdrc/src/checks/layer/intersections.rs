@@ -84,12 +84,12 @@ impl LayerPair<'_> {
                 }
                 Blocker::Offset(d) | Blocker::OuterBand(d) => d.clone(),
             };
-            let index = NativeRegionSpatialIndex::from_profiles(&blockers, layers[1], &radius);
+            let index = NativeRegionSpatialIndex::from_profiles(&blockers, layers[1], &radius)?;
             let mut shapes = Vec::new();
             let mut count = 0;
             for part in subjects {
                 let current = NativeProfile::Component(part).region(layers[0]);
-                let candidates = index.candidates_near_by_axis(&current, &radius);
+                let candidates = index.candidates_near_by_axis(&current, &radius)?;
                 if candidates.is_empty() {
                     continue;
                 }
@@ -101,9 +101,15 @@ impl LayerPair<'_> {
                 else {
                     continue;
                 };
-                shapes.extend(super::material_shapes(
-                    &overlap, layers[0], min_area, self.check, &layers, findings,
-                ));
+                super::append_material_shapes(
+                    &overlap,
+                    layers[0],
+                    min_area,
+                    self.check,
+                    &layers,
+                    findings,
+                    &mut shapes,
+                )?;
             }
             log::trace!(
                 "{}: components={} blockers={} buckets={} candidates={count}",

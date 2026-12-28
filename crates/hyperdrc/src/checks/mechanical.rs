@@ -211,7 +211,7 @@ pub fn mounting_hole_spacing_readiness(
                     .iter()
                     .map(|drill| (*drill).clone())
                     .collect::<Vec<_>>();
-                let hole_index = DrillSpatialIndex::new(&indexed_holes, minimum_edge_spacing);
+                let hole_index = DrillSpatialIndex::new(&indexed_holes, minimum_edge_spacing)?;
                 log::trace!(
                     "mounting-hole spacing readiness: source={} holes={} spatial_buckets={} minimum_edge_spacing={minimum_edge_spacing:#.6}",
                     board.source,
@@ -225,8 +225,8 @@ pub fn mounting_hole_spacing_readiness(
 
                 for left_index in 0..holes.len() {
                     let left = holes[left_index];
-                    for right_index in
-                        hole_index.later_candidates_within_spacing(left_index, minimum_edge_spacing)
+                    for right_index in hole_index
+                        .later_candidates_within_spacing(left_index, minimum_edge_spacing)?
                     {
                         candidate_count += 1;
                         let right = holes[right_index];
@@ -498,7 +498,7 @@ pub fn castellation_pitch_readiness(
                 .iter()
                 .map(|drill| (*drill).clone())
                 .collect::<Vec<_>>();
-            let hole_index = DrillSpatialIndex::new(&indexed_holes, minimum_edge_spacing);
+            let hole_index = DrillSpatialIndex::new(&indexed_holes, minimum_edge_spacing)?;
             log::trace!(
                 "castellation pitch readiness: source={} edge_holes={} spatial_buckets={} minimum_edge_spacing={minimum_edge_spacing:#.6}",
                 board.source,
@@ -512,7 +512,7 @@ pub fn castellation_pitch_readiness(
             for left_index in 0..holes.len() {
                 let left = holes[left_index];
                 for right_index in
-                    hole_index.later_candidates_within_spacing(left_index, minimum_edge_spacing)
+                    hole_index.later_candidates_within_spacing(left_index, minimum_edge_spacing)?
                 {
                     candidate_count += 1;
                     let right = holes[right_index];

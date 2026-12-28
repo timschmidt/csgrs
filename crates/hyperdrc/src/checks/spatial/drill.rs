@@ -4,7 +4,8 @@ use crate::Scalar;
 use crate::geometry::{Coord, Rect};
 use crate::kicad::DrillFeature;
 
-use super::envelope::EnvelopeSpatialIndex;
+use super::{Candidates, envelope::EnvelopeSpatialIndex};
+use crate::PcbGeometryUncertainty;
 
 /// Each circle retains its original source index. Missing or invalid diameters
 /// remain unindexed candidates; callers decide their required-field semantics.
@@ -20,18 +21,19 @@ impl NativeCircleSpatialIndex {
     pub(in crate::checks) fn new<'a>(
         circles: impl IntoIterator<Item = (&'a [Scalar; 2], Option<&'a Scalar>)>,
         nominal_spacing: &Scalar,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, PcbGeometryUncertainty> {
+        Ok(Self {
             envelopes: EnvelopeSpatialIndex::new(
-                circles
-                    .into_iter()
-                    .map(|(center, diameter)| {
+                crate::operations::collect_buffer(
+                    circles.into_iter().map(|(center, diameter)| {
                         diameter.and_then(|diameter| circle_enclosure(center, diameter))
-                    })
-                    .collect(),
+                    }),
+                    "spatial-bounds",
+                    None,
+                )?,
                 super::native_radius_upper(nominal_spacing),
-            ),
-        }
+            )?,
+        })
     }
 
     /// Count occupied grid cells for trace output.
@@ -45,12 +47,12 @@ impl NativeCircleSpatialIndex {
         &self,
         index: usize,
         spacing: &Scalar,
-    ) -> Vec<usize> {
-        self.envelopes
-            .near_index(index, super::native_radius_upper(spacing))
-            .into_iter()
-            .filter(|&other| other > index)
-            .collect()
+    ) -> Candidates {
+        let mut hits = self
+            .envelopes
+            .near_index(index, super::native_radius_upper(spacing))?;
+        hits.retain(|&other| other > index);
+        Ok(hits)
     }
 }
 
@@ -83,13 +85,16 @@ pub(in crate::checks) struct DrillSpatialIndex(
 
 impl DrillSpatialIndex {
     /// Schedule all drills in their input order using their authored diameters.
-    pub(in crate::checks) fn new(drills: &[DrillFeature], nominal_spacing: &Scalar) -> Self {
-        Self(NativeCircleSpatialIndex::new(
+    pub(in crate::checks) fn new(
+        drills: &[DrillFeature],
+        nominal_spacing: &Scalar,
+    ) -> Result<Self, PcbGeometryUncertainty> {
+        Ok(Self(NativeCircleSpatialIndex::new(
             drills
                 .iter()
                 .map(|drill| (&drill.location, Some(&drill.diameter))),
             nominal_spacing,
-        ))
+        )?))
     }
     /// Count occupied circle buckets, excluding unknown boxes.
     pub(in crate::checks) fn bucket_count(&self) -> usize {
@@ -100,7 +105,7 @@ impl DrillSpatialIndex {
         &self,
         index: usize,
         spacing: &Scalar,
-    ) -> Vec<usize> {
+    ) -> Candidates {
         self.0.later_candidates_within_spacing(index, spacing)
     }
 }

@@ -56,100 +56,102 @@ pub fn power_pad_entry_readiness(
         return Vec::new();
     }
     let features = selected_copper_features(board, selected_layers);
-    let feature_index = NativeRegionSpatialIndex::new(
-        features.iter().map(|feature| &feature.region),
-        support_distance,
-    );
-    let mut candidate_pads = 0usize;
-    let mut candidate_supports = 0usize;
-    let mut exact_supports = 0usize;
-    let mut violations = Vec::new();
+    crate::checks::run_geometry_check(CHECK, &[&board.source], || {
+        let feature_index = NativeRegionSpatialIndex::new(
+            features.iter().map(|feature| &feature.region),
+            support_distance,
+        )?;
+        let mut candidate_pads = 0usize;
+        let mut candidate_supports = 0usize;
+        let mut exact_supports = 0usize;
+        let mut violations = Vec::new();
 
-    for pad in features
-        .iter()
-        .copied()
-        .filter(|feature| feature.kind == CopperKind::Pad)
-    {
-        let Some(net) = power_net(pad) else {
-            continue;
-        };
-        candidate_pads += 1;
-        let candidates = feature_index.candidates_near(&pad.region, support_distance);
-        candidate_supports += candidates.len();
-        let mut via_count = 0usize;
-        let mut maximum_width = Scalar::zero();
-        let supported = any_match(candidates, |index| {
-            let feature = features[index];
-            if feature.layer != pad.layer
-                || feature.net != pad.net
-                || !matches!(
-                    feature.kind,
-                    CopperKind::Zone | CopperKind::Via | CopperKind::Segment
-                )
-            {
-                return Ok(false);
-            }
-            exact_supports += 1;
-            if !region_boundaries_within(&pad.region, &feature.region, support_distance)? {
-                return Ok(false);
-            }
-            match feature.kind {
-                CopperKind::Zone => Ok(true),
-                CopperKind::Via => {
-                    via_count += 1;
-                    Ok(via_count >= minimum_parallel_vias)
+        for pad in features
+            .iter()
+            .copied()
+            .filter(|feature| feature.kind == CopperKind::Pad)
+        {
+            let Some(net) = power_net(pad) else {
+                continue;
+            };
+            candidate_pads += 1;
+            let candidates = feature_index.candidates_near(&pad.region, support_distance)?;
+            candidate_supports += candidates.len();
+            let mut via_count = 0usize;
+            let mut maximum_width = Scalar::zero();
+            let supported = any_match(candidates, |index| {
+                let feature = features[index];
+                if feature.layer != pad.layer
+                    || feature.net != pad.net
+                    || !matches!(
+                        feature.kind,
+                        CopperKind::Zone | CopperKind::Via | CopperKind::Segment
+                    )
+                {
+                    return Ok(false);
                 }
-                CopperKind::Segment => {
-                    let Some(width) = minimum_bounding_dimension(&feature.region)? else {
-                        return Ok(false);
-                    };
-                    if try_compare(&width, minimum_entry_width)?.is_ge() {
-                        return Ok(true);
-                    }
-                    if try_compare(&width, &maximum_width)?.is_gt() {
-                        maximum_width = width;
-                    }
-                    Ok(false)
+                exact_supports += 1;
+                if !region_boundaries_within(&pad.region, &feature.region, support_distance)? {
+                    return Ok(false);
                 }
-                CopperKind::Pad | CopperKind::Artwork => Ok(false),
-            }
-        });
-        let warning = supported.and_then(|found| {
-            if found || try_compare(&maximum_width, minimum_entry_width)?.is_ge() {
-                return Ok(None);
-            }
-            pad.try_location_f64().map(Some)
-        });
-        let Some(Some(location)) =
-            geometry_result_for_check(warning, CHECK, &[&pad.layer], &mut violations)
-        else {
-            continue;
-        };
-        violations.push(Violation::new(
+                match feature.kind {
+                    CopperKind::Zone => Ok(true),
+                    CopperKind::Via => {
+                        via_count += 1;
+                        Ok(via_count >= minimum_parallel_vias)
+                    }
+                    CopperKind::Segment => {
+                        let Some(width) = minimum_bounding_dimension(&feature.region)? else {
+                            return Ok(false);
+                        };
+                        if try_compare(&width, minimum_entry_width)?.is_ge() {
+                            return Ok(true);
+                        }
+                        if try_compare(&width, &maximum_width)?.is_gt() {
+                            maximum_width = width;
+                        }
+                        Ok(false)
+                    }
+                    CopperKind::Pad | CopperKind::Artwork => Ok(false),
+                }
+            });
+            let warning = supported.and_then(|found| {
+                if found || try_compare(&maximum_width, minimum_entry_width)?.is_ge() {
+                    return Ok(None);
+                }
+                pad.try_location_f64().map(Some)
+            });
+            let Some(Some(location)) =
+                geometry_result_for_check(warning, CHECK, &[&pad.layer], &mut violations)
+            else {
+                continue;
+            };
+            violations.push(Violation::new(
             CHECK, Severity::Warning, vec![pad.layer.clone()], None, Vec::new(), vec![location],
             Some(format!(
                 "likely high-current pad on net {net} has no local same-net pour, only {via_count} nearby same-net via(s), and widest entry segment {maximum_width:.6} below preferred width {minimum_entry_width:.6}; review connector/regulator pad current density and copper spreading"
             )),
         ));
-    }
+        }
 
-    log::trace!(
-        "power pad entry readiness: source={} features={} buckets={} candidate_pads={} candidate_supports={} exact_support_checks={} selected_layers={} support_distance={:.6} min_width={:.6} min_vias={} violations={}",
-        board.source,
-        features.len(),
-        feature_index.bucket_count(),
-        candidate_pads,
-        candidate_supports,
-        exact_supports,
-        selected_layers.len(),
-        support_distance,
-        minimum_entry_width,
-        minimum_parallel_vias,
-        violations.len()
-    );
-    debug_assert!(exact_supports <= candidate_supports);
+        log::trace!(
+            "power pad entry readiness: source={} features={} buckets={} candidate_pads={} candidate_supports={} exact_support_checks={} selected_layers={} support_distance={:.6} min_width={:.6} min_vias={} violations={}",
+            board.source,
+            features.len(),
+            feature_index.bucket_count(),
+            candidate_pads,
+            candidate_supports,
+            exact_supports,
+            selected_layers.len(),
+            support_distance,
+            minimum_entry_width,
+            minimum_parallel_vias,
+            violations.len()
+        );
+        debug_assert!(exact_supports <= candidate_supports);
 
-    violations
+        Ok(violations)
+    })
 }
 
 /// Warn when a likely power via lacks a same-layer ground return.
@@ -172,68 +174,70 @@ pub fn power_via_return_readiness(
         .copied()
         .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
         .collect::<Vec<_>>();
-    let return_index = NativeRegionSpatialIndex::new(
-        return_features.iter().map(|feature| &feature.region),
-        return_distance,
-    );
-    let mut candidate_vias = 0usize;
-    let mut candidate_returns = 0usize;
-    let mut exact_returns = 0usize;
-    let mut violations = Vec::new();
+    crate::checks::run_geometry_check(CHECK, &[&board.source], || {
+        let return_index = NativeRegionSpatialIndex::new(
+            return_features.iter().map(|feature| &feature.region),
+            return_distance,
+        )?;
+        let mut candidate_vias = 0usize;
+        let mut candidate_returns = 0usize;
+        let mut exact_returns = 0usize;
+        let mut violations = Vec::new();
 
-    for via in features
-        .iter()
-        .copied()
-        .filter(|feature| feature.kind == CopperKind::Via)
-    {
-        let Some(net) = power_net(via) else {
-            continue;
-        };
-        candidate_vias += 1;
-        let candidates = return_index.candidates_near(&via.region, return_distance);
-        candidate_returns += candidates.len();
-        let has_return = any_match(candidates, |index| {
-            let feature = return_features[index];
-            if feature.layer != via.layer {
-                return Ok(false);
-            }
-            exact_returns += 1;
-            region_boundaries_within(&via.region, &feature.region, return_distance)
-        });
-        let warning = has_return.and_then(|found| {
-            if found {
-                return Ok(None);
-            }
-            via.try_location_f64().map(Some)
-        });
-        let Some(Some(location)) =
-            geometry_result_for_check(warning, CHECK, &[&via.layer], &mut violations)
-        else {
-            continue;
-        };
-        violations.push(Violation::new(
+        for via in features
+            .iter()
+            .copied()
+            .filter(|feature| feature.kind == CopperKind::Via)
+        {
+            let Some(net) = power_net(via) else {
+                continue;
+            };
+            candidate_vias += 1;
+            let candidates = return_index.candidates_near(&via.region, return_distance)?;
+            candidate_returns += candidates.len();
+            let has_return = any_match(candidates, |index| {
+                let feature = return_features[index];
+                if feature.layer != via.layer {
+                    return Ok(false);
+                }
+                exact_returns += 1;
+                region_boundaries_within(&via.region, &feature.region, return_distance)
+            });
+            let warning = has_return.and_then(|found| {
+                if found {
+                    return Ok(None);
+                }
+                via.try_location_f64().map(Some)
+            });
+            let Some(Some(location)) =
+                geometry_result_for_check(warning, CHECK, &[&via.layer], &mut violations)
+            else {
+                continue;
+            };
+            violations.push(Violation::new(
             CHECK, Severity::Warning, vec![via.layer.clone()], None, Vec::new(), vec![location],
             Some(format!(
                 "likely high-current via on net {net} has no parsed same-layer ground return copper within {return_distance:.6}; review power-loop area, decoupling return, and stitching intent"
             )),
         ));
-    }
+        }
 
-    log::trace!(
-        "power via return readiness: source={} candidate_vias={} return_features={} return_buckets={} candidate_returns={} exact_return_checks={} selected_layers={} return_distance={:.6} violations={}",
-        board.source,
-        candidate_vias,
-        return_features.len(),
-        return_index.bucket_count(),
-        candidate_returns,
-        exact_returns,
-        selected_layers.len(),
-        return_distance,
-        violations.len()
-    );
-    debug_assert!(exact_returns <= candidate_returns);
+        log::trace!(
+            "power via return readiness: source={} candidate_vias={} return_features={} return_buckets={} candidate_returns={} exact_return_checks={} selected_layers={} return_distance={:.6} violations={}",
+            board.source,
+            candidate_vias,
+            return_features.len(),
+            return_index.bucket_count(),
+            candidate_returns,
+            exact_returns,
+            selected_layers.len(),
+            return_distance,
+            violations.len()
+        );
+        debug_assert!(exact_returns <= candidate_returns);
 
-    violations
+        Ok(violations)
+    })
 }
 
 #[cfg(test)]

@@ -95,7 +95,15 @@ fn island_roots(
     tolerance: &Scalar,
     check: &str,
 ) -> Result<Vec<usize>, Box<Violation>> {
-    let index = NativeRegionSpatialIndex::new(pieces.iter().map(Piece::region), tolerance);
+    let failure = |error| {
+        Box::new(crate::checks::geometry_uncertainty_violation(
+            check,
+            vec![layer.to_owned()],
+            error,
+        ))
+    };
+    let index = NativeRegionSpatialIndex::new(pieces.iter().map(Piece::region), tolerance)
+        .map_err(failure)?;
     let mut seen = vec![false; pieces.len()];
     let mut roots = Vec::new();
     let mut pending = BTreeMap::new();
@@ -110,7 +118,10 @@ fn island_roots(
         stack.push(start);
         while let Some(i) = stack.pop() {
             let left = pieces[i].region();
-            for j in index.candidates_near_by_axis(left, tolerance) {
+            for j in index
+                .candidates_near_by_axis(left, tolerance)
+                .map_err(failure)?
+            {
                 if seen[j] {
                     continue;
                 }
@@ -236,7 +247,7 @@ pub fn orphaned_zone_readiness(
             .filter(|f| f.kind != CopperKind::Zone && f.net.is_some())
             .collect::<Vec<_>>();
         let index =
-            NativeRegionSpatialIndex::new(anchors.iter().map(|f| &f.region), anchor_tolerance);
+            NativeRegionSpatialIndex::new(anchors.iter().map(|f| &f.region), anchor_tolerance)?;
         let mut candidates = 0;
         for zone in features.into_iter().filter(|f| f.kind == CopperKind::Zone) {
             if hypersolve::work_budget::exhaustion().is_some() {
@@ -251,7 +262,7 @@ pub fn orphaned_zone_readiness(
                 continue;
             };
             for part in parts {
-                let nearby = index.candidates_near_by_axis(part.region(), anchor_tolerance);
+                let nearby = index.candidates_near_by_axis(part.region(), anchor_tolerance)?;
                 candidates += nearby.len();
                 let anchored = any_match(nearby, |i| {
                     let f = anchors[i];
@@ -312,7 +323,7 @@ pub fn differential_pair_return_readiness(
     const CHECK: &str = "differential-pair-return-readiness";
     review_board(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
-        let guards = NearbyCopper::guards(&features, guard_distance);
+        let guards = NearbyCopper::guards(&features, guard_distance)?;
         let mut counts = GuardCounts::default();
         for feature in features {
             if hypersolve::work_budget::exhaustion().is_some() {
