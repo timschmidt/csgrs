@@ -551,6 +551,34 @@ same family qualifications to old and new IDs.
 
 ## Polynomial arithmetic and elimination
 
+The [polynomial oracle](src/polynomial.rs) accepts nonempty
+integer coefficients in ascending order. Supply `[0]` for zero.
+The adapter trims trailing zeros before univariate construction.
+An empty input or a dense bivariate grid of the wrong shape gives
+−1. In a grid with `y_count` columns, `i * y_count + j` holds the
+coefficient of xⁱ yʲ. Use `Eliminate::X` to retain y and
+`Eliminate::Y` to retain x. Both input grids have the same shape.
+
+Degree queries return `Degree::ZeroPolynomial` or `Degree::Finite(n)`
+on success. For a linear input the adapter reads the polynomial
+mutated by CORE's square-free operation. Its return value purports
+to be a GCD and has the wrong degree on that input. Null pointers
+and invalid selectors give −1, caught native exceptions −4 and
+caught allocation failures −5. Unrepresentable array extents,
+input degree products in composition or elimination and the
+corresponding discriminant product give −6. These checks do not
+bound intermediate sizes, recursion or coefficient growth.
+CORE leaks allocations during pseudo-division. Keep runs small
+and use separate workers for allocation measurements.
+
+[Direct CORE probes R3–R6 and F1](CORE_BUG_REPORT.md#arithmetic)
+cover skipped reduction, recursive crashes, leaks, the linear GCD
+error, signed overflow and integer bound conversion.
+The [adapter tests](tests/polynomial.rs)
+require a zero remainder and resultant and a degree-one GCD for
+x² − 1 and x − 1, including padded encodings. The adapter preserves
+CORE's other resultant and discriminant discrepancies.
+
 These 12 replacements use the same [Rust closures](src/polynomial_benchmark.rs)
 for timing and allocation measurements. Each path checks the scalar or degree
 inside the loop. The adapter also converts values to decimal text for
@@ -588,8 +616,9 @@ univariate resultant, so that family remains qualified.
 The archived remainder was zero, which hid the sign of the first
 Hypersolve row. The current monic case negates that row. Hypersolve
 computes the entire chain even for this first-row observation. The same
-chain gives a GCD degree without constructing a normalized GCD. Both rows
-are labeled adapted. For nonmonic divisors the reduction scales can also
+chain gives a GCD degree without constructing a normalized GCD. Both
+comparisons use adaptations and carry a divergent-family warning
+because of the native padding defect. For nonmonic divisors the reduction scales can also
 differ. For example, dividing 2x²+1 by 2x gives 1 in CORE and −2 in the
 signed chain. The [one-shot adapter](cpp/exactcore_oracle.cpp) trims
 trailing zeros on the divisor and rejects a zero divisor with status −3.
@@ -639,12 +668,12 @@ CORE computes a Cauchy bound for total counts. Rust uses the known bound
 lower endpoint when it is a root to the Sturm count on (a,b]. Singleton
 intervals need only the endpoint check. Isolation remains an adapted
 comparison because the input representations and delivered evidence differ.
-The [one-shot oracle](src/lib.rs) accepts signed 64-bit bounds. It
+The [one-shot oracle](src/polynomial.rs) accepts signed 64-bit bounds. It
 constructs them through CORE integers because the native long constructor
 can round away low bits. Counts distinguish infinitely many roots from
 failure. On a singleton the zero polynomial has exactly one root.
 
-`polynomial_root_interval_projections` rounds each endpoint to binary64.
+`polynomial::root_interval_projections` rounds each endpoint to binary64.
 Projected containment alone cannot certify the original isolators. For
 x⁴−2(10⁹x−1)² the middle two roots even yield identical projected
 pairs. The [Sturm tests](tests/polynomial.rs) retain both observations.

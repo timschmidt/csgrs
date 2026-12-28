@@ -150,8 +150,8 @@ mod tests {
             ] {
                 assert_eq!(closed_count(&sequence, a, b, policy), expected);
                 assert_eq!(
-                    crate::polynomial_root_count_interval(&COEFFICIENTS, a, b),
-                    Ok(crate::RealRootCount::Finite(expected))
+                    crate::polynomial::root_count_interval(&COEFFICIENTS, a, b),
+                    Ok(crate::polynomial::RealRootCount::Finite(expected))
                 );
             }
         }

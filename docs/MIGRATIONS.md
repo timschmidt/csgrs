@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Polynomial comparison queries (2026-12-28)
+
+Import `exactcore_hyper_comparison::polynomial`. Replace the
+`polynomial_` prefix with `polynomial::` and call
+`polynomial::discriminant_proxy` for CORE's unnormalized
+discriminant. Move `RealRootCount`, `bivariate_eval` and
+`bivariate_resultant_eval` into the same module. Select arithmetic
+with `Binary` and the variable to remove with `Eliminate::X` or
+`Eliminate::Y`.
+
+Propagate `OracleError` for empty coefficient lists or invalid grids.
+Both degree queries now return `Result<Degree, OracleError>`.
+Handle `Degree::ZeroPolynomial` separately from `Degree::Finite(0)`
+for a nonzero constant. The corresponding C calls now take a final
+`int *degree` and return status. Read the output only on success,
+when −1 denotes zero. The [comparison guide](../crates/comparisons/INTEGRATION.md#polynomial-arithmetic-and-elimination)
+describes how the adapter handles padded divisors.
+
 ## Real comparison queries (2026-12-28)
 
 Use `exactcore_hyper_comparison::real`. Replace `expr_unary` and

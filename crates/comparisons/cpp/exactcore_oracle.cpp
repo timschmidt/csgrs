@@ -94,18 +94,37 @@ CORE::Expr integer_expression(std::int64_t value) {
         integer_expression(coordinates[2]));
 }
 
-template <typename NT>
-CORE::Polynomial<NT> polynomial(const std::int64_t *coefficients, std::size_t count) {
-    if (count == 0) {
-        return CORE::Polynomial<NT>();
+// Reject impossible spans before reading even the last coefficient.
+// The caller still owns the declared readable range.
+int coefficient_status(const std::int64_t *data, std::size_t count) {
+    if (!data || !count) return -1;
+    if (count > std::numeric_limits<int>::max() ||
+        count > std::numeric_limits<std::ptrdiff_t>::max() / sizeof(*data)) return -6;
+    return 0;
+}
+
+// CORE pseudo-division compares the original storage degree with the
+// reduced dividend. With padding, gcd and res can recurse without progress.
+std::size_t significant_count(const std::int64_t *data, std::size_t count) {
+    while (count && data[count - 1] == 0) --count;
+    return count;
+}
+
+// Only use after validating the span and removing high zero coefficients.
+CORE::Polynomial<CORE::BigInt> polynomial(const std::int64_t *data, std::size_t count) {
+    if (!count) return {};
+    std::vector<CORE::BigInt> converted(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        converted[i] = CORE::BigInt(std::to_string(data[i]));
     }
-    if (count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-        throw std::length_error("CORE polynomial coefficient count");
-    std::vector<NT> converted(count);
-    for (std::size_t index = 0; index < count; ++index) {
-        converted[index] = NT(CORE::BigInt(std::to_string(coefficients[index])));
-    }
-    return CORE::Polynomial<NT>(static_cast<int>(count - 1), &converted[0]);
+    return CORE::Polynomial<CORE::BigInt>(static_cast<int>(count - 1), converted.data());
+}
+
+// res computes m*n in signed int for parity. Successive remainders
+// decrease one degree. Composition also needs room for the constant term.
+bool degree_product_fits(std::size_t left, std::size_t right) {
+    return left <= 1 || right <= 1 ||
+           left - 1 <= (std::numeric_limits<int>::max() - 1u) / (right - 1);
 }
 
 CORE::BiPoly<CORE::BigInt> bivariate(
@@ -114,7 +133,7 @@ CORE::BiPoly<CORE::BigInt> bivariate(
     std::size_t y_count) {
     const std::size_t limit = std::numeric_limits<int>::max();
     if (x_count > limit || y_count > limit ||
-        x_count > std::numeric_limits<std::size_t>::max() / sizeof(*coefficients) / y_count)
+        x_count > std::numeric_limits<std::ptrdiff_t>::max() / sizeof(*coefficients) / y_count)
         throw std::length_error("coefficient grid");
     std::vector<CORE::Polynomial<CORE::BigInt> > rows;
     rows.reserve(y_count);
@@ -856,9 +875,10 @@ extern "C" int ec_polynomial_eval(
     std::int64_t x,
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
-        if (!coefficients || !coefficient_count) return -1;
+        if (int status = coefficient_status(coefficients, coefficient_count)) return status;
+        coefficient_count = significant_count(coefficients, coefficient_count);
         const CORE::Polynomial<CORE::BigInt> value =
-            polynomial<CORE::BigInt>(coefficients, coefficient_count);
+            polynomial(coefficients, coefficient_count);
         return publish(out, render(value.eval(CORE::BigInt(std::to_string(x)))));
     });
 }
@@ -872,17 +892,21 @@ extern "C" int ec_polynomial_binary_eval(
     std::int64_t x,
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
-        if (!left || !right || !left_count || !right_count) return -1;
-        if (right_count > static_cast<std::size_t>(std::numeric_limits<int>::max())) return -6;
-        // CORE tests the original divisor's storage degree during pseudo-division
-        // even after contracting a copy. Align both degrees and reject zero
-        // before reduceStep can be called on an empty polynomial.
-        if (operation == 3) {
-            while (right_count && right[right_count - 1] == 0) --right_count;
-            if (!right_count) return -3;
-        }
-        CORE::Polynomial<CORE::BigInt> a = polynomial<CORE::BigInt>(left, left_count);
-        const CORE::Polynomial<CORE::BigInt> b = polynomial<CORE::BigInt>(right, right_count);
+        if (operation < 0 || operation > 4) return -1;
+        if (int status = coefficient_status(left, left_count)) return status;
+        if (int status = coefficient_status(right, right_count)) return status;
+        left_count = significant_count(left, left_count);
+        right_count = significant_count(right, right_count);
+        if (operation == 3 && !right_count) return -3;
+        // Multiplication allocates degree + 1 entries. reduceStep stores
+        // the quotient monomial one power higher to make room for scale.
+        const std::size_t limit = std::numeric_limits<int>::max();
+        if (operation == 2 && left_count && right_count && left_count - 1 > limit - right_count)
+            return -6;
+        if (operation == 3 && right_count == 1 && left_count == limit) return -6;
+        if (operation == 4 && !degree_product_fits(left_count, right_count)) return -6;
+        CORE::Polynomial<CORE::BigInt> a = polynomial(left, left_count);
+        const CORE::Polynomial<CORE::BigInt> b = polynomial(right, right_count);
         CORE::Polynomial<CORE::BigInt> result;
         switch (operation) {
             case 0: result = a + b; break;
@@ -906,11 +930,11 @@ extern "C" int ec_polynomial_derivative_eval(
     std::int64_t x,
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
-        if (!coefficients || !coefficient_count) return -1;
-        CORE::Polynomial<CORE::BigInt> value =
-            polynomial<CORE::BigInt>(coefficients, coefficient_count);
-        // Repeated differentiation stays zero after exhausting the degree.
+        if (int status = coefficient_status(coefficients, coefficient_count)) return status;
+        coefficient_count = significant_count(coefficients, coefficient_count);
+        // Exhaustion follows the true degree, even on a padded constant.
         if (order >= coefficient_count) return publish(out, "0");
+        auto value = polynomial(coefficients, coefficient_count);
         for (std::uint32_t index = 0; index < order; ++index) value.differentiate();
         return publish(out, render(value.eval(CORE::BigInt(std::to_string(x)))));
     });
@@ -923,10 +947,14 @@ extern "C" int ec_polynomial_resultant(
     std::size_t right_count,
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
-        if (!left || !right || !left_count || !right_count) return -1;
+        if (int status = coefficient_status(left, left_count)) return status;
+        if (int status = coefficient_status(right, right_count)) return status;
+        left_count = significant_count(left, left_count);
+        right_count = significant_count(right, right_count);
+        if (!degree_product_fits(left_count, right_count)) return -6;
         return publish(out, render(CORE::res(
-            polynomial<CORE::BigInt>(left, left_count),
-            polynomial<CORE::BigInt>(right, right_count))));
+            polynomial(left, left_count),
+            polynomial(right, right_count))));
     });
 }
 
@@ -935,37 +963,46 @@ extern "C" int ec_polynomial_discriminant(
     std::size_t coefficient_count,
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
-        if (!coefficients || !coefficient_count) return -1;
-        return publish(out, render(CORE::disc(polynomial<CORE::BigInt>(coefficients, coefficient_count))));
+        if (int status = coefficient_status(coefficients, coefficient_count)) return status;
+        coefficient_count = significant_count(coefficients, coefficient_count);
+        if (coefficient_count && !degree_product_fits(coefficient_count, coefficient_count - 1))
+            return -6;
+        return publish(out, render(CORE::disc(polynomial(coefficients, coefficient_count))));
     });
 }
 
 extern "C" int ec_polynomial_gcd_degree(
-    const std::int64_t *left,
-    std::size_t left_count,
-    const std::int64_t *right,
-    std::size_t right_count) {
-    try {
-        return CORE::gcd(
-                   polynomial<CORE::BigInt>(left, left_count),
-                   polynomial<CORE::BigInt>(right, right_count))
-            .getTrueDegree();
-    } catch (...) {
-        return -4;
-    }
+    const std::int64_t *left, std::size_t left_count,
+    const std::int64_t *right, std::size_t right_count, int *degree) {
+    if (!degree) return -1;
+    if (int status = coefficient_status(left, left_count)) return status;
+    if (int status = coefficient_status(right, right_count)) return status;
+    left_count = significant_count(left, left_count);
+    right_count = significant_count(right, right_count);
+    // A constant divisor can require a quotient with one extra scale slot.
+    if (std::min(left_count, right_count) == 1 &&
+        std::max(left_count, right_count) == std::numeric_limits<int>::max()) return -6;
+    return checked_query([&]() {
+        const auto a = polynomial(left, left_count);
+        const auto b = polynomial(right, right_count);
+        *degree = CORE::gcd(a, b).getTrueDegree();
+        return 0;
+    });
 }
 
 extern "C" int ec_polynomial_square_free_degree(
-    const std::int64_t *coefficients,
-    std::size_t coefficient_count) {
-    try {
-        CORE::Polynomial<CORE::BigInt> value =
-            polynomial<CORE::BigInt>(coefficients, coefficient_count);
+    const std::int64_t *coefficients, std::size_t coefficient_count, int *degree) {
+    if (!degree) return -1;
+    if (int status = coefficient_status(coefficients, coefficient_count)) return status;
+    coefficient_count = significant_count(coefficients, coefficient_count);
+    return checked_query([&]() {
+        auto value = polynomial(coefficients, coefficient_count);
+        // The mutated polynomial holds the square-free part. The return
+        // value purports to be a GCD and is wrong for a linear input.
         value.sqFreePart();
-        return value.getTrueDegree();
-    } catch (...) {
-        return -4;
-    }
+        *degree = value.getTrueDegree();
+        return 0;
+    });
 }
 
 namespace {
@@ -976,14 +1013,13 @@ namespace {
 template <typename Query>
 int sturm_query(const std::int64_t *coefficients, std::size_t count,
                 int zero_result, Query query) {
-    if (!coefficients || count == 0) return -1;
-    if (count > static_cast<std::size_t>(std::numeric_limits<int>::max())) return -6;
-    while (count && coefficients[count - 1] == 0) --count;
+    if (int status = coefficient_status(coefficients, count)) return status;
+    count = significant_count(coefficients, count);
     if (count == 0) return zero_result;
     if (count == 1) return 0;
     try {
         const CORE::Sturm<CORE::BigInt> roots(
-            polynomial<CORE::BigInt>(coefficients, count));
+            polynomial(coefficients, count));
         return query(roots, count - 1);
     } catch (const std::bad_alloc &) {
         return -5;
@@ -1074,9 +1110,18 @@ extern "C" int ec_bivariate_resultant(
     std::int64_t retained_value,
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
+        if (eliminate_y != 0 && eliminate_y != 1) return -1;
         if (!left || !right || !x_count || !y_count) return -1;
         CORE::BiPoly<CORE::BigInt> a = bivariate(left, x_count, y_count);
         CORE::BiPoly<CORE::BigInt> b = bivariate(right, x_count, y_count);
+        // resX transposes the inputs and calls resY. Both use a signed
+        // product of the eliminated degrees, including for the parity test.
+        const std::size_t axis = eliminate_y ? y_count : x_count;
+        if (!degree_product_fits(axis, axis)) {
+            const int m = eliminate_y ? a.getTrueYdegree() : a.getXdegree();
+            const int n = eliminate_y ? b.getTrueYdegree() : b.getXdegree();
+            if (!degree_product_fits(m + 1, n + 1)) return -6;
+        }
         const CORE::Polynomial<CORE::BigInt> resultant =
             eliminate_y ? CORE::resY(a, b) : CORE::resX(a, b);
         return publish(out, render(resultant.eval(CORE::BigInt(std::to_string(retained_value)))));

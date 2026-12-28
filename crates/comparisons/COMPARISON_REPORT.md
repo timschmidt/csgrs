@@ -85,8 +85,8 @@ There is a substantial, useful common kernel. exactCore and Hyper agree througho
 the tested domains for normalized rational text, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 40 match
-directly, 8 match through explicit adapters, 16 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 38 match
+directly, 8 match through explicit adapters, 18 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -116,9 +116,9 @@ The historical counterexample table below identifies later changes in test statu
 | Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
 | Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 40 (61.5% of all rows) |
+| Direct matches | 38 (58.5% of all rows) |
 | Adapted/convention matches | 8 (12.3%) |
-| Known divergences | 16 (24.6%) |
+| Known divergences | 18 (27.7%) |
 | Unsafe blocked family | 1 (1.5%) |
 | Native exactCore C ABI entry points | 68 (57 oracle + 11 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
@@ -129,8 +129,8 @@ The historical counterexample table below identifies later changes in test statu
 tables, property domains, degeneracies, and witnesses actually exercised. It is
 strong differential evidence, not a proof for every possible input. “Adapted”
 means the mathematical information overlaps but an intentional convention,
-precondition, output normalization or composition of primitives differs. “Divergent” means a concrete safe
-counterexample is preserved. “Blocked” means running the pair would be unsound or
+precondition, output normalization or composition of primitives differs. “Divergent” means a concrete counterexample is preserved.
+Process failures use isolated native probes. “Blocked” means running the pair would be unsound or
 the crate cannot currently be built without changing the subjects under audit.
 
 ## Scope: what “exhaustive” means
@@ -425,12 +425,12 @@ uses 128 cases in addition to deterministic identities.
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
 | `polynomial-evaluation` | matched | `Polynomial::eval` | `Real::eval_poly` | Exact integer/rational evaluation and randomized cases agree |
-| `polynomial-binary` | matched | add, subtract, multiply, compose and pseudo-remainder | coefficient arithmetic and first subresultant remainder | Arithmetic, composition and sign-corrected monic remainders agree at the tested sites. Nonmonic reduction scales can differ |
+| `polynomial-binary` | divergent | add, subtract, multiply, compose and pseudo-remainder | coefficient arithmetic and first subresultant remainder | Raw CORE can skip reduction on a padded divisor. The adapter trims high zeros. Nonmonic reduction scales can differ |
 | `polynomial-derivative` | matched | nth derivative | iterated coefficient differentiation | Orders through degree exhaustion agree |
 | `polynomial-resultant` | divergent | `res(p,q)` | standard `resultant_univariate_polynomials` | Negation agrees on the tested linear pairs. For x³+2 and x² the bridge gives magnitude 2 and the defining root product gives 4 |
 | `constant-resultant` | divergent | exactCore constant-polynomial base case | standard resultant convention | For x²−2 and 3 the bridge returns 3 and the standard resultant is 9 |
 | `polynomial-discriminant` | divergent | `disc()` cheap resultant proxy | standard normalized discriminant | exactCore omits the conventional sign and division by the leading coefficient |
-| `polynomial-gcd` | matched | polynomial GCD degree | terminal subresultant-chain degree | Shared-factor and coprime cases agree |
+| `polynomial-gcd` | divergent | polynomial GCD degree | terminal subresultant-chain degree | A padded linear divisor crashed the raw GCD. Degree queries on normalized operands agree on the samples |
 | `polynomial-square-free` | matched | `sqFreePart` degree | `square_free_part` | Repeated-root factor cases agree |
 | `polynomial-root-count` | matched | total Sturm root count | `UnivariateSturmSequence` on the known Cauchy bounds | Both count three roots of (x−1)(x−2)(x−3) |
 | `polynomial-interval-count` | matched | closed Sturm count | half-open Sturm count plus the lower root when present | Cases include both endpoints, singleton intervals and nonroots |
@@ -585,9 +585,18 @@ the observations remain reviewable even though that checkout has no commit ID.
     probes timed out during construction. See [E1](CORE_BUG_REPORT.md#arithmetic)
     and the active `arccosine_half_angle_avoids_recursion` regression.
 
+17. **Pseudo-remainder with padding.** For x² − 1 divided by x − 1,
+    three high zero coefficients on the divisor change the raw
+    remainder from zero to x² − 1. The comparison adapter removes
+    padding before construction. See [R3](CORE_BUG_REPORT.md#arithmetic).
+18. **GCD with padding.** The same inputs crashed the recursive
+    GCD in either order and the resultant with the linear divisor
+    second. The active `trailing_zeros_preserve_polynomial_reduction`
+    regression checks both orders on normalized inputs.
+
 ### Unsafe blocked path
 
-17. **Coplanar 3D clipping lifetime — critical.** In
+19. **Coplanar 3D clipping lifetime — critical.** In
     `ext/geom3d/triangle3d.cpp:299-317`, the one-point result of coplanar
     segment/triangle clipping returns `plg2[0]`, a pointer into a local `Polygon3d`.
     `Polygon3d::~Polygon3d()` frees that point as the function returns. The shared
@@ -600,7 +609,7 @@ the observations remain reviewable even though that checkout has no commit ID.
 ### Source-only exactCore hazards outside the differential count
 
 These observations were found while tracing the compared implementations. They
-are not included among the 16 divergent rows because the harness has no safe,
+are not included among the 18 divergent rows because the harness has no safe,
 same-contract pair for them. They have not been repaired in either subject tree.
 
 - **`Circle2d` object lifetime and initialization.** In

@@ -12,8 +12,9 @@ A separate allocation probe found a reference count of 1 for two owners.
 Three separate template instantiations failed to compile. Two
 invalid-input probes exited the calling process. Separate probes
 timed out on four arccosines and observed a zero sign with an
-escape warning on a positive logarithm. The table IDs
-match the program output. The counts include the contract questions
+escape warning on a positive logarithm. The polynomial probes
+cover padding, ownership, integer conversion and signed overflow.
+The table IDs match the program output. The counts include the contract questions
 below. All results refer to the pinned revision.
 
 ## Arithmetic
@@ -38,6 +39,56 @@ nonzero divisor is insufficient.
 constant cases return a signed coefficient. The comment above
 `res` specifies a power of the coefficient. A sign convention
 alone cannot explain either magnitude.
+
+**R3. Padded divisor.** Divide x² − 1 by x − 1, supplied as
+ascending coefficients (−1, 1, 0, 0, 0). On ordinary unpadded
+input the quotient has degree one and the remainder is zero.
+With padding the quotient has degree −1 and the remainder still
+has degree two. Both scale factors are one. The same padded pair
+caused SIGSEGV in separate `gcd` and `res` calls. Their expected
+results are a degree-one GCD and a zero resultant.
+
+In `inc/CORE/poly/Poly.h:680–701`, `pseudoRemainder` contracts
+a copy but tests the original divisor's storage degree. Here it
+returns before the first reduction. The recursive GCD and resultant
+can then repeat without reducing the true degree. Using
+`tmpB.degree()` for the guard and the loop would also detect a
+padded zero divisor before indexing its contracted coefficients.
+
+**R4. Pseudo-division allocations.** LeakSanitizer found leaked
+storage in one unpadded division. The scale initialization at
+`Poly.h:683` dereferences a freshly allocated one and loses the
+pointer. Assigning the value directly would remove that allocation.
+The trace also includes coefficient storage through `contract()`
+and `reduceStep()`. When contraction sets the degree to −1,
+the pointer overload of `set` in `PolyBase.h:115–134` skips
+deleting the previous array. The destructor also skips deletion
+at this degree. The reproducer returns normally from the call
+with both polynomials on the stack.
+
+**R5. Linear square-free part.** For x − 1 the mutated polynomial
+has the expected degree one. The returned GCD has degree one too.
+The contract at `Poly.h:1450–1467` describes the return value as
+gcd(p, p′), which here is a unit. The early return for degree ≤ 1
+returns the polynomial itself.
+
+**R6. Signed overflow in resultants.** Use the two monomials of
+degrees 46,341 and 46,342 in ascending degree order, in x for
+`res` or in y for `resY`. The common root at zero implies a
+zero resultant in each case. GCC's signed overflow sanitizer
+stops in the argument swap at `Poly.h:1549` and `Curves.tcc:1466`
+respectively. The degrees each fit in `int`, but their product
+does not. For a parity check on nonnegative degrees, testing
+whether both degrees are odd avoids the multiplication.
+
+**F1. Integer bound conversion on LP64.** Constructing a
+`BigFloat` from the signed long 4,294,967,297 gives 4,294,967,296.
+The constructor explicitly defaults to `INT_PREC` (32 bits on
+this machine) in `inc/CORE/BigFloat.h:70,100–105`. A singleton
+Sturm query for the root of x − 4,294,967,297 consequently returns
+zero roots. Converting through `BigInt` retains the integer and
+the same query returns one. Would you consider a full-width default
+for long inputs, or documenting the consequence for bounds?
 
 **V1.** In the same linear algebra header, GCC finds two
 `dotProduct` candidates at lines 91 and 364. The friend declaration
@@ -193,7 +244,10 @@ constructor probes separately because the process exits inside
 CORE. Run the angle and log probes in a scratch directory on Linux.
 The angle loop uses GNU timeout and a 512 MiB address-space limit.
 Exit 124 records a timeout. The timeout and log observations are
-separate from the serial check count. The last three commands should compile on a corrected build.
+separate from the serial check count. Run each polynomial probe
+separately too. The two padded recursive calls can crash on this
+revision. The leak check uses GCC on Linux. The last three commands
+should compile on a corrected build.
 
 ```bash
 ./core-check
@@ -205,6 +259,17 @@ for x in 4/5 -4/5 -1 1; do
   echo "$x exit $?"
 done
 ./core-check log-sign
+./core-check division
+./core-check padded
+./core-check linear
+./core-check integer-bound
+(ulimit -c 0; ulimit -v 524288; timeout -k 1 3 ./core-check padded-gcd)
+(ulimit -c 0; ulimit -v 524288; timeout -k 1 3 ./core-check padded-res)
+g++ "${flags[@]}" -O1 -g -fsanitize=leak -fno-omit-frame-pointer core.cpp "${sources[@]}" -lmpfr -lgmp -o leak-check
+./leak-check division
+g++ "${flags[@]}" -O1 -g -fsanitize=signed-integer-overflow -fno-sanitize-recover=signed-integer-overflow core.cpp "${sources[@]}" -lmpfr -lgmp -o degree-check
+./degree-check res-degree
+./degree-check resY-degree
 g++ "${flags[@]}" -DCHECK_COPY core.cpp "${sources[@]}" -lmpfr -lgmp -o copy-check
 ./copy-check
 g++ "${flags[@]}" -DCHECK_DOT -fsyntax-only core.cpp
@@ -218,12 +283,15 @@ g++ "${flags[@]}" -DCHECK_POLAR_EQUAL -fsyntax-only core.cpp
 #include <new>
 #include <string>
 #include <iostream>
+#include <vector>
 #include <CORE/CORE.h>
 #include <CORE/ComplexT.h>
 #include <CORE/geometry2d.h>
 #include <CORE/geometry3d.h>
 #include <CORE/linearAlgebraT.h>
 #include <CORE/poly/Poly.h>
+#include <CORE/poly/Curves.h>
+#include <CORE/poly/Sturm.h>
 #undef double
 #undef long
 
@@ -280,6 +348,61 @@ int main(int argc, char** argv) {
     VectorT<CORE::Expr> v(3);
     (void)v.norm();
 #endif
+    if (argc == 2) {
+        const std::string key(argv[1]);
+        if (key == "res-degree" || key == "resY-degree") {
+            constexpr int m = 46341;
+            if (key == "res-degree") {
+                std::vector<Z> v(m + 2);
+                v[m] = 1;
+                P p(m, v.data());
+                v[m] = 0;
+                v[m + 1] = 1;
+                P q(m + 1, v.data());
+                std::cout << "R6 resultant " << CORE::res(p,q) << std::endl;
+            } else {
+                std::vector<P> v(m + 2);
+                v[m] = P::Unity();
+                CORE::BiPoly<Z> p(v);
+                v[m] = P();
+                v[m + 1] = P::Unity();
+                CORE::BiPoly<Z> q(v);
+                std::cout << "R6 degree " << CORE::resY(p,q).getTrueDegree() << std::endl;
+            }
+            return 0;
+        }
+        if (key == "integer-bound" && sizeof(long) >= 8) {
+            const long n = static_cast<long>(4294967297LL);
+            const CORE::BigFloat rounded(n), exact{Z(n)};
+            Z coeff[] = {-n, 1};
+            const CORE::Sturm<Z> roots(P(1, coeff));
+            std::cout << "F1 long " << roots.numberOfRoots(rounded, rounded)
+                      << " BigInt " << roots.numberOfRoots(exact, exact) << std::endl;
+            return 0;
+        }
+        if (key == "integer-bound") return 2;
+        if (key == "division" || key == "linear" || key == "padded" ||
+            key == "padded-gcd" || key == "padded-res") {
+            Z a[] = {-1, 0, 1}, b[] = {-1, 1, 0, 0, 0};
+            P p(2, a), q(key.find("padded") == 0 ? 4 : 1, b);
+            if (key == "padded-gcd") {
+                std::cout << CORE::gcd(p,q).getTrueDegree() << std::endl;
+            } else if (key == "padded-res") {
+                std::cout << CORE::res(p,q) << std::endl;
+            } else if (key == "linear") {
+                const P g = q.sqFreePart();
+                std::cout << "R5 GCD degree " << g.getTrueDegree()
+                          << " remaining " << q.getTrueDegree() << std::endl;
+            } else {
+                Z scale;
+                const P quotient = p.pseudoRemainder(q, scale);
+                std::cout << "R3 quotient " << quotient.getTrueDegree()
+                          << " remainder " << p.getTrueDegree()
+                          << " scale " << scale << std::endl;
+            }
+            return 0;
+        }
+    }
     if (argc == 3 && std::string(argv[1]) == "acos") {
         const CORE::Expr x(R{argv[2]});
         std::cout << "E1 constructing acos " << argv[2] << std::endl;

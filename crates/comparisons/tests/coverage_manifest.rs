@@ -396,6 +396,9 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         }
         // These active regressions check the distinct outcomes directly.
         let active_witness = match identifier.as_str() {
+            "polynomial-binary" | "polynomial-gcd" => {
+                Some("trailing_zeros_preserve_polynomial_reduction")
+            }
             "real-unary" => Some("arccosine_half_angle_avoids_recursion"),
             "rational-unary" => Some("negative_reciprocal_needs_normalization"),
             "path-contained-segment" => {
@@ -469,6 +472,8 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         "segment-relations-3d",
         "plane-relations-3d",
         "triangle-relations-3d",
+        "polynomial-binary",
+        "polynomial-gcd",
         "polynomial-resultant",
         "constant-resultant",
         "polynomial-discriminant",
@@ -575,7 +580,18 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
             "ec_rational_parts" => &["rational::parts"],
             "ec_complex_binary" => &["complex::binary"],
             "ec_complex_norm_squared" => &["complex::norm_squared"],
-            "ec_bivariate_resultant" => &["bivariate_resultant_eval"],
+            "ec_polynomial_eval" => &["polynomial::eval"],
+            "ec_polynomial_binary_eval" => &["polynomial::binary_eval"],
+            "ec_polynomial_derivative_eval" => &["polynomial::derivative_eval"],
+            "ec_polynomial_resultant" => &["polynomial::resultant"],
+            "ec_polynomial_discriminant" => &["polynomial::discriminant_proxy"],
+            "ec_polynomial_gcd_degree" => &["polynomial::gcd_degree"],
+            "ec_polynomial_square_free_degree" => &["polynomial::square_free_degree"],
+            "ec_polynomial_root_count" => &["polynomial::root_count"],
+            "ec_polynomial_root_count_interval" => &["polynomial::root_count_interval"],
+            "ec_polynomial_root_interval_projections" => &["polynomial::root_interval_projections"],
+            "ec_bivariate_eval" => &["polynomial::bivariate_eval"],
+            "ec_bivariate_resultant" => &["polynomial::bivariate_resultant_eval"],
             "ec_triangle3_relation" => &[
                 "triangles::coplanar",
                 "triangles::reports_containment",

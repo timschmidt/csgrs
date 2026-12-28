@@ -23,15 +23,11 @@ use exactcore_hyper_comparison::metrics::{
 use exactcore_hyper_comparison::rational_benchmark::RATIONAL_BENCHMARKS;
 use exactcore_hyper_comparison::vector_benchmark::{self as vectors, VECTOR_PROJECTIONS};
 use exactcore_hyper_comparison::{
-    RELATION_BENCHMARKS, RealRootCount, TriangleBenchmark, bivariate_eval,
-    bivariate_resultant_eval, cubic_benchmark, determinant_benchmark as checks,
+    RELATION_BENCHMARKS, TriangleBenchmark, cubic_benchmark, determinant_benchmark as checks,
     determinants::{
         determinant2_projection, determinant3_projection, incircle2, orientation2, orientation3,
     },
-    polynomial_binary_eval, polynomial_derivative_eval, polynomial_discriminant, polynomial_eval,
-    polynomial_gcd_degree, polynomial_resultant, polynomial_root_count,
-    polynomial_root_count_interval, polynomial_root_interval_projections,
-    polynomial_square_free_degree,
+    polynomial::{self, Binary, Degree, Eliminate, RealRootCount},
 };
 use hyperlattice::Point3;
 use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
@@ -379,14 +375,14 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "polynomial.horner_at_7",
-        checked(|| polynomial_eval(&left, 7).unwrap(), "120".to_owned()),
+        checked(|| polynomial::eval(&left, 7).unwrap(), "120".to_owned()),
         poly::evaluate(),
     );
     pair(
         criterion,
         "polynomial.sum_at_7",
         checked(
-            || polynomial_binary_eval(0, &left, &right, 7).unwrap(),
+            || polynomial::binary_eval(Binary::Add, &left, &right, 7).unwrap(),
             "150".to_owned(),
         ),
         poly::sum(),
@@ -395,7 +391,7 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.difference_at_7",
         checked(
-            || polynomial_binary_eval(1, &left, &right, 7).unwrap(),
+            || polynomial::binary_eval(Binary::Subtract, &left, &right, 7).unwrap(),
             "90".to_owned(),
         ),
         poly::difference(),
@@ -404,7 +400,7 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.product_at_7",
         checked(
-            || polynomial_binary_eval(2, &left, &right, 7).unwrap(),
+            || polynomial::binary_eval(Binary::Multiply, &left, &right, 7).unwrap(),
             "3600".to_owned(),
         ),
         poly::product(),
@@ -413,7 +409,7 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.monic_remainder_at_7",
         checked(
-            || polynomial_binary_eval(3, &left, &poly::DIVISOR, 7).unwrap(),
+            || polynomial::binary_eval(Binary::PseudoRemainder, &left, &poly::DIVISOR, 7).unwrap(),
             "70".to_owned(),
         ),
         poly::remainder(),
@@ -422,7 +418,7 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.composition_at_7",
         checked(
-            || polynomial_binary_eval(4, &left, &right, 7).unwrap(),
+            || polynomial::binary_eval(Binary::Compose, &left, &right, 7).unwrap(),
             "21924".to_owned(),
         ),
         poly::composition(),
@@ -431,7 +427,7 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.second_derivative_at_7",
         checked(
-            || polynomial_derivative_eval(&left, 2, 7).unwrap(),
+            || polynomial::derivative_eval(&left, 2, 7).unwrap(),
             "30".to_owned(),
         ),
         poly::second_derivative(),
@@ -440,7 +436,7 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.shared_factor_resultant",
         checked(
-            || polynomial_resultant(&left, &right).unwrap(),
+            || polynomial::resultant(&left, &right).unwrap(),
             "0".to_owned(),
         ),
         poly::shared_factor_resultant(),
@@ -449,7 +445,7 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.cubic_discriminant",
         || {
-            let value = polynomial_discriminant(&left).unwrap();
+            let value = polynomial::discriminant_proxy(&left).unwrap();
             assert_eq!(value, "4");
             value
         },
@@ -458,20 +454,26 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "polynomial.gcd_degree",
-        checked(|| polynomial_gcd_degree(&left, &right), 2),
+        checked(
+            || polynomial::gcd_degree(&left, &right).unwrap(),
+            Degree::Finite(2),
+        ),
         poly::gcd_degree(),
     );
     pair(
         criterion,
         "polynomial.square_free_degree",
-        checked(|| polynomial_square_free_degree(&poly::REPEATED), 2),
+        checked(
+            || polynomial::square_free_degree(&poly::REPEATED).unwrap(),
+            Degree::Finite(2),
+        ),
         poly::square_free_degree(POLICY),
     );
     pair(
         criterion,
         "polynomial.sturm_total",
         || {
-            let count = polynomial_root_count(&left).unwrap();
+            let count = polynomial::root_count(&left).unwrap();
             assert_eq!(count, RealRootCount::Finite(3));
             count
         },
@@ -481,7 +483,7 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.sturm_closed_1_2",
         || {
-            let count = polynomial_root_count_interval(&left, 1, 2).unwrap();
+            let count = polynomial::root_count_interval(&left, 1, 2).unwrap();
             assert_eq!(count, RealRootCount::Finite(2));
             count
         },
@@ -491,7 +493,7 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "polynomial.isolate_cubic",
         || {
-            let intervals = polynomial_root_interval_projections(&left).unwrap();
+            let intervals = polynomial::root_interval_projections(&left).unwrap();
             assert_eq!(intervals.len(), 3);
             for (i, &[lower, upper]) in intervals.iter().enumerate() {
                 assert!(lower.is_finite() && upper.is_finite());
@@ -509,7 +511,7 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         criterion,
         "bivariate.difference_at_3_7",
         checked(
-            || bivariate_eval(&poly::DIFFERENCE, 2, 2, 3, 7).unwrap(),
+            || polynomial::bivariate_eval(&poly::DIFFERENCE, 2, 2, 3, 7).unwrap(),
             "4".to_owned(),
         ),
         poly::bivariate_value(),
@@ -519,8 +521,15 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         "bivariate.eliminate_second_at_7",
         checked(
             || {
-                bivariate_resultant_eval(true, &poly::DIFFERENCE, &poly::SUM_MINUS_ONE, 2, 2, 7)
-                    .unwrap()
+                polynomial::bivariate_resultant_eval(
+                    Eliminate::Y,
+                    &poly::DIFFERENCE,
+                    &poly::SUM_MINUS_ONE,
+                    2,
+                    2,
+                    7,
+                )
+                .unwrap()
             },
             "13".to_owned(),
         ),

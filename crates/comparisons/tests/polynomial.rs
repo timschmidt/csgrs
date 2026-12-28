@@ -1,12 +1,9 @@
 //! Cross-check exact polynomial arithmetic, elimination and real-root isolation against exactCorelib.
 //! Ignored witnesses exercise the standard resultant and discriminant conventions.
 
-use exactcore_hyper_comparison::{
+use exactcore_hyper_comparison::polynomial::{
+    self, Binary, Degree, Eliminate,
     RealRootCount::{Finite, Infinite},
-    bivariate_eval, bivariate_resultant_eval, polynomial_binary_eval, polynomial_derivative_eval,
-    polynomial_discriminant, polynomial_eval, polynomial_gcd_degree, polynomial_resultant,
-    polynomial_root_count, polynomial_root_count_interval, polynomial_root_interval_projections,
-    polynomial_square_free_degree,
 };
 use hyperlimit::PredicatePolicy;
 use hyperreal::{Rational, Real};
@@ -121,17 +118,17 @@ fn evaluation_addition_subtraction_multiplication_and_composition_match() {
 
     for (left, right, x) in tables {
         assert_core_equals_real(
-            polynomial_eval(&left, x).unwrap(),
+            polynomial::eval(&left, x).unwrap(),
             &eval_i64(&left, x),
             "polynomial evaluation",
         );
         for (operation, coefficients, name) in [
-            (0, add(&left, &right), "addition"),
-            (1, subtract(&left, &right), "subtraction"),
-            (2, multiply(&left, &right), "multiplication"),
+            (Binary::Add, add(&left, &right), "addition"),
+            (Binary::Subtract, subtract(&left, &right), "subtraction"),
+            (Binary::Multiply, multiply(&left, &right), "multiplication"),
         ] {
             assert_core_equals_real(
-                polynomial_binary_eval(operation, &left, &right, x).unwrap(),
+                polynomial::binary_eval(operation, &left, &right, x).unwrap(),
                 &eval_i64(&coefficients, x),
                 name,
             );
@@ -140,7 +137,7 @@ fn evaluation_addition_subtraction_multiplication_and_composition_match() {
         let inner = eval_i64(&right, x);
         let composed = Real::eval_poly(&reals(&left), &inner);
         assert_core_equals_real(
-            polynomial_binary_eval(4, &left, &right, x).unwrap(),
+            polynomial::binary_eval(Binary::Compose, &left, &right, x).unwrap(),
             &composed,
             "Horner composition",
         );
@@ -155,7 +152,7 @@ fn iterated_derivatives_match() {
         for x in [-4, -1, 0, 2, 9] {
             let expected = eval_i64(&derivative(coefficients.to_vec(), order), x);
             assert_core_equals_real(
-                polynomial_derivative_eval(&coefficients, order, x).unwrap(),
+                polynomial::derivative_eval(&coefficients, order, x).unwrap(),
                 &expected,
                 &format!("derivative order {order} at {x}"),
             );
@@ -179,7 +176,7 @@ fn pseudo_remainder_value_matches_hypersolve_chain_first_step() {
             // hypersolve stores the negated pseudo-remainder as the next PRS row.
             let expected = -Real::eval_poly(signed_hyper_remainder, &real(x));
             assert_core_equals_real(
-                polynomial_binary_eval(3, &left, &right, x).unwrap(),
+                polynomial::binary_eval(Binary::PseudoRemainder, &left, &right, x).unwrap(),
                 &expected,
                 "pseudo-remainder",
             );
@@ -198,7 +195,7 @@ fn univariate_resultants_match_after_the_documented_argument_orientation() {
     ];
 
     for (left, right) in cases {
-        let core = polynomial_resultant(&left, &right).unwrap();
+        let core = polynomial::resultant(&left, &right).unwrap();
         let hyper = resultant_univariate_polynomials(&reals(&left), &reals(&right), -128)
             .unwrap()
             .resultant;
@@ -221,8 +218,8 @@ fn gcd_and_square_free_degrees_match() {
         let hyper =
             subresultant_chain_univariate_polynomials(&reals(&left), &reals(&right), -128).unwrap();
         assert_eq!(
-            polynomial_gcd_degree(&left, &right),
-            hyper.last_nonzero_degree as i32,
+            polynomial::gcd_degree(&left, &right),
+            Ok(Degree::Finite(hyper.last_nonzero_degree)),
             "GCD degree for {left:?}, {right:?}",
         );
     }
@@ -236,8 +233,8 @@ fn gcd_and_square_free_degrees_match() {
     for coefficients in square_free_cases {
         let hyper = square_free_part(reals(&coefficients), PredicatePolicy::STRICT).unwrap();
         assert_eq!(
-            polynomial_square_free_degree(&coefficients),
-            hyper.len() as i32 - 1,
+            polynomial::square_free_degree(&coefficients),
+            Ok(Degree::Finite(hyper.len() - 1)),
             "square-free degree for {coefficients:?}",
         );
     }
@@ -274,12 +271,12 @@ fn sturm_root_counts_and_isolating_intervals_match() {
         );
         assert_eq!(report.intervals.len(), expected_distinct_roots);
         assert_eq!(
-            polynomial_root_count(&coefficients),
+            polynomial::root_count(&coefficients),
             Ok(Finite(expected_distinct_roots)),
             "root count for {coefficients:?}",
         );
 
-        let core_intervals = polynomial_root_interval_projections(&coefficients).unwrap();
+        let core_intervals = polynomial::root_interval_projections(&coefficients).unwrap();
         assert_eq!(core_intervals.len(), report.intervals.len());
         for [lower, upper] in core_intervals {
             assert!(lower <= upper && lower.is_finite() && upper.is_finite());
@@ -302,7 +299,7 @@ fn sturm_integer_interval_counts_match_hyper_open_interval_certification() {
     let coefficients = [-2, 0, 1];
     for (lower, upper, count) in [(-4, -2, 0), (-2, 0, 1), (0, 2, 1), (-4, 4, 2)] {
         assert_eq!(
-            polynomial_root_count_interval(&coefficients, lower, upper),
+            polynomial::root_count_interval(&coefficients, lower, upper),
             Ok(Finite(count))
         );
         if count <= 1 {
@@ -339,16 +336,16 @@ fn bivariate_evaluation_and_resultant_specializations_match() {
                 &real(first),
             );
             assert_core_equals_real(
-                bivariate_eval(&left_flat, 2, 2, first, second).unwrap(),
+                polynomial::bivariate_eval(&left_flat, 2, 2, first, second).unwrap(),
                 &hyper,
                 "bivariate evaluation",
             );
         }
     }
 
-    for (eliminate_second, retained_parameter) in [
-        (true, CurveResultantParameter::First),
-        (false, CurveResultantParameter::Second),
+    for (eliminate, retained_parameter) in [
+        (Eliminate::Y, CurveResultantParameter::First),
+        (Eliminate::X, CurveResultantParameter::Second),
     ] {
         let report = resultant_bivariate_polynomial_system(
             &left,
@@ -360,8 +357,8 @@ fn bivariate_evaluation_and_resultant_specializations_match() {
         for retained_value in [-4, 0, 2, 9] {
             let hyper = Real::eval_poly(&report.resultant_coefficients, &real(retained_value));
             assert_core_equals_real(
-                bivariate_resultant_eval(
-                    eliminate_second,
+                polynomial::bivariate_resultant_eval(
+                    eliminate,
                     &left_flat,
                     &right_flat,
                     2,
@@ -392,11 +389,11 @@ proptest! {
         order in 0_u32..=4,
     ) {
         let hyper = eval_i64(&coefficients, x);
-        let core = polynomial_eval(&coefficients, x).unwrap();
+        let core = polynomial::eval(&coefficients, x).unwrap();
         prop_assert_eq!(hyper, rational(&core));
 
         let hyper_derivative = eval_i64(&derivative(coefficients.clone(), order), x);
-        let core_derivative = polynomial_derivative_eval(&coefficients, order, x).unwrap();
+        let core_derivative = polynomial::derivative_eval(&coefficients, order, x).unwrap();
         prop_assert_eq!(hyper_derivative, rational(&core_derivative));
     }
 
@@ -414,7 +411,7 @@ proptest! {
         let hyper = resultant_univariate_polynomials(&reals(&left), &reals(&right), -128)
             .unwrap()
             .resultant;
-        let core = polynomial_resultant(&left, &right).unwrap();
+        let core = polynomial::resultant(&left, &right).unwrap();
         prop_assert_eq!(-hyper, rational(&core));
     }
 }
@@ -431,7 +428,7 @@ fn ordered_linear_resultants_use_the_sylvester_sign() {
         let report = resultant_univariate_polynomials(&reals(&left), &reals(&right), -128).unwrap();
         assert_eq!(report.sylvester_dimension, 2);
         assert_eq!(report.resultant, real(expected));
-        let core = polynomial_resultant(&left, &right).unwrap();
+        let core = polynomial::resultant(&left, &right).unwrap();
         assert_core_equals_real(core, &real(-expected), "opposite linear sign");
     }
 }
@@ -460,7 +457,7 @@ fn repeated_root_contributes_its_full_multiplicity_to_the_resultant() {
 #[test]
 #[ignore = "exactCore returns 2 for Res(x³+2, x²), whose magnitude is 4"]
 fn nonconstant_resultant_preserves_multiplicity_after_sign_adaptation() {
-    let core = rational(&polynomial_resultant(&[2, 0, 0, 1], &[0, 0, 1]).unwrap());
+    let core = rational(&polynomial::resultant(&[2, 0, 0, 1], &[0, 0, 1]).unwrap());
     assert_eq!(Real::from(core).abs(), real(4));
 }
 
@@ -470,7 +467,7 @@ fn nonconstant_resultant_preserves_multiplicity_after_sign_adaptation() {
 fn univariate_resultant_matches_the_standard_sylvester_orientation() {
     let left = [-2, 1];
     let right = [-5, 1];
-    let core = polynomial_resultant(&left, &right).unwrap();
+    let core = polynomial::resultant(&left, &right).unwrap();
     let hyper = resultant_univariate_polynomials(&reals(&left), &reals(&right), -128)
         .unwrap()
         .resultant;
@@ -481,8 +478,8 @@ fn univariate_resultant_matches_the_standard_sylvester_orientation() {
 #[test]
 fn exactcore_sturm_counts_three_simple_integer_roots() {
     let coefficients = [-6, 11, -6, 1];
-    assert_eq!(polynomial_root_count(&coefficients), Ok(Finite(3)));
-    let intervals = polynomial_root_interval_projections(&coefficients).unwrap();
+    assert_eq!(polynomial::root_count(&coefficients), Ok(Finite(3)));
+    let intervals = polynomial::root_interval_projections(&coefficients).unwrap();
     let roots = [1.0, 2.0, 3.0];
     assert_eq!(intervals.len(), roots.len());
     for ([lower, upper], expected) in intervals.into_iter().zip(roots) {
@@ -499,7 +496,7 @@ fn exactcore_sturm_counts_three_simple_integer_roots() {
 fn constant_polynomial_resultant_uses_the_standard_convention() {
     let left = [-2, 0, 1];
     let right = [3];
-    let core = polynomial_resultant(&left, &right).unwrap();
+    let core = polynomial::resultant(&left, &right).unwrap();
     let hyper = resultant_univariate_polynomials(&reals(&left), &reals(&right), -128)
         .unwrap()
         .resultant;
@@ -519,7 +516,7 @@ fn polynomial_discriminant_matches_the_standard_definition() {
             .resultant;
     let standard_discriminant = -resultant;
     assert_core_equals_real(
-        polynomial_discriminant(&coefficients).unwrap(),
+        polynomial::discriminant_proxy(&coefficients).unwrap(),
         &standard_discriminant,
         "cubic discriminant",
     );
@@ -529,9 +526,18 @@ fn polynomial_discriminant_matches_the_standard_definition() {
 /// The standard discriminants are 4, 64 and −108 respectively.
 #[test]
 fn native_discriminant_agreement_is_specific_to_the_benchmark_cubic() {
-    assert_eq!(polynomial_discriminant(&[-6, 11, -6, 1]).unwrap(), "4");
-    assert_eq!(polynomial_discriminant(&[-12, 22, -12, 2]).unwrap(), "128");
-    assert_eq!(polynomial_discriminant(&[-2, 0, 0, 1]).unwrap(), "-18");
+    assert_eq!(
+        polynomial::discriminant_proxy(&[-6, 11, -6, 1]).unwrap(),
+        "4"
+    );
+    assert_eq!(
+        polynomial::discriminant_proxy(&[-12, 22, -12, 2]).unwrap(),
+        "128"
+    );
+    assert_eq!(
+        polynomial::discriminant_proxy(&[-2, 0, 0, 1]).unwrap(),
+        "-18"
+    );
 }
 
 /// Pseudo-division by an all-zero divisor has no quotient/remainder contract.
@@ -540,12 +546,15 @@ fn native_discriminant_agreement_is_specific_to_the_benchmark_cubic() {
 fn pseudo_division_rejects_zero_and_contracts_padded_divisors() {
     let p = [-6, 11, -6, 1];
     for divisor in [&[0][..], &[0, 0, 0][..]] {
-        let error = polynomial_binary_eval(3, &p, divisor, 7).unwrap_err();
+        let error = polynomial::binary_eval(Binary::PseudoRemainder, &p, divisor, 7).unwrap_err();
         assert_eq!(error.status, -3);
         assert_eq!(error.operation, "polynomial_binary_eval");
     }
     for divisor in [&[1, 0, 1][..], &[1, 0, 1, 0, 0][..]] {
-        assert_eq!(polynomial_binary_eval(3, &p, divisor, 7).unwrap(), "70");
+        assert_eq!(
+            polynomial::binary_eval(Binary::PseudoRemainder, &p, divisor, 7).unwrap(),
+            "70"
+        );
     }
 }
 
@@ -561,7 +570,7 @@ fn signed_remainder_needs_a_nonzero_witness() {
         assert_eq!(step.zero_remainder, value == 0);
         assert_eq!(Real::eval_poly(&step.remainder, &real(7)), real(-value));
         assert_eq!(
-            polynomial_binary_eval(3, &p, &q, 7).unwrap(),
+            polynomial::binary_eval(Binary::PseudoRemainder, &p, &q, 7).unwrap(),
             value.to_string()
         );
     }
@@ -574,7 +583,10 @@ fn nonmonic_remainders_can_have_different_scales() {
     let (p, q) = ([1, 0, 2], [0, 2]);
     let chain = subresultant_chain_univariate_polynomials(&reals(&p), &reals(&q), -128).unwrap();
     assert_eq!(chain.steps[0].remainder, [real(-2)]);
-    assert_eq!(polynomial_binary_eval(3, &p, &q, 7).unwrap(), "1");
+    assert_eq!(
+        polynomial::binary_eval(Binary::PseudoRemainder, &p, &q, 7).unwrap(),
+        "1"
+    );
 }
 
 /// Eliminating u from u−t and u+t−1 yields 2t−1. Specialize at 7
@@ -583,9 +595,9 @@ fn nonmonic_remainders_can_have_different_scales() {
 fn bivariate_elimination_preserves_the_retained_parameter() {
     let p = [0, 1, -1, 0];
     let q = [-1, 1, 1, 0];
-    assert_eq!(bivariate_eval(&p, 2, 2, 3, 7).unwrap(), "4");
+    assert_eq!(polynomial::bivariate_eval(&p, 2, 2, 3, 7).unwrap(), "4");
     assert_eq!(
-        bivariate_resultant_eval(true, &p, &q, 2, 2, 7).unwrap(),
+        polynomial::bivariate_resultant_eval(Eliminate::Y, &p, &q, 2, 2, 7).unwrap(),
         "13"
     );
 }
@@ -608,10 +620,10 @@ fn retained_bivariate_elimination_restarts_from_both_inputs() {
 #[test]
 fn derivative_order_above_the_degree_is_bounded() {
     assert_eq!(
-        polynomial_derivative_eval(&[1, 2, 3], u32::MAX, 7).unwrap(),
+        polynomial::derivative_eval(&[1, 2, 3], u32::MAX, 7).unwrap(),
         "0"
     );
-    assert_eq!(polynomial_derivative_eval(&[0, 0], 0, 7).unwrap(), "0");
+    assert_eq!(polynomial::derivative_eval(&[0, 0], 0, 7).unwrap(), "0");
 }
 
 /// The singleton root of r−x must survive the full i64 domain, including
@@ -622,12 +634,12 @@ fn closed_integer_bounds_preserve_low_bits() {
         let p = [root, -1];
         for x in [root.saturating_sub(1), root, root.saturating_add(1)] {
             assert_eq!(
-                polynomial_root_count_interval(&p, x, x),
+                polynomial::root_count_interval(&p, x, x),
                 Ok(Finite(usize::from(x == root))),
                 "{root}, {x}"
             );
             assert_eq!(
-                polynomial_root_count_interval(&p, x.min(root), x.max(root)),
+                polynomial::root_count_interval(&p, x.min(root), x.max(root)),
                 Ok(Finite(1))
             );
         }
@@ -639,34 +651,34 @@ fn closed_integer_bounds_preserve_low_bits() {
 #[test]
 fn sturm_domains_and_multiplicity() {
     for zero in [&[0][..], &[0, 0, 0]] {
-        assert_eq!(polynomial_root_count(zero), Ok(Infinite));
-        assert_eq!(polynomial_root_count_interval(zero, 6, 7), Ok(Infinite));
-        assert_eq!(polynomial_root_count_interval(zero, 7, 7), Ok(Finite(1)));
+        assert_eq!(polynomial::root_count(zero), Ok(Infinite));
+        assert_eq!(polynomial::root_count_interval(zero, 6, 7), Ok(Infinite));
+        assert_eq!(polynomial::root_count_interval(zero, 7, 7), Ok(Finite(1)));
         assert_eq!(
-            polynomial_root_interval_projections(zero)
+            polynomial::root_interval_projections(zero)
                 .unwrap_err()
                 .status,
             -7
         );
     }
     for p in [&[7][..], &[7, 0, 0], &[1, 0, 1]] {
-        assert_eq!(polynomial_root_count(p), Ok(Finite(0)));
-        assert!(polynomial_root_interval_projections(p).unwrap().is_empty());
+        assert_eq!(polynomial::root_count(p), Ok(Finite(0)));
+        assert!(polynomial::root_interval_projections(p).unwrap().is_empty());
     }
     let repeated = [1, -2, 1, 0];
-    assert_eq!(polynomial_root_count(&repeated), Ok(Finite(1)));
+    assert_eq!(polynomial::root_count(&repeated), Ok(Finite(1)));
     assert_eq!(
-        polynomial_root_count_interval(&repeated, 1, 1),
+        polynomial::root_count_interval(&repeated, 1, 1),
         Ok(Finite(1))
     );
-    let pairs = polynomial_root_interval_projections(&repeated).unwrap();
+    let pairs = polynomial::root_interval_projections(&repeated).unwrap();
     assert_eq!(pairs.len(), 1);
     assert!(pairs[0][0] <= 1.0 && 1.0 <= pairs[0][1]);
     for error in [
-        polynomial_root_count(&[]).unwrap_err(),
-        polynomial_root_count_interval(&[], 0, 1).unwrap_err(),
-        polynomial_root_count_interval(&[0], 1, 0).unwrap_err(),
-        polynomial_root_interval_projections(&[]).unwrap_err(),
+        polynomial::root_count(&[]).unwrap_err(),
+        polynomial::root_count_interval(&[], 0, 1).unwrap_err(),
+        polynomial::root_count_interval(&[0], 1, 0).unwrap_err(),
+        polynomial::root_interval_projections(&[]).unwrap_err(),
     ] {
         assert_eq!(error.status, -1);
     }
@@ -679,9 +691,146 @@ fn sturm_domains_and_multiplicity() {
 fn coincident_projections_preserve_both_roots() {
     let a = 1_000_000_000;
     let p = [-2, 4 * a, -2 * a * a, 0, 1];
-    assert_eq!(polynomial_root_count(&p), Ok(Finite(4)));
-    let pairs = polynomial_root_interval_projections(&p).unwrap();
+    assert_eq!(polynomial::root_count(&p), Ok(Finite(4)));
+    let pairs = polynomial::root_interval_projections(&p).unwrap();
     assert_eq!(pairs.len(), 4);
     assert_eq!(pairs[1], [1.0e-9; 2]);
     assert_eq!(pairs[2], pairs[1]);
+}
+
+/// On the untrimmed native path, the same extra zeros prevent
+/// pseudo-division from advancing and can crash recursive GCD and res.
+#[test]
+fn trailing_zeros_preserve_polynomial_reduction() {
+    let p = [-1, 0, 1, 0, 0];
+    let q = [-1, 1, 0, 0, 0];
+    for a in [&p[..3], &p[..]] {
+        for b in [&q[..2], &q[..]] {
+            // x² − 1 = (x − 1)(x + 1).
+            assert_eq!(
+                polynomial::binary_eval(Binary::PseudoRemainder, a, b, 7).unwrap(),
+                "0"
+            );
+            for (left, right) in [(a, b), (b, a)] {
+                assert_eq!(polynomial::gcd_degree(left, right), Ok(Degree::Finite(1)));
+                assert_eq!(polynomial::resultant(left, right).unwrap(), "0");
+            }
+            assert_eq!(polynomial::square_free_degree(b), Ok(Degree::Finite(1)));
+            assert_eq!(polynomial::root_count(a), Ok(Finite(2)));
+            assert_eq!(polynomial::root_count_interval(b, 1, 1), Ok(Finite(1)));
+        }
+    }
+    // A repeated factor changes the square-free degree. Leading
+    // storage zeros must have no effect on either query.
+    let repeated = [1, -2, 1, 0, 0];
+    assert_eq!(
+        polynomial::square_free_degree(&repeated),
+        Ok(Degree::Finite(1))
+    );
+    assert_eq!(polynomial::gcd_degree(&p, &repeated), Ok(Degree::Finite(1)));
+    assert_eq!(polynomial::discriminant_proxy(&repeated).unwrap(), "0");
+}
+
+/// Malformed coefficient spans are errors even when the algebraic
+/// answer would otherwise be known from the other operand.
+#[test]
+fn empty_coefficients_are_invalid() {
+    for answer in [
+        polynomial::eval(&[], 0),
+        polynomial::derivative_eval(&[], u32::MAX, 1),
+        polynomial::binary_eval(Binary::Multiply, &[], &[0], 1),
+        polynomial::binary_eval(Binary::PseudoRemainder, &[1], &[], 1),
+        polynomial::resultant(&[0], &[]),
+        polynomial::resultant(&[], &[0]),
+        polynomial::discriminant_proxy(&[]),
+    ] {
+        assert_eq!(answer.unwrap_err().status, -1);
+    }
+    for answer in [
+        polynomial::gcd_degree(&[1], &[]),
+        polynomial::gcd_degree(&[], &[1]),
+        polynomial::square_free_degree(&[]),
+    ] {
+        assert_eq!(answer.unwrap_err().status, -1);
+    }
+}
+
+/// Degree zero belongs to nonzero constants. The zero polynomial
+/// has its own degree result and remains a valid operand.
+#[test]
+fn zero_polynomial_is_distinct_from_a_constant() {
+    for zero in [&[0][..], &[0, 0, 0]] {
+        assert_eq!(
+            polynomial::gcd_degree(zero, zero),
+            Ok(Degree::ZeroPolynomial)
+        );
+        assert_eq!(
+            polynomial::square_free_degree(zero),
+            Ok(Degree::ZeroPolynomial)
+        );
+        for (a, b) in [(zero, &[1, 2, 0][..]), (&[1, 2, 0][..], zero)] {
+            assert_eq!(polynomial::gcd_degree(a, b), Ok(Degree::Finite(1)));
+            assert_eq!(
+                polynomial::binary_eval(Binary::Multiply, a, b, 5).unwrap(),
+                "0"
+            );
+        }
+        assert_eq!(
+            polynomial::binary_eval(Binary::Compose, &[7, 1], zero, 5).unwrap(),
+            "7"
+        );
+        assert_eq!(
+            polynomial::binary_eval(Binary::Compose, zero, &[7, 1], 5).unwrap(),
+            "0"
+        );
+    }
+    assert_eq!(
+        polynomial::square_free_degree(&[-2, 0]),
+        Ok(Degree::Finite(0))
+    );
+    assert_eq!(polynomial::gcd_degree(&[0], &[2]), Ok(Degree::Finite(0)));
+}
+
+/// CORE multiplies two signed degrees even for a parity test.
+/// Use short enough buffers to exercise the guard before reduction.
+#[test]
+fn degree_products_use_the_significant_coefficients() {
+    let mut p = vec![0; 46343];
+    p[46342] = 1;
+    // The ascending pair reaches CORE's overflowing argument swap.
+    let mut q = vec![0; p.len()];
+    q[46341] = 1;
+    for result in [
+        polynomial::resultant(&q, &p),
+        polynomial::resultant(&p, &p),
+        polynomial::discriminant_proxy(&p),
+        polynomial::binary_eval(Binary::Compose, &p, &p, 1),
+    ] {
+        assert_eq!(result.unwrap_err().status, -6);
+    }
+    for (axis, nx, ny) in [(Eliminate::X, p.len(), 1), (Eliminate::Y, 1, p.len())] {
+        assert_eq!(
+            polynomial::bivariate_resultant_eval(axis, &q, &p, nx, ny, 1)
+                .unwrap_err()
+                .status,
+            -6
+        );
+        assert_eq!(
+            polynomial::bivariate_resultant_eval(axis, &p, &p, nx, ny, 1)
+                .unwrap_err()
+                .status,
+            -6
+        );
+    }
+    p[46342] = 0;
+    p[1] = 1;
+    assert_eq!(
+        polynomial::bivariate_resultant_eval(Eliminate::X, &p, &p, p.len(), 1, 1).unwrap(),
+        "0"
+    );
+    assert_eq!(polynomial::resultant(&p, &p).unwrap(), "0");
+    assert_eq!(
+        polynomial::binary_eval(Binary::Compose, &p, &p, 7).unwrap(),
+        "7"
+    );
 }

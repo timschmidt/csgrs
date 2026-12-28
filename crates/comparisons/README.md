@@ -281,6 +281,11 @@ algorithmic contracts can differ, as detailed in the retained report.
 
 ## Findings captured as regressions
 
+The [polynomial oracle](INTEGRATION.md#polynomial-arithmetic-and-elimination)
+removes trailing zeros before native reduction. A padded divisor
+can make raw CORE skip division or crash in GCD and resultant calls.
+Degree queries distinguish the zero polynomial from failed calls.
+
 The [real oracle](INTEGRATION.md#real-expressions) distinguishes
 finite approximations, signs and integer bounds. It reduces large
 arccosine arguments before construction and refuses a native zero

@@ -64908,6 +64908,88 @@ Local evidence branch `rustdoc-real-operations-20261228` at
 `6fa2e8fc5e7ee3211c1f272a576b09ca2c8a4e30` retains `docs/evidence/2026-12-28-real-operations`
 (122 files, 647,202 bytes, digest `e8768a8f9e69a162de69723cf61ece7cbb436574eafffd8ff88a61beefb35ad1`).
 
+## Polynomial comparison queries (28 December 2026)
+
+Followed [real expression observations](#real-expression-observations-28-december-2026)
+into integer coefficients and projected root intervals. Under
+P6, P28–30 and P35–37 the comparison layer owns input shape,
+observable outcomes and failure delivery for small serial queries.
+
+**Reproduction.** On `d5ca0cafc`, passing x² − 1 and x − 1 with
+three high zeros on the divisor caused SIGSEGV in both native
+GCD and resultant calls. Null inputs crashed two degree queries.
+An empty GCD operand gave degree two, an empty square-free query
+gave −1 and axis 2 produced the integer 13 with success status.
+The updated classification failed one manifest test and one
+Node test on the parent.
+
+**CORE record.** Rebuilt the standalone program in
+`crates/comparisons/CORE_BUG_REPORT.md` against CORE
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838`, verifying 85 input
+digests. Repeated 40 discrepancies including contract questions,
+four passing controls, three compile failures, two constructor
+exits, the ownership discrepancy and both expression probes.
+R3 isolated the skipped reduction and both recursive crashes.
+R4 leaked 144 bytes in eight allocations in one unpadded division
+under GCC LeakSanitizer. R5 returned a degree-one GCD for x − 1
+and its unit derivative. R6 triggered signed overflow in both
+`res` and `resY` on degrees 46,341 and 46,342. F1 lost the low
+bit of a signed long bound and missed the root in a singleton
+interval. These observations apply to the pinned build.
+
+Reviewed all of `crates/comparisons/src/polynomial.rs` and the
+move from `crates/comparisons/src/lib.rs`. Traced the 12 calls
+through `crates/comparisons/cpp/exactcore_oracle.h` and
+`crates/comparisons/cpp/exactcore_oracle.cpp`. The adapter trims
+univariate inputs, checks signed degree arithmetic and publishes
+a degree only after success. Empty input, zero polynomial and
+nonzero constant are distinct. The square-free query reads the
+mutated polynomial. Reviewed the regressions and preserved
+independent expectations in `crates/comparisons/tests/polynomial.rs`,
+including positive and negative controls for padding, both
+elimination axes, singleton bounds and lossy interval projections.
+Checked refused allocation, untouched output and retry in
+`crates/comparisons/tests/native_allocations.cpp` and followed
+the calls in `crates/comparisons/tests/oracle_storage.rs`.
+
+Checked the [migration](../MIGRATIONS.md#polynomial-comparison-queries-2026-12-28)
+in `crates/comparisons/benches/comparable.rs` and
+`crates/comparisons/src/cubic_benchmark.rs`. Cross-checked
+`crates/comparisons/tests/coverage_manifest.rs`,
+`crates/comparisons/coverage/comparable-api.tsv` and
+`crates/comparisons/COMPARISON_REPORT.md`. The binary arithmetic
+and GCD families now record upstream divergence. Verified
+`crates/comparisons/scripts/measurement-status.mjs` and
+`crates/comparisons/scripts/test-analyze-criterion.mjs` on both
+timing tiers and both sets of memory data. The
+[guide](../../crates/comparisons/INTEGRATION.md#polynomial-arithmetic-and-elimination)
+and [measurements](feature-tradeoffs.md#polynomial-comparison-queries-28-december-2026)
+record the significant degree checks, scope of agreement and
+remaining resource limits. Input products alone cannot bound
+intermediate degrees, work, stack or allocation.
+
+**Validation.** Serialized comparison tests passed 231 with 18
+ignored under all features and 189 with 13 ignored by default.
+Targeted release tests passed 109 with four ignored. Passed 417
+benchmark smoke cases, 13 paired quick workloads, 20 Node and
+26 Python tests including an optimized repeat, all-target all-feature
+comparison Clippy with warnings denied, formatting, 14 interval
+and 15 Rustdoc tool tests. Full CI waived.
+
+Checked 586 library declarations, 55 fields, 59 private and 48
+public derived methods and links on 388 private and 224 public
+pages. Checked 152 worker declarations, 49 fields, 19 derived
+methods and links on 76 pages. Checked test and benchmark JSON
+and matched 127 registrations across five targets. Matched 115
+integration digests and 1,266 documented block locals. Of 103,585
+parsed declarations, 101,772 had literal documentation, 1,810 used
+inner module documentation and three included READMEs.
+Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-polynomial-queries-20261228` at
+`e5a032badde7207a785d97a8d770b172722a1f50` retains `docs/evidence/2026-12-28-polynomial-queries`
+(122 files, 556,627 bytes, digest `64d193205796aa4dc8d96e29b889301a5edd4079de8103881b035afc612db5ab`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -64920,9 +65002,11 @@ Follow [the selector review](#hyperdrc-selectors-and-distance-arguments-27-decem
 into the mapping between declared capability fields and checks
 actually run for each adapter. Follow [real expression observations](#real-expression-observations-28-december-2026)
 into inverse trigonometric projection traffic in
-`crates/hyperreal/src/real/convert.rs` and the polynomial query
-domain and result contracts in `crates/comparisons/src/lib.rs`,
-`crates/comparisons/cpp/exactcore_oracle.cpp` and
+`crates/hyperreal/src/real/convert.rs`. Follow
+[polynomial queries](#polynomial-comparison-queries-28-december-2026)
+into retained fixture construction, elimination and live bytes
+after teardown in `crates/comparisons/src/polynomial_benchmark.rs`,
+`crates/comparisons/src/cubic_benchmark.rs` and
 `crates/comparisons/cpp/exactcore_bench.cpp`. Keep the
 [CORE bug report](../../crates/comparisons/CORE_BUG_REPORT.md)
 current with independently reproduced upstream findings. Keep

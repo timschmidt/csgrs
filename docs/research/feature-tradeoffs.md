@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Polynomial comparison queries (28 December 2026)
+
+**Keep the significant coefficient checks.** The
+[polynomial query audit](rustdoc-audit.md#polynomial-comparison-queries-28-december-2026)
+found that a padded divisor could stop reduction and crash CORE.
+Scanning high zeros before construction also avoids copying
+and converting them. After one warmup, eight native evaluations
+of 3 + 2x at 7 each delivered 17 exactly once. The tracked bytes
+below exclude the caller's arrays. Both builds ended with zero
+tracked bytes live in this probe.
+
+| Coefficient slots | Traffic at `d5ca0cafc` | Current traffic | Previous peak | Current peak |
+| --- | --- | --- | --- | --- |
+| 2 | 2,464 | 2,464 | 188 | 188 |
+| 65,536 | 46,138,400 | 2,464 | 4,194,344 | 188 |
+
+The x86-64 development oracle object grew from 263,627 to 265,331
+text bytes with GCC 14.2 at `-O3`. Data stayed at 5,576 bytes.
+This includes the degree and status checks. They bound specific
+integer expressions in CORE. Intermediate growth remains unbounded.
+
+In separate debug workers, all 16 retained polynomial and bivariate
+fixtures on both sides matched the parent for live payload, setup
+peak, operation peak growth, traffic and residual after eight
+iterations. CORE still left 1,536 tracked bytes after the GCD,
+2,048 after each Sturm count and 6,464 after bivariate elimination.
+R4 in the [upstream report](../../crates/comparisons/CORE_BUG_REPORT.md)
+isolates a pseudo-division leak. Other residuals need separate
+attribution. Revisit after upstream fixes. The short timing runs
+support no speed claim.
+
 ### Real expression observations (28 December 2026)
 
 **Keep the checked projections.** The

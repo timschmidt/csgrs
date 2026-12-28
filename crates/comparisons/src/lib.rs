@@ -10,7 +10,8 @@
 //! status −4 on real and rational queries except rational comparison
 //! (−2). See [`real`] for finite projection, domain and sign limits.
 //! Respect each operation's mathematical domain.
-//! Interior NULs are invalid input. Violated shape assertions panic.
+//! Interior NULs are invalid input. See [`polynomial`] for coefficient
+//! shapes, signed degree limits and native reduction hazards.
 //! Native assertions and allocator aborts can terminate the process.
 //!
 //! Decimal text queries deliver one complete string or both components
@@ -47,7 +48,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 mod text;
-use text::{TextReceiver, c_string, text_output};
+use text::c_string;
 
 pub mod complex;
 pub mod complex_benchmark;
@@ -68,6 +69,7 @@ mod operation_catalog;
 #[cfg(feature = "path")]
 pub mod path_benchmark;
 pub mod planar_benchmark;
+pub mod polynomial;
 pub mod polynomial_benchmark;
 pub mod rational;
 pub mod rational_benchmark;
@@ -167,93 +169,6 @@ unsafe extern "C" {
     /// Delete the unique native allocation and its captured inputs.
     fn ec_benchmark_fixture_free(fixture: *mut NativeBenchmarkFixture);
 
-    /// Write the integer value of an ascending coefficient array at x.
-    fn ec_polynomial_eval(
-        coefficients: *const i64,
-        coefficient_count: usize,
-        x: i64,
-        out: TextReceiver,
-    ) -> c_int;
-    /// Combine two polynomial arrays before evaluation and write integer text.
-    /// Selector 3 returns −3 for an all-zero divisor, including padded encodings.
-    fn ec_polynomial_binary_eval(
-        operation: c_int,
-        left: *const i64,
-        left_count: usize,
-        right: *const i64,
-        right_count: usize,
-        x: i64,
-        out: TextReceiver,
-    ) -> c_int;
-    /// Differentiate the input the supplied number of times, then write its value at x.
-    fn ec_polynomial_derivative_eval(
-        coefficients: *const i64,
-        coefficient_count: usize,
-        order: u32,
-        x: i64,
-        out: TextReceiver,
-    ) -> c_int;
-    /// Write the native resultant of two integer polynomials.
-    fn ec_polynomial_resultant(
-        left: *const i64,
-        left_count: usize,
-        right: *const i64,
-        right_count: usize,
-        out: TextReceiver,
-    ) -> c_int;
-    /// Write the legacy disc result without correcting its sign or scaling.
-    fn ec_polynomial_discriminant(
-        coefficients: *const i64,
-        coefficient_count: usize,
-        out: TextReceiver,
-    ) -> c_int;
-    /// Return the degree of the native polynomial GCD or −4 on exception.
-    fn ec_polynomial_gcd_degree(
-        left: *const i64,
-        left_count: usize,
-        right: *const i64,
-        right_count: usize,
-    ) -> c_int;
-    /// Remove repeated factors and return the true degree or −4 on exception.
-    fn ec_polynomial_square_free_degree(
-        coefficients: *const i64,
-        coefficient_count: usize,
-    ) -> c_int;
-    /// Count distinct real roots. −7 denotes infinitely many, other negatives are failures.
-    fn ec_polynomial_root_count(coefficients: *const i64, coefficient_count: usize) -> c_int;
-    /// Count on the closed interval of exact integers with the same status convention.
-    fn ec_polynomial_root_count_interval(
-        coefficients: *const i64,
-        coefficient_count: usize,
-        lower: i64,
-        upper: i64,
-    ) -> c_int;
-    /// Reserve once for a nonempty projection. Only zero commits the returned pairs.
-    fn ec_polynomial_root_interval_projections(
-        coefficients: *const i64,
-        coefficient_count: usize,
-        reserve: Option<unsafe extern "C" fn(*mut c_void, usize, *mut *mut [f64; 2]) -> c_int>,
-        context: *mut c_void,
-    ) -> c_int;
-    /// Read a dense grid with the y exponent varying fastest and write its integer value.
-    fn ec_bivariate_eval(
-        coefficients: *const i64,
-        x_count: usize,
-        y_count: usize,
-        x: i64,
-        y: i64,
-        out: TextReceiver,
-    ) -> c_int;
-    /// Eliminate one coordinate from two same-shaped grids and evaluate in the other.
-    fn ec_bivariate_resultant(
-        eliminate_y: c_int,
-        left: *const i64,
-        right: *const i64,
-        x_count: usize,
-        y_count: usize,
-        retained_value: i64,
-        out: TextReceiver,
-    ) -> c_int;
     /// Borrow interleaved coordinates. Deliver a nonempty result in one
     /// synchronous call with the flat index count. No pointers are retained.
     fn ec_empty_circle_triples(
@@ -403,285 +318,6 @@ fn status_result(status: i32, operation: &'static str) -> Result<(), OracleError
     }
 }
 
-/// Evaluates an ascending-coefficient integer polynomial in CORE.
-pub fn polynomial_eval(coefficients: &[i64], x: i64) -> Result<String, OracleError> {
-    assert!(!coefficients.is_empty());
-    text_output("polynomial_eval", |out| {
-        // SAFETY: the coefficient slice stays live through synchronous delivery.
-        unsafe { ec_polynomial_eval(coefficients.as_ptr(), coefficients.len(), x, out) }
-    })
-}
-
-/// Evaluates a CORE polynomial addition (`0`), subtraction (`1`), multiplication (`2`),
-/// pseudo-remainder (`3`), or left-after-right composition (`4`) at `x`.
-/// Coefficients ascend by power. An empty slice panics. An unknown selector
-/// returns status −1 and an all-zero pseudo-divisor returns −3. Trailing
-/// divisor zeros are removed before pseudo-division. CORE may cancel common
-/// factors of the leading coefficients, so nonmonic divisors can give a
-/// different scale from the first signed Hypersolve remainder even after
-/// reversing its sign. Only the integer evaluation is returned.
-pub fn polynomial_binary_eval(
-    operation: i32,
-    left: &[i64],
-    right: &[i64],
-    x: i64,
-) -> Result<String, OracleError> {
-    assert!(!left.is_empty() && !right.is_empty());
-    text_output("polynomial_binary_eval", |out| {
-        // SAFETY: the input slices cover the declared lengths.
-        unsafe {
-            ec_polynomial_binary_eval(
-                operation,
-                left.as_ptr(),
-                left.len(),
-                right.as_ptr(),
-                right.len(),
-                x,
-                out,
-            )
-        }
-    })
-}
-
-/// Differentiate ascending integer coefficients `order` times and evaluate
-/// at `x`. Order zero preserves the input. At or above the coefficient
-/// count the derivative is zero without further iterations. Empty input panics.
-pub fn polynomial_derivative_eval(
-    coefficients: &[i64],
-    order: u32,
-    x: i64,
-) -> Result<String, OracleError> {
-    assert!(!coefficients.is_empty());
-    text_output("polynomial_derivative_eval", |out| {
-        // SAFETY: the coefficient slice stays live through synchronous delivery.
-        unsafe {
-            ec_polynomial_derivative_eval(coefficients.as_ptr(), coefficients.len(), order, x, out)
-        }
-    })
-}
-
-/// Return CORE's integer resultant for two nonempty coefficient lists.
-/// Nonzero results can differ from the Sylvester determinant in both
-/// sign and magnitude. A shared factor can hide both discrepancies.
-pub fn polynomial_resultant(left: &[i64], right: &[i64]) -> Result<String, OracleError> {
-    assert!(!left.is_empty() && !right.is_empty());
-    text_output("polynomial_resultant", |out| {
-        // SAFETY: the input slices cover the declared lengths.
-        unsafe {
-            ec_polynomial_resultant(left.as_ptr(), left.len(), right.as_ptr(), right.len(), out)
-        }
-    })
-}
-
-/// Return CORE's legacy `disc` proxy. It calls CORE's resultant with the
-/// derivative, omitting conventional sign and leading-coefficient factors.
-/// CORE's resultant can itself differ from the Sylvester determinant.
-pub fn polynomial_discriminant(coefficients: &[i64]) -> Result<String, OracleError> {
-    assert!(!coefficients.is_empty());
-    text_output("polynomial_discriminant", |out| {
-        // SAFETY: the input slices cover the declared lengths.
-        unsafe { ec_polynomial_discriminant(coefficients.as_ptr(), coefficients.len(), out) }
-    })
-}
-
-/// Return only the degree of CORE's polynomial GCD. A zero polynomial
-/// result has degree −1. Caught exceptions return −4. Empty inputs panic.
-pub fn polynomial_gcd_degree(left: &[i64], right: &[i64]) -> i32 {
-    assert!(!left.is_empty() && !right.is_empty());
-    // SAFETY: both slices match their declared lengths.
-    unsafe { ec_polynomial_gcd_degree(left.as_ptr(), left.len(), right.as_ptr(), right.len()) }
-}
-
-/// Return the degree after CORE removes repeated factors. The zero
-/// polynomial has degree −1. Caught exceptions return −4. Empty input panics.
-pub fn polynomial_square_free_degree(coefficients: &[i64]) -> i32 {
-    assert!(!coefficients.is_empty());
-    // SAFETY: the slice matches its declared length.
-    unsafe { ec_polynomial_square_free_degree(coefficients.as_ptr(), coefficients.len()) }
-}
-
-/// Cardinality of the distinct real zeros in the requested domain.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RealRootCount {
-    /// Every distinct root contributes one, irrespective of multiplicity.
-    Finite(
-        /// Number of roots in the domain, including zero for an empty solution set.
-        usize,
-    ),
-    /// The polynomial vanishes throughout a domain of positive length.
-    Infinite,
-}
-
-/// Decode the zero-polynomial sentinel separately from adapter failures.
-fn root_count_result(value: c_int, operation: &'static str) -> Result<RealRootCount, OracleError> {
-    match value {
-        -7 => Ok(RealRootCount::Infinite),
-        0.. => Ok(RealRootCount::Finite(value as usize)),
-        status => Err(OracleError { status, operation }),
-    }
-}
-
-/// Count distinct real roots of an integer polynomial by CORE Sturm
-/// variations at its Cauchy bounds. Supply nonempty coefficients in
-/// ascending powers. Trailing zeros are allowed. The zero polynomial
-/// gives [`RealRootCount::Infinite`].
-///
-/// [`OracleError::status`] distinguishes invalid input (−1), inconsistent
-/// counts (−2), native exceptions (−4), caught native allocation failures
-/// (−5) and coefficient counts beyond C++ `int` (−6). Use small fixtures.
-/// The native sequence has no work or memory budget.
-pub fn polynomial_root_count(coefficients: &[i64]) -> Result<RealRootCount, OracleError> {
-    // SAFETY: the native query borrows exactly this slice and rejects empty input.
-    let value = unsafe { ec_polynomial_root_count(coefficients.as_ptr(), coefficients.len()) };
-    root_count_result(value, "polynomial_root_count")
-}
-
-/// Count distinct real roots in `[lower, upper]` with both signed integer
-/// bounds represented exactly. A singleton contributes one if the polynomial
-/// vanishes there, even for the zero polynomial. Reversed bounds give −1.
-/// Coefficients, other failures and resource limits follow [`polynomial_root_count`].
-pub fn polynomial_root_count_interval(
-    coefficients: &[i64],
-    lower: i64,
-    upper: i64,
-) -> Result<RealRootCount, OracleError> {
-    // SAFETY: the native query checks the bounds and borrows only this slice.
-    let value = unsafe {
-        ec_polynomial_root_count_interval(coefficients.as_ptr(), coefficients.len(), lower, upper)
-    };
-    root_count_result(value, "polynomial_root_count_interval")
-}
-
-/// Lend the native writer exactly one vector of initialized pairs.
-/// Keep the pointer unpublished on refusal and contain unwinding panics.
-///
-/// # Safety
-/// Non-null arguments must give exclusive access to a fresh result vector
-/// and a separate pointer slot. The writer may fill only the requested
-/// pairs, synchronously, before Rust uses the vector again.
-unsafe extern "C" fn reserve_root_pairs(
-    context: *mut c_void,
-    count: usize,
-    out: *mut *mut [f64; 2],
-) -> c_int {
-    if context.is_null() || out.is_null() || count == 0 {
-        return -1;
-    }
-    if count > isize::MAX as usize / size_of::<[f64; 2]>() {
-        return -6;
-    }
-    std::panic::catch_unwind(|| {
-        // SAFETY: the caller grants exclusive access through the callback.
-        let pairs = unsafe { &mut *context.cast::<Vec<[f64; 2]>>() };
-        if pairs.try_reserve_exact(count).is_err() {
-            return -3;
-        }
-        pairs.resize(count, [0.0; 2]);
-        // SAFETY: the separate slot is writable and no resize follows.
-        unsafe { out.write(pairs.as_mut_ptr()) };
-        0
-    })
-    .unwrap_or(255)
-}
-
-/// Project CORE's Sturm intervals to binary64 `[lower, upper]` pairs in
-/// native order, one per distinct real root. Rounding can lose containment
-/// or collapse separate intervals to identical pairs. Use these observations
-/// only for comparison. No real roots yields an empty vector. Infinitely
-/// many roots preclude enumeration (status −7).
-///
-/// Input and native failures follow [`polynomial_root_count`]. Status −2
-/// also covers nonfinite or reversed pairs. The recursive native isolator
-/// keeps its intervals live during one fallible Rust reservation for the
-/// actual output (−3 on refusal, −6 on size overflow, 255 on caught panic).
-/// No partial vector escapes. Native stack and allocator aborts remain
-/// possible.
-pub fn polynomial_root_interval_projections(
-    coefficients: &[i64],
-) -> Result<Vec<[f64; 2]>, OracleError> {
-    let mut pairs = Vec::new();
-    // SAFETY: both borrows last through this synchronous call. The writer
-    // obtains its sole output buffer from reserve_root_pairs and fills at
-    // most the declared pair count before returning.
-    let status = unsafe {
-        ec_polynomial_root_interval_projections(
-            coefficients.as_ptr(),
-            coefficients.len(),
-            Some(reserve_root_pairs),
-            std::ptr::from_mut(&mut pairs).cast(),
-        )
-    };
-    if status != 0 {
-        return Err(OracleError {
-            status,
-            operation: "polynomial_root_interval_projections",
-        });
-    }
-    Ok(pairs)
-}
-
-/// Validate a dense grid before constructing native coefficient rows. Each
-/// axis must be positive and fit the oracle's signed polynomial dimensions.
-/// Compare the checked product so release builds cannot accept a wrapped size.
-fn check_grid(length: usize, x_count: usize, y_count: usize) {
-    assert!(x_count > 0 && y_count > 0, "empty coefficient grid");
-    assert!(
-        c_int::try_from(x_count).is_ok() && c_int::try_from(y_count).is_ok(),
-        "grid exceeds CORE signed dimensions"
-    );
-    assert_eq!(
-        x_count.checked_mul(y_count),
-        Some(length),
-        "invalid coefficient count"
-    );
-}
-
-/// Evaluates a bivariate integer polynomial whose flat layout is
-/// `[x_power][y_power]` with `y_power` varying fastest. Panics for empty,
-/// unrepresentable or inconsistent grid dimensions.
-pub fn bivariate_eval(
-    coefficients: &[i64],
-    x_count: usize,
-    y_count: usize,
-    x: i64,
-    y: i64,
-) -> Result<String, OracleError> {
-    check_grid(coefficients.len(), x_count, y_count);
-    text_output("bivariate_eval", |out| {
-        // SAFETY: the checked grid outlives the synchronous call.
-        unsafe { ec_bivariate_eval(coefficients.as_ptr(), x_count, y_count, x, y, out) }
-    })
-}
-
-/// Eliminate y when requested, otherwise x, and evaluate the resultant at
-/// the retained value. Both grids must satisfy [`bivariate_eval`]'s shape
-/// requirements and have identical dimensions or the call panics.
-pub fn bivariate_resultant_eval(
-    eliminate_y: bool,
-    left: &[i64],
-    right: &[i64],
-    x_count: usize,
-    y_count: usize,
-    retained_value: i64,
-) -> Result<String, OracleError> {
-    check_grid(left.len(), x_count, y_count);
-    check_grid(right.len(), x_count, y_count);
-    text_output("bivariate_resultant", |out| {
-        // SAFETY: both checked grids outlive the synchronous call.
-        unsafe {
-            ec_bivariate_resultant(
-                i32::from(eliminate_y),
-                left.as_ptr(),
-                right.as_ptr(),
-                x_count,
-                y_count,
-                retained_value,
-                out,
-            )
-        }
-    })
-}
-
 /// Copy the complete native result with one checked reservation. Reject
 /// malformed buffers (−1), incomplete triples (−2), unrepresentable sizes
 /// (−6) and allocation refusal (−3). Contain unwinding panics (255).
@@ -760,47 +396,6 @@ pub fn empty_circle_triples(points: &[[i64; 2]]) -> Result<Vec<[u32; 3]>, Oracle
 /// Check static linkage and retained fixture lifetime across the C ABI.
 mod smoke_tests {
     use super::*;
-
-    /// Reject impossible shapes before reading coefficients or publishing
-    /// a buffer. Even positive callback failures must reach the caller.
-    #[test]
-    fn sturm_queries_check_lengths_and_forward_refusal() {
-        /// Decline a reservation without dereferencing either pointer.
-        unsafe extern "C" fn decline(_: *mut c_void, _: usize, _: *mut *mut [f64; 2]) -> c_int {
-            255
-        }
-
-        let p = [0_i64, 1];
-        let oversized = c_int::MAX as usize + 1;
-        let mut pairs = Vec::<[f64; 2]>::new();
-        let context = std::ptr::from_mut(&mut pairs).cast();
-        let mut out = std::ptr::null_mut();
-        // SAFETY: null and oversized shapes are rejected before access.
-        // The accepted input has two coefficients. The callback borrows
-        // only this vector and pointer slot for the duration of each call.
-        unsafe {
-            assert_eq!(ec_polynomial_root_count(std::ptr::null(), 1), -1);
-            assert_eq!(ec_polynomial_root_count(p.as_ptr(), oversized), -6);
-            assert_eq!(
-                ec_polynomial_root_count_interval(p.as_ptr(), oversized, 0, 1),
-                -6
-            );
-            let project = ec_polynomial_root_interval_projections;
-            assert_eq!(project(p.as_ptr(), oversized, Some(decline), context), -6);
-            assert_eq!(project(p.as_ptr(), 2, None, context), -1);
-            assert_eq!(
-                project(p.as_ptr(), 2, Some(decline), std::ptr::null_mut()),
-                -1
-            );
-            assert_eq!(project(p.as_ptr(), 2, Some(decline), context), 255);
-            assert_eq!(reserve_root_pairs(context, usize::MAX, &mut out), -6);
-            assert_eq!(reserve_root_pairs(context, 0, &mut out), -1);
-            assert_eq!(reserve_root_pairs(std::ptr::null_mut(), 1, &mut out), -1);
-            assert_eq!(reserve_root_pairs(context, 1, std::ptr::null_mut()), -1);
-        }
-        assert!(out.is_null());
-        assert!(pairs.is_empty());
-    }
 
     /// Null arguments and an impossible site count fail before any
     /// coordinate access. A tied scan forwards the receiver status once.
@@ -895,23 +490,6 @@ mod smoke_tests {
         );
     }
 
-    /// Invalid bivariate shapes must fail before native construction.
-    #[test]
-    fn bivariate_shapes_do_not_truncate() {
-        let maximum = c_int::MAX as usize;
-        for (x, y) in [(0, 1), (1, 0), (usize::MAX / 2 + 1, 2), (maximum + 1, 1)] {
-            assert!(std::panic::catch_unwind(|| bivariate_eval(&[], x, y, 0, 0)).is_err());
-            assert!(
-                std::panic::catch_unwind(|| bivariate_resultant_eval(true, &[], &[], x, y, 0))
-                    .is_err()
-            );
-        }
-        assert!(
-            std::panic::catch_unwind(|| bivariate_resultant_eval(false, &[1], &[], 1, 1, 0))
-                .is_err()
-        );
-    }
-
     /// Reject malformed inputs before copying and reject both kinds of
     /// invalid Bareiss result on every nonempty run of the same fixture.
     #[test]
@@ -989,8 +567,8 @@ mod smoke_tests {
         );
         assert_eq!(determinants::orientation2([0, 0, 1, 0, 0, 1]), Ok(1));
         assert_eq!(
-            polynomial_root_count(&[-2, 0, 1]),
-            Ok(RealRootCount::Finite(2))
+            polynomial::root_count(&[-2, 0, 1]),
+            Ok(polynomial::RealRootCount::Finite(2))
         );
     }
 

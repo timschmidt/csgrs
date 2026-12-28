@@ -192,6 +192,33 @@ int main() {
     assert(ec_bivariate_eval(&c, oversized, 1, 0, 0, out) == -6);
     assert(ec_polynomial_binary_eval(3, &c, 1, &c, oversized, 0, out) == -6);
 
+    int degree = 42;
+    const int64_t p[] = {-1, 0, 1}, q[] = {-1, 1, 0, 0, 0}, zero[] = {0, 0};
+    assert(ec_polynomial_gcd_degree(p, 3, nullptr, 1, &degree) == -1);
+    assert(ec_polynomial_gcd_degree(nullptr, 3, q, 5, &degree) == -1);
+    assert(ec_polynomial_gcd_degree(p, 3, q, 0, &degree) == -1);
+    assert(ec_polynomial_gcd_degree(p, 3, q, 5, nullptr) == -1);
+    assert(ec_polynomial_gcd_degree(p, 3, q, oversized, &degree) == -6);
+    assert(ec_polynomial_square_free_degree(nullptr, 1, &degree) == -1);
+    assert(ec_polynomial_square_free_degree(p, 0, &degree) == -1);
+    assert(ec_polynomial_square_free_degree(p, 3, nullptr) == -1);
+    assert(ec_polynomial_square_free_degree(p, oversized, &degree) == -6);
+    const int calls = expected.calls;
+    assert(ec_polynomial_binary_eval(5, p, 3, q, oversized, 7, out) == -1);
+    assert(ec_bivariate_resultant(2, p, q, 1, 1, 7, out) == -1);
+    assert(ec_bivariate_resultant(-1, p, q, 1, 1, 7, out) == -1);
+    assert(expected.calls == calls);
+    remaining = 0;
+    assert(ec_polynomial_gcd_degree(p, 3, q, 5, &degree) == -5);
+    remaining = 0;
+    assert(ec_polynomial_square_free_degree(p, 3, &degree) == -5);
+    remaining = -1;
+    assert(degree == 42);
+    assert(ec_polynomial_gcd_degree(p, 3, q, 5, &degree) == 0 && degree == 1);
+    assert(ec_polynomial_square_free_degree(p, 3, &degree) == 0 && degree == 2);
+    assert(ec_polynomial_gcd_degree(zero, 2, zero, 2, &degree) == 0 && degree == -1);
+    assert(ec_polynomial_square_free_degree(zero, 2, &degree) == 0 && degree == -1);
+
     // Reject the first native vector or matrix allocation, then retry.
     const int64_t a[] = {1, 2, 3, 4};
     double result[4] = {};

@@ -181,8 +181,13 @@ int ec_plane3_point_distance_projection(size_t count, const int64_t *coordinates
  * hits and leaks intersection objects during some triangle pair queries. */
 int ec_triangle3_relation(int operation, size_t count, const int64_t *coordinates);
 
+/* Borrow nonempty integer coefficient arrays in ascending order.
+ * Discard trailing zeros before construction. Null/empty -1, caught
+ * exception -4, bad_alloc -5, excessive count or degree arithmetic -6.
+ * Use small fixtures. CORE can leak storage during pseudo-division. */
 int ec_polynomial_eval(const int64_t *coefficients, size_t coefficient_count, int64_t x, OracleTextReceiver out);
-/* Selector 3 uses CORE's reduction scale. Reject a zero divisor with -3. */
+/* Add (0), subtract (1), multiply (2), pseudo-remainder (3, native
+ * scale, zero divisor -3) or left-after-right composition (4). */
 int ec_polynomial_binary_eval(int operation, const int64_t *left, size_t left_count,
                               const int64_t *right, size_t right_count, int64_t x,
                               OracleTextReceiver out);
@@ -192,9 +197,12 @@ int ec_polynomial_resultant(const int64_t *left, size_t left_count,
                             const int64_t *right, size_t right_count, OracleTextReceiver out);
 int ec_polynomial_discriminant(const int64_t *coefficients, size_t coefficient_count,
                                OracleTextReceiver out);
+/* On success write -1 for the zero polynomial, otherwise its degree.
+ * No output on failure. The square-free query uses the mutated value. */
 int ec_polynomial_gcd_degree(const int64_t *left, size_t left_count,
-                             const int64_t *right, size_t right_count);
-int ec_polynomial_square_free_degree(const int64_t *coefficients, size_t coefficient_count);
+                             const int64_t *right, size_t right_count, int *degree);
+int ec_polynomial_square_free_degree(const int64_t *coefficients, size_t coefficient_count,
+                                     int *degree);
 /* Sturm queries borrow 1..INT_MAX ascending signed coefficients. Counts
  * include both integer endpoints. The zero polynomial has one distinct root
  * on a singleton and infinitely many (-7) on any larger domain. Negative
@@ -214,6 +222,8 @@ int ec_polynomial_root_interval_projections(
     const int64_t *coefficients, size_t coefficient_count,
     int (*reserve)(void *context, size_t count, double (**out)[2]), void *context);
 
+/* Each grid supplies x_count * y_count integers, y varying fastest.
+ * For the resultant eliminate x (0) or y (1). Other selectors give -1. */
 int ec_bivariate_eval(const int64_t *coefficients, size_t x_count, size_t y_count,
                       int64_t x, int64_t y, OracleTextReceiver out);
 int ec_bivariate_resultant(int eliminate_y, const int64_t *left, const int64_t *right,

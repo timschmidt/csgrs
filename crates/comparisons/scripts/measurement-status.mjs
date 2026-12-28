@@ -64,10 +64,10 @@ export function measurementWarning(operation, tier = "retained") {
       ["polynomial.derivative", "polynomial.gcd", "polynomial.square_free"].includes(operation)) {
     return "historical-proxy";
   }
-  // The signed chain computes more than the first ordinary remainder
-  // and establishes the GCD degree without normalizing a GCD.
+  // The signed chain uses different reductions. The pinned native
+  // family can skip a padded divisor and fail to terminate in gcd.
   if (operation === "polynomial.monic_remainder_at_7" || operation === "polynomial.gcd_degree") {
-    return "adapted";
+    return "divergent-family";
   }
 
   // The old cubic returned opposite signs. Both Rust count paths ran
