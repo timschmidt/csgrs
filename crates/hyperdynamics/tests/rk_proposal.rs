@@ -1281,3 +1281,41 @@ fn fresh_process_replay_recomputes_proposals_and_exact_certificates() {
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
 mod replay;
+
+/// A cancelled source constant must stop preparation before the first RK
+/// stage. Clearing the scalar signal permits a fresh proposal and proof.
+#[test]
+fn rk_preparation_preserves_constant_cancellation() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut value = Real::from(1).sin();
+    value.abort(flag.clone());
+    let source = field::<1>(&[Expr::Constant(value)]);
+    flag.store(true, Ordering::Relaxed);
+    assert!(matches!(
+        source.rk4_proposer(&mut b()),
+        Err(FloatProposalError::Expression(ExpressionError::Scalar {
+            node: 0,
+            source: hyperreal::Problem::Cancelled,
+        }))
+    ));
+    flag.store(false, Ordering::Relaxed);
+    let proposal = source
+        .rk4_proposer(&mut b())
+        .unwrap()
+        .propose(
+            request(point(1, -2), [d(0, 0)]),
+            Default::default(),
+            &mut b(),
+        )
+        .unwrap();
+    for stage in proposal.trace().stages() {
+        let derivative = stage.derivative().unwrap()[0];
+        assert!(derivative > 0.84 && derivative < 0.85);
+    }
+    certified(&proposal.certify(&mut b()));
+}

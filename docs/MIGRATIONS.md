@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Cancelled proposal constants (2026-12-28)
+
+Callers of `ExpressionProgram::float_proposal` and
+`ExpressionField::rk4_proposer` should handle
+`FloatProposalError::Expression(ExpressionError::Scalar { node, source: Problem::Cancelled })`.
+Previously an interrupted conversion could leave a finite placeholder in
+the prepared view. Keep the scalar stop flag set until preparation returns,
+then clear it and prepare a new view from the original source. For an
+already prepared view, use graph cancellation to stop evaluation.
+
 ## Manufacturing finding bindings (2026-12-28)
 
 Use the findings returned by native readiness with their original

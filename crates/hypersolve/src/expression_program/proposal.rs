@@ -1,10 +1,12 @@
-//! Prepared primitive estimates; no operation here certifies the exact source.
+//! Prepared primitive estimates for exploring an exact expression graph.
+//! Only the retained source can supply input to a subsequent proof.
 use super::*;
 
 /// Failure of a primitive proposal, not a domain or nonexistence proof for its source.
 #[derive(Clone, Debug)]
 pub enum FloatProposalError {
-    /// Graph validation, resource or cancellation failure.
+    /// Graph validation, resource or cancellation failure. A stopped
+    /// constant projection retains its node in [`ExpressionError::Scalar`].
     Expression(
         /// Underlying expression diagnostic, including the reached resource limit.
         ExpressionError,
@@ -83,7 +85,12 @@ impl ExpressionProgram {
     /// Domain guards and sharing remain in the schedule; unused nodes are not
     /// evaluated. Constant projection uses Hyperreal's explicit lossy edge and can
     /// refine or populate primitive caches outside the graph work/heap contract.
-    /// Cancellation is checked between stages, not inside scalar projection.
+    /// Graph cancellation is checked between charges and before publication.
+    /// Each demanded constant's [abort signal](Real::abort_signal) is checked
+    /// before and after projection. An observed request returns
+    /// [`ExpressionError::Scalar`] with [`Problem::Cancelled`] and the source
+    /// node. Keep the signal set until this call returns. Clear it before a
+    /// fresh attempt. Unused constants require no projection or signal check.
     pub fn float_proposal(
         &self,
         budget: &mut ExpressionBudget,
@@ -121,12 +128,7 @@ impl ExpressionProgram {
                 }
                 budget.charge(1)?;
                 if let ExpressionNode::Constant(value) = &source.nodes[node] {
-                    constants[node] = Some(
-                        value
-                            .to_f64_lossy()
-                            .filter(|value| value.is_finite())
-                            .ok_or(FloatProposalError::ConstantUnavailable { node })?,
-                    );
+                    constants[node] = Some(project_constant(value, node)?);
                 }
                 order.push(node);
                 seen[node] = true;
@@ -145,6 +147,29 @@ impl ExpressionProgram {
     }
 }
 
+/// A stopped refinement can return a finite placeholder. Observe the
+/// attached signal on both sides of the lossy conversion before accepting
+/// even a cached value or classifying overflow.
+fn project_constant(value: &Real, node: usize) -> Result<f64, FloatProposalError> {
+    let signal = value.abort_signal();
+    let check = || {
+        if signal.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+            Err(ExpressionError::Scalar {
+                node,
+                source: Problem::Cancelled,
+            })
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    let estimate = value.to_f64_lossy();
+    check()?;
+    estimate
+        .filter(|x| x.is_finite())
+        .ok_or(FloatProposalError::ConstantUnavailable { node })
+}
+
 impl FloatProposalProgram {
     /// Original exact source, including all bindings and unused definitions.
     pub fn source(&self) -> &ExpressionProgram {
@@ -154,6 +179,9 @@ impl FloatProposalProgram {
     /// Estimate outputs from finite native arguments; no enclosure is established.
     ///
     /// Each demanded node executes once, preserving left-first source guards.
+    /// Constants use the estimates retained at preparation. Later changes
+    /// to their scalar abort signals do not cancel this primitive evaluation.
+    /// Set [`ExpressionBudget::cancellation`] to cancel the estimate itself.
     /// All native intermediates must be finite; underflow to zero is permitted.
     /// Full-width integer powers use bounded binary exponentiation, with graph
     /// admission per iteration. This is not a CPU-instruction or total-heap bound.

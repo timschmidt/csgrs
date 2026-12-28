@@ -122,7 +122,12 @@ Replay revalidates the original source and regenerates the clock, transformation
 and derivatives. Generated proof flags are never trusted as certificates.
 
 Enable `rk-proposal` for `field.rk4_proposer(budget)`. Its reusable primitive view
-retains the exact source. `propose(request, options, budget)` records four RK4
+retains the exact source. If preparation observes an abort signal on a
+required constant, it returns `FloatProposalError::Expression` with the
+source node and `Problem::Cancelled`. No RK stage has run. Keep the signal
+set until preparation returns, then clear it before retrying.
+
+`propose(request, options, budget)` records four RK4
 stages and a padded candidate box; padding is a search heuristic without an error
 bound. Consume the candidate with `certify(budget)` and inspect `proof().status()`:
 only the existing exact Picard verifier can certify a tube or endpoint. Failed

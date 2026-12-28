@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Cancellation during constant projection (28 December 2026)
+
+Keep the two signal checks around lossy conversion. A stopped refinement
+could otherwise publish a plausible finite value. Against `cbb71c4cc`,
+nine alternating release pairs on one shared-host CPU timed preparation,
+estimation, output checks and drop after warmup. For 10,000 calls with
+one rational constant the median changed from 3,961 to 3,759 µs without
+a signal and from 3,945 to 3,770 µs with an unset signal. For 400 calls
+with 64 constants the medians rose from 1,654 to 1,677 µs and from 1,655
+to 1,686 µs respectively. Recheck the larger case if preparation becomes
+a bottleneck. These timings exclude graph construction and cold refinement.
+
+Requested allocation traffic and peak additional live bytes per call
+stayed at 169 and 152 for one constant, 4,216 and 2,648 for 64. Graph
+charges stayed at 10 and 577 units respectively. The development timing
+binary grew from 6,614,128 to 6,614,368 bytes. These measurements exclude
+stack and allocator overhead. See `2026-12-28-solver-scope/paired.log` in
+the evidence archive.
+
 ### Manufacturing finding bindings (28 December 2026)
 
 Keep the profile check and per-finding replay. At `0ce257278`, replacing

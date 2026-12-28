@@ -229,6 +229,14 @@ Recompute consumed evidence from the retained original program. Graph budgets
 cover preparation and evaluation bookkeeping; scalar projection and native math
 library internals remain outside whole-work accounting.
 
+If a demanded constant has a Hyperreal abort signal, preparation checks it
+before and after projection, including cache hits. Keep a stop request set
+until the call returns. An observed stop returns `FloatProposalError::Expression`
+with `ExpressionError::Scalar`, the original node and `Problem::Cancelled`.
+Clear the signal and prepare again to retry. Unused constants have no effect.
+Once prepared, the view uses stored numbers. To cancel an estimate, use
+`ExpressionBudget::cancellation`.
+
 `work_budget::with_budget` bounds instrumented root-subdivision and tensor-image
 promotion attempts across nested synchronous operations. Exhaustion is a typed
 resource failure and never authorizes approximation. The counters do not yet

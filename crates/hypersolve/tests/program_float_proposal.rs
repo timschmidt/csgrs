@@ -256,3 +256,59 @@ fn guards_nonfinite_inputs_projection_failure_and_retry_stay_explicit() {
         [2.0]
     );
 }
+
+/// An interrupted scalar projection can still return a finite primitive.
+/// Retaining it would silently change every subsequent estimate.
+#[test]
+fn cancelled_constant_never_enters_the_prepared_schedule() {
+    use std::error::Error;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let mut stopped = Real::from(2).ln().unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    stopped.abort(flag.clone());
+    let mut definition = ExpressionDefinition {
+        variables: vec![],
+        nodes: vec![
+            ExpressionNode::Constant(Real::from(3)),
+            ExpressionNode::Constant(stopped),
+        ],
+        outputs: vec![0],
+    };
+    let unused = ExpressionProgram::from_definition(definition.clone(), &mut budget()).unwrap();
+    definition.outputs.extend([1, 1]);
+    let source = ExpressionProgram::from_definition(definition, &mut budget()).unwrap();
+    flag.store(true, Ordering::Relaxed);
+    let valid = unused.float_proposal(&mut budget()).unwrap();
+    assert_eq!(valid.estimate(&[], &mut budget()).unwrap(), [3.0]);
+
+    let error = source.float_proposal(&mut budget()).unwrap_err();
+    assert!(matches!(
+        error,
+        FloatProposalError::Expression(ExpressionError::Scalar {
+            node: 1,
+            source: hyperreal::Problem::Cancelled,
+        })
+    ));
+    assert!(matches!(
+        error
+            .source()
+            .unwrap()
+            .source()
+            .unwrap()
+            .downcast_ref::<hyperreal::Problem>(),
+        Some(hyperreal::Problem::Cancelled)
+    ));
+    flag.store(false, Ordering::Relaxed);
+    let prepared = source.float_proposal(&mut budget()).unwrap();
+    let result = prepared.estimate(&[], &mut budget()).unwrap();
+    assert_eq!(result[0], 3.0);
+    assert!(result[1] > 0.69 && result[1] < 0.70);
+    assert_eq!(result[1], result[2]);
+    flag.store(true, Ordering::Relaxed);
+    assert!(source.float_proposal(&mut budget()).is_err());
+    assert_eq!(prepared.estimate(&[], &mut budget()).unwrap(), result);
+}

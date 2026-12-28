@@ -67188,6 +67188,61 @@ Local evidence branch `rustdoc-finding-bindings-20261228` at
 `3eb8664b7fba302d78f70adb3da98848b819d84a` retains `docs/evidence/2026-12-28-finding-bindings`
 (93 files, 305,218 bytes, digest `0fe2e04316075a898a262a6adac2811933f811e0369f0657b4a0e39a0915a4a5`).
 
+## Hypersolve proposal cancellation and feature coverage (28 December 2026)
+
+Revisited the [proposal review](rustdoc-audit.part-2.md) and
+[expression exports](rustdoc-audit.part-4.md) at `cbb71c4cc`. Read
+`crates/hypersolve/src/expression_program/proposal.rs` and
+`crates/hypersolve/tests/program_float_proposal.rs` throughout.
+Traced the demanded schedule through Hyperreal abort flags and lossy
+conversion, the performance example, and Hyperdynamics field preparation,
+RK4 stages and proof retry in `src/field/proposal.rs` and
+`tests/rk_proposal.rs`. These consumer checks cover that path only.
+
+For P6, P9, P19, P30 and P35–P37, the parent could publish a finite
+placeholder after cancelled refinement. Debug and optimized probes
+retained 0.25 for ln(2) and zero for sin(1). The two new tests failed
+on the parent. Check each demanded constant's attached flag immediately
+before and after projection, preserving the node and scalar error chain.
+This includes cached values. Hold a request until return. Graph budget
+and cancellation remain separate. Already prepared estimates reuse the
+numbers. A fresh preparation after clearing the flag recovered the
+shared logarithm and the expected RK4 derivative. The original field
+then certified the proposal with Picard. No claim about other lossy
+consumers or scalar work bounds. The
+[paired measurements](feature-tradeoffs.md#cancellation-during-constant-projection-28-december-2026)
+include a small slowdown at 64 constants.
+
+Built private JSON and public and private HTML with warnings denied.
+Hypersolve default, all features, each of 15 individual features and
+five combinations passed item, export, field, derived and link checks.
+Rebuilt the two affected configurations after the fix. The 9,390
+distinct file/start/kind/name keys across 124 sources were already
+present with all features. This does not identify conditional bodies.
+All features yielded 6,972 declarations, 680 named exports, 230
+trait implementation members and 1,507 derived members. Checked
+Hyperdynamics with `rk-proposal` and all features, and inspected
+rendered cancellation text and private helper visibility.
+
+Expanded tests matched discovery for 733 Hypersolve units, five
+proposal tests and 19 RK tests. Hyperdynamics had zero library tests.
+Focused debug runs passed 38 cases and release passed 23. The selected
+all-feature suites passed 801 tests including doctests. The RK example,
+workspace formatting and both crates' all-target all-feature Clippy
+passed. Refreshed interval rows and four integration records. All 115
+digests matched. Parsed 1,265 documented block locals and 102,271
+literal docs among 104,090 declarations. Resolved 1,816 inner module
+descriptions and three README inclusions. Full CI waived. Repository
+semantic and configuration review continues.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived upstream source, 40 failed checks, four controls,
+separate probes and leak records. No new upstream run or finding.
+
+Local evidence branch `rustdoc-solver-scope-20261228` at
+`858bd9fd954a41b891a1c479fb6c216ae2561447` retains `docs/evidence/2026-12-28-solver-scope`
+(108 files, 247,671 bytes, digest `5e5262a3eec4ddb1ee8de56b028221f2aa34f55acb5f7619fffeab86e0bbec81`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67929,7 +67984,10 @@ during projection replay and opposite-direction comparison. Follow other consume
 of PCB geometry as their owning modules are audited. Follow the demo startup review into
 runtime draw and export errors and deferred paint resource lifetimes.
 
-Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
+Follow [proposal cancellation](#hypersolve-proposal-cancellation-and-feature-coverage-28-december-2026)
+into direct scalar estimates in Hypersolve's `jacobian.rs`, `eval.rs`
+and `solver.rs`. Continue reconciling partial reviews with existing
+whole-file records and inspect feature-dependent bodies separately.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and independently built targets. Inspect generated and function-local

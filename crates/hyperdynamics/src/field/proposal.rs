@@ -185,7 +185,11 @@ pub struct Rk4Proposer<const N: usize> {
 }
 impl<const N: usize> ExpressionField<N> {
     /// Prepare a lossy RK proposal view; this does not weaken the original field.
-    /// Constant projection/refinement retains Hypersolve's accounting exclusions.
+    /// Projecting demanded constants can refine scalars outside the graph
+    /// budget. A scalar cancellation observed during preparation reaches
+    /// the caller as [`FloatProposalError::Expression`] with the original
+    /// node and [`hyperreal::Problem::Cancelled`]. No stage has run yet.
+    /// Clear the signal and prepare again to retry.
     pub fn rk4_proposer(
         &self,
         budget: &mut EnclosureBudget,
