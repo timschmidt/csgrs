@@ -14,10 +14,10 @@ fn remote() -> PcbRegion {
 
 /// Assert a warning on the named profile, with one report shape.
 fn warning(hit: &Violation, check: &str, index: usize) {
-    assert_eq!(hit.check, check, "{hit:?}");
-    assert_eq!(hit.severity, Severity::Warning);
-    assert_eq!(hit.island_index, Some(index));
-    assert_eq!(hit.polygons.len(), 1);
+    assert_eq!(hit.check(), check, "{hit:?}");
+    assert_eq!(hit.severity(), Severity::Warning);
+    assert_eq!(hit.island_index(), Some(index));
+    assert_eq!(hit.polygons().len(), 1);
 }
 
 /// Two elongated apertures around a compact native disk, in retained source order.
@@ -34,7 +34,7 @@ fn stencil_native_area_ratio() {
     assert_eq!(v.len(), 2, "{v:?}");
     for (hit, i) in v.iter().zip([0, 2]) {
         warning(hit, "stencil-area-ratio-readiness", i);
-        assert_eq!(hit.polygons[0].area, 1.);
+        assert_eq!(hit.polygons()[0].area, 1.);
     }
 }
 
@@ -51,9 +51,9 @@ fn stencil_native_aspect() {
 /// Require a failed marker or metric between two independent warnings.
 fn retained(v: &[Violation], check: &str) {
     assert_eq!(v.len(), 3, "{v:?}");
-    assert_eq!(v[0].check, check);
+    assert_eq!(v[0].check(), check);
     uncertainty(&v[1..2]);
-    assert_eq!(v[2].check, check);
+    assert_eq!(v[2].check(), check);
 }
 
 /// A required but impossible report blocks only the middle disk.
@@ -61,8 +61,8 @@ fn retained(v: &[Violation], check: &str) {
 fn stencil_local_area_projection() {
     let v = stencil_area_ratio_readiness("P", &mixed(), &1.into(), &1.into(), &0.into());
     retained(&v, "stencil-area-ratio-readiness");
-    assert_eq!(v[1].layers, ["P"]);
-    assert_eq!(v[2].island_index, Some(2));
+    assert_eq!(v[1].layers(), ["P"]);
+    assert_eq!(v[2].island_index(), Some(2));
 }
 
 /// Equality at an unresolved area gate cannot suppress either neighbor.
@@ -120,7 +120,7 @@ fn stencil_local_window_gate() {
         &0.into(),
     );
     retained(&v, "thermal-pad-paste-windowpane-readiness");
-    assert_eq!(v[1].layers, ["P", "C"]);
+    assert_eq!(v[1].layers(), ["P", "C"]);
 }
 
 /// No opening cannot support a warning about a single aperture.
@@ -156,8 +156,8 @@ fn stencil_native_tombstone() {
         &0.into(),
     );
     assert_eq!(v.len(), 1, "{v:?}");
-    assert_eq!(v[0].check, "tombstone-paste-imbalance-readiness");
-    assert_eq!(v[0].polygons.len(), 2);
+    assert_eq!(v[0].check(), "tombstone-paste-imbalance-readiness");
+    assert_eq!(v[0].polygons().len(), 2);
 }
 
 /// Two close pairs remain reportable across one unresolved center distance.
@@ -176,8 +176,8 @@ fn stencil_local_tombstone_gap() {
         &0.into(),
     );
     retained(&v, "tombstone-paste-imbalance-readiness");
-    assert_eq!(v[0].island_index, Some(0));
-    assert_eq!(v[2].island_index, Some(2));
+    assert_eq!(v[0].island_index(), Some(0));
+    assert_eq!(v[2].island_index(), Some(2));
 }
 
 /// An unprojectable paste component does not touch the local via.
@@ -188,9 +188,9 @@ fn stencil_native_via() {
     let paste = regions_to_profile(&[&paste, &remote()], None).unwrap();
     let v = paste_via_exposure_readiness("P", &paste, &source, &[], &0.into());
     assert_eq!(v.len(), 1, "{v:?}");
-    assert_eq!(v[0].check, "paste-via-exposure-readiness");
-    assert_eq!(v[0].locations, [[0., 0.]]);
-    assert!(v[0].message.as_ref().unwrap().contains("copper"));
+    assert_eq!(v[0].check(), "paste-via-exposure-readiness");
+    assert_eq!(v[0].locations(), [[0., 0.]]);
+    assert!(v[0].message().unwrap().contains("copper"));
 }
 
 /// A distant via needs no opening projection or report anchor.
@@ -209,7 +209,7 @@ fn stencil_local_via_marker() {
     source.copper[1].location[0] = scalar("1e400");
     let v = exposure(&source);
     retained(&v, "paste-via-exposure-readiness");
-    assert_eq!(v[1].layers, ["F.Paste", "F.Cu"]);
+    assert_eq!(v[1].layers(), ["F.Paste", "F.Cu"]);
 }
 
 /// Reject an unresolved first match for one net and continue with the next.
@@ -241,7 +241,7 @@ fn stencil_authored_profiles_keep_order_and_samples() {
     assert_eq!(hits.len(), 2);
     for (index, n) in [18, 33].into_iter().enumerate() {
         warning(&hits[index], "stencil-area-ratio-readiness", index);
-        assert_eq!(hits[index].polygons[0].exterior.len(), n);
+        assert_eq!(hits[index].polygons()[0].exterior.len(), n);
     }
 }
 
@@ -341,6 +341,6 @@ fn stencil_mixed_coverage_is_uncertain() {
         crate::CheckExecutionStatus::Uncertain
     );
     assert_eq!(result.checks[0].finding_count, 3);
-    assert_eq!(result.checks[0].reason, hits[1].message);
+    assert_eq!(result.checks[0].reason.as_deref(), hits[1].message());
     assert_eq!(result.blocking_count(), 1);
 }

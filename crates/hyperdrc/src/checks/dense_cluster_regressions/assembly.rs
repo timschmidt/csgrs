@@ -57,8 +57,8 @@ fn global_count_observes_native_extents_and_aspect_ratio() {
         let hits = fiducial_readiness(&board(vec![target, fiducial(2.into())]), &[], &0.into());
         assert_eq!(hits.len(), count, "{hits:?}");
         if count == 1 {
-            assert_eq!(hits[0].check, "fiducial-readiness");
-            assert_eq!(hits[0].locations, [[2., 0.]]);
+            assert_eq!(hits[0].check(), "fiducial-readiness");
+            assert_eq!(hits[0].locations(), [[2., 0.]]);
         }
     }
 }
@@ -84,8 +84,8 @@ fn undersized_unnamed_pad_stays_a_component() {
         "selective-wave-solder-keepout-readiness",
     ]) {
         assert_eq!(hits.len(), 1, "{hits:?}");
-        assert_eq!(hits[0].check, name);
-        assert_eq!(hits[0].polygons.len(), 1);
+        assert_eq!(hits[0].check(), name);
+        assert_eq!(hits[0].polygons().len(), 1);
     }
 }
 
@@ -101,8 +101,8 @@ fn failed_pad_classification_keeps_independent_disk_hits() {
     for hits in disk_reviews(&model) {
         assert_eq!(hits.len(), 2, "{hits:?}");
         uncertain(&hits[..1]);
-        assert_eq!(hits[0].layers, ["F.Cu"]);
-        assert_eq!(hits[1].polygons.len(), 1);
+        assert_eq!(hits[0].layers(), ["F.Cu"]);
+        assert_eq!(hits[1].polygons().len(), 1);
     }
 }
 
@@ -115,10 +115,10 @@ fn unresolved_fiducial_count_preserves_other_side() {
     let model = board(vec![candidate(scalar("0.5") + unknown_zero()), second]);
     let hits = fiducial_readiness(&model, &[], &1.into());
     assert_eq!(hits.len(), 2, "{hits:?}");
-    assert_eq!(hits[0].layers, ["B.Cu"]);
-    assert_eq!(hits[0].locations, [[3., 0.]]);
+    assert_eq!(hits[0].layers(), ["B.Cu"]);
+    assert_eq!(hits[0].locations(), [[3., 0.]]);
     uncertain(&hits[1..]);
-    assert_eq!(hits[1].layers, ["F.Cu"]);
+    assert_eq!(hits[1].layers(), ["F.Cu"]);
     assert_eq!(
         fiducial_readiness(&model, &["B.Cu".into()], &1.into()).len(),
         1
@@ -194,8 +194,8 @@ fn optical_and_coating_keepouts_preserve_independent_pairs() {
         assert_eq!(hits.len(), 3, "{hits:?}");
         uncertain(&hits[1..2]);
         for i in [0, 2] {
-            assert_eq!(hits[i].polygons.len(), 1);
-            assert_eq!(hits[i].locations.len(), 2);
+            assert_eq!(hits[i].polygons().len(), 1);
+            assert_eq!(hits[i].locations().len(), 2);
         }
     }
 }
@@ -208,8 +208,8 @@ fn touching_optical_boundary_is_not_coating_overlap() {
     let model = board(vec![target, feature(CopperKind::Pad, 1.into(), 1., 1.)]);
     let hits = fiducial_keepout_readiness(&model, &[], &0.into(), &0.into());
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].check, "fiducial-keepout-readiness");
-    assert!(hits[0].polygons.is_empty());
+    assert_eq!(hits[0].check(), "fiducial-keepout-readiness");
+    assert!(hits[0].polygons().is_empty());
     assert!(conformal_coating_keepout_readiness(&model, &[], &0.into(), &0.into()).is_empty());
 }
 
@@ -233,7 +233,7 @@ fn spacing_and_asymmetry_keep_independent_pairs() {
         ),
     ] {
         assert_eq!(hits.len(), n, "{hits:?}");
-        assert_eq!(hits[0].locations.len(), 2);
+        assert_eq!(hits[0].locations().len(), 2);
         for failure in &hits[1..] {
             uncertain(std::slice::from_ref(failure));
         }
@@ -258,7 +258,7 @@ fn outline_reviews_keep_independent_markers() {
         };
         let hits = check(&model, &[], &1.into());
         assert_eq!(hits.len(), 2, "{hits:?}");
-        assert_eq!(hits[0].locations, [[0., 0.]]);
+        assert_eq!(hits[0].locations(), [[0., 0.]]);
         uncertain(&hits[1..]);
     }
 }
@@ -286,8 +286,8 @@ fn tooling_count_requires_a_diameter_certificate() {
         &1.into(),
     );
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].check, "tooling-hole-readiness");
-    assert!(hits[0].locations.is_empty());
+    assert_eq!(hits[0].check(), "tooling-hole-readiness");
+    assert!(hits[0].locations().is_empty());
 }
 
 /// A denied solver scope blocks even empty registration and pair
@@ -319,7 +319,7 @@ fn assembly_reviews_reject_denied_work_and_retry() {
     );
     assert!(denied.result.is_err());
     let retry = run();
-    assert_eq!(retry[1][0].check, "tooling-hole-readiness");
+    assert_eq!(retry[1][0].check(), "tooling-hole-readiness");
     assert_eq!(retry.iter().map(Vec::len).sum::<usize>(), 1);
 }
 
@@ -346,17 +346,17 @@ fn spacing_and_area_equality_have_distinct_rules() {
     }
     let components = component_spacing_readiness(&model, &[], &above, &scalar("0.5"));
     assert_eq!(components.len(), 1);
-    assert_eq!(components[0].locations, [[1., 0.], [0., 0.]]);
+    assert_eq!(components[0].locations(), [[1., 0.], [0., 0.]]);
     let rework = connector_rework_clearance_readiness(&model, &[], &above, &1.into());
     assert_eq!(rework.len(), 1);
-    assert_eq!(rework[0].locations, [[0., 0.], [1., 0.]]);
+    assert_eq!(rework[0].locations(), [[0., 0.], [1., 0.]]);
     let compare =
         |limit: Scalar| pad_pair_asymmetry_readiness(&model, &[], &gap, &limit, &1.into());
     assert!(compare(4.into()).is_empty());
     uncertain(&compare(Scalar::from(4) + unknown_zero()));
     let hits = compare(Scalar::from(4) - scalar("1e-50"));
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].locations, components[0].locations);
+    assert_eq!(hits[0].locations(), components[0].locations());
 }
 
 /// A third pad with a failed source cannot erase a valid area ratio
@@ -371,7 +371,7 @@ fn failed_area_does_not_erase_a_valid_pair() {
     let hits = pad_pair_asymmetry_readiness(&model, &[], &1.into(), &2.into(), &1.into());
     assert_eq!(hits.len(), 2, "{hits:?}");
     uncertain(&hits[..1]);
-    assert_eq!(hits[1].check, "pad-pair-asymmetry-readiness");
+    assert_eq!(hits[1].check(), "pad-pair-asymmetry-readiness");
 }
 
 /// One unresolved diameter does not cancel independent edge warnings.
@@ -389,8 +389,8 @@ fn tooling_edge_reviews_keep_eligible_board_and_sidecar_holes() {
     assert_eq!(hits.len(), 3, "{hits:?}");
     uncertain(&hits[..1]);
     for hit in &hits[1..] {
-        assert_eq!(hit.check, "tooling-hole-readiness");
-        assert!(hit.message.as_ref().unwrap().contains("board edge"));
+        assert_eq!(hit.check(), "tooling-hole-readiness");
+        assert!(hit.message().unwrap().contains("board edge"));
     }
 }
 
@@ -416,7 +416,7 @@ fn offset_intersection_failures_preserve_both_neighbors() {
         assert_eq!(hits.len(), 3, "{hits:?}");
         uncertain(&hits[1..2]);
         for i in [0, 2] {
-            assert_eq!(hits[i].polygons.len(), 1);
+            assert_eq!(hits[i].polygons().len(), 1);
         }
     }
 }

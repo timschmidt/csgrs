@@ -202,10 +202,10 @@ pub fn compare_baselines(
 /// Copy the finding selectors and fingerprint, truncate the optional message to 120 characters and trim it, and fill in review prompts.
 fn waiver_stub(violation: &Violation) -> WaiverStub {
     WaiverStub {
-        id: violation.id.clone(),
-        check: violation.check.clone(),
-        layers: violation.layers.clone(),
-        message_contains: violation.message.as_ref().map(|message| {
+        id: violation.id().to_owned(),
+        check: violation.check().to_owned(),
+        layers: violation.layers().to_owned(),
+        message_contains: violation.message().map(|message| {
             message
                 .chars()
                 .take(120)
@@ -224,15 +224,15 @@ fn waiver_stub(violation: &Violation) -> WaiverStub {
 /// Copy the report identity, display fields and geometry counts into one baseline row.
 fn baseline_finding(violation: &Violation) -> BaselineFinding {
     BaselineFinding {
-        id: violation.id.clone(),
-        check: violation.check.clone(),
-        severity: violation.severity,
-        layers: violation.layers.clone(),
+        id: violation.id().to_owned(),
+        check: violation.check().to_owned(),
+        severity: violation.severity(),
+        layers: violation.layers().to_owned(),
         geometry_hash: geometry_hash(violation),
-        message: violation.message.clone(),
-        polygon_count: violation.polygons.len(),
-        point_count: violation.locations.len(),
-        total_area: violation.total_area,
+        message: violation.message().map(str::to_owned),
+        polygon_count: violation.polygons().len(),
+        point_count: violation.locations().len(),
+        total_area: violation.total_area(),
     }
 }
 
@@ -292,20 +292,20 @@ fn finding_key(finding: &BaselineFinding) -> (String, usize) {
 /// text, structured subjects and release context.
 fn geometry_hash(violation: &Violation) -> String {
     let mut hash = GeometryHasher::new();
-    hash.write_str(&violation.check);
-    hash.write_usize(violation.layers.len());
-    for layer in &violation.layers {
+    hash.write_str(violation.check());
+    hash.write_usize(violation.layers().len());
+    for layer in violation.layers() {
         hash.write_str(layer);
     }
-    match violation.island_index {
+    match violation.island_index() {
         Some(island_index) => {
             hash.write_u8(1);
             hash.write_usize(island_index);
         }
         None => hash.write_u8(0),
     }
-    hash.write_usize(violation.polygons.len());
-    for polygon in &violation.polygons {
+    hash.write_usize(violation.polygons().len());
+    for polygon in violation.polygons() {
         hash.write_i64(quantize(polygon.area));
         hash.write_usize(polygon.exterior.len());
         for point in &polygon.exterior {
@@ -319,8 +319,8 @@ fn geometry_hash(violation: &Violation) -> String {
             }
         }
     }
-    hash.write_usize(violation.locations.len());
-    for location in &violation.locations {
+    hash.write_usize(violation.locations().len());
+    for location in violation.locations() {
         hash.write_point(*location);
     }
 
@@ -652,11 +652,11 @@ mod tests {
         assert_eq!(diff.summary.resolved_findings, 1);
         assert_eq!(diff.summary.new_findings, 1);
         assert_ne!(
-            left.violations[0].evidence_id,
-            right.violations[0].evidence_id
+            left.violations[0].evidence_id(),
+            right.violations[0].evidence_id()
         );
         let waiver: crate::waiver::Waiver =
-            serde_json::from_value(serde_json::json!({"id":left.violations[0].id})).unwrap();
+            serde_json::from_value(serde_json::json!({"id":left.violations[0].id()})).unwrap();
         let (active, waived) = crate::waiver::apply_waivers(right.violations, &[waiver]);
         assert!(waived.is_empty());
         assert_eq!(active.len(), 1);
@@ -704,14 +704,14 @@ mod tests {
         };
         let a = finding(vec![ring.clone()], vec![]);
         let b = finding(vec![], ring);
-        assert_ne!(a.evidence_id, b.evidence_id);
+        assert_ne!(a.evidence_id(), b.evidence_id());
         assert_ne!(geometry_hash(&a), geometry_hash(&b));
         let waiver: crate::waiver::Waiver =
-            serde_json::from_value(serde_json::json!({"id": a.id})).unwrap();
+            serde_json::from_value(serde_json::json!({"id": a.id()})).unwrap();
         let (active, waived) = crate::waiver::apply_waivers(vec![a, b], &[waiver]);
         assert_eq!(active.len(), 1);
         assert_eq!(waived.len(), 1);
-        assert_eq!(active[0].locations.len(), 4);
+        assert_eq!(active[0].locations().len(), 4);
     }
 
     /// Round a sum of already projected areas only after accounting for
@@ -734,7 +734,7 @@ mod tests {
                 vec![],
                 None,
             )
-            .total_area
+            .total_area()
         };
         let large = 2_f64.powi(53);
         assert_eq!(total([large, 1., 1.]), large + 2.);
@@ -750,7 +750,8 @@ mod tests {
     #[test]
     fn finding_json_rejects_nonfinite_locations() {
         let mut report = sample_report();
-        report.violations[0].locations[0][0] = f64::NAN;
+        report.violations[0] =
+            crate::report::review_fixture_finding("first", vec![], vec![[f64::NAN, 2.]]);
         assert!(serde_json::to_vec(&report).is_err());
     }
 
@@ -768,5 +769,71 @@ mod tests {
                 Err(super::ReviewError::NonFinite { .. })
             ));
         }
+    }
+
+    /// A replacement drawing must report its own area, identify the
+    /// moved marker and remain active under the previous ID waiver.
+    #[test]
+    fn replacing_drawing_cannot_reuse_waiver_or_stored_area() {
+        use crate::waiver::{Waiver, apply_waivers};
+        let row = |x| {
+            Violation::new(
+                "trace",
+                Severity::Warning,
+                vec!["F.Cu".into()],
+                None,
+                vec![ViolationPolygon {
+                    area: x,
+                    exterior: vec![[0., 0.], [2., 0.], [0., x], [0., 0.]],
+                    holes: vec![],
+                }],
+                vec![[x, 0.]],
+                None,
+            )
+        };
+        let old = row(1.);
+        let replacement = row(2.);
+        let waiver: Waiver = serde_json::from_value(serde_json::json!({"id":old.id()})).unwrap();
+        assert_ne!(old.id(), replacement.id());
+        assert_ne!(old.evidence_id(), replacement.evidence_id());
+        let (active, waived) = apply_waivers(vec![old, replacement], &[waiver]);
+        assert_eq!(waived.len(), 1);
+        assert_eq!(waived[0].total_area(), 1.);
+        assert_eq!(active.len(), 1);
+        let data = serde_json::to_value(&active[0]).unwrap();
+        assert_eq!(data["total_area"], 2.);
+        assert_eq!(data["locations"][0][0], 2.);
+        assert_eq!(data["polygons"][0]["exterior"][2][1], 2.);
+        assert_eq!(data["id"], active[0].id());
+        assert_eq!(data["evidence_id"], active[0].evidence_id());
+    }
+
+    /// Promotion changes the summary exactly once, after evidence
+    /// binding, without losing the release or policy identity.
+    #[test]
+    fn promotion_preserves_bound_evidence() {
+        let context = crate::EvidenceContext {
+            release_digest: Some("release".into()),
+            policy_digest: Some("policy".into()),
+        };
+        let mut report = sample_report();
+        let row = &mut report.violations[0];
+        assert_eq!(row.severity(), Severity::Warning);
+        let unbound = row.evidence_id().to_owned();
+        row.bind_evidence_context(&context);
+        let id = row.id().to_owned();
+        let evidence = row.evidence_id().to_owned();
+        assert_ne!(unbound, evidence);
+        assert!(row.promote_to_error());
+        assert!(!row.promote_to_error());
+        assert_eq!(row.id(), id);
+        assert_eq!(row.evidence_id(), evidence);
+        assert_eq!(row.severity(), Severity::Error);
+        let summary = report_summary(&report.violations, 0);
+        assert_eq!((summary.errors, summary.warnings), (1, 0));
+        assert_eq!(
+            report_to_baseline(&report).unwrap().findings[0].severity,
+            Severity::Error
+        );
     }
 }

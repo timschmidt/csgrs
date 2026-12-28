@@ -5435,28 +5435,28 @@ fn print_diagnostics(report: &Report) {
 fn print_violation(index: usize, violation: &Violation) {
     println!(
         "{index}. {} [{:?}] on {}: {} polygon(s), {} point(s), total area {:.9}",
-        violation.check,
-        violation.severity,
-        violation.layers.join(" + "),
-        violation.polygons.len(),
-        violation.locations.len(),
-        violation.total_area
+        violation.check(),
+        violation.severity(),
+        violation.layers().join(" + "),
+        violation.polygons().len(),
+        violation.locations().len(),
+        violation.total_area()
     );
-    println!("   id: {}", violation.id);
+    println!("   id: {}", violation.id());
 
-    if let Some(message) = &violation.message {
+    if let Some(message) = violation.message() {
         println!("   {message}");
     }
 
-    if let Some(island) = violation.island_index {
+    if let Some(island) = violation.island_index() {
         println!("   island: {island}");
     }
 
-    if !violation.locations.is_empty() {
-        println!("   locations: {:?}", violation.locations);
+    if !violation.locations().is_empty() {
+        println!("   locations: {:?}", violation.locations());
     }
 
-    for (poly_index, polygon) in violation.polygons.iter().enumerate() {
+    for (poly_index, polygon) in violation.polygons().iter().enumerate() {
         println!(
             "   polygon {poly_index}: exterior {} point(s), {} hole(s), area {:.9}",
             polygon.exterior.len(),
@@ -5794,7 +5794,7 @@ pub(crate) mod tests {
             .unwrap();
             cli.files = vec![path];
             let report = run(cli.clone()).unwrap().report;
-            let has = |slug: &str| report.violations.iter().any(|v| v.layers == [slug]);
+            let has = |slug: &str| report.violations.iter().any(|v| v.layers() == [slug]);
             assert_eq!(has("package:layer-side-name-conflict"), conflict);
             assert!(has("package:missing-bottom-mask"));
             assert!(!has("package:missing-top-mask"));
@@ -6021,7 +6021,7 @@ pub(crate) mod tests {
             report
                 .violations
                 .iter()
-                .all(|v| v.layers.iter().any(|name| name.ends_with("a.gbl")))
+                .all(|v| v.layers().iter().any(|name| name.ends_with("a.gbl")))
         );
         let mut explicit = cli.clone();
         explicit.silk_pairs = vec!["0:2".into()];
@@ -6033,7 +6033,7 @@ pub(crate) mod tests {
                 report
                     .violations
                     .iter()
-                    .all(|v| v.layers.iter().any(|name| name.ends_with(blocker)))
+                    .all(|v| v.layers().iter().any(|name| name.ends_with(blocker)))
             );
         }
     }
@@ -6082,7 +6082,7 @@ pub(crate) mod tests {
                 report
                     .violations
                     .iter()
-                    .any(|v| v.check == "copper-width-readiness"),
+                    .any(|v| v.check() == "copper-width-readiness"),
                 mixed
             );
         }
@@ -6129,7 +6129,7 @@ pub(crate) mod tests {
         ]);
         let report = run(cli.clone()).unwrap().report;
         assert_eq!(report.violations.len(), 1);
-        assert_eq!(report.violations[0].check, "copper-width-readiness");
+        assert_eq!(report.violations[0].check(), "copper-width-readiness");
         assert_eq!(
             report.coverage.checks[0].status,
             crate::CheckExecutionStatus::Failed
@@ -6255,7 +6255,7 @@ pub(crate) mod tests {
             assert_eq!(record.check, check.slug());
             assert_eq!(record.finding_count, findings.len());
             if record.status == Uncertain {
-                assert_eq!(record.reason, findings[0].message);
+                assert_eq!(record.reason.as_deref(), findings[0].message());
             }
             (record.status, findings)
         };
@@ -6263,8 +6263,8 @@ pub(crate) mod tests {
             let (status, findings) = run(&boards, a.into(), b.into());
             assert_eq!(status, Failed);
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].check, check.slug());
-            assert_eq!(findings[0].total_area, 1.);
+            assert_eq!(findings[0].check(), check.slug());
+            assert_eq!(findings[0].total_area(), 1.);
         }
         let zero = crate::test_support::terminal_zero(Scalar::zero());
         let (status, findings) = run(&[], zero.clone(), Scalar::zero());
@@ -6273,14 +6273,8 @@ pub(crate) mod tests {
         let (status, findings) = run(&boards, zero, Scalar::zero());
         assert_eq!(status, Uncertain);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "geometry-uncertainty");
-        assert!(
-            findings[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("scalar-comparison")
-        );
+        assert_eq!(findings[0].check(), "geometry-uncertainty");
+        assert!(findings[0].message().unwrap().contains("scalar-comparison"));
         let denied = hypercurve::evaluate_with_budget(
             crate::PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
@@ -6289,8 +6283,8 @@ pub(crate) mod tests {
                 let (status, findings) = run(&boards, Scalar::zero(), Scalar::zero());
                 assert_eq!(status, Uncertain);
                 assert_eq!(findings.len(), 1);
-                assert_eq!(findings[0].check, "geometry-uncertainty");
-                let message = findings[0].message.as_deref().unwrap();
+                assert_eq!(findings[0].check(), "geometry-uncertainty");
+                let message = findings[0].message().unwrap();
                 assert!(message.contains("scalar-comparison"));
                 assert!(message.contains("budget exhausted"));
             },
@@ -8779,7 +8773,7 @@ pub(crate) mod tests {
                 crate::checks::production_artifact_readiness(&[], &files, &[], &[], &[], &[], &[]);
             let collisions = findings
                 .iter()
-                .filter_map(|v| v.message.as_deref())
+                .filter_map(|v| v.message())
                 .filter(|s| s.contains("places multiple references"))
                 .collect::<Vec<_>>();
             assert_eq!(collisions.len(), 1, "{findings:?}");
@@ -8811,13 +8805,11 @@ pub(crate) mod tests {
             let findings =
                 crate::checks::production_artifact_readiness(&[], &files, &[], &[], &[], &[], &[]);
             assert!(findings.iter().any(|v| {
-                v.message
-                    .as_deref()
+                v.message()
                     .is_some_and(|s| s.contains("unavailable exact x") && s.contains(exponent))
             }));
             assert!(!findings.iter().any(|v| {
-                v.message
-                    .as_deref()
+                v.message()
                     .is_some_and(|s| s.contains("places multiple references"))
             }));
         }

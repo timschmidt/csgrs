@@ -146,7 +146,7 @@ fn unknown_zero() -> Scalar {
 /// Require exactly one geometry blocker in place of a definitive claim.
 fn uncertain(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
+    assert_eq!(findings[0].check(), "geometry-uncertainty", "{findings:?}");
 }
 
 /// Apply the same four projection and certainty cases to each rule.
@@ -204,7 +204,7 @@ fn closed_boundary_and_strict_outside_keep_finite_findings() {
         let outside = rule.board(0.into(), rule.boundary() + scalar("0.000001"));
         let findings = rule.run(&outside, &Scalar::one());
         assert_eq!(findings.len(), 1, "{rule:?}: {findings:?}");
-        assert_eq!(findings[0].check, rule.check());
+        assert_eq!(findings[0].check(), rule.check());
     }
 }
 
@@ -226,7 +226,7 @@ fn layer_specific_matching_does_not_borrow_another_layer() {
         board.copper[1].layer = "B.Cu".into();
         let findings = rule.run(&board, &Scalar::one());
         assert_eq!(findings.len(), 1, "{rule:?}: {findings:?}");
-        assert_eq!(findings[0].check, rule.check());
+        assert_eq!(findings[0].check(), rule.check());
     }
 }
 
@@ -380,7 +380,7 @@ fn every_consumer_retains_a_blocking_uncertainty_receipt() {
             "{rule:?}"
         );
         assert_eq!(coverage.blocking_count(), 1);
-        assert_eq!(findings[0].layers, [board.source]);
+        assert_eq!(findings[0].layers(), [board.source]);
     }
 }
 
@@ -392,7 +392,7 @@ fn unrelated_layer_centers_need_no_matching_certificate() {
         board.copper[1].layer = "B.Cu".into();
         let findings = rule.run(&board, &Scalar::one());
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, rule.check());
+        assert_eq!(findings[0].check(), rule.check());
         assert!(
             rule.run_selected(&board, &Scalar::one(), &["In1.Cu".into()])
                 .is_empty()
@@ -409,7 +409,7 @@ fn plated_matching_filters_net_and_kind_before_coordinates() {
         board.copper[0].net = Some(net.into());
         let findings = Rule::Plating.run(&board, &Scalar::one());
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "plating-intent");
+        assert_eq!(findings[0].check(), "plating-intent");
     }
     let mut board = Rule::Plating.board(0.into(), 0.into());
     board.drills[0].net = None;
@@ -427,7 +427,7 @@ fn npth_matching_uses_expanded_radius_for_all_copper_kinds() {
     board.copper[0].net = Some("OTHER".into());
     let findings = Rule::Plating.run(&board, &Scalar::one());
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "plating-intent");
+    assert_eq!(findings[0].check(), "plating-intent");
     board.copper[0].location[0] += scalar("0.000001");
     assert!(Rule::Plating.run(&board, &Scalar::one()).is_empty());
     board.copper[0].location[0] = 2.into();
@@ -476,7 +476,7 @@ fn negative_radius_does_not_become_a_positive_squared_match() {
         let board = rule.board(0.into(), 0.into());
         let findings = rule.run(&board, &Scalar::from(-3));
         assert_eq!(findings.len(), 1, "{rule:?}: {findings:?}");
-        assert_eq!(findings[0].check, rule.check());
+        assert_eq!(findings[0].check(), rule.check());
     }
 }
 
@@ -488,7 +488,7 @@ fn sub_ulp_center_separations_remain_outside() {
         let board = rule.board(center.clone(), center + rule.boundary() + scalar("0.001"));
         let findings = rule.run(&board, &Scalar::one());
         assert_eq!(findings.len(), 1, "{rule:?}: {findings:?}");
-        assert_eq!(findings[0].check, rule.check());
+        assert_eq!(findings[0].check(), rule.check());
     }
 }
 
@@ -570,12 +570,6 @@ fn unresolved_zero_diagnostic_uses_absolute_precision() {
     board.copper.pop();
     let findings = Rule::Decoupling.run(&board, &unknown_zero());
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, Rule::Decoupling.check());
-    assert!(
-        findings[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("within 0.000000")
-    );
+    assert_eq!(findings[0].check(), Rule::Decoupling.check());
+    assert!(findings[0].message().unwrap().contains("within 0.000000"));
 }

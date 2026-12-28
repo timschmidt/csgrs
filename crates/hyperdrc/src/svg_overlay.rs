@@ -38,9 +38,9 @@ pub fn report_to_svg(report: &Report) -> String {
     out.push('\n');
 
     for violation in &report.violations {
-        let style = style_for(violation.severity);
-        let data_layers = layer_attributes(&violation.layers);
-        for polygon in &violation.polygons {
+        let style = style_for(violation.severity());
+        let data_layers = layer_attributes(violation.layers());
+        for polygon in violation.polygons() {
             out.push_str(&format!(
                 r#"<path data-state="active" {} fill-rule="evenodd" d="{}" fill="{}" fill-opacity="0.35" stroke="{}" stroke-width="{}">"#,
                 data_layers,
@@ -51,14 +51,14 @@ pub fn report_to_svg(report: &Report) -> String {
             ));
             out.push_str(&title(&format!(
                 "{} {} {}",
-                violation.id,
-                violation.check,
-                violation.message.as_deref().unwrap_or("")
+                violation.id(),
+                violation.check(),
+                violation.message().unwrap_or("")
             )));
             out.push_str("</path>\n");
         }
 
-        for location in &violation.locations {
+        for location in violation.locations() {
             out.push_str(&format!(
                 r#"<circle data-state="active" {} cx="{:.6}" cy="{:.6}" r="{:.6}" fill="{}" stroke="{}" stroke-width="{:.6}">"#,
                 data_layers,
@@ -71,9 +71,9 @@ pub fn report_to_svg(report: &Report) -> String {
             ));
             out.push_str(&title(&format!(
                 "{} {} {}",
-                violation.id,
-                violation.check,
-                violation.message.as_deref().unwrap_or("")
+                violation.id(),
+                violation.check(),
+                violation.message().unwrap_or("")
             )));
             out.push_str("</circle>\n");
         }
@@ -100,7 +100,7 @@ pub(crate) fn layer_attributes(layers: &[String]) -> String {
 fn report_bounds(report: &Report) -> Option<Bounds> {
     let mut bounds = Bounds::empty();
     for violation in &report.violations {
-        for polygon in &violation.polygons {
+        for polygon in violation.polygons() {
             for point in &polygon.exterior {
                 bounds.include(*point);
             }
@@ -110,7 +110,7 @@ fn report_bounds(report: &Report) -> Option<Bounds> {
                 }
             }
         }
-        for location in &violation.locations {
+        for location in violation.locations() {
             bounds.include(*location);
         }
     }
@@ -333,13 +333,15 @@ mod tests {
     #[test]
     fn explicit_holes_use_even_odd_fill() {
         let mut report = crate::report::review_fixture();
-        report.violations[0]
-            .polygons
-            .push(crate::report::ViolationPolygon {
+        report.violations[0] = crate::report::review_fixture_finding(
+            "first",
+            vec![crate::report::ViolationPolygon {
                 area: 15.0,
                 exterior: vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.]],
                 holes: vec![vec![[1., 1.], [2., 1.], [2., 2.], [1., 2.]]],
-            });
+            }],
+            vec![[2., 3.]],
+        );
         let svg = report_to_svg(&report);
         assert!(svg.contains("fill-rule=\"evenodd\""));
         assert!(svg.contains("Z M 1.000000 1.000000"));

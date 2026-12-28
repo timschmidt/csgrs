@@ -695,9 +695,9 @@ mod tests {
         distant.endpoints[0].locations[0][0] = scalar("2");
         let findings = authored_functional_role_readiness(&[distant]);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].severity, Severity::Error);
-        assert_eq!(findings[0].subjects[0].id, "C1");
-        assert_eq!(findings[0].check, "authored-functional-role-readiness");
+        assert_eq!(findings[0].severity(), Severity::Error);
+        assert_eq!(findings[0].subjects()[0].id, "C1");
+        assert_eq!(findings[0].check(), "authored-functional-role-readiness");
     }
 
     /// Both missing sense terminals must retain the responsible resistor subject.
@@ -715,7 +715,7 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .all(|finding| finding.subjects[0].id == "RSENSE")
+                .all(|finding| finding.subjects()[0].id == "RSENSE")
         );
     }
 
@@ -743,10 +743,10 @@ mod tests {
         let findings =
             authored_keepout_readiness(&board, std::slice::from_ref(&keepout), &Scalar::zero());
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].severity, Severity::Error);
+        assert_eq!(findings[0].severity(), Severity::Error);
         assert!(
             findings[0]
-                .layers
+                .layers()
                 .iter()
                 .any(|layer| layer == "keepout:antenna")
         );
@@ -769,7 +769,7 @@ mod tests {
         };
         let findings = authored_routed_slot_readiness(&[slot], &scalar("0.2"));
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].severity, Severity::Warning);
+        assert_eq!(findings[0].severity(), Severity::Warning);
     }
 
     /// Check side-sensitive body overlap, both applicable keepout scopes and missing coverage.
@@ -800,16 +800,16 @@ mod tests {
             &Scalar::zero(),
         );
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].severity, Severity::Error);
+        assert_eq!(findings[0].severity(), Severity::Error);
         assert!(
             findings[0]
-                .layers
+                .layers()
                 .iter()
                 .any(|layer| layer == "component:U1")
         );
         assert!(
             findings[0]
-                .layers
+                .layers()
                 .iter()
                 .any(|layer| layer == "component:U2")
         );
@@ -828,7 +828,7 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert!(
             findings[0]
-                .layers
+                .layers()
                 .iter()
                 .any(|layer| layer == "keepout:antenna-body")
         );
@@ -840,11 +840,11 @@ mod tests {
         let findings =
             authored_component_readiness(&["U1".into()], &[front_a], &[all], &Scalar::zero());
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].severity, Severity::Error);
+        assert_eq!(findings[0].severity(), Severity::Error);
 
         let findings = authored_component_readiness(&["missing".into()], &[], &[], &Scalar::zero());
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].severity, Severity::Error);
+        assert_eq!(findings[0].severity(), Severity::Error);
     }
 
     /// Neither a certified width violation nor a passing slot follows from
@@ -860,8 +860,8 @@ mod tests {
         };
         let findings = authored_routed_slot_readiness(&[slot], &Scalar::one());
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "geometry-uncertainty");
-        assert_eq!(findings[0].layers, ["slot:plug"]);
+        assert_eq!(findings[0].check(), "geometry-uncertainty");
+        assert_eq!(findings[0].layers(), ["slot:plug"]);
     }
 
     /// Report exact midpoints with finite representations even when the
@@ -877,7 +877,7 @@ mod tests {
             plated: false,
         };
         let findings = authored_routed_slot_readiness(&[slot], &Scalar::one());
-        assert_eq!(findings[0].locations, [[f64::MAX, 0.5]]);
+        assert_eq!(findings[0].locations(), [[f64::MAX, 0.5]]);
     }
 
     /// A refused distance alone is inconclusive. A second certified pair
@@ -896,8 +896,8 @@ mod tests {
         role.endpoints[1].locations[0][0] += crate::test_support::terminal_zero(Scalar::zero());
         let findings = authored_functional_role_readiness(std::slice::from_ref(&role));
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "geometry-uncertainty");
-        assert_eq!(findings[0].subjects[0].id, "R1");
+        assert_eq!(findings[0].check(), "geometry-uncertainty");
+        assert_eq!(findings[0].subjects()[0].id, "R1");
         role.endpoints[1]
             .locations
             .push([Scalar::zero(), Scalar::zero()]);

@@ -485,9 +485,9 @@ mod tests {
         };
         let rows = review(RuleOverrides::default());
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "acid-trap-candidate");
+        assert_eq!(rows[0].check(), "acid-trap-candidate");
         assert_eq!(
-            rows[0].locations,
+            rows[0].locations(),
             [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]]
         );
         assert!(

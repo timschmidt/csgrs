@@ -641,7 +641,7 @@ fn solved_placement_is_clean_under_hyperdrc_component_readiness() {
         readiness
             .violations
             .iter()
-            .all(|violation| violation.check != "authored-component-overlap"),
+            .all(|violation| violation.check() != "authored-component-overlap"),
         "{:?}",
         readiness.violations
     );

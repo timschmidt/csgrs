@@ -39,8 +39,8 @@ fn displayed(native: Polygon<f64>, display: Polygon<f64>) -> PcbRegion {
 /// Require a single grouped finding and the original source label.
 fn only<'a>(rows: &'a [Violation], check: &str) -> &'a Violation {
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].check, check, "{rows:?}");
-    assert_eq!(rows[0].layers, ["edge"]);
+    assert_eq!(rows[0].check(), check, "{rows:?}");
+    assert_eq!(rows[0].layers(), ["edge"]);
     &rows[0]
 }
 
@@ -52,8 +52,8 @@ fn narrow_v_in_both_traversals() {
         let outline = polygon_to_profile(polygon_from_points(points), None);
         let rows = board_outline_notch_readiness("edge", &outline);
         let hit = only(&rows, "board-outline-notch-readiness");
-        assert_eq!(hit.locations, [[4., 2.]]);
-        assert_eq!(hit.severity, Severity::Warning);
+        assert_eq!(hit.locations(), [[4., 2.]]);
+        assert_eq!(hit.severity(), Severity::Warning);
     }
 }
 
@@ -67,10 +67,10 @@ fn endpoint_on_distant_edge_is_not_connectivity() {
     );
     let rows = board_outline_self_intersection_readiness("edge", &outline);
     let hit = only(&rows, "board-outline-self-intersection-readiness");
-    assert_eq!(hit.severity, Severity::Error);
-    assert_eq!(hit.locations, [[2., 0.]]);
+    assert_eq!(hit.severity(), Severity::Error);
+    assert_eq!(hit.locations(), [[2., 0.]]);
     let rows = layer_sanity("edge", &outline, None);
-    assert_eq!(only(&rows, "layer-sanity").locations, [[2., 0.]]);
+    assert_eq!(only(&rows, "layer-sanity").locations(), [[2., 0.]]);
 }
 
 /// A two-unit retrace shares more than the ordinary joint. Keep its
@@ -83,8 +83,8 @@ fn adjacent_retrace() {
     );
     let rows = board_outline_self_intersection_readiness("edge", &outline);
     let hit = only(&rows, "board-outline-self-intersection-readiness");
-    assert!(hit.locations.contains(&[3., 0.]));
-    assert!(hit.locations.contains(&[2., 0.]));
+    assert!(hit.locations().contains(&[3., 0.]));
+    assert!(hit.locations().contains(&[2., 0.]));
 }
 
 /// A zero signed area supplies no traversal orientation for a recess.
@@ -96,7 +96,7 @@ fn zero_area_does_not_choose_both_orientations() {
     only(&rows, "geometry-uncertainty");
     let rows = board_outline_self_intersection_readiness("edge", &outline);
     assert_eq!(
-        only(&rows, "board-outline-self-intersection-readiness").locations,
+        only(&rows, "board-outline-self-intersection-readiness").locations(),
         [[2., 2.]]
     );
 }
@@ -111,7 +111,7 @@ fn a_collapsed_preview_cannot_erase_a_crossing() {
     );
     let rows = board_outline_self_intersection_readiness("edge", &input);
     assert_eq!(
-        only(&rows, "board-outline-self-intersection-readiness").locations,
+        only(&rows, "board-outline-self-intersection-readiness").locations(),
         [[1e20, 2.]]
     );
 }
@@ -122,7 +122,7 @@ fn a_crossed_preview_is_a_display_defect_only() {
     let input = displayed(square(0., 0., 4., 4.), bow());
     assert!(board_outline_self_intersection_readiness("edge", &input).is_empty());
     let rows = layer_sanity("edge", &input, None);
-    assert_eq!(only(&rows, "layer-sanity").locations, [[2., 2.]]);
+    assert_eq!(only(&rows, "layer-sanity").locations(), [[2., 2.]]);
 }
 
 /// A generated V remains sharp even under an unrelated square preview.
@@ -131,7 +131,7 @@ fn a_square_preview_cannot_hide_a_narrow_v() {
     let input = displayed(polygon_from_points(narrow()), square(0., 0., 8., 8.));
     let rows = board_outline_notch_readiness("edge", &input);
     assert_eq!(
-        only(&rows, "board-outline-notch-readiness").locations,
+        only(&rows, "board-outline-notch-readiness").locations(),
         [[4., 2.]]
     );
 }
@@ -169,12 +169,12 @@ fn composed_placement_uses_the_input_traversal() {
     };
     let rows = board_outline_self_intersection_readiness("edge", &place(bow()));
     assert_eq!(
-        only(&rows, "board-outline-self-intersection-readiness").locations,
+        only(&rows, "board-outline-self-intersection-readiness").locations(),
         [[5., 12.]]
     );
     let rows = board_outline_notch_readiness("edge", &place(polygon_from_points(narrow())));
     assert_eq!(
-        only(&rows, "board-outline-notch-readiness").locations,
+        only(&rows, "board-outline-notch-readiness").locations(),
         [[3., 12.]]
     );
 }
@@ -216,7 +216,7 @@ fn native_quadratic_is_not_a_polyline() {
     assert!(acid_trap_candidates("edge", &input, &33.into()).is_empty());
     let rows = acid_trap_candidates("edge", &input, &34.into());
     assert_eq!(
-        only(&rows, "acid-trap-candidate").locations,
+        only(&rows, "acid-trap-candidate").locations(),
         [[8., 8.], [0., 8.]]
     );
 }
@@ -258,13 +258,12 @@ fn sharp_threshold_and_right_angle() {
     assert!(test(1.).is_empty());
     let rows = test(above);
     let hit = only(&rows, "board-outline-notch-readiness");
-    assert_eq!(hit.locations, [[4., -above]]);
-    assert!(hit.message.as_ref().unwrap().contains("1 sharp"));
+    assert_eq!(hit.locations(), [[4., -above]]);
+    assert!(hit.message().unwrap().contains("1 sharp"));
     let rows = test(0.25);
     assert!(
         only(&rows, "board-outline-notch-readiness")
-            .message
-            .as_ref()
+            .message()
             .unwrap()
             .contains("1 shallow")
     );
@@ -281,7 +280,7 @@ fn check_the_closing_join() {
     let rows = review([2., 0.]);
     assert!(
         only(&rows, "board-outline-self-intersection-readiness")
-            .locations
+            .locations()
             .contains(&[1., 0.])
     );
     assert!(review([-2., 0.]).is_empty());
@@ -342,10 +341,10 @@ fn independent_profiles_survive_a_failed_orientation() {
     let rows = board_outline_notch_readiness("edge", &input);
     assert_eq!(rows.len(), 2, "{rows:?}");
     let refusal = only(&rows[..1], "geometry-uncertainty");
-    assert_eq!(refusal.subjects[0].id, "0");
-    assert_eq!(refusal.subjects[1].id, "0");
+    assert_eq!(refusal.subjects()[0].id, "0");
+    assert_eq!(refusal.subjects()[1].id, "0");
     let warning = only(&rows[1..], "board-outline-notch-readiness");
-    assert_eq!(warning.locations, [[16., 2.]]);
+    assert_eq!(warning.locations(), [[16., 2.]]);
 }
 
 /// A collapsed preview has no valid display ring. It does not block
@@ -364,10 +363,10 @@ fn display_failure_is_local() {
     let rows = layer_sanity("edge", &input, None);
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(
-        only(&rows[..1], "geometry-uncertainty").subjects[0].kind,
+        only(&rows[..1], "geometry-uncertainty").subjects()[0].kind,
         "display-ring"
     );
-    assert_eq!(only(&rows[1..], "layer-sanity").locations, [[2., 2.]]);
+    assert_eq!(only(&rows[1..], "layer-sanity").locations(), [[2., 2.]]);
 }
 
 /// The two angular boundaries are inclusive. In these exact native
@@ -404,7 +403,7 @@ fn exact_surd_boundaries() {
         let outline = PcbRegion::new(native, None);
         let rows = board_outline_notch_readiness("edge", &outline);
         let hit = only(&rows, "board-outline-notch-readiness");
-        assert!(hit.message.as_ref().unwrap().contains(label), "{hit:?}");
+        assert!(hit.message().unwrap().contains(label), "{hit:?}");
     }
 }
 
@@ -419,18 +418,18 @@ fn acid_trap_undecided_limit() {
     let review = || {
         let rows = acid_trap_candidates("edge", &input, &limit);
         assert!(
-            rows.iter().any(|row| row.check == "geometry-uncertainty"),
+            rows.iter().any(|row| row.check() == "geometry-uncertainty"),
             "{rows:?}"
         );
         assert_eq!(rows.len(), 3, "{rows:?}");
         for (i, row) in rows[..2].iter().enumerate() {
-            assert_eq!(row.check, "geometry-uncertainty");
-            assert_eq!(row.layers, ["edge"]);
-            assert_eq!(row.subjects[0].id, i.to_string());
-            assert_eq!(row.subjects[1].id, "0");
+            assert_eq!(row.check(), "geometry-uncertainty");
+            assert_eq!(row.layers(), ["edge"]);
+            assert_eq!(row.subjects()[0].id, i.to_string());
+            assert_eq!(row.subjects()[1].id, "0");
         }
         assert_eq!(
-            only(&rows[2..], "acid-trap-candidate").locations,
+            only(&rows[2..], "acid-trap-candidate").locations(),
             [[4., 2.]]
         );
     };
@@ -449,7 +448,7 @@ fn acid_trap_uses_native_joins() {
     let review = |input: &PcbRegion| acid_trap_candidates("edge", input, &30.into());
     assert!(review(&displayed(b.clone(), a.clone())).is_empty());
     let rows = review(&displayed(a, b));
-    assert_eq!(only(&rows, "acid-trap-candidate").locations, [[4., 2.]]);
+    assert_eq!(only(&rows, "acid-trap-candidate").locations(), [[4., 2.]]);
 }
 
 /// A circle has no join below 180 degrees. A sixteen-sided drawing
@@ -487,19 +486,18 @@ fn acid_trap_unrepresentable_tip_keeps_the_local_marker() {
     let rows = acid_trap_candidates("edge", &input, &30.into());
     assert_eq!(rows.len(), 2, "{rows:?}");
     let failure = only(&rows[..1], "geometry-uncertainty");
-    assert_eq!(failure.severity, Severity::Error);
-    assert_eq!(failure.subjects[0].id, "0");
-    assert_eq!(failure.subjects[1].id, "0");
-    assert!(failure.locations.is_empty());
+    assert_eq!(failure.severity(), Severity::Error);
+    assert_eq!(failure.subjects()[0].id, "0");
+    assert_eq!(failure.subjects()[1].id, "0");
+    assert!(failure.locations().is_empty());
     assert!(
         failure
-            .message
-            .as_deref()
+            .message()
             .unwrap()
             .contains("point-report-projection")
     );
     assert_eq!(
-        only(&rows[1..], "acid-trap-candidate").locations,
+        only(&rows[1..], "acid-trap-candidate").locations(),
         [[4., 2.]]
     );
 }
@@ -513,7 +511,7 @@ fn acid_trap_translated_tip() {
         None,
     );
     let rows = acid_trap_candidates("edge", &input, &30.into());
-    assert_eq!(only(&rows, "acid-trap-candidate").locations, [[1e20, 2.]]);
+    assert_eq!(only(&rows, "acid-trap-candidate").locations(), [[1e20, 2.]]);
 }
 
 /// Keep the first and closing joins of a triangular hole. Each
@@ -530,7 +528,7 @@ fn acid_trap_hole_and_strict_cutoff() {
     assert!(review(45).is_empty());
     let rows = review(46);
     assert_eq!(
-        only(&rows, "acid-trap-candidate").locations,
+        only(&rows, "acid-trap-candidate").locations(),
         [[1., 1.], [3., 3.], [1., 1.], [3., 3.]]
     );
 }
@@ -560,18 +558,18 @@ fn acid_trap_stationary_derivative() {
     };
     let straight = review(QuadraticBezier2::new(p(0, 0), p(0, 0), p(4, 0)).into());
     assert_eq!(
-        only(&straight, "acid-trap-candidate").locations,
+        only(&straight, "acid-trap-candidate").locations(),
         [[4., 0.], [0., 4.]]
     );
     let rows = review(CubicBezier2::new(p(0, 0), p(0, 0), p(1, -1), p(4, 0)).into());
     assert_eq!(rows.len(), 2, "{rows:?}");
     let failure = only(&rows[..1], "geometry-uncertainty");
     assert!(
-        failure.message.as_ref().unwrap().contains("stationary"),
+        failure.message().unwrap().contains("stationary"),
         "{failure:?}"
     );
     assert_eq!(
-        only(&rows[1..], "acid-trap-candidate").locations,
+        only(&rows[1..], "acid-trap-candidate").locations(),
         [[4., 0.], [0., 4.]]
     );
 }
@@ -583,7 +581,7 @@ fn acid_trap_shared_denial_and_retry() {
     let input = polygon_to_profile(polygon_from_points(narrow()), None);
     let review = |layer: &PcbRegion| acid_trap_candidates("edge", layer, &30.into());
     let warm = review(&input);
-    assert_eq!(only(&warm, "acid-trap-candidate").locations, [[4., 2.]]);
+    assert_eq!(only(&warm, "acid-trap-candidate").locations(), [[4., 2.]]);
     let empty = crate::geometry::empty_profile(None);
     assert!(review(&empty).is_empty());
     only(
@@ -597,7 +595,7 @@ fn acid_trap_shared_denial_and_retry() {
             crate::test_support::deny_refinement();
             let rows = review(&input);
             let row = only(&rows, "geometry-uncertainty");
-            assert!(row.message.as_ref().unwrap().contains("budget"));
+            assert!(row.message().unwrap().contains("budget"));
         },
     );
     assert!(denied.result.is_err());

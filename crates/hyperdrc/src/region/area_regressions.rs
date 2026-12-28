@@ -55,7 +55,7 @@ fn unavailable_profile() -> PcbRegion {
 /// Require an explicit geometry warning, allowing independent findings in the same batch.
 fn uncertainty(findings: &[crate::Violation]) {
     assert!(
-        findings.iter().any(|f| f.check == "geometry-uncertainty"),
+        findings.iter().any(|f| f.check() == "geometry-uncertainty"),
         "{findings:?}"
     );
 }
@@ -76,11 +76,11 @@ fn tiny_feature_cannot_skip_unavailable_area() {
 fn layer_sanity_cannot_describe_unavailable_area_as_empty() {
     let findings = crate::checks::layer_sanity("F.Cu", &unavailable_profile(), None);
     uncertainty(&findings);
-    assert!(!findings.iter().any(|f| {
-        f.message
-            .as_deref()
-            .is_some_and(|m| m.contains("parsed to empty"))
-    }));
+    assert!(
+        !findings
+            .iter()
+            .any(|f| { f.message().is_some_and(|m| m.contains("parsed to empty")) })
+    );
 }
 
 /// Retain both layer labels in input order when the first layer cannot supply the numerator or
@@ -99,7 +99,7 @@ fn copper_balance_cannot_drop_a_layer_with_unavailable_area() {
         &Scalar::zero(),
     );
     uncertainty(&findings);
-    assert_eq!(findings[0].layers, ["F.Cu", "B.Cu"]);
+    assert_eq!(findings[0].layers(), ["F.Cu", "B.Cu"]);
 }
 
 /// Even two copies of the same profile need an area decision. Preserve the sorted pair of
@@ -112,7 +112,7 @@ fn duplicate_layer_check_cannot_drop_unavailable_area() {
         &Scalar::zero(),
     );
     uncertainty(&findings);
-    assert_eq!(findings[0].layers, ["B.Cu", "F.Cu"]);
+    assert_eq!(findings[0].layers(), ["B.Cu", "F.Cu"]);
 }
 
 /// An empty paste layer cannot bypass the required measurement of the underlying copper.
@@ -251,7 +251,10 @@ fn duplicate_apertures_cannot_claim_to_be_a_windowpane() {
         &Scalar::zero(),
     );
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "thermal-pad-paste-windowpane-readiness");
+    assert_eq!(
+        findings[0].check(),
+        "thermal-pad-paste-windowpane-readiness"
+    );
 }
 
 /// Duplicating only the left paste record must leave the two neighboring pads equally covered.
@@ -576,7 +579,10 @@ fn one_aperture_split_by_a_copper_hole_remains_one_physical_opening() {
         &Scalar::zero(),
     );
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "thermal-pad-paste-windowpane-readiness");
+    assert_eq!(
+        findings[0].check(),
+        "thermal-pad-paste-windowpane-readiness"
+    );
 }
 
 /// At 2^40 the low product bits in the untranslated shoelace sum

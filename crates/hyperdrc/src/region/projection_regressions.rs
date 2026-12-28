@@ -373,9 +373,9 @@ fn projection_uncertainty_reaches_readiness_with_requested_check_and_source() {
         })
         .unwrap();
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "geometry-uncertainty");
-    assert_eq!(findings[0].layers, ["reviewed layer"]);
-    let message = findings[0].message.as_deref().unwrap();
+    assert_eq!(findings[0].check(), "geometry-uncertainty");
+    assert_eq!(findings[0].layers(), ["reviewed layer"]);
+    let message = findings[0].message().unwrap();
     assert!(message.contains("layer-sanity") && message.contains("large-coordinate source"));
     assert_eq!(coverage.checks[0].status, CheckExecutionStatus::Uncertain);
     assert!(!coverage.is_complete());

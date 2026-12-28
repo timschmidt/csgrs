@@ -436,7 +436,7 @@ pub(crate) mod tests {
         assert!(
             violations
                 .iter()
-                .all(|violation| violation.total_area > 0.0)
+                .all(|violation| violation.total_area() > 0.0)
         );
     }
 
@@ -501,8 +501,8 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].polygons.len(), 1);
-        assert!((violations[0].polygons[0].area - 1.0).abs() < 1.0e-9);
+        assert_eq!(violations[0].polygons().len(), 1);
+        assert!((violations[0].polygons()[0].area - 1.0).abs() < 1.0e-9);
     }
 
     /// One net inside the overlap changes the error to a review warning.
@@ -522,11 +522,10 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].severity, crate::report::Severity::Warning);
+        assert_eq!(violations[0].severity(), crate::report::Severity::Warning);
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("same-net evidence for GND"))
         );
     }
@@ -548,11 +547,10 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].severity, crate::report::Severity::Error);
+        assert_eq!(violations[0].severity(), crate::report::Severity::Error);
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("mixed IPC-D-356 net evidence"))
         );
     }
@@ -578,7 +576,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "copper-balance-readiness");
+        assert_eq!(violations[0].check(), "copper-balance-readiness");
     }
 
     /// A ratio of five quarters and a lone layer both clear the global screen.
@@ -649,11 +647,10 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "local-copper-density-readiness");
+        assert_eq!(violations[0].check(), "local-copper-density-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("density imbalance ratio"))
         );
     }
@@ -727,7 +724,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "silkscreen-to-board-edge-clearance");
+        assert_eq!(violations[0].check(), "silkscreen-to-board-edge-clearance");
     }
 
     /// An inset marking stays within the permitted board material.
@@ -765,7 +762,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "solder-mask-to-board-edge-clearance");
+        assert_eq!(violations[0].check(), "solder-mask-to-board-edge-clearance");
     }
 
     /// An interior opening stays inside the shrunken board.
@@ -908,7 +905,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "paste-aperture-overhang");
+        assert_eq!(violations[0].check(), "paste-aperture-overhang");
     }
 
     /// Group a residual frame and an entirely missing aperture into one warning.
@@ -929,7 +926,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "paste-aperture-coverage");
+        assert_eq!(violations[0].check(), "paste-aperture-coverage");
     }
 
     /// Preserve the uncovered strip while pruning two thousand distant paste apertures.
@@ -1006,7 +1003,7 @@ pub(crate) mod tests {
         assert!(
             violations
                 .iter()
-                .all(|violation| violation.check == "paste-aperture-ratio")
+                .all(|violation| violation.check() == "paste-aperture-ratio")
         );
     }
 
@@ -1076,7 +1073,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "minimum-paste-aperture");
+        assert_eq!(violations[0].check(), "minimum-paste-aperture");
     }
 
     /// Both axis spans exceed the minimum paste width.
@@ -1114,7 +1111,7 @@ pub(crate) mod tests {
         assert!(
             violations
                 .iter()
-                .all(|violation| violation.check == "paste-aperture-spacing")
+                .all(|violation| violation.check() == "paste-aperture-spacing")
         );
     }
 
@@ -1180,7 +1177,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "paste-mask-alignment");
+        assert_eq!(violations[0].check(), "paste-mask-alignment");
     }
 
     /// A nearby mask edge still clips the paste among two thousand distant openings.
@@ -1260,7 +1257,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "minimum-mask-opening");
+        assert_eq!(violations[0].check(), "minimum-mask-opening");
     }
 
     /// Both spans of the square mask opening exceed the limit.
@@ -1298,7 +1295,7 @@ pub(crate) mod tests {
         assert!(
             violations
                 .iter()
-                .all(|violation| violation.check == "solder-mask-opening-spacing")
+                .all(|violation| violation.check() == "solder-mask-opening-spacing")
         );
     }
 
@@ -1391,7 +1388,7 @@ pub(crate) mod tests {
             "unexpected six mil trace violation area: {:?}",
             violations
                 .iter()
-                .map(|violation| violation.total_area)
+                .map(|violation| violation.total_area())
                 .collect::<Vec<_>>()
         );
     }
@@ -1420,8 +1417,8 @@ pub(crate) mod tests {
                 ),
             ] {
                 assert_eq!(findings.len(), 1, "{check}");
-                assert_eq!(findings[0].check, check);
-                assert_eq!(findings[0].polygons.len(), 1);
+                assert_eq!(findings[0].check(), check);
+                assert_eq!(findings[0].polygons().len(), 1);
             }
         }
     }
@@ -1496,15 +1493,9 @@ pub(crate) mod tests {
         let findings =
             min_copper_neck_width("diamond", &layer, &crate::scalar::scalar("1.9"), &0.into());
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "minimum-copper-neck-width");
-        assert_eq!(findings[0].total_area, 4.);
-        assert!(
-            !findings[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("complexity")
-        );
+        assert_eq!(findings[0].check(), "minimum-copper-neck-width");
+        assert_eq!(findings[0].total_area(), 4.);
+        assert!(!findings[0].message().unwrap().contains("complexity"));
     }
 
     /// Every edge is sqrt(5), yet the minimum support width is 4/sqrt(5).
@@ -1517,8 +1508,8 @@ pub(crate) mod tests {
         let findings =
             min_copper_neck_width("diamond", &layer, &crate::scalar::scalar("1.9"), &0.into());
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "minimum-copper-neck-width");
-        assert_eq!(findings[0].total_area, 4.);
+        assert_eq!(findings[0].check(), "minimum-copper-neck-width");
+        assert_eq!(findings[0].total_area(), 4.);
     }
 
     /// An undecided width cannot discharge the exact support test.
@@ -1628,10 +1619,10 @@ pub(crate) mod tests {
                     // Two are below the reporting threshold of 10⁻⁹ mm².
                     assert_eq!(findings.len(), 1);
                     let warning = &findings[0];
-                    assert_eq!(warning.check, "minimum-copper-neck-width");
-                    assert_eq!(warning.severity, crate::report::Severity::Warning);
-                    assert_eq!(warning.layers, ["F.Cu"]);
-                    assert_eq!(warning.polygons.len(), 542 + 381 - 2);
+                    assert_eq!(warning.check(), "minimum-copper-neck-width");
+                    assert_eq!(warning.severity(), crate::report::Severity::Warning);
+                    assert_eq!(warning.layers(), ["F.Cu"]);
+                    assert_eq!(warning.polygons().len(), 542 + 381 - 2);
                 }
             }
             check_elapsed += check_started.elapsed();
@@ -1722,12 +1713,12 @@ pub(crate) mod tests {
             let findings = board_outline_sanity("edge", &outline, &limit.into());
             assert_eq!(findings.len(), 1);
             let finding = &findings[0];
-            assert_eq!(finding.check, "board-outline-sanity");
-            assert_eq!(finding.severity, crate::report::Severity::Warning);
-            assert_eq!(finding.layers, ["edge"]);
-            assert!(finding.polygons.is_empty());
+            assert_eq!(finding.check(), "board-outline-sanity");
+            assert_eq!(finding.severity(), crate::report::Severity::Warning);
+            assert_eq!(finding.layers(), ["edge"]);
+            assert!(finding.polygons().is_empty());
             assert_eq!(
-                finding.message.as_deref(),
+                finding.message(),
                 Some("no board outline profile exceeds the minimum area")
             );
         }
@@ -1750,13 +1741,13 @@ pub(crate) mod tests {
             let findings = board_outline_fragments("edge", &outline, &1.into());
             assert_eq!(findings.len(), 1);
             let finding = &findings[0];
-            assert_eq!(finding.check, "board-outline-fragments");
-            assert_eq!(finding.severity, crate::report::Severity::Warning);
-            assert_eq!(finding.layers, ["edge"]);
-            assert_eq!(finding.polygons.len(), 2);
-            assert_eq!(finding.total_area, 8.);
+            assert_eq!(finding.check(), "board-outline-fragments");
+            assert_eq!(finding.severity(), crate::report::Severity::Warning);
+            assert_eq!(finding.layers(), ["edge"]);
+            assert_eq!(finding.polygons().len(), 2);
+            assert_eq!(finding.total_area(), 8.);
             assert_eq!(
-                finding.message.as_deref(),
+                finding.message(),
                 Some("multiple board outline profiles exceed the minimum area")
             );
             assert!(board_outline_fragments("edge", &outline, &4.into()).is_empty());
@@ -1772,15 +1763,9 @@ pub(crate) mod tests {
             board_outline_fragments("edge", &outline, &0.into()),
         ] {
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].check, "geometry-uncertainty");
-            assert_eq!(findings[0].severity, crate::report::Severity::Error);
-            assert!(
-                findings[0]
-                    .message
-                    .as_deref()
-                    .unwrap()
-                    .contains("failed outline")
-            );
+            assert_eq!(findings[0].check(), "geometry-uncertainty");
+            assert_eq!(findings[0].severity(), crate::report::Severity::Error);
+            assert!(findings[0].message().unwrap().contains("failed outline"));
         }
     }
 
@@ -1806,7 +1791,7 @@ pub(crate) mod tests {
             board_outline_fragments("edge", &outline, &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-fragments");
+        assert_eq!(violations[0].check(), "board-outline-fragments");
     }
 
     /// One qualifying square cannot trigger the multiple-fragment rule.
@@ -1840,7 +1825,7 @@ pub(crate) mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].check,
+            violations[0].check(),
             "board-outline-self-intersection-readiness"
         );
     }
@@ -1865,9 +1850,9 @@ pub(crate) mod tests {
         let violations = board_outline_self_intersection_readiness("Gerber profile", &outline);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].layers, ["Gerber profile"]);
+        assert_eq!(violations[0].layers(), ["Gerber profile"]);
         assert_eq!(
-            violations[0].check,
+            violations[0].check(),
             "board-outline-self-intersection-readiness"
         );
     }
@@ -1905,8 +1890,8 @@ pub(crate) mod tests {
         let violations = board_outline_notch_readiness("edge", &outline);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-notch-readiness");
-        assert!(!violations[0].locations.is_empty());
+        assert_eq!(violations[0].check(), "board-outline-notch-readiness");
+        assert!(!violations[0].locations().is_empty());
     }
 
     /// Attribute a shallow recess to its supplied profile name.
@@ -1934,8 +1919,8 @@ pub(crate) mod tests {
         let violations = board_outline_notch_readiness("Gerber profile", &outline);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].layers, ["Gerber profile"]);
-        assert_eq!(violations[0].check, "board-outline-notch-readiness");
+        assert_eq!(violations[0].layers(), ["Gerber profile"]);
+        assert_eq!(violations[0].check(), "board-outline-notch-readiness");
     }
 
     /// A convex square contains no reflex turn.
@@ -1972,7 +1957,7 @@ pub(crate) mod tests {
         let violations = board_outline_notch_readiness("edge", &outline);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-notch-readiness");
+        assert_eq!(violations[0].check(), "board-outline-notch-readiness");
     }
 
     /// Inspect the traversal of a hole independently of the exterior.
@@ -2002,8 +1987,8 @@ pub(crate) mod tests {
         let violations = board_outline_notch_readiness("edge", &outline);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-notch-readiness");
-        assert!(!violations[0].locations.is_empty());
+        assert_eq!(violations[0].check(), "board-outline-notch-readiness");
+        assert!(!violations[0].locations().is_empty());
     }
 
     /// Repeated squares must produce one grouped duplicate warning.
@@ -2017,8 +2002,8 @@ pub(crate) mod tests {
         let violations = board_outline_duplicate_readiness("edge", &outline);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-duplicate-readiness");
-        assert!(!violations[0].locations.is_empty());
+        assert_eq!(violations[0].check(), "board-outline-duplicate-readiness");
+        assert!(!violations[0].locations().is_empty());
     }
 
     /// Keep the supplied layer name on a repeated exterior.
@@ -2032,8 +2017,8 @@ pub(crate) mod tests {
         let violations = board_outline_duplicate_readiness("Gerber profile", &outline);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].layers, ["Gerber profile"]);
-        assert_eq!(violations[0].check, "board-outline-duplicate-readiness");
+        assert_eq!(violations[0].layers(), ["Gerber profile"]);
+        assert_eq!(violations[0].check(), "board-outline-duplicate-readiness");
     }
 
     /// Equal area alone cannot make separated exteriors duplicates.
@@ -2058,8 +2043,8 @@ pub(crate) mod tests {
         let violations = board_outline_nesting_readiness("edge", &outline);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-nesting-readiness");
-        assert!(!violations[0].locations.is_empty());
+        assert_eq!(violations[0].check(), "board-outline-nesting-readiness");
+        assert!(!violations[0].locations().is_empty());
     }
 
     /// Name the source of a nested pair in the report.
@@ -2073,8 +2058,8 @@ pub(crate) mod tests {
         let violations = board_outline_nesting_readiness("Gerber profile", &outline);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].layers, ["Gerber profile"]);
-        assert_eq!(violations[0].check, "board-outline-nesting-readiness");
+        assert_eq!(violations[0].layers(), ["Gerber profile"]);
+        assert_eq!(violations[0].check(), "board-outline-nesting-readiness");
     }
 
     /// Separate board exteriors do not indicate nesting.
@@ -2113,7 +2098,7 @@ pub(crate) mod tests {
         let violations = board_outline_duplicate_readiness("edge", &outline);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-duplicate-readiness");
+        assert_eq!(violations[0].check(), "board-outline-duplicate-readiness");
     }
 
     /// Copper inside the inner square occupies the cutout.
@@ -2135,7 +2120,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-cutout-clearance");
+        assert_eq!(violations[0].check(), "board-outline-cutout-clearance");
     }
 
     /// A positive band reaches copper beyond the original opening.
@@ -2157,7 +2142,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-cutout-clearance");
+        assert_eq!(violations[0].check(), "board-outline-cutout-clearance");
     }
 
     /// A larger gap survives expansion of the window.
@@ -2370,7 +2355,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "solder-mask-opening-coverage");
+        assert_eq!(violations[0].check(), "solder-mask-opening-coverage");
     }
 
     /// An oversize opening exposes the entire land.
@@ -2422,10 +2407,9 @@ pub(crate) mod tests {
 
         assert_eq!(violations.len(), 2);
         assert!(violations.iter().all(|violation| {
-            violation.check == "solder-mask-opening-ratio-readiness"
+            violation.check() == "solder-mask-opening-ratio-readiness"
                 && violation
-                    .message
-                    .as_deref()
+                    .message()
                     .is_some_and(|message| message.contains("NSMD/SMD"))
         }));
     }
@@ -2499,11 +2483,10 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "solder-mask-annular-ring-readiness");
+        assert_eq!(violations[0].check(), "solder-mask-annular-ring-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("minimum mask annular ring"))
         );
     }
@@ -2606,7 +2589,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "solder-mask-expansion");
+        assert_eq!(violations[0].check(), "solder-mask-expansion");
     }
 
     /// A distant retained feature cannot cover the local opening beyond its margin.
@@ -2626,7 +2609,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "solder-mask-expansion");
+        assert_eq!(violations[0].check(), "solder-mask-expansion");
     }
 
     /// Both separated residual frames must remain reportable after signed offset and subtraction.
@@ -2652,7 +2635,7 @@ pub(crate) mod tests {
         assert!(
             violations
                 .iter()
-                .all(|violation| violation.check == "solder-mask-expansion"),
+                .all(|violation| violation.check() == "solder-mask-expansion"),
             "exact component reassembly must not fall back to geometry uncertainty: {violations:?}"
         );
     }
@@ -2724,7 +2707,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "solder-mask-overlap-clearance");
+        assert_eq!(violations[0].check(), "solder-mask-overlap-clearance");
     }
 
     /// Remove the original opening from the expanded mask band.
@@ -2838,7 +2821,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "silkscreen-overlap");
+        assert_eq!(violations[0].check(), "silkscreen-overlap");
     }
 
     /// Find a single obstruction among two thousand distant blockers.
@@ -2894,7 +2877,7 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "silkscreen-clearance");
+        assert_eq!(violations[0].check(), "silkscreen-clearance");
     }
 
     /// The legend lies outside the expanded opening.
@@ -3000,8 +2983,8 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "silkscreen-text-height-readiness");
-        assert_eq!(violations[0].locations.len(), 1);
+        assert_eq!(violations[0].check(), "silkscreen-text-height-readiness");
+        assert_eq!(violations[0].locations().len(), 1);
     }
 
     /// A tall rectangle and a thin horizontal stroke both clear the larger-axis test.
@@ -3037,18 +3020,14 @@ pub(crate) mod tests {
 
         assert_eq!(violations.len(), 2);
         assert!(
-            violations.iter().any(|violation| violation
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("empty"))
+            violations
+                .iter()
+                .any(|violation| violation.message().unwrap().contains("empty"))
         );
         assert!(
-            violations.iter().any(|violation| violation
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("bounding"))
+            violations
+                .iter()
+                .any(|violation| violation.message().unwrap().contains("bounding"))
         );
     }
 
@@ -3073,8 +3052,7 @@ pub(crate) mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("self-intersecting"))
         }));
     }
@@ -3106,8 +3084,7 @@ pub(crate) mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("self-intersecting"))
         }));
         assert_eq!(violations.len(), 1);
@@ -3143,8 +3120,7 @@ pub(crate) mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("non-finite"))
         }));
     }
@@ -3176,8 +3152,7 @@ pub(crate) mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("non-finite"))
         }));
     }
@@ -3191,13 +3166,7 @@ pub(crate) mod tests {
         let violations = layer_sanity("inner", &flood, Some(&maximum));
 
         assert_eq!(violations.len(), 1);
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("exceeds maximum")
-        );
+        assert!(violations[0].message().unwrap().contains("exceeds maximum"));
     }
 
     /// Accept equality with the native area maximum.
@@ -3210,8 +3179,7 @@ pub(crate) mod tests {
 
         assert!(violations.iter().all(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_none_or(|message| !message.contains("exceeds maximum"))
         }));
     }
@@ -3227,16 +3195,15 @@ pub(crate) mod tests {
             duplicate_layer_geometry_readiness(&layers, &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "layer-sanity");
-        assert_eq!(violations[0].layers, vec!["B.Cu", "F.Cu"]);
+        assert_eq!(violations[0].check(), "layer-sanity");
+        assert_eq!(violations[0].layers(), vec!["B.Cu", "F.Cu"]);
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .unwrap_or_default()
                 .contains("duplicate geometry")
         );
-        assert!(!violations[0].locations.is_empty());
+        assert!(!violations[0].locations().is_empty());
     }
 
     /// Reject empty and separated layers as duplicate candidates.
@@ -3274,12 +3241,11 @@ pub(crate) mod tests {
             tiny_layer_feature_readiness("F.Cu", &layer, &crate::scalar::scalar("0.01"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "layer-sanity");
-        assert!(!violations[0].locations.is_empty());
+        assert_eq!(violations[0].check(), "layer-sanity");
+        assert!(!violations[0].locations().is_empty());
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .unwrap_or_default()
                 .contains("tiny aperture flashes")
         );
@@ -3320,12 +3286,11 @@ pub(crate) mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "layer-sanity");
-        assert!(!violations[0].locations.is_empty());
+        assert_eq!(violations[0].check(), "layer-sanity");
+        assert!(!violations[0].locations().is_empty());
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .unwrap_or_default()
                 .contains("hairline fragments")
         );
@@ -3369,12 +3334,11 @@ pub(crate) mod tests {
             duplicate_layer_island_readiness("F.Cu", &layer, &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "layer-sanity");
-        assert!(!violations[0].locations.is_empty());
+        assert_eq!(violations[0].check(), "layer-sanity");
+        assert!(!violations[0].locations().is_empty());
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .unwrap_or_default()
                 .contains("duplicate polygon island")
         );
@@ -3430,8 +3394,8 @@ pub(crate) mod tests {
             &crate::scalar::scalar("1e-9"),
         );
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "layer-sanity");
-        assert_eq!(violations[0].locations, vec![[141.995, 100.45]]);
+        assert_eq!(violations[0].check(), "layer-sanity");
+        assert_eq!(violations[0].locations(), vec![[141.995, 100.45]]);
     }
 
     /// Check both orders on each side of the area tolerance and at contact.
@@ -3490,7 +3454,7 @@ pub(crate) mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].check,
+            violations[0].check(),
             "board-outline-self-intersection-readiness"
         );
     }
@@ -3575,7 +3539,7 @@ pub(crate) mod tests {
         let violations = acid_trap_candidates("top", &copper, &crate::scalar::scalar("30.0"));
 
         assert_eq!(violations.len(), 1);
-        assert!(!violations[0].locations.is_empty());
+        assert!(!violations[0].locations().is_empty());
     }
 
     /// Promote test polygons to one native fill while preserving the layer label.

@@ -297,9 +297,17 @@ A matching key cannot prove exact geometry, severity or message equality.
 
 `Violation::new` totals the reported polygon areas with repeats and
 overlaps, rounding the sum once to binary64. The caller supplies valid
-rings and areas. Build a fresh finding after editing geometry. Attach
-subjects before binding release or policy digests. Direct field edits
-leave stored totals and keys unchanged.
+rings and areas. Use `finding.polygons()`, `finding.locations()` and
+`finding.total_area()` to inspect the drawing. Build a fresh finding
+when geometry changes. Attach subjects before binding release or
+policy digests. Replacing subjects resets that binding.
+
+Apply `promote_to_error()` before computing summaries when a release
+policy treats a warning as blocking. It returns true once per promoted
+warning and leaves both keys intact. The enclosing `Report` still
+stores its own counts, summary and coverage. Recompute counts and
+summary after replacing findings. Coverage records describe the
+original check executions.
 
 Handle `ReviewError` when exporting active findings to GeoJSON, SARIF,
 waiver stubs or baselines, and when comparing baselines. Nonfinite

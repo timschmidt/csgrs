@@ -174,8 +174,8 @@ fn access_missing_diameter_preserves_spacing_source_indices() {
         &Scalar::one(),
     );
     ordinary(&findings, 2, "testpoint-accessibility-readiness");
-    assert_eq!(findings[1].layers, ["net:LEFT", "net:RIGHT"]);
-    assert_eq!(findings[1].locations, [[0.0, 0.0], [1.0, 0.0]]);
+    assert_eq!(findings[1].layers(), ["net:LEFT", "net:RIGHT"]);
+    assert_eq!(findings[1].locations(), [[0.0, 0.0], [1.0, 0.0]]);
 }
 #[test]
 /// A failed outline cannot certify interior clearance.
@@ -303,7 +303,7 @@ fn copper_shape_candidate_does_not_depend_on_authored_center() {
         &Scalar::zero(),
     );
     ordinary(&findings, 1, "testpoint-copper-clearance-readiness");
-    assert_eq!(findings[0].locations, [[0.0, 0.0], [1000.0, 0.0]]);
+    assert_eq!(findings[0].locations(), [[0.0, 0.0], [1000.0, 0.0]]);
 }
 #[test]
 /// Check fallback indices for absent, unresolved and superrange circle bounds.
@@ -477,6 +477,6 @@ fn fixture_uncertainty_blocks_readiness_receipts() {
         );
         assert_eq!(coverage.blocking_count(), 1);
         uncertain(&findings);
-        assert_eq!(findings[0].layers, [board.source]);
+        assert_eq!(findings[0].layers(), [board.source]);
     }
 }

@@ -66,7 +66,7 @@ fn unknown_zero() -> Scalar {
 /// Require one explicit refusal with no ordinary warning in its place.
 fn uncertain(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
+    assert_eq!(findings[0].check(), "geometry-uncertainty", "{findings:?}");
 }
 
 /// Snapshot all names and drill sizes that annotation can change.
@@ -273,7 +273,7 @@ fn exact_matching_boundary_and_nearby_distinct_point_are_preserved() {
         &Scalar::one(),
     );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "ipc356-coverage");
+    assert_eq!(findings[0].check(), "ipc356-coverage");
 }
 
 /// Preserve authored fields and let the first eligible record fill each gap.
@@ -394,7 +394,7 @@ fn negative_match_tolerance_does_not_match_coincident_centers() {
     assert_eq!(metadata(&board), before);
     let findings = ipc356_coverage(&board, &points, &scalar("-0.1"));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "ipc356-coverage");
+    assert_eq!(findings[0].check(), "ipc356-coverage");
 }
 
 /// Require the same STRICT refusal and rollback inside a preview scope.
@@ -432,7 +432,7 @@ fn unresolved_coverage_becomes_a_blocking_readiness_receipt() {
         crate::CheckExecutionStatus::Uncertain
     );
     assert_eq!(coverage.blocking_count(), 1);
-    assert_eq!(findings[0].layers, [board.source]);
+    assert_eq!(findings[0].layers(), [board.source]);
 }
 
 /// Keep the typed drill error and suppress report output after failed annotation.
@@ -516,11 +516,11 @@ fn ipc_neighboring_failures_are_local() {
     ] {
         assert_eq!(hits.len(), 3, "{hits:?}");
         uncertain(&hits[1..2]);
-        assert_eq!(hits[1].layers, [board.source.as_str()]);
+        assert_eq!(hits[1].layers(), [board.source.as_str()]);
         for (i, net, x) in [(0, "A", 0.), (2, "C", 2.)] {
-            assert_eq!(hits[i].check, check);
-            assert_eq!(hits[i].layers, [net]);
-            assert_eq!(hits[i].locations[0], [x, 0.]);
+            assert_eq!(hits[i].check(), check);
+            assert_eq!(hits[i].layers(), [net]);
+            assert_eq!(hits[i].locations()[0], [x, 0.]);
         }
     }
 }
@@ -536,6 +536,6 @@ fn ipc_neighboring_refusal_is_local() {
     let hits = ipc356_coverage(&b, &points, &Scalar::one());
     assert_eq!(hits.len(), 2, "{hits:?}");
     uncertain(&hits[..1]);
-    assert_eq!(hits[1].layers, ["B"]);
-    assert_eq!(hits[1].check, "ipc356-coverage");
+    assert_eq!(hits[1].layers(), ["B"]);
+    assert_eq!(hits[1].check(), "ipc356-coverage");
 }

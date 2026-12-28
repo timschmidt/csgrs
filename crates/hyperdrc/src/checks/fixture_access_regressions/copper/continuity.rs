@@ -32,8 +32,8 @@ fn connectivity_separates_material_inside_one_zone() {
     let mut b = board(vec![divided_zone()]);
     let v = islands(&b);
     ordinary(&v, 1, "same-net-island-readiness");
-    assert_eq!(v[0].locations.len(), 2);
-    let mut xs = v[0].locations.iter().map(|p| p[0]).collect::<Vec<_>>();
+    assert_eq!(v[0].locations().len(), 2);
+    let mut xs = v[0].locations().iter().map(|p| p[0]).collect::<Vec<_>>();
     xs.sort_by(f64::total_cmp);
     assert_eq!(xs, [-2., 2.]);
     assert!(same_net_island_readiness(&b, &[], &Scalar::from(2)).is_empty());
@@ -60,7 +60,7 @@ fn connectivity_respects_holes_and_nested_islands() {
     let b = board(vec![zone]);
     let v = islands(&b);
     ordinary(&v, 1, "same-net-island-readiness");
-    assert_eq!(v[0].locations.len(), 2);
+    assert_eq!(v[0].locations().len(), 2);
     assert!(same_net_island_readiness(&b, &[], &Scalar::one()).is_empty());
 }
 
@@ -88,7 +88,7 @@ fn connectivity_requires_only_edges_across_components() {
     b.copper.push(square("SIG", 8));
     let v = run(&b);
     ordinary(&v, 1, "same-net-island-readiness");
-    assert_eq!(v[0].locations, [[0., 0.], [8., 0.]]);
+    assert_eq!(v[0].locations(), [[0., 0.], [8., 0.]]);
 }
 
 /// Require ordered independent hits on both sides of one failed query.
@@ -120,8 +120,8 @@ fn connectivity_isolates_failed_groups() {
         let v = islands(&b);
         retained(&v, "same-net-island-readiness");
         for (i, net) in [(0, "net A "), (2, "net C ")] {
-            assert!(v[i].message.as_deref().unwrap().contains(net));
-            assert_eq!(v[i].locations, [[0., 0.], [3., 0.]]);
+            assert!(v[i].message().unwrap().contains(net));
+            assert_eq!(v[i].locations(), [[0., 0.], [3., 0.]]);
         }
     }
 }
@@ -138,9 +138,9 @@ fn connectivity_short_keeps_native_candidates() {
     let b = board(vec![square("A", 0), square("B", 0), remote]);
     let v = different_net_short_readiness(&b, &[], &Scalar::one());
     ordinary(&v, 1, "different-net-short-readiness");
-    assert_eq!(v[0].severity, crate::Severity::Error);
-    assert!(v[0].polygons.is_empty());
-    assert_eq!(v[0].locations.len(), 2);
+    assert_eq!(v[0].severity(), crate::Severity::Error);
+    assert!(v[0].polygons().is_empty());
+    assert_eq!(v[0].locations().len(), 2);
 }
 
 /// Short reports need two finite anchors even when the overlap has area.
@@ -166,10 +166,10 @@ fn connectivity_drill_superrange_diameter() {
         &Scalar::zero(),
     );
     ordinary(&v, 1, "same-net-drill-break-readiness");
-    assert_eq!(v[0].severity, crate::Severity::Error);
-    assert_eq!(v[0].polygons.len(), 1);
-    assert_eq!(v[0].polygons[0].area, 1.);
-    assert_eq!(v[0].locations, [[0., 0.], [0., 0.]]);
+    assert_eq!(v[0].severity(), crate::Severity::Error);
+    assert_eq!(v[0].polygons().len(), 1);
+    assert_eq!(v[0].polygons()[0].area, 1.);
+    assert_eq!(v[0].locations(), [[0., 0.], [0., 0.]]);
 }
 
 /// Tangency has no filled overlap. The area gate filters polygons only.
@@ -187,9 +187,9 @@ fn connectivity_drill_contact_and_area() {
         &Scalar::one(),
     );
     ordinary(&v, 1, "same-net-drill-break-readiness");
-    assert_eq!(v[0].severity, crate::Severity::Error);
-    assert!(v[0].polygons.is_empty());
-    assert_eq!(v[0].locations, [[0., 0.], [0., 0.]]);
+    assert_eq!(v[0].severity(), crate::Severity::Error);
+    assert!(v[0].polygons().is_empty());
+    assert_eq!(v[0].locations(), [[0., 0.], [0., 0.]]);
 }
 
 /// A far unreportable center needs no marker. An invalid diameter remains
@@ -205,14 +205,9 @@ fn connectivity_drill_failures_are_local() {
     ];
     let v = same_net_drill_break_readiness(&b, &extra, &[], &Scalar::zero());
     retained(&v, "same-net-drill-break-readiness");
-    assert!(
-        v[1].message
-            .as_deref()
-            .unwrap()
-            .contains("negative drill diameter")
-    );
-    assert_eq!(v[0].polygons[0].area, 1.);
-    assert!(v[2].polygons[0].area < 1.);
+    assert!(v[1].message().unwrap().contains("negative drill diameter"));
+    assert_eq!(v[0].polygons()[0].area, 1.);
+    assert!(v[2].polygons()[0].area < 1.);
 }
 
 /// A single defective trace must not stop review of a shared disk.
@@ -225,7 +220,7 @@ fn connectivity_drill_pairs_survive_failed_regions() {
     ]);
     let v = same_net_drill_break_readiness(&b, &[hole(0.into(), 2.into())], &[], &Scalar::zero());
     retained(&v, "same-net-drill-break-readiness");
-    assert_eq!(v[1].layers, ["F.Cu"]);
+    assert_eq!(v[1].layers(), ["F.Cu"]);
 }
 
 /// Keep the two distinct switch and inductor exemptions under unit clearance.
@@ -255,10 +250,10 @@ fn connectivity_power_retains_markers_and_pair_failures() {
             ]);
             let v = power(&b, inductor);
             retained(&v, check);
-            assert_eq!(v[0].locations, [[0., 0.], [1., 0.]]);
-            assert_eq!(v[0].polygons.len(), 1);
-            assert_eq!(v[2].locations, [[0., 0.], [2., 0.]]);
-            assert!(v[2].polygons.is_empty());
+            assert_eq!(v[0].locations(), [[0., 0.], [1., 0.]]);
+            assert_eq!(v[0].polygons().len(), 1);
+            assert_eq!(v[2].locations(), [[0., 0.], [2., 0.]]);
+            assert!(v[2].polygons().is_empty());
         }
     }
 }
@@ -314,7 +309,7 @@ fn connectivity_zone_anchor_is_local_to_material() {
     let run = |b: &BoardModel| orphaned_zone_readiness(b, &[], &Scalar::zero());
     let v = run(&b);
     ordinary(&v, 1, "orphaned-zone-readiness");
-    assert_eq!(v[0].locations, [[2., 0.]]);
+    assert_eq!(v[0].locations(), [[2., 0.]]);
     b.copper.push(square("SIG", 2));
     assert!(run(&b).is_empty());
     let mut empty = divided_zone();

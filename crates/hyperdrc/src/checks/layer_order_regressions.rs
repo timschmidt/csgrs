@@ -160,8 +160,8 @@ fn canonical_first_layer_keeps_its_authored_optional_markers() {
         &Scalar::zero(),
     );
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].locations, [[-0.5, 0.0], [0.5, 0.0]]);
-    assert_eq!(rows[0].total_area, 4.0);
+    assert_eq!(rows[0].locations(), [[-0.5, 0.0], [0.5, 0.0]]);
+    assert_eq!(rows[0].total_area(), 4.0);
 }
 
 /// Equal areas on separated supports must remain clear in either lexical position.

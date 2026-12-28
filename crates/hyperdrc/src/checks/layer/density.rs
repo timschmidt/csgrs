@@ -462,5 +462,5 @@ fn cancelled_grid_does_not_finish_its_candidate_walk() {
     assert!(rows.is_empty());
     run(&mut rows).unwrap();
     assert_eq!(rows.len(), 8);
-    assert!(rows.iter().all(|row| row.check == LOCAL));
+    assert!(rows.iter().all(|row| row.check() == LOCAL));
 }

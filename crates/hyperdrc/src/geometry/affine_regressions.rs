@@ -324,6 +324,6 @@ fn denied_affine_geometry_reaches_a_blocking_readiness_receipt() {
         crate::CheckExecutionStatus::Uncertain
     );
     assert_eq!(coverage.blocking_count(), 1);
-    assert_eq!(findings[0].check, "geometry-uncertainty");
-    assert_eq!(findings[0].layers, ["F.Cu"]);
+    assert_eq!(findings[0].check(), "geometry-uncertainty");
+    assert_eq!(findings[0].layers(), ["F.Cu"]);
 }

@@ -734,8 +734,7 @@ fn aggregation_preserves_source_nonfinite_history_after_exact_intersection() {
         hyperdrc::checks::layer::layer_sanity("F.Cu", region, None)
             .iter()
             .any(|v| {
-                v.message
-                    .as_deref()
+                v.message()
                     .is_some_and(|s| s.contains("non-finite coordinates"))
             })
     };

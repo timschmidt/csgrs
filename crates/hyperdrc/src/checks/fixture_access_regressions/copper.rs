@@ -70,11 +70,11 @@ fn copper_independent_pairs() {
             let v = pair(check, &b, &Scalar::zero());
             assert_eq!(v.len(), 3, "{check:?} {v:?}");
             ordinary(&v[..1], 1, &check.slug());
-            assert_eq!(v[0].polygons.len(), 1);
-            assert!(v[0].locations.is_empty());
+            assert_eq!(v[0].polygons().len(), 1);
+            assert!(v[0].locations().is_empty());
             uncertain(&v[1..2]);
             ordinary(&v[2..], 1, &check.slug());
-            assert_eq!(v[2].locations, [[0., 0.], [2., 0.]]);
+            assert_eq!(v[2].locations(), [[0., 0.], [2., 0.]]);
         }
     }
 }
@@ -86,8 +86,8 @@ fn copper_filtered_overlap_keeps_boundary_witness() {
         let b = board(vec![square(source, 0), square(neighbor, 1)]);
         let v = pair(check, &b, &Scalar::one());
         ordinary(&v, 1, &check.slug());
-        assert!(v[0].polygons.is_empty());
-        assert_eq!(v[0].locations, [[0., 0.], [1., 0.]]);
+        assert!(v[0].polygons().is_empty());
+        assert_eq!(v[0].locations(), [[0., 0.], [1., 0.]]);
     }
 }
 
@@ -169,8 +169,8 @@ fn copper_independent_markers() {
         ordinary(&v[..1], 1, &check.slug());
         uncertain(&v[1..2]);
         ordinary(&v[2..], 1, &check.slug());
-        assert_eq!(v[0].locations, [[-1., 0.]]);
-        assert_eq!(v[2].locations, [[1., 0.]]);
+        assert_eq!(v[0].locations(), [[-1., 0.]]);
+        assert_eq!(v[2].locations(), [[1., 0.]]);
     }
 }
 
@@ -291,7 +291,7 @@ fn copper_native_split() {
     let run = |b: &BoardModel| proximity(check, b, &scalar("0.1"));
     let expected = run(&b);
     ordinary(&expected, 1, &check.slug());
-    assert_eq!(expected[0].polygons.len(), 1);
+    assert_eq!(expected[0].polygons().len(), 1);
     assert!(split_plane_crossing_readiness(&b, &[], &scalar("0.1"), &scalar("0.5")).is_empty());
     let mut remote = feature(CopperKind::Zone, "GND", "F.Cu", scalar("1e400"));
     remote.region = crate::PcbRegion::new(
@@ -301,7 +301,7 @@ fn copper_native_split() {
     b.copper.push(remote);
     let actual = run(&b);
     ordinary(&actual, 1, &check.slug());
-    assert_eq!(actual[0].evidence_id, expected[0].evidence_id);
+    assert_eq!(actual[0].evidence_id(), expected[0].evidence_id());
 }
 
 /// An unknown zone could fill the apparent gap on its own layer.
@@ -320,7 +320,7 @@ fn copper_native_incomplete_zone_set() {
     assert_eq!(v.len(), 2, "{v:?}");
     uncertain(&v[..1]);
     ordinary(&v[1..], 1, &check.slug());
-    assert_eq!(v[1].layers[0], "B.Cu");
+    assert_eq!(v[1].layers()[0], "B.Cu");
 }
 
 /// Preserve direction for radiators and collapse symmetric RF and HV pairs.
@@ -402,17 +402,12 @@ fn dense_overlap_failure_stays_with_its_via() {
     let v = run(&(Scalar::one() + unknown_zero()));
     assert_eq!(v.len(), 3, "{v:?}");
     uncertain(&v[1..2]);
-    assert_eq!(v[1].layers, [b.source.as_str()]);
-    assert!(
-        v[1].message
-            .as_deref()
-            .unwrap()
-            .contains("scalar-comparison")
-    );
+    assert_eq!(v[1].layers(), [b.source.as_str()]);
+    assert!(v[1].message().unwrap().contains("scalar-comparison"));
     for i in [0, 2] {
-        assert_eq!(v[i].check, "dense-pad-via-spacing-readiness");
-        assert!(v[i].polygons.is_empty());
-        assert_eq!(v[i].locations[1], [i as f64 - 1., 0.]);
+        assert_eq!(v[i].check(), "dense-pad-via-spacing-readiness");
+        assert!(v[i].polygons().is_empty());
+        assert_eq!(v[i].locations()[1], [i as f64 - 1., 0.]);
     }
     ordinary(&run(&Scalar::one()), 3, "dense-pad-via-spacing-readiness");
 }
@@ -425,12 +420,7 @@ fn copper_threshold_text_retains_small_limits() {
     let b = board(vec![square("RF", 0)]);
     let v = rf_via_fence_readiness(&b, &[], &r);
     ordinary(&v, 1, "rf-via-fence-readiness");
-    assert!(
-        v[0].message
-            .as_deref()
-            .unwrap()
-            .contains(&format!("within {r};"))
-    );
+    assert!(v[0].message().unwrap().contains(&format!("within {r};")));
     for (check, source, neighbor) in PAIRS {
         let v = pair(
             check,
@@ -438,7 +428,7 @@ fn copper_threshold_text_retains_small_limits() {
             &Scalar::zero(),
         );
         ordinary(&v, 1, &check.slug());
-        assert!(v[0].message.as_deref().unwrap().contains(" 1"));
-        assert!(!v[0].message.as_deref().unwrap().contains("1.000000"));
+        assert!(v[0].message().unwrap().contains(" 1"));
+        assert!(!v[0].message().unwrap().contains("1.000000"));
     }
 }

@@ -62,11 +62,11 @@ fn report_to_gerber_with_options(
     let mut previous_exposure = false;
     for violation in &report.violations {
         append_violation_comment(&mut out, violation);
-        for polygon in &violation.polygons {
+        for polygon in violation.polygons() {
             append_polygon_region(&mut out, polygon, previous_exposure)?;
             previous_exposure = true;
         }
-        for location in &violation.locations {
+        for location in violation.locations() {
             let [x, y] = coordinate(*location)?;
             out.push_str(&format!("X{x}Y{y}D03*\n"));
             previous_exposure = true;
@@ -80,15 +80,15 @@ fn report_to_gerber_with_options(
 /// Encode severity, display key, check and any message in one sanitized G04 record.
 fn append_violation_comment(out: &mut String, violation: &Violation) {
     out.push_str("G04 ");
-    out.push_str(match violation.severity {
+    out.push_str(match violation.severity() {
         Severity::Error => "ERROR",
         Severity::Warning => "WARNING",
     });
     out.push(' ');
-    out.push_str(&gerber_comment_text(&violation.id));
+    out.push_str(&gerber_comment_text(violation.id()));
     out.push(' ');
-    out.push_str(&gerber_comment_text(&violation.check));
-    if let Some(message) = &violation.message {
+    out.push_str(&gerber_comment_text(violation.check()));
+    if let Some(message) = violation.message() {
         out.push(' ');
         out.push_str(&gerber_comment_text(message));
     }
@@ -306,19 +306,24 @@ mod tests {
         use hypercurve::RegionPointLocation::{Inside, Outside};
         let square = |a, b| vec![[a, a], [b, a], [b, b], [a, b]];
         let mut report = crate::report::review_fixture();
-        for v in &mut report.violations {
-            v.locations.clear();
-        }
-        report.violations[0].polygons.push(ViolationPolygon {
-            area: 4.,
-            exterior: square(4., 6.),
-            holes: vec![],
-        });
-        report.violations[1].polygons.push(ViolationPolygon {
-            area: 64.,
-            exterior: square(0., 10.),
-            holes: vec![square(2., 8.)],
-        });
+        report.violations[0] = crate::report::review_fixture_finding(
+            "first",
+            vec![ViolationPolygon {
+                area: 4.,
+                exterior: square(4., 6.),
+                holes: vec![],
+            }],
+            vec![],
+        );
+        report.violations[1] = crate::report::review_fixture_finding(
+            "second",
+            vec![ViolationPolygon {
+                area: 64.,
+                exterior: square(0., 10.),
+                holes: vec![square(2., 8.)],
+            }],
+            vec![],
+        );
         for _ in 0..2 {
             let text = report_to_gerber(&report).unwrap();
             let image = crate::PcbRegion::from_gerber(text.as_bytes(), None).unwrap();
@@ -346,23 +351,34 @@ mod tests {
     fn grid_boundaries_fail_before_returning_an_image() {
         use crate::report::ReviewError;
         let mut report = crate::report::review_fixture();
-        report.violations[0].locations = vec![[-9999.999999, 9999.999999]];
+        report.violations[0] = crate::report::review_fixture_finding(
+            "first",
+            vec![],
+            vec![[-9999.999999, 9999.999999]],
+        );
         assert!(
             report_to_gerber(&report)
                 .unwrap()
                 .contains("X-9999999999Y9999999999D03*")
         );
-        report.violations[0].locations[0][1] = 9999.9999999;
+        report.violations[0] = crate::report::review_fixture_finding(
+            "first",
+            vec![],
+            vec![[-9999.999999, 9999.9999999]],
+        );
         assert!(matches!(
             report_to_gerber(&report),
             Err(ReviewError::OutOfRange { .. })
         ));
-        report.violations[0].locations.clear();
-        report.violations[0].polygons.push(ViolationPolygon {
-            area: 1e-8,
-            exterior: vec![[0., 0.], [1., 0.], [1., 2e-8]],
-            holes: vec![],
-        });
+        report.violations[0] = crate::report::review_fixture_finding(
+            "first",
+            vec![ViolationPolygon {
+                area: 1e-8,
+                exterior: vec![[0., 0.], [1., 0.], [1., 2e-8]],
+                holes: vec![],
+            }],
+            vec![],
+        );
         assert!(matches!(
             report_to_gerber_keepout(&report),
             Err(ReviewError::CollapsedContour)

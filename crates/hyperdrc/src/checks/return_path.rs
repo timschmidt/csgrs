@@ -289,8 +289,8 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "split-plane-crossing-readiness");
-        assert!(!violations[0].polygons.is_empty());
+        assert_eq!(violations[0].check(), "split-plane-crossing-readiness");
+        assert!(!violations[0].polygons().is_empty());
     }
 
     #[test]
@@ -392,7 +392,7 @@ mod tests {
             return_path_proximity_readiness(&board, &[], &crate::scalar::scalar("0.50"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "return-path-proximity-readiness");
+        assert_eq!(violations[0].check(), "return-path-proximity-readiness");
     }
 
     #[test]

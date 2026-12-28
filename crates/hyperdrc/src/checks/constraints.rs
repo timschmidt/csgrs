@@ -2097,10 +2097,9 @@ mod tests {
         assert_eq!(findings.len(), 2, "{findings:?}");
         for field in ["material_dielectric_constant", "material_loss_tangent"] {
             assert!(
-                findings.iter().any(|v| v.check == "geometry-uncertainty"
-                    && v.severity == crate::Severity::Error
-                    && v.message
-                        .as_deref()
+                findings.iter().any(|v| v.check() == "geometry-uncertainty"
+                    && v.severity() == crate::Severity::Error
+                    && v.message()
                         .is_some_and(|m| m.contains(field) && m.contains("stackup-readiness"))),
                 "{findings:?}"
             );
@@ -2109,11 +2108,10 @@ mod tests {
         stack.material_loss_tangent = Some(crate::Scalar::zero());
         let invalid = stackup_readiness(Some(&stack), &[]);
         assert_eq!(invalid.len(), 1);
-        assert_eq!(invalid[0].check, "stackup-readiness");
+        assert_eq!(invalid[0].check(), "stackup-readiness");
         assert!(
             invalid[0]
-                .message
-                .as_deref()
+                .message()
                 .unwrap()
                 .contains("material_dielectric_constant")
         );
@@ -2139,8 +2137,9 @@ mod tests {
         };
         let findings = stackup_readiness(Some(&stack), &[]);
         assert!(
-            findings.iter().any(|v| v.check == "stackup-readiness"
-                && v.message.as_deref().unwrap().contains("HASL"))
+            findings
+                .iter()
+                .any(|v| v.check() == "stackup-readiness" && v.message().unwrap().contains("HASL"))
         );
         for field in [
             "max_finished_thickness",
@@ -2151,8 +2150,8 @@ mod tests {
             "min_tg_c",
         ] {
             assert!(
-                findings.iter().any(|v| v.check == "geometry-uncertainty"
-                    && v.message.as_deref().is_some_and(|m| m.contains(field))),
+                findings.iter().any(|v| v.check() == "geometry-uncertainty"
+                    && v.message().is_some_and(|m| m.contains(field))),
                 "{field} {findings:?}"
             );
         }
@@ -2172,17 +2171,11 @@ mod tests {
             .preferred_max_finished_thickness = Some(scalar("1.5"));
         let findings = stackup_readiness(Some(&stack), &[]);
         assert!(!findings.is_empty());
-        assert!(findings.iter().all(|v| v.check == "geometry-uncertainty"));
+        assert!(findings.iter().all(|v| v.check() == "geometry-uncertainty"));
         stack.fabrication_capability.max_finished_thickness = Some(scalar("1.6"));
         let findings = stackup_readiness(Some(&stack), &[]);
         assert_eq!(findings.len(), 1);
-        assert!(
-            findings[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("preferred maximum")
-        );
+        assert!(findings[0].message().unwrap().contains("preferred maximum"));
     }
 
     /// The same exact stack remains reusable after a zero-work denial.
@@ -2196,9 +2189,8 @@ mod tests {
                 crate::test_support::deny_refinement();
                 let findings = stackup_readiness(Some(&stack), &[]);
                 assert!(
-                    findings.iter().any(|v| v.check == "geometry-uncertainty"
-                        && v.message
-                            .as_deref()
+                    findings.iter().any(|v| v.check() == "geometry-uncertainty"
+                        && v.message()
                             .is_some_and(|m| m.contains("work budget exhausted"))),
                     "{findings:?}"
                 );
@@ -2241,7 +2233,7 @@ mod tests {
 
         let messages = stackup_readiness(Some(&stackup), &[board])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -2290,7 +2282,7 @@ mod tests {
 
         let messages = stackup_readiness(Some(&stackup), &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -2353,7 +2345,7 @@ mod tests {
 
         let messages = stackup_readiness(Some(&stackup), &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -2391,7 +2383,7 @@ mod tests {
 
         let messages = stackup_readiness(Some(&stackup), &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -2433,7 +2425,7 @@ mod tests {
 
         let messages = stackup_readiness(Some(&stackup), &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -2477,7 +2469,7 @@ mod tests {
 
         let messages = stackup_readiness(Some(&stackup), &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(messages.iter().any(|message| {
@@ -2508,7 +2500,7 @@ mod tests {
 
         let messages = stackup_readiness(Some(&stackup), &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -2550,7 +2542,7 @@ mod tests {
 
         let messages = net_constraint_readiness(&classes, None, &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -2607,8 +2599,8 @@ mod tests {
         };
         let findings = check(std::slice::from_ref(&class));
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "geometry-uncertainty");
-        assert_eq!(findings[0].layers, ["F.Cu"]);
+        assert_eq!(findings[0].check(), "geometry-uncertainty");
+        assert_eq!(findings[0].layers(), ["F.Cu"]);
         let mut other = NetClassConfig {
             name: "other".into(),
             nets: vec!["N".into()],
@@ -2616,7 +2608,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            check(&[class.clone(), other.clone()])[0].check,
+            check(&[class.clone(), other.clone()])[0].check(),
             "geometry-uncertainty"
         );
         other.nets = vec!["unmatched".into()];
@@ -2624,7 +2616,7 @@ mod tests {
         class.min_voltage_clearance = Some(2.into());
         let findings = check(&[class]);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "net-constraint-readiness");
+        assert_eq!(findings[0].check(), "net-constraint-readiness");
     }
 
     /// Incomparable optional search limits still allow independently decided measurements.
@@ -2655,13 +2647,13 @@ mod tests {
         };
         let findings = check(&[p.clone(), n.clone()]);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "net-constraint-readiness");
-        assert_eq!(findings[0].severity, crate::Severity::Error);
+        assert_eq!(findings[0].check(), "net-constraint-readiness");
+        assert_eq!(findings[0].severity(), crate::Severity::Error);
         n.min_pair_spacing = n.max_pair_spacing.take();
         let findings = check(&[p, n]);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "geometry-uncertainty");
-        assert_eq!(findings[0].layers, ["F.Cu"]);
+        assert_eq!(findings[0].check(), "geometry-uncertainty");
+        assert_eq!(findings[0].layers(), ["F.Cu"]);
     }
 
     /// Every configured threshold requires its own proof, including current-only classes.
@@ -2695,11 +2687,11 @@ mod tests {
             let findings =
                 net_constraint_readiness(&[class], None, std::slice::from_ref(&board), &[]);
             assert_eq!(findings.len(), count);
-            assert_eq!(findings[count - 1].check, "geometry-uncertainty");
-            assert_eq!(findings[count - 1].layers, ["F.Cu"]);
+            assert_eq!(findings[count - 1].check(), "geometry-uncertainty");
+            assert_eq!(findings[count - 1].layers(), ["F.Cu"]);
             if count == 2 {
-                assert_eq!(findings[0].severity, crate::Severity::Error);
-                assert_eq!(findings[0].check, "net-constraint-readiness");
+                assert_eq!(findings[0].severity(), crate::Severity::Error);
+                assert_eq!(findings[0].check(), "net-constraint-readiness");
             }
         }
     }
@@ -2724,10 +2716,10 @@ mod tests {
                 net_constraint_readiness(classes, None, std::slice::from_ref(&board), &[])
                     .into_iter();
             let layers = findings.next().unwrap();
-            assert_eq!(layers.layers, ["B.Cu", "F.Cu"]);
+            assert_eq!(layers.layers(), ["B.Cu", "F.Cu"]);
             assert!(
                 layers
-                    .message
+                    .message()
                     .unwrap()
                     .contains("different selected copper layer sets")
             );
@@ -2737,14 +2729,8 @@ mod tests {
         let n = class("n", "NEG", DifferentialRole::Negative, None);
         let findings = check(&[p.clone(), n.clone()]);
         assert_eq!(findings.len(), 1);
-        assert!(
-            findings[0]
-                .message
-                .as_ref()
-                .unwrap()
-                .contains("skew 2.000000")
-        );
-        assert_eq!(findings[0].locations, [[0., 0.], [0., 4.]]);
+        assert!(findings[0].message().unwrap().contains("skew 2.000000"));
+        assert_eq!(findings[0].locations(), [[0., 0.], [0., 4.]]);
         let mut p2 = p.clone();
         p2.max_pair_skew = Some(2.into());
         let mut duplicate = p2.clone();
@@ -2754,7 +2740,7 @@ mod tests {
         assert!(check(&[p2.clone(), duplicate.clone(), n2.clone()]).is_empty());
         let findings = check(&[p, duplicate, n2.clone()]);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].locations, [[0., 0.], [0., 4.]]);
+        assert_eq!(findings[0].locations(), [[0., 0.], [0., 4.]]);
         // Two source entries with identical geometry are still two contributions.
         let mut repeated = board.clone();
         repeated.copper.push(board.copper[0].clone());
@@ -2763,13 +2749,12 @@ mod tests {
         assert_eq!(repeated_findings.len(), 2);
         assert!(
             repeated_findings[1]
-                .message
-                .as_ref()
+                .message()
                 .unwrap()
                 .contains("skew 6.000000")
         );
         assert_eq!(
-            repeated_findings[1].locations,
+            repeated_findings[1].locations(),
             [[0., 0.], [0., 0.], [0., 4.]]
         );
         let unknown = crate::test_support::terminal_zero(crate::Scalar::zero());
@@ -2777,8 +2762,8 @@ mod tests {
         for classes in [[p2.clone(), n2.clone()], [n2, p2]] {
             let findings = check(&classes);
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].check, "geometry-uncertainty");
-            assert_eq!(findings[0].layers, ["B.Cu", "F.Cu"]);
+            assert_eq!(findings[0].check(), "geometry-uncertainty");
+            assert_eq!(findings[0].layers(), ["B.Cu", "F.Cu"]);
         }
     }
 
@@ -2803,7 +2788,7 @@ mod tests {
 
         let messages = net_constraint_readiness(&classes, None, &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -2860,7 +2845,7 @@ mod tests {
 
         let messages = net_constraint_readiness(&classes, None, &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -2908,7 +2893,7 @@ mod tests {
 
         let messages = net_constraint_readiness(&classes, None, &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -2951,7 +2936,7 @@ mod tests {
 
         let messages = net_constraint_readiness(&classes, None, &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert_eq!(
@@ -2997,7 +2982,7 @@ mod tests {
 
         let messages = net_constraint_readiness(&classes, None, &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -3058,8 +3043,7 @@ mod tests {
             violations
                 .iter()
                 .filter(|violation| violation
-                    .message
-                    .as_deref()
+                    .message()
                     .is_some_and(|message| message.contains("below configured clearance")))
                 .count(),
             1
@@ -3106,7 +3090,7 @@ mod tests {
 
         let messages = net_constraint_readiness(&classes, Some(&stackup), &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -3248,9 +3232,8 @@ mod tests {
         );
         let findings = net_constraint_readiness(&[class], Some(&stackup), &[board], &[]);
         assert!(
-            findings.iter().any(|v| v.check == "geometry-uncertainty"
-                && v.message
-                    .as_deref()
+            findings.iter().any(|v| v.check() == "geometry-uncertainty"
+                && v.message()
                     .is_some_and(|m| m.contains(NET_IMPEDANCE_TARGET_READINESS_CHECK))),
             "{findings:?}"
         );
@@ -3276,17 +3259,15 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|v| v.check == "geometry-uncertainty" && v.layers == ["F.Cu"]),
+                .any(|v| v.check() == "geometry-uncertainty" && v.layers() == ["F.Cu"]),
             "{findings:?}"
         );
         assert!(
             findings
                 .iter()
-                .any(|v| v.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
-                    && v.layers == ["B.Cu"]
-                    && v.message
-                        .as_deref()
-                        .is_some_and(|m| m.contains("outside target"))),
+                .any(|v| v.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                    && v.layers() == ["B.Cu"]
+                    && v.message().is_some_and(|m| m.contains("outside target"))),
             "{findings:?}"
         );
     }
@@ -3303,13 +3284,13 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|v| v.check == "geometry-uncertainty" && v.layers == ["B.Cu"]),
+                .any(|v| v.check() == "geometry-uncertainty" && v.layers() == ["B.Cu"]),
             "{findings:?}"
         );
         assert!(
-            findings
-                .iter()
-                .any(|v| v.check == NET_IMPEDANCE_TARGET_READINESS_CHECK && v.layers == ["F.Cu"]),
+            findings.iter().any(
+                |v| v.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK && v.layers() == ["F.Cu"]
+            ),
             "{findings:?}"
         );
     }
@@ -3326,18 +3307,17 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|v| v.check == "geometry-uncertainty" && v.layers == ["F.Cu"])
+                .any(|v| v.check() == "geometry-uncertainty" && v.layers() == ["F.Cu"])
         );
         assert!(findings.iter().any(|v| {
-            v.message
-                .as_deref()
+            v.message()
                 .is_some_and(|m| m.contains("impedance_tolerance_ohms is missing"))
         }));
-        assert!(!findings.iter().any(|v| {
-            v.message
-                .as_deref()
-                .is_some_and(|m| m.contains("invalid target"))
-        }));
+        assert!(
+            !findings
+                .iter()
+                .any(|v| { v.message().is_some_and(|m| m.contains("invalid target")) })
+        );
     }
 
     /// Check each physical positive segment once, while keeping every
@@ -3369,10 +3349,8 @@ mod tests {
         assert_eq!(
             findings
                 .iter()
-                .filter(|v| v.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
-                    && v.message
-                        .as_deref()
-                        .is_some_and(|m| m.contains("outside target")))
+                .filter(|v| v.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                    && v.message().is_some_and(|m| m.contains("outside target")))
                 .count(),
             1,
             "{findings:?}"
@@ -3385,13 +3363,13 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|v| v.check == "geometry-uncertainty" && v.layers == ["F.Cu"]),
+                .any(|v| v.check() == "geometry-uncertainty" && v.layers() == ["F.Cu"]),
             "{findings:?}"
         );
         assert!(
             !findings
                 .iter()
-                .any(|v| v.check == NET_IMPEDANCE_TARGET_READINESS_CHECK),
+                .any(|v| v.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK),
             "{findings:?}"
         );
     }
@@ -3415,8 +3393,8 @@ mod tests {
             assert!(
                 findings
                     .iter()
-                    .any(|v| v.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
-                        && v.message.as_deref().is_some_and(|m| m.contains(reason))),
+                    .any(|v| v.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                        && v.message().is_some_and(|m| m.contains(reason))),
                 "{reason} {findings:?}"
             );
         }
@@ -3446,8 +3424,8 @@ mod tests {
         let violations = net_constraint_readiness(&classes, Some(&stackup), &[board], &[]);
 
         assert!(violations.iter().any(|violation| {
-            violation.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
-                && violation.message.as_deref().is_some_and(|message| {
+            violation.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                && violation.message().is_some_and(|message| {
                     message.contains("estimated outer microstrip impedance")
                         && message.contains("outside target")
                 })
@@ -3479,10 +3457,9 @@ mod tests {
         let violations = net_constraint_readiness(&classes, Some(&stackup), &[board], &[]);
 
         assert!(violations.iter().any(|violation| {
-            violation.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
+            violation.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK
                 && violation
-                    .message
-                    .as_deref()
+                    .message()
                     .is_some_and(|message| message.contains("outside the supported"))
         }));
     }
@@ -3534,7 +3511,7 @@ mod tests {
 
         let messages = net_constraint_readiness(&classes, Some(&stackup), &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(messages.iter().any(|message| {
@@ -3602,7 +3579,7 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .all(|violation| violation.check != NET_IMPEDANCE_TARGET_READINESS_CHECK),
+                .all(|violation| violation.check() != NET_IMPEDANCE_TARGET_READINESS_CHECK),
             "{violations:?}"
         );
 
@@ -3618,8 +3595,8 @@ mod tests {
         let violations =
             net_constraint_readiness(&mismatched_classes, Some(&stackup), &[board], &[]);
         assert!(violations.iter().any(|violation| {
-            violation.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
-                && violation.message.as_deref().is_some_and(|message| {
+            violation.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                && violation.message().is_some_and(|message| {
                     message.contains("estimated edge-coupled outer microstrip impedance")
                         && message.contains("outside target 110")
                 })
@@ -3631,10 +3608,9 @@ mod tests {
         ]);
         let violations = net_constraint_readiness(&classes, Some(&stackup), &[board], &[]);
         assert!(violations.iter().any(|violation| {
-            violation.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
+            violation.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK
                 && violation
-                    .message
-                    .as_deref()
+                    .message()
                     .is_some_and(|message| message.contains("requires equal widths"))
         }));
     }
@@ -3690,7 +3666,7 @@ mod tests {
 
         let messages = net_constraint_readiness(&classes, None, &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -3786,7 +3762,7 @@ mod tests {
         let started = std::time::Instant::now();
         let messages = net_constraint_readiness(&classes, None, &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert!(
@@ -3829,7 +3805,7 @@ mod tests {
 
         let messages = net_constraint_readiness(&classes, None, &[board], &[])
             .into_iter()
-            .filter_map(|violation| violation.message)
+            .filter_map(crate::Violation::into_message)
             .collect::<Vec<_>>();
 
         assert_eq!(
@@ -3853,15 +3829,14 @@ mod tests {
             .iter()
             .filter(|finding| {
                 finding
-                    .message
-                    .as_deref()
+                    .message()
                     .is_some_and(|message| message.contains("nearest side spacing"))
             })
             .collect::<Vec<_>>();
         assert_eq!(nearest.len(), 1);
-        assert_eq!(nearest[0].locations, [[0.0, 0.0], [2.625, 0.0]]);
+        assert_eq!(nearest[0].locations(), [[0.0, 0.0], [2.625, 0.0]]);
         assert_eq!(
-            nearest[0].message.as_deref(),
+            nearest[0].message(),
             Some(
                 "differential pair usb nearest side spacing 0.625000 is above configured maximum 0.500000"
             )
@@ -3948,10 +3923,9 @@ mod tests {
             };
             let findings = report(&board);
             assert!(
-                findings.iter().any(|v| v.check == "geometry-uncertainty"
-                    && v.layers == ["F.Cu"]
-                    && v.message
-                        .as_deref()
+                findings.iter().any(|v| v.check() == "geometry-uncertainty"
+                    && v.layers() == ["F.Cu"]
+                    && v.message()
                         .is_some_and(|m| m.contains("net-via-policy-readiness"))),
                 "{findings:?}"
             );
@@ -3981,13 +3955,13 @@ mod tests {
             assert!(
                 findings
                     .iter()
-                    .any(|v| v.check == "net-via-policy-readiness"
-                        && v.message.as_deref().is_some_and(|m| m.contains(known)))
+                    .any(|v| v.check() == "net-via-policy-readiness"
+                        && v.message().is_some_and(|m| m.contains(known)))
             );
             assert!(
                 findings
                     .iter()
-                    .any(|v| v.check == "geometry-uncertainty" && v.layers == ["F.Cu"]),
+                    .any(|v| v.check() == "geometry-uncertainty" && v.layers() == ["F.Cu"]),
                 "{findings:?}"
             );
         }
@@ -4003,13 +3977,13 @@ mod tests {
             .clone()
             .with_exact_construction_error("land unavailable");
         let findings = net_constraint_readiness(&[class], None, &[board], &[]);
-        assert!(findings.iter().any(|v| v.check == "geometry-uncertainty"
-            && v.message.as_deref().unwrap().contains("land unavailable")));
+        assert!(findings.iter().any(|v| v.check() == "geometry-uncertainty"
+            && v.message().unwrap().contains("land unavailable")));
         assert!(
             findings
                 .iter()
-                .any(|v| v.check == "net-via-policy-readiness"
-                    && v.message.as_deref().unwrap().contains("drill diameter")),
+                .any(|v| v.check() == "net-via-policy-readiness"
+                    && v.message().unwrap().contains("drill diameter")),
             "{findings:?}"
         );
     }
@@ -4049,11 +4023,11 @@ mod tests {
         for classes in [[scoped.clone(), always.clone()], [always, scoped]] {
             let findings =
                 net_constraint_readiness(&classes, None, std::slice::from_ref(&board), &[]);
-            assert!(findings.iter().any(|v| v.check == "geometry-uncertainty"));
+            assert!(findings.iter().any(|v| v.check() == "geometry-uncertainty"));
             let messages = findings
                 .iter()
-                .filter(|v| v.check == "net-constraint-readiness")
-                .filter_map(|v| v.message.as_deref())
+                .filter(|v| v.check() == "net-constraint-readiness")
+                .filter_map(|v| v.message())
                 .collect::<Vec<_>>();
             assert!(
                 !messages.iter().any(|m| m.contains("class scoped")),
@@ -4114,19 +4088,16 @@ mod tests {
             ..pos.clone()
         };
         let findings = net_constraint_readiness(&[pos, neg, independent], None, &[board], &[]);
-        assert!(findings.iter().any(|v| v.check == "geometry-uncertainty"));
-        assert!(!findings.iter().any(|v| {
-            v.message
-                .as_deref()
-                .unwrap()
-                .contains("pair incomplete is missing")
-        }));
+        assert!(findings.iter().any(|v| v.check() == "geometry-uncertainty"));
         assert!(
-            findings.iter().any(|v| v
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("pair other is missing")),
+            !findings
+                .iter()
+                .any(|v| { v.message().unwrap().contains("pair incomplete is missing") })
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|v| v.message().unwrap().contains("pair other is missing")),
             "{findings:?}"
         );
     }
@@ -4159,7 +4130,7 @@ mod tests {
             ..pos.clone()
         };
         let findings = net_constraint_readiness(&[pos, neg], None, &[board], &[]);
-        assert!(findings.iter().any(|v| v.check == "geometry-uncertainty"));
+        assert!(findings.iter().any(|v| v.check() == "geometry-uncertainty"));
         for token in [
             "net P in class p appears",
             "net P in class p requires reference-plane",
@@ -4168,8 +4139,8 @@ mod tests {
             assert!(
                 findings
                     .iter()
-                    .any(|v| v.check == "net-constraint-readiness"
-                        && v.message.as_deref().unwrap().contains(token)),
+                    .any(|v| v.check() == "net-constraint-readiness"
+                        && v.message().unwrap().contains(token)),
                 "{token}: {findings:?}"
             );
         }
@@ -4206,17 +4177,14 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|v| v.check == "geometry-uncertainty" && v.layers == ["F.Cu"])
+                .any(|v| v.check() == "geometry-uncertainty" && v.layers() == ["F.Cu"])
         );
         assert!(
             findings
                 .iter()
-                .any(|v| v.check == "net-constraint-readiness"
-                    && v.layers == ["B.Cu"]
-                    && v.message
-                        .as_deref()
-                        .unwrap()
-                        .contains("below configured clearance")),
+                .any(|v| v.check() == "net-constraint-readiness"
+                    && v.layers() == ["B.Cu"]
+                    && v.message().unwrap().contains("below configured clearance")),
             "{findings:?}"
         );
     }
@@ -4254,14 +4222,13 @@ mod tests {
         assert_eq!(
             violations
                 .iter()
-                .filter(|violation| violation.check == "net-via-policy-readiness")
+                .filter(|violation| violation.check() == "net-via-policy-readiness")
                 .count(),
             2
         );
         assert!(violations.iter().all(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("power-through"))
         }));
     }

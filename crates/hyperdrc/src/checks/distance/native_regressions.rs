@@ -364,12 +364,11 @@ fn unsupported_native_metric_reaches_readiness_receipt() {
         })
         .unwrap();
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "geometry-uncertainty");
-    assert_eq!(findings[0].layers, ["F.Cu"]);
+    assert_eq!(findings[0].check(), "geometry-uncertainty");
+    assert_eq!(findings[0].layers(), ["F.Cu"]);
     assert!(
         findings[0]
-            .message
-            .as_deref()
+            .message()
             .unwrap()
             .contains("gold-finger-edge-readiness")
     );
@@ -501,12 +500,12 @@ fn second_component_reaches_board_checks() {
         assert_eq!(holes.len(), 1, "{holes:?}");
         if both {
             assert!(returns.is_empty(), "{returns:?}");
-            assert_eq!(holes[0].check, "gold-finger-drill-keepout-readiness");
-            assert_eq!(holes[0].locations, [[0., 0.], [-2., 0.]]);
+            assert_eq!(holes[0].check(), "gold-finger-drill-keepout-readiness");
+            assert_eq!(holes[0].locations(), [[0., 0.], [-2., 0.]]);
         } else {
             assert_eq!(returns.len(), 1);
-            assert_eq!(returns[0].check, "geometry-uncertainty");
-            assert_eq!(holes[0].check, "geometry-uncertainty");
+            assert_eq!(returns[0].check(), "geometry-uncertainty");
+            assert_eq!(holes[0].check(), "geometry-uncertainty");
         }
     }
 }

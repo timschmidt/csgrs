@@ -89,7 +89,7 @@ fn invalid_via_size_is_retained_as_a_geometry_failure() {
             assert!(
                 findings
                     .iter()
-                    .any(|finding| finding.severity == crate::report::Severity::Error)
+                    .any(|finding| finding.severity() == crate::report::Severity::Error)
             );
         }
     }

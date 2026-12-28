@@ -249,13 +249,13 @@ impl Waiver {
         }
 
         if let Some(id) = &self.id
-            && id != &violation.id
+            && id != violation.id()
         {
             return false;
         }
 
         if let Some(check) = &self.check
-            && check != &violation.check
+            && check != violation.check()
         {
             return false;
         }
@@ -264,15 +264,14 @@ impl Waiver {
             && !self
                 .layers
                 .iter()
-                .all(|layer| violation.layers.iter().any(|value| value == layer))
+                .all(|layer| violation.layers().iter().any(|value| value == layer))
         {
             return false;
         }
 
         if let Some(message_contains) = &self.message_contains
             && !violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains(message_contains))
         {
             return false;
@@ -407,7 +406,7 @@ mod tests {
             assert!(
                 governance_violations_on(&waivers, Some(0))
                     .iter()
-                    .any(|v| v.check == "waiver-governance-scope")
+                    .any(|v| v.check() == "waiver-governance-scope")
             );
         }
     }
@@ -475,32 +474,32 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-scope")
+                .any(|violation| violation.check() == "waiver-governance-scope")
         );
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-reason")
+                .any(|violation| violation.check() == "waiver-governance-reason")
         );
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-owner")
+                .any(|violation| violation.check() == "waiver-governance-owner")
         );
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-review-date")
+                .any(|violation| violation.check() == "waiver-governance-review-date")
         );
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-source")
+                .any(|violation| violation.check() == "waiver-governance-source")
         );
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-geometry-hash")
+                .any(|violation| violation.check() == "waiver-governance-geometry-hash")
         );
     }
 
@@ -540,12 +539,12 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-review-date-expired")
+                .any(|violation| violation.check() == "waiver-governance-review-date-expired")
         );
         assert_eq!(
             violations
                 .iter()
-                .filter(|violation| violation.check == "waiver-governance-review-date-format")
+                .filter(|violation| violation.check() == "waiver-governance-review-date-format")
                 .count(),
             2
         );
@@ -558,7 +557,7 @@ mod tests {
         let findings = governance_violations_on(&[waiver], None);
         assert_eq!(findings.len(), 1);
         assert_eq!(
-            findings[0].check,
+            findings[0].check(),
             "waiver-governance-review-date-unverified"
         );
     }
@@ -584,32 +583,32 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-owner")
+                .any(|violation| violation.check() == "waiver-governance-owner")
         );
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-review-date")
+                .any(|violation| violation.check() == "waiver-governance-review-date")
         );
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-source")
+                .any(|violation| violation.check() == "waiver-governance-source")
         );
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-reason")
+                .any(|violation| violation.check() == "waiver-governance-reason")
         );
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-geometry-hash")
+                .any(|violation| violation.check() == "waiver-governance-geometry-hash")
         );
         assert!(
             !violations
                 .iter()
-                .any(|violation| violation.check == "waiver-governance-scope")
+                .any(|violation| violation.check() == "waiver-governance-scope")
         );
     }
 

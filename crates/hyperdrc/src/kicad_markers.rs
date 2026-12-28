@@ -113,11 +113,11 @@ fn append_markers(out: &mut String, report: &Report) -> Result<(), ReviewError> 
 /// Emit outlines before point markers, then label the first available anchor for this
 /// finding.
 fn append_violation_markers(out: &mut String, violation: &Violation, index: usize, radius: f64) {
-    let layer = marker_layer(violation.severity);
-    for (polygon_index, polygon) in violation.polygons.iter().enumerate() {
+    let layer = marker_layer(violation.severity());
+    for (polygon_index, polygon) in violation.polygons().iter().enumerate() {
         append_polygon_marker(out, violation, index, polygon_index, polygon, layer);
     }
-    for (point_index, point) in violation.locations.iter().enumerate() {
+    for (point_index, point) in violation.locations().iter().enumerate() {
         append_circle_marker(out, violation, index, point_index, *point, radius, layer);
     }
     if let Some(anchor) = violation_anchor(violation) {
@@ -147,7 +147,7 @@ fn append_polygon_marker(
     out.push_str(")\n");
     out.push_str(&format!(
         "    (stroke (width 0.100000) (type solid))\n    (fill none)\n    (layer \"{layer}\")\n    (uuid {})\n",
-        marker_uuid(&violation.id, index, polygon_index, "polygon")
+        marker_uuid(violation.id(), index, polygon_index, "polygon")
     ));
     out.push_str("  )\n");
     for (hole_index, hole) in polygon.holes.iter().enumerate() {
@@ -162,7 +162,7 @@ fn append_polygon_marker(
         out.push_str(")\n");
         out.push_str(&format!(
             "    (stroke (width 0.050000) (type dash))\n    (fill none)\n    (layer \"{layer}\")\n    (uuid {})\n",
-            marker_uuid(&violation.id, index, hole_index, &format!("hole-{polygon_index}"))
+            marker_uuid(violation.id(), index, hole_index, &format!("hole-{polygon_index}"))
         ));
         out.push_str("  )\n");
     }
@@ -185,7 +185,7 @@ fn append_circle_marker(
         point[1],
         point[0] + radius,
         point[1],
-        marker_uuid(&violation.id, index, point_index, "point")
+        marker_uuid(violation.id(), index, point_index, "point")
     ));
 }
 
@@ -200,27 +200,27 @@ fn append_text_marker(
 ) {
     let label = format!(
         "{} {}",
-        match violation.severity {
+        match violation.severity() {
             Severity::Error => "ERROR",
             Severity::Warning => "WARNING",
         },
-        violation.check
+        violation.check()
     );
     out.push_str(&format!(
         "  (gr_text \"{}\"\n    (at {:.6} {:.6} 0)\n    (layer \"{layer}\")\n    (effects (font (size 1.000000 1.000000) (thickness 0.150000)) (justify left bottom))\n    (uuid {})\n  )\n",
         escape_kicad_string(&label),
         point[0],
         point[1],
-        marker_uuid(&violation.id, index, 0, "text")
+        marker_uuid(violation.id(), index, 0, "text")
     ));
 }
 
 /// Prefer the first point, then the first vertex of the first polygon. Return no
 /// anchor when both are absent.
 fn violation_anchor(violation: &Violation) -> Option<[f64; 2]> {
-    violation.locations.first().copied().or_else(|| {
+    violation.locations().first().copied().or_else(|| {
         violation
-            .polygons
+            .polygons()
             .first()
             .and_then(|polygon| polygon.exterior.first().copied())
     })
@@ -428,13 +428,13 @@ mod tests {
     #[test]
     fn marker_ids_include_the_hole_owner() {
         let mut report = crate::report::review_fixture();
-        for a in [0., 10.] {
-            report.violations[0].polygons.push(ViolationPolygon {
-                area: 15.,
-                exterior: vec![[a, 0.], [a + 4., 0.], [a + 4., 4.], [a, 4.]],
-                holes: vec![vec![[a + 1., 1.], [a + 2., 1.], [a + 2., 2.], [a + 1., 2.]]],
-            });
-        }
+        let polygons = [0., 10.].map(|a| ViolationPolygon {
+            area: 15.,
+            exterior: vec![[a, 0.], [a + 4., 0.], [a + 4., 4.], [a, 4.]],
+            holes: vec![vec![[a + 1., 1.], [a + 2., 1.], [a + 2., 2.], [a + 1., 2.]]],
+        });
+        report.violations[0] =
+            crate::report::review_fixture_finding("first", polygons.into(), vec![[2., 3.]]);
         let text = report_to_kicad_markers(&report).unwrap();
         let board = crate::sexp::parse(&text).unwrap();
         let ids: std::collections::HashSet<_> = board

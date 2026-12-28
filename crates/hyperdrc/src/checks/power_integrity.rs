@@ -378,11 +378,11 @@ mod tests {
         let verify = || {
             let findings = power_pad_entry_readiness(&board, &[], &1.into(), &limit, 2);
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].check, "geometry-uncertainty");
-            assert_eq!(findings[0].layers, ["F.Cu"]);
+            assert_eq!(findings[0].check(), "geometry-uncertainty");
+            assert_eq!(findings[0].layers(), ["F.Cu"]);
             assert!(review(&board, &1.into()).is_empty());
             assert_eq!(
-                power_pad_entry_readiness(&board, &[], &1.into(), &2.into(), 2)[0].check,
+                power_pad_entry_readiness(&board, &[], &1.into(), &2.into(), 2)[0].check(),
                 "power-pad-entry-readiness"
             );
         };
@@ -404,8 +404,8 @@ mod tests {
                 .with_exact_construction_error("missing support");
             let findings = review(&board, &1.into());
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].check, "geometry-uncertainty");
-            assert_eq!(findings[0].layers, ["F.Cu"]);
+            assert_eq!(findings[0].check(), "geometry-uncertainty");
+            assert_eq!(findings[0].layers(), ["F.Cu"]);
             board.copper.push(witness);
             assert!(review(&board, &1.into()).is_empty());
             board.copper.swap(1, 2);
@@ -429,12 +429,12 @@ mod tests {
             }
             let findings = review(&board, &1.into());
             assert_eq!(findings.len(), 3);
-            assert_eq!(findings[0].check, check);
-            assert_eq!(findings[0].locations, [[0., 0.]]);
-            assert_eq!(findings[1].check, "geometry-uncertainty");
-            assert_eq!(findings[1].layers, ["F.Cu"]);
-            assert_eq!(findings[2].check, check);
-            assert_eq!(findings[2].locations, [[4., 0.]]);
+            assert_eq!(findings[0].check(), check);
+            assert_eq!(findings[0].locations(), [[0., 0.]]);
+            assert_eq!(findings[1].check(), "geometry-uncertainty");
+            assert_eq!(findings[1].layers(), ["F.Cu"]);
+            assert_eq!(findings[2].check(), check);
+            assert_eq!(findings[2].locations(), [[4., 0.]]);
         }
     }
 
@@ -477,9 +477,9 @@ mod tests {
                     crate::test_support::deny_refinement();
                     let findings = review(&board, &1.into());
                     assert_eq!(findings.len(), 1);
-                    assert_eq!(findings[0].check, "geometry-uncertainty");
-                    assert_eq!(findings[0].layers, ["F.Cu"]);
-                    assert!(findings[0].message.as_ref().unwrap().contains("budget"));
+                    assert_eq!(findings[0].check(), "geometry-uncertainty");
+                    assert_eq!(findings[0].layers(), ["F.Cu"]);
+                    assert!(findings[0].message().unwrap().contains("budget"));
                 },
             );
             assert!(denied.result.is_err());
@@ -522,7 +522,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "power-pad-entry-readiness");
+        assert_eq!(violations[0].check(), "power-pad-entry-readiness");
     }
 
     /// Exercise each independent support witness on a separate board.
@@ -656,7 +656,7 @@ mod tests {
         let violations = power_via_return_readiness(&board, &[], &crate::scalar::scalar("0.50"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "power-via-return-readiness");
+        assert_eq!(violations[0].check(), "power-via-return-readiness");
     }
 
     /// A nearby trace can provide a return without another via.

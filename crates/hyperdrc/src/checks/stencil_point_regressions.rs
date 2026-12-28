@@ -40,7 +40,7 @@ fn tombstone(gap: &Scalar) -> Vec<Violation> {
 /// Require a single explicit geometry failure with no ordinary result.
 fn uncertainty(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
+    assert_eq!(findings[0].check(), "geometry-uncertainty", "{findings:?}");
 }
 
 /// Separate the authored via anchor from its fixed origin-centered copper disk.
@@ -96,7 +96,7 @@ fn unresolved_tombstone_gap_remains_uncertain_inside_preview() {
 fn unrepresentable_tombstone_radius_keeps_qualifying_pairs() {
     let findings = tombstone(&"1e10000".parse().unwrap());
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "tombstone-paste-imbalance-readiness");
+    assert_eq!(findings[0].check(), "tombstone-paste-imbalance-readiness");
 }
 
 /// Exclude all pairs for a negative center distance limit.
@@ -110,7 +110,7 @@ fn negative_tombstone_radius_has_no_pairs() {
 fn exact_pair_boundary_is_included() {
     let findings = tombstone(&2.into());
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "tombstone-paste-imbalance-readiness");
+    assert_eq!(findings[0].check(), "tombstone-paste-imbalance-readiness");
     assert!(tombstone(&crate::scalar::scalar("1.999999999999999999999999")).is_empty());
 }
 
@@ -180,7 +180,7 @@ fn irrelevant_drills_do_not_require_numeric_certificates() {
     let source = board([Scalar::zero(), Scalar::zero()], vec![unplated, other_net]);
     let findings = exposure(&source);
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "paste-via-exposure-readiness");
+    assert_eq!(findings[0].check(), "paste-via-exposure-readiness");
 }
 
 /// Stop at a proved first match without consulting an uncertain later drill.
@@ -201,7 +201,7 @@ fn a_known_first_drill_does_not_require_later_match_certificates() {
     );
     let findings = exposure(&source);
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "paste-via-exposure-readiness");
+    assert_eq!(findings[0].check(), "paste-via-exposure-readiness");
 }
 
 /// Check ordered candidate retention for rational, radical, tiny and huge contacts.
@@ -333,7 +333,7 @@ fn unresolved_stencil_geometry_becomes_a_blocking_receipt() {
         crate::CheckExecutionStatus::Uncertain
     );
     assert_eq!(coverage.blocking_count(), 1);
-    assert_eq!(findings[0].layers, ["F.Paste", "F.Cu"]);
+    assert_eq!(findings[0].layers(), ["F.Paste", "F.Cu"]);
 }
 
 #[path = "stencil/profiles.rs"]

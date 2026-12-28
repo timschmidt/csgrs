@@ -150,7 +150,9 @@ pub fn mouse_bite_readiness(
         // Both directions of the same unresolved pair can yield the
         // same unlocated receipt. Keep distinct messages and every warning.
         violations.dedup_by(|a, b| {
-            a.check == "geometry-uncertainty" && a.check == b.check && a.message == b.message
+            a.check() == "geometry-uncertainty"
+                && a.check() == b.check()
+                && a.message() == b.message()
         });
         log::trace!(
             "mouse-bite readiness: source={} candidates={} point_buckets={} neighbor_hits={} minimum_diameter={minimum_diameter_text:.6} maximum_diameter={maximum_diameter_text:.6} minimum_spacing={minimum_spacing_text:.6} maximum_spacing={maximum_spacing_text:.6} violations={}",

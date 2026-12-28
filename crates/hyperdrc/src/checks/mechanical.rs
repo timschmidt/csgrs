@@ -708,8 +708,8 @@ mod tests {
         let violations = mounting_hole_grounding_readiness(&board, &[], &scalar("1.0"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "mounting-hole-grounding-readiness");
-        assert_eq!(violations[0].locations, vec![[10.0, 10.0]]);
+        assert_eq!(violations[0].check(), "mounting-hole-grounding-readiness");
+        assert_eq!(violations[0].locations(), vec![[10.0, 10.0]]);
     }
 
     /// Accept a nearby chassis anchor for the non-plated mounting hole.
@@ -764,10 +764,10 @@ mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].check,
+            violations[0].check(),
             "mounting-hole-copper-keepout-readiness"
         );
-        assert_eq!(violations[0].layers, vec!["F.Cu"]);
+        assert_eq!(violations[0].layers(), vec!["F.Cu"]);
     }
 
     /// Exclude back-layer copper when the selection is front-only.
@@ -841,8 +841,8 @@ mod tests {
         board.board_outline = Some(outline());
         let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &0.into());
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].check, "geometry-uncertainty");
-        assert_eq!(hits[0].layers, [board.source]);
+        assert_eq!(hits[0].check(), "geometry-uncertainty");
+        assert_eq!(hits[0].layers(), [board.source]);
     }
 
     /// For a unit disk centered on the left edge, only half the disk lies outside.
@@ -853,10 +853,10 @@ mod tests {
         assert!(mounting_hole_edge_clearance_readiness(&board, &0.into(), &2.into()).is_empty());
         let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &1.into());
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].check, "mounting-hole-edge-clearance-readiness");
-        assert_eq!(hits[0].locations, [[0., 5.]]);
-        assert_eq!(hits[0].polygons.len(), 1);
-        assert!(hits[0].polygons[0].exterior.iter().all(|p| p[0] <= 0.));
+        assert_eq!(hits[0].check(), "mounting-hole-edge-clearance-readiness");
+        assert_eq!(hits[0].locations(), [[0., 5.]]);
+        assert_eq!(hits[0].polygons().len(), 1);
+        assert!(hits[0].polygons()[0].exterior.iter().all(|p| p[0] <= 0.));
     }
 
     /// A negative expanded radius is invalid, even for a center inside the board.
@@ -866,11 +866,10 @@ mod tests {
         board.board_outline = Some(outline());
         let hits = mounting_hole_edge_clearance_readiness(&board, &(-2).into(), &0.into());
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].check, "geometry-uncertainty");
+        assert_eq!(hits[0].check(), "geometry-uncertainty");
         assert!(
             hits[0]
-                .message
-                .as_deref()
+                .message()
                 .unwrap()
                 .contains("negative keepout radius")
         );
@@ -897,11 +896,11 @@ mod tests {
         board.board_outline = Some(outline());
         let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &0.into());
         assert_eq!(hits.len(), 3);
-        assert_eq!(hits[0].check, "mounting-hole-edge-clearance-readiness");
-        assert_eq!(hits[0].locations, [[-2., 5.]]);
-        assert_eq!(hits[1].check, "geometry-uncertainty");
-        assert_eq!(hits[2].check, hits[0].check);
-        assert_eq!(hits[2].locations, [[12., 5.]]);
+        assert_eq!(hits[0].check(), "mounting-hole-edge-clearance-readiness");
+        assert_eq!(hits[0].locations(), [[-2., 5.]]);
+        assert_eq!(hits[1].check(), "geometry-uncertainty");
+        assert_eq!(hits[2].check(), hits[0].check());
+        assert_eq!(hits[2].locations(), [[12., 5.]]);
     }
 
     /// A closed-disk tangency is allowed, and denied work cannot poison a retry.
@@ -918,14 +917,8 @@ mod tests {
                 crate::test_support::deny_refinement();
                 let hits = run();
                 assert_eq!(hits.len(), 1);
-                assert_eq!(hits[0].check, "geometry-uncertainty");
-                assert!(
-                    hits[0]
-                        .message
-                        .as_deref()
-                        .unwrap()
-                        .contains("budget exhausted")
-                );
+                assert_eq!(hits[0].check(), "geometry-uncertainty");
+                assert!(hits[0].message().unwrap().contains("budget exhausted"));
             },
         );
         assert!(denied.result.is_err());
@@ -943,7 +936,7 @@ mod tests {
         assert!(mounting_hole_edge_clearance_readiness(&board, &0.into(), &4.into()).is_empty());
         let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &3.into());
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].check, "geometry-uncertainty");
+        assert_eq!(hits[0].check(), "geometry-uncertainty");
     }
 
     /// Apply native area before drawing. Only the middle source exceeds
@@ -964,12 +957,12 @@ mod tests {
         assert!(panel_feature_outline_readiness(&board, &0.into(), &4.into()).is_empty());
         let hits = panel_feature_outline_readiness(&board, &0.into(), &3.into());
         assert_eq!(hits.len(), 3);
-        assert_eq!(hits[0].check, "panel-feature-outline-readiness");
-        assert_eq!(hits[1].check, "geometry-uncertainty");
-        assert_eq!(hits[1].layers, [board.source]);
-        assert_eq!(hits[2].check, hits[0].check);
-        assert!(hits[0].polygons[0].exterior.iter().all(|p| p[0] <= 4.));
-        assert!(hits[2].polygons[0].exterior.iter().all(|p| p[0] >= 6.));
+        assert_eq!(hits[0].check(), "panel-feature-outline-readiness");
+        assert_eq!(hits[1].check(), "geometry-uncertainty");
+        assert_eq!(hits[1].layers(), [board.source]);
+        assert_eq!(hits[2].check(), hits[0].check());
+        assert!(hits[0].polygons()[0].exterior.iter().all(|p| p[0] <= 4.));
+        assert!(hits[2].polygons()[0].exterior.iter().all(|p| p[0] >= 6.));
     }
 
     /// A missing marker in one edge contact must not erase the other two.
@@ -981,12 +974,12 @@ mod tests {
         board.copper[1].location[0] = scalar("1e400");
         let hits = edge_plating_intent_readiness(&board, &[], &scalar("0.25"), &0.into());
         assert_eq!(hits.len(), 3);
-        assert_eq!(hits[0].check, "edge-plating-intent-readiness");
-        assert_eq!(hits[0].locations, [[0.5, 2.]]);
-        assert_eq!(hits[1].check, "geometry-uncertainty");
-        assert_eq!(hits[1].layers, ["F.Cu"]);
-        assert_eq!(hits[2].check, hits[0].check);
-        assert_eq!(hits[2].locations, [[0.5, 8.]]);
+        assert_eq!(hits[0].check(), "edge-plating-intent-readiness");
+        assert_eq!(hits[0].locations(), [[0.5, 2.]]);
+        assert_eq!(hits[1].check(), "geometry-uncertainty");
+        assert_eq!(hits[1].layers(), ["F.Cu"]);
+        assert_eq!(hits[2].check(), hits[0].check());
+        assert_eq!(hits[2].locations(), [[0.5, 8.]]);
     }
 
     /// A remote unit disk lies outside the board but has area less than four.
@@ -1002,7 +995,7 @@ mod tests {
         assert!(edge_plating_intent_readiness(&board, &[], &0.into(), &4.into()).is_empty());
         let hits = edge_plating_intent_readiness(&board, &[], &0.into(), &3.into());
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].check, "geometry-uncertainty");
+        assert_eq!(hits[0].check(), "geometry-uncertainty");
     }
 
     /// An invalid outline cannot certify containment or yield a successful empty difference.
@@ -1014,9 +1007,9 @@ mod tests {
             Some(outline().with_exact_construction_error("invalid outline fixture"));
         let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &0.into());
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].check, "geometry-uncertainty");
-        assert_eq!(hits[0].layers, [board.source.as_str()]);
-        let message = hits[0].message.as_deref().unwrap();
+        assert_eq!(hits[0].check(), "geometry-uncertainty");
+        assert_eq!(hits[0].layers(), [board.source.as_str()]);
+        let message = hits[0].message().unwrap();
         assert!(message.contains("mounting-hole-edge-clearance-readiness"));
         assert!(message.contains("invalid outline fixture"));
         board.board_outline = Some(outline());
@@ -1037,10 +1030,10 @@ mod tests {
         assert!(mounting_hole_edge_clearance_readiness(&board, &0.into(), &1.into()).is_empty());
         let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &scalar("0.999"));
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].check, "mounting-hole-edge-clearance-readiness");
-        assert_eq!(hits[0].locations, [[5., 5.]]);
-        assert_eq!(hits[0].polygons.len(), 1);
-        let ring = &hits[0].polygons[0].exterior;
+        assert_eq!(hits[0].check(), "mounting-hole-edge-clearance-readiness");
+        assert_eq!(hits[0].locations(), [[5., 5.]]);
+        assert_eq!(hits[0].polygons().len(), 1);
+        let ring = &hits[0].polygons()[0].exterior;
         assert_eq!(ring.len(), 5);
         assert_eq!(ring.first(), ring.last());
         for x in [4.5, 5.5] {
@@ -1066,14 +1059,14 @@ mod tests {
             let panels = panel();
             assert_eq!(panels.len(), 2);
             for hit in panels {
-                assert_eq!(hit.check, "panel-feature-outline-readiness");
-                assert_eq!(hit.polygons.len(), 1);
+                assert_eq!(hit.check(), "panel-feature-outline-readiness");
+                assert_eq!(hit.polygons().len(), 1);
             }
             let hits = edge();
             assert_eq!(hits.len(), 1);
-            assert_eq!(hits[0].check, "edge-plating-intent-readiness");
-            assert_eq!(hits[0].locations, [[0.5, 5.]]);
-            assert!(hits[0].polygons.is_empty());
+            assert_eq!(hits[0].check(), "edge-plating-intent-readiness");
+            assert_eq!(hits[0].locations(), [[0.5, 5.]]);
+            assert!(hits[0].polygons().is_empty());
         };
         verify();
         let denied = hypercurve::evaluate_with_budget(
@@ -1083,15 +1076,9 @@ mod tests {
                 crate::test_support::deny_refinement();
                 for hits in [panel(), edge()] {
                     assert_eq!(hits.len(), 1);
-                    assert_eq!(hits[0].check, "geometry-uncertainty");
-                    assert_eq!(hits[0].layers, [board.source.clone()]);
-                    assert!(
-                        hits[0]
-                            .message
-                            .as_deref()
-                            .unwrap()
-                            .contains("budget exhausted")
-                    );
+                    assert_eq!(hits[0].check(), "geometry-uncertainty");
+                    assert_eq!(hits[0].layers(), [board.source.clone()]);
+                    assert!(hits[0].message().unwrap().contains("budget exhausted"));
                 }
             },
         );
@@ -1115,7 +1102,7 @@ mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].check,
+            violations[0].check(),
             "mounting-hole-edge-clearance-readiness"
         );
     }
@@ -1179,7 +1166,7 @@ mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].check,
+            violations[0].check(),
             "mounting-hole-plating-intent-readiness"
         );
     }
@@ -1233,7 +1220,7 @@ mod tests {
         let single_violations = mounting_hole_distribution_readiness(&single, &scalar("8.0"));
         assert_eq!(single_violations.len(), 1);
         assert_eq!(
-            single_violations[0].check,
+            single_violations[0].check(),
             "mounting-hole-distribution-readiness"
         );
 
@@ -1244,11 +1231,11 @@ mod tests {
         let clustered_violations = mounting_hole_distribution_readiness(&clustered, &scalar("8.0"));
         assert_eq!(clustered_violations.len(), 1);
         assert_eq!(
-            clustered_violations[0].check,
+            clustered_violations[0].check(),
             "mounting-hole-distribution-readiness"
         );
         assert_eq!(
-            clustered_violations[0].locations,
+            clustered_violations[0].locations(),
             vec![[10.0, 10.0], [12.0, 10.0]]
         );
     }
@@ -1303,8 +1290,8 @@ mod tests {
         let violations = mounting_hole_spacing_readiness(&board, &scalar("0.5"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "mounting-hole-spacing-readiness");
-        assert_eq!(violations[0].locations, vec![[0.0, 0.0], [3.4, 0.0]]);
+        assert_eq!(violations[0].check(), "mounting-hole-spacing-readiness");
+        assert_eq!(violations[0].locations(), vec![[0.0, 0.0], [3.4, 0.0]]);
     }
 
     /// Exclude the tiny drill even though it lies near an eligible hole.
@@ -1358,7 +1345,7 @@ mod tests {
             &crate::scalar::scalar("1.0e-9"),
         );
         assert_eq!(missing.len(), 1);
-        assert_eq!(missing[0].check, "panel-feature-outline-readiness");
+        assert_eq!(missing[0].check(), "panel-feature-outline-readiness");
 
         let mut interior = board_with(vec![], vec![]);
         interior.board_outline = Some(outline());
@@ -1372,7 +1359,7 @@ mod tests {
             panel_feature_outline_readiness(&interior, &scalar("0.5"), &scalar("1.0e-9"));
         assert_eq!(interior_violations.len(), 1);
         assert_eq!(
-            interior_violations[0].check,
+            interior_violations[0].check(),
             "panel-feature-outline-readiness"
         );
     }
@@ -1444,7 +1431,10 @@ mod tests {
         let intent_violations =
             edge_plating_intent_readiness(&edge_intent, &[], &scalar("0.5"), &scalar("1.0e-9"));
         assert_eq!(intent_violations.len(), 1);
-        assert_eq!(intent_violations[0].check, "edge-plating-intent-readiness");
+        assert_eq!(
+            intent_violations[0].check(),
+            "edge-plating-intent-readiness"
+        );
 
         let mut crossing = board_with(
             vec![copper("SIG", CopperKind::Segment, [-0.1, 5.0], 0.4)],
@@ -1455,7 +1445,7 @@ mod tests {
             edge_plating_intent_readiness(&crossing, &[], &scalar("0.5"), &scalar("1.0e-9"));
         assert_eq!(crossing_violations.len(), 1);
         assert_eq!(
-            crossing_violations[0].check,
+            crossing_violations[0].check(),
             "edge-plating-intent-readiness"
         );
     }
@@ -1546,8 +1536,8 @@ mod tests {
         let violations = castellation_pitch_readiness(&board, &scalar("0.5"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "castellation-pitch-readiness");
-        assert_eq!(violations[0].locations, vec![[0.0, 3.0], [0.0, 3.7]]);
+        assert_eq!(violations[0].check(), "castellation-pitch-readiness");
+        assert_eq!(violations[0].locations(), vec![[0.0, 3.0], [0.0, 3.7]]);
     }
 
     /// Exclude the interior plated hole and accept the separated edge pair.

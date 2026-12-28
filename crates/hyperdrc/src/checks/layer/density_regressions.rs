@@ -19,9 +19,13 @@ fn local(a: PcbRegion, b: PcbRegion, minimum: &str) -> Vec<Violation> {
 /// Require exactly one local warning and its ordered sparse and dense layers.
 fn warning<'a>(rows: &'a [Violation], layers: [&str; 2]) -> &'a Violation {
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].check, "local-copper-density-readiness", "{rows:?}");
-    assert_eq!(rows[0].severity, Severity::Warning);
-    assert_eq!(rows[0].layers, layers);
+    assert_eq!(
+        rows[0].check(),
+        "local-copper-density-readiness",
+        "{rows:?}"
+    );
+    assert_eq!(rows[0].severity(), Severity::Warning);
+    assert_eq!(rows[0].layers(), layers);
     &rows[0]
 }
 
@@ -34,9 +38,9 @@ fn repeated_flashes_cannot_hide_imbalance() {
     assert_eq!(pair.try_to_multipolygon().unwrap().0.len(), 2);
     let rows = local(pair, strip(0., 4.), "0.001");
     let row = warning(&rows, ["A", "B"]);
-    assert!(row.message.as_ref().unwrap().contains("4.000"));
-    assert_eq!(row.total_area, 16.);
-    assert_eq!(row.locations, [[0., 0.]]);
+    assert!(row.message().unwrap().contains("4.000"));
+    assert_eq!(row.total_area(), 16.);
+    assert_eq!(row.locations(), [[0., 0.]]);
 }
 
 /// Overlap contributes once. The two strips together occupy 5/16 of
@@ -47,8 +51,7 @@ fn overlapping_flashes_cannot_hide_imbalance() {
     let rows = local(pair, strip(0., 4.), "0.001");
     assert!(
         warning(&rows, ["A", "B"])
-            .message
-            .as_ref()
+            .message()
             .unwrap()
             .contains("3.200")
     );
@@ -63,8 +66,8 @@ fn hole_remains_local() {
     let frame = difference_for_check(&board, &hole, "fixture", vec!["B".into()]).unwrap();
     let rows = local(frame, board, "0.001");
     let row = warning(&rows, ["A", "B"]);
-    assert_eq!(row.locations, [[6., 6.]]);
-    assert_eq!(row.total_area, 16.);
+    assert_eq!(row.locations(), [[6., 6.]]);
+    assert_eq!(row.total_area(), 16.);
 }
 
 /// Zero is a valid cutoff. The smaller final cell has width one and
@@ -73,9 +76,9 @@ fn hole_remains_local() {
 fn uncovered_partial_cell() {
     let rows = local(strip(0., 4.), strip(0.5, 5.), "0");
     let row = warning(&rows, ["A", "B"]);
-    assert_eq!(row.locations, [[2.5, 0.]]);
-    assert_eq!(row.total_area, 4.);
-    assert!(row.message.as_ref().unwrap().contains("unbounded"));
+    assert_eq!(row.locations(), [[2.5, 0.]]);
+    assert_eq!(row.total_area(), 4.);
+    assert!(row.message().unwrap().contains("unbounded"));
 }
 
 /// A square-unit cutoff must never serve as a dimensionless density.
@@ -100,7 +103,7 @@ fn construction_failure_is_not_zero() {
         "0",
     );
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].check, "geometry-uncertainty");
+    assert_eq!(rows[0].check(), "geometry-uncertainty");
 }
 
 /// Both rules require a strict decision at the ratio boundary.
@@ -113,7 +116,7 @@ fn unknown_ratio_limit_never_clears_a_window() {
         local_copper_density_readiness(&layers, &4.into(), &limit, &0.into()),
     ] {
         assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
     }
 }
 
@@ -129,8 +132,8 @@ fn bisect_a_native_disk() {
     assert_eq!(rows.len(), 2, "{rows:?}");
     for (index, row) in rows.iter().enumerate() {
         let row = warning(std::slice::from_ref(row), ["A", "B"]);
-        assert_eq!(row.locations, [[2. + 4. * index as f64, 0.]]);
-        assert!(row.message.as_ref().unwrap().contains("10.186"), "{row:?}");
+        assert_eq!(row.locations(), [[2. + 4. * index as f64, 0.]]);
+        assert!(row.message().unwrap().contains("10.186"), "{row:?}");
     }
 }
 
@@ -149,18 +152,18 @@ fn clip_the_triangle_instead_of_spreading_its_area() {
     let full = region("B", vec![square(0., 0., 8., 4.)]);
     let aligned = local(triangle.clone(), full, "0");
     let hit = warning(&aligned, ["A", "B"]);
-    assert_eq!(hit.locations, [[6., 2.]]);
-    assert!(hit.message.as_ref().unwrap().contains("4.000"));
+    assert_eq!(hit.locations(), [[6., 2.]]);
+    assert!(hit.message().unwrap().contains("4.000"));
 
     let rows = local(triangle, strip(4., 8.), "0");
     assert_eq!(rows.len(), 2, "{rows:?}");
     let upper = warning(&rows[1..], ["B", "A"]);
-    assert_eq!(upper.locations, [[2., 3.]]);
-    assert_eq!(upper.total_area, 8.);
-    assert!(upper.message.as_ref().unwrap().contains("unbounded"));
+    assert_eq!(upper.locations(), [[2., 3.]]);
+    assert_eq!(upper.total_area(), 8.);
+    assert!(upper.message().unwrap().contains("unbounded"));
     let hit = warning(&rows[..1], ["A", "B"]);
-    assert_eq!(hit.locations, [[6., 0.]]);
-    assert!(hit.message.as_ref().unwrap().contains("4.000"));
+    assert_eq!(hit.locations(), [[6., 0.]]);
+    assert!(hit.message().unwrap().contains("4.000"));
 }
 
 /// Zero-width disables the rule. An unresolved width cannot certify that exit.
@@ -172,7 +175,7 @@ fn disable_only_on_decided_width() {
     assert!(run((-1).into()).is_empty());
     let rows = run(crate::test_support::terminal_zero(0.into()));
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].check, "geometry-uncertainty");
+    assert_eq!(rows[0].check(), "geometry-uncertainty");
 }
 
 /// At a half-window gap the ratio test is strict. Input order breaks
@@ -190,7 +193,7 @@ fn half_gap_and_exact_ratio_boundary() {
     warning(&run(scalar("1.999999999999999999999")), ["A", "D"]);
     let rows = copper_balance(&layers, &1.into(), &0.into());
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].layers, ["A", "B"]);
+    assert_eq!(rows[0].layers(), ["A", "B"]);
     assert!(copper_balance(&layers, &2.into(), &0.into()).is_empty());
 }
 
@@ -220,14 +223,14 @@ fn sparse_grid_retains_independent_projection_failures() {
     );
     let rows = local(strip(0., 4.), remote, "0");
     assert_eq!(rows.len(), 3, "{rows:?}");
-    assert_eq!(warning(&rows[..1], ["B", "A"]).locations, [[0., 0.]]);
+    assert_eq!(warning(&rows[..1], ["B", "A"]).locations(), [[0., 0.]]);
     for row in &rows[1..] {
-        assert_eq!(row.check, "geometry-uncertainty");
-        assert_eq!(row.subjects[0].kind, "density-window");
-        assert!(row.message.as_ref().unwrap().contains("finite report"));
+        assert_eq!(row.check(), "geometry-uncertainty");
+        assert_eq!(row.subjects()[0].kind, "density-window");
+        assert!(row.message().unwrap().contains("finite report"));
     }
-    assert_ne!(rows[1].id, rows[2].id);
-    assert_ne!(rows[1].evidence_id, rows[2].evidence_id);
+    assert_ne!(rows[1].id(), rows[2].id());
+    assert_ne!(rows[1].evidence_id(), rows[2].evidence_id());
 }
 
 /// A cell of width four at 10^20 has just one representable display X.
@@ -247,8 +250,8 @@ fn reject_a_collapsed_report() {
     };
     let rows = local(land(1.into()), land(4.into()), "0");
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].check, "geometry-uncertainty");
-    assert!(rows[0].message.as_ref().unwrap().contains("display area"));
+    assert_eq!(rows[0].check(), "geometry-uncertainty");
+    assert!(rows[0].message().unwrap().contains("display area"));
 }
 
 /// Warm components and successful native area queries still obey shared
@@ -265,7 +268,7 @@ fn warm_density_obeys_shared_denial_and_retry() {
     };
     let warm = run();
     assert_eq!(warm[0].len(), 1);
-    assert_eq!(warm[0][0].check, "copper-balance-readiness");
+    assert_eq!(warm[0][0].check(), "copper-balance-readiness");
     warning(&warm[1], ["A", "B"]);
     let denied = hypercurve::evaluate_with_budget(
         crate::PREDICATE_POLICY,
@@ -274,7 +277,7 @@ fn warm_density_obeys_shared_denial_and_retry() {
             crate::test_support::deny_refinement();
             for rows in run() {
                 assert_eq!(rows.len(), 1);
-                assert_eq!(rows[0].check, "geometry-uncertainty");
+                assert_eq!(rows[0].check(), "geometry-uncertainty");
             }
         },
     );
@@ -298,8 +301,8 @@ fn empty_layer_never_supplies_a_global_denominator() {
     ];
     let rows = copper_balance(&layers, &3.into(), &(-1).into());
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].check, "copper-balance-readiness");
-    assert_eq!(rows[0].layers, ["A", "B"]);
+    assert_eq!(rows[0].check(), "copper-balance-readiness");
+    assert_eq!(rows[0].layers(), ["A", "B"]);
 }
 
 /// None of the 160,000 full cells can exceed the area gate. The same
@@ -318,7 +321,7 @@ fn exclude_the_whole_grid_only_after_validation() {
     assert!(run(land.clone()).is_empty());
     let rows = run(land.with_exact_construction_error("bad source"));
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].check, "geometry-uncertainty");
+    assert_eq!(rows[0].check(), "geometry-uncertainty");
 }
 
 /// Compare full copper against a central quarter-width strip inside
@@ -342,10 +345,10 @@ fn density_window_survives_width_overflow() {
     let side = Scalar::try_from(edge).unwrap() * Scalar::from(2);
     let rows = trimmed_window(-edge, edge, 0.5, side);
     let row = warning(&rows, ["A", "B"]);
-    assert_eq!(row.total_area, edge);
-    assert_eq!(row.locations, [[0., 0.25]]);
+    assert_eq!(row.total_area(), edge);
+    assert_eq!(row.locations(), [[0., 0.25]]);
     assert_eq!(
-        row.polygons[0].exterior,
+        row.polygons()[0].exterior,
         [
             [-edge, 0.],
             [edge, 0.],
@@ -364,10 +367,10 @@ fn density_window_rounds_once() {
     let rows = trimmed_window(left, 1., 1.5, 2.into());
     let row = warning(&rows, ["A", "B"]);
     let expected = 1.5 + f64::EPSILON;
-    assert_eq!(row.polygons[0].area, expected);
-    assert_eq!(row.total_area, expected);
-    assert_eq!(row.polygons[0].exterior[0], [left, 0.]);
-    assert!(row.message.as_deref().unwrap().contains("4.000"));
+    assert_eq!(row.polygons()[0].area, expected);
+    assert_eq!(row.total_area(), expected);
+    assert_eq!(row.polygons()[0].exterior[0], [left, 0.]);
+    assert!(row.message().unwrap().contains("4.000"));
 }
 
 /// A width of three at 2^53 projects to four. Classify by the
@@ -395,10 +398,10 @@ fn density_window_uses_projected_corners_after_the_native_decision() {
     assert!(run(4.into()).is_empty());
     let rows = run(3.into());
     let row = warning(&rows, ["A", "B"]);
-    assert_eq!(row.locations, [[left + 2., 0.5]]);
-    assert_eq!(row.polygons[0].exterior[0], [left, 0.]);
-    assert_eq!(row.polygons[0].exterior[2], [left + 4., 1.]);
-    assert_eq!(row.total_area, 4.);
+    assert_eq!(row.locations(), [[left + 2., 0.5]]);
+    assert_eq!(row.polygons()[0].exterior[0], [left, 0.]);
+    assert_eq!(row.polygons()[0].exterior[2], [left + 4., 1.]);
+    assert_eq!(row.total_area(), 4.);
 }
 
 /// Underflow at an even tie and genuine overflow both prevent a
@@ -414,17 +417,12 @@ fn density_window_preserves_unrepresentable_area_failures() {
         );
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
-        assert_eq!(row.check, "geometry-uncertainty");
-        assert_eq!(row.severity, Severity::Error);
-        assert_eq!(row.layers, ["A", "B"]);
-        assert_eq!(row.subjects[0].kind, "density-window");
-        assert_eq!(row.subjects[0].id, "0,0");
-        assert!(row.polygons.is_empty() && row.locations.is_empty());
-        assert!(
-            row.message
-                .as_deref()
-                .unwrap()
-                .contains("density-window-report")
-        );
+        assert_eq!(row.check(), "geometry-uncertainty");
+        assert_eq!(row.severity(), Severity::Error);
+        assert_eq!(row.layers(), ["A", "B"]);
+        assert_eq!(row.subjects()[0].kind, "density-window");
+        assert_eq!(row.subjects()[0].id, "0,0");
+        assert!(row.polygons().is_empty() && row.locations().is_empty());
+        assert!(row.message().unwrap().contains("density-window-report"));
     }
 }

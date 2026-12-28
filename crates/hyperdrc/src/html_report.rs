@@ -148,39 +148,39 @@ pub fn report_to_html(report: &Report) -> String {
 /// Display the finding ID and evidence digest for one active or waived occurrence.
 /// Multiple cards can have the same finding ID, including on the same layer.
 fn finding_card(violation: &Violation, state: &str) -> String {
-    let severity = violation.severity.label();
+    let severity = violation.severity().label();
     let mut out = String::new();
     out.push_str(&format!(
         "<article class=\"finding {severity} {state}\" data-state=\"{}\" {} data-finding-id=\"{}\">\n",
         escape_html_attr(state),
-        svg_overlay::layer_attributes(&violation.layers),
-        escape_html_attr(&violation.id)
+        svg_overlay::layer_attributes(violation.layers()),
+        escape_html_attr(violation.id())
     ));
     out.push_str(&format!(
         "<h3>{}</h3>\n<p class=\"meta\">{} · {} · {}</p>\n",
-        escape_html(&violation.check),
+        escape_html(violation.check()),
         escape_html(state),
-        escape_html(&violation.id),
-        escape_html(&violation.layers.join(", "))
+        escape_html(violation.id()),
+        escape_html(&violation.layers().join(", "))
     ));
     out.push_str(&format!(
         "<p class=\"meta\">Evidence ID: <code>{}</code></p>\n",
-        escape_html(&violation.evidence_id)
+        escape_html(violation.evidence_id())
     ));
-    if let Some(message) = &violation.message {
+    if let Some(message) = violation.message() {
         out.push_str(&format!("<p>{}</p>\n", escape_html(message)));
     }
-    if !violation.locations.is_empty() {
+    if !violation.locations().is_empty() {
         out.push_str(&format!(
             "<p class=\"meta\">Locations: {}</p>\n",
-            escape_html(&coordinates(&violation.locations))
+            escape_html(&coordinates(violation.locations()))
         ));
     }
-    if !violation.polygons.is_empty() {
+    if !violation.polygons().is_empty() {
         out.push_str(&format!(
             "<p class=\"meta\">{} polygon(s), total area {:.6}</p>\n",
-            violation.polygons.len(),
-            violation.total_area
+            violation.polygons().len(),
+            violation.total_area()
         ));
     }
     out.push_str("</article>\n");
@@ -207,7 +207,7 @@ fn finding_layers(report: &Report) -> Vec<String> {
         .iter()
         .chain(report.waived_violations.iter())
     {
-        for layer in &violation.layers {
+        for layer in violation.layers() {
             if !layer.is_empty() {
                 layers.insert(layer.clone());
             }
@@ -419,10 +419,10 @@ mod tests {
         assert!(!html.contains("data-geometry-hash="));
         assert!(!html.contains("Geometry hash:"));
         for finding in [&report.violations[0], &report.waived_violations[0]] {
-            assert!(html.contains(&format!("data-finding-id=\"{}\"", finding.id)));
+            assert!(html.contains(&format!("data-finding-id=\"{}\"", finding.id())));
             assert!(html.contains(&format!(
                 "Evidence ID: <code>{}</code>",
-                finding.evidence_id
+                finding.evidence_id()
             )));
         }
         assert!(html.contains("mask&lt;sliver&gt;"));
@@ -436,7 +436,7 @@ mod tests {
         let report = crate::report::review_fixture();
         let html = report_to_html(&report);
         assert!(html.contains("missing stackup"));
-        assert!(html.contains(&report.violations[0].evidence_id));
+        assert!(html.contains(report.violations[0].evidence_id()));
         assert_eq!(html.matches("data-state=\"active\"").count(), 4);
         assert_eq!(
             html.matches(r#"data-layers-json="[&quot;A|B&quot;]""#)

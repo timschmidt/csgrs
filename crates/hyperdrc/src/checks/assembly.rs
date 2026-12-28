@@ -357,11 +357,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "pad-pair-asymmetry-readiness");
+        assert_eq!(violations[0].check(), "pad-pair-asymmetry-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("tombstoning"))
         );
     }
@@ -446,7 +445,7 @@ mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].check,
+            violations[0].check(),
             "selective-wave-solder-keepout-readiness"
         );
     }
@@ -467,7 +466,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "press-fit-keepout-readiness");
+        assert_eq!(violations[0].check(), "press-fit-keepout-readiness");
     }
 
     /// Find signal copper within the offset USB data pad.
@@ -486,7 +485,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "conformal-coating-keepout-readiness");
+        assert_eq!(violations[0].check(), "conformal-coating-keepout-readiness");
     }
 
     /// Keep the local coating intrusion while culling two thousand distant pads.
@@ -613,8 +612,7 @@ mod tests {
         assert_eq!(violations.len(), 1);
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("no neighboring mouse-bite center"))
         );
         assert!(
@@ -692,8 +690,8 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "component-hole-clearance-readiness");
-        assert_eq!(violations[0].locations, vec![[0.0, 0.0], [0.45, 0.0]]);
+        assert_eq!(violations[0].check(), "component-hole-clearance-readiness");
+        assert_eq!(violations[0].locations(), vec![[0.0, 0.0], [0.45, 0.0]]);
     }
 
     /// Cull distant drill and pad arrays while keeping one near pair.
@@ -752,8 +750,8 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "component-spacing-readiness");
-        assert_eq!(violations[0].locations, vec![[0.0, 0.0], [1.15, 0.0]]);
+        assert_eq!(violations[0].check(), "component-spacing-readiness");
+        assert_eq!(violations[0].locations(), vec![[0.0, 0.0], [1.15, 0.0]]);
     }
 
     /// Exclude large gaps, undersized pads, opposite sides and unselected layers.
@@ -833,8 +831,11 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "connector-rework-clearance-readiness");
-        assert_eq!(violations[0].locations, vec![[0.0, 0.0], [0.82, 0.0]]);
+        assert_eq!(
+            violations[0].check(),
+            "connector-rework-clearance-readiness"
+        );
+        assert_eq!(violations[0].locations(), vec![[0.0, 0.0], [0.82, 0.0]]);
     }
 
     /// Isolate the close USB and signal pair among distant connector and signal pads.
@@ -918,8 +919,8 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "fiducial-keepout-readiness");
-        assert_eq!(violations[0].locations, vec![[0.0, 0.0], [0.75, 0.0]]);
+        assert_eq!(violations[0].check(), "fiducial-keepout-readiness");
+        assert_eq!(violations[0].locations(), vec![[0.0, 0.0], [0.75, 0.0]]);
     }
 
     /// Exclude distant, other-layer and unselected optical candidates.
@@ -1013,8 +1014,11 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "testpoint-copper-clearance-readiness");
-        assert_eq!(violations[0].locations, vec![[0.0, 0.0], [0.4, 0.0]]);
+        assert_eq!(
+            violations[0].check(),
+            "testpoint-copper-clearance-readiness"
+        );
+        assert_eq!(violations[0].locations(), vec![[0.0, 0.0], [0.4, 0.0]]);
     }
 
     /// Exempt same-net copper and exclude distant and unselected pads.
@@ -1125,8 +1129,8 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "testpoint-accessibility-readiness");
-        assert_eq!(violations[0].layers, vec!["net:TP1", "net:TP2"]);
+        assert_eq!(violations[0].check(), "testpoint-accessibility-readiness");
+        assert_eq!(violations[0].layers(), vec!["net:TP1", "net:TP2"]);
     }
 
     /// Find one tight pair among two thousand isolated probe sites.
@@ -1195,7 +1199,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert!(violations[0].message.as_deref().is_some_and(|message| {
+        assert!(violations[0].message().is_some_and(|message| {
             message.contains("access side is top") && message.contains("only on bottom")
         }));
         assert!(

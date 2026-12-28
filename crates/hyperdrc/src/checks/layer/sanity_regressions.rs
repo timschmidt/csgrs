@@ -8,8 +8,8 @@ use crate::scalar::scalar;
 /// Require one grouped warning and return it for an independent shape check.
 fn warning(rows: &[Violation]) -> &Violation {
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].check, "layer-sanity", "{rows:?}");
-    assert_eq!(rows[0].severity, Severity::Warning);
+    assert_eq!(rows[0].check(), "layer-sanity", "{rows:?}");
+    assert_eq!(rows[0].severity(), Severity::Warning);
     &rows[0]
 }
 
@@ -36,9 +36,9 @@ fn independent_feature_gates_select_only_the_local_strip() {
             skinny_layer_feature_readiness("A", &mixed, &1.into(), &0.into()),
         ] {
             let result = warning(&rows);
-            assert_eq!(result.layers, ["A"]);
-            assert_eq!(result.locations, [[1., 0.]]);
-            assert_eq!(result.total_area, 1.);
+            assert_eq!(result.layers(), ["A"]);
+            assert_eq!(result.locations(), [[1., 0.]]);
+            assert_eq!(result.total_area(), 1.);
         }
     }
 }
@@ -53,11 +53,11 @@ fn required_projection_failure_keeps_the_other_shape() {
         skinny_layer_feature_readiness("A", &mixed, &3.into(), &0.into()),
     ] {
         assert_eq!(rows.len(), 2, "{rows:?}");
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert_eq!(rows[0].layers, ["A"]);
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert_eq!(rows[0].layers(), ["A"]);
         let local = warning(&rows[1..]);
-        assert_eq!(local.locations, [[1., 0.]]);
-        assert_eq!(local.total_area, 1.);
+        assert_eq!(local.locations(), [[1., 0.]]);
+        assert_eq!(local.total_area(), 1.);
     }
 }
 
@@ -71,14 +71,8 @@ fn disabled_feature_rules_validate_the_owner() {
         skinny_layer_feature_readiness("A", &bad, &(-1).into(), &0.into()),
     ] {
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert!(
-            rows[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("failed source")
-        );
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert!(rows[0].message().unwrap().contains("failed source"));
     }
 }
 
@@ -89,12 +83,12 @@ fn duplicate_islands_need_no_display() {
     let disk = remote();
     let layer = regions_to_profile(&[&disk, &disk], None).unwrap();
     let rows = duplicate_layer_island_readiness("A", &layer, &3.into());
-    assert!(warning(&rows).locations.is_empty());
+    assert!(warning(&rows).locations().is_empty());
     assert!(duplicate_layer_island_readiness("A", &layer, &4.into()).is_empty());
     let local = strip(0., 1.);
     let layer = regions_to_profile(&[&disk, &local, &local], None).unwrap();
     let rows = duplicate_layer_island_readiness("A", &layer, &0.into());
-    assert_eq!(warning(&rows).locations, [[0., 0.]]);
+    assert_eq!(warning(&rows).locations(), [[0., 0.]]);
 }
 
 /// Compare whole layer fills in lexical order. A remote, different
@@ -114,8 +108,8 @@ fn a_remote_layer_cannot_hide_a_duplicate_pair() {
             assert!(rows.is_empty());
         } else {
             let pair = warning(&rows);
-            assert_eq!(pair.layers, ["B", "Z"]);
-            assert_eq!(pair.total_area, 4.);
+            assert_eq!(pair.layers(), ["B", "Z"]);
+            assert_eq!(pair.total_area(), 4.);
         }
     }
 }
@@ -135,10 +129,10 @@ fn a_failed_source_leaves_valid_pairs() {
         |layers: &[(String, &PcbRegion)]| duplicate_layer_geometry_readiness(layers, &0.into());
     let rows = run(&layers);
     assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(rows[0].check, "geometry-uncertainty");
-    assert_eq!(rows[0].layers, ["A", "B", "Z"]);
-    assert!(rows[0].message.as_deref().unwrap().contains("bad file"));
-    assert_eq!(warning(&rows[1..]).layers, ["B", "Z"]);
+    assert_eq!(rows[0].check(), "geometry-uncertainty");
+    assert_eq!(rows[0].layers(), ["A", "B", "Z"]);
+    assert!(rows[0].message().unwrap().contains("bad file"));
+    assert_eq!(warning(&rows[1..]).layers(), ["B", "Z"]);
     layers.reverse();
     assert_eq!(
         serde_json::to_vec(&rows).unwrap(),
@@ -156,9 +150,9 @@ fn excluded_intersection_component_does_not_need_a_marker_or_shape() {
         &4.into(),
     );
     let pair = warning(&rows);
-    assert_eq!(pair.locations, [[1., 0.]]);
-    assert_eq!(pair.polygons.len(), 1);
-    assert_eq!(pair.total_area, 8.);
+    assert_eq!(pair.locations(), [[1., 0.]]);
+    assert_eq!(pair.polygons().len(), 1);
+    assert_eq!(pair.total_area(), 8.);
 }
 
 /// A required output failure on one pair leaves the second pair intact.
@@ -175,12 +169,13 @@ fn failed_intersection_report_is_pair_local() {
     let rows = duplicate_layer_geometry_readiness(&layers, &0.into());
     assert!(
         rows.iter()
-            .any(|r| r.check == "geometry-uncertainty" && r.layers == ["A", "B"]),
+            .any(|r| r.check() == "geometry-uncertainty" && r.layers() == ["A", "B"]),
         "{rows:?}"
     );
     assert!(
-        rows.iter()
-            .any(|r| r.check == "layer-sanity" && r.layers == ["C", "D"] && r.total_area == 8.)
+        rows.iter().any(|r| r.check() == "layer-sanity"
+            && r.layers() == ["C", "D"]
+            && r.total_area() == 8.)
     );
 }
 
@@ -193,14 +188,14 @@ fn unavailable_limit_preserves_empty_diagnostics() {
     assert_eq!(rows.len(), 3, "{rows:?}");
     assert_eq!(
         rows.iter()
-            .filter(|r| r.check == "geometry-uncertainty")
+            .filter(|r| r.check() == "geometry-uncertainty")
             .count(),
         1
     );
     for key in ["empty", "bounding"] {
         assert!(
             rows.iter()
-                .any(|r| r.check == "layer-sanity" && r.message.as_deref().unwrap().contains(key))
+                .any(|r| r.check() == "layer-sanity" && r.message().unwrap().contains(key))
         );
     }
 }
@@ -219,7 +214,7 @@ fn unknown_width_does_not_certify_a_clear_layer() {
             .unwrap(),
     ] {
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
     }
 }
 
@@ -231,14 +226,14 @@ fn rejected_layers_keep_independent_evidence() {
     let mut layers = [("Z".into(), &bad), ("A".into(), &bad)];
     let rows = duplicate_layer_geometry_readiness(&layers, &0.into());
     assert_eq!(rows.len(), 2);
-    assert_ne!(rows[0].id, rows[1].id);
-    assert_ne!(rows[0].evidence_id, rows[1].evidence_id);
+    assert_ne!(rows[0].id(), rows[1].id());
+    assert_ne!(rows[0].evidence_id(), rows[1].evidence_id());
     for (row, name) in rows.iter().zip(["A", "Z"]) {
-        assert_eq!(row.check, "geometry-uncertainty");
-        assert_eq!(row.layers, ["A", "Z"]);
-        assert_eq!(row.subjects.len(), 1);
-        assert_eq!(row.subjects[0].kind, "layer");
-        assert_eq!(row.subjects[0].id, name);
+        assert_eq!(row.check(), "geometry-uncertainty");
+        assert_eq!(row.layers(), ["A", "Z"]);
+        assert_eq!(row.subjects().len(), 1);
+        assert_eq!(row.subjects()[0].kind, "layer");
+        assert_eq!(row.subjects()[0].id, name);
     }
     layers.reverse();
     assert_eq!(
@@ -255,12 +250,12 @@ fn feature_refusals_keep_source_positions() {
     let layer = regions_to_profile(&[&strip(0., 2.), &disk, &disk], None).unwrap();
     let rows = tiny_layer_feature_readiness("A", &layer, &4.into());
     assert_eq!(rows.len(), 2);
-    assert_ne!(rows[0].id, rows[1].id);
-    assert_ne!(rows[0].evidence_id, rows[1].evidence_id);
+    assert_ne!(rows[0].id(), rows[1].id());
+    assert_ne!(rows[0].evidence_id(), rows[1].evidence_id());
     for (i, row) in rows.iter().enumerate() {
-        assert_eq!(row.check, "geometry-uncertainty");
-        assert_eq!(row.subjects[0].kind, "profile");
-        assert_eq!(row.subjects[0].id, (i + 1).to_string());
+        assert_eq!(row.check(), "geometry-uncertainty");
+        assert_eq!(row.subjects()[0].kind, "profile");
+        assert_eq!(row.subjects()[0].id, (i + 1).to_string());
     }
 }
 
@@ -291,11 +286,8 @@ fn whole_layer_bounds_and_coverage_are_inclusive() {
             );
             if pass {
                 let hit = warning(&rows);
-                assert_eq!(hit.polygons.len(), 1);
-                assert!(
-                    hit.message.as_deref().unwrap().contains("99 9999/10000%"),
-                    "{hit:?}"
-                );
+                assert_eq!(hit.polygons().len(), 1);
+                assert!(hit.message().unwrap().contains("99 9999/10000%"), "{hit:?}");
             } else {
                 assert!(rows.is_empty(), "{rows:?}");
             }
@@ -325,7 +317,7 @@ fn width_and_area_ties_are_native_before_and_after_projection() {
             let rows = skinny_layer_feature_readiness("A", &layer, &1.into(), &0.into());
             assert_eq!(rows.len(), expected);
             if expected != 0 {
-                assert_eq!(warning(&rows).total_area, 2.);
+                assert_eq!(warning(&rows).total_area(), 2.);
             }
             assert!(
                 skinny_layer_feature_readiness(
@@ -348,16 +340,16 @@ fn repeated_sources_have_individual_shapes_and_one_filled_area() {
     let layer = polygons_to_profile(vec![rect_polygon([2., 3.], [1., 1.], 0.); 10], None);
     let rows = tiny_layer_feature_readiness("A", &layer, &1.into());
     let selected = warning(&rows);
-    assert_eq!(selected.polygons.len(), 10);
-    assert_eq!(selected.locations, [[2., 3.]; 8]);
+    assert_eq!(selected.polygons().len(), 10);
+    assert_eq!(selected.locations(), [[2., 3.]; 8]);
     assert!(layer_sanity("A", &layer, Some(&1.into())).is_empty());
     let rows = duplicate_layer_geometry_readiness(
         &[("A".into(), &layer), ("B".into(), &layer)],
         &0.into(),
     );
     let pair = warning(&rows);
-    assert_eq!(pair.total_area, 1.);
-    assert_eq!(pair.locations, [[2., 3.]; 8]);
+    assert_eq!(pair.total_area(), 1.);
+    assert_eq!(pair.locations(), [[2., 3.]; 8]);
 }
 
 /// No check can publish warmed results during a shared refusal.
@@ -389,7 +381,7 @@ fn layer_reviews_obey_shared_denial_and_retry() {
             crate::test_support::deny_refinement();
             for rows in run() {
                 assert_eq!(rows.len(), 1);
-                assert_eq!(rows[0].check, "geometry-uncertainty");
+                assert_eq!(rows[0].check(), "geometry-uncertainty");
             }
         },
     );
@@ -408,12 +400,12 @@ fn same_named_sources_keep_distinct_diagnostics() {
     let rows =
         duplicate_layer_geometry_readiness(&[("A".into(), &bad), ("A".into(), &bad)], &0.into());
     assert_eq!(rows.len(), 2);
-    assert_ne!(rows[0].id, rows[1].id);
-    assert_ne!(rows[0].evidence_id, rows[1].evidence_id);
+    assert_ne!(rows[0].id(), rows[1].id());
+    assert_ne!(rows[0].evidence_id(), rows[1].evidence_id());
     for (i, row) in rows.iter().enumerate() {
-        assert_eq!(row.subjects[0].id, "A");
-        assert_eq!(row.subjects[1].kind, "occurrence");
-        assert_eq!(row.subjects[1].id, i.to_string());
+        assert_eq!(row.subjects()[0].id, "A");
+        assert_eq!(row.subjects()[1].kind, "occurrence");
+        assert_eq!(row.subjects()[1].id, i.to_string());
     }
 }
 
@@ -431,13 +423,13 @@ fn repeated_layer_labels_preserve_pair_identity() {
         &0.into(),
     );
     assert_eq!(rows.len(), 3);
-    let pairs: Vec<_> = rows.iter().filter(|r| r.layers == ["A", "B"]).collect();
+    let pairs: Vec<_> = rows.iter().filter(|r| r.layers() == ["A", "B"]).collect();
     assert_eq!(pairs.len(), 2);
-    assert_ne!(pairs[0].id, pairs[1].id);
-    assert_ne!(pairs[0].evidence_id, pairs[1].evidence_id);
+    assert_ne!(pairs[0].id(), pairs[1].id());
+    assert_ne!(pairs[0].evidence_id(), pairs[1].evidence_id());
     for (i, pair) in pairs.iter().enumerate() {
-        assert_eq!(pair.subjects[0].kind, "left-layer-occurrence");
-        assert_eq!(pair.subjects[0].id, i.to_string());
-        assert_eq!(pair.total_area, 4.);
+        assert_eq!(pair.subjects()[0].kind, "left-layer-occurrence");
+        assert_eq!(pair.subjects()[0].id, i.to_string());
+        assert_eq!(pair.total_area(), 4.);
     }
 }

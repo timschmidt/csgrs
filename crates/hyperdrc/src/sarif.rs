@@ -60,7 +60,7 @@ fn rules(report: &Report) -> Vec<Value> {
     let mut checks = report
         .violations
         .iter()
-        .map(|violation| violation.check.as_str())
+        .map(|violation| violation.check())
         .collect::<BTreeSet<_>>();
     checks.extend(
         report
@@ -98,7 +98,7 @@ fn artifacts(report: &Report) -> Vec<Value> {
         .collect::<BTreeSet<_>>();
     uris.extend(report.inputs.iter().map(|input| input.path.as_str()));
     for violation in &report.violations {
-        uris.extend(violation.layers.iter().map(String::as_str));
+        uris.extend(violation.layers().iter().map(String::as_str));
     }
 
     uris.into_iter()
@@ -117,8 +117,8 @@ fn results(report: &Report) -> Vec<Value> {
 /// evidence digest separate. Neither key uniquely identifies an occurrence.
 fn result(violation: &Violation) -> Value {
     json!({
-        "ruleId": violation.check,
-        "level": violation.severity.label(),
+        "ruleId": violation.check(),
+        "level": violation.severity().label(),
         "message": {
             "text": violation_message(violation),
         },
@@ -128,7 +128,7 @@ fn result(violation: &Violation) -> Value {
                     "uri": primary_uri(violation),
                 }
             },
-            "logicalLocations": violation.layers.iter().map(|layer| {
+            "logicalLocations": violation.layers().iter().map(|layer| {
                 json!({
                     "name": layer,
                     "kind": "layer",
@@ -136,17 +136,17 @@ fn result(violation: &Violation) -> Value {
             }).collect::<Vec<_>>(),
         }],
         "partialFingerprints": {
-            "hyperdrcStableId": violation.id,
+            "hyperdrcStableId": violation.id(),
         },
         "properties": {
-            "hyperdrcId": violation.id,
-            "evidenceId": violation.evidence_id,
-            "subjects": violation.subjects,
-            "layers": violation.layers,
-            "islandIndex": violation.island_index,
-            "totalArea": violation.total_area,
-            "locations": violation.locations,
-            "polygons": violation.polygons,
+            "hyperdrcId": violation.id(),
+            "evidenceId": violation.evidence_id(),
+            "subjects": violation.subjects(),
+            "layers": violation.layers(),
+            "islandIndex": violation.island_index(),
+            "totalArea": violation.total_area(),
+            "locations": violation.locations(),
+            "polygons": violation.polygons(),
         }
     })
 }
@@ -154,16 +154,19 @@ fn result(violation: &Violation) -> Value {
 /// Prefer the supplied message, including an empty one, and otherwise join the check
 /// and layers.
 fn violation_message(violation: &Violation) -> String {
-    violation
-        .message
-        .clone()
-        .unwrap_or_else(|| format!("{} on {}", violation.check, violation.layers.join(" + ")))
+    violation.message().map(str::to_owned).unwrap_or_else(|| {
+        format!(
+            "{} on {}",
+            violation.check(),
+            violation.layers().join(" + ")
+        )
+    })
 }
 
 /// Use the first layer label as supplied or `hyperdrc` when there are no layers.
 fn primary_uri(violation: &Violation) -> &str {
     violation
-        .layers
+        .layers()
         .first()
         .map(String::as_str)
         .unwrap_or("hyperdrc")
@@ -225,7 +228,7 @@ mod tests {
         assert_eq!(sarif["runs"][0]["results"][0]["level"], "error");
         assert_eq!(
             sarif["runs"][0]["results"][0]["partialFingerprints"]["hyperdrcStableId"],
-            report.violations[0].id
+            report.violations[0].id()
         );
         let result = &sarif["runs"][0]["results"][0];
         assert!(
@@ -234,10 +237,13 @@ mod tests {
                 .is_none()
         );
         assert!(result["properties"].get("geometryHash").is_none());
-        assert_eq!(result["properties"]["hyperdrcId"], report.violations[0].id);
+        assert_eq!(
+            result["properties"]["hyperdrcId"],
+            report.violations[0].id()
+        );
         assert_eq!(
             result["properties"]["evidenceId"],
-            report.violations[0].evidence_id
+            report.violations[0].evidence_id()
         );
         assert_eq!(
             sarif["runs"][0]["results"][0]["properties"]["locations"][0][0],
@@ -265,7 +271,7 @@ mod tests {
         );
         assert_eq!(
             run["results"][0]["properties"]["evidenceId"],
-            report.violations[0].evidence_id
+            report.violations[0].evidence_id()
         );
         assert_eq!(run["results"][0]["properties"]["subjects"][0]["id"], "N1");
     }

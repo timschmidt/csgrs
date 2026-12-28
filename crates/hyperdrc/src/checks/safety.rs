@@ -286,7 +286,7 @@ mod tests {
         let violations = esd_return_path_readiness(&board, &[], &crate::scalar::scalar("0.50"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "esd-return-path-readiness");
+        assert_eq!(violations[0].check(), "esd-return-path-readiness");
     }
 
     #[test]
@@ -324,7 +324,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "voltage-clearance-readiness");
+        assert_eq!(violations[0].check(), "voltage-clearance-readiness");
     }
 
     #[test]
@@ -368,7 +368,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert!(violations[0].message.as_ref().is_some_and(|message| {
+        assert!(violations[0].message().is_some_and(|message| {
             message.contains("GND_NEAR") && !message.contains("GND_OTHER_LAYER")
         }));
     }
@@ -389,7 +389,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "protective-earth-spacing-readiness");
+        assert_eq!(violations[0].check(), "protective-earth-spacing-readiness");
     }
 
     #[test]
@@ -505,7 +505,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "surge-protection-keepout-readiness");
+        assert_eq!(violations[0].check(), "surge-protection-keepout-readiness");
     }
 
     #[test]
@@ -615,7 +615,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "high-voltage-edge-readiness");
+        assert_eq!(violations[0].check(), "high-voltage-edge-readiness");
     }
 
     #[test]
@@ -684,7 +684,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "esd-protection-readiness");
+        assert_eq!(violations[0].check(), "esd-protection-readiness");
     }
 
     #[test]

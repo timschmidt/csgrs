@@ -136,7 +136,7 @@ fn unknown_zero() -> Scalar {
 /// Require a single blocking uncertainty for the board.
 fn uncertain(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
+    assert_eq!(findings[0].check(), "geometry-uncertainty", "{findings:?}");
 }
 
 /// Exercise the native range and closed threshold for each point consumer.
@@ -183,7 +183,7 @@ fn chassis_native_separation_survives_equal_float_projections() {
     let board = Rule::Chassis.board(x.clone(), x + Scalar::one());
     let findings = Rule::Chassis.run(&board, &scalar("0.5"));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "chassis-stitching-readiness");
+    assert_eq!(findings[0].check(), "chassis-stitching-readiness");
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn edge_native_separation_survives_equal_float_projections() {
     let board = Rule::Edge.board(x.clone(), x + Scalar::one());
     let findings = Rule::Edge.run(&board, &scalar("0.5"));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "edge-stitching-readiness");
+    assert_eq!(findings[0].check(), "edge-stitching-readiness");
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn finite_closed_radius_and_strict_outside_are_preserved() {
         assert!(
             outside
                 .iter()
-                .all(|finding| finding.check != "geometry-uncertainty"),
+                .all(|finding| finding.check() != "geometry-uncertainty"),
             "{rule:?}: {outside:?}"
         );
     }
@@ -366,7 +366,7 @@ fn every_consumer_retains_a_blocking_uncertainty_receipt() {
             "{rule:?}"
         );
         assert_eq!(coverage.blocking_count(), 1);
-        assert_eq!(findings[0].layers, [board.source]);
+        assert_eq!(findings[0].layers(), [board.source]);
     }
 }
 
@@ -422,7 +422,7 @@ fn mouse_certified_bad_pair_wins_over_an_unresolved_candidate() {
     assert!(
         findings
             .iter()
-            .all(|finding| finding.check == "mouse-bite-readiness")
+            .all(|finding| finding.check() == "mouse-bite-readiness")
     );
 }
 
@@ -452,7 +452,7 @@ fn mouse_unresolved_bad_neighbor_order_retains_a_certified_finding() {
     assert!(
         findings
             .iter()
-            .all(|finding| finding.check == "mouse-bite-readiness")
+            .all(|finding| finding.check() == "mouse-bite-readiness")
     );
 }
 
@@ -463,8 +463,8 @@ fn power_coincident_layer_copies_are_not_distinct_neighbors() {
     board.copper[1].layer = "B.Cu".into();
     let findings = Rule::Power.run(&board, &Scalar::one());
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].layers, ["B.Cu", "F.Cu"]);
-    assert_eq!(findings[0].locations, [[0.0, 0.0]; 2]);
+    assert_eq!(findings[0].layers(), ["B.Cu", "F.Cu"]);
+    assert_eq!(findings[0].locations(), [[0.0, 0.0]; 2]);
 }
 
 #[test]
@@ -500,9 +500,9 @@ fn mouse_finite_nearest_bad_marker_is_preserved() {
     board.drills.push(drill(scalar("0.1")));
     let findings = mouse_with_pitch(&board, "0.4", "1.2");
     assert_eq!(findings.len(), 3);
-    assert_eq!(findings[0].locations, [[0.0, 0.0], [0.1, 0.0]]);
-    assert_eq!(findings[1].locations, [[0.3, 0.0], [0.1, 0.0]]);
-    assert_eq!(findings[2].locations, [[0.1, 0.0], [0.0, 0.0]]);
+    assert_eq!(findings[0].locations(), [[0.0, 0.0], [0.1, 0.0]]);
+    assert_eq!(findings[1].locations(), [[0.3, 0.0], [0.1, 0.0]]);
+    assert_eq!(findings[2].locations(), [[0.1, 0.0], [0.0, 0.0]]);
 }
 
 /// A possible neighbor blocks an isolation claim only within reach.
@@ -521,7 +521,7 @@ fn mouse_independent_isolation_with_unknown_diameter() {
     );
     assert_eq!(findings.len(), 2, "{findings:?}");
     uncertain(&findings[..1]);
-    assert_eq!(findings[1].locations, [[10.0, 0.0]]);
+    assert_eq!(findings[1].locations(), [[10.0, 0.0]]);
 }
 
 /// An unresolved minimum does not affect diameter evidence or
@@ -535,10 +535,10 @@ fn mouse_independent_pairs_and_diameter_after_unknown_pitch() {
         .extend([drill(10.into()), drill(scalar("10.25"))]);
     let findings = mouse_with_pitch(&board, "0.4", "1");
     assert_eq!(findings.len(), 4, "{findings:?}");
-    assert_eq!(findings[0].locations, [[0.0, 0.0]]);
+    assert_eq!(findings[0].locations(), [[0.0, 0.0]]);
     uncertain(&findings[1..2]);
-    assert_eq!(findings[2].locations, [[10.0, 0.0], [10.25, 0.0]]);
-    assert_eq!(findings[3].locations, [[10.25, 0.0], [10.0, 0.0]]);
+    assert_eq!(findings[2].locations(), [[10.0, 0.0], [10.25, 0.0]]);
+    assert_eq!(findings[3].locations(), [[10.25, 0.0], [10.0, 0.0]]);
 }
 
 /// Failure to mark an isolated drill cannot erase either finite neighbor.
@@ -548,9 +548,9 @@ fn mouse_independent_isolation_survives_marker_failure() {
     board.drills.push(drill(10.into()));
     let findings = mouse_with_pitch(&board, "0.4", "1");
     assert_eq!(findings.len(), 3, "{findings:?}");
-    assert_eq!(findings[0].locations, [[0.0, 0.0]]);
+    assert_eq!(findings[0].locations(), [[0.0, 0.0]]);
     uncertain(&findings[1..2]);
-    assert_eq!(findings[2].locations, [[10.0, 0.0]]);
+    assert_eq!(findings[2].locations(), [[10.0, 0.0]]);
 }
 
 /// Unresolved eligibility near a valid drill proves neither a shortfall
@@ -573,8 +573,8 @@ fn mouse_independent_closer_unknown_cannot_replace_proved_pair() {
     let findings = mouse_with_pitch(&board, "0.4", "1");
     assert_eq!(findings.len(), 3, "{findings:?}");
     uncertain(&findings[..1]);
-    assert_eq!(findings[1].locations, [[0.0, 0.0], [0.25, 0.0]]);
-    assert_eq!(findings[2].locations, [[0.25, 0.0], [0.0, 0.0]]);
+    assert_eq!(findings[1].locations(), [[0.0, 0.0], [0.25, 0.0]]);
+    assert_eq!(findings[2].locations(), [[0.25, 0.0], [0.0, 0.0]]);
 }
 
 /// The scaled basis enclosure remains wider than a binary64 zero cell
@@ -595,11 +595,10 @@ fn report_anchor_requires_proved_rounding_only_for_a_finding() {
     board.copper[0].net = None;
     let findings = super::board::copper_net_intent(&board, &[]);
     uncertain(&findings);
-    assert!(findings[0].locations.is_empty());
+    assert!(findings[0].locations().is_empty());
     assert!(
         findings[0]
-            .message
-            .as_deref()
+            .message()
             .unwrap()
             .contains("copper-feature-location for F.Cu")
     );
@@ -622,14 +621,8 @@ fn report_anchor_blocks_undecided_drill_marker() {
     assert!(run(5).is_empty());
     let findings = run(4);
     uncertain(&findings);
-    assert!(findings[0].locations.is_empty());
-    assert!(
-        findings[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("drill-location")
-    );
+    assert!(findings[0].locations().is_empty());
+    assert!(findings[0].message().unwrap().contains("drill-location"));
 }
 
 /// A symbolic residual just above the midpoint between 1 and its successor
@@ -757,14 +750,14 @@ fn report_anchor_accepts_proved_display_zero() {
     board.copper[0].net = None;
     let findings = super::board::copper_net_intent(&board, &[]);
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "copper-net-intent");
-    assert_eq!(findings[0].locations, [[0., 0.]]);
+    assert_eq!(findings[0].check(), "copper-net-intent");
+    assert_eq!(findings[0].locations(), [[0., 0.]]);
     let mut hole = drill(Scalar::one());
     hole.location[1] = unknown_zero();
     let findings = super::drill::drill_aspect_ratio("holes", &[hole], &2.into(), &4.into());
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "drill-aspect-ratio");
-    assert_eq!(findings[0].locations, [[1., 0.]]);
+    assert_eq!(findings[0].check(), "drill-aspect-ratio");
+    assert_eq!(findings[0].locations(), [[1., 0.]]);
     let tiny = drill(scalar("-1e-400"));
     assert_eq!(tiny.try_location_f64().unwrap().map(f64::to_bits), [0, 0]);
 }

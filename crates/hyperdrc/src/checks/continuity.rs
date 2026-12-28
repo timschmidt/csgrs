@@ -170,11 +170,10 @@ mod tests {
             different_net_short_readiness(&board, &[], &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "different-net-short-readiness");
+        assert_eq!(violations[0].check(), "different-net-short-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("A") && message.contains("B"))
         );
     }
@@ -282,11 +281,10 @@ mod tests {
             same_net_drill_break_readiness(&board, &[], &[], &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "same-net-drill-break-readiness");
+        assert_eq!(violations[0].check(), "same-net-drill-break-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("SIG"))
         );
     }
@@ -305,7 +303,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].layers, vec!["F.Cu"]);
+        assert_eq!(violations[0].layers(), vec!["F.Cu"]);
     }
 
     #[test]

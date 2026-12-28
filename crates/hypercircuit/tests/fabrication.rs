@@ -1629,7 +1629,7 @@ mod readiness {
             .run_readiness_selected(&policy, [Check::MinimumMaskOpening])
             .unwrap();
         assert_eq!(outcome.violations.len(), 1);
-        assert_eq!(outcome.violations[0].layers, ["B.Mask"]);
+        assert_eq!(outcome.violations[0].layers(), ["B.Mask"]);
         assert_eq!(outcome.coverage.checks[0].finding_count, 1);
         assert_eq!(outcome.coverage.blocking_count(), 1);
         assert!(!outcome.is_release_clean());

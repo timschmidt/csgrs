@@ -507,7 +507,7 @@ mod tests {
         let messages = resolution
             .violations
             .iter()
-            .filter_map(|violation| violation.message.as_deref())
+            .filter_map(|violation| violation.message())
             .collect::<Vec<_>>();
 
         assert!(
@@ -557,7 +557,7 @@ mod tests {
         let messages = resolution
             .violations
             .iter()
-            .filter_map(|violation| violation.message.as_deref())
+            .filter_map(|violation| violation.message())
             .collect::<Vec<_>>();
 
         assert_eq!(

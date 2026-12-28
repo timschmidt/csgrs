@@ -694,9 +694,9 @@ mod tests {
         let above = crate::scalar::scalar("0.200000000000000000001");
         let rows = annular_ring(&board, &above, &[]);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "annular-ring-readiness");
-        assert_eq!(rows[0].severity, crate::Severity::Error);
-        assert_eq!(rows[0].layers, ["F.Cu"]);
+        assert_eq!(rows[0].check(), "annular-ring-readiness");
+        assert_eq!(rows[0].severity(), crate::Severity::Error);
+        assert_eq!(rows[0].layers(), ["F.Cu"]);
     }
 
     /// A 0.15 mm nominal ring passes 0.14 mm but loses 0.02 mm to registration.
@@ -726,7 +726,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "annular-ring-tolerance");
+        assert_eq!(violations[0].check(), "annular-ring-tolerance");
     }
 
     /// Exclude both a sufficient worst-case margin and a ring already failing nominally.
@@ -851,13 +851,7 @@ mod tests {
         let violations = plating_intent(&board, &[], &crate::scalar::scalar("0.05"));
 
         assert_eq!(violations.len(), 1);
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("non-plated")
-        );
+        assert!(violations[0].message().unwrap().contains("non-plated"));
     }
 
     /// A same-net segment cannot serve as the missing land of a plated drill.
@@ -888,13 +882,7 @@ mod tests {
         let violations = plating_intent(&board, &[], &crate::scalar::scalar("0.05"));
 
         assert_eq!(violations.len(), 1);
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("plated drill")
-        );
+        assert!(violations[0].message().unwrap().contains("plated drill"));
     }
 
     /// Accept a ground pad whose anchor is 0.01 mm from its plated drill.
@@ -965,13 +953,7 @@ mod tests {
         let violations = plating_intent(&board, &[], &crate::scalar::scalar("0.05"));
 
         assert_eq!(violations.len(), 1);
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("non-plated")
-        );
+        assert!(violations[0].message().unwrap().contains("non-plated"));
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "plating intent should cull sparse copper fields before exact center checks"
@@ -1000,8 +982,8 @@ mod tests {
         let violations = routed_slot_readiness(&board, &crate::scalar::scalar("0.25"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "routed-slot-readiness");
-        assert_eq!(violations[0].locations, vec![[1.0, 2.0]]);
+        assert_eq!(violations[0].check(), "routed-slot-readiness");
+        assert_eq!(violations[0].locations(), vec![[1.0, 2.0]]);
     }
 
     /// Exclude the plated, zero-diameter and above-minimum records from cutter review.
@@ -1078,7 +1060,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].locations, vec![[0.0, 0.0]]);
+        assert_eq!(violations[0].locations(), vec![[0.0, 0.0]]);
     }
 
     /// A zero bore calls for the dedicated undefined-ratio warning.
@@ -1102,13 +1084,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("undefined")
-        );
+        assert!(violations[0].message().unwrap().contains("undefined"));
     }
 
     /// Match nearby board and Excellon centers before flagging their 0.15 mm diameter difference.
@@ -1141,7 +1117,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "drill-table-consistency");
+        assert_eq!(violations[0].check(), "drill-table-consistency");
     }
 
     /// Attribute the diameter conflict to the Excellon and IPC-D-356 sources in that order.
@@ -1179,7 +1155,7 @@ mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].layers,
+            violations[0].layers(),
             vec![
                 "Excellon drills".to_string(),
                 "IPC-D-356 drills".to_string()
@@ -1268,15 +1244,9 @@ mod tests {
                 );
                 assert_eq!(coverage.blocking_count(), 1);
                 assert_eq!(findings.len(), 1);
-                assert_eq!(findings[0].check, "geometry-uncertainty");
-                assert_eq!(findings[0].layers, ["F.Cu"]);
-                assert!(
-                    findings[0]
-                        .message
-                        .as_ref()
-                        .unwrap()
-                        .contains("scalar-comparison")
-                );
+                assert_eq!(findings[0].check(), "geometry-uncertainty");
+                assert_eq!(findings[0].layers(), ["F.Cu"]);
+                assert!(findings[0].message().unwrap().contains("scalar-comparison"));
                 assert!(run(&board, &[], &Scalar::one()).is_empty());
             }
         };
@@ -1307,12 +1277,12 @@ mod tests {
             ),
         ] {
             assert_eq!(findings.len(), 3);
-            assert_eq!(findings[0].check, name);
-            assert_eq!(findings[0].locations, [[0.5, 1.]]);
-            assert_eq!(findings[1].check, "geometry-uncertainty");
-            assert_eq!(findings[1].layers, ["B.Cu"]);
-            assert_eq!(findings[2].check, name);
-            assert_eq!(findings[2].locations, [[4.5, 1.]]);
+            assert_eq!(findings[0].check(), name);
+            assert_eq!(findings[0].locations(), [[0.5, 1.]]);
+            assert_eq!(findings[1].check(), "geometry-uncertainty");
+            assert_eq!(findings[1].layers(), ["B.Cu"]);
+            assert_eq!(findings[2].check(), name);
+            assert_eq!(findings[2].locations(), [[4.5, 1.]]);
         }
     }
 
@@ -1330,7 +1300,7 @@ mod tests {
         let violations = copper_width_readiness(&board, &[], &crate::scalar::scalar("0.12"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "copper-width-readiness");
+        assert_eq!(violations[0].check(), "copper-width-readiness");
     }
 
     /// Skip an empty zone and accept a stroke above the width limit.
@@ -1412,8 +1382,8 @@ mod tests {
         let violations = copper_net_intent(&board, &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "copper-net-intent");
-        assert_eq!(violations[0].locations, vec![[0.0, 0.0]]);
+        assert_eq!(violations[0].check(), "copper-net-intent");
+        assert_eq!(violations[0].locations(), vec![[0.0, 0.0]]);
     }
 
     /// Select back copper from two unassigned zones and require the sole warning to name that
@@ -1431,7 +1401,7 @@ mod tests {
         let violations = copper_net_intent(&board, &["B.Cu".to_string()]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].layers, vec!["B.Cu".to_string()]);
+        assert_eq!(violations[0].layers(), vec!["B.Cu".to_string()]);
     }
 
     /// Find one unassigned pad among 2,000 named segments within the two-second fixture limit.
@@ -1502,8 +1472,8 @@ mod tests {
                 let area = review_clearance(&board, cross, &0.into(), &limit);
                 for rows in [gap, area] {
                     assert_eq!(rows.len(), 1, "{rows:?}");
-                    assert_eq!(rows[0].check, "geometry-uncertainty");
-                    assert!(rows[0].locations.is_empty() && rows[0].polygons.is_empty());
+                    assert_eq!(rows[0].check(), "geometry-uncertainty");
+                    assert!(rows[0].locations().is_empty() && rows[0].polygons().is_empty());
                 }
             }
         };
@@ -1530,8 +1500,8 @@ mod tests {
             for limit in ["1", "1e400"] {
                 let rows = hits(limit);
                 assert_eq!(rows.len(), 1, "{rows:?}");
-                assert!(rows[0].polygons.is_empty());
-                assert_eq!(rows[0].locations.len(), 2);
+                assert!(rows[0].polygons().is_empty());
+                assert_eq!(rows[0].locations().len(), 2);
             }
             board.copper[0].region = region(Vec::new());
             assert!(
@@ -1552,7 +1522,7 @@ mod tests {
             assert!(review_clearance(&board, cross, &(-1).into(), &1.into()).is_empty());
             let rows = review_clearance(&board, cross, &(-1).into(), &0.into());
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].polygons.len(), 1);
+            assert_eq!(rows[0].polygons().len(), 1);
 
             let remote = crate::geometry::rectangle_region(
                 &[crate::scalar::scalar("1e400"), 0.into()],
@@ -1565,11 +1535,11 @@ mod tests {
             }
             let rows = review_clearance(&board, cross, &0.into(), &0.into());
             assert_eq!(rows.len(), 1, "{rows:?}");
-            assert_eq!(rows[0].check, "geometry-uncertainty");
+            assert_eq!(rows[0].check(), "geometry-uncertainty");
             let rows = review_clearance(&board, cross, &0.into(), &1.into());
             assert_eq!(rows.len(), 1, "{rows:?}");
-            assert_eq!(rows[0].locations.len(), 2);
-            assert!(rows[0].polygons.is_empty());
+            assert_eq!(rows[0].locations().len(), 2);
+            assert!(rows[0].polygons().is_empty());
         }
     }
 
@@ -1590,7 +1560,7 @@ mod tests {
         let expected = review();
         assert_eq!(expected.each_ref().map(Vec::len), [3, 3, 1]);
         for (rows, count) in expected.iter().zip([2, 2, 1]) {
-            assert!(rows.iter().all(|row| row.locations.len() == count));
+            assert!(rows.iter().all(|row| row.locations().len() == count));
         }
         let denied = hypercurve::evaluate_with_budget(
             crate::PREDICATE_POLICY,
@@ -1599,8 +1569,8 @@ mod tests {
                 crate::test_support::deny_refinement();
                 for rows in review() {
                     assert_eq!(rows.len(), 1, "{rows:?}");
-                    assert_eq!(rows[0].check, "geometry-uncertainty");
-                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                    assert_eq!(rows[0].check(), "geometry-uncertainty");
+                    assert!(rows[0].message().unwrap().contains("budget"));
                 }
             },
         );
@@ -1633,18 +1603,18 @@ mod tests {
                     vec!["F.Cu"],
                 )
             };
-            assert_eq!(rows[1].check, "geometry-uncertainty");
-            assert_eq!(rows[1].layers, layers);
-            assert!(rows[1].locations.is_empty());
+            assert_eq!(rows[1].check(), "geometry-uncertainty");
+            assert_eq!(rows[1].layers(), layers);
+            assert!(rows[1].locations().is_empty());
             for (i, x) in [(0, 0.), (2, 20.)] {
                 let mut locations = [[x + 0.5, 0.5], [x + 2.5, 0.5]];
                 if cross {
                     locations.reverse();
                 }
-                assert_eq!(rows[i].check, check);
-                assert_eq!(rows[i].severity, severity);
-                assert_eq!(rows[i].layers, layers);
-                assert_eq!(rows[i].locations, locations);
+                assert_eq!(rows[i].check(), check);
+                assert_eq!(rows[i].severity(), severity);
+                assert_eq!(rows[i].layers(), layers);
+                assert_eq!(rows[i].locations(), locations);
             }
         }
     }
@@ -1669,18 +1639,18 @@ mod tests {
             ]);
             let rows = review_clearance(&board, cross, &0.into(), &1.into());
             assert_eq!(rows.len(), 1, "{rows:?}");
-            assert!(rows[0].polygons.is_empty());
+            assert!(rows[0].polygons().is_empty());
             let mut locations = [[2., 2.], [1.5, 1.5]];
             if cross {
                 locations.reverse();
             }
-            assert_eq!(rows[0].locations, locations);
+            assert_eq!(rows[0].locations(), locations);
             board.copper[0].location[0] = crate::scalar::scalar("1e400");
             let rows = review_clearance(&board, cross, &0.into(), &0.into());
             assert_eq!(rows.len(), 1);
-            assert!(rows[0].locations.is_empty());
-            assert_eq!(rows[0].polygons.len(), 1);
-            assert_eq!(rows[0].polygons[0].area, 1.);
+            assert!(rows[0].locations().is_empty());
+            assert_eq!(rows[0].polygons().len(), 1);
+            assert_eq!(rows[0].polygons()[0].area, 1.);
         }
     }
 
@@ -1695,9 +1665,9 @@ mod tests {
         board.panel_features = Some(region(vec![square(0., 0., 1., 1.)]));
         let rows = panelization_clearance(&board, &[], &1.into(), &0.into());
         assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(rows[0].check, "panelization-clearance");
-        assert_eq!(rows[0].layers, ["F.Cu"]);
-        assert_eq!(rows[0].locations, [[2.5, 0.5]]);
+        assert_eq!(rows[0].check(), "panelization-clearance");
+        assert_eq!(rows[0].layers(), ["F.Cu"]);
+        assert_eq!(rows[0].locations(), [[2.5, 0.5]]);
     }
 
     /// A pad inside a panel feature remains a hit at the area cutoff.
@@ -1716,9 +1686,9 @@ mod tests {
         board.panel_features = Some(region(vec![square(0., 0., 4., 4.)]));
         let rows = panelization_clearance(&board, &[], &0.into(), &1.into());
         assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(rows[0].check, "panelization-clearance");
-        assert!(rows[0].polygons.is_empty());
-        assert_eq!(rows[0].locations, [[1.5, 1.5]]);
+        assert_eq!(rows[0].check(), "panelization-clearance");
+        assert!(rows[0].polygons().is_empty());
+        assert_eq!(rows[0].locations(), [[1.5, 1.5]]);
     }
 
     /// Do not require a binary64 drawing of a remote exact panel blocker
@@ -1777,11 +1747,11 @@ mod tests {
         hole.diameter = (-1).into();
         let rows = panelization_clearance(&board, &[hole], &1.into(), &0.into());
         assert_eq!(rows.len(), 3, "{rows:?}");
-        assert_eq!(rows[1].check, "geometry-uncertainty");
-        assert_eq!(rows[1].layers, ["Excellon panel drills"]);
+        assert_eq!(rows[1].check(), "geometry-uncertainty");
+        assert_eq!(rows[1].layers(), ["Excellon panel drills"]);
         for i in [0, 2] {
-            assert_eq!(rows[i].check, "panelization-clearance");
-            assert_eq!(rows[i].locations, [[0.5, 0.5]]);
+            assert_eq!(rows[i].check(), "panelization-clearance");
+            assert_eq!(rows[i].locations(), [[0.5, 0.5]]);
         }
     }
 
@@ -1797,11 +1767,11 @@ mod tests {
         board.panel_features = Some(region(vec![square(0., 0., 1., 1.)]));
         let rows = panelization_clearance(&board, &[], &1.into(), &0.into());
         assert_eq!(rows.len(), 2, "{rows:?}");
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert_eq!(rows[0].layers, ["F.Cu"]);
-        assert_eq!(rows[1].check, "panelization-clearance");
-        assert_eq!(rows[1].layers, ["B.Cu"]);
-        assert_eq!(rows[1].locations, [[-1.5, 0.5]]);
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert_eq!(rows[0].layers(), ["F.Cu"]);
+        assert_eq!(rows[1].check(), "panelization-clearance");
+        assert_eq!(rows[1].layers(), ["B.Cu"]);
+        assert_eq!(rows[1].locations(), [[-1.5, 0.5]]);
     }
 
     /// Include a named-to-unassigned unit gap once at equality in either
@@ -1818,9 +1788,9 @@ mod tests {
         for _ in 0..2 {
             let findings = review(&board);
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].check, "different-net-spacing");
-            assert_eq!(findings[0].severity, crate::Severity::Error);
-            assert_eq!(findings[0].locations, [[0.5, 0.5], [2.5, 0.5]]);
+            assert_eq!(findings[0].check(), "different-net-spacing");
+            assert_eq!(findings[0].severity(), crate::Severity::Error);
+            assert_eq!(findings[0].locations(), [[0.5, 0.5], [2.5, 0.5]]);
             assert!(net_spacing(&board, &0.into(), &[], &0.into()).is_empty());
             assert!(net_spacing(&board, &1.into(), &["B.Cu".into()], &0.into()).is_empty());
             board.copper.reverse();
@@ -1922,7 +1892,7 @@ mod tests {
         let violations = via_in_pad_readiness(&board, &[], &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "via-in-pad-readiness");
+        assert_eq!(violations[0].check(), "via-in-pad-readiness");
     }
 
     /// Ignore a distant ground via and a coincident signal via at a ground pad.
@@ -2041,9 +2011,9 @@ mod tests {
                 .push(copper_rect("SIG", CopperKind::Pad, "F.Cu", 2., 0., 3., 1.));
             let rows = via_in_pad_readiness(&board, &[], &0.into());
             assert_eq!(rows.len(), 3, "{rows:?}");
-            assert_eq!(rows[1].check, "geometry-uncertainty");
-            assert_eq!(rows[1].layers, ["F.Cu"]);
-            let detail = rows[1].message.as_deref().unwrap();
+            assert_eq!(rows[1].check(), "geometry-uncertainty");
+            assert_eq!(rows[1].layers(), ["F.Cu"]);
+            let detail = rows[1].message().unwrap();
             assert!(detail.contains("via-in-pad-readiness"));
             assert!(detail.contains(if invalid_region {
                 "invalid pad"
@@ -2051,12 +2021,12 @@ mod tests {
                 "copper-feature-location"
             }));
             for i in [0, 2] {
-                assert_eq!(rows[i].check, "via-in-pad-readiness");
-                assert_eq!(rows[i].severity, crate::Severity::Warning);
-                assert_eq!(rows[i].layers, ["F.Cu"]);
-                assert_eq!(rows[i].locations, [[1.5, 0.5], [i as f64 + 0.5, 0.5]]);
-                assert_eq!(rows[i].polygons.len(), 1);
-                assert_eq!(rows[i].polygons[0].area, 1.);
+                assert_eq!(rows[i].check(), "via-in-pad-readiness");
+                assert_eq!(rows[i].severity(), crate::Severity::Warning);
+                assert_eq!(rows[i].layers(), ["F.Cu"]);
+                assert_eq!(rows[i].locations(), [[1.5, 0.5], [i as f64 + 0.5, 0.5]]);
+                assert_eq!(rows[i].polygons().len(), 1);
+                assert_eq!(rows[i].polygons()[0].area, 1.);
             }
         }
     }
@@ -2083,9 +2053,9 @@ mod tests {
             assert!(rows.is_empty(), "{via} {rows:?}");
             let rows = land_findings(&board, via, &0.into());
             assert_eq!(rows.len(), 1, "{rows:?}");
-            assert_eq!(rows[0].check, "geometry-uncertainty");
-            assert_eq!(rows[0].layers, ["F.Cu"]);
-            assert!(rows[0].locations.is_empty() && rows[0].polygons.is_empty());
+            assert_eq!(rows[0].check(), "geometry-uncertainty");
+            assert_eq!(rows[0].layers(), ["F.Cu"]);
+            assert!(rows[0].locations().is_empty() && rows[0].polygons().is_empty());
         }
     }
 
@@ -2105,9 +2075,9 @@ mod tests {
                     crate::test_support::deny_refinement();
                     let rows = review();
                     assert_eq!(rows.len(), 1, "{via} {rows:?}");
-                    assert_eq!(rows[0].check, "geometry-uncertainty");
-                    assert_eq!(rows[0].layers, ["test"]);
-                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                    assert_eq!(rows[0].check(), "geometry-uncertainty");
+                    assert_eq!(rows[0].layers(), ["test"]);
+                    assert!(rows[0].message().unwrap().contains("budget"));
                 },
             );
             assert!(denied.result.is_err());
@@ -2127,12 +2097,16 @@ mod tests {
             assert!(land_findings(&board, via, &1.into()).is_empty());
             let rows = land_findings(&board, via, &crate::scalar::scalar("0.5"));
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].locations, [[100., 0.], [-100., 0.]]);
-            assert_eq!(rows[0].polygons.len(), 1);
-            assert_eq!(rows[0].polygons[0].area, 1.);
+            assert_eq!(rows[0].locations(), [[100., 0.], [-100., 0.]]);
+            assert_eq!(rows[0].polygons().len(), 1);
+            assert_eq!(rows[0].polygons()[0].area, 1.);
             let rows = land_findings(&board, via, &0.into());
             assert_eq!(rows.len(), 1);
-            let mut areas = rows[0].polygons.iter().map(|p| p.area).collect::<Vec<_>>();
+            let mut areas = rows[0]
+                .polygons()
+                .iter()
+                .map(|p| p.area)
+                .collect::<Vec<_>>();
             areas.sort_by(f64::total_cmp);
             assert_eq!(areas, [0.5, 1.]);
         }
@@ -2168,8 +2142,8 @@ mod tests {
                 let mut board = land_pair(via);
                 let rows = land_findings(&board, via, &limit);
                 assert_eq!(rows.len(), 1, "{rows:?}");
-                assert_eq!(rows[0].check, "geometry-uncertainty");
-                assert_eq!(rows[0].layers, ["F.Cu"]);
+                assert_eq!(rows[0].check(), "geometry-uncertainty");
+                assert_eq!(rows[0].layers(), ["F.Cu"]);
                 board.copper[0].net = None;
                 board.copper[1].net = None;
                 assert!(land_findings(&board, via, &limit).is_empty());
@@ -2201,15 +2175,15 @@ mod tests {
                 teardrop_readiness(&board, &[], &2.into(), &limit),
             ] {
                 assert_eq!(findings.len(), 1);
-                assert_eq!(findings[0].check, "geometry-uncertainty");
-                assert_eq!(findings[0].layers, ["F.Cu"]);
+                assert_eq!(findings[0].check(), "geometry-uncertainty");
+                assert_eq!(findings[0].layers(), ["F.Cu"]);
             }
             assert!(teardrop_readiness(&board, &[], &1.into(), &0.into()).is_empty());
             assert!(teardrop_readiness(&board, &[], &2.into(), &1.into()).is_empty());
             let findings = teardrop_readiness(&board, &[], &2.into(), &0.into());
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].check, "teardrop-readiness");
-            assert_eq!(findings[0].polygons[0].area, 1.);
+            assert_eq!(findings[0].check(), "teardrop-readiness");
+            assert_eq!(findings[0].polygons()[0].area, 1.);
         };
         verify();
         hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
@@ -2234,10 +2208,10 @@ mod tests {
                 .push(copper_rect("SIG", CopperKind::Pad, "F.Cu", 2., 0., 3., 1.));
             let findings = teardrop_readiness(&board, &[], &2.into(), &0.into());
             assert_eq!(findings.len(), 3);
-            assert_eq!(findings[0].locations, [[1.5, 0.5], [0.5, 0.5]]);
-            assert_eq!(findings[1].check, "geometry-uncertainty");
-            assert_eq!(findings[1].layers, ["F.Cu"]);
-            let message = findings[1].message.as_deref().unwrap();
+            assert_eq!(findings[0].locations(), [[1.5, 0.5], [0.5, 0.5]]);
+            assert_eq!(findings[1].check(), "geometry-uncertainty");
+            assert_eq!(findings[1].layers(), ["F.Cu"]);
+            let message = findings[1].message().unwrap();
             assert!(message.contains("teardrop-readiness"));
             if invalid_region {
                 assert!(message.contains("profile-intersection"));
@@ -2245,7 +2219,7 @@ mod tests {
             } else {
                 assert!(message.contains("copper-feature-location"));
             }
-            assert_eq!(findings[2].locations, [[1.5, 0.5], [2.5, 0.5]]);
+            assert_eq!(findings[2].locations(), [[1.5, 0.5], [2.5, 0.5]]);
         }
     }
 
@@ -2281,7 +2255,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "teardrop-readiness");
+        assert_eq!(violations[0].check(), "teardrop-readiness");
     }
 
     /// Ignore wide strokes and narrow strokes on a different net.
@@ -2390,7 +2364,7 @@ mod tests {
         let violations = thermal_relief_readiness(&board, &[], &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-relief-readiness");
+        assert_eq!(violations[0].check(), "thermal-relief-readiness");
     }
 
     /// Exercise both exclusions together with an overlapping signal zone and a distant ground
@@ -2458,7 +2432,7 @@ mod tests {
         let violations = plane_clearance_readiness(&board, &[], &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "plane-clearance-readiness");
+        assert_eq!(violations[0].check(), "plane-clearance-readiness");
     }
 
     /// Allow a plated ground drill through the plane and a nonplated drill outside it.
@@ -2588,12 +2562,12 @@ mod tests {
     /// Keep both independent warnings, including their source order.
     fn neighbor_warnings(rows: &[crate::Violation], rule: &str) {
         assert_eq!(rows.len(), 3, "{rows:?}");
-        assert_eq!(rows[0].check, rule);
-        assert_eq!(rows[0].locations, [[4., 0.]]);
-        assert_eq!(rows[1].check, "geometry-uncertainty");
-        assert!(rows[1].locations.is_empty());
-        assert_eq!(rows[2].check, rule);
-        assert_eq!(rows[2].locations, [[12., 0.]]);
+        assert_eq!(rows[0].check(), rule);
+        assert_eq!(rows[0].locations(), [[4., 0.]]);
+        assert_eq!(rows[1].check(), "geometry-uncertainty");
+        assert!(rows[1].locations().is_empty());
+        assert_eq!(rows[2].check(), rule);
+        assert_eq!(rows[2].locations(), [[12., 0.]]);
     }
 
     /// A failed marker cannot suppress connector and power warnings.
@@ -2650,17 +2624,17 @@ mod tests {
         b.copper.extend(neighbor_field("VCC_A").copper);
         let rows = power_via_array_readiness(&b, &[], &1.into());
         assert_eq!(rows.len(), 4, "{rows:?}");
-        assert_eq!(rows[1].check, "geometry-uncertainty");
-        assert_eq!(rows[1].subjects.len(), 1);
-        assert_eq!(rows[1].subjects[0].kind, "net");
-        assert_eq!(rows[1].subjects[0].id, "VCC_B");
+        assert_eq!(rows[1].check(), "geometry-uncertainty");
+        assert_eq!(rows[1].subjects().len(), 1);
+        assert_eq!(rows[1].subjects()[0].kind, "net");
+        assert_eq!(rows[1].subjects()[0].id, "VCC_B");
         for (i, net) in [(0, "VCC_A"), (2, "VCC_B"), (3, "VCC_C")] {
-            assert_eq!(rows[i].check, "power-via-array-readiness");
-            assert!(rows[i].message.as_ref().unwrap().contains(net));
+            assert_eq!(rows[i].check(), "power-via-array-readiness");
+            assert!(rows[i].message().unwrap().contains(net));
         }
-        assert_eq!(rows[0].locations, [[4., 0.], [8., 0.], [12., 0.]]);
-        assert_eq!(rows[2].locations, [[4., 0.], [12., 0.]]);
-        assert_eq!(rows[3].locations, rows[0].locations);
+        assert_eq!(rows[0].locations(), [[4., 0.], [8., 0.], [12., 0.]]);
+        assert_eq!(rows[2].locations(), [[4., 0.], [12., 0.]]);
+        assert_eq!(rows[3].locations(), rows[0].locations());
     }
 
     /// Two uncertain pitch ties cannot erase the third via's isolation.
@@ -2672,9 +2646,9 @@ mod tests {
             crate::Scalar::one() + crate::test_support::terminal_zero(crate::Scalar::zero());
         let rows = power_via_array_readiness(&b, &[], &radius);
         assert_eq!(rows.len(), 2, "{rows:?}");
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert_eq!(rows[1].check, "power-via-array-readiness");
-        assert_eq!(rows[1].locations, [[12., 0.]]);
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert_eq!(rows[1].check(), "power-via-array-readiness");
+        assert_eq!(rows[1].locations(), [[12., 0.]]);
     }
 
     /// A failed difference is local to the copper feature being tested.
@@ -2720,7 +2694,7 @@ mod tests {
         assert!(edge_stitching_readiness(&b, &[], &1.into(), &1.into(), &4.into()).is_empty());
         let rows = board_edge_exposure(&b, &[], &3.into());
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
     }
 
     /// The voltage screen has the same strict native area requirement.
@@ -2750,7 +2724,7 @@ mod tests {
         assert!(rows.is_empty(), "{rows:?}");
         let rows = run(&["F.Cu".into()]);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
     }
 
     /// The inset boundary has no excess area. Its exact one-unit gap
@@ -2763,9 +2737,9 @@ mod tests {
         let zero = crate::Scalar::zero();
         let marker = |rows: Vec<crate::Violation>, check: &str| {
             assert_eq!(rows.len(), 1, "{rows:?}");
-            assert_eq!(rows[0].check, check);
-            assert_eq!(rows[0].locations, [[4.5, 1.5]]);
-            assert!(rows[0].polygons.is_empty());
+            assert_eq!(rows[0].check(), check);
+            assert_eq!(rows[0].locations(), [[4.5, 1.5]]);
+            assert!(rows[0].polygons().is_empty());
         };
         assert!(board_edge_exposure(&b, &[], &zero).is_empty());
         assert!(high_speed_edge_readiness(&b, &[], &one, &zero).is_empty());
@@ -2832,8 +2806,8 @@ mod tests {
             ] {
                 assert_eq!(rows.len(), usize::from(!covered), "{name} {rows:?}");
                 if !covered {
-                    assert_eq!(rows[0].check, name);
-                    assert_eq!(rows[0].locations, [[4., 0.]]);
+                    assert_eq!(rows[0].check(), name);
+                    assert_eq!(rows[0].locations(), [[4., 0.]]);
                 }
             }
         };
@@ -2856,10 +2830,10 @@ mod tests {
         b.copper.push(copy);
         let rows = power_via_array_readiness(&b, &[], &1.into());
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "power-via-array-readiness");
-        assert_eq!(rows[0].layers, ["B.Cu", "F.Cu"]);
-        assert_eq!(rows[0].locations, [[4., 0.], [4., 0.]]);
-        assert!(rows[0].message.as_deref().unwrap().contains("distinct"));
+        assert_eq!(rows[0].check(), "power-via-array-readiness");
+        assert_eq!(rows[0].layers(), ["B.Cu", "F.Cu"]);
+        assert_eq!(rows[0].locations(), [[4., 0.], [4., 0.]]);
+        assert!(rows[0].message().unwrap().contains("distinct"));
         b.copper.push(copper_rect(
             "VCC",
             CopperKind::Via,
@@ -2907,7 +2881,7 @@ mod tests {
             "edge-stitching-readiness",
         ]) {
             assert!(
-                !rows.is_empty() && rows.iter().all(|r| r.check == check),
+                !rows.is_empty() && rows.iter().all(|r| r.check() == check),
                 "{check} {rows:?}"
             );
         }
@@ -2918,8 +2892,8 @@ mod tests {
                 crate::test_support::deny_refinement();
                 for rows in run() {
                     assert_eq!(rows.len(), 1);
-                    assert_eq!(rows[0].check, "geometry-uncertainty");
-                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                    assert_eq!(rows[0].check(), "geometry-uncertainty");
+                    assert!(rows[0].message().unwrap().contains("budget"));
                 }
             },
         );
@@ -2948,8 +2922,8 @@ mod tests {
                 crate::test_support::deny_refinement();
                 for rows in run() {
                     assert_eq!(rows.len(), 1);
-                    assert_eq!(rows[0].check, "geometry-uncertainty");
-                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                    assert_eq!(rows[0].check(), "geometry-uncertainty");
+                    assert!(rows[0].message().unwrap().contains("budget"));
                 }
             },
         );
@@ -2966,8 +2940,8 @@ mod tests {
         let violations = board_edge_exposure(&board, &[], &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-edge-exposure");
-        assert_eq!(violations[0].locations, vec![[0.1, 5.0]]);
+        assert_eq!(violations[0].check(), "board-edge-exposure");
+        assert_eq!(violations[0].locations(), vec![[0.1, 5.0]]);
     }
 
     /// Use retained grid bounds to accept a pad inside the rectangle.
@@ -3085,7 +3059,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "high-speed-edge-readiness");
+        assert_eq!(violations[0].check(), "high-speed-edge-readiness");
     }
 
     /// Accept inset fast copper using the source rectangle and retained grid.
@@ -3231,7 +3205,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "high-voltage-edge-readiness");
+        assert_eq!(violations[0].check(), "high-voltage-edge-readiness");
     }
 
     /// Exclude low-voltage edge copper and high-voltage copper with ample margin.
@@ -3308,7 +3282,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "edge-copper-pullback-readiness");
+        assert_eq!(violations[0].check(), "edge-copper-pullback-readiness");
     }
 
     /// Use the retained grid when checking the gap to ordinary copper.
@@ -3333,7 +3307,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "edge-copper-pullback-readiness");
+        assert_eq!(violations[0].check(), "edge-copper-pullback-readiness");
     }
 
     /// Leave fast signals, edge fingers and chassis copper to their own checks.
@@ -3443,7 +3417,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "edge-stitching-readiness");
+        assert_eq!(violations[0].check(), "edge-stitching-readiness");
     }
 
     /// Exercise the retained grid with a PCIe edge subject.
@@ -3472,7 +3446,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "edge-stitching-readiness");
+        assert_eq!(violations[0].check(), "edge-stitching-readiness");
     }
 
     /// Ignore ordinary signals lacking a speed or RF hint.
@@ -3631,14 +3605,14 @@ mod tests {
             ("power-plane-readiness", power_plane_readiness(&board, &[])),
         ] {
             assert_eq!(rows.len(), 3, "{name}: {rows:?}");
-            assert_eq!(rows[1].check, "geometry-uncertainty");
-            assert_eq!(rows[1].layers, ["F.Cu"]);
-            assert!(rows[1].locations.is_empty());
+            assert_eq!(rows[1].check(), "geometry-uncertainty");
+            assert_eq!(rows[1].layers(), ["F.Cu"]);
+            assert!(rows[1].locations().is_empty());
             for (i, net) in [(0, "A_CLK_VCC"), (2, "C_CLK_VCC")] {
-                assert_eq!(rows[i].check, name);
-                assert!(rows[i].message.as_ref().unwrap().contains(net));
-                assert_eq!(rows[i].layers, ["B.Cu", "F.Cu"]);
-                assert_eq!(rows[i].locations, [[0.5, 0.5]; 2]);
+                assert_eq!(rows[i].check(), name);
+                assert!(rows[i].message().unwrap().contains(net));
+                assert_eq!(rows[i].layers(), ["B.Cu", "F.Cu"]);
+                assert_eq!(rows[i].locations(), [[0.5, 0.5]; 2]);
             }
         }
     }
@@ -3667,9 +3641,9 @@ mod tests {
             .with_exact_construction_error("missing via");
         for rows in review(&board) {
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].check, "geometry-uncertainty");
-            assert_eq!(rows[0].layers, ["B.Cu"]);
-            assert!(rows[0].message.as_ref().unwrap().contains("missing via"));
+            assert_eq!(rows[0].check(), "geometry-uncertainty");
+            assert_eq!(rows[0].layers(), ["B.Cu"]);
+            assert!(rows[0].message().unwrap().contains("missing via"));
         }
     }
 
@@ -3686,13 +3660,13 @@ mod tests {
         ]);
         let rows = reference_plane_readiness(&board, &[]);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert!(rows[0].message.as_ref().unwrap().contains("missing zone"));
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert!(rows[0].message().unwrap().contains("missing zone"));
         board.copper.push(ground);
         assert!(reference_plane_readiness(&board, &[]).is_empty());
         let rows = reference_plane_readiness(&board, &["F.Cu".to_string()]);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "reference-plane-readiness");
+        assert_eq!(rows[0].check(), "reference-plane-readiness");
     }
 
     /// A failed work scope blocks all four screens before they can publish
@@ -3716,7 +3690,7 @@ mod tests {
         assert!(
             before
                 .iter()
-                .all(|rows| rows.len() == 1 && rows[0].severity == crate::Severity::Warning)
+                .all(|rows| rows.len() == 1 && rows[0].severity() == crate::Severity::Warning)
         );
         let denied = hypercurve::evaluate_with_budget(
             crate::PREDICATE_POLICY,
@@ -3725,19 +3699,19 @@ mod tests {
                 crate::test_support::deny_refinement();
                 for rows in review() {
                     assert_eq!(rows.len(), 1);
-                    assert_eq!(rows[0].check, "geometry-uncertainty");
-                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                    assert_eq!(rows[0].check(), "geometry-uncertainty");
+                    assert!(rows[0].message().unwrap().contains("budget"));
                 }
             },
         );
         assert!(denied.result.is_err());
         for (old, retry) in before.iter().zip(review()) {
             assert_eq!(retry.len(), 1);
-            assert_eq!(old[0].evidence_id, retry[0].evidence_id);
-            assert_eq!(retry[0].severity, crate::Severity::Warning);
-            assert_eq!(retry[0].layers, ["B.Cu", "F.Cu"]);
-            assert_eq!(retry[0].locations, [[0.5, 0.5]; 2]);
-            assert_eq!(retry[0].message, old[0].message);
+            assert_eq!(old[0].evidence_id(), retry[0].evidence_id());
+            assert_eq!(retry[0].severity(), crate::Severity::Warning);
+            assert_eq!(retry[0].layers(), ["B.Cu", "F.Cu"]);
+            assert_eq!(retry[0].locations(), [[0.5, 0.5]; 2]);
+            assert_eq!(retry[0].message(), old[0].message());
         }
     }
 
@@ -3766,8 +3740,8 @@ mod tests {
         let violations = controlled_impedance_readiness(&board, &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "controlled-impedance-readiness");
-        assert_eq!(violations[0].layers, vec!["B.Cu", "F.Cu"]);
+        assert_eq!(violations[0].check(), "controlled-impedance-readiness");
+        assert_eq!(violations[0].layers(), vec!["B.Cu", "F.Cu"]);
     }
 
     /// Ignore a multilayer GPIO and accept one same-net via for a clock transition.
@@ -3879,13 +3853,13 @@ mod tests {
             ),
         ] {
             assert_eq!(rows.len(), 3, "{rows:?}");
-            assert_eq!(rows[0].check, check);
-            assert!(rows[0].message.as_ref().unwrap().contains("pair A "));
-            assert_eq!(rows[1].check, "geometry-uncertainty");
-            assert_eq!(rows[1].layers, ["F.Cu"]);
-            assert!(rows[1].locations.is_empty());
-            assert_eq!(rows[2].check, check);
-            assert!(rows[2].message.as_ref().unwrap().contains("pair Z "));
+            assert_eq!(rows[0].check(), check);
+            assert!(rows[0].message().unwrap().contains("pair A "));
+            assert_eq!(rows[1].check(), "geometry-uncertainty");
+            assert_eq!(rows[1].layers(), ["F.Cu"]);
+            assert!(rows[1].locations().is_empty());
+            assert_eq!(rows[2].check(), check);
+            assert!(rows[2].message().unwrap().contains("pair Z "));
         }
     }
 
@@ -3901,13 +3875,13 @@ mod tests {
         board.copper[3].location[1] = crate::scalar::scalar("1e400");
         let rows = differential_pair_spacing_readiness(&board, &[], &0.into());
         assert_eq!(rows.len(), 3, "{rows:?}");
-        assert_eq!(rows[1].check, "geometry-uncertainty");
-        assert_eq!(rows[1].layers, ["F.Cu"]);
-        assert!(rows[1].locations.is_empty());
+        assert_eq!(rows[1].check(), "geometry-uncertainty");
+        assert_eq!(rows[1].layers(), ["F.Cu"]);
+        assert!(rows[1].locations().is_empty());
         for (i, layer) in [(0, "B.Cu"), (2, "In1.Cu")] {
-            assert_eq!(rows[i].check, "differential-pair-spacing-readiness");
-            assert_eq!(rows[i].layers, [layer]);
-            assert_eq!(rows[i].locations, [[0.5, 0.5], [2.5, 0.5]]);
+            assert_eq!(rows[i].check(), "differential-pair-spacing-readiness");
+            assert_eq!(rows[i].layers(), [layer]);
+            assert_eq!(rows[i].locations(), [[0.5, 0.5], [2.5, 0.5]]);
         }
     }
 
@@ -3921,13 +3895,13 @@ mod tests {
         let verify = || {
             let rows = differential_pair_spacing_readiness(&board, &[], &limit);
             assert_eq!(rows.len(), 1, "{rows:?}");
-            assert_eq!(rows[0].check, "geometry-uncertainty");
-            assert_eq!(rows[0].layers, ["F.Cu"]);
+            assert_eq!(rows[0].check(), "geometry-uncertainty");
+            assert_eq!(rows[0].layers(), ["F.Cu"]);
             assert!(differential_pair_spacing_readiness(&board, &[], &1.into()).is_empty());
             let below = crate::scalar::scalar("0.999999999999999999");
             let warnings = differential_pair_spacing_readiness(&board, &[], &below);
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].check, "differential-pair-spacing-readiness");
+            assert_eq!(warnings[0].check(), "differential-pair-spacing-readiness");
         };
         verify();
         hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
@@ -3954,9 +3928,9 @@ mod tests {
                 crate::test_support::deny_refinement();
                 for rows in review() {
                     assert_eq!(rows.len(), 1, "{rows:?}");
-                    assert_eq!(rows[0].check, "geometry-uncertainty");
-                    assert_eq!(rows[0].layers, ["test"]);
-                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                    assert_eq!(rows[0].check(), "geometry-uncertainty");
+                    assert_eq!(rows[0].layers(), ["test"]);
+                    assert!(rows[0].message().unwrap().contains("budget"));
                 }
             },
         );
@@ -3983,16 +3957,16 @@ mod tests {
             differential_pair_via_symmetry_readiness(&board, &[]),
         ] {
             assert_eq!(rows.len(), 1, "{rows:?}");
-            assert_eq!(rows[0].check, "geometry-uncertainty");
-            assert_eq!(rows[0].layers, ["F.Cu"]);
-            assert!(rows[0].message.as_ref().unwrap().contains("invalid mate"));
+            assert_eq!(rows[0].check(), "geometry-uncertainty");
+            assert_eq!(rows[0].layers(), ["F.Cu"]);
+            assert!(rows[0].message().unwrap().contains("invalid mate"));
         }
         let rows = differential_pair_spacing_readiness(&board, &[], &0.into());
         assert_eq!(rows.len(), 2, "{rows:?}");
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert_eq!(rows[0].layers, ["F.Cu"]);
-        assert_eq!(rows[1].check, "differential-pair-spacing-readiness");
-        assert_eq!(rows[1].layers, ["B.Cu"]);
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert_eq!(rows[0].layers(), ["F.Cu"]);
+        assert_eq!(rows[1].check(), "differential-pair-spacing-readiness");
+        assert_eq!(rows[1].layers(), ["B.Cu"]);
     }
 
     /// Keep the first nearest witness on an exact tie. A distant marker that
@@ -4006,8 +3980,8 @@ mod tests {
         let board = board_with_copper(vec![far, negative, positive, tied]);
         let rows = differential_pair_spacing_readiness(&board, &[], &0.into());
         assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(rows[0].check, "differential-pair-spacing-readiness");
-        assert_eq!(rows[0].locations, [[0.5, 0.5], [2.5, 0.5]]);
+        assert_eq!(rows[0].check(), "differential-pair-spacing-readiness");
+        assert_eq!(rows[0].locations(), [[0.5, 0.5], [2.5, 0.5]]);
         for limit in [1.into(), crate::scalar::scalar("1e400")] {
             assert!(differential_pair_spacing_readiness(&board, &[], &limit).is_empty());
         }
@@ -4023,16 +3997,10 @@ mod tests {
         board.copper.push(p);
         let rows = differential_pair_via_symmetry_readiness(&board, &[]);
         assert_eq!(rows.len(), 1);
-        assert!(
-            rows[0]
-                .message
-                .as_ref()
-                .unwrap()
-                .contains("uneven via count 4:3")
-        );
-        assert_eq!(rows[0].layers, ["B.Cu", "F.Cu"]);
-        assert_eq!(&rows[0].locations[..4], &[[0.5, 0.5]; 4]);
-        assert_eq!(&rows[0].locations[4..], &[[2.5, 0.5]; 3]);
+        assert!(rows[0].message().unwrap().contains("uneven via count 4:3"));
+        assert_eq!(rows[0].layers(), ["B.Cu", "F.Cu"]);
+        assert_eq!(&rows[0].locations()[..4], &[[0.5, 0.5]; 4]);
+        assert_eq!(&rows[0].locations()[4..], &[[2.5, 0.5]; 3]);
     }
 
     /// A lone USB D+ trace lacks its negative mate.
@@ -4049,11 +4017,10 @@ mod tests {
         let violations = differential_pair_readiness(&board, &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "differential-pair-readiness");
+        assert_eq!(violations[0].check(), "differential-pair-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("missing its negative side"))
         );
     }
@@ -4083,8 +4050,8 @@ mod tests {
         let violations = differential_pair_readiness(&board, &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "differential-pair-readiness");
-        assert_eq!(violations[0].layers, vec!["B.Cu", "F.Cu"]);
+        assert_eq!(violations[0].check(), "differential-pair-readiness");
+        assert_eq!(violations[0].layers(), vec!["B.Cu", "F.Cu"]);
     }
 
     /// Accept matching USB layer sets independently of coupling geometry.
@@ -4129,7 +4096,7 @@ mod tests {
             differential_pair_spacing_readiness(&board, &[], &crate::scalar::scalar("0.30"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "differential-pair-spacing-readiness");
+        assert_eq!(violations[0].check(), "differential-pair-spacing-readiness");
     }
 
     /// A close USB match suffices even with unrelated copper on that layer.
@@ -4263,13 +4230,12 @@ mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].check,
+            violations[0].check(),
             "differential-pair-via-symmetry-readiness"
         );
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("asymmetric via symmetry"))
         );
     }
@@ -4342,7 +4308,7 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .all(|violation| violation.check == "differential-pair-return-readiness")
+                .all(|violation| violation.check() == "differential-pair-return-readiness")
         );
     }
 
@@ -4461,9 +4427,9 @@ mod tests {
         assert!(review(45).is_empty());
         let rows = review(46);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "acid-trap-trace-junction");
+        assert_eq!(rows[0].check(), "acid-trap-trace-junction");
         assert_eq!(
-            rows[0].locations,
+            rows[0].locations(),
             [
                 [9007199254740992., 0.],
                 [9007199254740994., 0.],
@@ -4482,9 +4448,9 @@ mod tests {
         let verify = || {
             let rows = trace_junction_acid_trap_readiness(&board, &[], &limit, &0.into());
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].check, "geometry-uncertainty");
-            assert_eq!(rows[0].layers, ["F.Cu"]);
-            assert!(rows[0].locations.is_empty());
+            assert_eq!(rows[0].check(), "geometry-uncertainty");
+            assert_eq!(rows[0].layers(), ["F.Cu"]);
+            assert!(rows[0].locations().is_empty());
         };
         verify();
         hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
@@ -4502,8 +4468,8 @@ mod tests {
         }
         let rows = trace_junction_acid_trap_readiness(&board, &[], &60.into(), &0.into());
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert_eq!(rows[0].layers, ["F.Cu"]);
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert_eq!(rows[0].layers(), ["F.Cu"]);
     }
 
     /// Native intersection failure belongs to its pair. A distant
@@ -4522,10 +4488,10 @@ mod tests {
         board.copper.extend(other.copper);
         let rows = trace_junction_acid_trap_readiness(&board, &[], &60.into(), &0.into());
         assert_eq!(rows.len(), 2, "{rows:?}");
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert!(rows[0].message.as_ref().unwrap().contains("failed trace"));
-        assert_eq!(rows[1].check, "acid-trap-trace-junction");
-        assert_eq!(rows[1].locations, [[10., 0.], [11., 0.], [11., 1.]]);
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert!(rows[0].message().unwrap().contains("failed trace"));
+        assert_eq!(rows[1].check(), "acid-trap-trace-junction");
+        assert_eq!(rows[1].locations(), [[10., 0.], [11., 0.], [11., 1.]]);
     }
 
     /// A filtered overlap still has zero material spacing. Gold contacts
@@ -4539,9 +4505,9 @@ mod tests {
         for cutoff in [1, 0] {
             let rows = gold_finger_spacing_readiness(&board, &[], &0.into(), &cutoff.into());
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].check, "gold-finger-spacing-readiness");
-            assert_eq!(rows[0].locations, [[2., 2.], [1.5, 1.5]]);
-            assert_eq!(rows[0].polygons.len(), (1 - cutoff) as usize);
+            assert_eq!(rows[0].check(), "gold-finger-spacing-readiness");
+            assert_eq!(rows[0].locations(), [[2., 2.], [1.5, 1.5]]);
+            assert_eq!(rows[0].polygons().len(), (1 - cutoff) as usize);
         }
     }
 
@@ -4555,10 +4521,10 @@ mod tests {
         board.copper[2].location[0] = crate::scalar::scalar("1e400");
         let rows = gold_finger_spacing_readiness(&board, &[], &1.into(), &0.into());
         assert_eq!(rows.len(), 3, "{rows:?}");
-        assert_eq!(rows[0].locations, [[0.5, 0.5], [2.5, 0.5]]);
-        assert_eq!(rows[1].check, "geometry-uncertainty");
-        assert_eq!(rows[1].layers, ["F.Cu"]);
-        assert_eq!(rows[2].locations, [[20.5, 0.5], [22.5, 0.5]]);
+        assert_eq!(rows[0].locations(), [[0.5, 0.5], [2.5, 0.5]]);
+        assert_eq!(rows[1].check(), "geometry-uncertainty");
+        assert_eq!(rows[1].layers(), ["F.Cu"]);
+        assert_eq!(rows[2].locations(), [[20.5, 0.5], [22.5, 0.5]]);
     }
 
     /// An exact reference can cover the subject even when neither
@@ -4575,8 +4541,8 @@ mod tests {
         assert!(reference_plane_void_readiness(&board, &[], &4.into()).is_empty());
         let rows = reference_plane_void_readiness(&board, &[], &0.into());
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert_eq!(rows[0].layers, ["F.Cu", "KiCad ground zones"]);
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert_eq!(rows[0].layers(), ["F.Cu", "KiCad ground zones"]);
     }
 
     /// Leave a valid warning on each side of a failed high-speed feature.
@@ -4594,10 +4560,10 @@ mod tests {
             .with_exact_construction_error("failed signal");
         let rows = reference_plane_void_readiness(&board, &[], &0.into());
         assert_eq!(rows.len(), 3, "{rows:?}");
-        assert_eq!(rows[0].locations, [[0.5, 0.5]]);
-        assert_eq!(rows[1].check, "geometry-uncertainty");
-        assert!(rows[1].message.as_ref().unwrap().contains("failed signal"));
-        assert_eq!(rows[2].locations, [[4.5, 0.5]]);
+        assert_eq!(rows[0].locations(), [[0.5, 0.5]]);
+        assert_eq!(rows[1].check(), "geometry-uncertainty");
+        assert!(rows[1].message().unwrap().contains("failed signal"));
+        assert_eq!(rows[2].locations(), [[4.5, 0.5]]);
     }
 
     /// The limit is exclusive even at a right angle. A wider limit
@@ -4613,8 +4579,8 @@ mod tests {
         assert!(review(&board, 90).is_empty());
         let rows = review(&board, 91);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].locations, [[0., 0.], [1., 0.], [0., 1.]]);
-        assert!(!rows[0].message.as_ref().unwrap().contains("acute"));
+        assert_eq!(rows[0].locations(), [[0., 0.], [1., 0.], [0., 1.]]);
+        assert!(!rows[0].message().unwrap().contains("acute"));
         board.copper[1].layer = "B.Cu".into();
         assert!(review(&board, 91).is_empty());
         board.copper[1].layer = "F.Cu".into();
@@ -4643,8 +4609,8 @@ mod tests {
         };
         let rows = review(&board, 0);
         assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(rows[0].check, "reference-plane-void-readiness");
-        assert_eq!(rows[0].polygons.len(), 1);
+        assert_eq!(rows[0].check(), "reference-plane-void-readiness");
+        assert_eq!(rows[0].polygons().len(), 1);
         assert!(review(&board, 1).is_empty());
         board.copper[2].region = board.copper[2]
             .region
@@ -4652,8 +4618,8 @@ mod tests {
             .with_exact_construction_error("bad zone");
         let rows = review(&board, 0);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert!(rows[0].message.as_ref().unwrap().contains("bad zone"));
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert!(rows[0].message().unwrap().contains("bad zone"));
     }
 
     /// An exhausted outer scope blocks all six reports. A fresh attempt
@@ -4691,7 +4657,7 @@ mod tests {
             expected
                 .iter()
                 .flatten()
-                .all(|row| row.severity == crate::Severity::Warning)
+                .all(|row| row.severity() == crate::Severity::Warning)
         );
         let denied = hypercurve::evaluate_with_budget(
             crate::PREDICATE_POLICY,
@@ -4700,8 +4666,8 @@ mod tests {
                 crate::test_support::deny_refinement();
                 for rows in review() {
                     assert_eq!(rows.len(), 1);
-                    assert_eq!(rows[0].check, "geometry-uncertainty");
-                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                    assert_eq!(rows[0].check(), "geometry-uncertainty");
+                    assert!(rows[0].message().unwrap().contains("budget"));
                 }
             },
         );
@@ -4738,11 +4704,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "acid-trap-trace-junction");
+        assert_eq!(violations[0].check(), "acid-trap-trace-junction");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("acute"))
         );
     }
@@ -4824,7 +4789,7 @@ mod tests {
         let violations = reference_plane_readiness(&board, &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "reference-plane-readiness");
+        assert_eq!(violations[0].check(), "reference-plane-readiness");
     }
 
     /// Recognize a front-layer GND zone for the clock screen.
@@ -4869,7 +4834,7 @@ mod tests {
             reference_plane_void_readiness(&board, &[], &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "reference-plane-void-readiness");
+        assert_eq!(violations[0].check(), "reference-plane-void-readiness");
     }
 
     /// Leave covered USB copper and ordinary GPIO outside the findings.
@@ -4976,7 +4941,7 @@ mod tests {
         let violations = orphaned_zone_readiness(&board, &[], &crate::scalar::scalar("0.10"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "orphaned-zone-readiness");
+        assert_eq!(violations[0].check(), "orphaned-zone-readiness");
     }
 
     #[test]
@@ -5067,8 +5032,8 @@ mod tests {
         let violations = same_net_island_readiness(&board, &[], &crate::scalar::scalar("0.10"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "same-net-island-readiness");
-        assert_eq!(violations[0].locations.len(), 2);
+        assert_eq!(violations[0].check(), "same-net-island-readiness");
+        assert_eq!(violations[0].locations().len(), 2);
     }
 
     #[test]
@@ -5151,7 +5116,7 @@ mod tests {
         let violations = same_net_island_readiness(&board, &[], &crate::scalar::scalar("0.10"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].locations.len(), 2_000);
+        assert_eq!(violations[0].locations().len(), 2_000);
         assert!(
             start.elapsed().as_secs_f64() < 2.0,
             "same-net island connectivity should index sparse copper fields"
@@ -5184,8 +5149,8 @@ mod tests {
         let violations = high_current_readiness(&board, &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "high-current-readiness");
-        assert_eq!(violations[0].layers, vec!["B.Cu", "F.Cu"]);
+        assert_eq!(violations[0].check(), "high-current-readiness");
+        assert_eq!(violations[0].layers(), vec!["B.Cu", "F.Cu"]);
     }
 
     /// Skip GPIO and accept two selected vias on the same +5V net.
@@ -5271,8 +5236,8 @@ mod tests {
         let violations = power_via_array_readiness(&board, &[], &crate::scalar::scalar("0.50"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "power-via-array-readiness");
-        assert_eq!(violations[0].locations.len(), 2);
+        assert_eq!(violations[0].check(), "power-via-array-readiness");
+        assert_eq!(violations[0].locations().len(), 2);
     }
 
     /// Accept a close power cluster and skip unrelated signal vias.
@@ -5333,7 +5298,7 @@ mod tests {
         let violations = power_via_array_readiness(&board, &[], &crate::scalar::scalar("0.50"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].locations.len(), 2_000);
+        assert_eq!(violations[0].locations().len(), 2_000);
         assert!(
             start.elapsed().as_secs_f64() < 2.0,
             "power via isolation should use indexed nearest-neighbor lookup"
@@ -5351,7 +5316,7 @@ mod tests {
         let violations = thermal_via_readiness(&board, &[], 2, &crate::scalar::scalar("0.10"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-via-readiness");
+        assert_eq!(violations[0].check(), "thermal-via-readiness");
     }
 
     /// Leave an ordinary signal zone and a VBUS zone with two matching vias clear.
@@ -5415,7 +5380,7 @@ mod tests {
         let violations = power_plane_readiness(&board, &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "power-plane-readiness");
+        assert_eq!(violations[0].check(), "power-plane-readiness");
     }
 
     /// Ignore GPIO and recognize the zone on the supply net.
@@ -5490,7 +5455,7 @@ mod tests {
         let violations = high_current_neck_readiness(&board, &[], &crate::scalar::scalar("0.30"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "high-current-neck-readiness");
+        assert_eq!(violations[0].check(), "high-current-neck-readiness");
     }
 
     /// Exclude a narrow GPIO trace by name and a VBUS trace by width.
@@ -5581,7 +5546,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "voltage-clearance-readiness");
+        assert_eq!(violations[0].check(), "voltage-clearance-readiness");
     }
 
     /// Allow tightly spaced ordinary GPIO traces and a more widely separated mains and ground
@@ -5671,7 +5636,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "sensitive-net-spacing-readiness");
+        assert_eq!(violations[0].check(), "sensitive-net-spacing-readiness");
     }
 
     /// Ignore the close GPIO neighbor of an antenna and the distant switching node beside a
@@ -5753,7 +5718,7 @@ mod tests {
         let violations = sensitive_return_readiness(&board, &[], &crate::scalar::scalar("0.30"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "sensitive-return-readiness");
+        assert_eq!(violations[0].check(), "sensitive-return-readiness");
     }
 
     /// Accept the ground trace beside the ADC input and ignore the isolated ordinary GPIO
@@ -5816,7 +5781,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "rf-keepout-readiness");
+        assert_eq!(violations[0].check(), "rf-keepout-readiness");
     }
 
     /// Allow nearby ground and a GPIO trace beyond the antenna keepout.
@@ -5896,7 +5861,7 @@ mod tests {
         let violations = rf_via_fence_readiness(&board, &[], &crate::scalar::scalar("0.60"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "rf-via-fence-readiness");
+        assert_eq!(violations[0].check(), "rf-via-fence-readiness");
     }
 
     /// Accept a ground via beside the antenna and leave a separate GPIO trace unguarded.
@@ -5956,7 +5921,7 @@ mod tests {
         let violations = chassis_stitching_readiness(&board, &[], &crate::scalar::scalar("0.50"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "chassis-stitching-readiness");
+        assert_eq!(violations[0].check(), "chassis-stitching-readiness");
     }
 
     /// Accept nearby grounding and skip ordinary signal copper.
@@ -6077,13 +6042,13 @@ mod tests {
     /// projection failure, in the original feature order.
     fn check_finger_markers(rows: Vec<crate::Violation>, check: &str) {
         assert_eq!(rows.len(), 3, "{rows:?}");
-        assert_eq!(rows[0].check, check);
-        assert_eq!(rows[0].locations, [[4.5, 9.5]]);
-        assert_eq!(rows[1].check, "geometry-uncertainty");
-        assert_eq!(rows[1].layers, ["F.Cu"]);
-        assert!(rows[1].locations.is_empty());
-        assert_eq!(rows[2].check, check);
-        assert_eq!(rows[2].locations, [[12.5, 9.5]]);
+        assert_eq!(rows[0].check(), check);
+        assert_eq!(rows[0].locations(), [[4.5, 9.5]]);
+        assert_eq!(rows[1].check(), "geometry-uncertainty");
+        assert_eq!(rows[1].layers(), ["F.Cu"]);
+        assert!(rows[1].locations().is_empty());
+        assert_eq!(rows[2].check(), check);
+        assert_eq!(rows[2].locations(), [[12.5, 9.5]]);
     }
 
     /// Preserve the two via warnings around an unrepresentable marker.
@@ -6117,8 +6082,8 @@ mod tests {
                 crate::test_support::deny_refinement();
                 let rows = review();
                 assert_eq!(rows.len(), 1);
-                assert_eq!(rows[0].check, "geometry-uncertainty");
-                assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                assert_eq!(rows[0].check(), "geometry-uncertainty");
+                assert!(rows[0].message().unwrap().contains("budget"));
             },
         );
         assert!(denied.result.is_err());
@@ -6138,7 +6103,7 @@ mod tests {
         let violations = gold_finger_readiness(&board, &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "gold-finger-readiness");
+        assert_eq!(violations[0].check(), "gold-finger-readiness");
     }
 
     /// Exclude an ordinary signal via and a contact pad from via review.
@@ -6218,11 +6183,10 @@ mod tests {
         let violations = gold_finger_edge_readiness(&board, &[], &crate::scalar::scalar("1.0"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "gold-finger-edge-readiness");
+        assert_eq!(violations[0].check(), "gold-finger-edge-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("bevel intent"))
         );
     }
@@ -6311,11 +6275,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "gold-finger-spacing-readiness");
+        assert_eq!(violations[0].check(), "gold-finger-spacing-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("contact pitch"))
         );
     }
@@ -6429,11 +6392,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "gold-finger-drill-keepout-readiness");
+        assert_eq!(violations[0].check(), "gold-finger-drill-keepout-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("no-drill finger plating"))
         );
     }
@@ -6537,11 +6499,10 @@ mod tests {
             component_edge_clearance_readiness(&board, &[], &crate::scalar::scalar("0.5"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "component-edge-clearance-readiness");
+        assert_eq!(violations[0].check(), "component-edge-clearance-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("depanelization"))
         );
     }
@@ -6592,7 +6553,7 @@ mod tests {
             component_edge_clearance_readiness(&board, &[], &crate::scalar::scalar("0.5"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].layers, vec!["F.Cu".to_string()]);
+        assert_eq!(violations[0].layers(), vec!["F.Cu".to_string()]);
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "component-edge clearance should reject interior rectangular-board pads before exact outline distance"
@@ -6628,11 +6589,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "component-hole-clearance-readiness");
+        assert_eq!(violations[0].check(), "component-hole-clearance-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("standoff"))
         );
     }
@@ -6695,11 +6655,13 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "connector-rework-clearance-readiness");
+        assert_eq!(
+            violations[0].check(),
+            "connector-rework-clearance-readiness"
+        );
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("rework access"))
         );
     }
@@ -6739,7 +6701,7 @@ mod tests {
         assert!(review("0.40").is_empty());
         let hits = review("0.10");
         assert_eq!(hits.len(), 1, "{hits:?}");
-        assert_eq!(hits[0].check, "connector-rework-clearance-readiness");
+        assert_eq!(hits[0].check(), "connector-rework-clearance-readiness");
     }
 
     /// Flag an exposed USB feature without a same-layer return.
@@ -6764,11 +6726,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "connector-return-path-readiness");
+        assert_eq!(violations[0].check(), "connector-return-path-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("ground return"))
         );
     }
@@ -6842,11 +6803,10 @@ mod tests {
         let violations = decoupling_proximity_readiness(&board, &[], &crate::scalar::scalar("1.0"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "decoupling-proximity-readiness");
+        assert_eq!(violations[0].check(), "decoupling-proximity-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("decoupling capacitor loop"))
         );
     }
@@ -6921,11 +6881,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "esd-protection-readiness");
+        assert_eq!(violations[0].check(), "esd-protection-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("ESD"))
         );
     }
@@ -6979,11 +6938,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "switch-node-keepout-readiness");
+        assert_eq!(violations[0].check(), "switch-node-keepout-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("EMI"))
         );
     }
@@ -7035,8 +6993,8 @@ mod tests {
         let violations = testpoint_coverage_readiness(&board, &ipc_points, &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "testpoint-coverage-readiness");
-        assert_eq!(violations[0].layers, vec!["VBUS"]);
+        assert_eq!(violations[0].check(), "testpoint-coverage-readiness");
+        assert_eq!(violations[0].layers(), vec!["VBUS"]);
     }
 
     /// Match the lower-case IPC name to VBUS and leave the uncovered indicator net clear.
@@ -7103,7 +7061,7 @@ mod tests {
         let violations = testpoint_coverage_readiness(&board, &points, &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].layers, vec!["VDD_MISSING"]);
+        assert_eq!(violations[0].layers(), vec!["VDD_MISSING"]);
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "testpoint coverage should stay bounded on sparse critical-net sets"
@@ -7166,7 +7124,7 @@ mod tests {
         );
         let messages = violations
             .iter()
-            .filter_map(|violation| violation.message.as_deref())
+            .filter_map(|violation| violation.message())
             .collect::<Vec<_>>();
 
         assert!(
@@ -7303,7 +7261,7 @@ mod tests {
         );
         let messages = violations
             .iter()
-            .filter_map(|violation| violation.message.as_deref())
+            .filter_map(|violation| violation.message())
             .collect::<Vec<_>>();
 
         assert!(
@@ -7363,7 +7321,7 @@ mod tests {
         );
 
         assert!(violations.iter().any(|violation| {
-            violation.message.as_deref().is_some_and(|message| {
+            violation.message().is_some_and(|message| {
                 message.contains("access side is top")
                     && message.contains("KiCad pad/via copper is only on bottom")
             })
@@ -7408,7 +7366,7 @@ mod tests {
             &crate::scalar::scalar("1.0"),
         )
         .into_iter()
-        .filter_map(|violation| violation.message)
+        .filter_map(crate::Violation::into_message)
         .collect::<Vec<_>>();
 
         assert!(
@@ -7442,7 +7400,7 @@ mod tests {
         );
         let messages = violations
             .iter()
-            .filter_map(|violation| violation.message.as_deref())
+            .filter_map(|violation| violation.message())
             .collect::<Vec<_>>();
 
         assert!(
@@ -7589,7 +7547,7 @@ mod tests {
         );
         let messages = violations
             .iter()
-            .filter_map(|violation| violation.message.as_deref())
+            .filter_map(|violation| violation.message())
             .collect::<Vec<_>>();
 
         assert!(
@@ -7666,15 +7624,13 @@ mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("likely fiducial is"))
         }));
         assert!(violations.iter().any(|violation| {
-            violation.layers == vec!["B.Cu"]
+            violation.layers() == vec!["B.Cu"]
                 && violation
-                    .message
-                    .as_deref()
+                    .message()
                     .is_some_and(|message| message.contains("0 likely fiducial"))
         }));
     }
@@ -7734,11 +7690,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "local-fiducial-readiness");
+        assert_eq!(violations[0].check(), "local-fiducial-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("only 0 likely local fiducial"))
         );
     }
@@ -7794,7 +7749,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "dense-pad-escape-readiness");
+        assert_eq!(violations[0].check(), "dense-pad-escape-readiness");
     }
 
     /// Accept a row at unit pitch and a dense array with a via at its center.
@@ -7845,11 +7800,10 @@ mod tests {
         let violations = thermal_pad_via_readiness(&board, &[], &crate::scalar::scalar("2.0"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-pad-via-readiness");
+        assert_eq!(violations[0].check(), "thermal-pad-via-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("thermal via array"))
         );
     }
@@ -7876,11 +7830,10 @@ mod tests {
         let violations = thermal_copper_area_readiness(&board, &[], &crate::scalar::scalar("2.0"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-copper-area-readiness");
+        assert_eq!(violations[0].check(), "thermal-copper-area-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("heat spreading"))
         );
     }
@@ -7917,11 +7870,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "hot-component-spacing-readiness");
+        assert_eq!(violations[0].check(), "hot-component-spacing-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("derating"))
         );
     }
@@ -7978,11 +7930,13 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-mechanical-keepout-readiness");
+        assert_eq!(
+            violations[0].check(),
+            "thermal-mechanical-keepout-readiness"
+        );
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("heatsink"))
         );
     }
@@ -8043,7 +7997,7 @@ mod tests {
         let violations = return_path_readiness(&board, &crate::scalar::scalar("0.50"), &[]);
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "return-path-readiness");
+        assert_eq!(violations[0].check(), "return-path-readiness");
     }
 
     /// Accept a grounded transition and skip ordinary signal vias.
@@ -8205,7 +8159,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "different-net-spacing");
+        assert_eq!(violations[0].check(), "different-net-spacing");
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "different-net spacing should use native envelopes before exact pair checks"
@@ -8254,8 +8208,8 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "drill-to-copper-clearance");
-        assert_eq!(violations[0].locations, [[0.5, 0.18]]);
+        assert_eq!(violations[0].check(), "drill-to-copper-clearance");
+        assert_eq!(violations[0].locations(), [[0.5, 0.18]]);
     }
 
     /// Require the drill crossing a back trace to be reported only when that layer is
@@ -8350,7 +8304,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].locations, [[0.0, 0.0]]);
+        assert_eq!(violations[0].locations(), [[0.0, 0.0]]);
 
         let mut close = sidecar_drills;
         close[0].location[1] = crate::scalar::scalar("0.25");
@@ -8364,10 +8318,10 @@ mod tests {
         assert_eq!(both.len(), 2, "{both:?}");
         assert!(
             both.iter()
-                .all(|hit| hit.check == "drill-to-copper-clearance")
+                .all(|hit| hit.check() == "drill-to-copper-clearance")
         );
-        assert_eq!(both[0].locations, [[0.0, 0.0]]);
-        assert_eq!(both[1].locations, [[1.2, 0.25]]);
+        assert_eq!(both[0].locations(), [[0.0, 0.0]]);
+        assert_eq!(both[1].locations(), [[1.2, 0.25]]);
     }
 
     /// Exempt a plated drill passing through copper assigned to the same ground net.
@@ -8430,7 +8384,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "drill-to-copper-clearance");
+        assert_eq!(violations[0].check(), "drill-to-copper-clearance");
     }
 
     /// Separate the slightly larger binary64 spacing from exact tangency and an overlap too
@@ -8473,8 +8427,8 @@ mod tests {
         pair[1].location[0] = tangent - crate::scalar::scalar("1e-20");
         let overlap = drill_spacing(&pair, &[], &crate::Scalar::zero());
         assert_eq!(overlap.len(), 1, "{overlap:?}");
-        assert_eq!(overlap[0].check, "drill-spacing");
-        assert_eq!(overlap[0].locations, [[0.0, 0.0], [0.4, 0.0]]);
+        assert_eq!(overlap[0].check(), "drill-spacing");
+        assert_eq!(overlap[0].locations(), [[0.0, 0.0], [0.4, 0.0]]);
     }
 
     /// Require all three unordered pairs when the two outer holes and the intervening drill
@@ -8559,8 +8513,8 @@ mod tests {
         assert!(compare("0.02").is_empty());
         let rows = compare("0.019999999999999999999");
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "drill-table-consistency");
-        assert_eq!(rows[0].layers, ["KiCad drills", "Excellon drills"]);
+        assert_eq!(rows[0].check(), "drill-table-consistency");
+        assert_eq!(rows[0].layers(), ["KiCad drills", "Excellon drills"]);
     }
 
     /// Require both conflicts when Excellon differs from the board and the IPC record.
@@ -8644,13 +8598,7 @@ mod tests {
         let violations = drill_spacing(&drills, &[], &crate::scalar::scalar("0.20"));
 
         assert_eq!(violations.len(), 1);
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("below clearance")
-        );
+        assert!(violations[0].message().unwrap().contains("below clearance"));
     }
 
     /// Retain both markers when a plated board drill and an Excellon hit violate spacing.
@@ -8682,7 +8630,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].locations.len(), 2);
+        assert_eq!(violations[0].locations().len(), 2);
     }
 
     /// Fail the left-edge clearance when the bore leaves about 0.20 against a minimum of 0.25.
@@ -8710,7 +8658,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-drill-clearance");
+        assert_eq!(violations[0].check(), "board-outline-drill-clearance");
     }
 
     /// Allow a drill a full unit inside the left edge with ample room for its keepout.
@@ -8815,7 +8763,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].locations, vec![[0.449, 5.0]]);
+        assert_eq!(violations[0].locations(), vec![[0.449, 5.0]]);
     }
 
     /// Keep both source labels on each of the board and sidecar hits near opposite edges.
@@ -8854,7 +8802,7 @@ mod tests {
         assert_eq!(violations.len(), 2);
         for violation in &violations {
             assert_eq!(
-                violation.layers,
+                violation.layers(),
                 vec![
                     "KiCad + Excellon drills".to_string(),
                     "KiCad Edge.Cuts".to_string()
@@ -8864,12 +8812,12 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.locations == vec![[0.2, 5.0]])
+                .any(|violation| violation.locations() == vec![[0.2, 5.0]])
         );
         assert!(
             violations
                 .iter()
-                .any(|violation| violation.locations == vec![[9.6, 5.0]])
+                .any(|violation| violation.locations() == vec![[9.6, 5.0]])
         );
     }
 
@@ -8916,9 +8864,9 @@ mod tests {
         };
         let hits = inspect("0");
         assert_eq!(hits.len(), 1, "{hits:?}");
-        assert_eq!(hits[0].check, "board-outline-drill-clearance");
-        assert_eq!(hits[0].locations, [[0.3499, 5.0]]);
-        assert!(!hits[0].polygons.is_empty());
+        assert_eq!(hits[0].check(), "board-outline-drill-clearance");
+        assert_eq!(hits[0].locations(), [[0.3499, 5.0]]);
+        assert!(!hits[0].polygons().is_empty());
         assert!(inspect("1.0e-4").is_empty());
     }
 
@@ -8947,7 +8895,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].locations, vec![[9.8, 5.0]]);
+        assert_eq!(violations[0].locations(), vec![[9.8, 5.0]]);
     }
 
     /// A clockwise outline still exposes the same single left-edge intrusion.
@@ -9059,7 +9007,7 @@ mod tests {
         let violations = castellation_intent(&board, &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "castellation-intent");
+        assert_eq!(violations[0].check(), "castellation-intent");
     }
 
     /// Ignore an inset plated drill and a nonplated hole cutting across the edge.
@@ -9111,7 +9059,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "castellation-hole-readiness");
+        assert_eq!(violations[0].check(), "castellation-hole-readiness");
     }
 
     /// Clear a large edge drill and two smaller holes excluded by inset or lack of plating.
@@ -9195,7 +9143,7 @@ mod tests {
         let violations = drill_spacing(&rectangular_slots, &[], &crate::scalar::scalar("0.30"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "drill-spacing");
+        assert_eq!(violations[0].check(), "drill-spacing");
     }
 
     /// Report artwork and supplied drills separately while excluding a distant board hole.
@@ -9272,9 +9220,10 @@ mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].check, "panelization-clearance",
+            violations[0].check(),
+            "panelization-clearance",
             "{:?}",
-            violations[0].message
+            violations[0].message()
         );
     }
 
@@ -9307,9 +9256,10 @@ mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].check, "panelization-clearance",
+            violations[0].check(),
+            "panelization-clearance",
             "{:?}",
-            violations[0].message
+            violations[0].message()
         );
     }
 
@@ -9430,7 +9380,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].layers, vec!["B.Cu", "F.Cu"]);
+        assert_eq!(violations[0].layers(), vec!["B.Cu", "F.Cu"]);
     }
 
     /// Find the added bottom neighbor among two sparse fields of 400 features.
@@ -9725,7 +9675,7 @@ mod tests {
         let violations = ipc356_coverage(&board, &points, &crate::scalar::scalar("0.1"));
 
         assert_eq!(violations.len(), 1);
-        assert!(violations[0].message.as_deref().unwrap().contains("J1.2"));
+        assert!(violations[0].message().unwrap().contains("J1.2"));
     }
 
     /// Match the nearby ground pad among 2,000 distant pads within the two-second fixture
@@ -9808,7 +9758,7 @@ mod tests {
         let violations = ipc356_drill_diameter(&board, &points, &crate::scalar::scalar("0.05"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "ipc356-drill-diameter");
+        assert_eq!(violations[0].check(), "ipc356-drill-diameter");
     }
 
     /// Accept the nearby record when its diameter differs by only 0.01 within the 0.05

@@ -288,7 +288,9 @@ fn main() {
                 completed += 1;
                 let mut finding_counts = BTreeMap::<String, usize>::new();
                 for violation in &report.drc.violations {
-                    *finding_counts.entry(violation.check.clone()).or_default() += 1;
+                    *finding_counts
+                        .entry(violation.check().to_owned())
+                        .or_default() += 1;
                 }
                 snapshots.push(serde_json::json!({
                     "board": slug,

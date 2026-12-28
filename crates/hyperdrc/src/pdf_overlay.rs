@@ -43,7 +43,7 @@ pub fn report_to_pdf(report: &Report) -> Result<Vec<u8>, ReviewError> {
     content.push_str("q\n");
     content.push_str("0.8 w\n");
     for violation in &report.violations {
-        let style = style_for(violation.severity);
+        let style = style_for(violation.severity());
         content.push_str(&format!(
             "{:.3} {:.3} {:.3} rg {:.3} {:.3} {:.3} RG\n",
             style.fill[0],
@@ -53,10 +53,10 @@ pub fn report_to_pdf(report: &Report) -> Result<Vec<u8>, ReviewError> {
             style.stroke[1],
             style.stroke[2]
         ));
-        for polygon in &violation.polygons {
+        for polygon in violation.polygons() {
             append_polygon(&mut content, polygon, bounds);
         }
-        for location in &violation.locations {
+        for location in violation.locations() {
             let [x, y] = map_point(*location, bounds);
             append_circle(&mut content, x, y, marker_radius);
         }
@@ -272,11 +272,15 @@ mod tests {
     #[test]
     fn asymmetric_triangle_uses_board_axes() {
         let mut report = crate::report::review_fixture();
-        report.violations[0].polygons.push(ViolationPolygon {
-            area: 322.58,
-            exterior: vec![[0., 0.], [25.4, 0.], [25.4, 25.4]],
-            holes: vec![],
-        });
+        report.violations[0] = crate::report::review_fixture_finding(
+            "first",
+            vec![ViolationPolygon {
+                area: 322.58,
+                exterior: vec![[0., 0.], [25.4, 0.], [25.4, 25.4]],
+                holes: vec![],
+            }],
+            vec![[2., 3.]],
+        );
         let pdf = report_to_pdf(&report).unwrap();
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("36.000 36.000 m\n108.000 36.000 l\n108.000 108.000 l"));
@@ -296,7 +300,11 @@ mod tests {
     #[test]
     fn finite_endpoints_can_exceed_page_arithmetic() {
         let mut report = crate::report::review_fixture();
-        report.violations[0].locations = vec![[f64::MAX, 0.], [-f64::MAX, 0.]];
+        report.violations[0] = crate::report::review_fixture_finding(
+            "first",
+            vec![],
+            vec![[f64::MAX, 0.], [-f64::MAX, 0.]],
+        );
         assert!(matches!(
             report_to_pdf(&report),
             Err(crate::report::ReviewError::OutOfRange { .. })

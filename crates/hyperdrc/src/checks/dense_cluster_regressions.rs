@@ -121,7 +121,7 @@ fn unknown_zero() -> Scalar {
 /// Require exactly one explicit geometry uncertainty.
 fn uncertain(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
+    assert_eq!(findings[0].check(), "geometry-uncertainty", "{findings:?}");
 }
 /// Apply the same projection and pitch controls to each rule.
 macro_rules! cluster {
@@ -178,7 +178,7 @@ fn finite_passes_and_findings_remain_distinct() {
             &Scalar::one(),
         );
         assert_eq!(findings.len(), 1, "{rule:?}: {findings:?}");
-        assert_eq!(findings[0].check, rule.check());
+        assert_eq!(findings[0].check(), rule.check());
     }
 }
 /// A tie at the second target cannot certify an exact count of one.
@@ -238,7 +238,7 @@ fn fiducial_minimum_dimension_is_native_below_a_float_ulp() {
     }
     let findings = Rule::Fiducial.run(&board, &Scalar::one(), &Scalar::one());
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, Rule::Fiducial.check());
+    assert_eq!(findings[0].check(), Rule::Fiducial.check());
 }
 /// Preserve uncertainty at the inclusive lower dimension limit.
 #[test]
@@ -317,14 +317,8 @@ fn other_layer_fiducial_does_not_require_a_matching_certificate() {
     board.copper[16].layer = "B.Cu".into();
     let findings = Rule::Fiducial.run(&board, &Scalar::one(), &Scalar::one());
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, Rule::Fiducial.check());
-    assert!(
-        findings[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("only 1 likely")
-    );
+    assert_eq!(findings[0].check(), Rule::Fiducial.check());
+    assert!(findings[0].message().unwrap().contains("only 1 likely"));
 }
 /// Check aspect constraints even when equal extents cannot be ordered.
 #[test]
@@ -344,7 +338,7 @@ fn certified_fiducial_exclusion_wins_after_unknown_dimension() {
     board.copper[16].region = native_rectangle(scalar("0.5") + unknown_zero(), Scalar::from(10));
     let findings = Rule::Fiducial.run(&board, &Scalar::one(), &Scalar::one());
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, Rule::Fiducial.check());
+    assert_eq!(findings[0].check(), Rule::Fiducial.check());
 }
 /// Center-only pitch and support checks do not need named pad copper.
 #[test]
@@ -368,14 +362,8 @@ fn a_dense_pitch_witness_survives_unknown_minimum_order() {
         board.copper[0].location[0] += unknown_zero();
         let findings = rule.run(&board, &Scalar::from(2), &Scalar::one());
         assert_eq!(findings.len(), 1, "{rule:?}: {findings:?}");
-        assert_eq!(findings[0].check, rule.check());
-        assert!(
-            findings[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("certified pitch")
-        );
+        assert_eq!(findings[0].check(), rule.check());
+        assert!(findings[0].message().unwrap().contains("certified pitch"));
     }
 }
 /// Retain candidates with missing shape evidence for required gap queries.
@@ -405,14 +393,8 @@ fn certified_bad_pairs_survive_unavailable_optional_minima() {
             .with_exact_construction_error("optional minimum candidate");
         let findings = rule.run(&board, &Scalar::one(), &Scalar::one());
         assert_eq!(findings.len(), 1, "{rule:?}: {findings:?}");
-        assert_eq!(findings[0].check, rule.check());
-        assert!(
-            findings[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("certified pad")
-        );
+        assert_eq!(findings[0].check(), rule.check());
+        assert!(findings[0].message().unwrap().contains("certified pad"));
     }
 }
 /// A valid empty shape contributes no candidate boundary distance.
@@ -434,7 +416,7 @@ fn negative_search_radius_cannot_become_a_positive_match() {
             assert!(findings.is_empty());
         } else {
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].check, rule.check());
+            assert_eq!(findings[0].check(), rule.check());
         }
     }
 }
@@ -519,7 +501,7 @@ fn cluster_uncertainty_blocks_readiness_receipts() {
             crate::CheckExecutionStatus::Uncertain
         );
         assert_eq!(coverage.blocking_count(), 1);
-        assert_eq!(findings[0].layers, [board.source]);
+        assert_eq!(findings[0].layers(), [board.source]);
     }
 }
 /// Keep source indices under unknown stored bounds, query bounds and huge radii.
@@ -624,10 +606,10 @@ fn dense_independent_layer_survives_marker_failure() {
         let findings = rule.run(&board, &Scalar::one(), &Scalar::one());
         assert_eq!(findings.len(), 2, "{rule:?}: {findings:?}");
         uncertain(&findings[..1]);
-        assert_eq!(findings[0].layers, [board.source]);
-        assert_eq!(findings[1].check, rule.check());
-        assert_eq!(findings[1].layers[0], "F.Cu");
-        assert_eq!(findings[1].locations.last(), Some(&[0.0, 0.0]));
+        assert_eq!(findings[0].layers(), [board.source]);
+        assert_eq!(findings[1].check(), rule.check());
+        assert_eq!(findings[1].layers()[0], "F.Cu");
+        assert_eq!(findings[1].locations().last(), Some(&[0.0, 0.0]));
     }
 }
 
@@ -647,8 +629,8 @@ fn dense_independent_registration_excludes_ambiguous_layer() {
     let findings = Rule::Fiducial.run(&board, &Scalar::one(), &Scalar::one());
     assert_eq!(findings.len(), 2, "{findings:?}");
     uncertain(&findings[..1]);
-    assert_eq!(findings[1].check, Rule::Fiducial.check());
-    assert_eq!(findings[1].layers, ["F.Cu"]);
+    assert_eq!(findings[1].check(), Rule::Fiducial.check());
+    assert_eq!(findings[1].layers(), ["F.Cu"]);
 }
 
 /// An unresolved search-radius tie between two eligible vias must
@@ -665,7 +647,7 @@ fn dense_independent_vias_survive_unknown_search_radius() {
     assert_eq!(findings.len(), 3, "{findings:?}");
     uncertain(&findings[1..2]);
     for (i, x) in [(0, 0.5), (2, -0.5)] {
-        assert_eq!(findings[i].check, Rule::ViaSpacing.check());
-        assert_eq!(findings[i].locations[1], [x, 0.0]);
+        assert_eq!(findings[i].check(), Rule::ViaSpacing.check());
+        assert_eq!(findings[i].locations()[1], [x, 0.0]);
     }
 }

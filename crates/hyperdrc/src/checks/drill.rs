@@ -926,7 +926,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "drill-to-copper-clearance");
+        assert_eq!(violations[0].check(), "drill-to-copper-clearance");
     }
 
     /// A non-plated sidecar drill intersects the selected signal segment.
@@ -944,7 +944,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "drill-to-copper-clearance");
+        assert_eq!(violations[0].check(), "drill-to-copper-clearance");
     }
 
     /// Exercise the known-net exemption and the independent layer filter.
@@ -1026,7 +1026,7 @@ mod tests {
         let violations = super::drill_spacing(&drills, &[], &crate::scalar::scalar("0.20"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "drill-spacing");
+        assert_eq!(violations[0].check(), "drill-spacing");
     }
 
     /// Require one close pair despite 2,000 distant holes and bound review time.
@@ -1107,8 +1107,8 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-drill-clearance");
-        assert_eq!(violations[0].locations, vec![[0.35, 50.0]]);
+        assert_eq!(violations[0].check(), "board-outline-drill-clearance");
+        assert_eq!(violations[0].locations(), vec![[0.35, 50.0]]);
     }
 
     /// Require both comparisons through the intermediate Excellon hit.
@@ -1129,7 +1129,7 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .all(|violation| violation.check == "drill-table-consistency")
+                .all(|violation| violation.check() == "drill-table-consistency")
         );
     }
 

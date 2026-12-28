@@ -29,13 +29,12 @@ fn thermal_pad_paste_windowpane_readiness_reports_single_large_aperture() {
 
     assert_eq!(violations.len(), 1);
     assert_eq!(
-        violations[0].check,
+        violations[0].check(),
         "thermal-pad-paste-windowpane-readiness"
     );
     assert!(
         violations[0]
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|message| message.contains("windowpane"))
     );
 }
@@ -127,11 +126,13 @@ fn paste_aperture_aspect_ratio_readiness_reports_long_sliver_apertures() {
     );
 
     assert_eq!(violations.len(), 1);
-    assert_eq!(violations[0].check, "paste-aperture-aspect-ratio-readiness");
+    assert_eq!(
+        violations[0].check(),
+        "paste-aperture-aspect-ratio-readiness"
+    );
     assert!(
         violations[0]
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|message| message.contains("stencil release"))
     );
 }
@@ -150,11 +151,10 @@ fn stencil_area_ratio_readiness_reports_low_area_ratio_apertures() {
     );
 
     assert_eq!(violations.len(), 1);
-    assert_eq!(violations[0].check, "stencil-area-ratio-readiness");
+    assert_eq!(violations[0].check(), "stencil-area-ratio-readiness");
     assert!(
         violations[0]
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|message| message.contains("area ratio"))
     );
 }
@@ -228,11 +228,10 @@ fn tombstone_paste_imbalance_readiness_reports_neighboring_pad_imbalance() {
     );
 
     assert_eq!(violations.len(), 1);
-    assert_eq!(violations[0].check, "tombstone-paste-imbalance-readiness");
+    assert_eq!(violations[0].check(), "tombstone-paste-imbalance-readiness");
     assert!(
         violations[0]
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|message| message.contains("tombstoning"))
     );
 }
@@ -383,11 +382,10 @@ fn paste_via_exposure_readiness_reports_paste_over_via_drill() {
     );
 
     assert_eq!(violations.len(), 1);
-    assert_eq!(violations[0].check, "paste-via-exposure-readiness");
+    assert_eq!(violations[0].check(), "paste-via-exposure-readiness");
     assert!(
         violations[0]
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|message| message.contains("solder wicking"))
     );
 }

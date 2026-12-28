@@ -153,7 +153,7 @@ impl ReleaseReport {
             .drc
             .violations
             .iter()
-            .filter(|violation| violation.severity == Severity::Error)
+            .filter(|violation| violation.severity() == Severity::Error)
             .count();
         if drc_errors != 0 {
             blockers.push(ReleaseBlocker::DrcErrors(drc_errors));

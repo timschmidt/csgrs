@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC finding access (2026-12-28)
+
+Read `Violation` through methods with the former field names. For
+example, change `finding.check` to `finding.check()` and
+`finding.message.as_deref()` to `finding.message()`. The text and
+collection accessors borrow strings and slices. `severity()`,
+`island_index()` and `total_area()` return values. Use
+`into_message()` to take the diagnostic and discard the finding.
+
+Construct edited evidence with `Violation::new`. Apply `with_subjects`
+before binding policy and release digests. Use `promote_to_error()`
+when a release policy escalates a warning, then compute the summary.
+The method returns whether it promoted a warning. It preserves the
+bound digest and waiver ID. See [finding identity and review](../crates/hyperdrc/README.md#finding-identity-and-review).
+
+Existing valid report bytes, key definitions and check implementation
+versions are unchanged. Rebuild any report that previously relied on
+editing a finished finding in place. Such edits could leave stale
+totals and IDs and suppress a changed finding with an earlier waiver.
+
 ## HyperDRC finding identity (2026-12-28)
 
 Regenerate baselines, waiver stubs, evidence files and any releases

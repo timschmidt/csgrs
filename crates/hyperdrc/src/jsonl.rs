@@ -136,10 +136,10 @@ mod tests {
         assert_eq!(records[3]["kind"], "violation");
         assert_eq!(records[3]["waived"], false);
         assert!(records[3].get("geometry_hash").is_none());
-        assert_eq!(records[3]["violation"]["id"], report.violations[0].id);
+        assert_eq!(records[3]["violation"]["id"], report.violations[0].id());
         assert_eq!(
             records[3]["violation"]["evidence_id"],
-            report.violations[0].evidence_id
+            report.violations[0].evidence_id()
         );
         assert_eq!(records[3]["violation"]["locations"][0][0], 4.0);
         assert_eq!(records[4]["kind"], "violation");
@@ -147,11 +147,11 @@ mod tests {
         assert!(records[4].get("geometry_hash").is_none());
         assert_eq!(
             records[4]["violation"]["id"],
-            report.waived_violations[0].id
+            report.waived_violations[0].id()
         );
         assert_eq!(
             records[4]["violation"]["evidence_id"],
-            report.waived_violations[0].evidence_id
+            report.waived_violations[0].evidence_id()
         );
     }
 
@@ -162,7 +162,14 @@ mod tests {
         let lines = report_to_jsonl(&report).unwrap();
         let header: Value = serde_json::from_str(lines.lines().next().unwrap()).unwrap();
         assert_eq!(header["coverage"]["checks"][2]["reason"], "missing stackup");
-        report.violations[0].total_area = f64::INFINITY;
+        let overflow = [f64::MAX; 2].map(|area| crate::report::ViolationPolygon {
+            area,
+            exterior: vec![],
+            holes: vec![],
+        });
+        report.violations[0] =
+            crate::report::review_fixture_finding("first", overflow.into(), vec![[2., 3.]]);
+        assert_eq!(report.violations[0].total_area(), f64::INFINITY);
         assert!(report_to_jsonl(&report).is_err());
     }
 }

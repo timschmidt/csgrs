@@ -80,14 +80,17 @@ fn cover_reservation_is_fallible_and_retryable() {
         assert!(run(false).is_empty());
         let rows = run(true);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].check, "geometry-uncertainty");
-        assert_eq!(rows[0].layers, if paste { ["P", "C"] } else { ["C", "M"] });
-        let reason = rows[0].message.as_deref().unwrap();
+        assert_eq!(rows[0].check(), "geometry-uncertainty");
+        assert_eq!(
+            rows[0].layers(),
+            if paste { ["P", "C"] } else { ["C", "M"] }
+        );
+        let reason = rows[0].message().unwrap();
         assert!(
             reason.contains("coverage-components") && reason.contains("reservation"),
             "{reason}"
         );
-        assert!(rows[0].locations.is_empty() && rows[0].polygons.is_empty());
+        assert!(rows[0].locations().is_empty() && rows[0].polygons().is_empty());
         assert!(run(false).is_empty());
     }
 }
@@ -202,14 +205,14 @@ fn spatial_denial(bytes: usize, ordinal: usize, operation: &str) {
     let rows = run(true);
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
-    assert_eq!(row.check, "geometry-uncertainty");
-    assert_eq!(row.layers, ["P", "C"]);
-    let reason = row.message.as_deref().unwrap();
+    assert_eq!(row.check(), "geometry-uncertainty");
+    assert_eq!(row.layers(), ["P", "C"]);
+    let reason = row.message().unwrap();
     assert!(
         reason.contains(operation) && reason.contains("reservation"),
         "{reason}"
     );
-    assert!(row.locations.is_empty() && row.polygons.is_empty());
+    assert!(row.locations().is_empty() && row.polygons().is_empty());
     assert!(run(false).is_empty());
 }
 
@@ -251,25 +254,19 @@ fn drill_bounds_reject_denial() {
     let run = || drill_spacing(&drills, &extra, &Scalar::zero());
     let control = run();
     assert_eq!(control.len(), 1);
-    assert_eq!(control[0].check, "drill-spacing");
-    assert_eq!(control[0].locations, [[0., 0.], [1., 0.]]);
+    assert_eq!(control[0].check(), "drill-spacing");
+    assert_eq!(control[0].locations(), [[0., 0.], [1., 0.]]);
     DENY_MATCH.set((37 * size_of::<Option<Rect<f64>>>(), 1));
     let rejected = run();
     assert_eq!(DENY_MATCH.replace((0, 0)).1, 0);
     assert_eq!(rejected.len(), 1);
-    assert_eq!(rejected[0].check, "geometry-uncertainty");
-    assert_eq!(rejected[0].layers, ["drills"]);
-    assert!(
-        rejected[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("spatial-bounds")
-    );
+    assert_eq!(rejected[0].check(), "geometry-uncertainty");
+    assert_eq!(rejected[0].layers(), ["drills"]);
+    assert!(rejected[0].message().unwrap().contains("spatial-bounds"));
     let retry = run();
     assert_eq!(retry.len(), 1);
-    assert_eq!(retry[0].check, control[0].check);
-    assert_eq!(retry[0].locations, control[0].locations);
+    assert_eq!(retry[0].check(), control[0].check());
+    assert_eq!(retry[0].locations(), control[0].locations());
 }
 
 /// Deny growth after eight independent uncovered components. The
@@ -287,27 +284,21 @@ fn residual_shapes_reject_denial() {
         || paste_overhang_from_features("P", &subject, "C", [], &Scalar::zero(), &Scalar::zero());
     let control = run();
     assert_eq!(control.len(), 1);
-    assert_eq!(control[0].check, "paste-aperture-overhang");
-    assert_eq!(control[0].polygons.len(), 9);
+    assert_eq!(control[0].check(), "paste-aperture-overhang");
+    assert_eq!(control[0].polygons().len(), 9);
     DENY_MATCH.set((16 * size_of::<ViolationPolygon>(), 1));
     let rejected = run();
     assert_eq!(DENY_MATCH.replace((0, 0)).1, 0);
     assert_eq!(rejected.len(), 1);
-    assert_eq!(rejected[0].check, "geometry-uncertainty");
-    assert_eq!(rejected[0].layers, ["P", "C"]);
-    assert!(
-        rejected[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("material-shapes")
-    );
-    assert!(rejected[0].polygons.is_empty());
+    assert_eq!(rejected[0].check(), "geometry-uncertainty");
+    assert_eq!(rejected[0].layers(), ["P", "C"]);
+    assert!(rejected[0].message().unwrap().contains("material-shapes"));
+    assert!(rejected[0].polygons().is_empty());
     let retry = run();
     assert_eq!(retry.len(), 1);
-    assert_eq!(retry[0].check, control[0].check);
-    assert_eq!(retry[0].polygons.len(), 9);
-    for (a, b) in retry[0].polygons.iter().zip(&control[0].polygons) {
+    assert_eq!(retry[0].check(), control[0].check());
+    assert_eq!(retry[0].polygons().len(), 9);
+    for (a, b) in retry[0].polygons().iter().zip(control[0].polygons()) {
         assert_eq!(a.area, 16.);
         assert_eq!(a.exterior, b.exterior);
         assert!(a.holes.is_empty());
@@ -329,31 +320,30 @@ fn native_profiles_reject_denial() {
     let control = run();
     assert_eq!(control.len(), 2);
     for (i, row) in control.iter().enumerate() {
-        assert_eq!(row.island_index, Some(i));
-        assert_eq!(row.check, "paste-aperture-spacing");
-        assert_eq!(row.polygons.len(), 1);
-        assert_eq!(row.polygons[0].area, 16.);
+        assert_eq!(row.island_index(), Some(i));
+        assert_eq!(row.check(), "paste-aperture-spacing");
+        assert_eq!(row.polygons().len(), 1);
+        assert_eq!(row.polygons()[0].area, 16.);
     }
     DENY_LARGE.set(true);
     let rejected = run();
     assert!(!DENY_LARGE.replace(false));
     assert_eq!(rejected.len(), 1);
-    assert_eq!(rejected[0].check, "geometry-uncertainty");
-    assert_eq!(rejected[0].layers, ["P"]);
+    assert_eq!(rejected[0].check(), "geometry-uncertainty");
+    assert_eq!(rejected[0].layers(), ["P"]);
     assert!(
-        rejected[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("native-profiles"),
+        rejected[0].message().unwrap().contains("native-profiles"),
         "{rejected:?}"
     );
     let retry = run();
     assert_eq!(retry.len(), 2);
     for (actual, expected) in retry.iter().zip(&control) {
-        assert_eq!(actual.check, expected.check);
-        assert_eq!(actual.island_index, expected.island_index);
-        assert_eq!(actual.polygons[0].exterior, expected.polygons[0].exterior);
+        assert_eq!(actual.check(), expected.check());
+        assert_eq!(actual.island_index(), expected.island_index());
+        assert_eq!(
+            actual.polygons()[0].exterior,
+            expected.polygons()[0].exterior
+        );
     }
 }
 
@@ -649,16 +639,16 @@ fn density_denial(bytes: usize, operation: &str) {
     assert_eq!(DENY_MATCH.replace((0, 0)).1, 0);
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
-    assert_eq!(row.check, "geometry-uncertainty");
+    assert_eq!(row.check(), "geometry-uncertainty");
     assert_eq!(
-        row.layers,
+        row.layers(),
         layers
             .iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>()
     );
-    assert!(row.locations.is_empty() && row.polygons.is_empty());
-    let reason = row.message.as_deref().unwrap();
+    assert!(row.locations().is_empty() && row.polygons().is_empty());
+    let reason = row.message().unwrap();
     assert!(
         reason.contains(operation) && reason.contains("reservation"),
         "{reason}"
@@ -710,21 +700,15 @@ fn density_findings_reject_denial() {
     assert_eq!(warm.len(), 8);
     assert!(
         warm.iter()
-            .all(|row| row.check == "local-copper-density-readiness")
+            .all(|row| row.check() == "local-copper-density-readiness")
     );
     DENY_MATCH.set((size_of_val(&warm[..]), 1));
     let rows = run();
     assert_eq!(DENY_MATCH.replace((0, 0)).1, 0);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].check, "geometry-uncertainty");
-    assert_eq!(rows[0].layers, ["A", "B"]);
-    assert!(
-        rows[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("density-grid-findings")
-    );
+    assert_eq!(rows[0].check(), "geometry-uncertainty");
+    assert_eq!(rows[0].layers(), ["A", "B"]);
+    assert!(rows[0].message().unwrap().contains("density-grid-findings"));
     assert_eq!(
         serde_json::to_vec(&run()).unwrap(),
         serde_json::to_vec(&warm).unwrap()

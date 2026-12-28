@@ -391,7 +391,7 @@ mod tests {
                 crate::test_support::deny_refinement();
                 assert!(matching_class_indexes_for_feature(&classes, &feature).is_err());
                 assert_eq!(
-                    net_class_region_diagnostics(&classes)[0].check,
+                    net_class_region_diagnostics(&classes)[0].check(),
                     "geometry-uncertainty"
                 );
             },

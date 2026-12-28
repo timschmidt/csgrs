@@ -52,7 +52,7 @@ fn unknown_zero() -> Scalar {
 /// Require exactly one uncertainty and exclude any simultaneous definite finding.
 fn uncertain(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
+    assert_eq!(findings[0].check(), "geometry-uncertainty", "{findings:?}");
 }
 /// Two unit holes separated by an edge gap of exactly one.
 fn pair() -> Vec<DrillFeature> {
@@ -72,7 +72,7 @@ fn unprojectable_ipc_record_cannot_shift_later_record_identity() {
     ];
     let findings = drill_table_consistency(&[], &extra, &points, &scalar("0.1"));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "drill-table-consistency");
+    assert_eq!(findings[0].check(), "drill-table-consistency");
     let isolated = drill_table_consistency(&[], &extra, &points[1..], &scalar("0.1"));
     assert_eq!(
         serde_json::to_value(findings).unwrap(),
@@ -99,7 +99,7 @@ fn huge_native_diameter_cannot_disappear_from_spacing_candidates() {
     ];
     let findings = drill_spacing(&drills, &[], &scalar("0.1"));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "drill-spacing");
+    assert_eq!(findings[0].check(), "drill-spacing");
 }
 
 /// Only report centers need finite coordinates when the limit exceeds binary64.
@@ -107,7 +107,7 @@ fn huge_native_diameter_cannot_disappear_from_spacing_candidates() {
 fn huge_native_spacing_does_not_require_finite_projection() {
     let findings = drill_spacing(&pair(), &[], &scalar("1e400"));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "drill-spacing");
+    assert_eq!(findings[0].check(), "drill-spacing");
 }
 
 /// Keep an undecided strict gap comparison visible at the exact threshold.
@@ -302,7 +302,7 @@ fn castellation_selection_uses_native_outline_independent_of_report_samples() {
         ));
         let findings = castellation_pitch_readiness(&board, &scalar("0.6"));
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "castellation-pitch-readiness");
+        assert_eq!(findings[0].check(), "castellation-pitch-readiness");
         let current = serde_json::to_value(findings).unwrap();
         if let Some(previous) = previous {
             assert_eq!(previous, current);
@@ -366,7 +366,7 @@ fn unresolved_drill_spacing_becomes_a_blocking_readiness_receipt() {
         crate::CheckExecutionStatus::Uncertain
     );
     assert_eq!(coverage.blocking_count(), 1);
-    assert_eq!(findings[0].layers, ["drills"]);
+    assert_eq!(findings[0].layers(), ["drills"]);
 }
 
 /// Place a unit square on the front layer, with a gold-finger net for
@@ -389,11 +389,12 @@ fn enclosed_pad(x: Scalar, clearance: Scalar) {
     let findings = super::drill::drill_to_copper_clearance(&model, &[], &clearance, &[], &0.into());
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(
-        findings[0].check, "drill-to-copper-clearance",
+        findings[0].check(),
+        "drill-to-copper-clearance",
         "{findings:?}"
     );
-    assert_eq!(findings[0].total_area, 1.);
-    assert_eq!(findings[0].layers, ["F.Cu"]);
+    assert_eq!(findings[0].total_area(), 1.);
+    assert_eq!(findings[0].layers(), ["F.Cu"]);
 }
 
 /// Overflow in a scheduling hint cannot abort exact intersection.
@@ -445,19 +446,16 @@ fn native_keepout_retains_independent_intersections() {
     model.copper = vec![finger(-1.), bad, finger(1.)];
     let findings = super::drill::drill_to_copper_clearance(&model, &[], &0.into(), &[], &0.into());
     assert_eq!(
-        findings
-            .iter()
-            .map(|v| v.check.as_str())
-            .collect::<Vec<_>>(),
+        findings.iter().map(|v| v.check()).collect::<Vec<_>>(),
         [
             "drill-to-copper-clearance",
             "geometry-uncertainty",
             "drill-to-copper-clearance"
         ]
     );
-    assert!(findings[1].message.as_deref().unwrap().contains("bad pad"));
-    assert_eq!(findings[0].total_area, 1.);
-    assert_eq!(findings[2].total_area, 1.);
+    assert!(findings[1].message().unwrap().contains("bad pad"));
+    assert_eq!(findings[0].total_area(), 1.);
+    assert_eq!(findings[2].total_area(), 1.);
 }
 
 /// A negative diameter cannot be rescued by a positive clearance.
@@ -497,8 +495,8 @@ fn native_keepout_gold_extreme_radius() {
     let findings =
         super::board::gold_finger_drill_keepout_readiness(&model, &[], &[], &scalar("1e400"));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "gold-finger-drill-keepout-readiness");
-    assert_eq!(findings[0].locations, [[0., 0.], [2., 0.]]);
+    assert_eq!(findings[0].check(), "gold-finger-drill-keepout-readiness");
+    assert_eq!(findings[0].locations(), [[0., 0.], [2., 0.]]);
 }
 
 /// The finger begins at 1.5. Decided equality counts as contact,
@@ -511,7 +509,7 @@ fn native_keepout_gold_requires_decided_contact() {
         |gap: Scalar| super::board::gold_finger_drill_keepout_readiness(&model, &[], &[], &gap);
     assert!(review(scalar("0.99999999999999999")).is_empty());
     assert_eq!(
-        review(1.into())[0].check,
+        review(1.into())[0].check(),
         "gold-finger-drill-keepout-readiness"
     );
     uncertain(&review(Scalar::one() + unknown_zero()));
@@ -551,7 +549,7 @@ fn native_drill_rule_requires_aspect_order() {
         &(Scalar::one() + unknown_zero()),
     );
     uncertain(&findings);
-    assert_eq!(findings[0].layers, ["drills"]);
+    assert_eq!(findings[0].layers(), ["drills"]);
 }
 
 /// Both nearest-anchor checks need a unique ordered choice or a
@@ -581,9 +579,9 @@ fn drill_spacing_orders_each_overlapping_pair_once_across_both_inputs() {
     let pairs = [(0, 3), (0, -3), (0, 1), (0, -2), (3, 1), (-3, -2), (1, -2)];
     assert_eq!(findings.len(), pairs.len());
     for (finding, (left, right)) in findings.iter().zip(pairs) {
-        assert_eq!(finding.check, "drill-spacing");
+        assert_eq!(finding.check(), "drill-spacing");
         assert_eq!(
-            finding.locations,
+            finding.locations(),
             [[f64::from(left), 0.0], [f64::from(right), 0.0]]
         );
     }
@@ -597,14 +595,11 @@ fn independent_drill_spacing_keeps_both_neighbors() {
     let holes = [0.into(), scalar("1e400"), 10.into()].map(|x| drill(x, 0.into(), 1.into()));
     let findings = drill_spacing(&holes, &holes, &0.into());
     assert_eq!(
-        findings
-            .iter()
-            .map(|v| v.check.as_str())
-            .collect::<Vec<_>>(),
+        findings.iter().map(|v| v.check()).collect::<Vec<_>>(),
         ["drill-spacing", "geometry-uncertainty", "drill-spacing"]
     );
-    assert_eq!(findings[0].locations, [[0., 0.]; 2]);
-    assert_eq!(findings[2].locations, [[10., 0.]; 2]);
+    assert_eq!(findings[0].locations(), [[0., 0.]; 2]);
+    assert_eq!(findings[2].locations(), [[10., 0.]; 2]);
 }
 
 /// Preserve source order in both comparison passes, including the
@@ -618,21 +613,24 @@ fn independent_drill_table_conflicts_survive_missing_order() {
     let findings = drill_table_consistency(&holes, &extra, &points, &1.into());
     assert_eq!(findings.len(), 2);
     for v in findings {
-        assert_eq!(v.check, "geometry-uncertainty")
+        assert_eq!(v.check(), "geometry-uncertainty")
     }
     extra[0].diameter = 3.into();
     extra[2].diameter = 3.into();
     let findings = drill_table_consistency(&holes, &extra, &points, &1.into());
     assert_eq!(findings.len(), 6);
     for row in findings.as_chunks::<3>().0 {
-        assert_eq!(row[0].check, "drill-table-consistency");
-        assert_eq!(row[0].locations, [[0., 0.]; 2]);
+        assert_eq!(row[0].check(), "drill-table-consistency");
+        assert_eq!(row[0].locations(), [[0., 0.]; 2]);
         uncertain(&row[1..2]);
-        assert_eq!(row[2].check, "drill-table-consistency");
-        assert_eq!(row[2].locations, [[20., 0.]; 2]);
+        assert_eq!(row[2].check(), "drill-table-consistency");
+        assert_eq!(row[2].locations(), [[20., 0.]; 2]);
     }
-    assert_eq!(findings[1].layers, ["KiCad drills", "Excellon drills"]);
-    assert_eq!(findings[4].layers, ["Excellon drills", "IPC-D-356 drills"]);
+    assert_eq!(findings[1].layers(), ["KiCad drills", "Excellon drills"]);
+    assert_eq!(
+        findings[4].layers(),
+        ["Excellon drills", "IPC-D-356 drills"]
+    );
 }
 
 /// All three plated holes lack a matching pad. The middle marker
@@ -646,14 +644,11 @@ fn independent_drill_plating_keeps_visible_holes() {
     );
     let findings = super::drill::plating_intent(&model, &[], &1.into());
     assert_eq!(
-        findings
-            .iter()
-            .map(|v| v.check.as_str())
-            .collect::<Vec<_>>(),
+        findings.iter().map(|v| v.check()).collect::<Vec<_>>(),
         ["plating-intent", "geometry-uncertainty", "plating-intent"]
     );
-    assert_eq!(findings[0].locations, [[0., 0.]]);
-    assert_eq!(findings[2].locations, [[10., 0.]]);
+    assert_eq!(findings[0].locations(), [[0., 0.]]);
+    assert_eq!(findings[2].locations(), [[10., 0.]]);
 }
 
 /// An outside pair of plated disks survives a failed diameter query
@@ -679,9 +674,9 @@ fn independent_drill_outline_findings_survive_an_invalid_disk() {
         super::drill::castellation_intent(&model, &0.into()),
     ] {
         assert_eq!(findings.len(), 3);
-        assert_eq!(findings[0].locations, [[-1., 5.]]);
+        assert_eq!(findings[0].locations(), [[-1., 5.]]);
         uncertain(&findings[1..2]);
-        assert_eq!(findings[2].locations, [[21., 5.]]);
+        assert_eq!(findings[2].locations(), [[21., 5.]]);
     }
 }
 
@@ -698,7 +693,7 @@ fn native_keepout_distinguishes_area_and_contact() {
     assert!(review(3.into(), 1.into()).is_empty());
     let expected = review(3.into(), scalar("0.99999999999999999"));
     assert_eq!(expected.len(), 1);
-    assert_eq!(expected[0].total_area, 1.);
+    assert_eq!(expected[0].total_area(), 1.);
     let result = hypercurve::evaluate_with_budget(
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
@@ -774,8 +769,8 @@ fn native_drill_rule_skips_only_inapplicable_slots_during_denial() {
     assert!(denied.result.is_err());
     let findings = review();
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "routed-slot-readiness");
-    assert_eq!(findings[0].locations, [[2., 0.]]);
+    assert_eq!(findings[0].check(), "routed-slot-readiness");
+    assert_eq!(findings[0].locations(), [[2., 0.]]);
 }
 
 /// A coarse bucket can contain the separated box as well as the two

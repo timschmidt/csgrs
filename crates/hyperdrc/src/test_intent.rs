@@ -307,8 +307,7 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert!(
             findings[0]
-                .message
-                .as_deref()
+                .message()
                 .unwrap()
                 .contains("not fault coverage")
         );

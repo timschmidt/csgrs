@@ -28,17 +28,17 @@ fn hits(outline: &PcbRegion, subject: &PcbRegion) -> Vec<Violation> {
 /// Require one ordinary cutout warning with the expected native material area.
 fn intrusion(hits: &[Violation], area: f64) {
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].check, "board-outline-cutout-clearance");
-    assert_eq!(hits[0].severity, Severity::Warning);
-    assert_eq!(hits[0].layers, ["top", "edge"]);
-    assert_eq!(hits[0].total_area, area);
+    assert_eq!(hits[0].check(), "board-outline-cutout-clearance");
+    assert_eq!(hits[0].severity(), Severity::Warning);
+    assert_eq!(hits[0].layers(), ["top", "edge"]);
+    assert_eq!(hits[0].total_area(), area);
 }
 
 /// Keep one blocking refusal attributed to the reviewed pair.
 fn refused(hits: &[Violation]) {
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].check, "geometry-uncertainty");
-    assert_eq!(hits[0].layers, ["top", "edge"]);
+    assert_eq!(hits[0].check(), "geometry-uncertainty");
+    assert_eq!(hits[0].layers(), ["top", "edge"]);
 }
 
 /// One authored polygon can already own a cutout, without another exterior.
@@ -54,7 +54,7 @@ fn retained_hole_supplies_a_cutout() {
     intrusion(&hits(&outline, &contours(&[1])), 4.);
     let nested = board_outline_nesting_readiness("edge", &outline);
     assert_eq!(nested.len(), 1);
-    assert_eq!(nested[0].locations, [[0., 0.]]);
+    assert_eq!(nested[0].locations(), [[0., 0.]]);
 }
 
 /// A difference result owns the same hole before and after warming its
@@ -87,7 +87,7 @@ fn generated_hole_has_a_closed_band() {
             );
             if expected {
                 intrusion(&found, 0.);
-                assert!(found[0].polygons.is_empty());
+                assert!(found[0].polygons().is_empty());
             } else {
                 assert!(found.is_empty(), "{found:?}");
             }
@@ -118,16 +118,16 @@ fn concentric_windows_are_distinct_and_exclude_islands() {
         let outline = contours(&radii);
         let found = hits(&outline, &contours(&[5]));
         assert_eq!(found.len(), 2, "{found:?}");
-        let frame = found.iter().find(|v| v.total_area == 48.).unwrap();
-        assert_eq!(frame.polygons.len(), 1);
-        assert_eq!(frame.polygons[0].holes.len(), 1);
-        let inner = found.iter().find(|v| v.total_area == 4.).unwrap();
-        assert!(inner.polygons[0].holes.is_empty());
+        let frame = found.iter().find(|v| v.total_area() == 48.).unwrap();
+        assert_eq!(frame.polygons().len(), 1);
+        assert_eq!(frame.polygons()[0].holes.len(), 1);
+        let inner = found.iter().find(|v| v.total_area() == 4.).unwrap();
+        assert!(inner.polygons()[0].holes.is_empty());
         let island = region("top", vec![square(1.25, 0., 1.75, 0.5)]);
         assert!(hits(&outline, &island).is_empty());
         let nested = board_outline_nesting_readiness("edge", &outline);
         assert_eq!(nested.len(), 1);
-        assert_eq!(nested[0].locations, [[0., 0.]; 3]);
+        assert_eq!(nested[0].locations(), [[0., 0.]; 3]);
     }
 }
 
@@ -174,7 +174,7 @@ fn near_equal_native_contours_still_enclose_a_cutout() {
     intrusion(&hits(&outline, &contours(&[1])), 4.);
     let nested = board_outline_nesting_readiness("edge", &outline);
     assert_eq!(nested.len(), 1);
-    assert_eq!(nested[0].locations, [[0., 0.]]);
+    assert_eq!(nested[0].locations(), [[0., 0.]]);
 }
 
 /// Test the exact contour against a concave parent with a narrow
@@ -206,8 +206,8 @@ fn remote_exterior_does_not_need_a_report() {
     intrusion(&hits(&outline, &contours(&[1])), 4.);
     let nested = board_outline_nesting_readiness("edge", &outline);
     assert_eq!(nested.len(), 1);
-    assert_eq!(nested[0].check, "board-outline-nesting-readiness");
-    assert_eq!(nested[0].locations, [[0., 0.]]);
+    assert_eq!(nested[0].check(), "board-outline-nesting-readiness");
+    assert_eq!(nested[0].locations(), [[0., 0.]]);
 }
 
 /// Validate both inputs before taking an empty shortcut.
@@ -279,12 +279,12 @@ fn contacts_identify_their_own_windows() {
     assert_eq!(found.len(), 2);
     for v in &found {
         intrusion(std::slice::from_ref(v), 0.);
-        assert!(v.polygons.is_empty());
+        assert!(v.polygons().is_empty());
     }
-    assert_eq!(found[0].island_index, Some(1));
-    assert_eq!(found[1].island_index, Some(2));
-    assert_ne!(found[0].id, found[1].id);
-    assert_ne!(found[0].evidence_id, found[1].evidence_id);
+    assert_eq!(found[0].island_index(), Some(1));
+    assert_eq!(found[1].island_index(), Some(2));
+    assert_ne!(found[0].id(), found[1].id());
+    assert_ne!(found[0].evidence_id(), found[1].evidence_id());
 }
 
 /// Two intersecting exteriors contain one smaller contour. Either
@@ -302,7 +302,7 @@ fn incomparable_parents_refuse_the_cutout() {
     refused(&hits(&edge, &contours(&[1])));
     let nested = board_outline_nesting_readiness("edge", &edge);
     assert_eq!(nested.len(), 1);
-    assert_eq!(nested[0].locations, [[0., 0.]]);
+    assert_eq!(nested[0].locations(), [[0., 0.]]);
 }
 
 /// Required remote marker failure leaves a local marker reportable.
@@ -323,12 +323,12 @@ fn missing_remote_marker_preserves_local_warning() {
     .unwrap();
     let nested = board_outline_nesting_readiness("edge", &edge);
     assert_eq!(nested.len(), 2, "{nested:?}");
-    assert!(nested.iter().any(|v| v.check == "geometry-uncertainty"));
+    assert!(nested.iter().any(|v| v.check() == "geometry-uncertainty"));
     let local = nested
         .iter()
-        .find(|v| v.check == "board-outline-nesting-readiness")
+        .find(|v| v.check() == "board-outline-nesting-readiness")
         .unwrap();
-    assert_eq!(local.locations, [[0., 0.]]);
+    assert_eq!(local.locations(), [[0., 0.]]);
 }
 
 /// A warmed outline cannot publish clear or partial results after
@@ -346,7 +346,7 @@ fn warmed_cutouts_obey_shared_budget() {
             refused(&hits(&edge, &subject));
             let nested = board_outline_nesting_readiness("edge", &edge);
             assert_eq!(nested.len(), 1);
-            assert_eq!(nested[0].check, "geometry-uncertainty");
+            assert_eq!(nested[0].check(), "geometry-uncertainty");
         },
     );
     assert!(denied.result.is_err());
@@ -367,11 +367,12 @@ fn duplicate_review_projects_only_available_markers() {
         let found = board_outline_duplicate_readiness("edge", &edge);
         assert_eq!(found.len(), 1);
         assert_eq!(
-            found[0].check, "board-outline-duplicate-readiness",
+            found[0].check(),
+            "board-outline-duplicate-readiness",
             "{found:?}"
         );
-        assert_eq!(found[0].severity, Severity::Warning);
-        assert_eq!(found[0].locations, expected);
+        assert_eq!(found[0].severity(), Severity::Warning);
+        assert_eq!(found[0].locations(), expected);
     }
 }
 
@@ -385,7 +386,7 @@ fn repeated_later_parent_counts_once() {
     intrusion(&hits(&edge, &top), 1.);
     let nested = board_outline_nesting_readiness("edge", &edge);
     assert_eq!(nested.len(), 1);
-    assert_eq!(nested[0].locations, [[1.5, 2.5]]);
+    assert_eq!(nested[0].locations(), [[1.5, 2.5]]);
 }
 
 /// Equal area, center and exterior do not prove duplication. Each
@@ -419,8 +420,8 @@ fn shared_intrusion_polygon_keeps_both_identities() {
     assert_eq!(found.len(), 2);
     for v in &found {
         intrusion(std::slice::from_ref(v), 1.);
-        assert_eq!(v.polygons.len(), 1);
+        assert_eq!(v.polygons().len(), 1);
     }
-    assert_ne!(found[0].id, found[1].id);
-    assert_ne!(found[0].evidence_id, found[1].evidence_id);
+    assert_ne!(found[0].id(), found[1].id());
+    assert_ne!(found[0].evidence_id(), found[1].evidence_id());
 }

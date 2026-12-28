@@ -28,7 +28,7 @@ fn centroid(rows: &str) -> TextArtifact {
 fn messages(bom: &[TextArtifact], centroid: &[TextArtifact]) -> Vec<String> {
     production_artifact_readiness(bom, centroid, &[], &[], &[], &[], &[])
         .into_iter()
-        .filter_map(|v| v.message)
+        .filter_map(hyperdrc::Violation::into_message)
         .collect()
 }
 
@@ -219,7 +219,7 @@ fn table_diagnostics_preserve_physical_lines() {
         assert!(
             findings
                 .iter()
-                .any(|v| v.message.as_ref().is_some_and(|m| m.contains(expected))),
+                .any(|v| v.message().is_some_and(|m| m.contains(expected))),
             "{expected}"
         );
     }

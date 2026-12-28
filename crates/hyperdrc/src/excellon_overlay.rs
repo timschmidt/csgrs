@@ -43,11 +43,11 @@ pub fn report_to_excellon(report: &Report) -> Result<String, ReviewError> {
 
     for violation in &report.violations {
         append_violation_comment(&mut out, violation);
-        for location in &violation.locations {
+        for location in violation.locations() {
             out.push_str(&format!("{}\n", coordinate(*location)?));
         }
-        if violation.locations.is_empty() {
-            for polygon in &violation.polygons {
+        if violation.locations().is_empty() {
+            for polygon in violation.polygons() {
                 if let Some(center) = polygon_center(polygon) {
                     out.push_str(&format!("{}\n", coordinate(center)?));
                 }
@@ -63,15 +63,15 @@ pub fn report_to_excellon(report: &Report) -> Result<String, ReviewError> {
 /// optional message.
 fn append_violation_comment(out: &mut String, violation: &Violation) {
     out.push_str("; ");
-    out.push_str(match violation.severity {
+    out.push_str(match violation.severity() {
         Severity::Error => "ERROR",
         Severity::Warning => "WARNING",
     });
     out.push(' ');
-    out.push_str(&comment_text(&violation.id));
+    out.push_str(&comment_text(violation.id()));
     out.push(' ');
-    out.push_str(&comment_text(&violation.check));
-    if let Some(message) = &violation.message {
+    out.push_str(&comment_text(violation.check()));
+    if let Some(message) = violation.message() {
         out.push(' ');
         out.push_str(&comment_text(message));
     }
@@ -189,7 +189,11 @@ mod tests {
     fn submillimeter_hits_reimport_at_the_declared_scale() {
         use crate::scalar::scalar;
         let mut report = crate::report::review_fixture();
-        report.violations[0].locations = vec![[0.005, -0.25], [0.0, 0.999]];
+        report.violations[0] = crate::report::review_fixture_finding(
+            "first",
+            vec![],
+            vec![[0.005, -0.25], [0.0, 0.999]],
+        );
         let text = report_to_excellon(&report).unwrap();
         let hits = crate::excellon::parse_excellon(&text);
         assert_eq!(hits.len(), 3);
@@ -202,14 +206,16 @@ mod tests {
     #[test]
     fn wide_hits_declare_the_rounded_width() {
         let mut report = crate::report::review_fixture();
-        report.violations[0].locations = vec![[9999.9999, 0.]];
+        report.violations[0] =
+            crate::report::review_fixture_finding("first", vec![], vec![[9999.9999, 0.]]);
         let text = report_to_excellon(&report).unwrap();
         assert!(text.contains(";FILE_FORMAT=5:3"));
         assert_eq!(
             crate::excellon::parse_excellon(&text)[0].location[0],
             crate::Scalar::from(10000)
         );
-        report.violations[0].locations[0][0] = f64::MAX;
+        report.violations[0] =
+            crate::report::review_fixture_finding("first", vec![], vec![[f64::MAX, 0.]]);
         assert!(matches!(
             report_to_excellon(&report),
             Err(crate::report::ReviewError::OutOfRange { .. })

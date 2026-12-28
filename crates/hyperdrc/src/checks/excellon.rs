@@ -493,11 +493,10 @@ mod tests {
         let violations = excellon_readiness(&report);
 
         assert_eq!(violations.len(), 2);
-        assert_eq!(violations[0].check, "excellon-readiness");
+        assert_eq!(violations[0].check(), "excellon-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("unit declaration"))
         );
     }
@@ -512,8 +511,7 @@ mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("zero-suppression"))
         }));
     }
@@ -526,11 +524,10 @@ mod tests {
         });
         let violations = excellon_readiness(&report);
 
-        assert_eq!(violations[0].severity, crate::report::Severity::Warning);
+        assert_eq!(violations[0].severity(), crate::report::Severity::Warning);
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("unsupported Excellon unit"))
         }));
     }
@@ -543,11 +540,10 @@ mod tests {
         });
         let violations = excellon_readiness(&report);
 
-        assert_eq!(violations[0].severity, crate::report::Severity::Warning);
+        assert_eq!(violations[0].severity(), crate::report::Severity::Warning);
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("routing command"))
         }));
     }
@@ -562,13 +558,7 @@ mod tests {
         let violations = excellon_readiness(&report);
 
         assert_eq!(violations.len(), 1);
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("no drill hits")
-        );
+        assert!(violations[0].message().unwrap().contains("no drill hits"));
     }
 
     /// Retain duplicate-tool evidence without suggesting that the parsed hit was absent.
@@ -661,11 +651,10 @@ mod tests {
 
         assert!(outlier_violations.iter().any(|violation| {
             violation
-                .layers
+                .layers()
                 .contains(&"excellon:diameter-outlier".to_string())
                 && violation
-                    .message
-                    .as_deref()
+                    .message()
                     .is_some_and(|message| message.contains("12.700000"))
         }));
         assert!(tooling_violations.is_empty(), "{tooling_violations:#?}");
@@ -701,11 +690,10 @@ mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .layers
+                .layers()
                 .contains(&"excellon:duplicate-drill-geometry".to_string())
                 && violation
-                    .message
-                    .as_deref()
+                    .message()
                     .is_some_and(|message| message.contains("pth.drl, pth-copy.drl"))
         }));
     }
@@ -728,9 +716,9 @@ mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .layers
+                .layers()
                 .contains(&"excellon:plating-split-conflict".to_string())
-                && violation.message.as_deref().is_some_and(|message| {
+                && violation.message().is_some_and(|message| {
                     message.contains("widget-PTH.drl")
                         && message.contains("widget-NPTH.drl")
                         && message.contains("diameter 0.600000")
@@ -750,14 +738,12 @@ mod tests {
         assert_eq!(violations.len(), 3);
         assert!(!violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("mixed Excellon unit declarations"))
         }));
         assert!(violations.iter().all(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("unit declaration"))
         }));
     }
@@ -806,8 +792,7 @@ mod tests {
         assert_eq!(violations.len(), 1);
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("mixed Excellon unit declarations"))
         );
     }
@@ -860,11 +845,9 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .any(
-                    |violation| violation.message.as_deref().is_some_and(|message| {
-                        message.contains("while others are missing unit declarations")
-                    })
-                )
+                .any(|violation| violation.message().is_some_and(|message| {
+                    message.contains("while others are missing unit declarations")
+                }))
         );
     }
 
@@ -927,15 +910,13 @@ mod tests {
         assert_eq!(violations.len(), 2);
         assert!(
             violations.iter().any(|violation| violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| { message.contains("unit declaration") })),
             "expected missing-unit warnings for each file"
         );
         assert!(violations.iter().all(|violation| {
             !violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("missing unit declarations"))
         }));
     }
@@ -983,7 +964,7 @@ mod tests {
             "excellon:plating-split-conflict",
         ] {
             assert!(
-                v.iter().any(|f| f.layers.iter().any(|l| l == label)),
+                v.iter().any(|f| f.layers().iter().any(|l| l == label)),
                 "{v:?}"
             );
         }
@@ -1002,7 +983,7 @@ mod tests {
         a.drills[1].diameter = unresolved.clone() + crate::scalar::scalar("0.6");
         let findings = excellon_readiness(&a);
         assert!(
-            findings.iter().any(|v| v.check == "geometry-uncertainty"),
+            findings.iter().any(|v| v.check() == "geometry-uncertainty"),
             "{findings:?}"
         );
 
@@ -1010,7 +991,7 @@ mod tests {
         assert!(
             excellon_readiness(&a)
                 .iter()
-                .any(|v| v.check == "geometry-uncertainty")
+                .any(|v| v.check() == "geometry-uncertainty")
         );
         a.drills[1].diameter = unresolved + crate::scalar::scalar("0.6");
         let files = [
@@ -1020,14 +1001,12 @@ mod tests {
         ];
         let batch = excellon_batch_readiness(&files);
         assert!(batch.iter().any(|v| {
-            v.message
-                .as_deref()
+            v.message()
                 .is_some_and(|text| text.contains("left.drl, right.drl"))
         }));
         assert!(batch.iter().any(|v| {
-            v.check == "geometry-uncertainty"
-                && v.message
-                    .as_deref()
+            v.check() == "geometry-uncertainty"
+                && v.message()
                     .is_some_and(|text| text.contains("drill-signature"))
         }));
     }
@@ -1045,11 +1024,11 @@ mod tests {
             consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
             let findings = excellon_batch_readiness(&files);
             assert!(!findings.is_empty());
-            assert!(findings.iter().all(|v| v.check == "geometry-uncertainty"));
+            assert!(findings.iter().all(|v| v.check() == "geometry-uncertainty"));
         });
         assert!(outcome.result.is_err());
         assert_eq!(
-            excellon_batch_readiness(&files)[0].layers,
+            excellon_batch_readiness(&files)[0].layers(),
             ["excellon:duplicate-drill-geometry"]
         );
     }

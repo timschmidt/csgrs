@@ -393,11 +393,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-via-distribution-readiness");
+        assert_eq!(violations[0].check(), "thermal-via-distribution-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("heat spreading"))
         );
     }
@@ -557,7 +556,7 @@ mod tests {
         let violations = thermal_relief_readiness(&board, &[], &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-relief-readiness");
+        assert_eq!(violations[0].check(), "thermal-relief-readiness");
     }
 
     /// Keep only the same-layer overlap among distant and stacked zones.
@@ -611,7 +610,7 @@ mod tests {
         let violations = thermal_via_readiness(&board, &[], 2, &crate::scalar::scalar("0.10"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-via-readiness");
+        assert_eq!(violations[0].check(), "thermal-via-readiness");
     }
 
     /// Exclude distant records before testing power-zone membership.
@@ -661,7 +660,7 @@ mod tests {
         let violations = thermal_pad_via_readiness(&board, &[], &crate::scalar::scalar("2.0"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-pad-via-readiness");
+        assert_eq!(violations[0].check(), "thermal-pad-via-readiness");
     }
 
     /// Remote vias cannot supply the missing ground-pad overlap.
@@ -706,7 +705,7 @@ mod tests {
         let violations = thermal_copper_area_readiness(&board, &[], &crate::scalar::scalar("2.0"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-copper-area-readiness");
+        assert_eq!(violations[0].check(), "thermal-copper-area-readiness");
     }
 
     /// Find the nearby same-layer zone in a sparse field.
@@ -756,7 +755,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "hot-component-spacing-readiness");
+        assert_eq!(violations[0].check(), "hot-component-spacing-readiness");
     }
 
     /// Exclude distant and other-layer sensors from the spacing report.
@@ -800,7 +799,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert!(violations[0].message.as_ref().is_some_and(|message| {
+        assert!(violations[0].message().is_some_and(|message| {
             message.contains("SENSOR_NEAR") && !message.contains("SENSOR_OTHER_LAYER")
         }));
     }
@@ -836,7 +835,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "thermal-mechanical-keepout-readiness");
+        assert_eq!(
+            violations[0].check(),
+            "thermal-mechanical-keepout-readiness"
+        );
     }
 
     /// Retain the near heater while culling seven hundred distant pads.

@@ -393,10 +393,10 @@ fn declarative_board_materializes_source_addressable_copper_and_drills() {
         assert!(!readiness.is_release_clean());
         assert!(
             readiness.violations.iter().any(|violation| {
-                violation.severity == hyperdrc::Severity::Error
-                    && (violation.check == "authored-keepout-readiness"
-                        || (violation.check == "geometry-uncertainty"
-                            && violation.message.as_deref().is_some_and(|message| {
+                violation.severity() == hyperdrc::Severity::Error
+                    && (violation.check() == "authored-keepout-readiness"
+                        || (violation.check() == "geometry-uncertainty"
+                            && violation.message().is_some_and(|message| {
                                 message.contains("authored-keepout-readiness")
                             })))
             }),
@@ -404,8 +404,8 @@ fn declarative_board_materializes_source_addressable_copper_and_drills() {
             readiness.violations
         );
         assert!(readiness.violations.iter().any(|violation| {
-            violation.check == "authored-routed-slot-readiness"
-                && violation.severity == hyperdrc::Severity::Warning
+            violation.check() == "authored-routed-slot-readiness"
+                && violation.severity() == hyperdrc::Severity::Warning
         }));
 
         let export = layout

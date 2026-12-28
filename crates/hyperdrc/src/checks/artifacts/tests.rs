@@ -26,6 +26,6 @@ fn file(path: &str, byte_len: u64) -> FileArtifact {
 fn messages(violations: &[crate::report::Violation]) -> Vec<String> {
     violations
         .iter()
-        .filter_map(|violation| violation.message.clone())
+        .filter_map(|violation| violation.message().map(str::to_owned))
         .collect()
 }

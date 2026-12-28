@@ -522,7 +522,7 @@ impl HyperDrcReadinessReport {
             && !self
                 .violations
                 .iter()
-                .any(|violation| violation.severity == Severity::Error)
+                .any(|violation| violation.severity() == Severity::Error)
     }
 }
 
@@ -1350,10 +1350,9 @@ impl HyperDrcHandoff {
         let mut promoted_impedance_findings = 0;
         if policy.impedance_target_policy == ImpedanceTargetPolicy::ReleaseBlocking {
             for violation in &mut violations {
-                if violation.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
-                    && violation.severity != Severity::Error
+                if violation.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                    && violation.promote_to_error()
                 {
-                    violation.severity = Severity::Error;
                     promoted_impedance_findings += 1;
                 }
             }
@@ -2538,9 +2537,9 @@ mod tests {
             .run_readiness(&DrcReadinessPolicy::default())
             .unwrap();
         assert!(report.violations.iter().any(|violation| {
-            violation.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
-                && violation.severity == Severity::Error
-                && violation.message.as_deref().is_some_and(|message| {
+            violation.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                && violation.severity() == Severity::Error
+                && violation.message().is_some_and(|message| {
                     message.contains("estimated outer microstrip impedance")
                         && message.contains("outside target")
                 })
@@ -2561,8 +2560,8 @@ mod tests {
         assert!(advisory.is_release_clean());
         assert_eq!(advisory.promoted_impedance_findings, 0);
         assert!(advisory.violations.iter().any(|violation| {
-            violation.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
-                && violation.severity == Severity::Warning
+            violation.check() == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                && violation.severity() == Severity::Warning
         }));
     }
 
@@ -3287,8 +3286,8 @@ mod tests {
             result
                 .violations
                 .iter()
-                .any(|finding| finding.check == "paste-aperture-overhang"
-                    && finding.layers.contains(&"F.Cu".to_owned()))
+                .any(|finding| finding.check() == "paste-aperture-overhang"
+                    && finding.layers().contains(&"F.Cu".to_owned()))
         );
     }
 
@@ -3338,9 +3337,9 @@ mod tests {
         );
         assert_eq!(bare.violations.len(), 2);
         for check in ["paste-aperture-overhang", "solder-mask-expansion"] {
-            let finding = bare.violations.iter().find(|v| v.check == check).unwrap();
-            assert!(finding.layers.iter().any(|layer| layer == "F.Cu"));
-            assert_eq!(finding.total_area, 1.);
+            let finding = bare.violations.iter().find(|v| v.check() == check).unwrap();
+            assert!(finding.layers().iter().any(|layer| layer == "F.Cu"));
+            assert_eq!(finding.total_area(), 1.);
         }
         handoff.copper_layers.retain(|layer| layer.name != "F.Cu");
         let missing = review(&handoff);

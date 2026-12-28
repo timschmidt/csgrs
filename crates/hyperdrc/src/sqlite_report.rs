@@ -209,18 +209,18 @@ fn insert_violation(connection: &Connection, violation: &Violation, waived: bool
           polygons_json, locations_json, message, evidence_id, subjects_json)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
-            violation.id.as_str(),
+            violation.id(),
             i64::from(waived),
-            violation.check.as_str(),
-            violation.severity.label(),
-            serde_json::to_string(&violation.layers)?,
-            violation.island_index.map(i64::try_from).transpose()?,
-            violation.total_area,
-            serde_json::to_string(&violation.polygons)?,
-            serde_json::to_string(&violation.locations)?,
-            violation.message.as_deref(),
-            violation.evidence_id.as_str(),
-            serde_json::to_string(&violation.subjects)?,
+            violation.check(),
+            violation.severity().label(),
+            serde_json::to_string(violation.layers())?,
+            violation.island_index().map(i64::try_from).transpose()?,
+            violation.total_area(),
+            serde_json::to_string(violation.polygons())?,
+            serde_json::to_string(violation.locations())?,
+            violation.message(),
+            violation.evidence_id(),
+            serde_json::to_string(violation.subjects())?,
         ],
     )?;
     Ok(())
@@ -328,7 +328,7 @@ mod tests {
             .violations
             .iter()
             .chain(&report.waived_violations)
-            .map(|finding| (finding.id.clone(), finding.evidence_id.clone()))
+            .map(|finding| (finding.id().to_owned(), finding.evidence_id().to_owned()))
             .collect::<Vec<_>>();
         assert_eq!(identities, expected);
 
@@ -442,7 +442,7 @@ mod tests {
         let messages: Vec<String> = db
             .prepare("SELECT message FROM findings WHERE id=?1 ORDER BY rowid")
             .unwrap()
-            .query_map([&report.violations[0].id], |r| r.get(0))
+            .query_map([&report.violations[0].id()], |r| r.get(0))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
@@ -454,7 +454,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(id, report.violations[0].evidence_id);
+        assert_eq!(id, report.violations[0].evidence_id());
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&subjects).unwrap()[0]["id"],
             "N1"

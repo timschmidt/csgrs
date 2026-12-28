@@ -510,12 +510,14 @@ fn run_fast_hyperdrc(slug: &str) {
         .violations
         .iter()
         .map(|violation| {
-            *finding_counts.entry(violation.check.clone()).or_default() += 1;
+            *finding_counts
+                .entry(violation.check().to_owned())
+                .or_default() += 1;
             serde_json::json!({
-                "check": violation.check,
-                "severity": violation.severity,
-                "evidence_id": violation.evidence_id,
-                "subjects": violation.subjects,
+                "check": violation.check(),
+                "severity": violation.severity(),
+                "evidence_id": violation.evidence_id(),
+                "subjects": violation.subjects(),
             })
         })
         .collect::<Vec<_>>();

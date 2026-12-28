@@ -303,7 +303,7 @@ fn drawing_failure_does_not_change_native_composition() {
     );
     let diagnostics = crate::checks::layer_sanity("edge", &aggregate, None);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].check, "geometry-uncertainty");
+    assert_eq!(diagnostics[0].check(), "geometry-uncertainty");
 }
 
 /// Preserve the failed capacity request when the sampling error is

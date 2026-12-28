@@ -244,7 +244,7 @@ fn multiple_line_loops_survive_as_independent_outlines() {
     assert_eq!(outline.try_area().unwrap(), Scalar::from(100));
     let nesting = crate::checks::board_outline_nesting_readiness("Edge.Cuts", &outline);
     assert_eq!(nesting.len(), 1);
-    assert_eq!(nesting[0].locations, vec![[2., 2.]]);
+    assert_eq!(nesting[0].locations(), vec![[2., 2.]]);
     let inside = board("(gr_circle (center 2 2) (end 2.5 2) (layer Panel))")
         .panel_features
         .unwrap();
@@ -257,7 +257,7 @@ fn multiple_line_loops_survive_as_independent_outlines() {
         &Scalar::zero(),
     );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "board-outline-cutout-clearance");
+    assert_eq!(findings[0].check(), "board-outline-cutout-clearance");
 }
 
 /// A source bow tie crosses at (0.15, 0.15) even if its two faces
@@ -271,8 +271,8 @@ fn source_crossing_retains_exact_area_and_original_visit() {
     assert_eq!(profile.try_area().unwrap(), scalar("0.045"));
     let hits = crate::checks::board_outline_self_intersection_readiness("Edge.Cuts", &profile);
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].check, "board-outline-self-intersection-readiness");
-    assert_eq!(hits[0].locations, vec![[0.15, 0.15]]);
+    assert_eq!(hits[0].check(), "board-outline-self-intersection-readiness");
+    assert_eq!(hits[0].locations(), vec![[0.15, 0.15]]);
 }
 
 /// Zone coordinates and their anchor must come from the same source
@@ -418,7 +418,7 @@ fn mapped_source_visit_survives_multiple_placements() {
     let profile = polygon_to_profile(final_ring, None);
     let hits = crate::checks::board_outline_self_intersection_readiness("Edge.Cuts", &profile);
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].locations, vec![[1.85, 5.85]]);
+    assert_eq!(hits[0].locations(), vec![[1.85, 5.85]]);
 }
 
 /// A refused build cannot publish a usable ring. Retry from the same tokens.

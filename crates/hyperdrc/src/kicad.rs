@@ -1879,7 +1879,7 @@ mod tests {
         assert!(copper[0].region.try_area().is_err());
         let findings = crate::checks::layer::layer_sanity("F.Cu", &copper[0].region, None);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check, "geometry-uncertainty");
+        assert_eq!(findings[0].check(), "geometry-uncertainty");
         assert!(drills.is_empty());
     }
 }

@@ -216,7 +216,7 @@ mod tests {
             SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
         );
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "board-outline-drill-clearance");
+        assert_eq!(violations[0].check(), "board-outline-drill-clearance");
         assert!(axis_aligned_outline_rect(&outline).is_none());
     }
 

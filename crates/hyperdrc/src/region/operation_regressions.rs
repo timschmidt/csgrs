@@ -113,7 +113,7 @@ fn required_width_cannot_publish_a_placeholder_measurement() {
     assert!(
         findings
             .iter()
-            .any(|finding| finding.check == "geometry-uncertainty"),
+            .any(|finding| finding.check() == "geometry-uncertainty"),
         "{findings:?}"
     );
 }
@@ -254,19 +254,17 @@ fn invalid_drill_radius_reaches_the_requested_check_without_panicking() {
         "native-drill-regression",
     )
     .unwrap_err();
-    assert_eq!(failure.check, "geometry-uncertainty");
-    assert_eq!(failure.layers, ["invalid drill source"]);
+    assert_eq!(failure.check(), "geometry-uncertainty");
+    assert_eq!(failure.layers(), ["invalid drill source"]);
     assert!(
         failure
-            .message
-            .as_ref()
+            .message()
             .unwrap()
             .contains("native-drill-regression")
     );
     assert!(
         failure
-            .message
-            .as_ref()
+            .message()
             .unwrap()
             .contains("negative circle radius")
     );
@@ -313,7 +311,7 @@ fn failed_envelope_measurements_reach_readiness_and_pad_selection() {
         assert!(
             findings
                 .iter()
-                .any(|finding| finding.check == "geometry-uncertainty"),
+                .any(|finding| finding.check() == "geometry-uncertainty"),
             "{findings:?}"
         );
     }

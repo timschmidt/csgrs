@@ -181,21 +181,21 @@ fn push_findings(text: &mut String, report: &Report) {
 fn push_finding(text: &mut String, status: &str, violation: &Violation) {
     text.push_str(&format!(
         "FINDING {} EVIDENCE_ID {} STATUS {} CHECK {} SEVERITY {:?} LAYERS {} LOCATIONS {} POLYGONS {} AREA {:.6} MESSAGE {}\n",
-        quote(&violation.id),
-        quote(&violation.evidence_id),
+        quote(violation.id()),
+        quote(violation.evidence_id()),
         quote(status),
-        quote(&violation.check),
-        violation.severity,
-        quote(&violation.layers.join(",")),
-        violation.locations.len(),
-        violation.polygons.len(),
-        normalized_area(violation.total_area),
-        quote(violation.message.as_deref().unwrap_or(""))
+        quote(violation.check()),
+        violation.severity(),
+        quote(&violation.layers().join(",")),
+        violation.locations().len(),
+        violation.polygons().len(),
+        normalized_area(violation.total_area()),
+        quote(violation.message().unwrap_or(""))
     ));
-    for (index, location) in violation.locations.iter().enumerate() {
+    for (index, location) in violation.locations().iter().enumerate() {
         text.push_str(&format!(
             "FINDING_POINT {} INDEX {} X {:.6} Y {:.6}\n",
-            quote(&violation.id),
+            quote(violation.id()),
             index,
             location[0],
             location[1]
@@ -215,7 +215,7 @@ fn normalized_area(value: f64) -> f64 {
 
 /// Apply the review name selection to a borrowed occurrence in either waiver state.
 fn is_gencad_relevant(violation: &&Violation) -> bool {
-    gencad_relevant_check(&violation.check)
+    gencad_relevant_check(violation.check())
 }
 
 /// Include geometric uncertainty and case-sensitive substrings for testpoints,
@@ -369,7 +369,8 @@ mod tests {
         for finding in [&report.violations[0], &report.waived_violations[0]] {
             assert!(text.contains(&format!(
                 "FINDING \"{}\" EVIDENCE_ID \"{}\"",
-                finding.id, finding.evidence_id
+                finding.id(),
+                finding.evidence_id()
             )));
         }
         assert!(text.contains("STATUS \"ACTIVE\""));
@@ -399,7 +400,7 @@ mod tests {
         let text = report_to_gencad_review(&report, &[]).unwrap();
         assert!(text.contains("missing stackup"));
         assert!(text.contains("point-report-projection"));
-        assert!(text.contains(&report.violations[0].evidence_id));
+        assert!(text.contains(report.violations[0].evidence_id()));
     }
 
     /// IPC-D-356 records carry real scalars. Their general display form can

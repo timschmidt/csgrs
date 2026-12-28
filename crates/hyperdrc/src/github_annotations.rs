@@ -21,16 +21,16 @@ pub fn report_to_github_annotations(report: &Report) -> String {
 
 /// Use the first layer as the file property, falling back to “hyperdrc” when absent.
 fn annotation(violation: &Violation) -> String {
-    let command = match violation.severity {
+    let command = match violation.severity() {
         Severity::Error => "error",
         Severity::Warning => "warning",
     };
     let file = violation
-        .layers
+        .layers()
         .first()
         .map(String::as_str)
         .unwrap_or("hyperdrc");
-    let title = format!("hyperdrc {}", violation.check);
+    let title = format!("hyperdrc {}", violation.check());
 
     format!(
         "::{command} file={},title={}::{}",
@@ -43,24 +43,27 @@ fn annotation(violation: &Violation) -> String {
 /// Join the display ID, message or fallback description and available geometry summaries.
 fn message(violation: &Violation) -> String {
     let mut parts = vec![
-        format!("id {}", violation.id),
-        violation
-            .message
-            .clone()
-            .unwrap_or_else(|| format!("{} on {}", violation.check, violation.layers.join(" + "))),
+        format!("id {}", violation.id()),
+        violation.message().map(str::to_owned).unwrap_or_else(|| {
+            format!(
+                "{} on {}",
+                violation.check(),
+                violation.layers().join(" + ")
+            )
+        }),
     ];
 
-    if !violation.locations.is_empty() {
+    if !violation.locations().is_empty() {
         parts.push(format!(
             "locations {}",
-            coordinate_list(&violation.locations)
+            coordinate_list(violation.locations())
         ));
     }
-    if !violation.polygons.is_empty() {
+    if !violation.polygons().is_empty() {
         parts.push(format!(
             "{} polygon(s), total area {:.6}",
-            violation.polygons.len(),
-            violation.total_area
+            violation.polygons().len(),
+            violation.total_area()
         ));
     }
 
@@ -128,7 +131,7 @@ mod tests {
         assert!(annotations.starts_with("::warning file=top%2Csilk.gbr"));
         assert!(annotations.contains("legend crosses pad: U1%0Areview"));
         assert!(!annotations.contains("geometry_hash"));
-        assert!(annotations.contains(&format!("id {}", report.violations[0].id)));
+        assert!(annotations.contains(&format!("id {}", report.violations[0].id())));
         assert!(annotations.contains("locations (1.250000, 2.500000)"));
     }
 }

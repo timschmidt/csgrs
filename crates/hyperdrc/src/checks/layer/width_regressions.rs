@@ -50,20 +50,20 @@ fn assert_neighbors(layer: &PcbRegion) {
         let findings = screen("mixed", layer, &3.into(), &0.into());
         assert_eq!(findings.len(), 2, "{findings:?}");
         let error = &findings[0];
-        assert_eq!(error.check, "geometry-uncertainty");
-        assert_eq!(error.severity, Severity::Error);
-        assert_eq!(error.layers, ["mixed"]);
-        assert_eq!(error.island_index, Some(1));
-        assert!(error.message.as_ref().unwrap().contains(check));
-        assert!(error.polygons.is_empty());
+        assert_eq!(error.check(), "geometry-uncertainty");
+        assert_eq!(error.severity(), Severity::Error);
+        assert_eq!(error.layers(), ["mixed"]);
+        assert_eq!(error.island_index(), Some(1));
+        assert!(error.message().unwrap().contains(check));
+        assert!(error.polygons().is_empty());
         let warning = &findings[1];
-        assert_eq!(warning.check, check);
-        assert_eq!(warning.severity, Severity::Warning);
-        assert_eq!(warning.island_index, None);
-        assert_eq!(warning.total_area, 12.);
-        assert_eq!(warning.polygons.len(), 2);
-        assert_eq!(warning.polygons[0].area, 4.);
-        assert_eq!(warning.polygons[1].area, 8.);
+        assert_eq!(warning.check(), check);
+        assert_eq!(warning.severity(), Severity::Warning);
+        assert_eq!(warning.island_index(), None);
+        assert_eq!(warning.total_area(), 12.);
+        assert_eq!(warning.polygons().len(), 2);
+        assert_eq!(warning.polygons()[0].area, 4.);
+        assert_eq!(warning.polygons()[1].area, 8.);
     }
 }
 
@@ -93,18 +93,18 @@ fn text_markers_keep_source_indices_and_errors() {
     let hits = silkscreen_text_height_readiness("legend", &layer, &5.into(), &0.into());
     assert_eq!(hits.len(), 4, "{hits:?}");
     for (index, hit) in hits.iter().enumerate() {
-        assert_eq!(hit.island_index, Some(index));
-        assert_eq!(hit.layers, ["legend"]);
+        assert_eq!(hit.island_index(), Some(index));
+        assert_eq!(hit.layers(), ["legend"]);
     }
     for i in [1, 2] {
-        assert_eq!(hits[i].check, "geometry-uncertainty");
-        assert!(hits[i].locations.is_empty());
+        assert_eq!(hits[i].check(), "geometry-uncertainty");
+        assert!(hits[i].locations().is_empty());
     }
-    assert_ne!(hits[1].id, hits[2].id);
-    assert_ne!(hits[1].evidence_id, hits[2].evidence_id);
+    assert_ne!(hits[1].id(), hits[2].id());
+    assert_ne!(hits[1].evidence_id(), hits[2].evidence_id());
     for (i, x) in [(0, -4.), (3, 4.)] {
-        assert_eq!(hits[i].check, "silkscreen-text-height-readiness");
-        assert_eq!(hits[i].locations, [[x, 0.]]);
+        assert_eq!(hits[i].check(), "silkscreen-text-height-readiness");
+        assert_eq!(hits[i].locations(), [[x, 0.]]);
     }
 }
 
@@ -120,7 +120,7 @@ fn shared_denial_invalidates_the_whole_review() {
         let run = || screen("denied", &layer, &5.into(), &0.into());
         let before = run();
         assert_eq!(before.len(), 1);
-        assert_eq!(before[0].severity, Severity::Warning);
+        assert_eq!(before[0].severity(), Severity::Warning);
         let denied = hypercurve::evaluate_with_budget(
             crate::PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
@@ -128,14 +128,14 @@ fn shared_denial_invalidates_the_whole_review() {
                 crate::test_support::deny_refinement();
                 let hits = run();
                 assert_eq!(hits.len(), 1);
-                assert_eq!(hits[0].check, "geometry-uncertainty");
-                assert_eq!(hits[0].island_index, None);
+                assert_eq!(hits[0].check(), "geometry-uncertainty");
+                assert_eq!(hits[0].island_index(), None);
             },
         );
         assert!(denied.result.is_err());
         let after = run();
         assert_eq!(after.len(), 1);
-        assert_eq!(before[0].evidence_id, after[0].evidence_id);
+        assert_eq!(before[0].evidence_id(), after[0].evidence_id());
     }
 }
 
@@ -164,8 +164,8 @@ fn full_layer_order_survives_worker_and_budget_transitions() {
         || {
             let failed = run();
             assert_eq!(failed.len(), 1);
-            assert_eq!(failed[0].check, "geometry-uncertainty");
-            assert_eq!(failed[0].island_index, None);
+            assert_eq!(failed[0].check(), "geometry-uncertainty");
+            assert_eq!(failed[0].island_index(), None);
         },
     );
     assert!(cancelled.result.is_err());
@@ -173,15 +173,15 @@ fn full_layer_order_survives_worker_and_budget_transitions() {
     for findings in [&cold, &serial, &retry] {
         assert_eq!(findings.len(), 3, "{findings:?}");
         for (error, index) in findings.iter().zip([3, 69]) {
-            assert_eq!(error.check, "geometry-uncertainty");
-            assert_eq!(error.island_index, Some(index));
+            assert_eq!(error.check(), "geometry-uncertainty");
+            assert_eq!(error.island_index(), Some(index));
         }
         let warning = &findings[2];
-        assert_eq!(warning.check, "minimum-copper-neck-width");
-        assert_eq!(warning.total_area, 312.);
-        assert_eq!(warning.polygons.len(), 78);
+        assert_eq!(warning.check(), "minimum-copper-neck-width");
+        assert_eq!(warning.total_area(), 312.);
+        assert_eq!(warning.polygons().len(), 78);
         for (polygon, i) in warning
-            .polygons
+            .polygons()
             .iter()
             .zip((0..80).filter(|i| ![3, 69].contains(i)))
         {
@@ -214,10 +214,10 @@ fn complexity_alone_does_not_certify_opening_loss() {
     let profile = polygon_to_profile(crate::geometry::polygon_from_points(points), None);
     let hits = min_copper_neck_width("dense", &profile, &1.into(), &0.into());
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].check, "minimum-copper-neck-width");
-    assert_eq!(hits[0].severity, Severity::Warning);
-    assert_eq!(hits[0].total_area, 1152.);
-    let message = hits[0].message.as_deref().unwrap();
+    assert_eq!(hits[0].check(), "minimum-copper-neck-width");
+    assert_eq!(hits[0].severity(), Severity::Warning);
+    assert_eq!(hits[0].total_area(), 1152.);
+    let message = hits[0].message().unwrap();
     assert!(message.contains("1 island(s)"));
     assert!(message.contains("complexity"));
     assert!(!message.contains("removed"), "{message}");

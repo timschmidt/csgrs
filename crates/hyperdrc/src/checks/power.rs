@@ -91,11 +91,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "switch-node-keepout-readiness");
+        assert_eq!(violations[0].check(), "switch-node-keepout-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("EMI"))
         );
     }
@@ -162,7 +161,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert!(violations[0].message.as_ref().is_some_and(|message| {
+        assert!(violations[0].message().is_some_and(|message| {
             message.contains("ADC_NEAR") && !message.contains("ADC_OTHER_LAYER")
         }));
     }
@@ -183,11 +182,10 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "inductor-copper-keepout-readiness");
+        assert_eq!(violations[0].check(), "inductor-copper-keepout-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("copper-free"))
         );
     }
@@ -253,7 +251,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "inductor-copper-keepout-readiness");
+        assert_eq!(violations[0].check(), "inductor-copper-keepout-readiness");
     }
 
     /// Place rectangular copper with the native midpoint as its report anchor.

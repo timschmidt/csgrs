@@ -50,12 +50,12 @@ fn testcase(violation: &Violation) -> String {
     let mut out = String::new();
     out.push_str(&format!(
         "  <testcase classname=\"hyperdrc.{}\" name=\"{}\">\n",
-        escape_attr(&violation.check),
-        escape_attr(&violation.id)
+        escape_attr(violation.check()),
+        escape_attr(violation.id())
     ));
     out.push_str(&format!(
         "    <failure type=\"{}\" message=\"{}\">{}</failure>\n",
-        severity_name(violation.severity),
+        severity_name(violation.severity()),
         escape_attr(&failure_message(violation)),
         escape_text(&failure_body(violation))
     ));
@@ -73,28 +73,31 @@ fn severity_name(severity: Severity) -> &'static str {
 
 /// Use the original diagnostic when present or describe the check and layers.
 fn failure_message(violation: &Violation) -> String {
-    violation
-        .message
-        .clone()
-        .unwrap_or_else(|| format!("{} on {}", violation.check, violation.layers.join(" + ")))
+    violation.message().map(str::to_owned).unwrap_or_else(|| {
+        format!(
+            "{} on {}",
+            violation.check(),
+            violation.layers().join(" + ")
+        )
+    })
 }
 
 /// Render the finding ID, check, severity, layers and available point or polygon summary.
 fn failure_body(violation: &Violation) -> String {
     let mut body = vec![
-        format!("id: {}", violation.id),
-        format!("check: {}", violation.check),
-        format!("severity: {}", severity_name(violation.severity)),
-        format!("layers: {}", violation.layers.join(", ")),
+        format!("id: {}", violation.id()),
+        format!("check: {}", violation.check()),
+        format!("severity: {}", severity_name(violation.severity())),
+        format!("layers: {}", violation.layers().join(", ")),
     ];
-    if !violation.locations.is_empty() {
-        body.push(format!("locations: {}", coordinates(&violation.locations)));
+    if !violation.locations().is_empty() {
+        body.push(format!("locations: {}", coordinates(violation.locations())));
     }
-    if !violation.polygons.is_empty() {
+    if !violation.polygons().is_empty() {
         body.push(format!(
             "polygons: {}, total area: {:.6}",
-            violation.polygons.len(),
-            violation.total_area
+            violation.polygons().len(),
+            violation.total_area()
         ));
     }
     body.join("\n")
@@ -165,7 +168,7 @@ mod tests {
         assert!(junit.contains("hyperdrc.copper&lt;overlap&gt;"));
         assert!(junit.contains("overlap at U1 &amp; U2"));
         assert!(!junit.contains("geometry hash:"));
-        assert!(junit.contains(&format!("id: {}", report.violations[0].id)));
+        assert!(junit.contains(&format!("id: {}", report.violations[0].id())));
         assert!(junit.contains("locations: (3.000000, 4.000000)"));
     }
     /// XML 1.0 permits tab, CR, LF and supplementary Unicode. Forbidden

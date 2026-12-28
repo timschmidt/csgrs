@@ -82,44 +82,73 @@ pub struct CheckSummary {
     pub count: usize,
 }
 
-/// A single design-readiness finding.
+/// A finding owns its evidence. Read the geometry, total and keys
+/// together. To change coordinates, construct a new finding with
+/// [`Self::new`] and attach subjects before binding any context.
+///
+/// A moved marker must not retain an earlier waiver key.
+///
+/// ```compile_fail,E0616
+/// use hyperdrc::Violation;
+/// fn move_marker(row: &mut Violation) {
+///     row.locations[0][0] = 2.;
+/// }
+/// ```
+///
+/// A caller cannot change a polygon behind its stored total.
+///
+/// ```compile_fail,E0616
+/// use hyperdrc::Violation;
+/// fn change_area(row: &mut Violation) {
+///     row.polygons[0].area = 2.;
+/// }
+/// ```
+///
+/// Source bindings cannot be replaced without updating the digest.
+///
+/// ```compile_fail,E0616
+/// use hyperdrc::Violation;
+/// fn drop_sources(row: &mut Violation) {
+///     row.subjects.clear();
+/// }
+/// ```
 #[derive(Debug, Serialize)]
 pub struct Violation {
     /// Display and waiver key derived from ordered layers, check, island,
     /// quantized geometry and subjects. Repeated findings may share it.
     /// The default Rust hash algorithm can change across releases.
-    pub id: String,
+    id: String,
     /// Versioned SHA-256 digest of quantized evidence and any bound release
     /// and policy context. Excludes severity, waiver state and message.
     /// Digest equality cannot prove exact geometry or distinguish repetitions.
-    pub evidence_id: String,
+    evidence_id: String,
     /// Stable check identifier.
-    pub check: String,
+    check: String,
     /// Finding severity.
-    pub severity: Severity,
+    severity: Severity,
     /// Source layers or package roles involved in the finding.
-    pub layers: Vec<String>,
+    layers: Vec<String>,
     /// Optional geometry island index from checks that split multi-polygons.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub island_index: Option<usize>,
+    island_index: Option<usize>,
     /// Sum of supplied square millimeters, counting overlaps and repeats.
     /// Finite inputs are added exactly before rounding once to binary64.
     /// An out-of-range sum overflows to signed infinity. Nonfinite geometry
     /// prevents serialization and checked report export.
     #[serde(serialize_with = "serialize_area")]
-    pub total_area: f64,
+    total_area: f64,
     /// Polygon geometry associated with the finding.
-    pub polygons: Vec<ViolationPolygon>,
+    polygons: Vec<ViolationPolygon>,
     /// Point geometry associated with the finding.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde(serialize_with = "serialize_points")]
-    pub locations: Vec<[f64; 2]>,
+    locations: Vec<[f64; 2]>,
     /// Structured semantic objects and source ranges involved in the finding.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub subjects: Vec<FindingSubject>,
+    subjects: Vec<FindingSubject>,
     /// Optional human-readable finding details.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
+    message: Option<String>,
 }
 
 /// Release context bound into a durable finding identity.
@@ -466,6 +495,88 @@ fn finding_area(polygons: &[ViolationPolygon]) -> f64 {
 }
 
 impl Violation {
+    /// Ordered display and waiver key. Repeated observations can share
+    /// this value. The default Rust hash can change across toolchains.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Versioned SHA-256 digest of quantized geometry and subjects,
+    /// including any bound context. Excludes severity and message.
+    /// Equality cannot prove exact geometry or distinguish occurrences.
+    pub fn evidence_id(&self) -> &str {
+        &self.evidence_id
+    }
+
+    /// Check slug recorded on this observation. An uncertain gateway
+    /// can report `geometry-uncertainty` under a different planned check.
+    pub fn check(&self) -> &str {
+        &self.check
+    }
+
+    /// Blocking classification before waiver policy is applied.
+    pub fn severity(&self) -> Severity {
+        self.severity
+    }
+
+    /// Apply a release policy that treats this warning as blocking.
+    /// Return true only on the transition to an error. Neither key
+    /// includes severity, so a bound context survives the promotion.
+    /// Apply this before computing report summaries.
+    pub fn promote_to_error(&mut self) -> bool {
+        let changed = self.severity == Severity::Warning;
+        self.severity = Severity::Error;
+        changed
+    }
+
+    /// Ordered source layer names or package roles used for review
+    /// and layer-based waiver selection.
+    pub fn layers(&self) -> &[String] {
+        &self.layers
+    }
+
+    /// Source island selector, when the producing check splits geometry.
+    pub fn island_index(&self) -> Option<usize> {
+        self.island_index
+    }
+
+    /// Sum of the supplied square millimeters, including repeats and
+    /// overlaps. Finite inputs round once to binary64. Overflow gives
+    /// signed infinity and prevents checked export.
+    pub fn total_area(&self) -> f64 {
+        self.total_area
+    }
+
+    /// Reported boundaries and areas in input order. These drawing
+    /// coordinates cannot certify the native material geometry.
+    pub fn polygons(&self) -> &[ViolationPolygon] {
+        &self.polygons
+    }
+
+    /// Ordered point markers in board coordinates, separate from ring vertices.
+    pub fn locations(&self) -> &[[f64; 2]] {
+        &self.locations
+    }
+
+    /// Semantic objects and optional source ranges in supplied order.
+    /// Replacing subjects recomputes both keys and clears any context.
+    pub fn subjects(&self) -> &[FindingSubject] {
+        &self.subjects
+    }
+
+    /// Optional diagnostic text. A waiver can select this text even
+    /// though the message contributes to neither identity.
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    /// Consume this finding and take its optional text without copying.
+    /// This drops the geometry and evidence. Use [`Self::message`] when
+    /// the caller still needs to inspect or export the finding.
+    pub fn into_message(self) -> Option<String> {
+        self.message
+    }
+
     /// Sum the supplied polygon areas and derive both keys without subjects
     /// or release context. Use finite board coordinates and areas. This
     /// constructor trusts rings, indices and area values without validation.
@@ -852,31 +963,39 @@ pub(crate) fn quantize(value: f64) -> i64 {
     }
 }
 
+/// Build the active copper finding for review fixtures, binding the
+/// test release to the actual drawing used by each adapter.
+#[cfg(test)]
+pub(crate) fn review_fixture_finding(
+    message: &str,
+    polygons: Vec<ViolationPolygon>,
+    locations: Vec<[f64; 2]>,
+) -> Violation {
+    Violation::new(
+        "copper-overlap",
+        Severity::Error,
+        vec!["A|B".into()],
+        Some(7),
+        polygons,
+        locations,
+        Some(message.into()),
+    )
+    .with_subjects(vec![FindingSubject {
+        kind: "net".into(),
+        id: "N1".into(),
+        source: None,
+    }])
+    .with_evidence_context(&EvidenceContext {
+        release_digest: Some("sha256:test".into()),
+        policy_digest: None,
+    })
+}
+
 /// Exercise repeated observations, a waived record and a separate unresolved check
 /// through each report adapter. The two active messages share both identities.
 #[cfg(test)]
 pub(crate) fn review_fixture() -> Report {
     use crate::readiness::{CheckRunDisposition, ReadinessRunner};
-    let finding = |message: &str| {
-        Violation::new(
-            "copper-overlap",
-            Severity::Error,
-            vec!["A|B".into()],
-            Some(7),
-            vec![],
-            vec![[2.0, 3.0]],
-            Some(message.into()),
-        )
-        .with_subjects(vec![FindingSubject {
-            kind: "net".into(),
-            id: "N1".into(),
-            source: None,
-        }])
-        .with_evidence_context(&EvidenceContext {
-            release_digest: Some("sha256:test".into()),
-            policy_digest: None,
-        })
-    };
     let mut violations = vec![];
     let coverage = ReadinessRunner::new([
         crate::Check::CopperOverlap,
@@ -887,7 +1006,11 @@ pub(crate) fn review_fixture() -> Report {
         if check == crate::Check::StackupReadiness {
             return Ok::<_, ()>(CheckRunDisposition::Uncertain("missing stackup".into()));
         }
-        out.push(finding(if out.is_empty() { "first" } else { "second" }));
+        out.push(review_fixture_finding(
+            if out.is_empty() { "first" } else { "second" },
+            vec![],
+            vec![[2., 3.]],
+        ));
         Ok(CheckRunDisposition::Executed)
     })
     .unwrap();

@@ -11,11 +11,11 @@ use crate::scalar::scalar;
 fn grouped(hits: &[Violation], check: &str, severity: Severity, expected: &[f64]) {
     assert_eq!(hits.len(), 1, "{hits:?}");
     let hit = &hits[0];
-    assert_eq!(hit.check, check, "{hits:?}");
-    assert_eq!(hit.severity, severity);
-    assert_eq!(hit.layers, ["A", "B"]);
-    assert_eq!(hit.island_index, None);
-    let mut areas = hit.polygons.iter().map(|p| p.area).collect::<Vec<_>>();
+    assert_eq!(hit.check(), check, "{hits:?}");
+    assert_eq!(hit.severity(), severity);
+    assert_eq!(hit.layers(), ["A", "B"]);
+    assert_eq!(hit.island_index(), None);
+    let mut areas = hit.polygons().iter().map(|p| p.area).collect::<Vec<_>>();
     areas.sort_by(f64::total_cmp);
     assert_eq!(areas, expected);
 }
@@ -123,8 +123,8 @@ fn reportable_overlaps_survive_projection_failure() {
         ),
     ] {
         assert_eq!(hits.len(), 2, "{hits:?}");
-        assert_eq!(hits[0].check, "geometry-uncertainty");
-        assert_eq!(hits[0].layers, ["A", "B"]);
+        assert_eq!(hits[0].check(), "geometry-uncertainty");
+        assert_eq!(hits[0].layers(), ["A", "B"]);
         grouped(&hits[1..], check, severity, &[4., 8.]);
     }
 }
@@ -173,14 +173,14 @@ fn ipc_evidence_stays_on_its_component() {
         (Severity::Warning, 4., "same-net evidence for GND"),
         (Severity::Error, 8., "without IPC-D-356"),
     ] {
-        let hit = hits.iter().find(|h| h.severity == severity).unwrap();
+        let hit = hits.iter().find(|h| h.severity() == severity).unwrap();
         grouped(
             std::slice::from_ref(hit),
             "copper-overlap",
             severity,
             &[area],
         );
-        assert!(hit.message.as_deref().unwrap().contains(message));
+        assert!(hit.message().unwrap().contains(message));
     }
 }
 
@@ -215,7 +215,7 @@ fn group_only_identical_net_sets() {
     grouped(&hits[..1], "copper-overlap", Severity::Warning, &[4., 4.]);
     grouped(&hits[1..], "copper-overlap", Severity::Warning, &[8.]);
     for (v, name) in hits.iter().zip(["GND", "VCC"]) {
-        assert!(v.message.as_deref().unwrap().contains(name));
+        assert!(v.message().unwrap().contains(name));
     }
 }
 
@@ -233,8 +233,8 @@ fn ipc_ignores_holes_and_their_boundaries() {
     ];
     let hits = copper_overlap_with_ipc356("A", &pad, "B", &frame, &points, &0.into());
     grouped(&hits, "copper-overlap", Severity::Warning, &[15.]);
-    assert!(hits[0].message.as_deref().unwrap().contains("for C;"));
-    assert_eq!(hits[0].polygons[0].holes.len(), 1);
+    assert!(hits[0].message().unwrap().contains("for C;"));
+    assert_eq!(hits[0].polygons()[0].holes.len(), 1);
 }
 
 /// A point at an unresolved left edge blocks its own overlap alone.
@@ -245,8 +245,8 @@ fn unresolved_ipc_membership_is_local() {
     p.location[0] = crate::test_support::terminal_zero(Scalar::zero());
     let hits = copper_overlap_with_ipc356("A", &all, "B", &all, &[p], &0.into());
     assert_eq!(hits.len(), 2, "{hits:?}");
-    assert_eq!(hits[0].check, "geometry-uncertainty");
-    assert_eq!(hits[0].layers, ["A", "B"]);
+    assert_eq!(hits[0].check(), "geometry-uncertainty");
+    assert_eq!(hits[0].layers(), ["A", "B"]);
     grouped(&hits[1..], "copper-overlap", Severity::Error, &[4.]);
 }
 
@@ -267,7 +267,7 @@ fn board_margins_are_signed() {
         Severity::Warning,
         &[7.],
     );
-    assert_eq!(hits[0].polygons[0].holes.len(), 1);
+    assert_eq!(hits[0].polygons()[0].holes.len(), 1);
     assert!(run(7).is_empty());
 }
 
@@ -310,15 +310,9 @@ fn validate_both_layers_before_empty_shortcuts() {
     for (a, b) in [(&empty, &failed), (&failed, &empty)] {
         for hits in reviews(a, b, &0.into()) {
             assert_eq!(hits.len(), 1, "{hits:?}");
-            assert_eq!(hits[0].check, "geometry-uncertainty");
-            assert_eq!(hits[0].layers, ["A", "B"]);
-            assert!(
-                hits[0]
-                    .message
-                    .as_deref()
-                    .unwrap()
-                    .contains("missing profile")
-            );
+            assert_eq!(hits[0].check(), "geometry-uncertainty");
+            assert_eq!(hits[0].layers(), ["A", "B"]);
+            assert!(hits[0].message().unwrap().contains("missing profile"));
         }
     }
 }
@@ -333,7 +327,7 @@ fn paired_reviews_obey_shared_denial_and_retry() {
     assert!(
         expected[..5]
             .iter()
-            .all(|h| h.len() == 1 && h[0].check != "geometry-uncertainty")
+            .all(|h| h.len() == 1 && h[0].check() != "geometry-uncertainty")
     );
     assert!(expected[5..].iter().all(Vec::is_empty));
     let denied = hypercurve::evaluate_with_budget(
@@ -343,8 +337,8 @@ fn paired_reviews_obey_shared_denial_and_retry() {
             crate::test_support::deny_refinement();
             for hits in run() {
                 assert_eq!(hits.len(), 1, "{hits:?}");
-                assert_eq!(hits[0].check, "geometry-uncertainty");
-                assert_eq!(hits[0].layers, ["A", "B"]);
+                assert_eq!(hits[0].check(), "geometry-uncertainty");
+                assert_eq!(hits[0].layers(), ["A", "B"]);
             }
         },
     );
@@ -364,11 +358,5 @@ fn ipc_decoded_names_do_not_collapse_on_overlap() {
     let points = crate::ipc356::overlap_points(&points);
     let hits = copper_overlap_with_ipc356("A", &region, "B", &region, &points, &0.into());
     grouped(&hits, "copper-overlap", Severity::Error, &[4.]);
-    assert!(
-        hits[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("HYPERHEX_2041")
-    );
+    assert!(hits[0].message().unwrap().contains("HYPERHEX_2041"));
 }

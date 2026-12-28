@@ -35,9 +35,9 @@ fn mounting(model: &BoardModel, distance: &Scalar) -> Vec<Violation> {
 /// Require the entire square and its layer, excluding marker-only fallback.
 fn unit_square(findings: &[Violation], check: &str) {
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, check, "{findings:?}");
-    assert_eq!(findings[0].total_area, 1.);
-    assert_eq!(findings[0].layers[0], "F.Cu");
+    assert_eq!(findings[0].check(), check, "{findings:?}");
+    assert_eq!(findings[0].total_area(), 1.);
+    assert_eq!(findings[0].layers()[0], "F.Cu");
 }
 
 /// The hole center belongs to the zone, but the overlap has area one,
@@ -48,7 +48,7 @@ fn plane_area_gate_uses_intersection_even_when_center_is_inside() {
     model.copper[0].kind = CopperKind::Zone;
     let hits = plane_clearance_readiness(&model, &[], &scalar("0.99"));
     unit_square(&hits, "plane-clearance-readiness");
-    assert_eq!(hits[0].layers, ["F.Cu", "KiCad NPTH drills"]);
+    assert_eq!(hits[0].layers(), ["F.Cu", "KiCad NPTH drills"]);
     assert!(plane_clearance_readiness(&model, &[], &1.into()).is_empty());
 }
 
@@ -90,7 +90,7 @@ fn mounting_keeps_native_radius_and_center() {
     model.drills[0].location[0] = scalar("1e400");
     let hits = mounting(&model, &1.into());
     unit_square(&hits, "mounting-hole-copper-keepout-readiness");
-    assert!(hits[0].locations.is_empty());
+    assert!(hits[0].locations().is_empty());
 }
 
 /// An unprojectable remote hole cannot replace an independent area finding.
@@ -103,7 +103,7 @@ fn remote_holes_do_not_need_markers() {
     for check in [component, thermal, mounting] {
         let hits = check(&model, &0.into());
         assert_eq!(hits.len(), 1, "{hits:?}");
-        assert_eq!(hits[0].total_area, 1., "{hits:?}");
+        assert_eq!(hits[0].total_area(), 1., "{hits:?}");
     }
 }
 
@@ -118,9 +118,9 @@ fn unresolved_mechanical_sort_key_is_local() {
     for check in [component, thermal] {
         let hits = check(&model, &1.into());
         assert_eq!(hits.len(), 2, "{hits:?}");
-        assert_eq!(hits[0].total_area, 1.);
+        assert_eq!(hits[0].total_area(), 1.);
         uncertain(&hits[1..]);
-        assert_eq!(hits[1].layers, [model.source.clone()]);
+        assert_eq!(hits[1].layers(), [model.source.clone()]);
     }
 }
 
@@ -145,10 +145,10 @@ fn failed_marker_does_not_erase_neighboring_pads() {
     for check in [component, thermal] {
         let hits = check(&model, &0.into());
         assert_eq!(hits.len(), 3, "{hits:?}");
-        assert_eq!(hits[0].total_area, 1.);
+        assert_eq!(hits[0].total_area(), 1.);
         uncertain(&hits[1..2]);
-        assert_eq!(hits[1].layers, ["B.Cu"]);
-        assert_eq!(hits[2].total_area, 1.);
+        assert_eq!(hits[1].layers(), ["B.Cu"]);
+        assert_eq!(hits[2].total_area(), 1.);
     }
 }
 
@@ -163,9 +163,9 @@ fn process_rules_keep_their_distinct_contact_semantics() {
     model.copper.push(finger(1.5));
     let solder = selective_wave_solder_keepout_readiness(&model, &[], &0.into(), &0.into());
     assert_eq!(solder.len(), 1);
-    assert_eq!(solder[0].check, "selective-wave-solder-keepout-readiness");
-    assert_eq!(solder[0].total_area, 0.);
-    assert_eq!(solder[0].locations, [[0., 0.], [1.5, 0.]]);
+    assert_eq!(solder[0].check(), "selective-wave-solder-keepout-readiness");
+    assert_eq!(solder[0].total_area(), 0.);
+    assert_eq!(solder[0].locations(), [[0., 0.], [1.5, 0.]]);
     assert!(press_fit_keepout_readiness(&model, &[], &0.into(), &0.into()).is_empty());
     for (check, name) in [
         (
@@ -244,8 +244,8 @@ fn mounting_shrink_retains_the_inner_disk() {
     );
     let hits = mounting(&model, &scalar("-0.5"));
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].check, "mounting-hole-copper-keepout-readiness");
-    assert_eq!(hits[0].total_area, 1. / 64.);
+    assert_eq!(hits[0].check(), "mounting-hole-copper-keepout-readiness");
+    assert_eq!(hits[0].total_area(), 1. / 64.);
 }
 
 /// The mounting boundary band extends a second clearance beyond the
@@ -256,9 +256,9 @@ fn mounting_includes_second_band_endpoint() {
     model.copper = vec![finger(2.5), finger(2.5001)];
     let hits = mounting(&model, &scalar("0.5"));
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].check, "mounting-hole-copper-keepout-readiness");
-    assert!(hits[0].polygons.is_empty());
-    assert_eq!(hits[0].locations, [[0., 0.], [2.5, 0.]]);
+    assert_eq!(hits[0].check(), "mounting-hole-copper-keepout-readiness");
+    assert!(hits[0].polygons().is_empty());
+    assert_eq!(hits[0].locations(), [[0., 0.], [2.5, 0.]]);
 }
 
 /// A malformed selected zone must preserve good findings on both sides
@@ -278,7 +278,7 @@ fn plane_retains_failed_zone_and_adjacent_hits() {
     assert_eq!(hits.len(), 3, "{hits:?}");
     unit_square(&hits[..1], "plane-clearance-readiness");
     uncertain(&hits[1..2]);
-    assert_eq!(hits[1].layers, ["In1.Cu", "KiCad NPTH drills"]);
+    assert_eq!(hits[1].layers(), ["In1.Cu", "KiCad NPTH drills"]);
     unit_square(&hits[2..], "plane-clearance-readiness");
 }
 
@@ -295,13 +295,7 @@ fn denied_keepouts_retry_in_a_fresh_scope() {
             for check in [component, thermal, mounting] {
                 let hits = check(&model, &0.into());
                 uncertain(&hits);
-                assert!(
-                    hits[0]
-                        .message
-                        .as_deref()
-                        .unwrap()
-                        .contains("budget exhausted")
-                );
+                assert!(hits[0].message().unwrap().contains("budget exhausted"));
             }
         },
     );
@@ -309,7 +303,7 @@ fn denied_keepouts_retry_in_a_fresh_scope() {
     for check in [component, thermal, mounting] {
         let hits = check(&model, &0.into());
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].total_area, 1.);
+        assert_eq!(hits[0].total_area(), 1.);
     }
 }
 
@@ -328,9 +322,9 @@ fn mechanical_review_orders_sidecars_and_preserves_duplicates() {
     ] {
         let hits = check(&model, &extra, &[], &0.into(), &0.into());
         assert_eq!(hits.len(), 3, "{hits:?}");
-        assert!(hits.iter().all(|v| v.total_area == 1.));
+        assert!(hits.iter().all(|v| v.total_area() == 1.));
         assert_eq!(
-            hits.iter().map(|v| v.locations[0][0]).collect::<Vec<_>>(),
+            hits.iter().map(|v| v.locations()[0][0]).collect::<Vec<_>>(),
             [-0.25, -0.25, 0.25]
         );
     }
@@ -358,10 +352,10 @@ fn bonding_keeps_independent_holes() {
         }
         let hits = check(&model, &[], &1.into());
         assert_eq!(hits.len(), 3, "{hits:?}");
-        assert_eq!(hits[0].locations, [[0., 0.]]);
+        assert_eq!(hits[0].locations(), [[0., 0.]]);
         uncertain(&hits[1..2]);
-        assert_eq!(hits[1].layers, [model.source.clone()]);
-        assert_eq!(hits[2].locations, [[5., 0.]]);
+        assert_eq!(hits[1].layers(), [model.source.clone()]);
+        assert_eq!(hits[2].locations(), [[5., 0.]]);
         model.drills[1].net = Some("GND".into());
         assert_eq!(
             check(&model, &[], &1.into()).len(),

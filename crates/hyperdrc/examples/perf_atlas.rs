@@ -89,8 +89,8 @@ fn finding_shape(value: &Result<Vec<Violation>, String>) -> Option<Shape> {
 fn uncertainty(findings: &[Violation]) -> Option<String> {
     findings
         .iter()
-        .find(|finding| finding.check == "geometry-uncertainty")
-        .map(|finding| finding.message.clone().unwrap_or_default())
+        .find(|finding| finding.check() == "geometry-uncertainty")
+        .map(|finding| finding.message().map(str::to_owned).unwrap_or_default())
 }
 
 /// A check's findings; a `geometry-uncertainty` finding marks the call failed.
@@ -111,7 +111,7 @@ fn verdict(findings: Vec<Violation>, expect_finding: bool) -> Findings {
         } else {
             format!(
                 "unexpected finding on the passing side of the rule: {}",
-                findings[0].message.clone().unwrap_or_default()
+                findings[0].message().map(str::to_owned).unwrap_or_default()
             )
         }),
         None => Ok(findings),

@@ -933,9 +933,9 @@ fn oversized_authored_mask_expansion_is_reported_by_native_hyperdrc() {
 
     assert!(
         readiness.violations.iter().any(|violation| {
-            violation.check == "solder-mask-expansion"
-                && violation.severity == hyperdrc::Severity::Warning
-                && violation.layers.iter().any(|layer| layer == "F.Mask")
+            violation.check() == "solder-mask-expansion"
+                && violation.severity() == hyperdrc::Severity::Warning
+                && violation.layers().iter().any(|layer| layer == "F.Mask")
         }),
         "readiness violations: {:?}",
         readiness.violations
@@ -994,10 +994,16 @@ fn overlapping_component_courtyards_are_release_blocking() {
 
     assert!(!readiness.is_release_clean());
     assert!(readiness.violations.iter().any(|violation| {
-        violation.check == "authored-component-readiness"
-            && violation.severity == hyperdrc::Severity::Error
-            && violation.layers.iter().any(|layer| layer == "component:V1")
-            && violation.layers.iter().any(|layer| layer == "component:R1")
+        violation.check() == "authored-component-readiness"
+            && violation.severity() == hyperdrc::Severity::Error
+            && violation
+                .layers()
+                .iter()
+                .any(|layer| layer == "component:V1")
+            && violation
+                .layers()
+                .iter()
+                .any(|layer| layer == "component:R1")
     }));
 }
 
@@ -1018,12 +1024,15 @@ fn component_keepouts_are_checked_against_placed_envelopes() {
 
     assert!(!readiness.is_release_clean());
     assert!(readiness.violations.iter().any(|violation| {
-        violation.check == "authored-component-readiness"
+        violation.check() == "authored-component-readiness"
             && violation
-                .layers
+                .layers()
                 .iter()
                 .any(|layer| layer == "keepout:assembly-reserve")
-            && violation.layers.iter().any(|layer| layer == "component:V1")
+            && violation
+                .layers()
+                .iter()
+                .any(|layer| layer == "component:V1")
     }));
 }
 
@@ -1167,6 +1176,6 @@ fn authored_role_handoff_preserves_physical_endpoints_and_source_subjects() {
             .unwrap()
             .violations
             .iter()
-            .all(|violation| violation.check != "authored-functional-role-readiness")
+            .all(|violation| violation.check() != "authored-functional-role-readiness")
     );
 }

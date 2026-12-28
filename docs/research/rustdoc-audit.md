@@ -66861,6 +66861,71 @@ Local evidence branch `rustdoc-finding-identities-20261228` at
 `af7422cafa366b03454e6c3addc594001e9eb9be` retains `docs/evidence/2026-12-28-finding-identities`
 (126 files, 761,275 bytes, digest `88b68d8c995e1fe56c6c9f0572105cb2ec3c8f35a7a44f4f37b5304426b13e15`).
 
+## HyperDRC finding ownership (28 December 2026)
+
+Followed [finding identity](#hyperdrc-finding-identity-28-december-2026)
+on `0f7dfa4d7` through public mutation, waiver selection, summary
+generation and release policy (P6, P26–P27, P29–P30, P35–P37).
+An external caller moved a marker and changed its triangle from
+area one to two. JSON still gave one and both earlier keys. An ID
+waiver suppressed the changed finding. The same probe now fails
+on private fields. Three compile-fail tests cover marker, area and
+source writes. The Rustdoc test rejected all eleven fields when
+made public in a disposable inventory.
+
+Reviewed the `Violation` interface and the affected reads and
+writes in HyperDRC and HyperCircuit. Migrated consumers, including
+tests, the performance example and the EasyDuino benchmark. No
+alias or mutable view. Rebuild an edited observation and bind
+subjects before the release context. Impedance policy can promote
+a warning once and count that transition without losing the bound
+digest. Regression tests check waiver separation, the new total,
+both keys and promotion through summary and baseline production.
+See [caller migration](../MIGRATIONS.md#hyperdrc-finding-access-2026-12-28).
+Aggregate `Report` values still trust caller-supplied counts,
+collections and coverage. This review covers the changed paths
+in 100 Rust files, not a complete rereading of each file.
+
+Parent and candidate emitted the same 177,819 bytes across JSON,
+JSON Lines, GeoJSON, SARIF, baseline and waiver stubs. Checked
+one and 64 active observations plus one waiver through each
+adapter. Nine alternating development samples matched requested
+traffic and additional live peak at 81,682 and 39,078 bytes for
+one, and 3,078,287 and 1,544,003 for 64. Median times for 100
+small batches were 102,592 and 103,046 µs. Five large batches
+took 168,213 and 169,131 µs. Builds overlapped. The development
+probe grew from 12,800,752 to 12,815,968 bytes. No speed or
+shipped size claim. No native predicate or fixture changed.
+
+Passed 2,457 release HyperDRC library tests, 54 focused debug
+cases, 95 integration cases, eight doctests and 233 HyperCircuit
+release cases including six fast boards and manufacturing replay.
+Both crates passed all-feature all-target Clippy. Passed workspace
+formatting, 15 Rustdoc helper tests and 14 interval tests. Full CI,
+the ordinary board pipeline and the separate full-fidelity Nano
+aggregation were omitted under the owner's waiver.
+
+Nightly library documentation checked 1,501 and 4,779 fields,
+780 and 3,167 private derived methods and 592 and 2,982 public
+ones. Link checks covered 2,024 and 655 HyperDRC pages, 1,713
+and 865 HyperCircuit pages. Checked both views of the 13 new
+methods and field visibility. Matched 2,906 expanded registrations
+in 14 test targets after separating the two README targets by
+package. Inspected the example and benchmark inventories. Verified
+115 integration digests and refreshed 16 interval locations.
+All 1,265 block-local declarations had literal documentation.
+Of 104,033 parsed declarations, 102,215 had literal documentation.
+The remaining modules used 1,815 inner descriptions and three
+README inclusions. Semantic and configuration review continue.
+
+Revalidated the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived sources, commands, serial counts, status and leak
+records. No new upstream execution or finding.
+
+Local evidence branch `rustdoc-finding-ownership-20261228` at
+`c3351678255534b4f92a59bf3307f4997bc0213a` retains `docs/evidence/2026-12-28-finding-ownership`
+(104 files, 492,440 bytes, digest `661454e910ce55069154d8a04c8d5c3239a648f89f154b3a457461993d3fee8b`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67461,10 +67526,11 @@ into retained fragments, contour caches and the other paths
 publishing materialized curves. Follow
 [display ownership](#projected-measurements-and-display-ownership-28-december-2026)
 through touching or crossing sampled loops in SVG export.
-Follow [finding identity](#hyperdrc-finding-identity-28-december-2026)
-into stale keys, coverage counts and waiver selectors after mutation
-of finite report fields. Check the scope of each text and streaming
-export before relying on it for a release. Revisit cold allocation
+Follow [finding ownership](#hyperdrc-finding-ownership-28-december-2026)
+into the append-only contract of `ReadinessRunner::run` and
+counts after report assembly. Check prior-row replacement, truncation,
+partial errors, uncertainty and waiver partitioning. Review which
+streaming and text sinks trust aggregates. Revisit cold allocation
 traffic on large sampled drawings and repeated collections.
 Follow
 [dimension projection and blueprint export](#dimension-projection-and-blueprint-export-26-december-2026)

@@ -361,7 +361,7 @@ fn an_unrepresentable_required_width_marker_is_uncertain() {
     let board = board("(at 1e400 0)", "rect", "(size 2 4)");
     let findings = hyperdrc::checks::copper_width_readiness(&board, &[], &Scalar::from(3));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "geometry-uncertainty");
+    assert_eq!(findings[0].check(), "geometry-uncertainty");
 }
 
 /// An unassigned pad with an overflowing center blocks the net warning.
@@ -370,7 +370,7 @@ fn an_unrepresentable_required_net_marker_is_uncertain() {
     let board = board("(at 1e400 0)", "rect", "(size 2 4)");
     let findings = hyperdrc::checks::copper_net_intent(&board, &[]);
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "geometry-uncertainty");
+    assert_eq!(findings[0].check(), "geometry-uncertainty");
 }
 
 /// A malformed footprint placement blocks the marker for an unassigned pad.
@@ -379,7 +379,7 @@ fn a_failed_source_cannot_supply_a_fabricated_origin_marker() {
     let board = board("(at oops 0)", "rect", "(size 2 4)");
     let findings = hyperdrc::checks::copper_net_intent(&board, &[]);
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "geometry-uncertainty");
+    assert_eq!(findings[0].check(), "geometry-uncertainty");
 }
 
 /// Check analytic area and individual corner membership for all masks at zero and 90 degrees.
@@ -493,7 +493,7 @@ fn an_unrepresentable_required_drill_marker_is_uncertain() {
     board.drills[0].plated = false;
     let findings = hyperdrc::checks::routed_slot_readiness(&board, &Scalar::from(2));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "geometry-uncertainty");
+    assert_eq!(findings[0].check(), "geometry-uncertainty");
 }
 
 /// An invalid corner ratio blocks the net warning even with a finite pad position.
@@ -502,7 +502,7 @@ fn a_failed_shape_cannot_supply_an_ordinary_net_marker() {
     let board = board("", "roundrect", "(size 2 4) (roundrect_rratio oops)");
     let findings = hyperdrc::checks::copper_net_intent(&board, &[]);
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "geometry-uncertainty");
+    assert_eq!(findings[0].check(), "geometry-uncertainty");
 }
 
 /// Exhaust shared work before net review, then require the missing-net finding on retry.
@@ -523,12 +523,12 @@ fn exhausted_marker_projection_retains_uncertainty_and_can_retry() {
             assert!(polynomial.isolate_unit_interval_roots().is_err());
             let findings = hyperdrc::checks::copper_net_intent(&board, &[]);
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].check, "geometry-uncertainty");
+            assert_eq!(findings[0].check(), "geometry-uncertainty");
         },
     );
     assert!(denied.result.is_err());
     assert_eq!(
-        hyperdrc::checks::copper_net_intent(&board, &[])[0].check,
+        hyperdrc::checks::copper_net_intent(&board, &[])[0].check(),
         "copper-net-intent"
     );
 }

@@ -269,42 +269,42 @@ impl Rows {
     /// identical geometry and IDs. Serialize geometry and subjects separately.
     fn push_violation(&mut self, violation: &Violation, waived: bool) -> Result<()> {
         append_string(&mut self.record_type, "finding")?;
-        append_string(&mut self.id, violation.id.as_str())?;
+        append_string(&mut self.id, violation.id())?;
         self.waived.append_value(waived);
         self.adapter.append_null();
         self.role.append_null();
         self.source.append_null();
         self.line.append_null();
-        append_string(&mut self.severity, violation.severity.label())?;
+        append_string(&mut self.severity, violation.severity().label())?;
         self.code.append_null();
-        append_string(&mut self.check_name, violation.check.as_str())?;
-        if let Some(message) = &violation.message {
+        append_string(&mut self.check_name, violation.check())?;
+        if let Some(message) = violation.message() {
             append_string(&mut self.message, message)?;
         } else {
             self.message.append_null();
         }
         append_string(
             &mut self.layers_json,
-            serde_json::to_string(&violation.layers)?,
+            serde_json::to_string(violation.layers())?,
         )?;
-        self.total_area.append_value(violation.total_area);
+        self.total_area.append_value(violation.total_area());
         append_string(
             &mut self.geometry_json,
             serde_json::to_string(&serde_json::json!({
-                "polygons": violation.polygons,
-                "locations": violation.locations,
+                "polygons": violation.polygons(),
+                "locations": violation.locations(),
             }))?,
         )?;
         self.source_json.append_null();
         self.summary_json.append_null();
         self.files_json.append_null();
         self.coverage_json.append_null();
-        append_string(&mut self.evidence_id, violation.evidence_id.as_str())?;
+        append_string(&mut self.evidence_id, violation.evidence_id())?;
         append_string(
             &mut self.subjects_json,
-            serde_json::to_string(&violation.subjects)?,
+            serde_json::to_string(violation.subjects())?,
         )?;
-        append_u64(&mut self.island_index, violation.island_index);
+        append_u64(&mut self.island_index, violation.island_index());
         Ok(())
     }
 
@@ -383,7 +383,7 @@ pub(crate) fn assert_review_batch(batch: &RecordBatch, report: &Report) {
         .chain(&report.waived_violations)
         .enumerate()
     {
-        assert_eq!(strings("id").value(index + 1), finding.id);
+        assert_eq!(strings("id").value(index + 1), finding.id());
     }
     assert_eq!(strings("message").value(1), "first");
     assert_eq!(strings("message").value(2), "second");
@@ -393,11 +393,11 @@ pub(crate) fn assert_review_batch(batch: &RecordBatch, report: &Report) {
     assert_eq!(coverage["checks"][2]["status"], "uncertain");
     assert_eq!(
         strings("evidence_id").value(1),
-        report.violations[0].evidence_id
+        report.violations[0].evidence_id()
     );
     assert_eq!(
         strings("evidence_id").value(3),
-        report.waived_violations[0].evidence_id
+        report.waived_violations[0].evidence_id()
     );
     assert_eq!(
         strings("subjects_json").value(2),
@@ -509,8 +509,8 @@ mod tests {
         assert_eq!(id.value(0), "summary");
         assert!(id.is_null(1));
         assert!(id.is_null(2));
-        assert_eq!(id.value(3), report.violations[0].id);
-        assert_eq!(id.value(4), report.waived_violations[0].id);
+        assert_eq!(id.value(3), report.violations[0].id());
+        assert_eq!(id.value(4), report.waived_violations[0].id());
     }
 
     /// Read the physical file and retain repeated findings and uncertain coverage.

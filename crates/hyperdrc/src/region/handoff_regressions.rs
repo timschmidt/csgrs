@@ -141,7 +141,7 @@ fn source_failure_is_not_an_ordinary_net_length_measurement() {
     assert!(
         findings
             .iter()
-            .any(|finding| finding.check == "geometry-uncertainty"),
+            .any(|finding| finding.check() == "geometry-uncertainty"),
         "{findings:?}"
     );
 }
@@ -431,5 +431,5 @@ fn failed_contributions_do_not_publish_partial_net_or_pair_lengths() {
     });
     let findings = crate::checks::net_constraint_readiness(&classes, None, &[board], &[]);
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "geometry-uncertainty");
+    assert_eq!(findings[0].check(), "geometry-uncertainty");
 }

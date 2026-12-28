@@ -2367,12 +2367,11 @@ mod tests {
         });
         let conflict = reports
             .iter()
-            .find(|v| v.layers == ["package:layer-side-name-conflict"])
+            .find(|v| v.layers() == ["package:layer-side-name-conflict"])
             .unwrap();
         assert!(
             conflict
-                .message
-                .as_deref()
+                .message()
                 .unwrap()
                 .contains("orders/subset/order.gtl")
         );
@@ -2445,8 +2444,8 @@ mod tests {
             assert!(
                 file_manifest_readiness(&input)
                     .iter()
-                    .any(|v| v.layers == ["package:missing-copper"]
-                        && v.severity == crate::report::Severity::Error)
+                    .any(|v| v.layers() == ["package:missing-copper"]
+                        && v.severity() == crate::report::Severity::Error)
             );
         }
     }
@@ -2584,7 +2583,7 @@ mod tests {
         let violations = file_manifest_readiness(&input);
         let layers = violations
             .iter()
-            .flat_map(|violation| violation.layers.clone())
+            .flat_map(|violation| violation.layers().to_owned())
             .collect::<Vec<_>>();
 
         assert!(layers.contains(&"package:missing-board-outline".to_string()));
@@ -2623,13 +2622,13 @@ mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .layers
+                .layers()
                 .contains(&"package:duplicate-top-copper".to_string())
         }));
 
         assert!(violations.iter().any(|violation| {
             violation
-                .layers
+                .layers()
                 .contains(&"package:duplicate-top-paste".to_string())
         }));
     }
@@ -2684,7 +2683,7 @@ mod tests {
         let violations = file_manifest_readiness(&input);
         let slugs = violations
             .iter()
-            .flat_map(|violation| violation.layers.iter())
+            .flat_map(|violation| violation.layers().iter())
             .cloned()
             .collect::<Vec<_>>();
 
@@ -2833,7 +2832,7 @@ mod tests {
         let violations = file_manifest_readiness(&input);
         let slugs = violations
             .iter()
-            .flat_map(|violation| violation.layers.iter())
+            .flat_map(|violation| violation.layers().iter())
             .cloned()
             .collect::<Vec<_>>();
 
@@ -2851,15 +2850,14 @@ mod tests {
         let violations = file_manifest_readiness(&input);
         let slugs = violations
             .iter()
-            .flat_map(|violation| violation.layers.iter())
+            .flat_map(|violation| violation.layers().iter())
             .cloned()
             .collect::<Vec<_>>();
 
         assert!(slugs.contains(&"package:copper-layer-parity".to_string()));
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("exposes 2"))
         }));
     }
@@ -2895,7 +2893,7 @@ mod tests {
 
         assert!(slugs.contains(&"package:filename-copper-layer-parity".to_string()));
         assert!(violations.iter().any(|violation| {
-            violation.message.as_deref().is_some_and(|message| {
+            violation.message().is_some_and(|message| {
                 message.contains("filename layer-count tag (4)") && message.contains("observed")
             })
         }));
@@ -3232,8 +3230,7 @@ mod tests {
         );
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("plane.gbr"))
         }));
     }
@@ -3275,8 +3272,7 @@ mod tests {
         assert!(slugs.contains(&"package:mixed-x2-file-polarities".to_string()));
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("bottom.gbr"))
         }));
     }
@@ -3317,8 +3313,7 @@ mod tests {
         );
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("Widget_bottom.gbr"))
         }));
     }
@@ -3398,14 +3393,13 @@ mod tests {
             .iter()
             .find(|violation| {
                 violation
-                    .layers
+                    .layers()
                     .iter()
                     .any(|layer| layer == "package:duplicate-top-copper")
             })
             .expect("top copper duplicate warning should be emitted");
         let message = duplicate
-            .message
-            .as_ref()
+            .message()
             .expect("duplicate-top-copper should include a message");
         let source_paths = input
             .gerber_layers
@@ -3439,7 +3433,7 @@ mod tests {
 
         let warnings = violations
             .iter()
-            .map(|violation| violation.layers.join(","))
+            .map(|violation| violation.layers().join(","))
             .collect::<Vec<_>>();
 
         assert!(
@@ -3488,7 +3482,7 @@ mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .layers
+                .layers()
                 .contains(&"package:mixed-revisions".to_string())
         }));
     }
@@ -3520,13 +3514,12 @@ mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .layers
+                .layers()
                 .contains(&"package:mixed-generated-dates".to_string())
         }));
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("20260501") && message.contains("20260503"))
         }));
     }
@@ -3595,8 +3588,7 @@ mod tests {
         assert!(slugs.contains(&"package:future-generated-date".to_string()));
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("20260101"))
         }));
     }
@@ -3837,13 +3829,12 @@ mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .layers
+                .layers()
                 .contains(&"package:mixed-project-names".to_string())
         }));
         assert!(violations.iter().any(|violation| {
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("widget") && message.contains("gizmo"))
         }));
     }
@@ -3897,13 +3888,12 @@ mod tests {
 
         assert!(violations.iter().any(|violation| {
             violation
-                .layers
+                .layers()
                 .contains(&"package:stale-artifact-name".to_string())
         }));
         assert!(violations.iter().all(|violation| {
             !violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("TopSolderMask"))
         }));
     }
@@ -4003,7 +3993,7 @@ mod tests {
     fn violation_slugs(violations: &[crate::report::Violation]) -> Vec<String> {
         violations
             .iter()
-            .flat_map(|violation| violation.layers.iter().cloned())
+            .flat_map(|violation| violation.layers().iter().cloned())
             .collect()
     }
 }

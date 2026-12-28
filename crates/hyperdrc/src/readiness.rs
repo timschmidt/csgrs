@@ -227,13 +227,13 @@ impl ReadinessRunner {
             // missing certificate into an ordinary failed/passed decision.
             let disposition = match violations[before..]
                 .iter()
-                .find(|finding| finding.check == "geometry-uncertainty")
+                .find(|finding| finding.check() == "geometry-uncertainty")
             {
-                Some(finding) => {
-                    CheckRunDisposition::Uncertain(finding.message.clone().unwrap_or_else(|| {
+                Some(finding) => CheckRunDisposition::Uncertain(
+                    finding.message().map(str::to_owned).unwrap_or_else(|| {
                         "selected check contains an uncertified geometry query".to_owned()
-                    }))
-                }
+                    }),
+                ),
                 None => disposition,
             };
             let (status, reason) = match disposition {
@@ -313,8 +313,8 @@ mod tests {
         );
         assert_eq!(coverage.checks[1].status, CheckExecutionStatus::Passed);
         assert_eq!(coverage.checks[1].finding_count, 0);
-        assert_eq!(violations[0].check, "geometry-uncertainty");
-        assert_eq!(violations[0].layers, ["F.Cu"]);
+        assert_eq!(violations[0].check(), "geometry-uncertainty");
+        assert_eq!(violations[0].layers(), ["F.Cu"]);
     }
 
     /// An explained absent target counts as complete alongside a clean executed check.

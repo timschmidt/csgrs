@@ -566,9 +566,9 @@ fn semantic_release_preserves_authored_intent_and_source_spans_in_drc_handoff() 
         .drc
         .violations
         .iter()
-        .find(|violation| violation.check == "authored-functional-role-readiness")
+        .find(|violation| violation.check() == "authored-functional-role-readiness")
         .expect("intentionally incomplete authored role must fail ordinary release DRC");
-    assert!(role_finding.subjects.iter().any(|subject| {
+    assert!(role_finding.subjects().iter().any(|subject| {
         subject.source.as_ref().is_some_and(|span| {
             span.uri == role_source.uri && span.start.byte == role_source.start.byte
         })
@@ -588,7 +588,7 @@ fn semantic_release_preserves_authored_intent_and_source_spans_in_drc_handoff() 
     assert!(report.drc.coverage.checks.iter().all(|record| {
         record.policy_digest.as_deref() == Some(report.drc.capability_profile_digest.as_str())
     }));
-    assert!(role_finding.evidence_id.starts_with("sha256:"));
+    assert!(role_finding.evidence_id().starts_with("sha256:"));
 }
 
 /// A broken digest in a publicly editable release core must fail verification and inspection.
@@ -978,9 +978,9 @@ fn ordinary_release_runs_native_dft_requirements_with_source_evidence() {
         .drc
         .violations
         .iter()
-        .find(|finding| finding.check == "testpoint-coverage-readiness")
+        .find(|finding| finding.check() == "testpoint-coverage-readiness")
         .expect("missing required physical access must be release-visible");
-    assert!(finding.subjects.iter().any(|subject| {
+    assert!(finding.subjects().iter().any(|subject| {
         subject
             .source
             .as_ref()
@@ -1095,9 +1095,9 @@ fn release_resolves_controlled_impedance_materials_through_hyperphysics() {
         "laminate-datasheet"
     );
     assert!(resolved.drc.violations.iter().any(|violation| {
-        violation.check == "net-impedance-target-readiness"
-            && violation.severity == hyperdrc::Severity::Error
-            && violation.message.as_deref().is_some_and(|message| {
+        violation.check() == "net-impedance-target-readiness"
+            && violation.severity() == hyperdrc::Severity::Error
+            && violation.message().is_some_and(|message| {
                 message.contains("estimated outer microstrip impedance")
                     && message.contains("outside target")
             })
@@ -1128,7 +1128,7 @@ fn centered_pad_materialization_avoids_spurious_offset_uncertainty() {
             .drc
             .violations
             .iter()
-            .any(|violation| violation.check == "geometry-uncertainty")
+            .any(|violation| violation.check() == "geometry-uncertainty")
     );
     assert!(report.is_release_clean(), "{:?}", report.release_blockers());
 }

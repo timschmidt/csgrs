@@ -39,8 +39,8 @@ fn unresolved_feature_margin() {
         crate::test_support::terminal_zero(&sine * &sine + &cosine * &cosine - Scalar::one());
     let hits = paste_overhang_from_features("P", &land, "C", [&land], &unknown, &0.into());
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].check, "geometry-uncertainty");
-    assert_eq!(hits[0].layers, ["P", "C"]);
+    assert_eq!(hits[0].check(), "geometry-uncertainty");
+    assert_eq!(hits[0].layers(), ["P", "C"]);
 }
 
 /// A unit disk beyond the report coordinate range still has native area π.
@@ -73,10 +73,10 @@ fn filter_by_material_before_projection() {
     let empty = empty_profile(None);
     let hits = solder_mask_opening_coverage("C", &all, "M", &empty, &scalar("3.5"));
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].check, "solder-mask-opening-coverage");
-    assert_eq!(hits[0].severity, Severity::Error);
-    assert_eq!(hits[0].polygons.len(), 1);
-    assert_eq!(hits[0].polygons[0].area, 4.);
+    assert_eq!(hits[0].check(), "solder-mask-opening-coverage");
+    assert_eq!(hits[0].severity(), Severity::Error);
+    assert_eq!(hits[0].polygons().len(), 1);
+    assert_eq!(hits[0].polygons()[0].area, 4.);
 }
 
 /// A required failed report leaves both independent shapes in one warning.
@@ -85,11 +85,15 @@ fn keep_independent_remainders() {
     let all = regions_to_profile(&[&strip(-3., 1.), &remote(), &strip(3., 2.)], None).unwrap();
     let hits = paste_overhang("P", &all, "C", &empty_profile(None), &0.into(), &0.into());
     assert_eq!(hits.len(), 2, "{hits:?}");
-    assert_eq!(hits[0].check, "geometry-uncertainty");
-    assert_eq!(hits[0].layers, ["P", "C"]);
-    assert_eq!(hits[1].check, "paste-aperture-overhang");
-    assert_eq!(hits[1].severity, Severity::Warning);
-    let mut areas = hits[1].polygons.iter().map(|p| p.area).collect::<Vec<_>>();
+    assert_eq!(hits[0].check(), "geometry-uncertainty");
+    assert_eq!(hits[0].layers(), ["P", "C"]);
+    assert_eq!(hits[1].check(), "paste-aperture-overhang");
+    assert_eq!(hits[1].severity(), Severity::Warning);
+    let mut areas = hits[1]
+        .polygons()
+        .iter()
+        .map(|p| p.area)
+        .collect::<Vec<_>>();
     areas.sort_by(f64::total_cmp);
     assert_eq!(areas, [4., 8.]);
 }
@@ -107,7 +111,7 @@ fn covered_cache_obeys_shared_budget() {
             crate::test_support::deny_refinement();
             let hits = run();
             assert_eq!(hits.len(), 1);
-            assert_eq!(hits[0].check, "geometry-uncertainty");
+            assert_eq!(hits[0].check(), "geometry-uncertainty");
         },
     );
     assert!(denied.result.is_err());
@@ -133,11 +137,11 @@ fn erosion_keeps_the_outer_defect_and_the_inner_hole() {
     };
     let hits = run(6);
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].check, "solder-mask-expansion");
-    assert_eq!(hits[0].layers, ["C", "M"]);
-    assert_eq!(hits[0].polygons.len(), 1);
-    assert_eq!(hits[0].polygons[0].area, 7.);
-    assert_eq!(hits[0].polygons[0].holes.len(), 1);
+    assert_eq!(hits[0].check(), "solder-mask-expansion");
+    assert_eq!(hits[0].layers(), ["C", "M"]);
+    assert_eq!(hits[0].polygons().len(), 1);
+    assert_eq!(hits[0].polygons()[0].area, 7.);
+    assert_eq!(hits[0].polygons()[0].holes.len(), 1);
     assert!(run(7).is_empty());
 }
 
@@ -151,10 +155,10 @@ fn measure_split_remainders_individually() {
     assert!(run(4).is_empty());
     let hits = run(3);
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].check, "paste-aperture-coverage");
-    assert_eq!(hits[0].layers, ["P", "C"]);
-    assert_eq!(hits[0].polygons.len(), 2);
-    assert!(hits[0].polygons.iter().all(|p| p.area == 4.));
+    assert_eq!(hits[0].check(), "paste-aperture-coverage");
+    assert_eq!(hits[0].layers(), ["P", "C"]);
+    assert_eq!(hits[0].polygons().len(), 2);
+    assert!(hits[0].polygons().iter().all(|p| p.area == 4.));
 }
 
 /// Validate even remote or redundant sources before an empty subject
@@ -177,14 +181,8 @@ fn validate_every_feature_even_for_empty_subjects() {
         ),
     ] {
         assert_eq!(hits.len(), 1, "{hits:?}");
-        assert_eq!(hits[0].check, "geometry-uncertainty");
-        assert!(
-            hits[0]
-                .message
-                .as_deref()
-                .unwrap()
-                .contains("missing cover")
-        );
+        assert_eq!(hits[0].check(), "geometry-uncertainty");
+        assert!(hits[0].message().unwrap().contains("missing cover"));
     }
 }
 
@@ -218,10 +216,10 @@ fn retained_features_define_the_cover() {
         (mask(&[]), "solder-mask-expansion", ["C", "M"]),
     ] {
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].check, check);
-        assert_eq!(hits[0].layers, layers);
-        assert_eq!(hits[0].polygons.len(), 1);
-        assert_eq!(hits[0].polygons[0].area, 8.);
+        assert_eq!(hits[0].check(), check);
+        assert_eq!(hits[0].layers(), layers);
+        assert_eq!(hits[0].polygons().len(), 1);
+        assert_eq!(hits[0].polygons()[0].area, 8.);
     }
     assert!(mask(&[&land]).is_empty());
     assert!(paste(&[&land]).is_empty());
@@ -259,17 +257,16 @@ fn coverage_reservation_failure_blocks_publication() {
                 &0.into(),
             ));
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].check, "paste-aperture-overhang");
+            assert_eq!(findings[0].check(), "paste-aperture-overhang");
             allocate(usize::MAX)?;
             Ok(())
         });
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check, "geometry-uncertainty");
-    assert_eq!(findings[0].layers, ["P", "C"]);
+    assert_eq!(findings[0].check(), "geometry-uncertainty");
+    assert_eq!(findings[0].layers(), ["P", "C"]);
     assert!(
         findings[0]
-            .message
-            .as_deref()
+            .message()
             .unwrap()
             .contains("coverage-index-inputs for P")
     );
@@ -296,8 +293,8 @@ fn streamed_covers_preserve_seams_and_source_order() {
         if margin == "-0.5" {
             // Only two end strips, each 0.5 by 0.5. No gap at the shared edge.
             assert_eq!(hits.len(), 1, "{hits:?}");
-            assert_eq!(hits[0].polygons.len(), 2);
-            for p in &hits[0].polygons {
+            assert_eq!(hits[0].polygons().len(), 2);
+            for p in hits[0].polygons() {
                 assert_eq!(p.area, 0.25);
             }
         } else {
@@ -315,12 +312,6 @@ fn coverage_stream_stops_on_failed_source() {
     let inputs = std::iter::once(&bad).chain(std::iter::from_fn(|| panic!("polled after failure")));
     let hits = solder_mask_expansion_from_features("C", inputs, "M", &land, &0.into(), &0.into());
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].check, "geometry-uncertainty");
-    assert!(
-        hits[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("first cover failed")
-    );
+    assert_eq!(hits[0].check(), "geometry-uncertainty");
+    assert!(hits[0].message().unwrap().contains("first cover failed"));
 }

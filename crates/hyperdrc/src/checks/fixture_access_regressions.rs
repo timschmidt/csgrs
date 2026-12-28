@@ -54,10 +54,10 @@ fn unknown_zero() -> Scalar {
 /// Require a single blocking uncertainty with no nonfinite marker.
 fn uncertain(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
+    assert_eq!(findings[0].check(), "geometry-uncertainty", "{findings:?}");
     assert!(
         findings[0]
-            .locations
+            .locations()
             .iter()
             .flatten()
             .all(|x| x.is_finite())
@@ -66,11 +66,11 @@ fn uncertain(findings: &[Violation]) {
 /// Check the exact ordinary warning count, rule names and finite markers.
 fn ordinary(findings: &[Violation], count: usize, check: &str) {
     assert_eq!(findings.len(), count, "{findings:?}");
-    assert!(findings.iter().all(|v| v.check == check));
+    assert!(findings.iter().all(|v| v.check() == check));
     assert!(
         findings
             .iter()
-            .flat_map(|v| &v.locations)
+            .flat_map(|v| v.locations())
             .flatten()
             .all(|x| x.is_finite())
     );
@@ -173,7 +173,10 @@ fn coverage_projects_only_the_three_reported_markers() {
     features.push(feature(CopperKind::Pad, "VCC", "F.Cu", scalar("1e400")));
     let findings = testpoint_coverage_readiness(&board(features), &[], &[]);
     ordinary(&findings, 1, "testpoint-coverage-readiness");
-    assert_eq!(findings[0].locations, [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]]);
+    assert_eq!(
+        findings[0].locations(),
+        [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]]
+    );
 }
 #[test]
 /// A native top-side match can be certified outside report range.
@@ -416,10 +419,10 @@ fn fixture_independent_missing_nets_survive_marker_failure() {
     ]);
     let findings = testpoint_coverage_readiness(&board, &[], &[]);
     assert_eq!(findings.len(), 3, "{findings:?}");
-    assert_eq!(findings[0].layers, ["GND"]);
+    assert_eq!(findings[0].layers(), ["GND"]);
     uncertain(&findings[1..2]);
-    assert_eq!(findings[1].layers, [board.source]);
-    assert_eq!(findings[2].layers, ["VCC"]);
+    assert_eq!(findings[1].layers(), [board.source]);
+    assert_eq!(findings[2].layers(), ["VCC"]);
 }
 
 /// A failed shape and a failed marker are distinct from both
@@ -438,16 +441,10 @@ fn fixture_independent_copper_keeps_both_neighbors() {
     assert_eq!(findings.len(), 4, "{findings:?}");
     uncertain(&findings[1..2]);
     uncertain(&findings[2..3]);
-    assert!(
-        findings[1]
-            .message
-            .as_ref()
-            .unwrap()
-            .contains("damaged copper")
-    );
+    assert!(findings[1].message().unwrap().contains("damaged copper"));
     for (i, x) in [(0, 1.0), (3, 2.0)] {
-        assert_eq!(findings[i].check, "testpoint-copper-clearance-readiness");
-        assert_eq!(findings[i].locations, [[0.0, 0.0], [x, 0.0]]);
+        assert_eq!(findings[i].check(), "testpoint-copper-clearance-readiness");
+        assert_eq!(findings[i].locations(), [[0.0, 0.0], [x, 0.0]]);
     }
 }
 
@@ -463,13 +460,12 @@ fn fixture_independent_access_retains_metadata_and_spacing() {
     assert_eq!(findings.len(), 3, "{findings:?}");
     assert!(
         findings[0]
-            .message
-            .as_ref()
+            .message()
             .unwrap()
             .contains("soldermask-covered")
     );
     uncertain(&findings[1..2]);
-    assert_eq!(findings[2].locations, [[0.0, 0.0], [1.0, 0.0]]);
+    assert_eq!(findings[2].locations(), [[0.0, 0.0], [1.0, 0.0]]);
 }
 
 /// A refused pair on the strict gap threshold must not suppress
@@ -485,7 +481,7 @@ fn fixture_independent_spacing_after_unknown_gap() {
     let findings = access(&board(vec![]), &points, &Scalar::one(), &Scalar::one());
     assert_eq!(findings.len(), 2, "{findings:?}");
     uncertain(&findings[..1]);
-    assert_eq!(findings[1].locations, [[10.0, 0.0], [11.0, 0.0]]);
+    assert_eq!(findings[1].locations(), [[10.0, 0.0], [11.0, 0.0]]);
 }
 
 /// An unresolved opposite-side match cannot hide a certified edge
@@ -502,7 +498,7 @@ fn fixture_independent_edge_after_unknown_side() {
     let findings = access(&board, &[point(0.into())], &Scalar::one(), &Scalar::one());
     assert_eq!(findings.len(), 2, "{findings:?}");
     uncertain(&findings[..1]);
-    assert!(findings[1].message.as_ref().unwrap().contains("board edge"));
+    assert!(findings[1].message().unwrap().contains("board edge"));
 }
 
 /// Probe spacing uses the supplied diameters even when the configured
@@ -513,7 +509,7 @@ fn fixture_independent_spacing_uses_declared_sizes_after_invalid_minimum() {
     let findings = access(&board(vec![]), &points, &Scalar::from(-1), &Scalar::one());
     assert_eq!(findings.len(), 2, "{findings:?}");
     uncertain(&findings[..1]);
-    assert_eq!(findings[1].locations, [[0.0, 0.0], [1.0, 0.0]]);
+    assert_eq!(findings[1].locations(), [[0.0, 0.0], [1.0, 0.0]]);
 }
 
 /// A rejected probe diameter does not block another probe's independent
@@ -528,5 +524,5 @@ fn fixture_independent_copper_after_negative_diameter() {
         testpoint_copper_clearance_readiness(&board, &points, &[], &Scalar::one(), &Scalar::zero());
     assert_eq!(findings.len(), 2, "{findings:?}");
     uncertain(&findings[..1]);
-    assert_eq!(findings[1].locations, [[0.5, 0.0], [0.0, 0.0]]);
+    assert_eq!(findings[1].locations(), [[0.5, 0.0], [0.0, 0.0]]);
 }

@@ -58,7 +58,7 @@ fn uncertain_profile() -> PcbRegion {
 /// Require at least one geometry-uncertainty finding in the supplied readiness results.
 fn uncertainty(findings: &[crate::Violation]) {
     assert!(
-        findings.iter().any(|f| f.check == "geometry-uncertainty"),
+        findings.iter().any(|f| f.check() == "geometry-uncertainty"),
         "{findings:?}"
     );
 }
@@ -218,8 +218,8 @@ fn text_height_location_cannot_overflow_a_finite_native_center() {
         &Scalar::zero(),
     );
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "silkscreen-text-height-readiness");
-    assert_eq!(findings[0].locations, [[1.3e308, 0.0]]);
+    assert_eq!(findings[0].check(), "silkscreen-text-height-readiness");
+    assert_eq!(findings[0].locations(), [[1.3e308, 0.0]]);
 }
 
 /// Recognize the same native unit disk reported at two different sample counts as a duplicate island.
@@ -235,14 +235,8 @@ fn duplicate_island_detection_cannot_depend_on_circle_report_samples() {
     let findings =
         crate::checks::duplicate_layer_island_readiness("F.Cu", &region, &Scalar::zero());
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "layer-sanity");
-    assert!(
-        findings[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("duplicate polygon")
-    );
+    assert_eq!(findings[0].check(), "layer-sanity");
+    assert!(findings[0].message().unwrap().contains("duplicate polygon"));
 }
 
 /// Report the proven subthreshold area even if locating the optional bounds marker is impossible.
@@ -251,17 +245,16 @@ fn proven_tiny_area_does_not_require_an_optional_native_marker() {
     let findings =
         crate::checks::tiny_layer_feature_readiness("F.Cu", &uncertain_profile(), &Scalar::one());
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "layer-sanity");
+    assert_eq!(findings[0].check(), "layer-sanity");
     assert!(
         findings[0]
-            .message
-            .as_deref()
+            .message()
             .unwrap()
             .contains("reportable feature area")
     );
     assert!(
         findings[0]
-            .locations
+            .locations()
             .iter()
             .flatten()
             .all(|value| value.is_finite())
@@ -276,17 +269,11 @@ fn proven_duplicate_islands_do_not_require_an_optional_native_marker() {
     let findings =
         crate::checks::duplicate_layer_island_readiness("F.Cu", &region, &Scalar::zero());
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].check, "layer-sanity");
+    assert_eq!(findings[0].check(), "layer-sanity");
+    assert!(findings[0].message().unwrap().contains("duplicate polygon"));
     assert!(
         findings[0]
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("duplicate polygon")
-    );
-    assert!(
-        findings[0]
-            .locations
+            .locations()
             .iter()
             .flatten()
             .all(|value| value.is_finite())
@@ -358,6 +345,6 @@ fn required_bounds_failure_becomes_a_blocking_readiness_receipt() {
         crate::CheckExecutionStatus::Uncertain
     );
     assert_eq!(coverage.blocking_count(), 1);
-    assert_eq!(findings[0].layers, ["F.Cu"]);
+    assert_eq!(findings[0].layers(), ["F.Cu"]);
     uncertainty(&findings);
 }

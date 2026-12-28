@@ -84,7 +84,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "rf-keepout-readiness");
+        assert_eq!(violations[0].check(), "rf-keepout-readiness");
     }
 
     #[test]
@@ -159,7 +159,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert!(violations[0].message.as_ref().is_some_and(|message| {
+        assert!(violations[0].message().is_some_and(|message| {
             message.contains("GPIO_NEAR") && !message.contains("GPIO_OTHER_LAYER")
         }));
     }
@@ -186,7 +186,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "antenna-copper-keepout-readiness");
+        assert_eq!(violations[0].check(), "antenna-copper-keepout-readiness");
     }
 
     #[test]
@@ -233,7 +233,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "antenna-copper-keepout-readiness");
+        assert_eq!(violations[0].check(), "antenna-copper-keepout-readiness");
     }
 
     #[test]
@@ -312,7 +312,7 @@ mod tests {
         let violations = rf_via_fence_readiness(&board, &[], &crate::scalar::scalar("0.60"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "rf-via-fence-readiness");
+        assert_eq!(violations[0].check(), "rf-via-fence-readiness");
     }
 
     #[test]

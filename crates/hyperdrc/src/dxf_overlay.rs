@@ -25,14 +25,14 @@ pub fn report_to_dxf(report: &Report) -> Result<String, ReviewError> {
     out.push_str("0\nSECTION\n2\nENTITIES\n");
 
     for violation in &report.violations {
-        let layer = match violation.severity {
+        let layer = match violation.severity() {
             Severity::Error => "HYPERDRC_ERROR",
             Severity::Warning => "HYPERDRC_WARNING",
         };
-        for polygon in &violation.polygons {
+        for polygon in violation.polygons() {
             append_polygon(&mut out, layer, polygon);
         }
-        for point in &violation.locations {
+        for point in violation.locations() {
             append_circle(&mut out, layer, *point, point_radius);
         }
     }
@@ -144,11 +144,15 @@ mod tests {
     #[test]
     fn modern_reader_can_locate_ring_vertices() {
         let mut report = crate::report::review_fixture();
-        report.violations[0].polygons.push(ViolationPolygon {
-            area: 15.,
-            exterior: vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.], [0., 0.]],
-            holes: vec![vec![[1., 1.], [2., 1.], [2., 2.], [1., 2.]]],
-        });
+        report.violations[0] = crate::report::review_fixture_finding(
+            "first",
+            vec![ViolationPolygon {
+                area: 15.,
+                exterior: vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.], [0., 0.]],
+                holes: vec![vec![[1., 1.], [2., 1.], [2., 2.], [1., 2.]]],
+            }],
+            vec![[2., 3.]],
+        );
         let text = report_to_dxf(&report).unwrap();
         assert!(text.contains("$ACADVER\n1\nAC1015\n"));
         assert!(text.contains("TABLE\n2\nLAYER\n5\n1\n100\nAcDbSymbolTable\n"));

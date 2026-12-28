@@ -66,28 +66,32 @@ pub fn report_to_ipc2581_review(report: &Report) -> Result<String, ReviewError> 
 /// inferring topology.
 fn push_violation(text: &mut String, violation: &Violation) {
     text.push_str("    <Annotation");
-    push_attr(text, "id", &violation.id);
-    push_attr(text, "evidenceId", &violation.evidence_id);
-    if let Some(index) = violation.island_index {
+    push_attr(text, "id", violation.id());
+    push_attr(text, "evidenceId", violation.evidence_id());
+    if let Some(index) = violation.island_index() {
         push_attr(text, "islandIndex", &index.to_string());
     }
-    push_attr(text, "check", &violation.check);
-    push_attr(text, "severity", violation.severity.label());
-    push_attr(text, "layers", &violation.layers.join(","));
-    push_attr(text, "polygonCount", &violation.polygons.len().to_string());
-    push_attr(text, "pointCount", &violation.locations.len().to_string());
-    push_attr(text, "areaMm2", &format_float(violation.total_area));
-    if let Some(message) = violation.message.as_deref() {
+    push_attr(text, "check", violation.check());
+    push_attr(text, "severity", violation.severity().label());
+    push_attr(text, "layers", &violation.layers().join(","));
+    push_attr(
+        text,
+        "polygonCount",
+        &violation.polygons().len().to_string(),
+    );
+    push_attr(text, "pointCount", &violation.locations().len().to_string());
+    push_attr(text, "areaMm2", &format_float(violation.total_area()));
+    if let Some(message) = violation.message() {
         push_attr(text, "message", message);
     }
     text.push_str(">\n");
-    for location in &violation.locations {
+    for location in violation.locations() {
         text.push_str("      <Location");
         push_attr(text, "x", &format_float(location[0]));
         push_attr(text, "y", &format_float(location[1]));
         text.push_str("/>\n");
     }
-    for (index, polygon) in violation.polygons.iter().enumerate() {
+    for (index, polygon) in violation.polygons().iter().enumerate() {
         text.push_str("      <Region");
         push_attr(text, "index", &index.to_string());
         push_attr(text, "areaMm2", &format_float(polygon.area));
@@ -205,7 +209,8 @@ mod tests {
         let finding = &report.violations[0];
         assert!(xml.contains(&format!(
             "id=\"{}\" evidenceId=\"{}\"",
-            finding.id, finding.evidence_id
+            finding.id(),
+            finding.evidence_id()
         )));
         assert!(xml.contains("severity=\"error\""));
         assert!(xml.contains("message=\"clearance &lt; limit &amp; review\""));
@@ -224,23 +229,28 @@ mod tests {
     #[test]
     fn holes_and_coverage_survive_annotation() {
         let mut report = crate::report::review_fixture();
-        report.violations[0].polygons.push(ViolationPolygon {
-            area: 15.,
-            exterior: vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.]],
-            holes: vec![vec![[1., 1.], [2., 1.], [2., 2.], [1., 2.]]],
-        });
+        report.violations[0] = crate::report::review_fixture_finding(
+            "first",
+            vec![ViolationPolygon {
+                area: 15.,
+                exterior: vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.]],
+                holes: vec![vec![[1., 1.], [2., 1.], [2., 2.], [1., 2.]]],
+            }],
+            vec![[2., 3.]],
+        );
         let xml = report_to_ipc2581_review(&report).unwrap();
         assert!(xml.contains("<Hole>1,1 2,1 2,2 1,2 </Hole>"));
         assert!(xml.contains("missing stackup"));
-        assert!(xml.contains(&report.violations[0].evidence_id));
-        assert!(xml.contains(&report.waived_violations[0].evidence_id));
+        assert!(xml.contains(report.violations[0].evidence_id()));
+        assert!(xml.contains(report.waived_violations[0].evidence_id()));
     }
 
     /// Preserve attribute whitespace across XML normalization. Replace forbidden controls.
     #[test]
     fn attribute_text_stays_on_one_line() {
         let mut report = crate::report::review_fixture();
-        report.violations[0].message = Some("one\n\ttwo\r\u{0}".into());
+        report.violations[0] =
+            crate::report::review_fixture_finding("one\n\ttwo\r\u{0}", vec![], vec![[2., 3.]]);
         assert!(
             report_to_ipc2581_review(&report)
                 .unwrap()

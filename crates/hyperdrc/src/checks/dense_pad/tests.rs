@@ -22,7 +22,7 @@ fn local_fiducial_readiness_reports_dense_clusters_without_nearby_fiducials() {
     let violations = local_fiducial_readiness(&board, &[], &s(0.8), &s(5.0));
 
     assert_eq!(violations.len(), 1);
-    assert_eq!(violations[0].check, "local-fiducial-readiness");
+    assert_eq!(violations[0].check(), "local-fiducial-readiness");
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn dense_pad_escape_readiness_reports_missing_escape_via() {
     let violations = dense_pad_escape_readiness(&board, &[], &s(0.8), &s(2.0));
 
     assert_eq!(violations.len(), 1);
-    assert_eq!(violations[0].check, "dense-pad-escape-readiness");
+    assert_eq!(violations[0].check(), "dense-pad-escape-readiness");
 }
 
 #[test]
@@ -116,11 +116,10 @@ fn dense_pad_via_spacing_readiness_reports_close_escape_via() {
     );
 
     assert_eq!(violations.len(), 1);
-    assert_eq!(violations[0].check, "dense-pad-via-spacing-readiness");
+    assert_eq!(violations[0].check(), "dense-pad-via-spacing-readiness");
     assert!(
         violations[0]
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|message| message.contains("pad/via clearance"))
     );
 }
@@ -248,11 +247,10 @@ fn dense_pad_mask_bridge_readiness_reports_tight_dense_pad_web() {
     let violations = dense_pad_mask_bridge_readiness(&board, &[], &s(0.8), &s(0.10));
 
     assert_eq!(violations.len(), 1);
-    assert_eq!(violations[0].check, "dense-pad-mask-bridge-readiness");
+    assert_eq!(violations[0].check(), "dense-pad-mask-bridge-readiness");
     assert!(
         violations[0]
-            .message
-            .as_deref()
+            .message()
             .is_some_and(|message| message.contains("mask web"))
     );
 }

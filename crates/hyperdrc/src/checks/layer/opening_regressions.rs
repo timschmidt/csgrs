@@ -20,13 +20,13 @@ fn mixed() -> PcbRegion {
 fn neighbors(hits: &[Violation], check: &str, failure: bool) {
     assert_eq!(hits.len(), if failure { 3 } else { 2 }, "{hits:?}");
     if failure {
-        assert_eq!(hits[1].check, "geometry-uncertainty", "{hits:?}");
+        assert_eq!(hits[1].check(), "geometry-uncertainty", "{hits:?}");
     }
     for (v, index) in [(&hits[0], 0), (hits.last().unwrap(), 2)] {
-        assert_eq!(v.check, check, "{hits:?}");
-        assert_eq!(v.severity, Severity::Warning);
-        assert_eq!(v.island_index, Some(index));
-        assert!(!v.polygons.is_empty());
+        assert_eq!(v.check(), check, "{hits:?}");
+        assert_eq!(v.severity(), Severity::Warning);
+        assert_eq!(v.island_index(), Some(index));
+        assert!(!v.polygons().is_empty());
     }
 }
 
@@ -128,7 +128,7 @@ fn independent_ratio_reports() {
     let run = || {
         let paste = paste_aperture_ratio("P", &empty, "C", &pads, &1.into(), &1.into(), &0.into());
         neighbors(&paste, "paste-aperture-ratio", true);
-        assert_eq!(paste[1].layers, ["P", "C"]);
+        assert_eq!(paste[1].layers(), ["P", "C"]);
         let mask = solder_mask_opening_ratio_readiness(
             "C",
             &pads,
@@ -139,7 +139,7 @@ fn independent_ratio_reports() {
             &0.into(),
         );
         neighbors(&mask, "solder-mask-opening-ratio-readiness", true);
-        assert_eq!(mask[1].layers, ["C", "M"]);
+        assert_eq!(mask[1].layers(), ["C", "M"]);
     };
     run();
     hypercurve::CurvePreviewOptions::try_approximate_512(1.0, 1.0)
@@ -160,7 +160,7 @@ fn independent_relief_reports() {
         &0.into(),
     );
     neighbors(&v, "solder-mask-annular-ring-readiness", true);
-    assert_eq!(v[1].layers, ["C", "M"]);
+    assert_eq!(v[1].layers(), ["C", "M"]);
 }
 
 /// Two ordinary squares have a one-eighth gap. Inserting an isolated
@@ -193,10 +193,10 @@ fn isolated_disk_does_not_block_mask_pairs() {
         ),
     ] {
         assert_eq!(hits.len(), 1, "{hits:?}");
-        assert_eq!(hits[0].check, check, "{hits:?}");
-        assert_eq!(hits[0].severity, severity);
-        assert_eq!(hits[0].island_index, Some(1));
-        assert!(hits[0].total_area > 0.);
+        assert_eq!(hits[0].check(), check, "{hits:?}");
+        assert_eq!(hits[0].severity(), severity);
+        assert_eq!(hits[0].island_index(), Some(1));
+        assert!(hits[0].total_area() > 0.);
     }
 }
 
@@ -249,10 +249,10 @@ fn paste_spacing_erodes_joined_neighbors() {
         regions_to_profile(&[&strip(0., 1.), &strip(-0.5, 1.), &strip(0.5, 1.)], None).unwrap();
     let hits = paste_aperture_spacing("P", &paste, &scalar("-0.5"), &0.into());
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].check, "paste-aperture-spacing");
-    assert_eq!(hits[0].island_index, Some(0));
-    assert_eq!(hits[0].polygons.len(), 1);
-    assert_eq!(hits[0].total_area, 0.25);
+    assert_eq!(hits[0].check(), "paste-aperture-spacing");
+    assert_eq!(hits[0].island_index(), Some(0));
+    assert_eq!(hits[0].polygons().len(), 1);
+    assert_eq!(hits[0].total_area(), 0.25);
 }
 
 /// Coincident authored profiles remain distinct in spacing reviews.
@@ -264,11 +264,11 @@ fn failed_pair_preserves_a_later_mask_conflict() {
     let layer = regions_to_profile(&[&disk, &disk, &land, &land], None).unwrap();
     let hits = solder_mask_opening_spacing("M", &layer, &0.into(), &0.into());
     assert_eq!(hits.len(), 2, "{hits:?}");
-    assert_eq!(hits[0].check, "geometry-uncertainty");
-    assert_eq!(hits[0].layers, ["M"]);
-    assert_eq!(hits[1].check, "solder-mask-opening-spacing");
-    assert_eq!(hits[1].island_index, Some(2));
-    assert_eq!(hits[1].total_area, 1.);
+    assert_eq!(hits[0].check(), "geometry-uncertainty");
+    assert_eq!(hits[0].layers(), ["M"]);
+    assert_eq!(hits[1].check(), "solder-mask-opening-spacing");
+    assert_eq!(hits[1].island_index(), Some(2));
+    assert_eq!(hits[1].total_area(), 1.);
 }
 
 /// A terminal comparison at equality on the middle profile cannot
@@ -324,7 +324,7 @@ fn opening_reviews_obey_denial_and_retry() {
     assert!(
         hits[..4]
             .iter()
-            .all(|v| v.len() == 1 && v[0].severity == Severity::Warning)
+            .all(|v| v.len() == 1 && v[0].severity() == Severity::Warning)
     );
     assert!(hits[4..].iter().all(Vec::is_empty));
     let denied = hypercurve::evaluate_with_budget(
@@ -334,7 +334,7 @@ fn opening_reviews_obey_denial_and_retry() {
             crate::test_support::deny_refinement();
             for v in run() {
                 assert_eq!(v.len(), 1, "{v:?}");
-                assert_eq!(v[0].check, "geometry-uncertainty");
+                assert_eq!(v[0].check(), "geometry-uncertainty");
             }
         },
     );

@@ -595,8 +595,8 @@ mod tests {
                 );
                 assert_eq!(coverage.blocking_count(), 1);
                 assert_eq!(sink.len(), 1);
-                assert_eq!(sink[0].check, "geometry-uncertainty");
-                assert_eq!(sink[0].layers, layers);
+                assert_eq!(sink[0].check(), "geometry-uncertainty");
+                assert_eq!(sink[0].layers(), layers);
             }
             assert!(
                 differential_pair_width_readiness(&board, &[], &1.into(), &1.into()).is_empty()
@@ -647,9 +647,9 @@ mod tests {
                 for findings in review() {
                     assert_eq!(findings.len(), 2);
                     for (finding, layer) in findings.iter().zip(["F.Cu", "B.Cu"]) {
-                        assert_eq!(finding.check, "geometry-uncertainty");
-                        assert_eq!(finding.layers, [layer]);
-                        assert!(finding.message.as_ref().unwrap().contains("budget"));
+                        assert_eq!(finding.check(), "geometry-uncertainty");
+                        assert_eq!(finding.layers(), [layer]);
+                        assert!(finding.message().unwrap().contains("budget"));
                     }
                 }
             },
@@ -676,10 +676,10 @@ mod tests {
             differential_pair_skew_readiness(&board, &[], &1.into()),
         ] {
             assert_eq!(findings.len(), 2);
-            assert_eq!(findings[0].check, "geometry-uncertainty");
-            assert_eq!(findings[0].layers, ["B.Cu"]);
-            assert!(findings[1].message.as_ref().unwrap().contains("CLK"));
-            assert_eq!(findings[1].locations, [[2., 8.], [1., 12.]]);
+            assert_eq!(findings[0].check(), "geometry-uncertainty");
+            assert_eq!(findings[0].layers(), ["B.Cu"]);
+            assert!(findings[1].message().unwrap().contains("CLK"));
+            assert_eq!(findings[1].locations(), [[2., 8.], [1., 12.]]);
         }
     }
 
@@ -695,9 +695,9 @@ mod tests {
             differential_pair_neckdown_readiness(&board, &[], &3.into(), &1.into()),
         ] {
             assert_eq!(findings.len(), 2);
-            assert_eq!(findings[0].check, "geometry-uncertainty");
-            assert_eq!(findings[0].layers, ["F.Cu"]);
-            assert_eq!(findings[1].locations, [[1., 4.]]);
+            assert_eq!(findings[0].check(), "geometry-uncertainty");
+            assert_eq!(findings[0].layers(), ["F.Cu"]);
+            assert_eq!(findings[1].locations(), [[1., 4.]]);
         }
     }
 
@@ -711,14 +711,8 @@ mod tests {
         for limit in [crate::scalar::scalar("1e400"), 1.into()] {
             let findings = differential_pair_to_pair_spacing_readiness(&board, &[], &limit);
             assert_eq!(findings.len(), 1);
-            assert_eq!(findings[0].locations, [[2., 0.], [2., 2.]]);
-            assert!(
-                findings[0]
-                    .message
-                    .as_ref()
-                    .unwrap()
-                    .contains("at or below")
-            );
+            assert_eq!(findings[0].locations(), [[2., 0.], [2., 2.]]);
+            assert!(findings[0].message().unwrap().contains("at or below"));
         }
         assert!(
             differential_pair_to_pair_spacing_readiness(
@@ -749,11 +743,13 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "differential-pair-neckdown-readiness");
+        assert_eq!(
+            violations[0].check(),
+            "differential-pair-neckdown-readiness"
+        );
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("neck-down"))
         );
     }
@@ -863,7 +859,7 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .all(|violation| violation.check == "differential-pair-via-proximity-readiness")
+                .all(|violation| violation.check() == "differential-pair-via-proximity-readiness")
         );
     }
 
@@ -972,7 +968,7 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .all(|violation| violation.check == "differential-pair-via-return-readiness")
+                .all(|violation| violation.check() == "differential-pair-via-return-readiness")
         );
     }
 
@@ -1085,18 +1081,16 @@ mod tests {
         // Binary64 0.10 minus binary64 0.05 is 3602879701896397 / 2^56,
         // strictly above the decimal 1/20. The coarser display hides it.
         assert_eq!(violations.len(), 2);
-        assert_eq!(violations[1].check, "differential-pair-width-readiness");
+        assert_eq!(violations[1].check(), "differential-pair-width-readiness");
         assert!(
             violations[1]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("side-width delta"))
         );
-        assert_eq!(violations[0].check, "differential-pair-width-readiness");
+        assert_eq!(violations[0].check(), "differential-pair-width-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("below review threshold"))
         );
 
@@ -1109,11 +1103,10 @@ mod tests {
             &width_difference,
         );
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "differential-pair-width-readiness");
+        assert_eq!(violations[0].check(), "differential-pair-width-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("below review threshold"))
         );
     }
@@ -1136,8 +1129,7 @@ mod tests {
         assert_eq!(violations.len(), 1);
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("side-width delta"))
         );
     }
@@ -1249,11 +1241,10 @@ mod tests {
             differential_pair_skew_readiness(&board, &[], &crate::scalar::scalar("0.50"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "differential-pair-skew-readiness");
+        assert_eq!(violations[0].check(), "differential-pair-skew-readiness");
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("USB") && message.contains("skew"))
         );
     }
@@ -1355,13 +1346,12 @@ mod tests {
 
         assert_eq!(violations.len(), 1);
         assert_eq!(
-            violations[0].check,
+            violations[0].check(),
             "differential-pair-to-pair-spacing-readiness"
         );
         assert!(
             violations[0]
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("USB1") && message.contains("USB2"))
         );
     }

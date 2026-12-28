@@ -101,7 +101,7 @@ fn hardware_does_not_project_a_passing_span() {
 fn thermal_undecided_limit_is_not_a_shortfall() {
     let hits = distribution(&cluster("VOUT", "F.Cu"), &(scalar("0.25") + unknown_zero()));
     uncertain(&hits);
-    assert_eq!(hits[0].layers, ["F.Cu"]);
+    assert_eq!(hits[0].layers(), ["F.Cu"]);
 }
 
 /// Coordinate ordering remains fallible after both centers are classified inside.
@@ -134,10 +134,10 @@ fn thermal_local_marker_failure_keeps_neighboring_zones() {
     assert_eq!(hits.len(), 3, "{hits:?}");
     uncertain(&hits[1..2]);
     for (hit, layer) in hits.iter().zip(["F.Cu", "In1.Cu", "B.Cu"]) {
-        assert_eq!(hit.layers, [layer]);
+        assert_eq!(hit.layers(), [layer]);
         if layer != "In1.Cu" {
-            assert_eq!(hit.check, "thermal-via-distribution-readiness");
-            assert_eq!(hit.locations, [[0., 0.], [0.25, 0.]]);
+            assert_eq!(hit.check(), "thermal-via-distribution-readiness");
+            assert_eq!(hit.locations(), [[0., 0.], [0.25, 0.]]);
         }
     }
 }
@@ -154,9 +154,9 @@ fn thermal_count_keeps_independent_zones() {
     let hits = thermal_via_readiness(&model, &[], 3, &0.into());
     assert_eq!(hits.len(), 3, "{hits:?}");
     uncertain(&hits[1..2]);
-    assert_eq!(hits[0].check, "thermal-via-readiness");
-    assert_eq!(hits[2].check, "thermal-via-readiness");
-    assert_eq!(hits[1].layers, ["In1.Cu"]);
+    assert_eq!(hits[0].check(), "thermal-via-readiness");
+    assert_eq!(hits[2].check(), "thermal-via-readiness");
+    assert_eq!(hits[1].layers(), ["In1.Cu"]);
 }
 
 /// A failed zone definition cannot become evidence of adequate spread
@@ -177,9 +177,9 @@ fn thermal_bad_zone_does_not_erase_valid_clusters() {
     ] {
         assert_eq!(hits.len(), 3, "{hits:?}");
         uncertain(&hits[1..2]);
-        assert_eq!(hits[0].layers, ["F.Cu"]);
-        assert_eq!(hits[1].layers, ["In1.Cu"]);
-        assert_eq!(hits[2].layers, ["B.Cu"]);
+        assert_eq!(hits[0].layers(), ["F.Cu"]);
+        assert_eq!(hits[1].layers(), ["In1.Cu"]);
+        assert_eq!(hits[2].layers(), ["B.Cu"]);
     }
 }
 
@@ -198,13 +198,13 @@ fn three_pads() -> BoardModel {
 /// Require stable positions for the failed candidate and both valid warnings.
 fn neighbors(hits: &[Violation], name: &str, failure_source: &str) {
     assert_eq!(hits.len(), 3, "{hits:?}");
-    assert_eq!(hits[0].check, name);
+    assert_eq!(hits[0].check(), name);
     uncertain(&hits[1..2]);
-    assert_eq!(hits[1].layers, [failure_source]);
-    assert_eq!(hits[2].check, name);
+    assert_eq!(hits[1].layers(), [failure_source]);
+    assert_eq!(hits[2].check(), name);
     for (i, x) in [(0, -0.25), (2, 0.25)] {
-        assert_eq!(hits[i].layers, ["F.Cu"]);
-        assert_eq!(hits[i].locations[0], [x, 0.]);
+        assert_eq!(hits[i].layers(), ["F.Cu"]);
+        assert_eq!(hits[i].locations()[0], [x, 0.]);
     }
 }
 
@@ -237,7 +237,7 @@ fn exposed_pad_requires_a_decided_dimension() {
     let check = crate::checks::thermal_pad_via_readiness;
     let hits = check(&model, &[], &1.into());
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].check, "thermal-pad-via-readiness");
+    assert_eq!(hits[0].check(), "thermal-pad-via-readiness");
     uncertain(&check(&model, &[], &(Scalar::one() + unknown_zero())));
 }
 
@@ -288,7 +288,7 @@ fn hardware_equal_diagonals_have_stable_markers() {
     assert!(hardware(points.clone(), &5.into()).is_empty());
     let hits = hardware(points, &6.into());
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].locations, [[0., 0.], [4., 3.]]);
+    assert_eq!(hits[0].locations(), [[0., 0.], [4., 3.]]);
 }
 
 /// An interior anchor suffices even when its copper is far away.
@@ -306,7 +306,7 @@ fn thermal_detached_anchor_counts_only_on_its_net_and_layer() {
     assert!(distribution(&model, &scalar("0.25")).is_empty());
     let hits = distribution(&model, &scalar("0.26"));
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].locations, [[0., 0.], [0.25, 0.]]);
+    assert_eq!(hits[0].locations(), [[0., 0.], [0.25, 0.]]);
 }
 
 /// A shared denial blocks even warm queries. Both checks remain retryable.
@@ -328,8 +328,8 @@ fn spread_rejects_denied_work_then_retries() {
     assert!(denied.result.is_err());
     for (first, retry) in before.iter().zip([vias(), holes()]) {
         assert_eq!(retry.len(), 1);
-        assert_eq!(retry[0].locations.len(), 2);
-        assert_eq!(retry[0].locations, first[0].locations);
-        assert_eq!(retry[0].check, first[0].check);
+        assert_eq!(retry[0].locations().len(), 2);
+        assert_eq!(retry[0].locations(), first[0].locations());
+        assert_eq!(retry[0].check(), first[0].check());
     }
 }

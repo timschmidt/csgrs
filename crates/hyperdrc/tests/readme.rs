@@ -70,7 +70,7 @@ fn example_usb_width_comes_from_the_shared_class() {
             &deck.kicad_copper_layers,
         )
         .into_iter()
-        .filter_map(|finding| finding.message)
+        .filter_map(hyperdrc::Violation::into_message)
         .filter(|message| message.contains("width") && message.contains("below configured minimum"))
         .collect::<Vec<_>>()
     };

@@ -4470,7 +4470,7 @@ fn handoff_keepout_covers_exactly_the_selected_features() {
         assert_eq!(copper_findings.len(), copper, "{scope:?}");
         assert_eq!(body_findings.len(), components, "{scope:?}");
         for finding in copper_findings.iter().chain(&body_findings) {
-            assert!(finding.layers.iter().any(|key| key == "keepout:A0-area"));
+            assert!(finding.layers().iter().any(|key| key == "keepout:A0-area"));
         }
     }
 }

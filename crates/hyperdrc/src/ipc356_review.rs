@@ -123,16 +123,16 @@ fn push_finding_summary(text: &mut String, report: &Report) {
     for violation in report
         .violations
         .iter()
-        .filter(|violation| electrical_test_relevant_check(&violation.check))
+        .filter(|violation| electrical_test_relevant_check(violation.check()))
     {
         text.push_str(&format!(
             "C FINDING ID={} CHECK={} SEVERITY={:?} LAYERS={} LOCATIONS={} MESSAGE={}\n",
-            sanitize(&violation.id),
-            sanitize(&violation.check),
-            violation.severity,
-            sanitize(&violation.layers.join(",")),
-            violation.locations.len(),
-            sanitize(violation.message.as_deref().unwrap_or(""))
+            sanitize(violation.id()),
+            sanitize(violation.check()),
+            violation.severity(),
+            sanitize(&violation.layers().join(",")),
+            violation.locations().len(),
+            sanitize(violation.message().unwrap_or(""))
         ));
     }
 }
@@ -145,12 +145,12 @@ fn push_machine_diff(text: &mut String, report: &Report, ipc356_reports: &[Ipc35
         report
             .violations
             .iter()
-            .filter(|violation| electrical_test_relevant_check(&violation.check))
+            .filter(|violation| electrical_test_relevant_check(violation.check()))
             .count(),
         report
             .waived_violations
             .iter()
-            .filter(|violation| electrical_test_relevant_check(&violation.check))
+            .filter(|violation| electrical_test_relevant_check(violation.check()))
             .count(),
         ipc356_reports.len(),
         ipc356_reports
@@ -174,24 +174,24 @@ fn push_machine_diff(text: &mut String, report: &Report, ipc356_reports: &[Ipc35
     ] {
         for violation in violations
             .iter()
-            .filter(|violation| electrical_test_relevant_check(&violation.check))
+            .filter(|violation| electrical_test_relevant_check(violation.check()))
         {
             let first_location = violation
-                .locations
+                .locations()
                 .first()
                 .map(|location| format!("{:.6},{:.6}", location[0], location[1]))
                 .unwrap_or_else(|| "none".to_string());
             text.push_str(&format!(
                 "C DIFF_FINDING STATUS={} ID={} CHECK={} SEVERITY={:?} LAYERS={} POLYGONS={} LOCATIONS={} FIRST_LOCATION={} AREA_MM2={:.6}\n",
                 status,
-                sanitize(&violation.id),
-                sanitize(&violation.check),
-                violation.severity,
-                sanitize(&violation.layers.join(",")),
-                violation.polygons.len(),
-                violation.locations.len(),
+                sanitize(violation.id()),
+                sanitize(violation.check()),
+                violation.severity(),
+                sanitize(&violation.layers().join(",")),
+                violation.polygons().len(),
+                violation.locations().len(),
                 sanitize(&first_location),
-                violation.total_area
+                violation.total_area()
             ));
         }
     }
@@ -292,8 +292,8 @@ mod tests {
         assert!(text.contains("MISSING_ACCESS_SIDE=1"));
         assert!(text.contains("C FINDING"));
         assert!(!text.contains("GEOMETRY_HASH="));
-        let active_id = &report.violations[0].id;
-        let waived_id = &report.waived_violations[0].id;
+        let active_id = &report.violations[0].id();
+        let waived_id = &report.waived_violations[0].id();
         assert!(text.contains(&format!("C FINDING ID={active_id} CHECK=")));
         assert!(text.contains(&format!(
             "C DIFF_FINDING STATUS=ACTIVE ID={active_id} CHECK="

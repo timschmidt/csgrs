@@ -577,9 +577,9 @@ mod exact_math_audit_tests {
             vec!["B.Cu".into()],
         )
         .unwrap_err();
-        assert_eq!(error.check, "geometry-uncertainty");
-        assert_eq!(error.layers, ["B.Cu"]);
-        let message = error.message.unwrap();
+        assert_eq!(error.check(), "geometry-uncertainty");
+        assert_eq!(error.layers(), ["B.Cu"]);
+        let message = error.message().unwrap();
         assert!(message.contains("registration could not certify"));
         assert!(message.contains("failed registration source"));
     }
@@ -612,8 +612,8 @@ mod exact_math_audit_tests {
                 crate::test_support::deny_refinement();
                 for region in [&square, &empty] {
                     let error = offset(region).unwrap_err();
-                    assert_eq!(error.check, "geometry-uncertainty");
-                    assert!(error.message.unwrap().contains("work budget exhausted"));
+                    assert_eq!(error.check(), "geometry-uncertainty");
+                    assert!(error.message().unwrap().contains("work budget exhausted"));
                 }
             },
         );
@@ -640,11 +640,10 @@ mod exact_math_audit_tests {
         )
         .expect_err("failed exact construction must block Boolean evaluation");
 
-        assert_eq!(violation.check, "geometry-uncertainty");
+        assert_eq!(violation.check(), "geometry-uncertainty");
         assert!(
             violation
-                .message
-                .as_deref()
+                .message()
                 .is_some_and(|message| message.contains("regression sentinel"))
         );
     }

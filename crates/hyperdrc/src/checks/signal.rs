@@ -173,7 +173,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "mixed-signal-partition-readiness");
+        assert_eq!(violations[0].check(), "mixed-signal-partition-readiness");
     }
 
     #[test]
@@ -278,7 +278,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert!(violations[0].message.as_ref().is_some_and(|message| {
+        assert!(violations[0].message().is_some_and(|message| {
             message.contains("MCU_GPIO_NEAR") && !message.contains("MCU_GPIO_OTHER_LAYER")
         }));
     }
@@ -305,7 +305,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "sensitive-net-spacing-readiness");
+        assert_eq!(violations[0].check(), "sensitive-net-spacing-readiness");
     }
 
     #[test]
@@ -336,7 +336,7 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "sensitive-net-spacing-readiness");
+        assert_eq!(violations[0].check(), "sensitive-net-spacing-readiness");
     }
 
     #[test]
@@ -353,7 +353,7 @@ mod tests {
         let violations = sensitive_return_readiness(&board, &[], &crate::scalar::scalar("0.30"));
 
         assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "sensitive-return-readiness");
+        assert_eq!(violations[0].check(), "sensitive-return-readiness");
     }
 
     #[test]
