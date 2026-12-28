@@ -62579,16 +62579,86 @@ Local evidence branch `rustdoc-retained-extrema-20261227` at
 `a9eccb6aeac30fdc85a4ebdd417193e1be245127` retains `docs/evidence/2026-12-27-retained-extrema`
 (177 files, 650,481 bytes, digest `40e3242926ad6b958c48c58bd73a0113881aa7000dc5d447ba731c12c5984905`).
 
+## Native DRC check inputs (27 December 2026)
+
+**Scope and witnesses.** On `e050ddf62`, traced native outline,
+chassis and drill checks from their public exports to the HyperDRC
+application. Followed the feature-based paste and solder mask rules
+through the Hypercircuit readiness handoff. Reviewed the affected
+definitions, descriptions, call sites, re-exports, tests and migration
+instructions for P6, P14, P18–P20, P29 and P30. The former Rustdoc
+check passed the parent. The extended
+`scripts/test-hyperdrc-rustdoc.py` identified seven redundant grid
+bindings and two seven-argument feature functions on those same pages
+and inventory. The 103 original focused cases passed before migration.
+
+**Meaning.** The seven wrappers ignored the grid. Updated the Gerber,
+KiCad and sidecar callers to pass native regions or retained points
+directly. Retained `board_outline_drill_clearance_with_grid` because
+the rectangular containment shortcut actually consults the grid.
+The two feature checks ignored their aggregate. Removing that parameter
+leaves the feature union authoritative, including erosion across a seam.
+Compared declarations for public functions under
+`crates/hyperdrc/src/checks/` by source file and name. Of 180 keys
+173 remain, with exactly two argument lists changed. Checked the nine
+rendered functions in both views and the handoff documentation. See
+[the migration guide](../MIGRATIONS.md#native-hyperdrc-check-inputs-2026-12-27).
+
+The direct regression now checks both layer orders, complete coverage
+and an eight-unit uncovered area for either bare rule. The downstream
+regression exercises both rules through materialization. A bare front
+face produces two unit-area findings. Removing its image makes both
+checks uncertain and blocks release without manufacturing violations.
+The selected 217 HyperDRC and 25 Hypercircuit tests passed with all
+features and again with standalone HyperDRC and Hypercircuit `drc`.
+Passed 39 HyperDRC and 37 Hypercircuit integration cases and six
+doctests. The public probes compared all 76 serialized finding lists
+and dispatch records byte for byte with the parent. Each outer policy
+ran 19 inputs twice with certified receipts. Native decisions keep
+their own strict rules. The final probe used an isolated build after
+two attempts to link a shared target failed. No cost claim.
+
+**Documentation and checks.** Nightly warning-denied Rustdoc passed
+for both libraries. The ordinary private JSON inventories covered
+4,343 and 9,696 declarations. Test configurations covered 4,912 and
+9,727 respectively. All emitted non-derived items had attached prose.
+Matched expanded documentation to 2,403 HyperDRC registrations in
+both builds and 114 and 85 Hypercircuit registrations. These counts
+do not imply execution. With the locked Clap pages present the 17
+previously unresolved method signatures matched. Checked 774 and
+3,170 private and 589 and 3,007 public derived methods. All 3,715
+private and 1,530 public project pages passed static link checks.
+The external `clap_builder` 4.6.7 index links to an absent
+`CONTRIBUTING.md`. Repeated the isolated `drc` view after overlapping
+builds moved its JSON. Passed 682 root exports, 3,959 fields, 2,357
+derived methods and 1,447 pages.
+
+Workspace formatting, both crates' all-feature all-target Clippy with
+warnings denied and workspace all-feature all-target checking passed.
+Cargo warned about two root dependencies used under `cfg(doc)`,
+`csgrs-wasm-docs` and `doc-image-embed`. Updated the migration digest
+after checking the changed entry. Matched all 115 integration digests.
+Across tracked Rust sources 101,339 of 103,134 declarations had literal
+docs. Resolved the rest to 1,792 inner descriptions and three README
+inclusions. All 1,257 block-local declarations had literal docs.
+Refreshed eight interval locations. Passed 14 interval, 15 registrar
+and 104 repository tests. Full CI was waived. Presence checks and
+the reviewed changes leave the wider semantic audit open.
+
+Local evidence branch `rustdoc-drc-inputs-20261227` at
+`67e58d994cad8e03a5f451d337b0b4a50afc93ed` retains `docs/evidence/2026-12-27-drc-inputs`
+(89 files, 434,332 bytes, digest `3664bf0703ad8ba0173bdae9613de0d0fc911eae03720aec9c7b81dfacd9f77d`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
 [retained extrema review](#retained-extrema-and-box-containment-27-december-2026)
 located unannotated compatibility inputs. See `callers.txt` in its archive.
-Follow the ignored aggregate copper in HyperDRC layer coverage into
-`crates/hypercircuit/src/drc.rs`. Keep empty feature lists authoritative.
-Review unused source grids in chassis, outline and drill checks with
-`crates/hyperdrc/src/app.rs`. Distinguish the extra drill grid from any
-grid still used for a decision. In Hyperlimit review the ignored facts in
+Follow [native DRC inputs](#native-drc-check-inputs-27-december-2026)
+into `crates/hyperdrc/src/kicad/model.rs`. Distinguish the fallible
+binary64 report projections from compatibility names. Trace ownership
+and allocation failures in `covers_by_size` and both handoff feature lists.
+In Hyperlimit review the ignored facts in
 `classify_aabb2_intersection_with_facts` alongside the direct classifier,
 the 3/8 comparison counts, the 0/2 structural scans and the benchmark.
 Check the historical Hypercircuit release command and report ID aliases

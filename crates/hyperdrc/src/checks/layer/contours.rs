@@ -12,7 +12,7 @@ use super::sanity::subject;
 use super::width::{Tangent, tangents};
 use crate::checks::measurements::{report_point, unsigned_angle_degrees};
 use crate::checks::{geometry_uncertainty_violation, review_layers};
-use crate::geometry::{Coord, LineString, MultiPolygon, SourceGridFacts};
+use crate::geometry::{Coord, LineString, MultiPolygon};
 use crate::operations::failure;
 use crate::report::{Severity, Violation};
 use crate::scalar::try_compare;
@@ -34,22 +34,9 @@ type Measurement<T> = Result<T, PcbGeometryUncertainty>;
 ///
 /// A failed source or shared work denial blocks the batch. Failed
 /// contour queries and unavailable markers produce geometry uncertainty.
-/// See [`board_outline_self_intersection_readiness_with_grid`] for scope.
-pub fn board_outline_self_intersection_readiness(
-    layer_name: &str,
-    outline: &PcbRegion,
-) -> Vec<Violation> {
-    board_outline_self_intersection_readiness_with_grid(
-        layer_name,
-        outline,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Run [`board_outline_self_intersection_readiness`] with the source
-/// grid supplied by the caller. Native coordinates already carry the
-/// input values. Grid metadata cannot recover discarded token digits
-/// or change an incidence decision.
+///
+/// Use the retained coordinates for incidence. A display projection
+/// cannot recover discarded token digits or establish contact.
 ///
 /// Disjoint boxes can clear dyadic line input. Source rings from
 /// decimal tokens retain a native contour before regularization.
@@ -61,10 +48,9 @@ pub fn board_outline_self_intersection_readiness(
 /// Locations are finite markers, deduplicated after projection. For
 /// overlaps use the native midpoint on lines and arcs, or a boundary
 /// of the retained parameter range on other curves.
-pub fn board_outline_self_intersection_readiness_with_grid(
+pub fn board_outline_self_intersection_readiness(
     layer_name: &str,
     outline: &PcbRegion,
-    _grid: SourceGridFacts,
 ) -> Vec<Violation> {
     Screen::Contacts.review(layer_name, outline)
 }
@@ -72,19 +58,8 @@ pub fn board_outline_self_intersection_readiness_with_grid(
 /// Warn about native reflex corners with openings of at most 60°.
 /// Also retain the historical screen for shallow recesses turning
 /// through at most 60°. Both exclude straight continuations and
-/// ordinary right angles. See [`board_outline_notch_readiness_with_grid`]
-/// for winding, uncertainty and reporting limits.
-pub fn board_outline_notch_readiness(layer_name: &str, outline: &PcbRegion) -> Vec<Violation> {
-    board_outline_notch_readiness_with_grid(
-        layer_name,
-        outline,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Run [`board_outline_notch_readiness`] on the original line rings or
-/// the native boundary of each generated profile.
-/// A source grid describes provenance only. A finite rendering cannot
+/// ordinary right angles. Inspect original line rings or the native
+/// boundary of each generated profile. A finite rendering cannot
 /// create a new corner or decide a tangent sign.
 ///
 /// Define reflex relative to each ring's own signed traversal, including
@@ -94,11 +69,7 @@ pub fn board_outline_notch_readiness(layer_name: &str, outline: &PcbRegion) -> V
 /// marker yields geometry uncertainty. Independent rings can still warn.
 /// Source or shared work failure blocks the batch. The two angular bands
 /// are screening criteria and give no guarantee about a specific router.
-pub fn board_outline_notch_readiness_with_grid(
-    layer_name: &str,
-    outline: &PcbRegion,
-    _grid: SourceGridFacts,
-) -> Vec<Violation> {
+pub fn board_outline_notch_readiness(layer_name: &str, outline: &PcbRegion) -> Vec<Violation> {
     Screen::Corners.review(layer_name, outline)
 }
 

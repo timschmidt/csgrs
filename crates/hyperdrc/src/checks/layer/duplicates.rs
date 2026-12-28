@@ -13,7 +13,6 @@ use crate::checks::{
 };
 #[cfg(test)]
 use crate::geometry::Polygon;
-use crate::geometry::SourceGridFacts;
 use crate::projection::NativeProfile;
 use crate::report::{Severity, Violation};
 use crate::scalar::try_compare;
@@ -34,23 +33,10 @@ const CHECK: &str = "board-outline-duplicate-readiness";
 ///
 /// Group available box centers for display. One profile can have several
 /// partners, and coincident markers can represent more than one pair.
-pub fn board_outline_duplicate_readiness(layer_name: &str, outline: &PcbRegion) -> Vec<Violation> {
-    board_outline_duplicate_readiness_with_grid(
-        layer_name,
-        outline,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Apply [`board_outline_duplicate_readiness`] to native inputs without
-/// re-lifting them on the supplied grid. A missing optional marker leaves
-/// a warning intact. Required comparison failures are blocking findings
+/// A missing optional marker leaves a warning intact.
+/// Required comparison failures are blocking findings
 /// alongside independent pairs. Shared work denial blocks the batch.
-pub fn board_outline_duplicate_readiness_with_grid(
-    layer_name: &str,
-    outline: &PcbRegion,
-    _grid: SourceGridFacts,
-) -> Vec<Violation> {
+pub fn board_outline_duplicate_readiness(layer_name: &str, outline: &PcbRegion) -> Vec<Violation> {
     review_layers(CHECK, &[layer_name], |findings| {
         let profiles = outline.native_profiles()?;
         let tolerance = crate::scalar::scalar(BOARD_OUTLINE_GEOMETRY_TOLERANCE);

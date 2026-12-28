@@ -158,7 +158,6 @@ pub fn paste_overhang(
         paste_name,
         paste,
         copper_name,
-        copper,
         &[copper],
         tolerance,
         min_area,
@@ -168,14 +167,13 @@ pub fn paste_overhang(
 /// Apply [`paste_overhang`] to the union of retained copper features.
 ///
 /// Supply all lands, routes, vias and zones on the paired layer. The
-/// feature list is authoritative, including an empty list. The aggregate
-/// argument is retained for compatibility and is never consulted. Positive
-/// offsets are lazy. Erosion uses the union to avoid gaps at interior seams.
+/// feature list defines the copper. An empty list leaves every paste
+/// component uncovered. Positive offsets are computed on demand.
+/// Erosion uses the union to avoid gaps at interior seams.
 pub fn paste_overhang_from_features(
     paste_name: &str,
     paste: &PcbRegion,
     copper_name: &str,
-    _aggregate_copper: &PcbRegion,
     copper_features: &[&PcbRegion],
     tolerance: &Scalar,
     min_area: &Scalar,
@@ -205,7 +203,6 @@ pub fn solder_mask_expansion(
 ) -> Vec<Violation> {
     solder_mask_expansion_from_features(
         copper_name,
-        copper,
         &[copper],
         mask_name,
         mask_openings,
@@ -217,12 +214,11 @@ pub fn solder_mask_expansion(
 /// Apply [`solder_mask_expansion`] to retained copper features.
 ///
 /// Pass every feature on the copper layer. The union of those features
-/// defines the copper, with an empty list denoting no copper. The aggregate
-/// argument remains for compatibility and is unused. Outward offsets are
-/// computed on demand. Inward offsets require joining the features first.
+/// defines the copper. An empty list leaves every opening uncovered.
+/// Outward offsets are computed on demand. Inward offsets require
+/// joining the features first.
 pub fn solder_mask_expansion_from_features(
     copper_name: &str,
-    _aggregate_copper: &PcbRegion,
     copper_features: &[&PcbRegion],
     mask_name: &str,
     mask_openings: &PcbRegion,

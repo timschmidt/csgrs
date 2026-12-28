@@ -22,16 +22,8 @@ fn erode_the_copper_union() {
     for hits in [
         paste_overhang("P", &aperture, "C", &copper, &margin, &0.into()),
         solder_mask_expansion("C", &copper, "M", &aperture, &margin, &0.into()),
-        paste_overhang_from_features("P", &aperture, "C", &copper, &features, &margin, &0.into()),
-        solder_mask_expansion_from_features(
-            "C",
-            &copper,
-            &features,
-            "M",
-            &aperture,
-            &margin,
-            &0.into(),
-        ),
+        paste_overhang_from_features("P", &aperture, "C", &features, &margin, &0.into()),
+        solder_mask_expansion_from_features("C", &features, "M", &aperture, &margin, &0.into()),
     ] {
         assert!(hits.is_empty(), "{hits:?}");
     }
@@ -45,7 +37,7 @@ fn unresolved_feature_margin() {
     let cosine = Scalar::e().cos();
     let unknown =
         crate::test_support::terminal_zero(&sine * &sine + &cosine * &cosine - Scalar::one());
-    let hits = paste_overhang_from_features("P", &land, "C", &land, &[&land], &unknown, &0.into());
+    let hits = paste_overhang_from_features("P", &land, "C", &[&land], &unknown, &0.into());
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert_eq!(hits[0].check, "geometry-uncertainty");
     assert_eq!(hits[0].layers, ["P", "C"]);
@@ -132,7 +124,6 @@ fn erosion_keeps_the_outer_defect_and_the_inner_hole() {
     let run = |limit: i32| {
         solder_mask_expansion_from_features(
             "C",
-            &land,
             &[&left, &right],
             "M",
             &land,
@@ -175,18 +166,9 @@ fn validate_every_feature_even_for_empty_subjects() {
     let land = strip(0., 4.);
     for hits in [
         paste_mask_alignment("P", &empty, "M", &failed, &0.into()),
-        paste_overhang_from_features(
-            "P",
-            &land,
-            "C",
-            &land,
-            &[&land, &failed],
-            &0.into(),
-            &0.into(),
-        ),
+        paste_overhang_from_features("P", &land, "C", &[&land, &failed], &0.into(), &0.into()),
         solder_mask_expansion_from_features(
             "C",
-            &land,
             &[&land, &failed],
             "M",
             &empty,
@@ -206,26 +188,27 @@ fn validate_every_feature_even_for_empty_subjects() {
     }
 }
 
-/// The retained list controls coverage even if the compatibility
-/// aggregate contains unrelated copper or has failed construction.
+/// The complete land covers either opening. With no copper the
+/// entire eight-unit area remains, with the rule's original layer order.
 #[test]
 fn retained_features_define_the_cover() {
     let land = strip(0., 2.);
-    let failed = empty_profile(None).with_exact_construction_error("unused aggregate");
-    let hits = paste_overhang_from_features("P", &land, "C", &land, &[], &0.into(), &0.into());
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].check, "paste-aperture-overhang");
-    assert_eq!(hits[0].polygons[0].area, 8.);
-    assert!(
-        solder_mask_expansion_from_features(
-            "C",
-            &failed,
-            &[&land],
-            "M",
-            &land,
-            &0.into(),
-            &0.into()
-        )
-        .is_empty()
-    );
+    let paste = |features: &[&PcbRegion]| {
+        paste_overhang_from_features("P", &land, "C", features, &0.into(), &0.into())
+    };
+    let mask = |features: &[&PcbRegion]| {
+        solder_mask_expansion_from_features("C", features, "M", &land, &0.into(), &0.into())
+    };
+    for (hits, check, layers) in [
+        (paste(&[]), "paste-aperture-overhang", ["P", "C"]),
+        (mask(&[]), "solder-mask-expansion", ["C", "M"]),
+    ] {
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].check, check);
+        assert_eq!(hits[0].layers, layers);
+        assert_eq!(hits[0].polygons.len(), 1);
+        assert_eq!(hits[0].polygons[0].area, 8.);
+    }
+    assert!(mask(&[&land]).is_empty());
+    assert!(paste(&[&land]).is_empty());
 }

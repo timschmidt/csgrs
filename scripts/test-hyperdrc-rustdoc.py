@@ -9,6 +9,42 @@ from check_rustdoc_html import export_errors
 from check_rustdoc_items import diagnostics, item_coverage
 
 
+def native_check_errors(index, modules):
+    """Check the public bindings, including aliases of private implementation modules."""
+    expected = {
+        "board": {"chassis_stitching_readiness": 3},
+        "drill": {"drill_to_copper_clearance": 5},
+        "layer": {
+            "board_outline_self_intersection_readiness": 2,
+            "board_outline_notch_readiness": 2,
+            "board_outline_duplicate_readiness": 2,
+            "board_outline_nesting_readiness": 2,
+            "board_outline_cutout_clearance": 6,
+            "paste_overhang_from_features": 6,
+            "solder_mask_expansion_from_features": 6,
+        },
+    }
+    for module in modules:
+        name = module["name"]
+        if name not in expected or "module" not in module["inner"]:
+            continue
+        required = expected.pop(name)
+        bindings = {}
+        for key in module["inner"]["module"]["items"]:
+            item = index[str(key)]
+            if item["visibility"] == "public":
+                binding = item["inner"].get("use", item)
+                bindings[binding["name"]] = index.get(str(binding["id"]), {})
+        for function, arity in required.items():
+            if function + "_with_grid" in bindings:
+                yield f"redundant grid argument on {name}::{function}_with_grid"
+            target = bindings.get(function, {}).get("inner", {}).get("function")
+            if not target or len(target["sig"]["inputs"]) != arity:
+                yield f"expected {arity} native inputs for {name}::{function}"
+    for name in sorted(expected):
+        yield f"missing native checks module {name}"
+
+
 def check(report, pages):
     """Require local descriptions and preserve the public checks of private modules."""
     coverage = item_coverage(report, set())
@@ -27,6 +63,7 @@ def check(report, pages):
 
     root = index[str(report["root"])]
     checks, = (m for m in members(root) if m["name"] == "checks")
+    yield from native_check_errors(index, members(checks))
     sources = {"artifacts", "constraints", "excellon"}
     exports = {}
     for item in members(checks):

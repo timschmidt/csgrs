@@ -77,14 +77,13 @@ fn generated_hole_has_a_closed_band() {
                 rectangle_region(&[scalar(x), 0.into()], &[1.into(), 1.into()], &0.into()).unwrap(),
                 None,
             );
-            let found = board_outline_cutout_clearance_with_grid(
+            let found = board_outline_cutout_clearance(
                 "top",
                 &subject,
                 "edge",
                 &outline,
                 &1.into(),
                 &0.into(),
-                SourceGridFacts::UNKNOWN,
             );
             if expected {
                 intrusion(&found, 0.);

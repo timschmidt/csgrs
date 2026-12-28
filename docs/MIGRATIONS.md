@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native HyperDRC check inputs (2026-12-27)
+
+For the following functions in `hyperdrc::checks`, drop the
+`_with_grid` suffix and omit the unused source grid.
+
+| Function | Argument to remove |
+| --- | --- |
+| `board_outline_self_intersection_readiness`, `board_outline_notch_readiness` | Last |
+| `board_outline_duplicate_readiness`, `board_outline_nesting_readiness` | Last |
+| `board_outline_cutout_clearance`, `chassis_stitching_readiness` | Last |
+| `drill_to_copper_clearance` | Third, after the sidecar drills |
+
+Keep the grid for `board_outline_drill_clearance_with_grid`. It can
+establish whether a rectangular containment shortcut applies.
+
+For `paste_overhang_from_features` and
+`solder_mask_expansion_from_features`, remove the aggregate region
+between the copper layer name and the feature slice. Pass all the
+copper features for that face. An empty slice means the face is bare.
+If the layer is unavailable, report that failure before calling the
+check. For a single region use `paste_overhang` or `solder_mask_expansion`.
+
 ## Weighted quadratic promotion (2026-12-27)
 
 For a `hypercurve::RationalQuadraticBezier2` named `span`, replace

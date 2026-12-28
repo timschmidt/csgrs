@@ -181,37 +181,19 @@ pub fn routed_slot_readiness(board: &BoardModel, minimum_route_width: &Scalar) -
 /// Intersect circular drill keepouts with selected native copper.
 /// The radius is half the diameter plus clearance. A plated drill is
 /// exempt from its own known net. An empty layer list selects all copper.
-/// See [`drill_to_copper_clearance_with_grid`] for reporting and failures.
-pub fn drill_to_copper_clearance(
-    board: &BoardModel,
-    extra_drills: &[DrillFeature],
-    clearance: &Scalar,
-    selected_layers: &[String],
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    drill_to_copper_clearance_with_grid(
-        board,
-        extra_drills,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-        clearance,
-        selected_layers,
-        min_area,
-    )
-}
-
+///
 /// Review board drills followed by sidecar drills in source order.
-/// The sidecar grid is advisory. Native point and region enclosures
-/// schedule candidates even when the grid or a finite bound is unavailable.
+/// Native point and region enclosures schedule candidates. Without
+/// a finite bound the corresponding candidate still needs checking.
 /// Circular drill records cannot describe a routed slot's full extent.
 ///
 /// Report each nonexempt intersection with a component strictly above
 /// `min_area`. Tangency alone has no regularized area. Drill coordinates
 /// are projected only for reports. Invalid radii, failed operations and
 /// unrepresentable findings produce uncertainty without erasing other pairs.
-pub fn drill_to_copper_clearance_with_grid(
+pub fn drill_to_copper_clearance(
     board: &BoardModel,
     extra_drills: &[DrillFeature],
-    _extra_drill_grid: SourceGridFacts,
     clearance: &Scalar,
     selected_layers: &[String],
     min_area: &Scalar,
@@ -914,7 +896,7 @@ pub(super) fn drill_keepout_inside_rect(
 mod tests {
     use super::{
         board_outline_drill_clearance, board_outline_drill_clearance_with_grid,
-        drill_table_consistency, drill_to_copper_clearance, drill_to_copper_clearance_with_grid,
+        drill_table_consistency, drill_to_copper_clearance,
     };
     use crate::LayerMetadata;
     use crate::geometry::{
@@ -941,17 +923,15 @@ mod tests {
         assert_eq!(violations[0].check, "drill-to-copper-clearance");
     }
 
-    /// Retaining a sidecar grid must leave the non-plated overlap visible.
+    /// A non-plated sidecar drill intersects the selected signal segment.
     #[test]
-    fn drill_to_copper_clearance_accepts_retained_excellon_grid_for_broad_phase() {
+    fn drill_to_copper_clearance_includes_non_plated_sidecar_overlap() {
         let board = board_with_copper(vec![segment("SIG", [-1.0, 0.0], [1.0, 0.0], 0.20)]);
         let extra_drills = vec![drill(None, [0.0, 0.0], 0.40, false)];
-        let grid = SourceGridFacts::source_grid(SourceUnit::Excellon, 1_000);
 
-        let violations = drill_to_copper_clearance_with_grid(
+        let violations = drill_to_copper_clearance(
             &board,
             &extra_drills,
-            grid,
             &crate::scalar::scalar("0.20"),
             &[],
             &crate::scalar::scalar("1.0e-9"),

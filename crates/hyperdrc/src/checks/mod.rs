@@ -1,7 +1,8 @@
 //! Design-readiness checks grouped by the data model they operate on.
 //!
-//! `layer` checks work on already-flattened 2D geometry such as Gerber-derived
-//! `Profile` layers. `drill` checks focus on holes, slots, and cross-source drill
+//! `layer` checks use native regions and retain individual features where
+//! the rule needs them. Finite projections supply report geometry and
+//! explicit display checks. `drill` checks focus on holes, slots, and cross-source drill
 //! tables. `board` checks use richer board context such as KiCad nets, vias,
 //! component features, and panel intent.
 //! `safety` checks focus on voltage, board-edge, and ESD protective-interface

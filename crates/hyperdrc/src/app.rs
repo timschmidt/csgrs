@@ -1049,19 +1049,17 @@ fn run_checks(
                 Check::BoardOutlineSelfIntersectionReadiness => {
                     if let Some(board_index) = cli.board_outline {
                         let board = &layers[board_index];
-                        results.record(checks::board_outline_self_intersection_readiness_with_grid(
+                        results.record(checks::board_outline_self_intersection_readiness(
                             &layer_name(board),
                             &board.region,
-                            board.gerber_coordinate_grid,
                         ));
                     }
                     for board in boards {
                         if let Some(outline) = &board.board_outline {
                             results.record(
-                                checks::board_outline_self_intersection_readiness_with_grid(
+                                checks::board_outline_self_intersection_readiness(
                                     "KiCad Edge.Cuts",
                                     outline,
-                                    SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
                                 ),
                             );
                         }
@@ -1070,18 +1068,16 @@ fn run_checks(
                 Check::BoardOutlineNotchReadiness => {
                     if let Some(board_index) = cli.board_outline {
                         let board = &layers[board_index];
-                        results.record(checks::board_outline_notch_readiness_with_grid(
+                        results.record(checks::board_outline_notch_readiness(
                             &layer_name(board),
                             &board.region,
-                            board.gerber_coordinate_grid,
                         ));
                     }
                     for board in boards {
                         if let Some(outline) = &board.board_outline {
-                            results.record(checks::board_outline_notch_readiness_with_grid(
+                            results.record(checks::board_outline_notch_readiness(
                                 "KiCad Edge.Cuts",
                                 outline,
-                                SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
                             ));
                         }
                     }
@@ -1089,18 +1085,16 @@ fn run_checks(
                 Check::BoardOutlineDuplicateReadiness => {
                     if let Some(board_index) = cli.board_outline {
                         let board = &layers[board_index];
-                        results.record(checks::board_outline_duplicate_readiness_with_grid(
+                        results.record(checks::board_outline_duplicate_readiness(
                             &layer_name(board),
                             &board.region,
-                            board.gerber_coordinate_grid,
                         ));
                     }
                     for board in boards {
                         if let Some(outline) = &board.board_outline {
-                            results.record(checks::board_outline_duplicate_readiness_with_grid(
+                            results.record(checks::board_outline_duplicate_readiness(
                                 "KiCad Edge.Cuts",
                                 outline,
-                                SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
                             ));
                         }
                     }
@@ -1108,18 +1102,16 @@ fn run_checks(
                 Check::BoardOutlineNestingReadiness => {
                     if let Some(board_index) = cli.board_outline {
                         let board = &layers[board_index];
-                        results.record(checks::board_outline_nesting_readiness_with_grid(
+                        results.record(checks::board_outline_nesting_readiness(
                             &layer_name(board),
                             &board.region,
-                            board.gerber_coordinate_grid,
                         ));
                     }
                     for board in boards {
                         if let Some(outline) = &board.board_outline {
-                            results.record(checks::board_outline_nesting_readiness_with_grid(
+                            results.record(checks::board_outline_nesting_readiness(
                                 "KiCad Edge.Cuts",
                                 outline,
-                                SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
                             ));
                         }
                     }
@@ -1868,10 +1860,9 @@ fn run_checks(
                             &format!("checking {}", board.source),
                             check_started,
                         );
-                        results.record(checks::drill_to_copper_clearance_with_grid(
+                        results.record(checks::drill_to_copper_clearance(
                             board,
                             selected_drills(),
-                            excellon_drill_grid,
                             &rules.drill_clearance,
                             selected_copper(),
                             &rules.min_area,
@@ -2443,11 +2434,10 @@ fn run_checks(
                 }
                 Check::ChassisStitchingReadiness => {
                     for board in boards {
-                        results.record(checks::chassis_stitching_readiness_with_grid(
+                        results.record(checks::chassis_stitching_readiness(
                             board,
                             selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("4")),
-                            SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
                         ));
                     }
                 }
@@ -3684,8 +3674,8 @@ fn run_board_edge_clearance(
 }
 
 /// Check selected copper against nested windows in each matching outline.
-/// Pass through combined Gerber or KiCad source facts without rescaling
-/// either native region. Skip the outline itself in the Gerber selection.
+/// Use the retained regions directly. Skip the outline itself in the
+/// Gerber selection and report any failed KiCad layer aggregation.
 fn run_board_outline_cutout_clearance(
     results: &mut FileCheck<'_>,
     rules: &EffectiveRules,
@@ -3702,16 +3692,13 @@ fn run_board_outline_cutout_clearance(
                 continue;
             }
             let subject = &layers[copper_index];
-            results.record(checks::board_outline_cutout_clearance_with_grid(
+            results.record(checks::board_outline_cutout_clearance(
                 &layer_name(subject),
                 &subject.region,
                 &layer_name(outline),
                 &outline.region,
                 &rules.clearance,
                 &rules.min_area,
-                subject
-                    .gerber_coordinate_grid
-                    .combine(outline.gerber_coordinate_grid),
             ));
         }
     }
@@ -3727,14 +3714,13 @@ fn run_board_outline_cutout_clearance(
                 continue;
             };
             for (layer_name, copper) in copper_layers {
-                results.record(checks::board_outline_cutout_clearance_with_grid(
+                results.record(checks::board_outline_cutout_clearance(
                     &format!("{}:{layer_name}", board.source),
                     &copper,
                     "KiCad Edge.Cuts",
                     outline,
                     &rules.clearance,
                     &rules.min_area,
-                    SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
                 ));
             }
         }

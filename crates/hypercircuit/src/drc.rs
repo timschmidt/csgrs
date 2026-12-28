@@ -1109,6 +1109,9 @@ impl HyperDrcHandoff {
     /// skip reason. Missing or inconsistent images block the checks that
     /// require them. Legend overlap needs both roles on the same face.
     /// Edge clearance needs an outline when there is artwork to check.
+    /// Paste overhang and solder mask expansion require an unambiguous
+    /// surface image. They measure coverage from the individual copper
+    /// features on that face. A bare face supplies an empty cover.
     /// Findings on available faces survive an uncertain result elsewhere.
     /// This covers materialized features only. Review process omissions
     /// in the source report for intent that never reached materialization.
@@ -1249,7 +1252,6 @@ impl HyperDrcHandoff {
                                     .collect::<Vec<_>>();
                                 violations.extend(solder_mask_expansion_from_features(
                                     &copper.name,
-                                    &copper.region,
                                     &feature_regions,
                                     &process.name,
                                     &process.region,
@@ -1281,7 +1283,6 @@ impl HyperDrcHandoff {
                                     &process.name,
                                     &process.region,
                                     &copper.name,
-                                    &copper.region,
                                     &feature_regions,
                                     &policy.paste_overhang_tolerance,
                                     &policy.minimum_process_report_area,
@@ -3283,6 +3284,70 @@ mod tests {
                 .any(|finding| finding.check == "paste-aperture-overhang"
                     && finding.layers.contains(&"F.Cu".to_owned()))
         );
+    }
+
+    /// A bare surface leaves a unit opening fully uncovered. Losing the
+    /// layer image instead leaves both margin checks without a verdict.
+    #[test]
+    fn handoff_bare_and_missing_copper_have_distinct_margin_results() {
+        use hyperdrc::CheckExecutionStatus::{Failed, Uncertain};
+
+        let (_, layout, mut report) = handoff_fixture();
+        for role in [
+            ProcessLayerRole::FrontPaste,
+            ProcessLayerRole::FrontSolderMask,
+        ] {
+            let profile = curve::square(Real::one()).unwrap();
+            report
+                .process_features
+                .push(crate::MaterializedProcessFeature {
+                    source: process_role_name(role).into(),
+                    role,
+                    kind: crate::ProcessFeatureKind::Artwork,
+                    profile: profile.clone(),
+                });
+            report.process_layers.push(crate::ProcessLayerImage {
+                role,
+                image: Some(profile),
+                source_feature_count: 1,
+                blocker: None,
+            });
+        }
+        let mut handoff = HyperDrcHandoff::from_materialization(&layout, &report);
+        let review = |input: &HyperDrcHandoff| {
+            input
+                .run_readiness_selected(
+                    &DrcReadinessPolicy::default(),
+                    [Check::PasteOverhang, Check::SolderMaskExpansion],
+                )
+                .unwrap()
+        };
+        let bare = review(&handoff);
+        assert_eq!(bare.coverage.checks.len(), 2);
+        assert!(
+            bare.coverage
+                .checks
+                .iter()
+                .all(|record| record.status == Failed)
+        );
+        assert_eq!(bare.violations.len(), 2);
+        for check in ["paste-aperture-overhang", "solder-mask-expansion"] {
+            let finding = bare.violations.iter().find(|v| v.check == check).unwrap();
+            assert!(finding.layers.iter().any(|layer| layer == "F.Cu"));
+            assert_eq!(finding.total_area, 1.);
+        }
+        handoff.copper_layers.retain(|layer| layer.name != "F.Cu");
+        let missing = review(&handoff);
+        assert!(missing.violations.is_empty());
+        assert_eq!(missing.coverage.blocking_count(), 2);
+        assert!(
+            missing
+                .coverage
+                .checks
+                .iter()
+                .all(|record| record.status == Uncertain)
+        );
+        assert!(!missing.is_release_clean());
     }
 
     /// Exercise a probe authored in inches with a reversed horizontal axis.

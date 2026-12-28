@@ -17,10 +17,7 @@ mod contours;
 /// Review copper openings between native incident tangents.
 pub use contours::acid_trap_candidates;
 /// Screen native outline contacts and reflex joins.
-pub use contours::{
-    board_outline_notch_readiness, board_outline_notch_readiness_with_grid,
-    board_outline_self_intersection_readiness, board_outline_self_intersection_readiness_with_grid,
-};
+pub use contours::{board_outline_notch_readiness, board_outline_self_intersection_readiness};
 mod copper;
 /// Containment, ownership, projection and failure regressions.
 #[cfg(test)]
@@ -36,17 +33,12 @@ mod duplicates;
 /// Report overlapping copper with optional IPC-D-356 evidence.
 pub use copper::{copper_overlap, copper_overlap_with_ipc356};
 /// Inspect native contour containment and clearance around nested windows.
-pub use cutouts::{
-    board_outline_cutout_clearance, board_outline_cutout_clearance_with_grid,
-    board_outline_nesting_readiness, board_outline_nesting_readiness_with_grid,
-};
+pub use cutouts::{board_outline_cutout_clearance, board_outline_nesting_readiness};
 #[cfg(test)]
 use duplicates::polygons_are_duplicate;
 mod sanity;
 /// Compare native outline profiles for accidental re-export.
-pub use duplicates::{
-    board_outline_duplicate_readiness, board_outline_duplicate_readiness_with_grid,
-};
+pub use duplicates::board_outline_duplicate_readiness;
 /// Compare profiles within one layer or whole fills between layers.
 pub use duplicates::{duplicate_layer_geometry_readiness, duplicate_layer_island_readiness};
 /// Inspect finite artwork and classify individual features by native measurements.
@@ -385,15 +377,12 @@ pub(crate) mod tests {
 
     use super::{
         acid_trap_candidates, board_edge_clearance, board_outline_cutout_clearance,
-        board_outline_duplicate_readiness, board_outline_duplicate_readiness_with_grid,
-        board_outline_fragments, board_outline_nesting_readiness,
-        board_outline_nesting_readiness_with_grid, board_outline_notch_readiness,
-        board_outline_notch_readiness_with_grid, board_outline_sanity,
-        board_outline_self_intersection_readiness,
-        board_outline_self_intersection_readiness_with_grid, convex_polygon_width_at_least,
-        copper_balance, copper_overlap, copper_overlap_with_ipc356,
-        duplicate_layer_geometry_readiness, duplicate_layer_island_readiness, exposed_copper,
-        layer_sanity, local_copper_density_readiness, locations_are_equal, mask_island_keepout,
+        board_outline_duplicate_readiness, board_outline_fragments,
+        board_outline_nesting_readiness, board_outline_notch_readiness, board_outline_sanity,
+        board_outline_self_intersection_readiness, convex_polygon_width_at_least, copper_balance,
+        copper_overlap, copper_overlap_with_ipc356, duplicate_layer_geometry_readiness,
+        duplicate_layer_island_readiness, exposed_copper, layer_sanity,
+        local_copper_density_readiness, locations_are_equal, mask_island_keepout,
         mechanical_layer_geometry, min_copper_neck_width, minimum_mask_opening,
         minimum_paste_aperture, paste_aperture_coverage, paste_aperture_ratio,
         paste_aperture_spacing, paste_mask_alignment, paste_overhang, paste_overhang_from_features,
@@ -405,9 +394,7 @@ pub(crate) mod tests {
         solder_mask_overlap_clearance, solder_mask_sliver, tiny_layer_feature_readiness,
     };
     use crate::LayerMetadata;
-    use crate::geometry::{
-        SourceGridFacts, SourceUnit, empty_profile, line_polygon, polygons_to_profile, rect_polygon,
-    };
+    use crate::geometry::{empty_profile, line_polygon, polygons_to_profile, rect_polygon};
     use crate::ipc356::Ipc356Point;
     use crate::kicad::load_kicad_pcb;
 
@@ -897,20 +884,12 @@ pub(crate) mod tests {
     fn paste_overhang_uses_retained_feature_covers() {
         let local = region("pad", vec![square(0.0, 0.0, 1.0, 1.0)]);
         let remote = region("zone", vec![square(100.0, 100.0, 200.0, 200.0)]);
-        let aggregate = region(
-            "top",
-            vec![
-                square(0.0, 0.0, 1.0, 1.0),
-                square(100.0, 100.0, 200.0, 200.0),
-            ],
-        );
         let paste = region("paste", vec![square(0.0, 0.0, 1.2, 1.0)]);
 
         let violations = paste_overhang_from_features(
             "paste",
             &paste,
             "top",
-            &aggregate,
             &[&local, &remote],
             &crate::scalar::scalar("0"),
             &crate::scalar::scalar("1.0e-9"),
@@ -1854,9 +1833,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// A supplied Gerber grid leaves the native crossing visible.
+    /// Identify the source layer of a crossing before regularization.
     #[test]
-    fn board_outline_self_intersection_readiness_accepts_retained_gerber_grid() {
+    fn board_outline_self_intersection_readiness_retains_gerber_layer_name() {
         let outline = region(
             "edge",
             vec![Polygon::new(
@@ -1870,12 +1849,11 @@ pub(crate) mod tests {
                 vec![],
             )],
         );
-        let grid = SourceGridFacts::source_grid(SourceUnit::Gerber, 1_000_000);
 
-        let violations =
-            board_outline_self_intersection_readiness_with_grid("Gerber profile", &outline, grid);
+        let violations = board_outline_self_intersection_readiness("Gerber profile", &outline);
 
         assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].layers, ["Gerber profile"]);
         assert_eq!(
             violations[0].check,
             "board-outline-self-intersection-readiness"
@@ -1919,9 +1897,9 @@ pub(crate) mod tests {
         assert!(!violations[0].locations.is_empty());
     }
 
-    /// Gerber source metadata must preserve the shallow recess warning.
+    /// Attribute a shallow recess to its supplied profile name.
     #[test]
-    fn board_outline_notch_readiness_accepts_retained_gerber_grid() {
+    fn board_outline_notch_readiness_retains_gerber_layer_name() {
         let outline = region(
             "edge",
             vec![Polygon::new(
@@ -1940,11 +1918,11 @@ pub(crate) mod tests {
                 vec![],
             )],
         );
-        let grid = SourceGridFacts::source_grid(SourceUnit::Gerber, 1_000_000);
 
-        let violations = board_outline_notch_readiness_with_grid("Gerber profile", &outline, grid);
+        let violations = board_outline_notch_readiness("Gerber profile", &outline);
 
         assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].layers, ["Gerber profile"]);
         assert_eq!(violations[0].check, "board-outline-notch-readiness");
     }
 
@@ -2031,19 +2009,18 @@ pub(crate) mod tests {
         assert!(!violations[0].locations.is_empty());
     }
 
-    /// Retaining the Gerber source grid preserves the duplicate decision.
+    /// Keep the supplied layer name on a repeated exterior.
     #[test]
-    fn board_outline_duplicate_readiness_accepts_retained_gerber_grid() {
+    fn board_outline_duplicate_readiness_retains_gerber_layer_name() {
         let outline = region(
             "edge",
             vec![square(0.0, 0.0, 10.0, 10.0), square(0.0, 0.0, 10.0, 10.0)],
         );
-        let grid = SourceGridFacts::source_grid(SourceUnit::Gerber, 1_000_000);
 
-        let violations =
-            board_outline_duplicate_readiness_with_grid("Gerber profile", &outline, grid);
+        let violations = board_outline_duplicate_readiness("Gerber profile", &outline);
 
         assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].layers, ["Gerber profile"]);
         assert_eq!(violations[0].check, "board-outline-duplicate-readiness");
     }
 
@@ -2073,19 +2050,18 @@ pub(crate) mod tests {
         assert!(!violations[0].locations.is_empty());
     }
 
-    /// Keep Gerber grid provenance compatible with the native nesting decision.
+    /// Name the source of a nested pair in the report.
     #[test]
-    fn board_outline_nesting_readiness_accepts_retained_gerber_grid() {
+    fn board_outline_nesting_readiness_retains_gerber_layer_name() {
         let outline = region(
             "edge",
             vec![square(0.0, 0.0, 10.0, 10.0), square(2.0, 2.0, 4.0, 4.0)],
         );
-        let grid = SourceGridFacts::source_grid(SourceUnit::Gerber, 1_000_000);
 
-        let violations =
-            board_outline_nesting_readiness_with_grid("Gerber profile", &outline, grid);
+        let violations = board_outline_nesting_readiness("Gerber profile", &outline);
 
         assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].layers, ["Gerber profile"]);
         assert_eq!(violations[0].check, "board-outline-nesting-readiness");
     }
 
@@ -2626,18 +2602,10 @@ pub(crate) mod tests {
     fn solder_mask_expansion_uses_retained_feature_covers() {
         let local = region("pad", vec![square(0.0, 0.0, 1.0, 1.0)]);
         let remote = region("zone", vec![square(100.0, 100.0, 200.0, 200.0)]);
-        let aggregate = region(
-            "top",
-            vec![
-                square(0.0, 0.0, 1.0, 1.0),
-                square(100.0, 100.0, 200.0, 200.0),
-            ],
-        );
         let mask_openings = region("mask", vec![square(-0.2, -0.2, 1.2, 1.2)]);
 
         let violations = solder_mask_expansion_from_features(
             "top",
-            &aggregate,
             &[&local, &remote],
             "mask",
             &mask_openings,
@@ -2654,10 +2622,6 @@ pub(crate) mod tests {
     fn solder_mask_feature_difference_unions_exact_component_remainders() {
         let left = region("pad-left", vec![square(0.0, 0.0, 1.0, 1.0)]);
         let right = region("pad-right", vec![square(4.0, 0.0, 5.0, 1.0)]);
-        let aggregate = region(
-            "top",
-            vec![square(0.0, 0.0, 1.0, 1.0), square(4.0, 0.0, 5.0, 1.0)],
-        );
         let mask_openings = region(
             "mask",
             vec![square(-0.2, -0.2, 1.2, 1.2), square(3.8, -0.2, 5.2, 1.2)],
@@ -2665,7 +2629,6 @@ pub(crate) mod tests {
 
         let violations = solder_mask_expansion_from_features(
             "top",
-            &aggregate,
             &[&left, &right],
             "mask",
             &mask_openings,

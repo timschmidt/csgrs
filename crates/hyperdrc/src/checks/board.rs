@@ -72,8 +72,6 @@ pub use pairs::differential_pair_via_symmetry_readiness;
 mod points;
 /// Check shield and chassis anchors for a nearby ground via.
 pub use points::chassis_stitching_readiness;
-/// Preserve the grid-taking entry point for native chassis center comparisons.
-pub use points::chassis_stitching_readiness_with_grid;
 /// Check connector candidates near the edge for same-layer ground.
 pub use points::connector_return_path_readiness;
 /// Check likely power pad and via centers for local same-layer ground.
@@ -604,9 +602,9 @@ mod tests {
 
     use super::{
         apply_ipc356_nets, board_edge_exposure, board_edge_exposure_with_grid,
-        chassis_stitching_readiness, chassis_stitching_readiness_with_grid,
-        connector_return_path_readiness, controlled_impedance_readiness, copper_net_intent,
-        copper_width_readiness, decoupling_proximity_readiness, differential_pair_readiness,
+        chassis_stitching_readiness, connector_return_path_readiness,
+        controlled_impedance_readiness, copper_net_intent, copper_width_readiness,
+        decoupling_proximity_readiness, differential_pair_readiness,
         differential_pair_return_readiness, differential_pair_spacing_readiness,
         differential_pair_via_symmetry_readiness, edge_copper_pullback_readiness,
         edge_copper_pullback_readiness_with_grid, edge_stitching_readiness,
@@ -5979,30 +5977,17 @@ mod tests {
 
     /// Distinguish a closed half-unit radius from one a millionth smaller.
     #[test]
-    fn chassis_stitching_readiness_accepts_retained_kicad_grid_for_point_radius() {
+    fn chassis_stitching_readiness_includes_the_exact_radius() {
         let board = board_with_copper(vec![
             copper_disc("USB_SHIELD", CopperKind::Via, [0.0, 0.0], 0.20),
             copper_disc("GND", CopperKind::Via, [0.0, 0.50], 0.12),
         ]);
-        let grid = SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter);
 
         assert!(
-            chassis_stitching_readiness_with_grid(
-                &board,
-                &[],
-                &crate::scalar::scalar("0.50"),
-                grid,
-            )
-            .is_empty()
+            chassis_stitching_readiness(&board, &[], &crate::scalar::scalar("0.50")).is_empty()
         );
         assert_eq!(
-            chassis_stitching_readiness_with_grid(
-                &board,
-                &[],
-                &crate::scalar::scalar("0.499999"),
-                grid,
-            )
-            .len(),
+            chassis_stitching_readiness(&board, &[], &crate::scalar::scalar("0.499999")).len(),
             1,
             "exact squared-distance comparison must keep the radius boundary strict"
         );

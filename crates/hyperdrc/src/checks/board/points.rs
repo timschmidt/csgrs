@@ -17,7 +17,6 @@ use super::{
 use crate::checks::distance::region_boundary_distance;
 use crate::checks::spatial::NativePointSpatialIndex;
 use crate::checks::{geometry_uncertainty_violation, measurements, review_board, review_finding};
-use crate::geometry::SourceGridFacts;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 use crate::report::{Severity, Violation};
 use crate::{PcbGeometryUncertainty, Scalar};
@@ -123,27 +122,11 @@ pub fn decoupling_proximity_readiness(
 ///
 /// An empty layer list selects all layers. Distances are in millimeters.
 /// A negative search limit admits no neighbor.
+/// Compare the retained centers directly in board coordinates.
 pub fn chassis_stitching_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     stitching_distance: &Scalar,
-) -> Vec<Violation> {
-    chassis_stitching_readiness_with_grid(
-        board,
-        selected_layers,
-        stitching_distance,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Apply [chassis stitching](chassis_stitching_readiness) to the
-/// retained centers. Source-grid metadata is accepted for compatibility.
-/// No coordinate lifting or rounding precedes the comparison.
-pub fn chassis_stitching_readiness_with_grid(
-    board: &BoardModel,
-    selected_layers: &[String],
-    stitching_distance: &Scalar,
-    _grid: SourceGridFacts,
 ) -> Vec<Violation> {
     GroundRule::Chassis.review(board, selected_layers, stitching_distance)
 }

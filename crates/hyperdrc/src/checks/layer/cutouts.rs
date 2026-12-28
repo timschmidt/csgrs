@@ -14,7 +14,7 @@ use crate::checks::{
     intersection_for_check, is_empty_for_check, measurements, offset_for_check, record_result,
     review_layers, spatial::NativeRegionSpatialIndex,
 };
-use crate::geometry::{SourceGridFacts, axis_aligned_rectangle};
+use crate::geometry::axis_aligned_rectangle;
 use crate::report::{Severity, Violation};
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 use hypercurve::{Aabb2, CurveRegion2, FillRule};
@@ -153,23 +153,9 @@ fn children(contours: &[Boundary], name: &str) -> Result<Vec<Vec<usize>>, PcbGeo
 /// with the parent. Partial overlap and exact repetition alone are clear.
 /// Markers are display box centers and need not be interior points.
 /// Different contours can legitimately have the same marker.
-pub fn board_outline_nesting_readiness(layer_name: &str, outline: &PcbRegion) -> Vec<Violation> {
-    board_outline_nesting_readiness_with_grid(
-        layer_name,
-        outline,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Apply [`board_outline_nesting_readiness`] to native coordinates.
-/// The grid argument describes the input boundary and does not snap
-/// or rescale geometry. A failed containment proof blocks the grouping.
+/// A failed native containment proof blocks the grouping.
 /// A failed marker records uncertainty alongside other nested contours.
-pub fn board_outline_nesting_readiness_with_grid(
-    layer_name: &str,
-    outline: &PcbRegion,
-    _grid: SourceGridFacts,
-) -> Vec<Violation> {
+pub fn board_outline_nesting_readiness(layer_name: &str, outline: &PcbRegion) -> Vec<Violation> {
     let layers = [layer_name];
     review_layers(NESTING, &layers, |findings| {
         let mut contours = boundaries(outline, layer_name)?;
@@ -227,6 +213,11 @@ pub fn board_outline_nesting_readiness_with_grid(
 /// With multiple windows or no report polygons, `island_index` records
 /// the zero-based contour index. This distinguishes findings when two
 /// expanded windows clip exactly the same subject material.
+///
+/// Validate both native sources even when the subject is empty.
+/// Required topology and shared budget failures block the batch.
+/// A failed local operation or projection leaves independent findings
+/// visible. Only qualifying shapes need finite coordinates.
 pub fn board_outline_cutout_clearance(
     subject_name: &str,
     subject: &PcbRegion,
@@ -234,31 +225,6 @@ pub fn board_outline_cutout_clearance(
     outline: &PcbRegion,
     clearance: &Scalar,
     min_area: &Scalar,
-) -> Vec<Violation> {
-    board_outline_cutout_clearance_with_grid(
-        subject_name,
-        subject,
-        outline_name,
-        outline,
-        clearance,
-        min_area,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Apply [`board_outline_cutout_clearance`] without re-quantizing the
-/// native inputs to the supplied grid. Validate both sources before
-/// empty exits. Required topology and shared budget failures block the
-/// batch. A failed local operation or projection leaves independent
-/// findings visible. Only qualifying shapes need finite coordinates.
-pub fn board_outline_cutout_clearance_with_grid(
-    subject_name: &str,
-    subject: &PcbRegion,
-    outline_name: &str,
-    outline: &PcbRegion,
-    clearance: &Scalar,
-    min_area: &Scalar,
-    _grid: SourceGridFacts,
 ) -> Vec<Violation> {
     let layers = [subject_name, outline_name];
     review_layers(CLEARANCE, &layers, |findings| {
