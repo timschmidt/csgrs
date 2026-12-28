@@ -66172,6 +66172,113 @@ Local evidence branch `rustdoc-gerber-apertures-20261228` at
 `d9b7eba492d195dcf0c5c6512846bcb9457f2e9c` retains `docs/evidence/2026-12-28-gerber-apertures`
 (126 files, 452,911 bytes, digest `0a8636b9bff304ea950a64b7cfa9c628d6e128e03a12d14ecd908e012d2f6b09`).
 
+## Gerber template references and decimal underflow (28 December 2026)
+
+Followed [aperture admission](#gerber-aperture-clearance-and-hole-ownership-28-december-2026)
+from raw declarations to a complete repacked fabrication example.
+CSGRS owns the source records and explicit conversion boundary
+(P6, P25–P27, P30, P35–P37). HyperDRC owns descriptive metadata.
+Hypercircuit owns independent CAM replay and issue accounting.
+See the [migration](../MIGRATIONS.md#gerber-template-references-and-decimal-underflow-2026-12-28)
+and [cost record](feature-tradeoffs.md#gerber-template-references-and-decimal-underflow-28-december-2026).
+
+### Source admission
+
+Reviewed `src/io/gerber/records.rs`, the parse and aperture
+dispatch in `src/io/gerber.rs` and the test helpers and cases in
+`tests/gerber_import.rs`. Compared gerber_parser 0.4.0's macro
+header extraction, ADD captures, parameter split and binary64
+conversion with the typed interpretation. Eight of the final 38
+importer tests failed on `2ca9d83ad`. For example the parser
+accepted an undeclared macro after a successful flash. A decimal
+with 324 zeros after the point followed by a one became a zero
+diameter marker. A polygon rotation of −10⁻⁴⁰⁰ degrees
+disappeared from a successful flash. Underflow in a hole reached
+the later literal-zero check without its source position.
+
+Preflight reserves space for numeric tool IDs and borrowed,
+case-sensitive macro names. The identifier alphabet and 127-byte
+limit come from the reference grammar. Keep the built-in names
+reserved. Require a prior unique definition even for an unused
+custom tool. Split at the comma before interpreting X separators.
+The parser still rejects single-character custom references.
+This does not qualify macro expressions or add macro exposures.
+
+For standard binary64 parameters that parse to either signed
+zero, inspect only the significand for nonzero digits. Exponents
+do not change the zero test. The integer polygon count stays
+with the parser. This guard is specific to ADD and does not
+prove that other decimal rounding or later scaling preserves
+source geometry. Under both policies, a rational oracle compared
+the positive values with 2⁻¹⁰⁷⁵ including equality, its neighbors
+one unit apart at decimal place 1,075, and exponent spellings.
+Across all cases 1,096 admissions and 880 rejections matched.
+A 128-name table with multiline bodies preserved the expected
+rectangle and line 258 on invalid references and duplicates.
+
+### CAM and manufacturing release
+
+Reviewed `crates/hyperdrc/src/gerber_metadata/declarations.rs`
+for template, aperture and macro capture. Compared it with the
+X2 and X3 branches of `crates/hypercircuit/src/fabrication.rs`,
+the report and blocker paths in `workflow.rs` and the packaging,
+replay and count checks in `manufacturing_release.rs`. Reviewed
+the via package, manifest rewriting, digest refresh and job
+mutations in `crates/hypercircuit/tests/fabrication.rs`.
+
+The full-package regression failed on the parent for an unresolved
+macro. Insert one declaration before M02 in a valid X2 file,
+refresh its length and SHA-256, serialize the manifest and require
+clean integrity before replay. The unresolved macro, underflowing
+diameter and D2147483648 each added one metadata definition and
+left operation counts unchanged. Each independently produced
+one geometry issue for the expected file and physical line.
+The metadata reader has unsigned keys and can retain custom
+templates. Geometry import requires signed 32-bit tool numbers
+and prior definitions. CAM renders the import error to text.
+The release stores a total issue count and checks it on replay.
+Matching counts cannot identify which diagnostics occurred.
+
+### Checks and evidence
+
+Passed 87 selected default CSGRS tests and 62 overlapping
+Gerber-only executions, including all 38 importer cases in both.
+Rechecked 1,328 certified rectangle imports, 1,518 polygon
+declarations and the 4,097-key table. HyperDRC passed 84 distinct
+tests in 85 executions. Its CLI accepted two controls and rejected
+15 invalid files without a JSON result. In incomplete packages
+each of X2 and X3 recovered three controls and reported nine
+geometry failures. The final all-feature Hypercircuit selection
+passed 244 tests including deterministic release replay. All 41
+fabrication cases also passed with drc alone. Targeted Clippy
+denied warnings. The full workflow set was waived.
+
+Nightly Rustdoc covered 1,686 CSGRS declarations, 497 fields,
+451 private and 255 public derived methods. Checked local links
+on 929 private, 529 public and 695 Gerber-only private pages.
+Hypercircuit covered 9,797 declarations, 4,779 fields, 777 root
+re-exports, 3,167 private and 2,982 public derived methods and
+links on 1,713 private and 865 public pages. Checked rendered
+contracts and verified documentation for 38 importer tests, 162
+Hypercircuit unit tests, 41 fabrication tests, nine release workflow
+tests and 15 workflow tests against the harness. The first named-test
+selection omitted library unit-test JSON. Reran with all test
+targets and checked the unit and selected integration outputs.
+Workspace formatting, 15 Rustdoc tool tests, 14 interval tests
+and 115 integration hashes passed. Literal documentation covers
+1,265 block locals and 102,080 of 103,898 declarations. The
+remaining inventory uses 1,815 inner comments and three README
+inclusions. These counts do not establish full semantic review.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against retained source, commands, serial counts, the separate
+quotient results and leak breakdown. No CORE run or new upstream
+finding. The Gerber cases belong to the adapter and its consumers.
+
+Local evidence branch `rustdoc-gerber-templates-20261228` at
+`c74a787c3419a44776bf927e51718a461cd90307` retains `docs/evidence/2026-12-28-gerber-templates`
+(121 files, 379,808 bytes, digest `f8a8e23c7855b804c720cc74397799703b85c3d23d03cbdaf33ca60599063ec4`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66200,12 +66307,11 @@ Check typed failures for the mask subtraction and extrusion
 omissions. Follow
 [Gerber pen coordinates](#gerber-pen-coordinates-and-arc-directions-28-december-2026)
 into circular stroke caps and hole subtraction after projection.
-Follow [aperture admission](#gerber-aperture-clearance-and-hole-ownership-28-december-2026)
-into decimal underflow to parsed zero, macro references, the wider
-metadata key range and stringified CAM errors in release reports.
-Check very short nonzero strokes under APPROXIMATE_512 and
-repeated ownership queries after certified transformations with
-multiple exteriors. Follow the
+Follow [template admission](#gerber-template-references-and-decimal-underflow-28-december-2026)
+into image and aperture transforms, step-repeat pitch and
+nonzero dimensions lost during scaling. Check very short nonzero
+strokes under APPROXIMATE_512 and repeated ownership queries
+after certified transformations with multiple exteriors. Follow the
 [writer checks](#gerber-output-grid-and-layer-failures-28-december-2026)
 into new contacts, crossings, hole containment and clearances
 on the rounded grid before claiming topology preservation.

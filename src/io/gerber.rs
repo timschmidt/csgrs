@@ -128,9 +128,17 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 /// definition, image offset, repeat pitch or operation. Define each aperture
 /// before selecting it, even if no exposure follows. Aperture numbers run
 /// from 10 through 2,147,483,647. Leading zeros do not distinguish tools.
+/// Declare each macro once before referencing it in an aperture definition.
+/// Macro names are case-sensitive and use up to 127 ASCII letters, digits,
+/// dots, underscores or dollar signs. The first character cannot be a digit.
+/// The standard names C, R, O and P are reserved. The dependency resolves
+/// only multi-character custom names. Macro bodies are never evaluated.
 /// The parser must accept the entire document through the final M02 command.
 ///
-/// Standard apertures are checked at definition, even if unused. Parsed
+/// Standard apertures are checked at definition, even if unused. A nonzero
+/// length or rotation that rounds to zero during parsing returns
+/// [`IoError::GerberParsing`] with the original line. Other rounding,
+/// including to nonzero subnormal values, is possible. Parsed
 /// binary64 lengths must be finite and nonnegative. Exposure requires
 /// positive scaled dimensions. Polygons need at least three vertices and a
 /// finite rotation. A circular hole must be positive and strictly inside the
@@ -154,7 +162,8 @@ pub fn import_gerber(data: &[u8]) -> Result<GerberImport, IoError> {
 /// return [`IoError::GerberParsing`] with the original line. Dependency
 /// diagnostics can refer to normalized command lines. Packed commands,
 /// center-only draws and explicit plus signs can require a copy of the
-/// input. Preflight also stores one key per defined aperture.
+/// input. Preflight also stores one key per defined aperture and one
+/// borrowed name per macro.
 /// Buffer growth failures return [`IoError::Construction`].
 ///
 /// The modal pen uses
@@ -1239,7 +1248,7 @@ impl ImageTransform {
 
 /// Check parsed standard dimensions even when no exposure follows. A
 /// zero outer dimension can label a region tool, but cannot hold a hole.
-/// Macro semantics are unsupported and checked only on exposure.
+/// Preflight resolved macro names. Macro exposures remain unsupported.
 fn validate_aperture_definition(aperture: &Aperture) -> Result<(), IoError> {
     let length = |value: f64| {
         if value.is_finite() && value >= 0.0 {

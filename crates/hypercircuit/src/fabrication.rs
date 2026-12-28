@@ -473,11 +473,16 @@ pub struct FabricationGerberRoundTripEvidence {
     pub file: String,
     /// X2 file-function attribute recovered independently by HyperDRC.
     pub file_function: String,
-    /// Number of retained coordinate operations.
+    /// Operations retained by HyperDRC, even if geometry import failed.
     pub coordinate_operations: usize,
-    /// Number of aperture definitions.
+    /// Definitions retained by HyperDRC. Metadata can describe custom
+    /// templates and unsigned tool numbers beyond the geometry reader's
+    /// signed 32-bit range. This count alone cannot establish usability.
     pub aperture_definitions: usize,
-    /// Whether csgrs independently recovered nonempty geometry.
+    /// True when the strict csgrs reader recovered nonempty geometry.
+    /// False covers both empty output and a failed import. Consult
+    /// [`FabricationCamRoundTripIssue::GerberGeometry`] for the file.
+    /// This flag gives no comparison with the original layout.
     pub geometry_nonempty: bool,
 }
 
@@ -563,11 +568,13 @@ pub enum FabricationCamRoundTripIssue {
         /// Setup failure.
         detail: String,
     },
-    /// csgrs could not independently parse nonempty Gerber geometry.
+    /// The strict csgrs reader failed or recovered empty Gerber geometry.
     GerberGeometry {
         /// Source filename.
         file: String,
-        /// Geometry parse failure.
+        /// Rendered import error, including a source line when available,
+        /// or an explicit empty-image message. The underlying error type
+        /// is lost when the audit formats this text.
         detail: String,
     },
     /// Gerber Job JSON or semantic inventory validation failed.
@@ -636,6 +643,9 @@ impl FabricationCamRoundTripReport {
     /// and nonempty geometry, drill accounting and ordered IPC-D-356 records.
     /// Missing or undecodable manifests end replay early. Otherwise retain
     /// partial evidence alongside issues, using the first electrical netlist.
+    /// For X2 and X3, collect HyperDRC metadata and read geometry independently.
+    /// A valid file digest and complete metadata can accompany a geometry
+    /// error, for example when an aperture uses an undeclared macro.
     pub fn from_files(files: &[FabricationFile]) -> Self {
         let mut report = Self {
             manifest: None,
@@ -1419,8 +1429,9 @@ fn audit_gerber_job(
     }
 }
 
-/// Retain HyperDRC metadata diagnostics and require csgrs to recover some
-/// geometry. This does not compare the reconstructed set with the layout.
+/// Record HyperDRC metadata even if strict geometry import fails. Report
+/// the filename and rendered failure or empty image separately from setup
+/// issues. This does not compare the reconstructed set with the layout.
 #[cfg(feature = "drc")]
 fn audit_gerber(file: &FabricationFile, audit: &mut FabricationCamRoundTripReport) {
     let metadata = hyperdrc::gerber_metadata::parse_gerber_metadata_report(&file.bytes);

@@ -1030,6 +1030,66 @@ fn repack(package: &mut FabricationPackage) {
     assert!(package.verify_integrity().is_empty());
 }
 
+/// Make a deliberate payload change pass the byte and digest checks.
+/// The caller must still repack the updated manifest before CAM replay.
+#[cfg(feature = "drc")]
+fn refresh_payload(file: &hypercircuit::FabricationFile, manifest: &mut FabricationManifest) {
+    use sha2::{Digest, Sha256};
+    let entry = manifest
+        .files
+        .iter_mut()
+        .find(|row| row.name == file.name)
+        .unwrap();
+    entry.byte_len = file.bytes.len() as u64;
+    entry.sha256 = format!("{:x}", Sha256::digest(&file.bytes));
+}
+
+/// A supported manifest and a parsed metadata row do not prove geometry
+/// admission. Retain the failing file and physical line after resealing.
+#[cfg(feature = "drc")]
+#[test]
+fn replay_rejects_unusable_gerber_templates_after_repacking() {
+    use hypercircuit::FabricationCamRoundTripIssue::GerberGeometry;
+
+    let original = via_package();
+    let clean = original.audit_cam_round_trip();
+    assert!(clean.is_release_clean());
+    let tiny = format!("%ADD999C,0.{}1*%", "0".repeat(324));
+    for (record, reason) in [
+        ("%ADD999MISSING*%", "aperture macro used before definition"),
+        (&tiny, "nonzero aperture parameter rounds to zero"),
+        ("%ADD2147483648C,1*%", "invalid aperture number"),
+    ] {
+        let mut package = original.clone();
+        let layer = package
+            .files
+            .iter_mut()
+            .find(|file| file.kind == FabricationFileKind::GerberX2)
+            .unwrap();
+        let name = layer.name.clone();
+        let before = clean.gerbers.iter().find(|row| row.file == name).unwrap();
+        let source = std::str::from_utf8(&layer.bytes).unwrap();
+        let (prefix, end) = source.rsplit_once("M02*").unwrap();
+        let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+        layer.bytes = format!("{prefix}{record}\nM02*{end}").into_bytes();
+        refresh_payload(layer, &mut package.manifest);
+        repack(&mut package);
+
+        let audit = package.audit_cam_round_trip();
+        let after = audit.gerbers.iter().find(|row| row.file == name).unwrap();
+        assert_eq!(after.aperture_definitions, before.aperture_definitions + 1);
+        assert_eq!(after.coordinate_operations, before.coordinate_operations);
+        assert!(!after.geometry_nonempty, "{record}");
+        assert!(!audit.is_release_clean());
+        assert!(
+            matches!(audit.issues.as_slice(), [GerberGeometry {file,detail}]
+            if file == &name && detail.contains(&format!("line {line}: {reason}"))),
+            "{record} {:?}",
+            audit.issues
+        );
+    }
+}
+
 /// The scalar count cannot replace the missing per-point identities.
 #[cfg(feature = "drc")]
 #[test]
@@ -1081,7 +1141,6 @@ fn replay_requires_a_profile_and_job() {
 #[cfg(feature = "drc")]
 #[test]
 fn job_rows_must_match_each_file_once() {
-    use sha2::{Digest, Sha256};
     for change in 0..17 {
         let mut package = via_package();
         let job = package
@@ -1117,14 +1176,7 @@ fn job_rows_must_match_each_file_once() {
             _ => value["MaterialStackup"][0] = serde_json::json!(["Copper", 1, null]),
         }
         job.bytes = serde_json::to_vec(&value).unwrap();
-        let entry = package
-            .manifest
-            .files
-            .iter_mut()
-            .find(|f| f.name == job.name)
-            .unwrap();
-        entry.byte_len = job.bytes.len() as u64;
-        entry.sha256 = format!("{:x}", Sha256::digest(&job.bytes));
+        refresh_payload(job, &mut package.manifest);
         repack(&mut package);
         assert!(
             package

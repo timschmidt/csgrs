@@ -86,7 +86,9 @@ pub enum ReleaseBlocker {
         /// Number of connectivity omissions in the fabrication manifest.
         usize,
     ),
-    /// Independent CAM re-import reported this many issues.
+    /// Count every CAM re-import issue, including integrity findings.
+    /// Multiple issues can refer to one file. Inspect
+    /// [`ReleaseReport::cam_round_trip`] for individual diagnostics.
     CamRoundTrip(
         /// Number of issues reported by the CAM audit.
         usize,

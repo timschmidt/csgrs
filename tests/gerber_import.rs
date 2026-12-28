@@ -514,3 +514,129 @@ fn gerber_scaled_flash_keeps_hole_ownership_under_both_policies() {
         .unwrap();
     }
 }
+
+/// A nonzero diameter must never become an unused zero marker. Exercise
+/// ordinary decimal notation, a signed exponent and negative underflow.
+#[test]
+fn gerber_rejects_underflow_in_standard_lengths() {
+    let tiny = format!("0.{}1", "0".repeat(324));
+    for template in [
+        format!("C,{tiny}"),
+        "C,-1e-400".into(),
+        "R,1X+1E-400".into(),
+        "O,1e-400X1".into(),
+        "P,1e-400X5".into(),
+    ] {
+        rejected(&format!("%MOMM*%\n%ADD10{template}*%M02*"), 2);
+    }
+}
+
+/// Reject lost hole diameters at the source, before they can look like
+/// intentionally specified zero diameters in the typed parser output.
+#[test]
+fn gerber_distinguishes_underflow_from_zero_holes() {
+    for template in ["C,2", "R,2X2", "O,2X2", "P,2X4X45"] {
+        rejected(&format!("%MOMM*%\n%ADD10{template}X1e-400*%M02*"), 2);
+        malformed_aperture(&format!("{template}X0e-400"), "");
+    }
+}
+
+/// A lost angular parameter silently changes every corner of the flash.
+#[test]
+fn gerber_rejects_underflow_in_polygon_rotation() {
+    rejected(
+        "%FSLAX46Y46*%%MOMM*%\n%ADD10P,4X4X-1e-400*%D10*X0Y0D03*M02*",
+        2,
+    );
+}
+
+/// Exponent digits do not make a zero significand nonzero. A rounded
+/// subnormal just above the zero boundary is still a usable dimension.
+#[test]
+fn gerber_keeps_zero_significands_and_nonzero_subnormals() {
+    let data = "%MOMM*%%FSLAX46Y46*%%ADD10C,-0.0e-400*%%ADD11P,2X4X+0E99*%%ADD12C,3e-324*%D12*X0Y0D03*M02*";
+    for context in POLICIES {
+        let region = image(data, context);
+        assert_eq!(region.boundary_loops().len(), 1);
+        let (outer, _) = region.boundary_profiles().unwrap()[0]
+            .linear_contours()
+            .unwrap()
+            .unwrap();
+        let diameter = Real::try_from(f64::from_bits(1)).unwrap();
+        assert!(
+            outer
+                .segments()
+                .iter()
+                .any(|edge| edge.start().x() * Real::from(2) == diameter)
+        );
+    }
+}
+
+/// The name must already exist when the aperture is defined, even when
+/// selected only after its macro body or never exposed.
+#[test]
+fn gerber_resolves_macro_names_in_source_order() {
+    rejected("%MOMM*%\n%ADD10ROUND*%%AMROUND*1,1,1,0,0*%D10*M02*", 2);
+    rejected("%MOMM*%\n%ADD10MISSING,1X2*%M02*", 2);
+    rejected("%MOMM*%%AMRound*\n1,1,1,0,0*%\n%ADD10ROUND*%M02*", 3);
+    rejected("%MOMM*%%ADD10C,2*%\n%ADD11CX1*%M02*", 2);
+}
+
+/// One name identifies one declaration, including across packed records
+/// and multiline bodies. Reject both identical and conflicting duplicates.
+#[test]
+fn gerber_rejects_redefined_macros() {
+    for diameter in [1, 2] {
+        rejected(
+            &format!("%AMTOOL*\n1,1,1,0,0*%\n%MOMM*%%AMTOOL*1,1,{diameter},0,0*%M02*"),
+            3,
+        );
+    }
+}
+
+/// A template header must name a usable identifier. A second prefix
+/// cannot hide a bad header from an unanchored dependency parser.
+#[test]
+fn gerber_checks_macro_headers() {
+    for name in ["", "9A", "A B", "bad%AMGOOD", "C", "R", "O", "P"] {
+        rejected(&format!("%MOMM*%\n%AM{name}*1,1,1,0,0*%M02*"), 2);
+    }
+}
+
+/// An X in the name belongs to the template, even next to a standard
+/// prefix. Distinct case and repeated references survive preflight.
+/// Macro exposure remains explicitly unsupported.
+#[test]
+fn gerber_resolved_macros_do_not_enable_exposure() {
+    let setup = "%AMCX1*\n1,1,1,0,0*%%AMcx1*1,1,2,0,0*%\n%MOMM*%%FSLAX46Y46*%%ADD10CX1*%%ADD11cx1,1X2*%%ADD12CX1*%D10*D11*D12*";
+    for context in POLICIES {
+        assert!(image(&format!("{setup}M02*"), context).is_empty());
+        for exposure in ["X0Y0D03*", "X0Y0D02*X100Y0D01*"] {
+            let data = format!("{setup}{exposure}M02*");
+            assert!(matches!(
+                import_gerber_with_context(data.as_bytes(),context),
+                Err(IoError::Unsupported {format:"Gerber",detail}) if detail.contains("macro")
+            ));
+        }
+    }
+}
+
+/// Preserve all 127 identifier bytes accepted at a macro reference.
+/// In particular a dollar is a name character, not an argument marker.
+#[test]
+fn gerber_preserves_macro_name_boundaries() {
+    let name = format!("$._{}", "X".repeat(124));
+    let source = format!("%AM{name}*1,1,1,0,0*%%MOMM*%%ADD10{name}*%D10*M02*");
+    for context in POLICIES {
+        assert!(image(&source, context).is_empty());
+    }
+    rejected(&format!("%MOMM*%\n%AM{name}X*1,1,1,0,0*%M02*"), 2);
+}
+
+/// Earlier material does not make a later invalid template admissible.
+#[test]
+fn gerber_checks_templates_after_valid_material() {
+    let prefix = "%MOMM*%%FSLAX46Y46*%%ADD10R,2X2*%D10*X0Y0D03*\n";
+    rejected(&format!("{prefix}%ADD11MISSING*%M02*"), 2);
+    rejected(&format!("{prefix}%ADD11P,4X4X1e-400*%M02*"), 2);
+}

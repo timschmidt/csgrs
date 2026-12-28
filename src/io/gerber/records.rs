@@ -8,8 +8,9 @@ use crate::solid::reserve_additional;
 use std::{borrow::Cow, collections::HashSet};
 
 /// Check declarations and fixed-point records in source order and give
-/// the dependency one command per line. Track only numeric aperture IDs
-/// until this pass ends. The parser owns the actual template parameters.
+/// the dependency one command per line. Track numeric aperture IDs and
+/// borrowed macro names until this pass ends. Check for lost nonzero
+/// parameters before the parser discards the decimal spelling.
 /// A packed stream, explicit positive coordinate
 /// or center-only draw needs a normalized byte buffer. Otherwise borrow
 /// the input. Check capacity before copying each run. This bounds neither
@@ -24,6 +25,7 @@ pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
     let mut width = None;
     let mut units_declared = false;
     let mut apertures = HashSet::new();
+    let mut macros = HashSet::new();
     let mut mode = "G01";
     let mut output = Vec::new();
     let mut copied = 0;
@@ -48,27 +50,30 @@ pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
                 return Err(error("expected a single MM or IN unit declaration"));
             }
             units_declared = true;
+        } else if let Some(definition) = record.strip_prefix("%AM") {
+            let name =
+                macro_name(definition).ok_or_else(|| error("invalid aperture macro name"))?;
+            if !register(&mut macros, name)? {
+                return Err(error(&format!("repeated aperture macro {name}")));
+            }
         } else if record.starts_with("%AD") {
             if !units_declared {
                 return Err(error("aperture definition before unit declaration"));
             }
             let body = record
                 .strip_prefix("%ADD")
+                .and_then(|body| body.strip_suffix("*%"))
                 .ok_or_else(|| error("expected ADD"))?;
-            if body[..body.len() - 1].contains('%') {
+            if body.contains('%') {
                 return Err(error("unexpected delimiter in aperture definition"));
             }
             let digits = body.bytes().take_while(u8::is_ascii_digit).count();
             let code = aperture_code(&body[..digits])
                 .ok_or_else(|| error("invalid aperture number"))?;
-            apertures.try_reserve(1).map_err(|_| {
-                gerber_construction(crate::errors::ValidationError::AllocationFailed {
-                    elements: apertures.len() + 1,
-                })
-            })?;
-            if !apertures.insert(code) {
+            if !register(&mut apertures, code)? {
                 return Err(error(&format!("repeated aperture definition D{code}")));
             }
+            check_template(&body[digits..], &macros).map_err(error)?;
         } else if !units_declared
             && (record.starts_with("%OF") || (record.starts_with("%SR") && record != "%SR*%"))
         {
@@ -119,6 +124,67 @@ pub(super) fn preflight(data: &[u8]) -> Result<Cow<'_, [u8]>, IoError> {
     reserve_additional(&mut output, data.len() - copied).map_err(gerber_construction)?;
     output.extend_from_slice(&data[copied..]);
     Ok(Cow::Owned(output))
+}
+
+/// Reserve space before recording a declaration. Return false for a
+/// duplicate key and propagate allocation failure as a construction error.
+fn register<K: Eq + std::hash::Hash>(seen: &mut HashSet<K>, key: K) -> Result<bool, IoError> {
+    seen.try_reserve(1).map_err(|_| {
+        gerber_construction(crate::errors::ValidationError::AllocationFailed {
+            elements: seen.len() + 1,
+        })
+    })?;
+    Ok(seen.insert(key))
+}
+
+/// Distinguish the four built-in names from case-sensitive macro names.
+/// An X inside a name belongs to the name until the argument comma.
+fn standard_template(name: &str) -> bool {
+    matches!(name, "C" | "R" | "O" | "P")
+}
+
+/// Borrow the header before the first star, using the identifier alphabet
+/// and length accepted by the dependency at an ADD reference. A macro
+/// cannot shadow a built-in template. The parser handles body statements.
+fn macro_name(definition: &str) -> Option<&str> {
+    let (name, _) = definition.split_once('*')?;
+    let name = name.trim();
+    let mut bytes = name.bytes();
+    let initial = |byte: u8| byte.is_ascii_alphabetic() || matches!(byte, b'.' | b'_' | b'$');
+    (name.len() <= 127
+        && initial(bytes.next()?)
+        && bytes.all(|byte| initial(byte) || byte.is_ascii_digit())
+        && !standard_template(name))
+    .then_some(name)
+}
+
+/// Resolve a custom template before parsing its arguments. For standard
+/// templates reject nonzero decimals that parse as signed zero. Inspect
+/// only the significand for nonzero digits so that 0e-400 remains zero.
+/// Leave syntax, arity and the integer polygon vertex count to the parser.
+fn check_template(template: &str, macros: &HashSet<&str>) -> Result<(), &'static str> {
+    let (name, args) = template.split_once(',').unwrap_or((template, ""));
+    if !standard_template(name) {
+        return macros
+            .contains(name)
+            .then_some(())
+            .ok_or("aperture macro used before definition");
+    }
+    for (index, arg) in args.split('X').enumerate() {
+        if name == "P" && index == 1 {
+            continue;
+        }
+        let value = arg.trim();
+        if value.parse::<f64>() == Ok(0.0)
+            && value
+                .bytes()
+                .take_while(|b| !matches!(b, b'e' | b'E'))
+                .any(|b| matches!(b, b'1'..=b'9'))
+        {
+            return Err("nonzero aperture parameter rounds to zero");
+        }
+    }
+    Ok(())
 }
 
 /// Count physical line breaks, including those inside aperture macros.

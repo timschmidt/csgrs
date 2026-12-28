@@ -307,6 +307,9 @@ pub struct ManufacturingReleaseCore {
     /// True when the report supplied no release blockers.
     pub release_clean: bool,
     /// Rendered blocker kinds and counts from the originating release report.
+    /// The CAM entry counts issues across files. To recover file-specific
+    /// diagnostics, replay the packaged fabrication files with
+    /// [`FabricationCamRoundTripReport::from_files`].
     pub release_blockers: Vec<String>,
     /// Ordered descriptors of the payload files. The manifest is stored separately.
     pub artifacts: ArtifactCatalog,
@@ -1217,6 +1220,9 @@ impl ManufacturingReleaseBundle {
     /// Match one board inventory to its complete fabrication directory.
     /// Require unique roles by path and reproduce Job projections from
     /// the semantic layout before interpreting CAM blocker counts.
+    /// Recompute the integrity subset and total CAM issue count from
+    /// payload bytes. The manifest omits individual CAM diagnostics, so
+    /// matching counts cannot establish identical findings.
     /// The catalog digest and any signatures are checked separately.
     fn verify_fabrication_evidence(
         &self,

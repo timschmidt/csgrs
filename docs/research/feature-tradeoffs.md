@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Gerber template references and decimal underflow (28 December 2026)
+
+**Keep the source checks.** A set of borrowed macro names lives
+until preflight ends. The reader checks standard parameters for
+underflow while it can still distinguish a literal zero from a
+lost nonzero value. This repeats binary64 parsing for standard
+decimal fields. See the [template audit](rustdoc-audit.md#gerber-template-references-and-decimal-underflow-28-december-2026)
+for the boundary tests.
+
+Seven pairs of fresh x86-64 processes alternated on one CPU after
+a warm-up pair. Both policies certified import and export. Each
+pair produced identical bytes. Cells compare the parent with the
+revised development probe. RSS is the largest sample per build.
+
+| Work per process | Probe bytes | Median time (µs) | RSS (KiB) |
+| --- | ---: | ---: | ---: |
+| 50 round trips of three rectangles with tool reuse and area checks, default features | 60,323,288 → 60,357,192 | 267,106 → 268,519 | 23,860 → 23,424 |
+| Two round trips with 128 macro definitions, 128 custom tools, 1,024 standard tools and one rectangular flash, Gerber only | 59,578,728 → 59,612,512 | 367,438 → 370,013 | 23,500 → 23,372 |
+
+Both medians rose slightly. Unoptimized timings with concurrent
+work do not establish a release cost or a memory improvement.
+Revisit repeated decimal conversion if the dependency exposes
+raw parameter spans alongside decoded values.
+
 ### Gerber aperture clearance and hole ownership (28 December 2026)
 
 **Keep the clearance checks and ownership proof.** A polygon with

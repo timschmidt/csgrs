@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Gerber template references and decimal underflow (2026-12-28)
+
+Declare a macro once, before defining an aperture that names it.
+Names are case-sensitive. Use up to 127 ASCII letters, digits,
+underscores, dots or dollar signs. Start with a non-digit and
+reserve C, R, O and P for standard templates. Use at least two
+characters for a custom name referenced by an aperture. For example,
+`%AMCX1*1,1,1,0,0*%` may precede `%MOMM*%%ADD10CX1*%`. Macro
+exposures remain unsupported.
+
+Check `IoError::GerberParsing` for the source line of an invalid
+name, duplicate declaration or unresolved reference. The same
+error identifies a nonzero standard dimension or polygon rotation
+that rounds to zero on input. Use a literal zero for a deliberate
+region marker. Other decimals still round to binary64. A zero
+hole diameter remains invalid.
+
+For CAM review, inspect the per-file geometry failures even when
+the manifest verifies and HyperDRC lists every definition. The
+release blocker records the number of issues. See the
+[template audit](research/rustdoc-audit.md#gerber-template-references-and-decimal-underflow-28-december-2026)
+for replay checks and precision limits.
+
 ## Gerber aperture dimensions and hole clearance (2026-12-28)
 
 Check standard aperture definitions even if the file uses them
