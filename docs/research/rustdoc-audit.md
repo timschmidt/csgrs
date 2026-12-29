@@ -66319,6 +66319,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Scalar ownership, spline edits and tangent classification](rustdoc-audit.part-6.md#transient-unit-differences-29-december-2026)
 
+## Spline assembly and weight iteration (29 December 2026)
+
+[Spline assembly, borrowed weights and spatial lifts](rustdoc-audit.part-6.md#spline-assembly-and-weight-iteration-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66326,10 +66330,10 @@ throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
 paired entry points. Follow [transient unit differences](#transient-unit-differences-29-december-2026)
 into the four remaining cold scalar aborts during knot insertion
-and subdivision. Continue [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
-through degree elevation, clamping,
-denied full-domain trim, weight materialization, transformations
-and derivative rows. Follow [oblique crossing replay](#transient-unit-differences-29-december-2026)
+and subdivision. Follow [spline assembly and weight iteration](#spline-assembly-and-weight-iteration-29-december-2026)
+into the ten rational payload failures during warm edits and
+evaluation. Address the rational Bézier weight read and the 24
+misclassified projection failures in Hyperbrep spatial lifts. Follow [oblique crossing replay](#transient-unit-differences-29-december-2026)
 into the four Hyperreal square root nodes and eleven cold
 rational allocations. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
 through native `from_geometry_with_lineage` allocations and lazy

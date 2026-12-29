@@ -6809,12 +6809,12 @@ fn lift_plane_curve(
                     *knot = scale * &*knot + offset;
                 }
             }
-            Ok(Some(Curve3::nurbs(
-                curve.degree(),
-                lift_row(controls)?,
-                copy_ordered(curve.weights())?,
-                knots,
-            )?))
+            let points = lift_row(controls)?;
+            let mut weights = crate::reservation::geometry_table(curve.weights().cloned())?;
+            if reversed {
+                weights.reverse();
+            }
+            Ok(Some(Curve3::nurbs(curve.degree(), points, weights, knots)?))
         }
         None
         | Some(CurveGeometry2::CircularArc(_))
@@ -14256,7 +14256,7 @@ mod tests {
             Curve2::try_nurbs(
                 graph.degree(),
                 forged_controls,
-                graph.weights().to_vec(),
+                graph.weights().cloned().collect(),
                 graph.knots().to_vec(),
             )
             .unwrap(),
@@ -16850,7 +16850,7 @@ mod tests {
             Curve2::try_nurbs(
                 graph.degree(),
                 forged_controls,
-                graph.weights().to_vec(),
+                graph.weights().cloned().collect(),
                 graph.knots().to_vec(),
             )
             .unwrap(),

@@ -835,7 +835,7 @@ fn hard_corner_seeds_retain_their_authored_weights_and_conic_kind() {
         let Some(CurveGeometry2::Nurbs(spline)) = curve.geometry() else {
             panic!("expected an authored NURBS")
         };
-        assert_eq!(spline.weights(), [1, 2, 2, 1].map(Real::from));
+        assert!(spline.weights().eq(&[1, 2, 2, 1].map(Real::from)));
     }
 }
 

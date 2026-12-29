@@ -3804,14 +3804,15 @@ fn spatial_extrusion_curve(curve: &Curve2, z: &Real) -> Result<Curve3, Construct
         )?),
         Some(CurveGeometry2::Nurbs(curve)) => Ok(Curve3::nurbs(
             curve.degree(),
-            curve
-                .affine_control_points()
-                .ok_or(ConstructionError::UnsupportedPlanarProfile)?
-                .iter()
-                .map(lift)
-                .collect(),
-            curve.weights().to_vec(),
-            curve.knots().to_vec(),
+            geometry_table(
+                curve
+                    .affine_control_points()
+                    .ok_or(ConstructionError::UnsupportedPlanarProfile)?
+                    .iter()
+                    .map(lift),
+            )?,
+            geometry_table(curve.weights().cloned())?,
+            copy_slice(curve.knots())?,
         )?),
         Some(CurveGeometry2::QuadraticBezier(_))
         | Some(CurveGeometry2::CubicBezier(_))
@@ -3907,14 +3908,15 @@ fn lift_planar_pcurve(curve: &Curve2, surface: &Surface) -> Result<Curve3, Const
         )?),
         Some(CurveGeometry2::Nurbs(curve)) => Ok(Curve3::nurbs(
             curve.degree(),
-            curve
-                .affine_control_points()
-                .ok_or(ConstructionError::UnsupportedPlanarProfile)?
-                .iter()
-                .map(lift)
-                .collect::<Result<Vec<_>, _>>()?,
-            curve.weights().to_vec(),
-            curve.knots().to_vec(),
+            collect_geometry(
+                curve
+                    .affine_control_points()
+                    .ok_or(ConstructionError::UnsupportedPlanarProfile)?
+                    .iter()
+                    .map(lift),
+            )?,
+            geometry_table(curve.weights().cloned())?,
+            copy_slice(curve.knots())?,
         )?),
         Some(CurveGeometry2::CircularArc(_))
         | Some(CurveGeometry2::QuadraticBezier(_))
@@ -4096,10 +4098,13 @@ fn normalize_revolution_path(profile: &CurvePath2) -> Result<CurvePath2, Constru
 /// Require one strict sign for the complete weight list. Negating every
 /// negative weight together preserves the affine controls and rational
 /// image. Reject mixed signs and zero weights and propagate unresolved
-/// signs.
-fn positive_projective_weights(weights: &[Real]) -> Result<Vec<Real>, ConstructionError> {
+/// signs. Borrow the input twice so only the accepted row needs storage.
+/// A refused output row propagates the geometry storage error.
+fn positive_projective_weights<'a>(
+    weights: impl ExactSizeIterator<Item = &'a Real> + Clone,
+) -> Result<Vec<Real>, ConstructionError> {
     let mut sign = None;
-    for weight in weights {
+    for weight in weights.clone() {
         let this_sign = match compare_reals(weight, &Real::zero(), crate::STRICT_PREDICATES) {
             PredicateOutcome::Decided {
                 value: std::cmp::Ordering::Greater,
@@ -4128,9 +4133,9 @@ fn positive_projective_weights(weights: &[Real]) -> Result<Vec<Real>, Constructi
         }
     }
     Ok(if sign == Some(-1) {
-        weights.iter().map(|weight| -weight.clone()).collect()
+        geometry_table(weights.map(|weight| -weight.clone()))?
     } else {
-        weights.to_vec()
+        geometry_table(weights.cloned())?
     })
 }
 
@@ -4168,7 +4173,7 @@ fn spatial_revolution_curve(
         )?,
         Some(CurveGeometry2::RationalQuadraticBezier(curve)) => Curve3::rational_bezier(
             curve.control_points().into_iter().map(lift).collect(),
-            positive_projective_weights(&curve.weights().into_iter().cloned().collect::<Vec<_>>())?,
+            positive_projective_weights(curve.weights().into_iter())?,
         )?,
         Some(CurveGeometry2::RationalBezier(curve)) => Curve3::rational_bezier(
             curve
@@ -4177,7 +4182,7 @@ fn spatial_revolution_curve(
                 .iter()
                 .map(lift)
                 .collect(),
-            positive_projective_weights(curve.weights())?,
+            positive_projective_weights(curve.weights().iter())?,
         )?,
         Some(CurveGeometry2::PolynomialBSpline(curve)) => Curve3::nurbs(
             curve.degree(),
@@ -4187,14 +4192,15 @@ fn spatial_revolution_curve(
         )?,
         Some(CurveGeometry2::Nurbs(curve)) => Curve3::nurbs(
             curve.degree(),
-            curve
-                .affine_control_points()
-                .ok_or(ConstructionError::UnsupportedPlanarProfile)?
-                .iter()
-                .map(lift)
-                .collect(),
+            geometry_table(
+                curve
+                    .affine_control_points()
+                    .ok_or(ConstructionError::UnsupportedPlanarProfile)?
+                    .iter()
+                    .map(lift),
+            )?,
             positive_projective_weights(curve.weights())?,
-            curve.knots().to_vec(),
+            copy_slice(curve.knots())?,
         )?,
     };
     let domain = spatial.domain().represented_domain()?;

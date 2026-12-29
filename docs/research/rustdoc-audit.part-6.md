@@ -4110,3 +4110,128 @@ for timing costs and two rejected changes.
 Local evidence branch `rustdoc-scalar-replay-20261229` at
 `c8a5a93c3a5a97ff931f159ea1710f2863c6a9b6` retains `docs/evidence/2026-12-29-scalar-replay`
 (287 files, 1,599,246 bytes, digest `d349649354b70157ab392d7f636bd9358095b3bb2dc94ce0ab55002441c63307`).
+
+## Spline assembly and weight iteration (29 December 2026)
+
+On `78a85300b` the first weight read after quadratic insertion
+aborted on a refused 192-byte allocation. The shared carrier also
+kept a second copy of authored weights. Denied full-domain trim
+could return a certified identity. The allocation traps for spline
+assembly, reversal and spatial lifting missed their requests.
+Reproduced six failing Hypercurve tests, a Hyperbrep reservation
+failure and the public weight-read abort before accepting the fixes.
+
+Reviewed the changed code and its consumers for P14–P20, P30
+and P35–P37. The [migration](../MIGRATIONS.md#nurbs-weight-iteration-2026-12-29)
+replaces the NURBS weight slice directly. See the
+[storage and timing measurements](feature-tradeoffs.md#spline-assembly-and-weight-iteration-29-december-2026).
+
+- In `crates/hypercurve/src/bspline.rs` the homogeneous net owns
+  the weights. In `crates/hypercurve/src/nurbs.rs` the iterator
+  borrows each weight without requiring finite projection. The
+  shared span list and its temporary row are checked. Clamping
+  and degree elevation reserve the continuous net of n·d + 1
+  controls and n·d + d + 2 knots for n spans of degree d. Each
+  full-multiplicity joint requires another control and knot.
+  Check growth as those joints are reached. Elevation alone
+  verifies shared endpoints, retains periodicity and records
+  the continuity-restoring removals. Reversal, transformation
+  and derivative rows also propagate allocation failures.
+- Full-range subdivision checks denied work before returning
+  the shared handle here and in
+  `crates/hypercurve/src/polynomial_spline.rs`. Reviewed the
+  tests in `crates/hypercurve/src/nurbs/insertion_tests.rs`,
+  `crates/hypercurve/src/nurbs/api_tests.rs`,
+  `crates/hypercurve/tests/hypercurve_nurbs_interpolation.rs`,
+  `crates/hypercurve/tests/hypercurve_open_path_compositions.rs`
+  and `tests/storage_failures.rs`. Covered cancellation before
+  span publication, retry, discontinuous limits, original
+  parameter derivatives and zero weights. The new assembly
+  test retains 35 exact rational multiplications under both
+  policies. The earlier edit chain retains 133.
+- In `crates/hyperbrep/src/construction.rs` spatial extrusion,
+  planar lifting and revolution reserve the required output rows.
+  Revolution validates the common sign before materializing
+  positive weights. In `crates/hyperbrep/src/geometry.rs` reverse
+  weights with their controls and keep the negative tests that
+  change one control on a NURBS graph. Reviewed row refusals
+  and exact retries in
+  `crates/hyperbrep/src/construction/tests/publication.rs`.
+
+Each Linux x86-64 debug refusal below used a new process, warmed
+the operation on a separate curve, then denied one request on a
+fresh unit-weight quadratic with uniform knots 0 through 6 and
+controls (0,0), (2,4), (4,4), (6,0). The weight read followed
+reversal. Both first-derivative sweeps also had two optional memo
+denials with exact success. Every returning denial allowed retry.
+
+| Request | Allocations before → after | Aborts before → after | Final typed errors |
+| --- | ---: | ---: | ---: |
+| Read weights | 1 → 0 | 1 → 0 | 0 |
+| First derivative at 3 | 12 → 12 | 4 → 2 | 8 |
+| Clamp [2,4] | 7 → 5 | 4 → 0 | 5 |
+| Elevate to degree 3 | 34 → 31 | 13 → 5 | 26 |
+| Reverse | 21 → 21 | 4 → 2 | 19 |
+| Map (x,y) to (2y + 5, 2x − 2) | 20 → 20 | 3 → 1 | 19 |
+
+The ten remaining aborts were 104-byte Hyperreal rational owners.
+Eight reached subtraction of one, one addition of one and one
+word-sized addition or subtraction. Four aborts occurred in
+homogeneous interpolation during elevation and one in inverse
+interpolation. Two reached knot insertion for endpoint extraction
+and one reached knot reversal. The last two occurred in power
+basis conversion and evaluation. In separate cold release sweeps,
+insertion and subdivision still aborted on dyadic and integer
+initialization. Removal returned typed errors on all eight refusals.
+
+- Certified paths, jets, receipts, rational summaries and all
+  60 dispatch rows matched on the extended chain. All 14 native
+  SVG round trips matched byte for byte. Each six-cut snapshot
+  matched 240 points, 480 triangles, six results and 720 dispatch
+  rows under STRICT and APPROXIMATE_512.
+- Passed 116 Hypercurve units each with default and all features,
+  21 targeted WASI units, 34 Hyperbrep all-feature units and
+  three default units. Passed 82 root tests in debug and release,
+  39 SVG, cancellation and interpolation tests, 22 Hypercurve
+  and nine Hyperbrep doctests and the migration example.
+  The release open-path suite passed 20 tests including all
+  three fresh-process NURBS replays and retained 13 ignores.
+  Stopped the duplicate debug suite after 16 open-path passes.
+  Stopped an extra full Hypercurve debug unit run after ten
+  minutes in the offset tests with 1,128 passes and five ignored.
+  Formatting and affected warning-denied Clippy passed.
+- Default and all-feature public and private builds passed with
+  3,315/3,449 Hypercurve fields and 1,626/1,655 Hyperbrep fields.
+  Checked 36 rendered entries. Separate paired inventories retain
+  45 and 38 raw `Eq::assert_fields_are_eq` prose gaps in compiler
+  markers. The supplementary member index and annotated builds
+  passed. Rustdoc JSON omits test functions. Checked their expanded
+  bodies and 4,666 documented registrations in six binaries.
+- All 1,275 block locals and 102,976 of 104,805 declarations
+  had literal docs. Another 1,826 used inner docs and three
+  included a README. Checked 115 integration digests, refreshed
+  seven interval rows and passed 14 inventory tests. Rechecked
+  the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived outputs. No new upstream run, full CI or
+  repository-wide manual completion claim.
+
+Two follow-up probes failed in scratch copies of the changed code.
+On a rational Bézier net with weights (1, 0, 1), the first
+`RationalBezier2::weights` read aborted on a refused 144-byte
+allocation. The denominator (1 − t)² + t² stays positive even
+though the middle control has no affine image. The control
+read returned the exact three weights with storage available.
+
+On a finite net with weights (1, 3, 2), refusing the affine row
+or any one of its three point owners produced
+`ConstructionError::UnsupportedPlanarProfile` in all 24 cases.
+Extrusion, plane lifting and revolution each succeeded on retry
+for both NURBS and rational Bézier inputs. The public
+`affine_control_points` views erase the internal projection
+failure. Preserve that cause at the call sites. The archive
+contains `projection.patch` and `bezier_weights.rs` for these
+open failures.
+
+Local evidence branch `rustdoc-knot-audit-20261229` at
+`9b9223c2016e26a9372439f878b8872c0a2b4c0e` retains `docs/evidence/2026-12-29-knot-audit`
+(227 files, 1,282,360 bytes, digest `1d77659b349511f27f87f7c97c799f5bd9deaf5f5936d3b9df4ed4341654076a`).

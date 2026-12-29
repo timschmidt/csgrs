@@ -897,7 +897,7 @@ fn nurbs_knot_removal_exactly_inverts_insertion_and_reuses_clone_shared_proof() 
     assert_eq!(removed.degree(), curve.degree());
     assert_eq!(removed.knots(), curve.knots());
     assert_eq!(removed.homogeneous_controls(), curve.homogeneous_controls());
-    assert_eq!(removed.weights(), curve.weights());
+    assert!(removed.weights().eq(curve.weights()));
     for parameter in [r(0), q(1, 4), q(3, 4), q(3, 2), r(2)] {
         assert_eq!(
             removed.point_at_with_policy(&parameter, &CurveContext::STRICT),
@@ -1441,7 +1441,7 @@ fn top_level_nurbs_retains_source_and_exact_geometry_under_explicit_policy() {
     assert_eq!(curve.start(), &p(0, 0));
     assert_eq!(curve.end(), &p(6, 0));
     assert_eq!(curve.homogeneous_controls().len(), 4);
-    assert_eq!(curve.weights(), &[r(1), r(2), r(4), r(1)]);
+    assert!(curve.weights().eq(&[r(1), r(2), r(4), r(1)]));
 }
 
 /// Require pointer-identical extraction from clones, with two spans and one effective insertion.
@@ -2123,7 +2123,7 @@ fn homogeneous_nurbs_elevation_remains_recomposable_and_refinable() {
         assert_eq!(elevated.certainty, crate::CurveCertainty::Certified);
         let elevated = elevated.into_value();
         assert_eq!(elevated.degree(), 3);
-        assert_eq!(elevated.weights(), &[r(1), r(0), r(0), r(1)]);
+        assert!(elevated.weights().eq(&[r(1), r(0), r(0), r(1)]));
         let inserted = elevated
             .insert_knot_with_policy(q(2, 3), &policy)
             .unwrap()
@@ -2163,7 +2163,7 @@ fn homogeneous_nurbs_knot_insertion_retains_infinite_controls() {
             .insert_knot_with_policy(q(2, 3), &policy)
             .unwrap()
             .into_value();
-        assert!(inserted.weights().contains(&r(0)));
+        assert!(inserted.weights().any(|w| w == &r(0)));
         let (left, right) = inserted
             .split_at_with_policy(q(2, 3), &policy)
             .unwrap()

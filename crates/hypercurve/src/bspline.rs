@@ -71,8 +71,6 @@ pub(crate) struct RationalBSplineCurve2 {
     homogeneous_controls: Vec<HomogeneousControl2>,
     /// Authored affine points or the first complete strictly certified projection.
     affine_control_points: OnceLock<Vec<Point2>>,
-    /// Weights supplied with affine controls or collected lazily from projective controls.
-    weights: OnceLock<Vec<Real>>,
     /// Expanded knots defining the basis and the parameterization.
     knots: Vec<Real>,
     /// Finite-domain or periodic semantics carried into knot edits.
@@ -298,7 +296,6 @@ impl RationalBSplineCurve2 {
             Self::from_homogeneous_controls(degree, controls, knots, periodicity, policy)?.map(
                 |curve| {
                     let _ = curve.affine_control_points.set(control_points);
-                    let _ = curve.weights.set(weights);
                     curve
                 },
             ),
@@ -330,7 +327,6 @@ impl RationalBSplineCurve2 {
             degree,
             homogeneous_controls: controls,
             affine_control_points: OnceLock::new(),
-            weights: OnceLock::new(),
             knots,
             periodicity,
         }))
@@ -375,16 +371,6 @@ impl RationalBSplineCurve2 {
     /// failed projection or resource stop for geometric consumers.
     pub(crate) fn project_affine_controls(&self) -> Classification<&[Point2]> {
         project_control_net(&self.homogeneous_controls, &self.affine_control_points)
-    }
-
-    /// Returns the retained homogeneous control weights.
-    pub(crate) fn weights(&self) -> &[Real] {
-        self.weights.get_or_init(|| {
-            self.homogeneous_controls
-                .iter()
-                .map(|control| control.weight.clone())
-                .collect()
-        })
     }
 
     /// Returns the retained knot vector.

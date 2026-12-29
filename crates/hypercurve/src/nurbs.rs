@@ -4,7 +4,7 @@ use crate::bspline::{
     RationalBSplineCurve2, SpanParameterLocation, require_matching_span_points, select_span_indices,
 };
 use crate::{HomogeneousControl2, storage};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use crate::bspline::{RationalBSplineBezierExtraction2, RationalBezierSpan2};
 use crate::curve::curve_evaluation::with_parameter_signal;
@@ -80,7 +80,7 @@ pub(crate) struct NurbsDegreeElevation2 {
     /// Common degree of the resulting homogeneous Bézier spans.
     target_degree: usize,
     /// Positive-width spans in source order, each with its original parameter interval.
-    spans: Arc<[NurbsElevatedBezierSpan2]>,
+    spans: triomphe::Arc<[NurbsElevatedBezierSpan2]>,
 }
 
 /// One exact elevated rational Bezier span with its original knot interval.
@@ -420,9 +420,15 @@ impl NurbsCurve2 {
         self.data.retained.homogeneous_controls()
     }
 
-    /// Returns exact homogeneous weights.
-    pub fn weights(&self) -> &[Real] {
-        self.data.retained.weights()
+    /// Borrow each weight directly from the homogeneous controls in knot order.
+    ///
+    /// This exact-size view needs no allocation or affine projection. It
+    /// includes zero and negative weights on generated projective nets.
+    /// A zero weight alone does not establish a pole of the curve.
+    pub fn weights(&self) -> impl DoubleEndedIterator<Item = &Real> + ExactSizeIterator + Clone {
+        self.homogeneous_controls()
+            .iter()
+            .map(HomogeneousControl2::weight)
     }
 
     /// Returns the exact knot vector.
@@ -596,8 +602,10 @@ impl NurbsCurve2 {
     /// knots needed to restore the source continuity order. The resulting
     /// NURBS preserves the authored parameter domain, periodicity, source, and
     /// parameterized image. Clones share cached results under the evaluation
-    /// policy. Resource failures remain retryable. An unaddressable piecewise control net, knot vector or span
-    /// elevation table reports `StorageUnavailable`. Each source span
+    /// policy. Refusal of the elevated span list, shared owner, control
+    /// net, knot vector or removal schedule reports
+    /// [`UncertaintyReason::StorageUnavailable`]. A retry can reuse
+    /// completed spans without observing a partial spline. Each source span
     /// retains the intermediate degrees used to reach the target.
     pub fn elevated_to_degree(&self, target_degree: usize) -> crate::ExactCurveResult<Self> {
         self.elevated_to_degree_with_policy(target_degree, &crate::policy::principal_context())
@@ -656,11 +664,9 @@ impl NurbsCurve2 {
     ) -> ExactCurveResult<NurbsDegreeElevation2> {
         let decomposition =
             self.bezier_decomposition_for_operation(policy, CurveOperation2::DegreeElevation)?;
-        let spans = decomposition
-            .spans()
-            .iter()
-            .enumerate()
-            .map(|(span_index, source_span)| {
+        let operation = CurveOperation2::DegreeElevation;
+        let spans = storage::collect_exact(decomposition.spans().iter().enumerate().map(
+            |(span_index, source_span)| -> ExactCurveResult<_> {
                 let curve = source_span
                     .curve()
                     .elevated_to_degree(target_degree)
@@ -672,12 +678,13 @@ impl NurbsCurve2 {
                     parameter_end: parameter_end.clone(),
                     curve,
                 })
-            })
-            .collect::<ExactCurveResult<Vec<_>>>()?;
+            },
+        ))?;
+        let spans = require_classification(spans, operation)?;
         Ok(NurbsDegreeElevation2 {
             source_degree: self.degree(),
             target_degree,
-            spans: spans.into(),
+            spans: require_classification(storage::share_slice(spans), operation)?,
         })
     }
 
@@ -741,8 +748,16 @@ impl NurbsCurve2 {
     ) -> ExactCurveResult<Self> {
         self.check_elevated_net_capacity(target_degree, policy)?;
         let elevation = self.degree_elevation_with_policy(target_degree, policy)?;
-        let (mut elevated, removable_knots) =
-            self.piecewise_elevated_curve(&elevation, target_degree, policy)?;
+        let spans = elevation
+            .spans()
+            .iter()
+            .map(|span| (&span.parameter_start, &span.parameter_end, span.curve()));
+        let (mut elevated, removable_knots) = self.assemble_spans(
+            spans,
+            target_degree,
+            CurveOperation2::DegreeElevation,
+            policy,
+        )?;
         for (knot, removal_count) in removable_knots {
             for _ in 0..removal_count {
                 elevated = elevated
@@ -762,73 +777,82 @@ impl NurbsCurve2 {
         Ok(elevated)
     }
 
-    /// Assemble a clamped net for the elevated spans. Rescale homogeneous controls at shared
-    /// endpoints, retain both one-sided controls at jumps, and return the removals needed for
-    /// source continuity.
-    fn piecewise_elevated_curve(
+    /// Assemble exact spans in increasing knot order, all at `degree`.
+    /// Each continuous joint shares one control after aligning projective
+    /// scales. Reserve this minimum net first, then check growth for jumps
+    /// without moving multiplicity tests ahead of endpoint decisions.
+    ///
+    /// Elevation checks endpoint agreement, keeps periodicity and records
+    /// the knot removals needed to restore the source continuity. Clamping
+    /// keeps the Bézier break multiplicities on a nonperiodic chart.
+    /// Refused buffers cannot publish a partial spline.
+    fn assemble_spans<'a>(
         &self,
-        elevation: &NurbsDegreeElevation2,
-        target_degree: usize,
+        mut spans: impl ExactSizeIterator<Item = (&'a Real, &'a Real, &'a RationalBezier2)>,
+        degree: usize,
+        operation: CurveOperation2,
         policy: &CurveContext,
     ) -> ExactCurveResult<(Self, Vec<(Real, usize)>)> {
-        let spans = elevation.spans();
-        let mut controls = spans[0].curve().homogeneous_controls().to_vec();
-        let mut knots = vec![spans[0].parameter_start.clone(); target_degree + 1];
-        let mut removable_knots = Vec::new();
-        for (index, span) in spans.iter().enumerate().skip(1) {
-            let knot = span.parameter_start.clone();
+        let elevating = operation == CurveOperation2::DegreeElevation;
+        let count = spans.len();
+        let (start, mut end, mut previous) = spans.next().ok_or_else(|| {
+            ExactCurveError::invalid(operation, CurveFamily2::Nurbs, CurveError::InvalidBSpline)
+        })?;
+        let minimum = count.saturating_mul(degree).saturating_add(1);
+        let mut controls = require_classification(storage::workspace(minimum), operation)?;
+        controls.extend_from_slice(previous.homogeneous_controls());
+        let mut knots = require_classification(
+            storage::workspace(minimum.saturating_add(degree + 1)),
+            operation,
+        )?;
+        knots.resize(degree + 1, start.clone());
+        let mut removals = if elevating {
+            require_classification(storage::workspace(count - 1), operation)?
+        } else {
+            Vec::new()
+        };
+        for (knot, next_end, curve) in spans {
             let multiplicity = require_classification(
-                crate::bspline::knot_multiplicity(self.knots(), &knot, policy),
-                CurveOperation2::DegreeElevation,
+                crate::bspline::knot_multiplicity(self.knots(), knot, policy),
+                operation,
             )?;
             let discontinuous = multiplicity == self.degree() + 1;
-            let next = span.curve().homogeneous_controls();
+            let next = curve.homogeneous_controls();
+            let added = degree + usize::from(discontinuous);
+            require_classification(storage::reserve_for_append(&mut controls, added), operation)?;
             if discontinuous {
                 controls.extend_from_slice(next);
             } else {
-                exact_points_equal(
-                    spans[index - 1].curve().end(),
-                    span.curve().start(),
-                    CurveOperation2::DegreeElevation,
-                    policy,
-                )?;
-                let scale = (controls
-                    .last()
-                    .expect("elevated span has controls")
-                    .weight()
-                    / next[0].weight())
-                .map_err(|cause| {
-                    ExactCurveError::invalid(
-                        CurveOperation2::DegreeElevation,
-                        CurveFamily2::Nurbs,
-                        cause.into(),
-                    )
+                if elevating {
+                    exact_points_equal(previous.end(), curve.start(), operation, policy)?;
+                }
+                let scale = (controls.last().expect("nonempty span").weight() / next[0].weight())
+                    .map_err(|cause| {
+                    ExactCurveError::invalid(operation, CurveFamily2::Nurbs, cause.into())
                 })?;
                 controls.extend(next.iter().skip(1).map(|control| control.scaled(&scale)));
             }
-            knots.extend(std::iter::repeat_n(
-                knot.clone(),
-                target_degree + usize::from(discontinuous),
-            ));
-            removable_knots.push((knot, self.degree().saturating_sub(multiplicity)));
+            require_classification(storage::reserve_for_append(&mut knots, added), operation)?;
+            knots.extend(std::iter::repeat_n(knot.clone(), added));
+            if elevating {
+                removals.push((knot.clone(), self.degree().saturating_sub(multiplicity)));
+            }
+            previous = curve;
+            end = next_end;
         }
-        knots.extend(std::iter::repeat_n(
-            spans
-                .last()
-                .expect("validated NURBS has a span")
-                .parameter_end
-                .clone(),
-            target_degree + 1,
-        ));
-        let curve = Self::from_homogeneous_raw(
-            target_degree,
-            controls,
-            knots,
-            self.periodicity().clone(),
-            policy,
-        )
-        .map_err(|error| remap_nurbs_operation(error, CurveOperation2::DegreeElevation))?;
-        Ok((curve, removable_knots))
+        require_classification(
+            storage::reserve_for_append(&mut knots, degree + 1),
+            operation,
+        )?;
+        knots.extend(std::iter::repeat_n(end.clone(), degree + 1));
+        let periodicity = if elevating {
+            self.periodicity().clone()
+        } else {
+            SplinePeriodicity2::NonPeriodic
+        };
+        let curve = Self::from_homogeneous_raw(degree, controls, knots, periodicity, policy)
+            .map_err(|error| remap_nurbs_operation(error, operation))?;
+        Ok((curve, removals))
     }
 
     /// Preserve known endpoints during homogeneous insertion. Return `None` when every
@@ -962,6 +986,8 @@ impl NurbsCurve2 {
     ///
     /// A full-domain request can reuse the source. A proper trim preserves the
     /// original parameter values and reports an invalid range for reversed or equal limits.
+    /// A denied work scope blocks even a full-domain request with
+    /// [`UncertaintyReason::BudgetExhausted`].
     #[inline(always)]
     pub fn subcurve(&self, start: Real, end: Real) -> crate::ExactCurveResult<Self> {
         self.subcurve_with_policy(start, end, &crate::policy::principal_context())
@@ -977,6 +1003,10 @@ impl NurbsCurve2 {
     ) -> ExactCurveResult<CurveOutcome<Self>> {
         let (domain_start, domain_end) = self.parameter_domain();
         if &start == domain_start && &end == domain_end {
+            require_classification(
+                crate::policy::decided_after_work(()),
+                CurveOperation2::Subdivision,
+            )?;
             return Ok(CurveOutcome::new(
                 self.clone(),
                 crate::CurveCertainty::Certified,
@@ -1022,6 +1052,8 @@ impl NurbsCurve2 {
     /// endpoints. Continuous spans share one endpoint control; fully repeated
     /// discontinuous knots preserve both one-sided controls and weights. No
     /// fitting, sampling, or endpoint-only reconstruction is involved.
+    /// A refused control or knot row blocks subdivision with
+    /// [`UncertaintyReason::StorageUnavailable`].
     #[inline(always)]
     pub fn clamped_subcurve(&self, start: Real, end: Real) -> crate::ExactCurveResult<Self> {
         self.clamped_subcurve_with_policy(start, end, &crate::policy::principal_context())
@@ -1069,73 +1101,19 @@ impl NurbsCurve2 {
     fn clamped_piecewise_bezier_form(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         let decomposition =
             self.bezier_decomposition_for_operation(policy, CurveOperation2::Subdivision)?;
-        let spans = decomposition.spans();
-        let first = spans.first().ok_or_else(|| {
-            ExactCurveError::invalid(
-                CurveOperation2::Subdivision,
-                CurveFamily2::Nurbs,
-                CurveError::InvalidBSpline,
-            )
-        })?;
-        let degree = self.degree();
-        let mut controls = first.curve().homogeneous_controls().to_vec();
-        let mut knots = Vec::with_capacity(controls.len() + degree + 1);
-        knots.extend(std::iter::repeat_n(
-            first.knot_interval().0.clone(),
-            degree + 1,
-        ));
-        for span in &spans[1..] {
-            let multiplicity = require_classification(
-                crate::bspline::knot_multiplicity(self.knots(), span.knot_interval().0, policy),
-                CurveOperation2::Subdivision,
-            )?;
-            let discontinuous = multiplicity == degree + 1;
-            let next = span.curve().homogeneous_controls();
-            if discontinuous {
-                controls.extend_from_slice(next);
-            } else {
-                let scale = (controls
-                    .last()
-                    .expect("first exact NURBS span has controls")
-                    .weight()
-                    / next[0].weight())
-                .map_err(|cause| {
-                    ExactCurveError::invalid(
-                        CurveOperation2::Subdivision,
-                        CurveFamily2::Nurbs,
-                        cause.into(),
-                    )
-                })?;
-                controls.extend(next.iter().skip(1).map(|control| control.scaled(&scale)));
-            }
-            knots.extend(std::iter::repeat_n(
-                span.knot_interval().0.clone(),
-                degree + usize::from(discontinuous),
-            ));
-        }
-        knots.extend(std::iter::repeat_n(
-            spans
-                .last()
-                .expect("exact NURBS decomposition is nonempty")
-                .knot_interval()
-                .1
-                .clone(),
-            degree + 1,
-        ));
-        Self::from_homogeneous_raw(
-            degree,
-            controls,
-            knots,
-            SplinePeriodicity2::NonPeriodic,
-            policy,
-        )
-        .map_err(|error| remap_nurbs_operation(error, CurveOperation2::Subdivision))
+        let spans = decomposition.spans().iter().map(|span| {
+            let (start, end) = span.knot_interval();
+            (start, end, span.curve())
+        });
+        self.assemble_spans(spans, self.degree(), CurveOperation2::Subdivision, policy)
+            .map(|(curve, _)| curve)
     }
 
     /// Returns the same NURBS image with traversal direction reversed.
     ///
     /// Controls and weights are reversed, while knots are reflected through
     /// the parameter-domain midpoint. The parameter domain is preserved exactly.
+    /// Refusal of either output row reports [`UncertaintyReason::StorageUnavailable`].
     pub fn reversed(&self) -> crate::ExactCurveResult<Self> {
         self.reversed_with_policy(&crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1154,13 +1132,14 @@ impl NurbsCurve2 {
     pub(crate) fn reversed_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         let (start, end) = self.parameter_domain();
         let knot_sum = start + end;
-        let controls = self.homogeneous_controls().iter().rev().cloned().collect();
-        let knots = self
-            .knots()
-            .iter()
-            .rev()
-            .map(|knot| &knot_sum - knot)
-            .collect();
+        let operation = CurveOperation2::Reversal;
+        let mut controls = require_classification(
+            storage::workspace(self.homogeneous_controls().len()),
+            operation,
+        )?;
+        controls.extend(self.homogeneous_controls().iter().rev().cloned());
+        let mut knots = require_classification(storage::workspace(self.knots().len()), operation)?;
+        knots.extend(self.knots().iter().rev().map(|knot| &knot_sum - knot));
         Self::from_homogeneous_raw(
             self.degree(),
             controls,
@@ -1172,6 +1151,7 @@ impl NurbsCurve2 {
     }
 
     /// Applies an exact planar similarity while retaining periodicity.
+    /// Refusal of either output row reports [`UncertaintyReason::StorageUnavailable`].
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1196,21 +1176,22 @@ impl NurbsCurve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
         let (a, b, d, e, xoff, yoff) = transform.affine_components();
-        let controls = self
-            .homogeneous_controls()
-            .iter()
-            .map(|control| {
-                HomogeneousControl2::new(
-                    a * control.x() + b * control.y() + xoff * control.weight(),
-                    d * control.x() + e * control.y() + yoff * control.weight(),
-                    control.weight().clone(),
-                )
-            })
-            .collect();
+        let operation = CurveOperation2::Transformation;
+        let mut controls = require_classification(
+            storage::workspace(self.homogeneous_controls().len()),
+            operation,
+        )?;
+        controls.extend(self.homogeneous_controls().iter().map(|control| {
+            HomogeneousControl2::new(
+                a * control.x() + b * control.y() + xoff * control.weight(),
+                d * control.x() + e * control.y() + yoff * control.weight(),
+                control.weight().clone(),
+            )
+        }));
         Self::from_homogeneous_raw(
             self.degree(),
             controls,
-            self.knots().to_vec(),
+            require_classification(storage::copy(self.knots()), operation)?,
             self.periodicity().clone(),
             policy,
         )
@@ -1617,6 +1598,7 @@ impl NurbsCurve2 {
     ///
     /// For a positive order at a joint, the one-sided positions and all derivatives through
     /// `max_order` must agree. Use [`Self::derivatives_at_side`] for a one-sided jet.
+    /// A refused derivative row blocks evaluation with [`UncertaintyReason::StorageUnavailable`].
     pub fn derivatives_at(
         &self,
         parameter: &Real,
@@ -1862,11 +1844,12 @@ impl NurbsCurve2 {
             SpanParameterLocation::Interior => local_span_parameter(span, parameter)?,
         };
         let rational_span = span.curve();
-        let local_derivatives = if max_order == 1 {
-            vec![require_classification(
+        let mut local_derivatives = if max_order == 1 {
+            let first = require_classification(
                 rational_span.derivative_at_classified(&local, policy),
                 CurveOperation2::Evaluation,
-            )?]
+            )?;
+            require_classification(storage::singleton(first), CurveOperation2::Evaluation)?
         } else {
             require_classification(
                 rational_span.derivatives_at_classified(&local, max_order, policy),
@@ -1882,13 +1865,11 @@ impl NurbsCurve2 {
             )
         })?;
         let mut scale = Real::one();
-        Ok(local_derivatives
-            .into_iter()
-            .map(|derivative| {
-                scale *= &inverse_width;
-                derivative.scaled(&scale)
-            })
-            .collect())
+        for derivative in &mut local_derivatives {
+            scale *= &inverse_width;
+            *derivative = derivative.scaled(&scale);
+        }
+        Ok(local_derivatives)
     }
 
     /// Compare the two finite endpoint coordinates for a periodic carrier. Report an invalid seam
@@ -2223,7 +2204,7 @@ mod layout_tests {
     #[test]
     fn nurbs_carrier_keeps_compact_policy_aware_storage() {
         assert_eq!(core::mem::size_of::<NurbsCurve2>(), 8);
-        assert_eq!(core::mem::size_of::<NurbsData2>(), 488);
+        assert_eq!(core::mem::size_of::<NurbsData2>(), 456);
     }
 }
 

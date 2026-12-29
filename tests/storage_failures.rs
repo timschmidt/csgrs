@@ -3427,3 +3427,30 @@ fn oblique_crossing_reuses_signed_interval_translation() {
     let restored = retry.unwrap().definition().unwrap().into_point().unwrap();
     assert!(restored.coincides_with(&expected).unwrap());
 }
+
+/// Iterating the weights of a freshly generated net must not allocate
+/// even when no earlier reader has inspected the new controls.
+#[test]
+fn generated_nurbs_weights_need_no_storage() {
+    use hypercurve::{NurbsCurve2, Point2, Real};
+    let curve = NurbsCurve2::try_new(
+        2,
+        [(0, 0), (2, 4), (4, 0)]
+            .map(|(x, y)| Point2::from_values(x, y))
+            .to_vec(),
+        [1, 3, 1].map(Real::from).to_vec(),
+        [0, 0, 0, 2, 2, 2].map(Real::from).to_vec(),
+    )
+    .unwrap()
+    .insert_knot(Real::one())
+    .unwrap();
+    let expected = [1, 2, 2, 1].map(Real::from);
+    let ((), denied) = test_allocation::try_refuse(None, 0, || {
+        let mut pairs = expected.iter();
+        for weight in curve.weights() {
+            assert_eq!(Some(weight), pairs.next());
+        }
+        assert!(pairs.next().is_none());
+    });
+    assert!(denied.is_none());
+}

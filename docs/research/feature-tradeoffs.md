@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Spline assembly and weight iteration (29 December 2026)
+
+Keep [checked spline assembly and borrowed weights](rustdoc-audit.md#spline-assembly-and-weight-iteration-29-december-2026).
+On x86-64 Linux the NURBS handle stayed at eight bytes and its
+shared data shrank from 488 to 456 bytes. Removing the duplicate
+weight row eliminated a 192-byte request on the first read of
+four generated controls. In six warm refusal sweeps, aborts
+fell from 29 on `78a85300b` to ten. All remaining aborts
+reached Hyperreal rational payloads.
+
+The control chain reverses, reflects, inserts knots, splits
+and evaluates derivatives. The extended chain also clamps an
+unclamped quadratic, elevates both the source and the clamped
+chart, inspects their weights and evaluates the midpoint.
+Both policies certified every result. The table shows requests
+per completed warm release chain and paired median elapsed change
+over 60 alternating pairs of 20 chains. Other checks ran on the
+same host. These timings describe the probes only.
+
+| Chain | Policy | Allocations | Requested bytes | Time change |
+| --- | --- | ---: | ---: | ---: |
+| Control | STRICT | 98 → 98 | 30,576 → 30,320 | −4.07% |
+| Control | APPROXIMATE_512 | 98 → 98 | 30,576 → 30,320 | −3.66% |
+| Extended | STRICT | 240 → 229 | 81,928 → 75,720 | −6.27% |
+| Extended | APPROXIMATE_512 | 257 → 246 | 87,760 → 81,552 | −6.35% |
+
+The extended chain’s first strict peak fell from 65,244 to
+62,924 bytes. Peak savings stayed at 2,320 bytes across 40
+measurements. Post-drop live bytes matched throughout. The
+control probe text shrank by 1,816 bytes and the extended
+probe grew by 3,332. The successive cuts benchmark text grew
+by 1,884 bytes. Two runs of 120 six-cut pairs each measured
+0.38% less time with the same allocations. All three sizes
+are development executables. Stack and shipped sizes are
+unmeasured. Reconsider the growth strategy on discontinuous
+nets if many spans require separate one-sided controls.
+
 ### Transient unit differences (29 December 2026)
 
 Keep [reuse of published signed differences](rustdoc-audit.md#transient-unit-differences-29-december-2026)

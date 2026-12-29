@@ -399,6 +399,8 @@ impl PolynomialSplineCurve2 {
     }
 
     /// Returns an exact polynomial subcurve over an ordered source range.
+    /// A denied work scope blocks even a full-domain request with
+    /// [`UncertaintyReason::BudgetExhausted`].
     #[inline(always)]
     pub fn subcurve(&self, start: Real, end: Real) -> crate::ExactCurveResult<Self> {
         self.subcurve_with_policy(start, end, &crate::policy::principal_context())
@@ -414,6 +416,10 @@ impl PolynomialSplineCurve2 {
     ) -> ExactCurveResult<CurveOutcome<Self>> {
         let (domain_start, domain_end) = self.parameter_domain();
         if &start == domain_start && &end == domain_end {
+            require_classification(
+                crate::policy::decided_after_work(()),
+                CurveOperation2::Subdivision,
+            )?;
             return Ok(CurveOutcome::new(
                 self.clone(),
                 crate::CurveCertainty::Certified,

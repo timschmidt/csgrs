@@ -1016,3 +1016,42 @@ fn cavity_storage_projection() {
     }
     certify().unwrap();
 }
+
+/// Extrusion, plane lifting and revolution each own one spatial net.
+/// Deny each row separately and check that the retry preserves the
+/// ordered controls, nonuniform weights and original knot interval.
+#[test]
+fn nurbs_lift_rows() {
+    let curve = Curve2::try_nurbs(
+        2,
+        [(2, 0), (4, 1), (3, 2)]
+            .map(|(x, y)| CurvePoint2::new(r(x), r(y)))
+            .to_vec(),
+        [1, 3, 2].map(r).to_vec(),
+        u(),
+    )
+    .unwrap();
+    let plane = Surface::plane(p(0, 0, 5), Vector3::x(), Vector3::y()).unwrap();
+    for mode in 0..3 {
+        let lift = || match mode {
+            0 => spatial_extrusion_curve(&curve, &r(5)),
+            1 => lift_planar_pcurve(&curve, &plane),
+            _ => spatial_revolution_curve(&curve, &r(0)).map(|(curve, _)| curve),
+        };
+        for result in [
+            retry_buffer::<Point3, _>(3, 0, lift),
+            retry_buffer::<Real, _>(3, 0, lift),
+            retry_buffer::<Real, _>(6, 0, lift),
+        ] {
+            let spline = result.nurbs_geometry().unwrap();
+            let points = if mode == 2 {
+                [p(2, 0, 0), p(4, 0, 1), p(3, 0, 2)]
+            } else {
+                [p(2, 0, 5), p(4, 1, 5), p(3, 2, 5)]
+            };
+            assert_eq!(spline.control_points, points);
+            assert_eq!(spline.weights, [1, 3, 2].map(r));
+            assert_eq!(spline.knots, u());
+        }
+    }
+}

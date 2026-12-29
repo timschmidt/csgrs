@@ -5,6 +5,36 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## NURBS weight iteration (2026-12-29)
+
+`NurbsCurve2::weights()` now borrows weights directly from the
+homogeneous controls. The iterator has an exact length, supports
+reverse traversal and can be cloned. It preserves zero and negative
+weights without projecting the controls or allocating a second row.
+This applies to authored curves and to results of knot edits,
+clamping, degree elevation and transformations.
+
+Use `curve.weights()` in place of `curve.weights().iter()`. For indexed
+access use `curve.homogeneous_controls()[i].weight()`. Use the following
+pattern when a consumer needs a separate owned row.
+
+```rust
+use hypercurve::{NurbsCurve2, Real};
+use std::collections::TryReserveError;
+
+fn copy_weights(curve: &NurbsCurve2) -> Result<Vec<Real>, TryReserveError> {
+    let mut row = Vec::new();
+    let weights = curve.weights();
+    row.try_reserve_exact(weights.len())?;
+    row.extend(weights.cloned());
+    Ok(row)
+}
+```
+
+The stored control order and the native interchange representation
+are unchanged. When reversing a spatial lift, reverse the weight row
+along with the control points.
+
 ## Retained boundary and point views (2026-12-29)
 
 `CurveRegionBoundaryLoop2::curves()` now returns
