@@ -5420,6 +5420,35 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Parallel intersection evidence (28 December 2026)
+
+Keep [parallel intersection evidence](rustdoc-audit.md#parallel-intersection-evidence-28-december-2026)
+together. A point family can coexist with unresolved projections, and
+an allocation refusal must reach the caller. Empty lists need no shared
+owner. The mixed kernel copies a nonempty candidate overlap into a
+fallibly allocated result slice. Revisit that copy when the candidate
+system itself uses fallible storage.
+
+Against `ba16910ae`, the eight dispatch snapshots matched. Each change
+below held for all eight debug materializations per policy. Positive
+values mean extra allocation traffic on the calling thread.
+
+| Certified output | Change in calls | Change in requested bytes |
+| --- | ---: | ---: |
+| Transverse crossing | −1 | −24 |
+| Constant partner at the endpoint | −3 | −48 |
+| Coincident unit ranges | −2 | +160 |
+| Closed turn seam | −1 | −24 |
+
+The development `successive_operations` binary grew by 20,572 text
+bytes, with data down 24 and BSS down 72. Its six certified steps
+retained their output and memory counters, including 19,426 calls
+and 3,382,267 requested bytes. The parent and revised median totals
+were 20.03 and 19.94 ms in 20 alternating pairs, then 20.02 and
+19.97 ms in 40 more under concurrent load. These observations do
+not establish a speed change, a peak bound for the individual queries
+or the impact on shipped binaries.
+
 ### Parallel contact replay (28 December 2026)
 
 Keep the [contact replay changes](rustdoc-audit.md#parallel-contact-replay-28-december-2026).

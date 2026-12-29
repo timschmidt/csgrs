@@ -66429,6 +66429,61 @@ Local evidence branch `rustdoc-parallel-replay-20261228` at
 `9907dacf00347b09ff8e3b0b11ac12ca646f6efc` retains `docs/evidence/2026-12-28-parallel-replay`
 (150 files, 822,360 bytes, digest `33debd43176e5f4f64773d6e25665d66c45c4c3dfb18dd7604bfe83501e8d6db`).
 
+## Parallel intersection evidence (28 December 2026)
+
+Reviewed Hypercurve at `ba16910ae` under P6, P8–9, P14–20 and P35–37.
+The owning layer is the finite parallel intersection result and its
+producers, clipping, merge and support replay. Three parent queries
+bypassed the storage refusal for the result owner. Merging a proved
+point family with a residual returned `Boundary`. Two unresolved
+systems became one `DegenerateResultant`, losing both projections.
+An intermediate fix still returned a crossing after a refused unit
+query on a restricted interval. All six failures have regression tests.
+
+Mixed and parallel pairs share one result implementation with distinct
+contact and family types. Empty lists have no owner. A refused owner,
+copy or growth cannot publish partial evidence. Keep the oriented ranges,
+branch maps, isolated contacts, free parameters and each unresolved
+system. A possible duplicate has its own equality blocker. Exchange
+the axes of each projection together. Support consumers retain the
+incomplete-replay blocker after reading the known events. The candidate
+systems still have infallible allocations upstream.
+
+Both policies check the midpoint crossing at (1, 1), the closed
+half-range endpoint, a quartic seam with positive tangent dot and
+zero cross, and a non-PH diagonal overlap with two transverse visits.
+Merge controls check both input orders for a free first parameter,
+the original (0, 1) and (1, 1) projections, and the opposite pairing
+under axis exchange. Refusal and cancellation preserve shared contact
+snapshots for retry. See the [tradeoffs](feature-tradeoffs.md#parallel-intersection-evidence-28-december-2026)
+for dispatch, requested bytes, development size and chain controls.
+
+All 134 distinct parent controls and five new tests passed in each of
+default, all-feature and optimized all-feature builds. Hyperbrep passed
+26 profile, extrusion and archive checks. Hypercurve passed 21 doctests,
+formatting and all-target all-feature Clippy. The final test-local
+comment was checked with ten focused tests, the expanded harness,
+test JSON, formatting and Clippy. The owner waived full CI.
+
+Default and all-feature library JSON checked 3,325 and 3,459 fields.
+Test JSON checked 3,481. All 3,558 expanded harness tests had docs.
+The four HTML trees passed link and derived method checks. Inspected
+the rendered evidence, completeness and residual contracts. Repository
+scans counted 102,486 literal docs in 104,307 declarations, 1,818
+inner module docs, three README inclusions and 1,266 documented local
+declarations. Verified 115 integration digests. Updated 28 rows in
+4,928 local interval candidates. This review covers the changed paths.
+Whole-file review and other configurations remain open.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived source, build, serial results and separate probes at
+`e9b4e4af`. The serial counts remain 40 failed checks across 20 IDs and
+four passing controls. No new upstream run or finding.
+
+Local evidence branch `rustdoc-parallel-pairs-20261228` at
+`156be8661b532aeb79c21be87dd501837fabd8ce` retains `docs/evidence/2026-12-28-parallel-pairs`
+(116 files, 503,243 bytes, digest `88c298567c73f8d02ec774df41b1723ec422417ee7d50e1fa8ff16b7a9f2b1da`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67172,11 +67227,12 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [parallel contact replay](#parallel-contact-replay-28-december-2026),
-check the temporary polynomial arithmetic before the monotone lift
-in `bezier_offset/recursive_field.rs` and nested projections. Follow
-the turn certificate into the shared contact and overlap slices in
-`bezier_offset/parallel_pair_sets.rs`.
+After [parallel intersection evidence](#parallel-intersection-evidence-28-december-2026),
+follow overlap ownership back into the mixed and pair candidate
+systems and source-overlap certificates in
+`bezier_offset/parallel_pair_sets.rs`. Check the temporary polynomial
+arithmetic before the monotone lift in `bezier_offset/recursive_field.rs`
+and nested projections.
 Preserve the actual reduction error from Hypersolve products over
 symbolic leading coefficients through optional side predicates and
 projective Horner products. Check repeated speed reduction in joint bases.

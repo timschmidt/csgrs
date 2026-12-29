@@ -88,36 +88,80 @@ impl BezierParallelPairIntersectionParameterComponent2 {
     }
 }
 
-/// Additional evidence for positive-dimensional solutions or for unfinished projection replay.
+/// Selected contacts between two analytic parallels. The parameter pair
+/// identifies the common image without copying either curve into the set.
+pub(crate) type BezierParallelPairIntersectionSet2 = ParallelIntersectionSet2<
+    BezierParallelPairIntersectionContact2,
+    BezierParallelPairIntersectionParameterComponent2,
+>;
+
+/// Unpaired parameter projections survive copying and operand exchange
+/// without reallocating either list. They do not certify any contact.
+type ResidualProjection = CurveIntersectionCandidates2<triomphe::Arc<[BezierParameter2]>>;
+
+/// A reason the retained contacts do not exhaust the query. Separate
+/// projections must keep their own two axes to avoid spurious cross pairs.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum BezierParallelPairIntersectionSupplement2 {
-    /// All isolated events and components requested by the query have been resolved.
-    Complete {
-        /// Parameter families on which both operands evaluate to one point.
-        parameter_components: Arc<[BezierParallelPairIntersectionParameterComponent2]>,
-        /// Implicit support, selected fibers and chart maps retained for image overlaps.
-        component_overlaps: Arc<[BezierParameterComponentOverlap2]>,
-    },
-    /// Replay could certify only a subset of the requested intersections.
-    Incomplete(
-        /// Residual projections or the elimination status when finite roots could not be isolated.
-        CurveIntersectionCandidates2,
+enum PendingReplay {
+    /// Replay of this projected system has not finished.
+    Projection(
+        /// The original two parameter axes, without a pairing claim.
+        ResidualProjection,
+    ),
+    /// Two retained visits could not be distinguished or identified.
+    ContactEquality(
+        /// The geometric obstruction to proving equality or separation.
+        UncertaintyReason,
     ),
 }
 
-/// Complete or explicitly incomplete intersection set for two analytic parallels.
-///
-/// Ordinary complete results retain contact and overlap slices. Point-image
-/// families, selected component correspondences and incomplete elimination
-/// evidence use the optional supplement.
+impl PendingReplay {
+    /// A fresh query has at most one residual system. A merge can retain several.
+    fn from_projection(projection: Option<ResidualProjection>) -> Classification<Vec<Self>> {
+        match projection {
+            Some(value) => crate::storage::singleton(Self::Projection(value)),
+            None => Classification::Decided(Vec::new()),
+        }
+    }
+}
+
+/// Less frequent evidence for a parallel intersection. A proved component
+/// remains usable when another branch still needs projection replay.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BezierParallelPairIntersectionSet2 {
-    /// Isolated parameter pairs already replayed on the selected branches.
-    pub(in crate::bezier_offset) contacts: Arc<[BezierParallelPairIntersectionContact2]>,
+struct ParallelIntersectionSupplement2<P> {
+    /// Families with a single image point and at least one free parameter.
+    parameter_components: Vec<P>,
+    /// Selected branch certificates for positive-length overlaps.
+    component_overlaps: Vec<BezierParameterComponentOverlap2>,
+    /// Empty exactly when the known events exhaust the query.
+    pending: Vec<PendingReplay>,
+}
+
+/// Intersection evidence in query order. A contact records two source
+/// parameters and, for a rational partner, the common point. A point
+/// family has its own type for each pairing. All lists are independent.
+/// Check [completeness](Self::is_complete) before excluding other events.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ParallelIntersectionSet2<C, P> {
+    /// Isolated selected-branch visits. An empty list needs no owner.
+    contacts: Option<triomphe::Arc<[C]>>,
     /// Oriented parameter ranges of certified positive-length common images.
-    pub(in crate::bezier_offset) overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-    /// Absent for an ordinary complete result containing only contacts and overlap ranges.
-    pub(in crate::bezier_offset) supplement: Option<Arc<BezierParallelPairIntersectionSupplement2>>,
+    overlaps: Option<triomphe::Arc<[RationalBezierIntersectionOverlap2]>>,
+    /// One shared owner for families, overlap maps and unresolved projections.
+    supplement: Option<triomphe::Arc<ParallelIntersectionSupplement2<P>>>,
+}
+
+/// Move a nonempty list into its final shared owner. An interrupted
+/// operation cannot publish an empty answer or a partially filled slice.
+fn shared_events<T>(
+    values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
+) -> Classification<Option<triomphe::Arc<[T]>>> {
+    decided!(crate::policy::decided_after_work(()));
+    let values = values.into_iter();
+    if values.len() == 0 {
+        return Classification::Decided(None);
+    }
+    crate::storage::share_slice(values).map(Some)
 }
 
 /// Exact incident-cell pair result, retaining every discovered correspondence
@@ -142,10 +186,11 @@ impl BezierParallelPairDomainIntersectionSet2 {
     /// residual contacts must request their enumeration.
     pub(super) fn from_components(components: Vec<CurveParameterComponent2>) -> Self {
         Self {
-            intersections: BezierParallelPairIntersectionSet2::complete(
-                Arc::from([]),
-                Arc::from([]),
-            ),
+            intersections: ParallelIntersectionSet2 {
+                contacts: None,
+                overlaps: None,
+                supplement: None,
+            },
             components,
         }
     }
@@ -199,9 +244,12 @@ pub(crate) fn rational_pair_intersections_on_ranges(
         }
     }
     for (axis, source) in [first, second].into_iter().enumerate() {
-        let Classification::Decided(Some(point)) =
-            crate::BezierSubcurve2::Rational(source.clone()).point_image(&strict)
-        else {
+        let Some(point) = decided!(
+            crate::policy::optional_specialization(
+                crate::BezierSubcurve2::Rational(source.clone()).point_image(&strict)
+            ),
+            Ok
+        ) else {
             continue;
         };
         let other_axis = 1 - axis;
@@ -213,15 +261,18 @@ pub(crate) fn rational_pair_intersections_on_ranges(
         let point = CurvePoint2::from(point);
         let components = match incidence {
             crate::RationalBezierPointIncidence2::EntireCurve => {
-                vec![BezierParallelPairIntersectionParameterComponent2 {
-                    first_parameter: None,
-                    second_parameter: None,
-                    point,
-                }]
+                decided!(
+                    crate::storage::singleton(BezierParallelPairIntersectionParameterComponent2 {
+                        first_parameter: None,
+                        second_parameter: None,
+                        point,
+                    }),
+                    Ok
+                )
             }
-            crate::RationalBezierPointIncidence2::Parameters(parameters) => parameters
-                .into_iter()
-                .map(|parameter| {
+            crate::RationalBezierPointIncidence2::Parameters(parameters) => {
+                let mut components = decided!(crate::storage::workspace(parameters.len()), Ok);
+                components.extend(parameters.into_iter().map(|parameter| {
                     let mut parameters = [None, None];
                     parameters[other_axis] = Some(parameter);
                     let [first_parameter, second_parameter] = parameters;
@@ -230,16 +281,16 @@ pub(crate) fn rational_pair_intersections_on_ranges(
                         second_parameter,
                         point: point.clone(),
                     }
-                })
-                .collect(),
+                }));
+                components
+            }
         };
-        return Ok(Classification::Decided(
-            BezierParallelPairIntersectionSet2::complete_with_supplement(
-                Arc::from([]),
-                Arc::from([]),
-                components.into(),
-                Arc::from([]),
-            ),
+        return Ok(BezierParallelPairIntersectionSet2::publish(
+            [],
+            [],
+            components,
+            Vec::new(),
+            None,
         ));
     }
     let first = first.parallel_left(Real::zero())?;
@@ -260,119 +311,140 @@ pub(crate) fn rational_pair_intersections_on_ranges(
         }))
 }
 
-impl BezierParallelPairIntersectionSet2 {
-    /// Checks that replay completed with no contacts, overlap ranges or point-image families.
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.is_complete()
-            && self.contacts.is_empty()
-            && self.overlaps.is_empty()
-            && self.parameter_components().is_empty()
-    }
-
-    /// Publishes a completed enumeration of isolated contacts and oriented overlap ranges.
-    pub(super) fn complete(
-        contacts: Arc<[BezierParallelPairIntersectionContact2]>,
-        overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-    ) -> Self {
-        Self {
+impl<C, P> ParallelIntersectionSet2<C, P> {
+    /// Publish only the events proved by replay. A residual projection
+    /// keeps the enumeration incomplete even when all lists are empty.
+    /// Failure to allocate any owner discards the entire construction.
+    pub(super) fn publish(
+        contacts: impl IntoIterator<Item = C, IntoIter: ExactSizeIterator>,
+        overlaps: impl IntoIterator<
+            Item = RationalBezierIntersectionOverlap2,
+            IntoIter: ExactSizeIterator,
+        >,
+        parameter_components: Vec<P>,
+        component_overlaps: Vec<BezierParameterComponentOverlap2>,
+        residual: Option<ResidualProjection>,
+    ) -> Classification<Self> {
+        let contacts = decided!(shared_events(contacts));
+        let overlaps = decided!(shared_events(overlaps));
+        Self::from_shared(
             contacts,
             overlaps,
-            supplement: None,
-        }
-    }
-
-    /// Retains point-image families and overlap correspondences, allocating the supplement only
-    /// when either slice has evidence.
-    pub(super) fn complete_with_supplement(
-        contacts: Arc<[BezierParallelPairIntersectionContact2]>,
-        overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-        parameter_components: Arc<[BezierParallelPairIntersectionParameterComponent2]>,
-        component_overlaps: Arc<[BezierParameterComponentOverlap2]>,
-    ) -> Self {
-        if parameter_components.is_empty() && component_overlaps.is_empty() {
-            return Self::complete(contacts, overlaps);
-        }
-        Self {
-            contacts,
-            overlaps,
-            supplement: Some(Arc::new(
-                BezierParallelPairIntersectionSupplement2::Complete {
-                    parameter_components,
-                    component_overlaps,
-                },
-            )),
-        }
-    }
-
-    /// Preserves certified events alongside the projection evidence left by incomplete replay.
-    pub(super) fn incomplete(
-        contacts: Arc<[BezierParallelPairIntersectionContact2]>,
-        overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-        candidates: CurveIntersectionCandidates2,
-    ) -> Self {
-        Self {
-            contacts,
-            overlaps,
-            supplement: Some(Arc::new(
-                BezierParallelPairIntersectionSupplement2::Incomplete(candidates),
-            )),
-        }
-    }
-
-    /// Returns every exactly replayed isolated selected-branch contact.
-    pub fn contacts(&self) -> &[BezierParallelPairIntersectionContact2] {
-        &self.contacts
-    }
-
-    /// Returns every exactly certified positive-length image overlap.
-    ///
-    /// Overlap ranges use the first and second parallel parameter domains in
-    /// that order.
-    pub fn overlaps(&self) -> &[RationalBezierIntersectionOverlap2] {
-        &self.overlaps
-    }
-
-    /// Returns every positive-dimensional parameter component with point image.
-    pub fn parameter_components(&self) -> &[BezierParallelPairIntersectionParameterComponent2] {
-        match self.supplement.as_deref() {
-            Some(BezierParallelPairIntersectionSupplement2::Complete {
-                parameter_components,
-                ..
-            }) => parameter_components,
-            Some(BezierParallelPairIntersectionSupplement2::Incomplete(_)) | None => &[],
-        }
-    }
-
-    /// Borrows the selected parameter correspondences available for subsequent exact overlap
-    /// queries.
-    pub(crate) fn component_overlaps(&self) -> &[BezierParameterComponentOverlap2] {
-        match self.supplement.as_deref() {
-            Some(BezierParallelPairIntersectionSupplement2::Complete {
-                component_overlaps,
-                ..
-            }) => component_overlaps,
-            Some(BezierParallelPairIntersectionSupplement2::Incomplete(_)) | None => &[],
-        }
-    }
-
-    /// Returns whether all possible finite contacts and components were decided.
-    pub fn is_complete(&self) -> bool {
-        !matches!(
-            self.supplement.as_deref(),
-            Some(BezierParallelPairIntersectionSupplement2::Incomplete(_))
+            parameter_components,
+            component_overlaps,
+            decided!(PendingReplay::from_projection(residual)),
         )
     }
 
-    /// Returns the residual projection evidence, including a degenerate-resultant
-    /// status when finite parameter lists were unavailable.
-    pub fn incomplete_candidates(&self) -> Option<&CurveIntersectionCandidates2> {
-        match self.supplement.as_deref() {
-            Some(BezierParallelPairIntersectionSupplement2::Incomplete(candidates)) => {
-                Some(candidates)
+    /// Attach the less common evidence in one allocation. Keep existing
+    /// immutable event lists shared when converting an unchanged chart.
+    fn from_shared(
+        contacts: Option<triomphe::Arc<[C]>>,
+        overlaps: Option<triomphe::Arc<[RationalBezierIntersectionOverlap2]>>,
+        parameter_components: Vec<P>,
+        component_overlaps: Vec<BezierParameterComponentOverlap2>,
+        pending: Vec<PendingReplay>,
+    ) -> Classification<Self> {
+        let supplement = if parameter_components.is_empty()
+            && component_overlaps.is_empty()
+            && pending.is_empty()
+        {
+            None
+        } else {
+            match crate::storage::share(ParallelIntersectionSupplement2 {
+                parameter_components,
+                component_overlaps,
+                pending,
+            }) {
+                Ok(owner) => Some(owner),
+                Err(error) => return crate::policy::projection_failure(error),
             }
-            Some(BezierParallelPairIntersectionSupplement2::Complete { .. }) | None => None,
+        };
+        crate::policy::decided_after_work(Self {
+            contacts,
+            overlaps,
+            supplement,
+        })
+    }
+
+    /// Complete finite replay with no point families or additional chart maps.
+    pub(super) fn complete(
+        contacts: impl IntoIterator<Item = C, IntoIter: ExactSizeIterator>,
+        overlaps: impl IntoIterator<
+            Item = RationalBezierIntersectionOverlap2,
+            IntoIter: ExactSizeIterator,
+        >,
+    ) -> Classification<Self> {
+        Self::publish(contacts, overlaps, Vec::new(), Vec::new(), None)
+    }
+
+    /// A completed query with no isolated visits, overlaps or point families.
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.is_complete()
+            && self.contacts().is_empty()
+            && self.overlaps().is_empty()
+            && self.parameter_components().is_empty()
+            && self.component_overlaps().is_empty()
+    }
+
+    /// Borrow the isolated visits proved so far, including on incomplete replay.
+    pub(crate) fn contacts(&self) -> &[C] {
+        self.contacts.as_deref().unwrap_or_default()
+    }
+
+    /// Obtain exclusive contact records for tangent replay. Detach only
+    /// if another result shares them. A refused copy leaves both unchanged.
+    pub(super) fn contacts_mut(&mut self) -> Classification<&mut [C]>
+    where
+        C: Clone,
+    {
+        decided!(crate::policy::decided_after_work(()));
+        let Some(owner) = &mut self.contacts else {
+            return Classification::Decided(&mut []);
+        };
+        if !owner.is_unique() {
+            *owner = decided!(crate::storage::share_slice(owner.iter().cloned()));
         }
+        Classification::Decided(triomphe::Arc::get_mut(owner).expect("exclusive contact owner"))
+    }
+
+    /// Replace the isolated events after range or diagonal filtering.
+    /// Refusal preserves the original list and all component evidence.
+    pub(super) fn replace_contacts(&mut self, contacts: Vec<C>) -> Classification<()> {
+        self.contacts = decided!(shared_events(contacts));
+        Classification::Decided(())
+    }
+
+    /// Borrow certified overlap ranges in operand order. The first
+    /// range belongs to the parallel in a mixed query.
+    pub(crate) fn overlaps(&self) -> &[RationalBezierIntersectionOverlap2] {
+        self.overlaps.as_deref().unwrap_or_default()
+    }
+
+    /// Borrow every retained point family, including free parameter axes.
+    pub(crate) fn parameter_components(&self) -> &[P] {
+        self.supplement
+            .as_ref()
+            .map_or(&[], |s| &s.parameter_components)
+    }
+
+    /// Borrow the selected parameter correspondences for exact overlap queries.
+    pub(crate) fn component_overlaps(&self) -> &[BezierParameterComponentOverlap2] {
+        self.supplement
+            .as_ref()
+            .map_or(&[], |s| &s.component_overlaps)
+    }
+
+    /// Whether the known contacts and components exhaust the requested domain.
+    pub(crate) fn is_complete(&self) -> bool {
+        self.pending().is_empty()
+    }
+
+    /// Each entry requires an incomplete-replay blocker even when the
+    /// current query already has certified contacts or correspondences.
+    fn pending(&self) -> &[PendingReplay] {
+        self.supplement.as_ref().map_or(&[], |s| &s.pending)
     }
 }
 
@@ -595,157 +667,12 @@ impl BezierParallelIntersectionParameterComponent2 {
     }
 }
 
-/// Additional evidence for positive-dimensional solutions or for unfinished projection replay.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum BezierParallelIntersectionSupplement2 {
-    /// All isolated events and components requested by the query have been resolved.
-    Complete {
-        /// Parameter families on which both operands evaluate to one point.
-        parameter_components: Arc<[BezierParallelIntersectionParameterComponent2]>,
-        /// Implicit support, selected fibers and chart maps retained for image overlaps.
-        component_overlaps: Arc<[BezierParameterComponentOverlap2]>,
-    },
-    /// Replay could certify only a subset of the requested intersections.
-    Incomplete(
-        /// Residual projections or the elimination status when finite roots could not be isolated.
-        CurveIntersectionCandidates2,
-    ),
-}
-
-/// Complete or explicitly incomplete analytic-parallel/rational-Bezier intersection set.
-///
-/// Isolated contacts, positive-length image overlaps, and positive-dimensional
-/// parameter components with point image are independent slices. The rare
-/// parameter-component or incomplete-replay payload shares the existing
-/// optional pointer, so the common result representation does not grow.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BezierParallelIntersectionSet2 {
-    /// Isolated parameter pairs already replayed on the selected branches.
-    pub(in crate::bezier_offset) contacts: Arc<[BezierParallelIntersectionContact2]>,
-    /// Oriented parameter ranges of certified positive-length common images.
-    pub(in crate::bezier_offset) overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-    /// Absent for an ordinary complete result containing only contacts and overlap ranges.
-    pub(in crate::bezier_offset) supplement: Option<Arc<BezierParallelIntersectionSupplement2>>,
-}
-
-impl BezierParallelIntersectionSet2 {
-    /// Checks that replay completed with no contacts, overlap ranges or point-image families.
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.is_complete()
-            && self.contacts.is_empty()
-            && self.overlaps.is_empty()
-            && self.parameter_components().is_empty()
-    }
-
-    /// Publishes a completed enumeration of isolated contacts and oriented overlap ranges.
-    pub(super) fn complete(
-        contacts: Arc<[BezierParallelIntersectionContact2]>,
-        overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-    ) -> Self {
-        Self {
-            contacts,
-            overlaps,
-            supplement: None,
-        }
-    }
-
-    /// Returns the complete solution when all incidences belong to point-image families.
-    pub(super) fn complete_parameter_components(
-        components: Arc<[BezierParallelIntersectionParameterComponent2]>,
-    ) -> Self {
-        Self::complete_with_supplement(Arc::from([]), Arc::from([]), components, Arc::from([]))
-    }
-
-    /// Retains point-image families and overlap correspondences, allocating the supplement only
-    /// when either slice has evidence.
-    pub(super) fn complete_with_supplement(
-        contacts: Arc<[BezierParallelIntersectionContact2]>,
-        overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-        parameter_components: Arc<[BezierParallelIntersectionParameterComponent2]>,
-        component_overlaps: Arc<[BezierParameterComponentOverlap2]>,
-    ) -> Self {
-        if parameter_components.is_empty() && component_overlaps.is_empty() {
-            return Self::complete(contacts, overlaps);
-        }
-        Self {
-            contacts,
-            overlaps,
-            supplement: Some(Arc::new(BezierParallelIntersectionSupplement2::Complete {
-                parameter_components,
-                component_overlaps,
-            })),
-        }
-    }
-
-    /// Preserves certified events alongside the projection evidence left by incomplete replay.
-    pub(super) fn incomplete(
-        contacts: Arc<[BezierParallelIntersectionContact2]>,
-        overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-        candidates: CurveIntersectionCandidates2,
-    ) -> Self {
-        Self {
-            contacts,
-            overlaps,
-            supplement: Some(Arc::new(BezierParallelIntersectionSupplement2::Incomplete(
-                candidates,
-            ))),
-        }
-    }
-
-    /// Returns every exactly replayed isolated selected-branch contact.
-    pub fn contacts(&self) -> &[BezierParallelIntersectionContact2] {
-        &self.contacts
-    }
-
-    /// Returns every exactly certified positive-length overlap.
-    ///
-    /// Each overlap uses its first range for the analytic parallel and its
-    /// second range for the rational operand.
-    pub fn overlaps(&self) -> &[RationalBezierIntersectionOverlap2] {
-        &self.overlaps
-    }
-
-    /// Returns every exact positive-dimensional parameter component whose
-    /// geometric image is one point.
-    pub fn parameter_components(&self) -> &[BezierParallelIntersectionParameterComponent2] {
-        match self.supplement.as_deref() {
-            Some(BezierParallelIntersectionSupplement2::Complete {
-                parameter_components,
-                ..
-            }) => parameter_components,
-            Some(BezierParallelIntersectionSupplement2::Incomplete(_)) | None => &[],
-        }
-    }
-
-    /// Borrows the selected parameter correspondences available for subsequent exact overlap
-    /// queries.
-    pub(crate) fn component_overlaps(&self) -> &[BezierParameterComponentOverlap2] {
-        match self.supplement.as_deref() {
-            Some(BezierParallelIntersectionSupplement2::Complete {
-                component_overlaps, ..
-            }) => component_overlaps,
-            Some(BezierParallelIntersectionSupplement2::Incomplete(_)) | None => &[],
-        }
-    }
-
-    /// Returns whether all possible finite contacts and components were decided.
-    pub fn is_complete(&self) -> bool {
-        !matches!(
-            self.supplement.as_deref(),
-            Some(BezierParallelIntersectionSupplement2::Incomplete(_))
-        )
-    }
-
-    /// Returns the residual projection evidence, including a degenerate-resultant
-    /// status when finite parameter lists were unavailable.
-    pub fn incomplete_candidates(&self) -> Option<&CurveIntersectionCandidates2> {
-        match self.supplement.as_deref() {
-            Some(BezierParallelIntersectionSupplement2::Incomplete(candidates)) => Some(candidates),
-            Some(BezierParallelIntersectionSupplement2::Complete { .. }) | None => None,
-        }
-    }
-}
+/// Selected contacts between an analytic parallel and a rational curve.
+/// Each isolated visit retains the exact image on the rational operand.
+pub(crate) type BezierParallelIntersectionSet2 = ParallelIntersectionSet2<
+    BezierParallelIntersectionContact2,
+    BezierParallelIntersectionParameterComponent2,
+>;
 
 /// Combines equality on two axes in source order. A mismatch rules out the
 /// pair even if ordinary equality on the other axis is undecided. A denied
@@ -937,9 +864,9 @@ pub(super) fn extend_parallel_pair_contacts(
         Classification::Decided(intersections) if !retained_contacts.is_empty() => {
             merge_parallel_pair_intersection_sets(
                 intersections,
-                BezierParallelPairIntersectionSet2::complete(
-                    retained_contacts.into(),
-                    Arc::from([]),
+                decided!(
+                    BezierParallelPairIntersectionSet2::complete(retained_contacts, []),
+                    Ok
                 ),
                 policy,
             )
@@ -948,82 +875,67 @@ pub(super) fn extend_parallel_pair_contacts(
     }
 }
 
-/// Combines results for the same ordered operands and incident domains. Proven duplicate contacts
-/// retain complementary tangent evidence. If incomplete projection evidence and certified
-/// component supplements cannot coexist in the result, returns boundary uncertainty.
+/// Copy the first list and append only structurally new records from the
+/// second. Preserve order and repetitions already present on the first side.
+/// A refused copy or growth request discards the private buffer.
+fn merge_evidence<T: Clone + PartialEq>(first: &[T], second: &[T]) -> Classification<Vec<T>> {
+    let mut merged = decided!(crate::storage::copy(first));
+    for item in second {
+        if !merged.contains(item) {
+            decided!(crate::storage::push(&mut merged, item.clone()));
+        }
+    }
+    Classification::Decided(merged)
+}
+
+/// Combine results for the same ordered operands. Duplicate visits share
+/// complementary tangent evidence. A possible duplicate or residual query
+/// keeps the result incomplete without erasing certified families. Keep
+/// distinct residual systems in input order without mixing their axes.
 pub(super) fn merge_parallel_pair_intersection_sets(
     first: BezierParallelPairIntersectionSet2,
     second: BezierParallelPairIntersectionSet2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierParallelPairIntersectionSet2>> {
-    let first_complete = first.is_complete();
-    let second_complete = second.is_complete();
-    let incomplete_candidates = match (
-        first.incomplete_candidates(),
-        second.incomplete_candidates(),
-    ) {
-        (Some(candidates), None) | (None, Some(candidates)) => candidates.clone(),
-        (Some(_), Some(_)) => CurveIntersectionCandidates2::DegenerateResultant,
-        (None, None) => CurveIntersectionCandidates2::NoIntersection,
-    };
-
-    let mut contacts = first.contacts().to_vec();
-    let mut merge_incomplete = false;
+    decided!(crate::policy::decided_after_work(()), Ok);
+    let mut pending = decided!(crate::storage::copy(first.pending()), Ok);
+    decided!(
+        crate::storage::reserve_for_append(&mut pending, second.pending().len()),
+        Ok
+    );
+    pending.extend_from_slice(second.pending());
+    let mut contacts = decided!(crate::storage::copy(first.contacts()), Ok);
     for contact in second.contacts() {
         match merge_matching_parallel_pair_contact(&mut contacts, contact, policy)? {
-            Classification::Decided(true) => {}
-            Classification::Decided(false) => contacts.push(contact.clone()),
+            Classification::Decided(true) => continue,
+            Classification::Decided(false) => {}
             Classification::Uncertain(reason) if reason.is_resource_failure() => {
                 return Ok(Classification::Uncertain(reason));
             }
-            Classification::Uncertain(_) => {
-                contacts.push(contact.clone());
-                merge_incomplete = true;
+            Classification::Uncertain(reason) => {
+                decided!(
+                    crate::storage::push(&mut pending, PendingReplay::ContactEquality(reason)),
+                    Ok
+                );
             }
         }
+        decided!(crate::storage::push(&mut contacts, contact.clone()), Ok);
     }
-    let mut overlaps = first.overlaps().to_vec();
-    for overlap in second.overlaps() {
-        if !overlaps.contains(overlap) {
-            overlaps.push(overlap.clone());
-        }
-    }
-    let mut components = first.parameter_components().to_vec();
-    for component in second.parameter_components() {
-        if !components.contains(component) {
-            components.push(component.clone());
-        }
-    }
-    let mut component_overlap_evidence = first.component_overlaps().to_vec();
-    for overlap in second.component_overlaps() {
-        if !component_overlap_evidence.contains(overlap) {
-            component_overlap_evidence.push(overlap.clone());
-        }
-    }
-
-    if !first_complete || !second_complete || merge_incomplete {
-        // The compact supplement deliberately stores either complete
-        // point-image components or incomplete projection evidence. No
-        // saturation replay currently produces both; keep that invariant
-        // explicit rather than dropping already certified components.
-        if !components.is_empty() || !component_overlap_evidence.is_empty() {
-            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-        }
-        return Ok(Classification::Decided(
-            BezierParallelPairIntersectionSet2::incomplete(
-                contacts.into(),
-                overlaps.into(),
-                incomplete_candidates,
-            ),
-        ));
-    }
-    Ok(Classification::Decided(
-        BezierParallelPairIntersectionSet2::complete_with_supplement(
-            contacts.into(),
-            overlaps.into(),
-            components.into(),
-            component_overlap_evidence.into(),
-        ),
+    let overlaps = decided!(merge_evidence(first.overlaps(), second.overlaps()), Ok);
+    let components = decided!(
+        merge_evidence(first.parameter_components(), second.parameter_components()),
+        Ok
+    );
+    let maps = decided!(
+        merge_evidence(first.component_overlaps(), second.component_overlaps()),
+        Ok
+    );
+    Ok(BezierParallelPairIntersectionSet2::from_shared(
+        decided!(shared_events(contacts), Ok),
+        decided!(shared_events(overlaps), Ok),
+        components,
+        maps,
+        pending,
     ))
 }
 
@@ -1322,19 +1234,16 @@ pub(super) fn certified_parallel_source_overlap(
     )
 }
 
-/// Lifts mixed replay to an ordered pair of parallels. Exchanging operands negates the tangent
-/// determinant and transposes component proofs and unresolved projections. Each isolated point
-/// remains constructible from its parameter pair. A failed support
-/// exchange withholds the entire set, including any earlier contacts.
-/// Shared output owners still allocate separately.
+/// Lift mixed replay to two parallels. Exchanging operands negates the
+/// tangent determinant and transposes component proofs and residual axes.
+/// An unchanged chart shares the ordinary overlap list. Failed storage or
+/// a refused support exchange withholds the whole result.
 pub(super) fn parallel_pair_set_from_parallel_rational(
     result: BezierParallelIntersectionSet2,
     swapped: bool,
-) -> CurveResult<BezierParallelPairIntersectionSet2> {
-    let contacts = result
-        .contacts
-        .iter()
-        .map(|contact| {
+) -> CurveResult<Classification<BezierParallelPairIntersectionSet2>> {
+    let contacts = decided!(
+        shared_events(result.contacts().iter().map(|contact| {
             let (first_parameter, second_parameter) = if swapped {
                 (
                     contact.other_parameter.clone(),
@@ -1363,96 +1272,97 @@ pub(super) fn parallel_pair_set_from_parallel_rational(
                 }),
                 tangent_dot_sign: contact.tangent_dot_sign,
             }
-        })
-        .collect::<Arc<[_]>>();
+        })),
+        Ok
+    );
     let overlaps = if swapped {
-        result
-            .overlaps
-            .iter()
-            .map(swapped_parallel_overlap)
-            .collect::<Arc<[_]>>()
+        decided!(
+            shared_events(result.overlaps().iter().map(swapped_parallel_overlap)),
+            Ok
+        )
     } else {
         result.overlaps.clone()
     };
-    Ok(match result.supplement.as_deref() {
-        None => BezierParallelPairIntersectionSet2::complete(contacts, overlaps),
-        Some(BezierParallelIntersectionSupplement2::Incomplete(candidates)) => {
-            BezierParallelPairIntersectionSet2::incomplete(
-                contacts,
-                overlaps,
-                if swapped {
-                    candidates.clone().swapped()
-                } else {
-                    candidates.clone()
-                },
-            )
+    let mut components = decided!(
+        crate::storage::workspace(result.parameter_components().len()),
+        Ok
+    );
+    for component in result.parameter_components() {
+        let mut first_parameter = component.parallel_parameter.clone();
+        let mut second_parameter = component.other_parameter.clone();
+        if swapped {
+            std::mem::swap(&mut first_parameter, &mut second_parameter);
         }
-        Some(BezierParallelIntersectionSupplement2::Complete {
-            parameter_components,
-            component_overlaps,
-        }) => {
-            let components = parameter_components
-                .iter()
-                .map(|component| {
-                    let (first_parameter, second_parameter) = if swapped {
-                        (
-                            component.other_parameter.clone(),
-                            component.parallel_parameter.clone(),
-                        )
-                    } else {
-                        (
-                            component.parallel_parameter.clone(),
-                            component.other_parameter.clone(),
-                        )
-                    };
-                    BezierParallelPairIntersectionParameterComponent2 {
-                        first_parameter,
-                        second_parameter,
-                        point: component.point.clone(),
-                    }
-                })
-                .collect();
-            let component_overlaps = if swapped {
-                component_overlaps
+        components.push(BezierParallelPairIntersectionParameterComponent2 {
+            first_parameter,
+            second_parameter,
+            point: component.point.clone(),
+        });
+    }
+    let maps = if swapped {
+        decided!(
+            crate::storage::collect_exact(
+                result
+                    .component_overlaps()
                     .iter()
                     .map(swapped_parameter_component_overlap)
-                    .collect::<CurveResult<_>>()?
-            } else {
-                component_overlaps.clone()
-            };
-            BezierParallelPairIntersectionSet2::complete_with_supplement(
-                contacts,
-                overlaps,
-                components,
-                component_overlaps,
-            )
+            )?,
+            Ok
+        )
+    } else {
+        decided!(crate::storage::copy(result.component_overlaps()), Ok)
+    };
+    let mut pending = decided!(crate::storage::workspace(result.pending().len()), Ok);
+    pending.extend(result.pending().iter().cloned().map(|item| match item {
+        PendingReplay::Projection(candidates) if swapped => {
+            PendingReplay::Projection(candidates.swapped())
         }
-    })
+        other => other,
+    }));
+    Ok(BezierParallelPairIntersectionSet2::from_shared(
+        contacts, overlaps, components, maps, pending,
+    ))
 }
 
 /// Transports tangent signs from rational self-contact replay using both parallel derivative
 /// scale signs. A contradictory certified determinant is a topology error. A stationary or
-/// unresolved scale supplies no additional tangent signs.
+/// unresolved scale supplies no additional tangent signs. A resource
+/// refusal blocks replay before either sign is updated.
 pub(super) fn rational_self_contact_on_parallel(
     parallel: &BezierParallel2,
-    mut contact: BezierParallelIntersectionContact2,
+    contact: &mut BezierParallelIntersectionContact2,
     policy: &CurveContext,
-) -> CurveResult<BezierParallelIntersectionContact2> {
-    let tangent_relation = match (
-        parallel
-            .parallel_derivative_scale_sign(&contact.parallel_parameter.clone().into(), policy)?,
-        parallel.parallel_derivative_scale_sign(&contact.other_parameter.clone().into(), policy)?,
-        parallel.source_tangent_pair_cross_and_dot_signs(
+) -> CurveResult<Classification<()>> {
+    use crate::policy::optional_predicate;
+    let first =
+        decided!(
+            optional_predicate(parallel.parallel_derivative_scale_sign(
+                &contact.parallel_parameter.clone().into(),
+                policy
+            )?),
+            Ok
+        );
+    let second = decided!(
+        optional_predicate(
+            parallel
+                .parallel_derivative_scale_sign(&contact.other_parameter.clone().into(), policy)?
+        ),
+        Ok
+    );
+    let source = decided!(
+        optional_predicate(parallel.source_tangent_pair_cross_and_dot_signs(
             &contact.parallel_parameter,
             parallel,
             &contact.other_parameter,
-            policy,
-        )?,
-    ) {
+            policy
+        )?),
+        Ok
+    );
+    let tangent_relation = match (first, second, source) {
         (
-            Classification::Decided(first @ (RealSign::Positive | RealSign::Negative)),
-            Classification::Decided(second @ (RealSign::Positive | RealSign::Negative)),
-            Classification::Decided((cross, dot)),
+            Some(first @ (RealSign::Positive | RealSign::Negative)),
+            Some(second @ (RealSign::Positive | RealSign::Negative)),
+            Some((cross, dot)),
         ) => {
             let scale = product_sign(first, second);
             Some((product_sign(cross, scale), product_sign(dot, scale)))
@@ -1471,7 +1381,7 @@ pub(super) fn rational_self_contact_on_parallel(
         .tangent_cross_sign
         .or(tangent_relation.map(|relation| relation.0));
     contact.tangent_dot_sign = tangent_relation.map(|relation| relation.1);
-    Ok(contact)
+    Ok(crate::policy::decided_after_work(()))
 }
 
 /// Replays tangent orientation at both parameters of each rational self-contact before returning
@@ -1480,65 +1390,50 @@ pub(super) fn parallel_pair_set_from_rational_self_contacts(
     parallel: &BezierParallel2,
     result: RationalBezierIntersectionContacts2,
     policy: &CurveContext,
-) -> CurveResult<BezierParallelPairIntersectionSet2> {
-    let mut result = parallel_set_from_rational_contacts(result);
-    result.contacts = result
-        .contacts
-        .iter()
-        .cloned()
-        .map(|contact| rational_self_contact_on_parallel(parallel, contact, policy))
-        .collect::<CurveResult<Arc<[_]>>>()?;
+) -> CurveResult<Classification<BezierParallelPairIntersectionSet2>> {
+    let mut result = decided!(parallel_set_from_rational_contacts(result), Ok);
+    for contact in decided!(result.contacts_mut(), Ok) {
+        decided!(
+            rational_self_contact_on_parallel(parallel, contact, policy)?,
+            Ok
+        );
+    }
     parallel_pair_set_from_parallel_rational(result, false)
 }
 
-/// Retains rational point, crossing and overlap evidence in parallel/rational operand order,
-/// including partial contacts on incomplete replay. Rational contact records supply no tangent
-/// inner-product sign.
+/// Retain rational points, crossings and overlaps in parallel/rational order.
+/// Preserve both projection lists on incomplete replay. No rational event
+/// supplies a tangent inner-product sign. A refused list ends the query.
 pub(super) fn parallel_set_from_rational_contacts(
     result: RationalBezierIntersectionContacts2,
-) -> BezierParallelIntersectionSet2 {
-    let map_contacts = |contacts: &[crate::RationalBezierIntersectionContact2]| {
-        contacts
-            .iter()
-            .map(|contact| BezierParallelIntersectionContact2 {
-                parallel_parameter: contact.first_parameter().clone(),
-                other_parameter: contact.second_parameter().clone(),
-                point: contact.point().clone(),
-                certified_transverse: contact.is_certified_transverse(),
-                tangent_cross_sign: contact.tangent_cross_sign(),
-                tangent_dot_sign: None,
-            })
-            .collect::<Arc<[_]>>()
-    };
-    match result {
-        RationalBezierIntersectionContacts2::NoIntersection => {
-            BezierParallelIntersectionSet2::complete(Arc::from([]), Arc::from([]))
+) -> Classification<BezierParallelIntersectionSet2> {
+    let contacts = decided!(shared_events(result.isolated_contacts().iter().map(
+        |contact| BezierParallelIntersectionContact2 {
+            parallel_parameter: contact.first_parameter().clone(),
+            other_parameter: contact.second_parameter().clone(),
+            point: contact.point().clone(),
+            certified_transverse: contact.is_certified_transverse(),
+            tangent_cross_sign: contact.tangent_cross_sign(),
+            tangent_dot_sign: None,
         }
-        RationalBezierIntersectionContacts2::Contacts(contacts) => {
-            BezierParallelIntersectionSet2::complete(map_contacts(&contacts), Arc::from([]))
+    )));
+    let overlaps = decided!(shared_events(result.overlap().cloned()));
+    let residual = match result {
+        RationalBezierIntersectionContacts2::Incomplete { candidates, .. } => {
+            Some(decided!(candidates.into_fixed_projections()))
         }
-        RationalBezierIntersectionContacts2::Overlap(overlap) => {
-            BezierParallelIntersectionSet2::complete(Arc::from([]), Arc::from([overlap]))
-        }
-        RationalBezierIntersectionContacts2::ContactsAndOverlap { contacts, overlap } => {
-            BezierParallelIntersectionSet2::complete(map_contacts(&contacts), Arc::from([overlap]))
-        }
-        RationalBezierIntersectionContacts2::Incomplete {
-            contacts,
-            candidates,
-        } => BezierParallelIntersectionSet2::incomplete(
-            map_contacts(&contacts),
-            Arc::from([]),
-            candidates,
-        ),
         RationalBezierIntersectionContacts2::DegenerateResultant => {
-            BezierParallelIntersectionSet2::incomplete(
-                Arc::from([]),
-                Arc::from([]),
-                CurveIntersectionCandidates2::DegenerateResultant,
-            )
+            Some(CurveIntersectionCandidates2::DegenerateResultant)
         }
-    }
+        _ => None,
+    };
+    BezierParallelIntersectionSet2::from_shared(
+        contacts,
+        overlaps,
+        Vec::new(),
+        Vec::new(),
+        decided!(PendingReplay::from_projection(residual)),
+    )
 }
 
 impl std::fmt::Debug for BezierParallel2 {
@@ -1569,8 +1464,9 @@ fn duplicate_parallel_pair_contacts_preserve_tangent_evidence() {
         tangent_dot_sign: Some(RealSign::Negative),
         ..cross.clone()
     };
-    let set =
-        |contact| BezierParallelPairIntersectionSet2::complete(Arc::from([contact]), Arc::from([]));
+    let set = |contact| {
+        crate::test_support::decided(BezierParallelPairIntersectionSet2::complete([contact], []))
+    };
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for (first, second) in [(&cross, &dot), (&dot, &cross)] {
             let Classification::Decided(result) = extend_parallel_pair_contacts(
@@ -1625,5 +1521,268 @@ fn duplicate_parallel_pair_contacts_preserve_tangent_evidence() {
                 Err(CurveError::Topology(_))
             ));
         }
+    }
+}
+
+/// One finite-domain point family remains certified if another domain
+/// still has unresolved projections. Preserve both pieces of evidence
+/// in either input order without advertising a complete enumeration.
+#[test]
+fn parallel_pair_merge_preserves_partial_fibers() {
+    let component = BezierParallelPairIntersectionParameterComponent2 {
+        first_parameter: None,
+        second_parameter: Some(BezierParameter2::Exact(Real::one())),
+        point: Point2::from_values(2, 3).into(),
+    };
+    let pending = CurveIntersectionCandidates2::Candidates {
+        first_parameters: vec![BezierParameter2::Exact(Real::zero())],
+        second_parameters: vec![BezierParameter2::Exact(Real::one())],
+    };
+    let pending = crate::test_support::decided(pending.into_fixed_projections());
+    let known = crate::test_support::decided(BezierParallelPairIntersectionSet2::publish(
+        [],
+        [],
+        vec![component.clone()],
+        Vec::new(),
+        None,
+    ));
+    let partial = crate::test_support::decided(BezierParallelPairIntersectionSet2::publish(
+        [],
+        [],
+        Vec::new(),
+        Vec::new(),
+        Some(pending.clone()),
+    ));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        /// Target the point family buffer independently of projection storage.
+        type Component = BezierParallelPairIntersectionParameterComponent2;
+        let copy = crate::storage::refuse_workspace_for::<Component, _>(1, || {
+            merge_parallel_pair_intersection_sets(known.clone(), partial.clone(), &policy)
+        });
+        let append = crate::storage::interrupt_growth::<Component, _>(0, None, || {
+            merge_parallel_pair_intersection_sets(partial.clone(), known.clone(), &policy)
+        });
+        for denied in [copy, append] {
+            assert!(matches!(
+                denied,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
+        for (a, b) in [(&known, &partial), (&partial, &known)] {
+            let result = crate::test_support::decided_ok(merge_parallel_pair_intersection_sets(
+                a.clone(),
+                b.clone(),
+                &policy,
+            ));
+            assert!(!result.is_complete());
+            assert!(!result.is_empty());
+            assert_eq!(
+                result.pending(),
+                &[PendingReplay::Projection(pending.clone())]
+            );
+            assert_eq!(
+                result.parameter_components(),
+                std::slice::from_ref(&component)
+            );
+        }
+    }
+}
+
+/// Merging two unresolved systems preserves both projections in input
+/// order. Exchanging mixed operands swaps each pair of axes independently.
+#[test]
+fn parallel_pair_two_pending_projections() {
+    use crate::test_support::{decided, decided_ok};
+    let projection = |x, y| CurveIntersectionCandidates2::Candidates {
+        first_parameters: vec![BezierParameter2::Exact(Real::from(x))],
+        second_parameters: vec![BezierParameter2::Exact(Real::from(y))],
+    };
+    let mixed = |x, y| {
+        decided(BezierParallelIntersectionSet2::publish(
+            [],
+            [],
+            Vec::new(),
+            Vec::new(),
+            Some(decided(projection(x, y).into_fixed_projections())),
+        ))
+    };
+    for swapped in [false, true] {
+        let lift = |x, y| {
+            decided_ok(parallel_pair_set_from_parallel_rational(
+                mixed(x, y),
+                swapped,
+            ))
+        };
+        for second in [(1, 1), (1, 0)] {
+            let expected = [(0, 1), second].map(|(x, y)| {
+                let selected = if swapped {
+                    projection(y, x)
+                } else {
+                    projection(x, y)
+                };
+                PendingReplay::Projection(decided(selected.into_fixed_projections()))
+            });
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                let result = decided_ok(merge_parallel_pair_intersection_sets(
+                    lift(0, 1),
+                    lift(second.0, second.1),
+                    &policy,
+                ));
+                assert!(!result.is_complete());
+                assert_eq!(result.pending(), expected);
+                assert!(result.contacts().is_empty());
+            }
+        }
+    }
+}
+
+/// Refuse the detached list and cancel while reserving it. A snapshot
+/// keeps the original orientation even after the retry adds a dot sign.
+#[test]
+fn parallel_pair_shared_contact_replay_is_atomic() {
+    use crate::test_support::decided;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let contact = BezierParallelPairIntersectionContact2 {
+        first_parameter: Real::zero().into(),
+        second_parameter: Real::one().into(),
+        certified_transverse: true,
+        tangent_cross_sign: Some(RealSign::Positive),
+        tangent_dot_sign: None,
+    };
+    let original = decided(BezierParallelPairIntersectionSet2::complete([contact], []));
+    let mut copy = original.clone();
+    let mut update = || {
+        copy.contacts_mut().map(|contacts| {
+            contacts[0].tangent_dot_sign = Some(RealSign::Zero);
+        })
+    };
+    let refused = crate::storage::interrupt_owner::<[BezierParallelPairIntersectionContact2], _>(
+        0,
+        None,
+        &mut update,
+    );
+    assert_eq!(
+        refused,
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let token = CancellationToken::new();
+    let stop = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        let refused = crate::storage::interrupt_owner::<[BezierParallelPairIntersectionContact2], _>(
+            0,
+            Some(token.clone()),
+            &mut update,
+        );
+        assert_eq!(
+            refused,
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(stop.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(copy, original);
+    decided(copy.contacts_mut())[0].tangent_dot_sign = Some(RealSign::Zero);
+    assert_eq!(original.contacts()[0].tangent_dot_sign(), None);
+    assert_eq!(copy.contacts()[0].tangent_dot_sign(), Some(RealSign::Zero));
+    assert_eq!(
+        copy.contacts()[0].tangent_cross_sign(),
+        Some(RealSign::Positive)
+    );
+}
+
+/// Refusing either residual axis or the final supplement withholds
+/// the entire result. A larger attempt on the same inputs keeps both axes.
+#[test]
+fn parallel_pair_residual_owners_stop_publication() {
+    use crate::test_support::decided;
+    let query = || {
+        parallel_set_from_rational_contacts(RationalBezierIntersectionContacts2::Incomplete {
+            contacts: decided(crate::storage::share_slice([])),
+            candidates: CurveIntersectionCandidates2::Candidates {
+                first_parameters: vec![BezierParameter2::Exact(Real::one())],
+                second_parameters: vec![BezierParameter2::Exact(Real::zero())],
+            },
+        })
+    };
+    for skip in 0..2 {
+        assert_eq!(
+            crate::storage::interrupt_owner::<[BezierParameter2], _>(skip, None, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    assert_eq!(
+        crate::storage::interrupt_owner::<
+            ParallelIntersectionSupplement2<BezierParallelIntersectionParameterComponent2>,
+            _,
+        >(0, None, query),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let result = decided(query());
+    let [
+        PendingReplay::Projection(CurveIntersectionCandidates2::Candidates {
+            first_parameters,
+            second_parameters,
+        }),
+    ] = result.pending()
+    else {
+        panic!("both residual axes must remain available")
+    };
+    assert_eq!(&**first_parameters, &[BezierParameter2::Exact(Real::one())]);
+    assert_eq!(
+        &**second_parameters,
+        &[BezierParameter2::Exact(Real::zero())]
+    );
+}
+
+/// A failed owner for the enclosing unit crossing must stop clipping.
+/// Retrying the half interval retains the crossing at its closed end.
+#[test]
+fn parallel_pair_clipping_preserves_owner_failure() {
+    let horizontal = QuadraticBezier2::new(
+        Point2::from_values(0, 0),
+        Point2::from_values(1, 0),
+        Point2::from_values(2, 0),
+    )
+    .parallel_left(Real::one())
+    .unwrap();
+    let vertical = QuadraticBezier2::new(
+        Point2::from_values(1, 0),
+        Point2::from_values(1, 1),
+        Point2::from_values(1, 2),
+    )
+    .parallel_left(Real::zero())
+    .unwrap();
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let range = CurveParameterRange2::new_validated(Real::zero().into(), half.clone().into());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || {
+            horizontal.rational_parallel_pair_intersections(
+                &vertical,
+                Some([&range, &range]),
+                &policy,
+            )
+        };
+        let denied = crate::storage::interrupt_owner::<[BezierParallelPairIntersectionContact2], _>(
+            0, None, run,
+        );
+        assert!(
+            matches!(
+                denied,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ),
+            "{denied:?}"
+        );
+        let set = crate::test_support::decided_ok(run()).unwrap();
+        assert!(set.is_complete());
+        let [contact] = set.contacts() else {
+            panic!("one midpoint crossing expected")
+        };
+        assert_eq!(contact.first_parameter(), &half.clone().into());
+        assert_eq!(contact.second_parameter(), &half.clone().into());
+        assert!(contact.is_certified_transverse());
     }
 }

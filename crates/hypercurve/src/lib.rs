@@ -876,8 +876,8 @@ pub use rational_bezier_general::HomogeneousControl2;
 pub use rational_bezier_general::RationalBezier2;
 /// Share rational contacts, overlaps and point preimages with the arrangement kernel.
 pub(crate) use rational_bezier_general::{
-    RationalBezierIntersectionContact2, RationalBezierIntersectionContacts2,
-    RationalBezierIntersectionOverlap2, RationalBezierPointIncidence2,
+    RationalBezierIntersectionContacts2, RationalBezierIntersectionOverlap2,
+    RationalBezierPointIncidence2,
 };
 /// Choose how sampled points may be reconstructed into lines and circular arcs.
 ///

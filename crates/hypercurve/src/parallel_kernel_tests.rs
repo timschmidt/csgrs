@@ -791,7 +791,7 @@ fn parallel_pair_certifies_partial_source_overlap_and_reparameterization() {
 }
 
 /// Preserve both transverse self-contact parameter pairs alongside the diagonal overlap
-/// of a non-PH offset.
+/// of a non-PH offset. Refusing the overlap owner blocks the whole result.
 #[test]
 fn parallel_pair_overlap_retains_off_correspondence_contacts() {
     let source = CubicBezier2::new(p(0, 0), p(1, 4), p(3, -4), p(4, 0));
@@ -805,6 +805,15 @@ fn parallel_pair_overlap_retains_off_correspondence_contacts() {
     ));
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let refused = crate::storage::interrupt_owner::<[RationalBezierIntersectionOverlap2], _>(
+            0,
+            None,
+            || first.parallel_intersections(&second, &policy),
+        );
+        assert!(matches!(
+            refused.unwrap(),
+            Classification::Uncertain(crate::UncertaintyReason::StorageUnavailable)
+        ));
         let intersections = decided(first.parallel_intersections(&second, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert_eq!(intersections.overlaps().len(), 1, "{intersections:?}");
@@ -1343,7 +1352,8 @@ fn zero_distance_parallel_candidates_keep_stationary_source_intersection() {
     }
 }
 
-/// Materialize the transverse crossing (1, 1) with both midpoint parameters.
+/// Reject a failed contact allocation, then recover the transverse crossing
+/// (1, 1) with both midpoint parameters.
 #[test]
 fn parallel_rational_contacts_replay_exact_pair_and_transversality() {
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
@@ -1352,6 +1362,15 @@ fn parallel_rational_contacts_replay_exact_pair_and_transversality() {
     let vertical = RationalBezier2::try_new(vec![p(1, 0), p(1, 2)], vec![r(1), r(1)]).unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let refused = crate::storage::interrupt_owner::<[BezierParallelIntersectionContact2], _>(
+            0,
+            None,
+            || parallel.intersections(&vertical, &policy),
+        );
+        assert!(matches!(
+            refused.unwrap(),
+            Classification::Uncertain(crate::UncertaintyReason::StorageUnavailable)
+        ));
         let intersections = decided(parallel.intersections(&vertical, &policy).unwrap());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 1);

@@ -207,9 +207,7 @@ impl BezierParallel2 {
                     )?,
                     Ok
                 );
-                return Ok(Classification::Decided(
-                    parallel_pair_set_from_rational_self_contacts(self, result, policy)?,
-                ));
+                return parallel_pair_set_from_rational_self_contacts(self, result, policy);
             }
             Classification::Decided(None) => {}
             Classification::Uncertain(reason) => {
@@ -223,24 +221,20 @@ impl BezierParallel2 {
             )?,
             Ok
         ) {
-            return Ok(Classification::Decided(
-                BezierParallelPairIntersectionSet2::complete(
-                    Arc::from([BezierParallelPairIntersectionContact2 {
-                        first_parameter: Real::zero().into(),
-                        second_parameter: Real::one().into(),
-                        certified_transverse: false,
-                        tangent_cross_sign: Some(RealSign::Zero),
-                        tangent_dot_sign: Some(RealSign::Positive),
-                    }]),
-                    Arc::from([]),
-                ),
+            return Ok(BezierParallelPairIntersectionSet2::complete(
+                [BezierParallelPairIntersectionContact2 {
+                    first_parameter: Real::zero().into(),
+                    second_parameter: Real::one().into(),
+                    certified_transverse: false,
+                    tangent_cross_sign: Some(RealSign::Zero),
+                    tangent_dot_sign: Some(RealSign::Positive),
+                }],
+                [],
             ));
         }
         let Some(system) = (decided!(parallel_pair_equation_system(self, self, true, policy)?, Ok))
         else {
-            return Ok(Classification::Decided(
-                BezierParallelPairIntersectionSet2::complete(Arc::from([]), Arc::from([])),
-            ));
+            return Ok(BezierParallelPairIntersectionSet2::complete([], []));
         };
         let source_diagonal_excluded =
             Classification::Decided(CertifiedParallelSourceOverlap2::without_contacts(
@@ -267,12 +261,12 @@ impl BezierParallel2 {
             Ok
         ))
         else {
-            return Ok(Classification::Decided(
-                BezierParallelPairIntersectionSet2::incomplete(
-                    Arc::from([]),
-                    Arc::from([]),
-                    CurveIntersectionCandidates2::DegenerateResultant,
-                ),
+            return Ok(BezierParallelPairIntersectionSet2::publish(
+                [],
+                [],
+                Vec::new(),
+                Vec::new(),
+                Some(CurveIntersectionCandidates2::DegenerateResultant),
             ));
         };
         if !components.is_empty() {
@@ -323,9 +317,7 @@ impl BezierParallel2 {
             parallel_pair_equation_system(self, other, true, policy)?,
             Ok
         )) else {
-            return Ok(Classification::Decided(
-                BezierParallelPairIntersectionSet2::complete(Arc::from([]), Arc::from([])),
-            ));
+            return Ok(BezierParallelPairIntersectionSet2::complete([], []));
         };
         let projection = decided!(
             project_unit_parallel_pair_intersection_system(&system, self, other, policy)?,
@@ -611,8 +603,8 @@ impl BezierParallel2 {
             return Ok(Classification::Decided(intersections));
         }
         let strict = policy.strict_counterpart();
-        'contacts: for index in 0..intersections.contacts.len() {
-            let contact = &intersections.contacts[index];
+        'contacts: for index in 0..intersections.contacts().len() {
+            let contact = &intersections.contacts()[index];
             // Native incidence kernels may leave both signs absent when
             // a derivative vanishes, instead of explicitly reporting zero.
             // Any nonzero sign already proves both tangent directions exist.
@@ -677,7 +669,7 @@ impl BezierParallel2 {
                 tangents.map(|tangent| tangent.expect("both original source frames were retained"));
             let cross = decided!(first.tangent_cross_sign(&second, &strict)?, Ok);
             let dot = decided!(first.tangent_dot_sign(&second, &strict)?, Ok);
-            let contact = &mut Arc::make_mut(&mut intersections.contacts)[index];
+            let contact = &mut decided!(intersections.contacts_mut(), Ok)[index];
             contact.tangent_cross_sign = Some(cross);
             contact.tangent_dot_sign = Some(dot);
             contact.certified_transverse = cross != RealSign::Zero;
@@ -912,11 +904,8 @@ impl BezierParallel2 {
             parallel_pair_equation_system(self, other, false, policy)?,
             Ok
         )) else {
-            return Ok(Classification::Decided(
-                BezierParallelPairDomainIntersectionSet2::enumerated(
-                    BezierParallelPairIntersectionSet2::complete(Arc::from([]), Arc::from([])),
-                ),
-            ));
+            return Ok(BezierParallelPairIntersectionSet2::complete([], [])
+                .map(BezierParallelPairDomainIntersectionSet2::enumerated));
         };
         self.parallel_intersections_from_system_in_domain(
             other, system, domains, query, None, policy,
@@ -1238,9 +1227,10 @@ impl BezierParallel2 {
                 )? {
                     Classification::Decided(Some(intersections)) => {
                         return Ok(Classification::Decided(
-                            BezierParallelPairDomainIntersectionSet2::enumerated(
+                            BezierParallelPairDomainIntersectionSet2::enumerated(decided!(
                                 parallel_pair_set_from_parallel_rational(intersections, swapped)?,
-                            ),
+                                Ok
+                            )),
                         ));
                     }
                     Classification::Decided(None) => {}
@@ -1313,7 +1303,10 @@ impl BezierParallel2 {
             )?,
             Ok
         );
-        let intersections = parallel_pair_set_from_parallel_rational(intersections, swapped)?;
+        let intersections = decided!(
+            parallel_pair_set_from_parallel_rational(intersections, swapped)?,
+            Ok
+        );
         if swapped {
             domain_components = domain_components
                 .into_iter()
@@ -1338,7 +1331,10 @@ impl BezierParallel2 {
         }
         Ok(merge_parallel_pair_intersection_sets(
             intersections,
-            BezierParallelPairIntersectionSet2::complete(retained_contacts.into(), Arc::from([])),
+            decided!(
+                BezierParallelPairIntersectionSet2::complete(retained_contacts, []),
+                Ok
+            ),
             policy,
         )?
         .map(|result| {
@@ -1431,11 +1427,8 @@ impl BezierParallel2 {
             )?,
             Ok
         )) else {
-            return Ok(Classification::Decided(
-                BezierParallelPairDomainIntersectionSet2::enumerated(
-                    BezierParallelPairIntersectionSet2::complete(Arc::from([]), Arc::from([])),
-                ),
-            ));
+            return Ok(BezierParallelPairIntersectionSet2::complete([], [])
+                .map(BezierParallelPairDomainIntersectionSet2::enumerated));
         };
         let source_diagonal_excluded =
             Classification::Decided(CertifiedParallelSourceOverlap2::without_contacts(
@@ -1527,10 +1520,15 @@ impl BezierParallel2 {
         )) else {
             return Ok(Classification::Decided(
                 BezierParallelPairDomainIntersectionSet2::with_components(
-                    BezierParallelPairIntersectionSet2::incomplete(
-                        retained_contacts.into(),
-                        Arc::from([]),
-                        CurveIntersectionCandidates2::DegenerateResultant,
+                    decided!(
+                        BezierParallelPairIntersectionSet2::publish(
+                            retained_contacts,
+                            [],
+                            Vec::new(),
+                            Vec::new(),
+                            Some(CurveIntersectionCandidates2::DegenerateResultant),
+                        ),
+                        Ok
                     ),
                     domain_components,
                 ),
@@ -1567,8 +1565,8 @@ impl BezierParallel2 {
         let mut result = decided!(result, Ok);
         // Saturation removes the identity component, but residual branches
         // can still meet it. Those visits are not off-diagonal self contacts.
-        let mut contacts = Vec::with_capacity(result.contacts.len());
-        for contact in result.contacts.iter() {
+        let mut contacts = decided!(crate::storage::workspace(result.contacts().len()), Ok);
+        for contact in result.contacts() {
             match contact
                 .first_parameter()
                 .cmp_by_refinement(contact.second_parameter(), &strict)?
@@ -1578,7 +1576,7 @@ impl BezierParallel2 {
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             }
         }
-        result.contacts = contacts.into();
+        decided!(result.replace_contacts(contacts), Ok);
         Ok(Classification::Decided(
             BezierParallelPairDomainIntersectionSet2::with_components(result, domain_components),
         ))
@@ -1615,6 +1613,14 @@ impl BezierParallel2 {
             if complete_unit && !matches!(&native, Ok(Classification::Decided(None))) {
                 return native;
             }
+            // A restricted query may need a different geometric proof.
+            // Never restart a refused unit projection on that path.
+            let native = crate::policy::classify_resource_errors(native);
+            if let Ok(Classification::Uncertain(reason)) = &native
+                && reason.is_resource_failure()
+            {
+                return native;
+            }
             if let Ok(Classification::Decided(Some(mut intersections))) = native
                 && intersections.is_complete()
                 && intersections.parameter_components().is_empty()
@@ -1638,16 +1644,22 @@ impl BezierParallel2 {
                         {
                             Ok(Classification::Decided(true)) => {}
                             Ok(Classification::Decided(false)) => continue 'contacts,
-                            _ => {
+                            Ok(Classification::Uncertain(reason))
+                                if reason.is_resource_failure() =>
+                            {
+                                return Ok(Classification::Uncertain(reason));
+                            }
+                            Err(error) => return Err(error),
+                            Ok(Classification::Uncertain(_)) => {
                                 complete = false;
                                 break 'contacts;
                             }
                         }
                     }
-                    contacts.push(contact.clone());
+                    decided!(crate::storage::push(&mut contacts, contact.clone()), Ok);
                 }
                 if complete {
-                    intersections.contacts = contacts.into();
+                    decided!(intersections.replace_contacts(contacts), Ok);
                     return Ok(Classification::Decided(Some(intersections)));
                 }
             }
@@ -1766,12 +1778,7 @@ impl BezierParallel2 {
                             crate::LineLineIntersection::None
                         )
                     {
-                        return Ok(Classification::Decided(Some(
-                            BezierParallelPairIntersectionSet2::complete(
-                                Arc::from([]),
-                                Arc::from([]),
-                            ),
-                        )));
+                        return Ok(BezierParallelPairIntersectionSet2::complete([], []).map(Some));
                     }
                     let strict = policy.strict_counterpart();
                     if let Classification::Decided(Some(first)) =
@@ -1789,12 +1796,7 @@ impl BezierParallel2 {
                             crate::CircleCircleRelation::Disjoint
                         )
                     {
-                        return Ok(Classification::Decided(Some(
-                            BezierParallelPairIntersectionSet2::complete(
-                                Arc::from([]),
-                                Arc::from([]),
-                            ),
-                        )));
+                        return Ok(BezierParallelPairIntersectionSet2::complete([], []).map(Some));
                     }
                 }
                 let intersections = match ranges {
@@ -1803,8 +1805,10 @@ impl BezierParallel2 {
                     }
                     None => self.intersections(&other, policy),
                 }?;
-                let set =
-                    parallel_pair_set_from_parallel_rational(decided!(intersections, Ok), false)?;
+                let set = decided!(
+                    parallel_pair_set_from_parallel_rational(decided!(intersections, Ok), false)?,
+                    Ok
+                );
                 return Ok(Classification::Decided(Some(set)));
             }
             Classification::Decided(None) => {}
@@ -1820,8 +1824,10 @@ impl BezierParallel2 {
                     }
                     None => other.intersections(&first, policy),
                 }?;
-                let set =
-                    parallel_pair_set_from_parallel_rational(decided!(intersections, Ok), true)?;
+                let set = decided!(
+                    parallel_pair_set_from_parallel_rational(decided!(intersections, Ok), true)?,
+                    Ok
+                );
                 return Ok(Classification::Decided(Some(set)));
             }
             Classification::Decided(None) => {}
@@ -1901,11 +1907,9 @@ impl BezierParallel2 {
             && component_pairs.is_empty()
             && residual_equations.is_none()
         {
-            return Ok(Classification::Decided(
-                BezierParallelPairIntersectionSet2::complete(
-                    Arc::from([]),
-                    Arc::from([overlap.clone()]),
-                ),
+            return Ok(BezierParallelPairIntersectionSet2::complete(
+                [],
+                [overlap.clone()],
             ));
         }
         // The component certificates own their domains. Publish each identical
@@ -1916,7 +1920,10 @@ impl BezierParallel2 {
         for component in component_overlap_evidence.iter() {
             let overlap = component.overlap();
             if !component_overlaps.contains(overlap) {
-                component_overlaps.push(overlap.clone());
+                decided!(
+                    crate::storage::push(&mut component_overlaps, overlap.clone()),
+                    Ok
+                );
             }
         }
         let overlap_correspondence = if let Some(overlap) = overlap.as_ref() {
@@ -2223,13 +2230,15 @@ impl BezierParallel2 {
                 };
                 match merge_matching_parallel_pair_contact(&mut contacts, &contact, policy)? {
                     Classification::Decided(true) => {}
-                    Classification::Decided(false) => contacts.push(contact),
+                    Classification::Decided(false) => {
+                        decided!(crate::storage::push(&mut contacts, contact), Ok)
+                    }
                     Classification::Uncertain(reason) if reason.is_resource_failure() => {
                         return Ok(Classification::Uncertain(reason));
                     }
                     Classification::Uncertain(_) => {
                         incomplete = true;
-                        contacts.push(contact);
+                        decided!(crate::storage::push(&mut contacts, contact), Ok);
                     }
                 }
             }
@@ -2371,33 +2380,35 @@ impl BezierParallel2 {
             };
             match merge_matching_parallel_pair_contact(&mut contacts, &contact, policy)? {
                 Classification::Decided(true) => {}
-                Classification::Decided(false) => contacts.push(contact),
+                Classification::Decided(false) => {
+                    decided!(crate::storage::push(&mut contacts, contact), Ok)
+                }
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
                     return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(_) => {
                     incomplete = true;
-                    contacts.push(contact);
+                    decided!(crate::storage::push(&mut contacts, contact), Ok);
                 }
             }
         }
-        let contacts = contacts.into();
         let mut overlaps = component_overlaps;
         if let Some(overlap) = overlap
             && !overlaps.contains(&overlap)
         {
-            overlaps.push(overlap);
+            decided!(crate::storage::push(&mut overlaps, overlap), Ok);
         }
-        let overlaps = overlaps.into();
-        Ok(Classification::Decided(if incomplete {
-            BezierParallelPairIntersectionSet2::incomplete(contacts, overlaps, candidates)
+        let residual = if incomplete {
+            Some(decided!(candidates.into_fixed_projections(), Ok))
         } else {
-            BezierParallelPairIntersectionSet2::complete_with_supplement(
-                contacts,
-                overlaps,
-                Arc::from([]),
-                component_overlap_evidence,
-            )
-        }))
+            None
+        };
+        Ok(BezierParallelPairIntersectionSet2::publish(
+            contacts,
+            overlaps,
+            Vec::new(),
+            decided!(crate::storage::copy(&component_overlap_evidence), Ok),
+            residual,
+        ))
     }
 }

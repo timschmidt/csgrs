@@ -593,7 +593,9 @@ fn pi_weight_conic_replays_degree_elevated_horizontal_contact() {
 /// above the other curve at u = 3/4 and finishes below it at u = 1.
 /// Its x coordinate is already less than 14 at u = 3/4. The first curve
 /// reaches 14 at t = 1/2, so only its left half can supply this crossing.
-fn assert_left_crossing(contacts: &[crate::RationalBezierIntersectionContact2]) {
+fn assert_left_crossing(
+    contacts: &[crate::rational_bezier_general::RationalBezierIntersectionContact2],
+) {
     assert_eq!(contacts.len(), 1);
     for (parameter, low) in [
         (contacts[0].first_parameter(), r!(0)),

@@ -1303,16 +1303,16 @@ fn parallel_contact_merge_keeps_comparison_exhaustion_and_retries() {
         for second_coordinate in [Real::zero(), Real::one()] {
             let [lower, upper] = overlapping_quadratic_roots();
             let set = |first: BezierParameter2, second: Real| {
-                BezierParallelPairIntersectionSet2::complete(
-                    Arc::from([BezierParallelPairIntersectionContact2 {
+                crate::test_support::decided(BezierParallelPairIntersectionSet2::complete(
+                    [BezierParallelPairIntersectionContact2 {
                         first_parameter: first.into(),
                         second_parameter: BezierParameter2::Exact(second).into(),
                         certified_transverse: false,
                         tangent_cross_sign: None,
                         tangent_dot_sign: None,
-                    }]),
-                    Arc::from([]),
-                )
+                    }],
+                    [],
+                ))
             };
             let first = set(lower, Real::zero());
             let second = set(upper, second_coordinate);

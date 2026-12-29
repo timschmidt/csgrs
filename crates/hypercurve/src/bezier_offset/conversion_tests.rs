@@ -42219,7 +42219,8 @@ fn closed_parallel_secants_retain_endpoints_and_both_seam_parameters() {
 /// Under rotation, reversal, negative homogeneous weights and both offset signs, retain
 /// one closure contact between parameters zero and one with no overlapping span.
 /// Refusal during the turn proof must reach the self-intersection caller
-/// without launching bivariate discovery. Retry with the same differential.
+/// without launching bivariate discovery. Refuse the seam owner separately
+/// and retry with the same differential.
 #[test]
 fn closed_parallel_turn_certificate_retains_only_the_seam() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -42252,6 +42253,16 @@ fn closed_parallel_turn_certificate_retains_only_the_seam() {
                     });
                     assert!(matches!(
                         refused.unwrap(),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    ));
+                    let denied = crate::storage::interrupt_owner::<
+                        [BezierParallelPairIntersectionContact2],
+                        _,
+                    >(0, None, || {
+                        parallel.unit_self_intersections(&policy)
+                    });
+                    assert!(matches!(
+                        denied.unwrap(),
                         Classification::Uncertain(UncertaintyReason::StorageUnavailable)
                     ));
                     let Classification::Decided(result) =

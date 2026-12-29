@@ -794,7 +794,9 @@ impl CurveIntersectionCandidates2 {
         };
         decided_after_work(projections)
     }
+}
 
+impl<Parameters> CurveIntersectionCandidates2<Parameters> {
     /// Exchange the two completed projection lists when the operands are reversed.
     pub(crate) fn swapped(mut self) -> Self {
         if let Self::Candidates {

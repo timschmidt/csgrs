@@ -389,9 +389,7 @@ impl BezierParallel2 {
         if parameters.is_empty() {
             // A certified empty supporting-circle intersection needs no
             // inverse parameter chart or generic algebraic replay.
-            return Ok(Classification::Decided(Some(
-                BezierParallelIntersectionSet2::complete(Arc::from([]), Arc::from([])),
-            )));
+            return Ok(BezierParallelIntersectionSet2::complete([], []).map(Some));
         }
         let charts = match crate::ExactCurveError::classify_result(
             support.rational_bezier_decomposition_raw(policy),
@@ -652,21 +650,25 @@ impl BezierParallel2 {
                 ),
                 None => None,
             };
-            contacts.push(BezierParallelIntersectionContact2 {
-                parallel_parameter,
-                other_parameter,
-                point,
-                certified_transverse: matches!(
-                    tangent_cross_sign,
-                    Some(RealSign::Positive | RealSign::Negative)
+            decided!(
+                crate::storage::push(
+                    &mut contacts,
+                    BezierParallelIntersectionContact2 {
+                        parallel_parameter,
+                        other_parameter,
+                        point,
+                        certified_transverse: matches!(
+                            tangent_cross_sign,
+                            Some(RealSign::Positive | RealSign::Negative)
+                        ),
+                        tangent_cross_sign,
+                        tangent_dot_sign,
+                    }
                 ),
-                tangent_cross_sign,
-                tangent_dot_sign,
-            });
+                Ok
+            );
         }
-        Ok(decided_after_work(Some(
-            BezierParallelIntersectionSet2::complete(contacts.into(), Arc::from([])),
-        )))
+        Ok(BezierParallelIntersectionSet2::complete(contacts, []).map(Some))
     }
 
     /// Replays every resultant candidate into exact selected-branch contacts.
@@ -689,9 +691,9 @@ impl BezierParallel2 {
     /// false curve overlaps; exactly extractable repeated implicit factors are
     /// reduced to one square-free geometric support. Both authored residual
     /// equations remain in the same recursive engine. Unsupported coefficient
-    /// towers remain explicit
-    /// [`BezierParallelIntersectionSet2::incomplete_candidates`] evidence; no
-    /// projected root is promoted without exact replay.
+    /// towers leave [replay incomplete](BezierParallelIntersectionSet2::is_complete).
+    /// The result retains the unresolved projections alongside certified
+    /// contacts. Each projected root still needs exact replay.
     pub(crate) fn intersections(
         &self,
         other: &RationalBezier2,
@@ -772,9 +774,7 @@ impl BezierParallel2 {
                     RationalBezierIntersectionContacts2::Incomplete { .. }
                         | RationalBezierIntersectionContacts2::DegenerateResultant
                 ) {
-                    return Ok(Classification::Decided(
-                        parallel_set_from_rational_contacts(intersections),
-                    ));
+                    return Ok(parallel_set_from_rational_contacts(intersections));
                 }
             }
         }
@@ -838,6 +838,15 @@ impl BezierParallel2 {
         } = candidate_system;
         let (component_pairs, excluded_component_pairs) =
             component_pairs.split_at(selected_component_pair_count);
+        let publish = |contacts, residual| {
+            BezierParallelIntersectionSet2::publish(
+                contacts,
+                overlaps.iter().cloned(),
+                Vec::new(),
+                decided!(crate::storage::copy(&component_overlaps)),
+                residual,
+            )
+        };
         let residual_degenerate = matches!(
             candidates,
             CurveIntersectionCandidates2::DegenerateResultant
@@ -846,14 +855,7 @@ impl BezierParallel2 {
         let (parallel_parameters, other_parameters) = match &candidates {
             CurveIntersectionCandidates2::NoIntersection => {
                 if component_pairs.is_empty() {
-                    return Ok(Classification::Decided(
-                        BezierParallelIntersectionSet2::complete_with_supplement(
-                            Arc::from([]),
-                            overlaps,
-                            Arc::from([]),
-                            component_overlaps,
-                        ),
-                    ));
+                    return Ok(publish(Vec::new(), None));
                 }
                 (empty_parameters, empty_parameters)
             }
@@ -861,21 +863,15 @@ impl BezierParallel2 {
                 if component_pairs.is_empty() {
                     // Replaying the original system would lose strict-zero exclusions.
                     if !overlaps.is_empty() || !excluded_component_pairs.is_empty() {
-                        return Ok(Classification::Decided(
-                            BezierParallelIntersectionSet2::incomplete(
-                                Arc::from([]),
-                                overlaps,
-                                CurveIntersectionCandidates2::DegenerateResultant,
-                            ),
+                        return Ok(publish(
+                            Vec::new(),
+                            Some(CurveIntersectionCandidates2::DegenerateResultant),
                         ));
                     }
                     if tangent_field.is_some() {
-                        return Ok(Classification::Decided(
-                            BezierParallelIntersectionSet2::incomplete(
-                                Arc::from([]),
-                                overlaps,
-                                CurveIntersectionCandidates2::DegenerateResultant,
-                            ),
+                        return Ok(publish(
+                            Vec::new(),
+                            Some(CurveIntersectionCandidates2::DegenerateResultant),
                         ));
                     }
                     return self.replay_degenerate_component(other, policy);
@@ -1090,17 +1086,23 @@ impl BezierParallel2 {
                         )
                     })?
                 });
-                contacts.push(BezierParallelIntersectionContact2 {
-                    parallel_parameter: parallel_parameter.clone(),
-                    other_parameter: other_parameter.clone(),
-                    point,
-                    certified_transverse: matches!(
-                        tangent_cross_sign,
-                        Some(RealSign::Positive | RealSign::Negative)
+                decided!(
+                    crate::storage::push(
+                        &mut contacts,
+                        BezierParallelIntersectionContact2 {
+                            parallel_parameter: parallel_parameter.clone(),
+                            other_parameter: other_parameter.clone(),
+                            point,
+                            certified_transverse: matches!(
+                                tangent_cross_sign,
+                                Some(RealSign::Positive | RealSign::Negative)
+                            ),
+                            tangent_cross_sign,
+                            tangent_dot_sign,
+                        }
                     ),
-                    tangent_cross_sign,
-                    tangent_dot_sign,
-                });
+                    Ok
+                );
             }
         }
         for pair in component_pairs.iter() {
@@ -1188,32 +1190,30 @@ impl BezierParallel2 {
                     )
                 })?
             });
-            contacts.push(BezierParallelIntersectionContact2 {
-                parallel_parameter: pair.parallel_parameter.clone(),
-                other_parameter: pair.other_parameter.clone(),
-                point,
-                certified_transverse: matches!(
-                    tangent_cross_sign,
-                    Some(RealSign::Positive | RealSign::Negative)
+            decided!(
+                crate::storage::push(
+                    &mut contacts,
+                    BezierParallelIntersectionContact2 {
+                        parallel_parameter: pair.parallel_parameter.clone(),
+                        other_parameter: pair.other_parameter.clone(),
+                        point,
+                        certified_transverse: matches!(
+                            tangent_cross_sign,
+                            Some(RealSign::Positive | RealSign::Negative)
+                        ),
+                        tangent_cross_sign,
+                        tangent_dot_sign,
+                    }
                 ),
-                tangent_cross_sign,
-                tangent_dot_sign,
-            });
+                Ok
+            );
         }
-        let contacts: Arc<[BezierParallelIntersectionContact2]> = contacts.into();
-        if incomplete {
-            return Ok(Classification::Decided(
-                BezierParallelIntersectionSet2::incomplete(contacts, overlaps, candidates),
-            ));
-        }
-        Ok(Classification::Decided(
-            BezierParallelIntersectionSet2::complete_with_supplement(
-                contacts,
-                overlaps,
-                Arc::from([]),
-                component_overlaps,
-            ),
-        ))
+        let residual = if incomplete {
+            Some(decided!(candidates.into_fixed_projections(), Ok))
+        } else {
+            None
+        };
+        Ok(publish(contacts, residual))
     }
 
     /// Resolves a shared component on the two unit domains. Constant operands
@@ -1244,21 +1244,19 @@ impl BezierParallel2 {
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         };
         let Some(exact_parallel) = exact_parallel else {
-            return Ok(Classification::Decided(
-                BezierParallelIntersectionSet2::incomplete(
-                    Arc::from([]),
-                    Arc::from([]),
-                    CurveIntersectionCandidates2::DegenerateResultant,
-                ),
+            return Ok(BezierParallelIntersectionSet2::publish(
+                [],
+                [],
+                Vec::new(),
+                Vec::new(),
+                Some(CurveIntersectionCandidates2::DegenerateResultant),
             ));
         };
         let replay = decided!(
             exact_parallel.intersection_contacts_classified(other, policy)?,
             Ok
         );
-        Ok(Classification::Decided(
-            parallel_set_from_rational_contacts(replay),
-        ))
+        Ok(parallel_set_from_rational_contacts(replay))
     }
 
     /// Replays axis-wide common factors as parameter components with point image.
@@ -1299,24 +1297,33 @@ impl BezierParallel2 {
                 let incidence =
                     decided!(self.point_incidence(&other_point, ranges[0], policy)?, Ok);
                 let components = match incidence {
-                    BezierParallelIncidence2::EntireCurve => Arc::from([
-                        BezierParallelIntersectionParameterComponent2::entire_parameter_square(
-                            other_point,
+                    BezierParallelIncidence2::EntireCurve => decided!(
+                        crate::storage::singleton(
+                            BezierParallelIntersectionParameterComponent2::entire_parameter_square(
+                                other_point,
+                            )
                         ),
-                    ]),
-                    BezierParallelIncidence2::Parameters(parameters) => parameters
-                        .into_iter()
-                        .map(|parameter| {
+                        Ok
+                    ),
+                    BezierParallelIncidence2::Parameters(parameters) => {
+                        let mut values = decided!(crate::storage::workspace(parameters.len()), Ok);
+                        values.extend(parameters.into_iter().map(|parameter| {
                             BezierParallelIntersectionParameterComponent2::fixed_parallel_parameter(
                                 parameter,
                                 other_point.clone(),
                             )
-                        })
-                        .collect(),
+                        }));
+                        values
+                    }
                 };
-                return Ok(Classification::Decided(Some(
-                    BezierParallelIntersectionSet2::complete_parameter_components(components),
-                )));
+                return Ok(BezierParallelIntersectionSet2::publish(
+                    [],
+                    [],
+                    components,
+                    Vec::new(),
+                    None,
+                )
+                .map(Some));
             }
             Some(crate::RationalBezierPointIncidence2::Parameters(_)) => {}
             None => return Ok(Classification::Decided(None)),
@@ -1347,24 +1354,29 @@ impl BezierParallel2 {
                     Ok
                 );
                 let components = match incidence {
-                    crate::RationalBezierPointIncidence2::EntireCurve => Arc::from([
-                        BezierParallelIntersectionParameterComponent2::entire_parameter_square(
-                            parallel_point,
+                    crate::RationalBezierPointIncidence2::EntireCurve => decided!(
+                        crate::storage::singleton(
+                            BezierParallelIntersectionParameterComponent2::entire_parameter_square(
+                                parallel_point,
+                            )
                         ),
-                    ]),
-                    crate::RationalBezierPointIncidence2::Parameters(parameters) => parameters
-                        .into_iter()
-                        .map(|parameter| {
+                        Ok
+                    ),
+                    crate::RationalBezierPointIncidence2::Parameters(parameters) => {
+                        let mut values = decided!(crate::storage::workspace(parameters.len()), Ok);
+                        values.extend(parameters.into_iter().map(|parameter| {
                             BezierParallelIntersectionParameterComponent2::fixed_other_parameter(
                                 parameter,
                                 parallel_point.clone(),
                             )
-                        })
-                        .collect(),
+                        }));
+                        values
+                    }
                 };
-                Ok(Classification::Decided(Some(
-                    BezierParallelIntersectionSet2::complete_parameter_components(components),
-                )))
+                Ok(
+                    BezierParallelIntersectionSet2::publish([], [], components, Vec::new(), None)
+                        .map(Some),
+                )
             }
         }
     }

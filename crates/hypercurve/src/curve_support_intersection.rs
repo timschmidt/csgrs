@@ -1957,7 +1957,7 @@ impl Pair<'_> {
                 result,
             )?;
         }
-        if evidence.incomplete_candidates().is_some() {
+        if !evidence.is_complete() {
             self.blocker(result, CurveIntersectionPairBlockerKind2::IncompleteReplay)?;
         }
         Ok(())
@@ -2004,7 +2004,7 @@ impl Pair<'_> {
                 result,
             )?;
         }
-        if evidence.incomplete_candidates().is_some() {
+        if !evidence.is_complete() {
             self.blocker(result, CurveIntersectionPairBlockerKind2::IncompleteReplay)?;
         }
         Ok(())
