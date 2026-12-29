@@ -179,8 +179,9 @@ pub(super) enum BezierDenseCandidateBoxIncidence2 {
 /// Refine the sources `source_lead` steps ahead of a fixed schedule
 /// through at most `min(maximum_steps, 512)` target steps. A decided
 /// absence means inapplicable input, stalled refinement or insufficient
-/// evidence. Carry refused derivative or face rows and source parameter
-/// failures through the classification before another proof is attempted.
+/// evidence. Each step reserves a single row for the refined sources
+/// and candidate. A failed reservation, unavailable interval storage
+/// or denied work stops before another proof can consume the box.
 pub(super) fn projected_selected_dense_candidate_box_incidence(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -243,13 +244,14 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
         .then_some((lower, upper))
     };
 
-    let mut previous = None;
+    let mut previous: Option<BezierDenseSelectedCandidateBox2> = None;
     for target_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         if target_steps > maximum_steps {
             break;
         }
         let source_steps = target_steps.saturating_add(source_lead);
-        let mut refined_sources = decided!(crate::storage::workspace(sources.len()));
+        let mut refined_sources =
+            decided!(crate::storage::workspace(polynomial.dimensions().len()));
         for source in &mut source_refinements {
             refined_sources.push(decided!(
                 bezier_parameter_root_representation(decided!(
@@ -270,13 +272,10 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
         );
         if previous
             .as_ref()
-            .is_some_and(|(old_sources, old_candidate)| {
-                old_sources == &refined_sources && old_candidate == &refined_candidate
-            })
+            .is_some_and(|old| old.sources == refined_sources && old.candidate == refined_candidate)
         {
             break;
         }
-        previous = Some((refined_sources.clone(), refined_candidate.clone()));
         let source_defining_ok = !refined_sources
             .iter()
             .zip(&source_defining)
@@ -297,16 +296,15 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
             return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
         let coefficient_bits = source_steps.max(64).min(i32::MAX as usize) as i32;
-        let face_sign = |face: &DenseTensorPolynomial| {
-            dense_tensor_interval_with_coefficient_precision(
-                face,
-                &refined_sources,
-                Some(-coefficient_bits),
-            )
-            .as_ref()
-            .and_then(dense_strict_interval_sign)
+        let options = DenseIntervalOptions {
+            coefficient_precision: Some(-coefficient_bits),
+            ..Default::default()
         };
-        let face_signs = (face_sign(&lower), face_sign(&upper));
+        let face_sign = |face| {
+            optional_enclosure(dense_image_interval(face, &refined_sources, options))
+                .map(|bounds| bounds.as_ref().and_then(dense_strict_interval_sign))
+        };
+        let face_signs = (decided!(face_sign(&lower)), decided!(face_sign(&upper)));
         if matches!(
             face_signs,
             (Some(RealSign::Negative), Some(RealSign::Positive))
@@ -320,46 +318,36 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
                 },
             )));
         }
-        let mut selected = refined_sources.clone();
-        selected.push(refined_candidate.clone());
-        let selected_sign = dense_polynomial_value_interval_with_coefficient_precision(
-            polynomial,
-            &selected,
-            -coefficient_bits,
-        )
-        .as_ref()
-        .and_then(dense_strict_interval_sign);
-        if let Some(sign) = selected_sign {
-            let certificate = BezierDenseSelectedCandidateBox2 {
-                sources: refined_sources,
-                candidate: refined_candidate,
-            };
-            return decided_after_work(Some(if sign == RealSign::Zero {
-                BezierDenseCandidateBoxIncidence2::Root(certificate)
-            } else {
-                BezierDenseCandidateBoxIncidence2::Disjoint(certificate)
-            }));
+        // The target occupies the reserved last slot only while bounding
+        // the joint value and derivative. Keep the same selectors for replay.
+        refined_sources.push(refined_candidate);
+        let joint_sign = |tensor| {
+            optional_enclosure(dense_polynomial_interval(tensor, &refined_sources, options))
+                .map(|bounds| bounds.as_ref().and_then(dense_strict_interval_sign))
+        };
+        let sign = decided!(joint_sign(polynomial));
+        let monotone_exclusion = sign.is_none()
+            && matches!(
+                face_signs,
+                (Some(RealSign::Negative), Some(RealSign::Negative))
+                    | (Some(RealSign::Positive), Some(RealSign::Positive))
+            )
+            && decided!(joint_sign(&derivative)).is_some_and(|sign| sign != RealSign::Zero);
+        let certificate = BezierDenseSelectedCandidateBox2 {
+            candidate: refined_sources
+                .pop()
+                .expect("the target follows the sources"),
+            sources: refined_sources,
+        };
+        if sign == Some(RealSign::Zero) {
+            return decided_after_work(Some(BezierDenseCandidateBoxIncidence2::Root(certificate)));
         }
-        if matches!(
-            face_signs,
-            (Some(RealSign::Negative), Some(RealSign::Negative))
-                | (Some(RealSign::Positive), Some(RealSign::Positive))
-        ) && dense_polynomial_value_interval_with_coefficient_precision(
-            &derivative,
-            &selected,
-            -coefficient_bits,
-        )
-        .as_ref()
-        .and_then(dense_strict_interval_sign)
-        .is_some_and(|sign| sign != RealSign::Zero)
-        {
+        if sign.is_some() || monotone_exclusion {
             return decided_after_work(Some(BezierDenseCandidateBoxIncidence2::Disjoint(
-                BezierDenseSelectedCandidateBox2 {
-                    sources: refined_sources,
-                    candidate: refined_candidate,
-                },
+                certificate,
             )));
         }
+        previous = Some(certificate);
     }
     decided_after_work(None)
 }

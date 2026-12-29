@@ -256,11 +256,14 @@ fn checked_radical_basis_storage() {
 /// still enclose the complete original isolator.
 #[test]
 fn source_interval_workspace_retries() {
-    use hypersolve::{RealInterval, dense_polynomial_value_interval};
+    use hypersolve::{RealInterval, dense_polynomial_interval};
     let sources = [sqrt2()];
     let tensor = on_axis(1, 0, ints(&[0, 1]));
-    let enclose = || dense_polynomial_value_interval(&tensor, &sources);
-    assert!(refuse_row::<RealInterval, _>(1, enclose).is_none());
+    let enclose = || dense_polynomial_interval(&tensor, &sources, Default::default());
+    assert_eq!(
+        refuse_row::<RealInterval, _>(1, enclose),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
     let retry = enclose().unwrap();
     assert_eq!(retry.lower, sources[0].interval.lower);
     assert_eq!(retry.upper, sources[0].interval.upper);
@@ -397,10 +400,8 @@ fn output_axis_lift_reports_unavailable_storage_and_retries() {
 #[test]
 fn intervals_consume_the_existing_tensor_when_a_second_copy_will_not_fit() {
     use hypersolve::{
-        DenseTensorPolynomial, dense_polynomial_value_interval,
-        dense_polynomial_value_interval_with_coefficient_precision,
-        dense_two_positive_square_root_interval_with_coefficient_precision,
-        radical_expression::TwoSquareRootExpression,
+        DenseIntervalOptions, DenseTensorPolynomial, dense_polynomial_interval,
+        dense_two_positive_square_root_interval, radical_expression::TwoSquareRootExpression,
     };
     use support::{constant, sqrt3};
 
@@ -421,24 +422,28 @@ fn intervals_consume_the_existing_tensor_when_a_second_copy_will_not_fit() {
     let nine = constant(2, Real::from(9));
     let witnesses = [None, None];
     let bytes = size_of_val(expression.rational.coefficients());
-    let exact = || dense_polynomial_value_interval(&expression.rational, &sources);
+    let exact = || dense_polynomial_interval(&expression.rational, &sources, Default::default());
     let rounded = || {
-        dense_polynomial_value_interval_with_coefficient_precision(
+        dense_polynomial_interval(
             &expression.rational,
             &sources,
-            -32,
+            DenseIntervalOptions {
+                source_real_witnesses: None,
+                coefficient_precision: Some(-32),
+            },
         )
     };
     let radicals = || {
-        dense_two_positive_square_root_interval_with_coefficient_precision(
+        dense_two_positive_square_root_interval(
             &expression,
             &four,
             &nine,
             &sources,
-            Some(&witnesses),
-            Some(-32),
+            DenseIntervalOptions {
+                source_real_witnesses: Some(&witnesses),
+                coefficient_precision: Some(-32),
+            },
         )
-        .ok()
     };
     SIZE_LIMIT.set(Some(bytes));
     let ranges = [exact(), rounded(), radicals()];
@@ -2798,7 +2803,10 @@ fn refused_affine_axis_identification() {
         .subtract(&on_axis(2, 0, ints(&[0, 2])))
         .unwrap();
     let collapse = || dense_substitute_affinely_related_sources(residual.clone(), &sources);
-    assert!(refuse_row::<hyperreal::Rational, _>(7, collapse).is_none());
+    assert_eq!(
+        refuse_row::<hyperreal::Rational, _>(7, collapse),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
     let (zero, retained) = collapse().unwrap();
     assert_eq!(retained, sources[..1]);
     assert_eq!(zero, on_axis(1, 0, ints(&[0, 0, 0])));
@@ -9691,4 +9699,77 @@ fn dense_value_relation_storage() {
             assert_eq!(value.exact_point_witness(), Some(&Real::from(2)));
         }
     }
+}
+
+/// A missing interval row must stop tuple refinement before a different
+/// proof can certify the sign of x at the selected positive root of x² = 2.
+#[test]
+fn dense_tuple_enclosure_refusal() {
+    use hypersolve::{RealInterval, dense_tuple_sign_by_refinement};
+    let sources = [sqrt2()];
+    let polynomial = on_axis(1, 0, ints(&[0, 1]));
+    let lifted = on_axis(2, 0, ints(&[0, 1]));
+    let query =
+        || dense_tuple_sign_by_refinement(&polynomial, &lifted, &sources, &Context::strict());
+    assert_eq!(
+        refuse_row::<RealInterval, _>(1, query),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(query(), Classification::Decided(RealSign::Positive));
+}
+
+/// Request cancellation when the source interval row is acquired.
+/// Inspect the inner return before the outer work scope can mask it.
+#[test]
+fn dense_interval_cancellation() {
+    use hypersolve::{
+        RealInterval, dense_polynomial_interval,
+        work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
+    };
+    let tensor = on_axis(1, 0, ints(&[0, 1]));
+    let sources = [sqrt2()];
+    let run = || dense_polynomial_interval(&tensor, &sources, Default::default());
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        WATCH.set(Some(Layout::array::<RealInterval>(1).unwrap()));
+        CANCEL_ON_WATCH.set(Some(token.clone()));
+        let result = run();
+        assert!(WATCH.take().is_none());
+        assert!(CANCEL_ON_WATCH.take().is_none());
+        assert_eq!(result, Err(UncertaintyReason::BudgetExhausted));
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let retry = run().unwrap();
+    assert_eq!(retry.lower, Real::one());
+    assert_eq!(retry.upper, Real::from(2));
+}
+
+/// Five axis intervals have their own layout. Neither a quotient nor
+/// a radical domain check may silently recompute a refused enclosure.
+#[test]
+fn dense_ratio_and_radical_enclosure_refusal() {
+    use hypersolve::{RealInterval, dense_positive_square_root_sum_sign, represented_tensor_ratio};
+    let sources = vec![sqrt2(); 5];
+    let numerator = on_axis(6, 0, ints(&[2]));
+    let denominator = on_axis(6, 0, ints(&[1]));
+    let quotient = || represented_tensor_ratio(&numerator, &denominator, &sources);
+    for skip in 0..2 {
+        assert_eq!(
+            refuse_matching_row::<RealInterval, _>(5, skip, quotient),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    let Classification::Decided(two) = quotient() else {
+        panic!("2/1 must select two")
+    };
+    assert_eq!(two.exact_point_witness(), Some(&Real::from(2)));
+    let one = on_axis(5, 0, ints(&[1]));
+    let sign = || {
+        dense_positive_square_root_sum_sign(&one, &one, &one, &sources, &Context::strict()).unwrap()
+    };
+    assert_eq!(
+        refuse_row::<RealInterval, _>(5, sign),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(sign(), Classification::Decided(RealSign::Positive));
 }

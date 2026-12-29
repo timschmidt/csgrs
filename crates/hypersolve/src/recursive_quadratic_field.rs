@@ -350,7 +350,8 @@ impl RecursiveQuadraticField {
     /// Reuse an explicit point or seek a proved compact scalar witness for
     /// each remaining source. An absent witness leaves the original root and
     /// its isolator authoritative. A refused witness table or compact equation
-    /// copy returns [`UncertaintyReason::StorageUnavailable`]. A stopped work
+    /// copy returns [`UncertaintyReason::StorageUnavailable`]. An unresolved
+    /// source equation gives [`UncertaintyReason::Predicate`]. A stopped work
     /// scope gives [`UncertaintyReason::BudgetExhausted`]. No partial field
     /// escapes. These checks do not bound scalar arithmetic or shared allocation.
     pub fn base(
@@ -364,14 +365,20 @@ impl RecursiveQuadraticField {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
         let rank = sources.len();
-        let valid = first_speed_squared.dimensions().len() == rank
+        let replay = if first_speed_squared.dimensions().len() == rank
             && second_speed_squared.dimensions().len() == rank
-            && sources_replay_strictly(&sources);
+        {
+            replay_tensor_sources(&sources)
+        } else {
+            Err(UncertaintyReason::Unsupported)
+        };
         if crate::work_budget::exhaustion().is_some() {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
-        if !valid {
-            return Classification::Decided(None);
+        match replay {
+            Ok(()) => {}
+            Err(UncertaintyReason::Unsupported) => return Classification::Decided(None),
+            Err(reason) => return Classification::Uncertain(reason),
         }
         let mut source_real_witnesses = decided!(coefficient_storage(reserved_row(rank)));
         for source in &sources {
@@ -1772,13 +1779,16 @@ impl RecursiveQuadraticValue {
                 (field.sources.len() == sources.len())
                     .then_some(())
                     .ok_or(UncertaintyReason::Unsupported)?;
-                dense_two_positive_square_root_interval_with_coefficient_precision(
+                dense_two_positive_square_root_interval(
                     expression,
                     &field.first_speed_squared,
                     &field.second_speed_squared,
                     sources,
-                    use_real_witnesses.then_some(field.source_real_witnesses.as_slice()),
-                    coefficient_precision,
+                    DenseIntervalOptions {
+                        source_real_witnesses: use_real_witnesses
+                            .then_some(field.source_real_witnesses.as_slice()),
+                        coefficient_precision,
+                    },
                 )
             }
             RecursiveQuadraticValueData::Extension {

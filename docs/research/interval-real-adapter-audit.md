@@ -37,6 +37,14 @@ alone places no limit on the integer work. See the
 [enclosure tests](../../crates/hypersolve/tests/real_interval_enclosures.rs)
 and [relocation decision](sqrt-endpoint-reconsideration.md).
 
+The [dense enclosure migration](../MIGRATIONS.md#dense-interval-results-2026-12-28)
+replaced the precision and witness variants in the original review
+with `DenseIntervalOptions`. Both positive square-root queries now
+return typed interval failures. The two-root query can skip an unused
+generator after checking ranks. The one-root query still evaluates
+the radicand before either coefficient. The [consumer audit](rustdoc-audit.md#dense-enclosure-failures-28-december-2026)
+follows storage denial into sign, quotient and crossing decisions.
+
 ## Observable boundary
 
 `RealInterval` has two public exact `Real` endpoints. It is a conservative

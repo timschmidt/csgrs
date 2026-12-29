@@ -5420,6 +5420,37 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Dense enclosure failures (28 December 2026)
+
+Keep [typed enclosure failures](rustdoc-audit.md#dense-enclosure-failures-28-december-2026)
+and the single candidate row. On `e2b6db8cb` a refused five-root
+copy aborted, and a refused source interval could still yield a
+positive sign, a quotient or a crossing. A cancelled evaluation could
+publish its bounds. These outcomes break the resource contract.
+
+On x86-64 Linux, the debug five-source exclusion probe requested
+24,368 and 24,192 bytes in 302 and 301 calls on the parent. Both
+edited runs requested 18,056 bytes in 286 calls. The full certificate
+and dispatch trace matched under both policies. These totals count
+allocation requests, including resizes. They do not measure peak or
+retained storage. The returned source vector can retain one spare
+slot for the target.
+
+Each optimized timing sample checked 500 enclosures after 50 warmups.
+At x = 2 the sum of powers zero through eight is 511. Adding √4, √9
+and their product gives 522. Median paired time changes for those two
+queries were +3.27% and +1.84% on CPU 7 (100 alternating pairs), then
++1.60% and +1.01% on CPU 3 (200 pairs). A further 240 pairs on CPU 7
+after the builds gave +1.78% and +1.02%. Track the repeated cost.
+Profile source replay and interval publication before optimizing.
+Preserve cancellation polling and the strict decision order.
+
+For 120 alternating pairs of six extruded L cuts, median summed step
+time went from 19.922 to 19.738 ms. Every certified step matched,
+including 3,382,267 bytes requested in 19,426 calls per chain.
+Text, data and BSS together grew four bytes for the chain benchmark
+and 4,108 bytes for the enclosure probe. Shipped size is unmeasured.
+
 ### Tensor image replay (28 December 2026)
 
 Keep the checked linear export, cancellation checks and typed source

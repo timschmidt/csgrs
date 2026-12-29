@@ -692,3 +692,83 @@ fn tagged_source_replay_keeps_predicate_uncertainty() {
     assert!(row.iter().any(|value| !value.definitely_zero()));
     assert_eq!(Real::eval_poly(&row, &Real::zero()), Real::zero());
 }
+
+/// On [2/3, 3/4], (t − 1/2)² has positive endpoint values and
+/// derivative. Horner evaluation on the full box reaches zero.
+/// Distinguish the five source intervals on a face from the six
+/// intervals in the joint value and derivative tests.
+#[test]
+fn dense_projection_enclosure_refusal() {
+    use super::super::k06_selected_field_bench::refuse_matching_row;
+    use hypersolve::RealInterval;
+    let sources = vec![source(2, fraction(2, 3), fraction(3, 4)); 5];
+    let candidate = crate::test_support::decided_ok(
+        BezierParameter2::from_algebraic_root_representation_unbounded(
+            &sources[0],
+            &CurveContext::STRICT,
+        ),
+    );
+    let relation = DenseTensorPolynomial::try_new(
+        vec![1, 1, 1, 1, 1, 3],
+        vec![fraction(1, 4), -Real::one(), Real::one()],
+    )
+    .unwrap();
+    let query =
+        || projected_selected_dense_candidate_box_incidence(&relation, &sources, &candidate, 0, 0);
+    assert!(matches!(
+        crate::storage::refuse_workspace_for::<AlgebraicRootRepresentation, _>(6, query),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
+    for (len, skip) in [(5, 0), (5, 1), (6, 0), (6, 1)] {
+        let refused = refuse_matching_row::<RealInterval, _>(len, skip, query);
+        assert!(
+            matches!(
+                refused,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ),
+            "len={len} skip={skip} {refused:?}"
+        );
+    }
+    // One combined row serves both tests. Neither the previous step
+    // nor the joint evaluation needs a five-root clone.
+    use super::super::k06_selected_field_bench::matching_rows;
+    for (len, expected) in [(5, 0), (6, 1)] {
+        assert_eq!(
+            matching_rows::<AlgebraicRootRepresentation>(len, || {
+                assert!(matches!(
+                    query(),
+                    Classification::Decided(Some(BezierDenseCandidateBoxIncidence2::Disjoint(_)))
+                ));
+            }),
+            expected
+        );
+    }
+    #[cfg(feature = "dispatch-trace")]
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        use hyperreal::dispatch_trace as trace;
+        trace::reset();
+        let result = trace::with_recording(|| {
+            crate::evaluate_under(policy.predicate_policy(), query)
+                .certified()
+                .unwrap()
+        });
+        assert!(matches!(
+            result,
+            Classification::Decided(Some(BezierDenseCandidateBoxIncidence2::Disjoint(_)))
+        ));
+        let snapshot = trace::take_trace();
+        assert_eq!(
+            snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            10
+        );
+        assert_eq!(snapshot.path_count("real", "mul", "exact-rational"), 18);
+        assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+    }
+    let Classification::Decided(Some(BezierDenseCandidateBoxIncidence2::Disjoint(certificate))) =
+        query()
+    else {
+        panic!("positive derivative and lower face exclude the entire bracket");
+    };
+    assert_eq!(certificate.sources.len(), sources.len());
+    assert_eq!(certificate.candidate.interval, sources[0].interval);
+}

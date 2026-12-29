@@ -127,17 +127,17 @@ use hypersolve::real_interval::{
 };
 use hypersolve::recursive_quadratic_field::*;
 use hypersolve::represented_root::{
-    QuarterTurns, dense_polynomial_tuple_sign, dense_polynomial_tuple_sign_owned,
-    dense_polynomial_value_interval, dense_polynomial_value_interval_with_coefficient_precision,
+    DenseIntervalOptions, QuarterTurns, dense_image_interval, dense_polynomial_interval,
+    dense_polynomial_tuple_sign, dense_polynomial_tuple_sign_owned,
     dense_positive_square_root_interval, dense_positive_square_root_sum_sign,
-    dense_strict_interval_sign, dense_tensor_interval_with_coefficient_precision,
-    dense_two_positive_square_root_interval, dense_two_positive_square_root_sum_sign,
-    positive_root_sum_sign_from_components, refine_source_bounds, represented_affine_coordinate,
-    represented_affine_relation, represented_dense_value_refined, represented_order,
-    represented_order_to_real, represented_policy_sign, represented_projective_line_intersection,
-    represented_quarter_turns, represented_ratio, represented_tensor_coordinates,
-    represented_tensor_nested_ratio, represented_tensor_ratio, represented_univariate_coordinate,
-    represented_vector_dot_cross, same_positive_root_sheet_signs,
+    dense_strict_interval_sign, dense_two_positive_square_root_interval,
+    dense_two_positive_square_root_sum_sign, positive_root_sum_sign_from_components,
+    refine_source_bounds, represented_affine_coordinate, represented_affine_relation,
+    represented_dense_value_refined, represented_order, represented_order_to_real,
+    represented_policy_sign, represented_projective_line_intersection, represented_quarter_turns,
+    represented_ratio, represented_tensor_coordinates, represented_tensor_nested_ratio,
+    represented_tensor_ratio, represented_univariate_coordinate, represented_vector_dot_cross,
+    same_positive_root_sheet_signs,
 };
 use hypersolve::tensor_support::{
     bivariate_dense_tensor, bivariate_tensor_with_output_axis,
@@ -9027,11 +9027,15 @@ impl BezierChordNormalDenseMapSystem2 {
                 }),
                 Ok
             );
-            if let Some(sign) = dense_two_positive_square_root_interval(
-                expression,
-                &self.first_speed_squared,
-                &self.second_speed_squared,
-                &sources,
+            if let Some(sign) = decided!(
+                optional_enclosure(dense_two_positive_square_root_interval(
+                    expression,
+                    &self.first_speed_squared,
+                    &self.second_speed_squared,
+                    &sources,
+                    Default::default()
+                )),
+                Ok
             )
             .as_ref()
             .and_then(dense_strict_interval_sign)
@@ -9192,7 +9196,7 @@ fn chord_normal_dense_expression_is_identically_zero(
 /// interval excludes the candidate. Opposite endpoint signs in its
 /// isolator certify a crossing. Otherwise leave the candidate open for
 /// a full sign decision, including possible tangencies.
-/// A refused selector row stops the test before the full sign fallback.
+/// A refused selector or interval row stops the test before the full sign fallback.
 fn dense_two_positive_square_root_transverse_root(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
@@ -9211,12 +9215,13 @@ fn dense_two_positive_square_root_transverse_root(
                 .refine_to(target_steps)
                 .unwrap_or_else(crate::policy::projection_failure)
         ));
-        let value = dense_two_positive_square_root_interval(
+        let value = decided!(optional_enclosure(dense_two_positive_square_root_interval(
             expression,
             first_speed_squared,
             second_speed_squared,
             &sources,
-        );
+            Default::default()
+        )));
         if matches!(
             value.as_ref().and_then(dense_strict_interval_sign),
             Some(RealSign::Negative | RealSign::Positive)
@@ -9231,23 +9236,25 @@ fn dense_two_positive_square_root_transverse_root(
             AlgebraicRootRepresentation::from_exact_value(&last.interval.upper)
         ));
         *last = lower_root;
-        let lower = dense_two_positive_square_root_interval(
+        let lower = decided!(optional_enclosure(dense_two_positive_square_root_interval(
             expression,
             first_speed_squared,
             second_speed_squared,
             &sources,
-        )
+            Default::default()
+        )))
         .as_ref()
         .and_then(dense_strict_interval_sign);
         *sources
             .last_mut()
             .expect("the lower face replaced the target") = upper_root;
-        let upper = dense_two_positive_square_root_interval(
+        let upper = decided!(optional_enclosure(dense_two_positive_square_root_interval(
             expression,
             first_speed_squared,
             second_speed_squared,
             &sources,
-        )
+            Default::default()
+        )))
         .as_ref()
         .and_then(dense_strict_interval_sign);
         if strict_signs_are_opposite(lower, upper) {
@@ -9260,7 +9267,7 @@ fn dense_two_positive_square_root_transverse_root(
 /// Check a single positive radical on a projected isolator. Return false
 /// for strict separation, true for opposite endpoint signs and no decision
 /// when refinement cannot certify either case.
-/// A refused selector row stops the test before the full sign fallback.
+/// A refused selector or interval row stops the test before the full sign fallback.
 fn dense_positive_square_root_transverse_root(
     rational: &DenseTensorPolynomial,
     radical: &DenseTensorPolynomial,
@@ -9279,7 +9286,13 @@ fn dense_positive_square_root_transverse_root(
                 .refine_to(target_steps)
                 .unwrap_or_else(crate::policy::projection_failure)
         ));
-        let value = dense_positive_square_root_interval(rational, radical, radicand, &sources);
+        let value = decided!(optional_enclosure(dense_positive_square_root_interval(
+            rational,
+            radical,
+            radicand,
+            &sources,
+            Default::default()
+        )));
         if matches!(
             value.as_ref().and_then(dense_strict_interval_sign),
             Some(RealSign::Negative | RealSign::Positive)
@@ -9294,15 +9307,27 @@ fn dense_positive_square_root_transverse_root(
             AlgebraicRootRepresentation::from_exact_value(&last.interval.upper)
         ));
         *last = lower_root;
-        let lower = dense_positive_square_root_interval(rational, radical, radicand, &sources)
-            .as_ref()
-            .and_then(dense_strict_interval_sign);
+        let lower = decided!(optional_enclosure(dense_positive_square_root_interval(
+            rational,
+            radical,
+            radicand,
+            &sources,
+            Default::default()
+        )))
+        .as_ref()
+        .and_then(dense_strict_interval_sign);
         *sources
             .last_mut()
             .expect("the lower face replaced the target") = upper_root;
-        let upper = dense_positive_square_root_interval(rational, radical, radicand, &sources)
-            .as_ref()
-            .and_then(dense_strict_interval_sign);
+        let upper = decided!(optional_enclosure(dense_positive_square_root_interval(
+            rational,
+            radical,
+            radicand,
+            &sources,
+            Default::default()
+        )))
+        .as_ref()
+        .and_then(dense_strict_interval_sign);
         if strict_signs_are_opposite(lower, upper) {
             return Classification::Decided(Some(true));
         }

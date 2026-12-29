@@ -4045,13 +4045,16 @@ impl BezierAlgebraicCuspSemicircle2 {
                 };
                 for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
                     let tuple = decided!(select(refinement_steps), Ok);
-                    let value = (|| {
-                        let speed = dense_polynomial_value_interval(q, &tuple)?
-                            .nonnegative_square_root(None)?;
-                        let rational = dense_polynomial_value_interval(incidence_rational, &tuple)?;
-                        let radical = dense_polynomial_value_interval(incidence_radical, &tuple)?;
-                        Some(rational.add(&radical.multiply(&speed)?))
-                    })();
+                    let value = decided!(
+                        optional_enclosure(dense_positive_square_root_interval(
+                            incidence_rational,
+                            incidence_radical,
+                            q,
+                            &tuple,
+                            Default::default(),
+                        )),
+                        Ok
+                    );
                     if let Some(sign) = value.as_ref().and_then(dense_strict_interval_sign) {
                         return Ok(Classification::Decided(sign));
                     }

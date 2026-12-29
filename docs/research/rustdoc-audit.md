@@ -65644,6 +65644,95 @@ Local evidence branch `rustdoc-tagged-projection-20261228` at
 `9fcc3a2176fb0eb69fb951e53baff5b4460d0580` retains `docs/evidence/2026-12-28-tagged-projection`
 (143 files, 766,309 bytes, digest `4d97d81bf41b85fa07baf0004f0f321d63cb2a1cbcdd88e6f2556123e9899dca`).
 
+## Dense enclosure failures (28 December 2026)
+
+At `e2b6db8cb94152be9215d53e878ce1d23a7bd127`, traced P4, P6,
+P8–P11, P17–P20 and P35–P37 from ordered root selections to
+polynomial, image and radical boxes. The source isolators are caller
+proofs. Local replay still checks each axis before using a stored
+zero. A supplied point can tighten the bounds only after strict
+equality. An undecided comparison leaves the original bounds available.
+An undecided source equation cannot validate an axis.
+
+Reviewed interval Horner arithmetic, source replay, substitution,
+refinement, quotient and radicand consumers in
+`crates/hypersolve/src/represented_root.rs` and base field admission
+and interval evaluation in
+`crates/hypersolve/src/recursive_quadratic_field.rs`. The
+[migration](../MIGRATIONS.md#dense-interval-results-2026-12-28)
+separates rank-n polynomials from images with a reserved output axis.
+Outward precision and witness inputs share one options type. Both
+radical queries and nested images return typed failures. An interval
+straddling zero can enclose the nonnegative part of a radicand without
+certifying the selected value’s real domain.
+
+Reviewed the affected tests in `crates/hypersolve/tests/represented_roots.rs`,
+`crates/hypersolve/tests/fiber_interval_evidence.rs` and
+`crates/hypersolve/tests/tensor_sign_storage.rs`. On the parent, refusing
+the interval row could still give the positive sign of √2 or a selected
+quotient. Cancellation at allocation still published the interval.
+The new regressions inspect the inner return, preserve the cancellation
+receipt and retry. They also separate an unresolved sine identity
+from a disproved point in both shapes, substitution, quotient selection
+and recursive admission.
+
+Read `crates/hypercurve/src/bezier_offset/selected_dense.rs` throughout.
+Reduction can remove an independent axis before a norm. A zero
+eliminant requires selected coefficient replay and sometimes tagged
+projection. Square-free subranges respect the selected domain. Floating
+quadratic guesses require disjoint exact isolators, Sturm counts and the
+caller’s original sheet and count checks. A box crossing alone does
+not select a zero of an arbitrary component. Checked this distinction
+in `crates/hypercurve/src/bezier_offset/recursive_field.rs` and
+`crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs`.
+
+In `crates/hypercurve/src/bezier_offset/selected_dense/budget_tests.rs`,
+five sources and the target bracket [2/3, 3/4] exercise
+(t − 1/2)². The interval Horner lower bound reaches zero but positive
+faces and derivative exclude a root. Refusing a face row gave an
+ordinary decline on the parent. Refusing its five-root copy aborted
+at 1,160 bytes. A checked joint row now serves both value and
+derivative, and the previous step takes ownership. Tested both faces,
+value, derivative, row counts and the complete retry.
+
+Followed one- and two-root enclosures in
+`crates/hypercurve/src/bezier_offset.rs`, displaced chords in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`
+and projective bounds in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`.
+The parent still certified a crossing after interval refusal. Extended
+`point_equation_faces` in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` to require
+the refusal before the original crossing and exclusion checks.
+
+Passed 3,455 Hypersolve test and doctest executions across default
+debug and all-feature debug and release, plus 55 default and 56
+all-feature Hypercurve tests. Counts overlap. Both migration clients,
+formatting, two-crate all-target all-feature Clippy and the expanded
+test checks passed. A stale list located one registration a line
+early. The final lists agreed with both expansions, including all
+3,473 default and 3,575 all-feature Hypercurve tests. Checked five
+test inventories, 58 rendered pages and both libraries’ public and
+private fields, exports, derived signatures and links. Hidden raw
+pages lacked prose only for generated Eq checks, 136 on default and
+dispatch builds and 144 with all features. Verified the annotated
+pages and index for each build.
+
+The scan found literal prose on 102,559 of 104,380 declarations.
+Resolved 1,818 child modules and three README inclusions. Checked 1,266
+block locals and all 115 integration digests. Refreshed the lexical
+interval inventory, keeping the 3,526 historical and external rows.
+See [costs](feature-tradeoffs.md#dense-enclosure-failures-28-december-2026)
+for matched certificates and traces, reduced candidate allocation,
+slower isolated enclosures and chain measurements. Full CI waived.
+Other configurations, shipped sizes and complete semantic coverage
+remain open. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived `e9b4e4af` evidence. No fresh upstream run or finding.
+
+Local evidence branch `rustdoc-dense-enclosures-20261228` at
+`68f828b8848fd92977cfad7606010e86dadfb5dd` retains `docs/evidence/2026-12-28-dense-enclosures`
+(136 files, 774,453 bytes, digest `c66a9d206d6e4137214ade1c6769ef5ca37282cc3ef93e93a1a844453ea6ff33`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66387,10 +66476,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [tensor image replay](#tensor-image-replay-28-december-2026),
-test storage refusal in selected dense candidate box copies and in
-face, tuple and derivative enclosures. Trace the optional dense
-interval APIs and remaining boolean `sources_replay_strictly` consumers.
+After [dense enclosure failures](#dense-enclosure-failures-28-december-2026),
+test the remaining unchecked candidate buffers in
+`chord_normal_dense_expression_parameters` and the semicircle chord
+kernel, including `incidence_sources.clone()` on the unresolved sheet.
+Check whether the two transverse face schedules can share one proof
+without changing predicate order, crossings, exclusions or tangencies.
+Profile the measured enclosure slowdown under both policies.
 Separate scalar payload allocation from matrix storage. Check Cramer
 replacement columns and dense solve workspaces outside determinant
 construction. Follow the original denominator guard into endpoint subtraction.

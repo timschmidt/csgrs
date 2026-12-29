@@ -430,7 +430,7 @@ fn xy_plus_one() -> DenseTensorPolynomial {
 fn dense_tensor_intervals_enclose_the_value_at_the_selected_tuple() {
     let sources = [sqrt2(), sqrt3()];
     let value = sqrt(6) + int(1);
-    let interval = dense_tensor_interval(&xy_plus_one(), &sources).unwrap();
+    let interval = dense_image_interval(&xy_plus_one(), &sources, Default::default()).unwrap();
     assert_encloses(&interval, &value);
 
     // Enclosures follow the supplied isolators as they narrow.
@@ -438,7 +438,7 @@ fn dense_tensor_intervals_enclose_the_value_at_the_selected_tuple() {
         .iter()
         .map(|source| decided(refine_source_bounds(source, 24)))
         .collect::<Vec<_>>();
-    let narrow = dense_tensor_interval(&xy_plus_one(), &refined).unwrap();
+    let narrow = dense_image_interval(&xy_plus_one(), &refined, Default::default()).unwrap();
     assert_encloses(&narrow, &value);
     // sqrt(6) + 1 = 3.44948974...
     assert_strictly_between(&narrow.lower, &q(34494, 10000), &value);
@@ -453,18 +453,27 @@ fn dense_tensor_intervals_round_coefficients_and_witnesses_outward() {
     // pi * x at sqrt(2).
     let polynomial = tensor(&[2, 1], vec![Real::zero(), Real::pi()]);
     let value = Real::pi() * sqrt(2);
-    let rounded =
-        dense_tensor_interval_with_coefficient_precision(&polynomial, &sources, Some(-40)).unwrap();
+    let rounded = dense_image_interval(
+        &polynomial,
+        &sources,
+        DenseIntervalOptions {
+            source_real_witnesses: None,
+            coefficient_precision: Some(-40),
+        },
+    )
+    .unwrap();
     assert_encloses(&rounded, &value);
     assert!(rounded.lower.exact_rational_normal_form().is_some());
     assert!(rounded.upper.exact_rational_normal_form().is_some());
 
     let witnesses = [Some(sqrt(2))];
-    let point = dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+    let point = dense_image_interval(
         &polynomial,
         &sources,
-        Some(&witnesses),
-        Some(-40),
+        DenseIntervalOptions {
+            source_real_witnesses: Some(&witnesses),
+            coefficient_precision: Some(-40),
+        },
     )
     .unwrap();
     assert_encloses(&point, &value);
@@ -473,11 +482,13 @@ fn dense_tensor_intervals_round_coefficients_and_witnesses_outward() {
     assert_strictly_between(&point.lower, &q(4442, 1000), &value);
     assert_strictly_between(&point.upper, &value, &q(4443, 1000));
 
-    let exact_witness = dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+    let exact_witness = dense_image_interval(
         &xy_plus_one(),
         &[sqrt2(), sqrt3()],
-        Some(&[Some(sqrt(2)), None]),
-        None,
+        DenseIntervalOptions {
+            source_real_witnesses: Some(&[Some(sqrt(2)), None]),
+            coefficient_precision: None,
+        },
     )
     .unwrap();
     // sqrt(2)*[1, 2] + 1.
@@ -491,27 +502,55 @@ fn dense_tensor_intervals_round_coefficients_and_witnesses_outward() {
 fn dense_tensor_intervals_reject_mismatched_shapes_and_keep_stored_zeroes() {
     let sources = [sqrt2(), sqrt3()];
     // Missing output axis, wrong output degree, and too few sources.
-    assert!(dense_tensor_interval(&tensor(&[2, 2], ints(&[1, 0, 0, 1])), &sources).is_none());
-    assert!(dense_tensor_interval(&tensor(&[2, 2, 2], ints(&[0; 8])), &sources).is_none());
-    assert!(dense_tensor_interval(&xy_plus_one(), &sources[..1]).is_none());
     assert!(
-        dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+        dense_image_interval(
+            &tensor(&[2, 2], ints(&[1, 0, 0, 1])),
+            &sources,
+            Default::default()
+        )
+        .is_err()
+    );
+    assert!(
+        dense_image_interval(
+            &tensor(&[2, 2, 2], ints(&[0; 8])),
+            &sources,
+            Default::default()
+        )
+        .is_err()
+    );
+    assert!(dense_image_interval(&xy_plus_one(), &sources[..1], Default::default()).is_err());
+    assert!(
+        dense_image_interval(
             &xy_plus_one(),
             &sources,
-            Some(&[None]),
-            None,
+            DenseIntervalOptions {
+                source_real_witnesses: Some(&[None]),
+                coefficient_precision: None
+            }
         )
-        .is_none()
+        .is_err()
     );
 
-    let zero = dense_tensor_interval(&tensor(&[2, 2, 1], ints(&[0; 4])), &sources).unwrap();
+    let zero = dense_image_interval(
+        &tensor(&[2, 2, 1], ints(&[0; 4])),
+        &sources,
+        Default::default(),
+    )
+    .unwrap();
     assert_exact_zero(&zero.lower);
     assert_exact_zero(&zero.upper);
 
     // A zero coefficient beside a nonzero one under coefficient rounding.
     let sparse = tensor(&[2, 2, 1], ints(&[0, 0, 0, 3]));
-    let interval =
-        dense_tensor_interval_with_coefficient_precision(&sparse, &sources, Some(-32)).unwrap();
+    let interval = dense_image_interval(
+        &sparse,
+        &sources,
+        DenseIntervalOptions {
+            source_real_witnesses: None,
+            coefficient_precision: Some(-32),
+        },
+    )
+    .unwrap();
     assert_encloses(&interval, &(int(3) * sqrt(6)));
 }
 
@@ -521,28 +560,46 @@ fn dense_polynomial_value_intervals_require_one_axis_per_source() {
     let scalar = tensor(&[], ints(&[7]));
     let image = tensor(&[1], ints(&[7]));
     for range in [
-        dense_polynomial_value_interval(&scalar, &[]),
-        dense_polynomial_value_interval_with_coefficient_precision(&scalar, &[], -32),
-        dense_tensor_interval(&image, &[]),
+        dense_polynomial_interval(&scalar, &[], Default::default()),
+        dense_polynomial_interval(
+            &scalar,
+            &[],
+            DenseIntervalOptions {
+                source_real_witnesses: None,
+                coefficient_precision: Some(-32),
+            },
+        ),
+        dense_image_interval(&image, &[], Default::default()),
     ] {
         let range = range.unwrap();
         assert_eq!(range.lower, int(7));
         assert_eq!(range.upper, int(7));
     }
-    assert!(dense_tensor_interval(&scalar, &[]).is_none());
-    assert!(dense_polynomial_value_interval(&image, &[]).is_none());
+    assert!(dense_image_interval(&scalar, &[], Default::default()).is_err());
+    assert!(dense_polynomial_interval(&image, &[], Default::default()).is_err());
 
     let sources = [sqrt2()];
     // x^2 - 3 at sqrt(2) is -1.
     let polynomial = tensor(&[3], ints(&[-3, 0, 1]));
-    let interval = dense_polynomial_value_interval(&polynomial, &sources).unwrap();
+    let interval = dense_polynomial_interval(&polynomial, &sources, Default::default()).unwrap();
     assert_encloses(&interval, &int(-1));
-    let rounded =
-        dense_polynomial_value_interval_with_coefficient_precision(&polynomial, &sources, -32)
-            .unwrap();
+    let rounded = dense_polynomial_interval(
+        &polynomial,
+        &sources,
+        DenseIntervalOptions {
+            source_real_witnesses: None,
+            coefficient_precision: Some(-32),
+        },
+    )
+    .unwrap();
     assert_encloses(&rounded, &int(-1));
     assert!(
-        dense_polynomial_value_interval(&tensor(&[3, 1], ints(&[-3, 0, 1])), &sources).is_none()
+        dense_polynomial_interval(
+            &tensor(&[3, 1], ints(&[-3, 0, 1])),
+            &sources,
+            Default::default()
+        )
+        .is_err()
     );
 }
 
@@ -557,6 +614,7 @@ fn positive_square_root_intervals_enclose_the_authored_sheet() {
         &constant(1, int(1)),
         &constant(1, int(3)),
         &sources,
+        Default::default(),
     )
     .unwrap();
     assert_encloses(&interval, &(sqrt(2) + sqrt(3)));
@@ -566,9 +624,10 @@ fn positive_square_root_intervals_enclose_the_authored_sheet() {
             &x,
             &constant(1, int(1)),
             &constant(1, int(-1)),
-            &sources
+            &sources,
+            Default::default()
         )
-        .is_none()
+        .is_err()
     );
 }
 
@@ -592,19 +651,22 @@ fn two_square_root_intervals_enclose_every_radical_term() {
         &constant(1, int(3)),
         &x_squared,
         &sources,
+        Default::default(),
     )
     .unwrap();
     assert_encloses(&interval, &value);
 
     let refined = [decided(refine_source_bounds(&sources[0], 20))];
     let witnesses = [None];
-    let rounded = dense_two_positive_square_root_interval_with_coefficient_precision(
+    let rounded = dense_two_positive_square_root_interval(
         &expression,
         &constant(1, int(3)),
         &x_squared,
         &refined,
-        Some(&witnesses),
-        Some(-48),
+        DenseIntervalOptions {
+            source_real_witnesses: Some(&witnesses),
+            coefficient_precision: Some(-48),
+        },
     )
     .unwrap();
     assert_encloses(&rounded, &value);
@@ -618,8 +680,9 @@ fn two_square_root_intervals_enclose_every_radical_term() {
             &constant(1, int(-3)),
             &x_squared,
             &sources,
+            Default::default()
         )
-        .is_none()
+        .is_err()
     );
 }
 
@@ -641,7 +704,14 @@ fn two_radical_bounds_reject_wrong_rank_in_inactive_terms_and_generators() {
             product: product.clone(),
         };
         assert!(
-            dense_two_positive_square_root_interval(&expression, a, b, &[sqrt2()]).is_none(),
+            dense_two_positive_square_root_interval(
+                &expression,
+                a,
+                b,
+                &[sqrt2()],
+                Default::default()
+            )
+            .is_err(),
             "inactive input {index}"
         );
     }
@@ -664,7 +734,7 @@ fn nested_intervals_combine_the_retained_and_radical_parts() {
             &sources,
             &radical
         )
-        .is_none()
+        .is_err()
     );
 }
 
@@ -680,9 +750,9 @@ fn nested_intervals_reject_stale_and_nonunit_radical_evidence() {
                     &constant(1, int(2)),
                     &constant(1, int(multiplier)),
                     &[],
-                    &invalid,
+                    &invalid
                 )
-                .is_none()
+                .is_err()
             );
         }
     }
@@ -855,7 +925,7 @@ fn affine_replay_checks_sources_before_tensor_substitution() {
         );
         assert!(
             dense_substitute_affinely_related_sources(tensor(&[2, 2], ints(&[0, -1, 1, 0])), &pair)
-                .is_none()
+                .is_err()
         );
     }
 }
@@ -963,33 +1033,39 @@ fn affine_replay_tensor_witnesses_must_select_the_source() {
     ] {
         for precision in [None, Some(-32)] {
             assert!(
-                dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+                dense_image_interval(
                     &identity,
                     std::slice::from_ref(&source),
-                    Some(&[Some(candidate.clone())]),
-                    precision
+                    DenseIntervalOptions {
+                        source_real_witnesses: Some(&[Some(candidate.clone())]),
+                        coefficient_precision: precision
+                    }
                 )
-                .is_none()
+                .is_err()
             );
         }
     }
     let irrational = sqrt2();
     let unresolved = sqrt(2) + unknown_zero();
-    let fallback = dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+    let fallback = dense_image_interval(
         &identity,
         std::slice::from_ref(&irrational),
-        Some(&[Some(unresolved)]),
-        None,
+        DenseIntervalOptions {
+            source_real_witnesses: Some(&[Some(unresolved)]),
+            coefficient_precision: None,
+        },
     )
     .unwrap();
     assert_eq!(fallback.lower, irrational.interval.lower);
     assert_eq!(fallback.upper, irrational.interval.upper);
     let selected = root(&[0, -1, 1], int(0), int(1));
-    let interval = dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+    let interval = dense_image_interval(
         &identity,
         &[selected],
-        Some(&[Some(int(1))]),
-        None,
+        DenseIntervalOptions {
+            source_real_witnesses: Some(&[Some(int(1))]),
+            coefficient_precision: None,
+        },
     )
     .unwrap();
     assert_equal(&interval.lower, &int(1));
@@ -1005,9 +1081,18 @@ fn affine_replay_tensor_refinement_rejects_moved_point_bounds() {
     source.interval.upper = int(2);
     let polynomial = on_axis(1, 0, ints(&[0, 1]));
     let value = tensor(&[2, 1], ints(&[0, 1]));
-    assert!(dense_tensor_interval(&value, std::slice::from_ref(&source)).is_none());
+    assert!(
+        dense_image_interval(&value, std::slice::from_ref(&source), Default::default()).is_err()
+    );
     let zero_tensor = tensor(&[1, 1], vec![int(0)]);
-    assert!(dense_tensor_interval(&zero_tensor, std::slice::from_ref(&source)).is_none());
+    assert!(
+        dense_image_interval(
+            &zero_tensor,
+            std::slice::from_ref(&source),
+            Default::default()
+        )
+        .is_err()
+    );
     assert_eq!(
         represented_tensor_ratio(
             &zero_tensor,
@@ -1397,17 +1482,19 @@ fn dense_tensor_enclosures_use_the_replayed_source_point() {
     assert!(source.has_valid_local_evidence());
     let identity = tensor(&[2, 1], ints(&[0, 1]));
     let sources = std::slice::from_ref(&source);
-    let bounds = dense_tensor_interval(&identity, sources).unwrap();
+    let bounds = dense_image_interval(&identity, sources, Default::default()).unwrap();
     assert_equal(&bounds.lower, &value);
     assert_equal(&bounds.upper, &value);
     assert!(
-        dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+        dense_image_interval(
             &identity,
             sources,
-            Some(&[Some(-value)]),
-            None,
+            DenseIntervalOptions {
+                source_real_witnesses: Some(&[Some(-value)]),
+                coefficient_precision: None
+            }
         )
-        .is_none()
+        .is_err()
     );
 }
 
@@ -1692,7 +1779,7 @@ fn affinely_related_tensor_sources_collapse() {
     assert_eq!(sources.len(), 2);
     assert_eq!(unchanged, x_plus_y);
 
-    assert!(dense_substitute_affinely_related_sources(x_plus_y, &[sqrt2()]).is_none());
+    assert!(dense_substitute_affinely_related_sources(x_plus_y, &[sqrt2()]).is_err());
 }
 
 // Vector products.
@@ -2419,8 +2506,15 @@ fn unresolved_source_enclosures_have_no_tensor_interval() {
     let unresolved = unchecked_root(ints(&[0, 1]), unknown_zero(), int(2) * unknown_zero());
     let sources = [sqrt2(), unresolved];
     // x*y + 1 and x + y.
-    assert!(dense_tensor_interval(&xy_plus_one(), &sources).is_none());
-    assert!(dense_tensor_interval(&tensor(&[2, 2, 1], ints(&[0, 1, 1, 0])), &sources).is_none());
+    assert!(dense_image_interval(&xy_plus_one(), &sources, Default::default()).is_err());
+    assert!(
+        dense_image_interval(
+            &tensor(&[2, 2, 1], ints(&[0, 1, 1, 0])),
+            &sources,
+            Default::default()
+        )
+        .is_err()
+    );
 }
 
 /// Retain the field diagnostic across formatting and conversion to the test context

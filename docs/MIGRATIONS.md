@@ -5,6 +5,47 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Dense interval results (2026-12-28)
+
+Choose the enclosure by the tensor shape. For one axis per source use
+`dense_polynomial_interval` in place of `dense_polynomial_value_interval`.
+With a trailing unit output axis use `dense_image_interval` in place of
+`dense_tensor_interval`. Both take `DenseIntervalOptions` as their last
+argument, as do `dense_positive_square_root_interval` and
+`dense_two_positive_square_root_interval`. Set the fields for outward
+rounding and scalar witnesses in place of the former precision and
+witness variants. The default keeps unrounded coefficients and uses
+each source’s own selection.
+
+These queries, `represented_tensor_nested_interval` and
+`dense_substitute_affinely_related_sources` return a `Result`.
+Propagate `StorageUnavailable` and `BudgetExhausted` before any fallback.
+A failed strict source proof can give `Predicate`. A malformed shape,
+conflicting witness or unavailable enclosure gives `Unsupported`.
+A recursive field still declines invalid inputs with `Decided(None)`
+and now preserves unresolved source replay as predicate uncertainty.
+
+```rust
+use hyperreal::Real;
+use hypersolve::{
+    AlgebraicRootRepresentation as Root, DenseIntervalOptions, DenseTensorPolynomial,
+    classification::UncertaintyReason, dense_image_interval, dense_polynomial_interval,
+};
+
+let sources = [Root::from_exact_value(&Real::from(2)).unwrap()];
+let x = DenseTensorPolynomial::try_new(vec![2], vec![Real::zero(), Real::one()]).unwrap();
+let options = DenseIntervalOptions {
+    coefficient_precision: Some(-64),
+    ..Default::default()
+};
+let bounds = dense_polynomial_interval(&x, &sources, options).unwrap();
+assert_eq!((bounds.lower, bounds.upper), (Real::from(2), Real::from(2)));
+assert_eq!(
+    dense_image_interval(&x, &sources, options),
+    Err(UncertaintyReason::Unsupported)
+);
+```
+
 ## Reading tensor image failures (2026-12-28)
 
 Check the status before using an image or its elimination count.

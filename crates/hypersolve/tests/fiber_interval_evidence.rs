@@ -626,3 +626,53 @@ fn dense_value_sources_keep_uncertainty() {
         }
     }
 }
+
+/// Unknown and refuted point equations must remain distinguishable
+/// through scalar and image boxes, affine substitution, ratio selection
+/// and admission of a recursive field. A zero grid still needs replay.
+#[test]
+fn dense_enclosures_replay_sources_before_stored_zero() {
+    use hypersolve::{
+        DenseTensorPolynomial,
+        classification::{Classification, UncertaintyReason},
+        dense_image_interval, dense_polynomial_interval, dense_substitute_affinely_related_sources,
+        recursive_quadratic_field::RecursiveQuadraticField,
+        represented_tensor_ratio,
+    };
+    let zero = DenseTensorPolynomial::try_new(vec![1], vec![Real::zero()]).unwrap();
+    let image = DenseTensorPolynomial::try_new(vec![1, 1], vec![Real::zero()]).unwrap();
+    let one = DenseTensorPolynomial::try_new(vec![1, 1], vec![Real::one()]).unwrap();
+    for (source, refuted) in replay_operands() {
+        let tuple = [source];
+        let reason = if refuted {
+            UncertaintyReason::Unsupported
+        } else {
+            UncertaintyReason::Predicate
+        };
+        assert_eq!(
+            dense_polynomial_interval(&zero, &tuple, Default::default()),
+            Err(reason)
+        );
+        assert_eq!(
+            dense_image_interval(&image, &tuple, Default::default()),
+            Err(reason)
+        );
+        assert_eq!(
+            dense_substitute_affinely_related_sources(zero.clone(), &tuple),
+            Err(reason)
+        );
+        assert_eq!(
+            represented_tensor_ratio(&image, &one, &tuple),
+            Classification::Uncertain(reason)
+        );
+        let field = RecursiveQuadraticField::base(tuple.to_vec(), zero.clone(), zero.clone());
+        if refuted {
+            assert!(matches!(field, Classification::Decided(None)));
+        } else {
+            assert!(matches!(
+                field,
+                Classification::Uncertain(UncertaintyReason::Predicate)
+            ));
+        }
+    }
+}

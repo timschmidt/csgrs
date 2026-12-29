@@ -4618,9 +4618,14 @@ fn unused_positive_radicals_do_not_block_recursive_enclosures() {
                 tiny.clone()
             })
         });
-        let interval =
-            dense_two_positive_square_root_interval(&expression, &radicands[0], &radicands[1], &[])
-                .expect("only the used positive generators need enclosures");
+        let interval = dense_two_positive_square_root_interval(
+            &expression,
+            &radicands[0],
+            &radicands[1],
+            &[],
+            Default::default(),
+        )
+        .expect("only the used positive generators need enclosures");
         let expected = Real::from(if active.is_some() { 7_i8 } else { 1_i8 });
         assert!(interval.lower == expected && interval.upper == expected);
     }
@@ -4674,8 +4679,15 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
     assert_eq!(coefficient.immediate_sign(), Some(RealSign::Positive));
     assert!(coefficient.exact_rational_normal_form().is_none());
     let polynomial = DenseTensorPolynomial::try_new(vec![1], vec![coefficient.clone()]).unwrap();
-    let interval =
-        dense_tensor_interval_with_coefficient_precision(&polynomial, &[], Some(-64)).unwrap();
+    let interval = dense_image_interval(
+        &polynomial,
+        &[],
+        DenseIntervalOptions {
+            source_real_witnesses: None,
+            coefficient_precision: Some(-64),
+        },
+    )
+    .unwrap();
 
     assert!(interval.lower.exact_rational_normal_form().is_some());
     assert!(interval.upper.exact_rational_normal_form().is_some());
@@ -4699,19 +4711,23 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
             bezier_parameter_root_representation(&BezierParameter2::Exact(value.clone())).unwrap();
         let witnesses = [Some(value.clone())];
         for source_witnesses in [None, Some(witnesses.as_slice())] {
-            let interval = hypersolve::represented_root::dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+            let interval = hypersolve::represented_root::dense_image_interval(
                 &polynomial,
                 std::slice::from_ref(&source),
-                source_witnesses,
-                Some(-64),
+                DenseIntervalOptions {
+                    source_real_witnesses: source_witnesses,
+                    coefficient_precision: Some(-64),
+                },
             )
             .unwrap();
             enclose(&interval, &expected(&value), &expected(&value));
-            let exact = hypersolve::represented_root::dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+            let exact = hypersolve::represented_root::dense_image_interval(
                 &polynomial,
                 std::slice::from_ref(&source),
-                source_witnesses,
-                None,
+                DenseIntervalOptions {
+                    source_real_witnesses: source_witnesses,
+                    coefficient_precision: None,
+                },
             )
             .unwrap();
             assert!(
@@ -4734,10 +4750,13 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
     source.interval.upper = Real::from(2_i8) * third;
     // The selected point survives widening its isolator.
     assert!(source.has_valid_local_evidence());
-    let point_image = dense_tensor_interval_with_coefficient_precision(
+    let point_image = dense_image_interval(
         &polynomial,
         std::slice::from_ref(&source),
-        Some(-64),
+        DenseIntervalOptions {
+            source_real_witnesses: None,
+            coefficient_precision: Some(-64),
+        },
     )
     .unwrap();
     assert_eq!(point_image.lower, r!(7 / 4));
@@ -4747,10 +4766,13 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
     // the explicit point witness. Now Horner evaluates the whole isolator.
     source.interval.exact_root = None;
     assert!(source.has_valid_local_evidence());
-    let interval = dense_tensor_interval_with_coefficient_precision(
+    let interval = dense_image_interval(
         &polynomial,
         std::slice::from_ref(&source),
-        Some(-64),
+        DenseIntervalOptions {
+            source_real_witnesses: None,
+            coefficient_precision: Some(-64),
+        },
     )
     .unwrap();
     enclose(
@@ -49597,8 +49619,12 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
     ];
     let nested_bounded_radical =
         crate::test_support::decided(refine_source_bounds(&signed_radical, 64));
-    let nested_bounded_numerator =
-        hypersolve::represented_root::dense_tensor_interval(&one, &nested_bounded_sources).unwrap();
+    let nested_bounded_numerator = hypersolve::represented_root::dense_image_interval(
+        &one,
+        &nested_bounded_sources,
+        Default::default(),
+    )
+    .unwrap();
     let nested_bounded_denominator =
         hypersolve::represented_root::represented_tensor_nested_interval(
             &difference,
@@ -49655,11 +49681,18 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
         crate::test_support::decided(refine_source_bounds(&first, 128)),
         crate::test_support::decided(refine_source_bounds(&second, 128)),
     ];
-    let ratio_bounded_numerator =
-        hypersolve::represented_root::dense_tensor_interval(&one, &ratio_bounded_sources).unwrap();
-    let ratio_bounded_denominator =
-        hypersolve::represented_root::dense_tensor_interval(&difference, &ratio_bounded_sources)
-            .unwrap();
+    let ratio_bounded_numerator = hypersolve::represented_root::dense_image_interval(
+        &one,
+        &ratio_bounded_sources,
+        Default::default(),
+    )
+    .unwrap();
+    let ratio_bounded_denominator = hypersolve::represented_root::dense_image_interval(
+        &difference,
+        &ratio_bounded_sources,
+        Default::default(),
+    )
+    .unwrap();
     assert!(
         ratio_bounded_numerator
             .divide(&ratio_bounded_denominator)
@@ -64474,7 +64507,7 @@ fn reduction_storage_selected_constraint() {
 
 /// The two positive-sheet expressions √2 t−1 and (√2+√8)t−3
 /// cross at 1/√2 and exclude t=1. A refused source or target
-/// selector must never supply a face sign or an exclusion.
+/// selector or interval row must never supply a face sign or an exclusion.
 #[test]
 fn point_equation_faces() {
     let scalar =
@@ -64512,6 +64545,7 @@ fn point_equation_faces() {
                 }
             };
             let stopped = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            assert_eq!(refuse_matching_row::<RealInterval, _>(2, 0, run), stopped);
             assert_eq!(
                 crate::storage::refuse_workspace_for::<AlgebraicRootRepresentation, _>(2, run),
                 stopped

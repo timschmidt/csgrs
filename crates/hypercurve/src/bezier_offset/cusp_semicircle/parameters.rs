@@ -2238,21 +2238,25 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 .refined_isolating_interval(refinement_steps, &CurveContext::STRICT)
                 .unwrap_or_else(crate::policy::projection_failure)
         ));
-        let Some(common_denominator) =
-            dense_polynomial_value_interval(&system.geometry.common_denominator, &sources)
-        else {
+        let Some(common_denominator) = decided!(optional_enclosure(dense_polynomial_interval(
+            &system.geometry.common_denominator,
+            &sources,
+            Default::default()
+        ))) else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         };
         let coordinate = |expression| {
-            dense_two_positive_square_root_interval(
+            optional_enclosure(dense_two_positive_square_root_interval(
                 expression,
                 &system.projective.first_speed_squared,
                 &system.projective.second_speed_squared,
                 &sources,
-            )?
-            .divide(&common_denominator)
+                Default::default(),
+            ))
+            .map(|interval| interval.and_then(|value| value.divide(&common_denominator)))
         };
-        let (Some(x), Some(y)) = (coordinate(point_x), coordinate(point_y)) else {
+        let (Some(x), Some(y)) = (decided!(coordinate(point_x)), decided!(coordinate(point_y)))
+        else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         };
         Classification::Decided(Aabb2::new_unchecked(

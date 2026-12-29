@@ -23,12 +23,23 @@ use crate::real_interval::{RealInterval, strict_compare_reals, strict_real_sign}
 use crate::tensor_support::*;
 use crate::*;
 
-/// Check the current local evidence for each axis before evaluating or
-/// simplifying a polynomial on a tuple of upstream-isolated roots.
-pub(crate) fn sources_replay_strictly(sources: &[AlgebraicRootRepresentation]) -> bool {
-    sources
-        .iter()
-        .all(AlgebraicRootRepresentation::has_valid_local_evidence)
+/// Replay each admitted axis in order. An interval without a point still
+/// requires upstream isolation. A strict proof that could not finish is
+/// distinct from a missing admission or a refuted payload.
+pub(crate) fn replay_tensor_sources(
+    sources: &[AlgebraicRootRepresentation],
+) -> Result<(), UncertaintyReason> {
+    for source in sources {
+        if !source.is_valid() {
+            return Err(UncertaintyReason::Unsupported);
+        }
+        match crate::algebraic::strict_root_payload_validity(source) {
+            Some(true) => {}
+            Some(false) => return Err(UncertaintyReason::Unsupported),
+            None => return Err(UncertaintyReason::Predicate),
+        }
+    }
+    Ok(())
 }
 
 /// Build a candidate interval from strictly comparable closed coordinate bounds.
@@ -487,46 +498,41 @@ pub fn represented_affine_coordinate(
     )
 }
 
-/// Enclose a tensor with one axis per selected source and a trailing unit
-/// axis. Optional binary precision requests outward dyadic rounding for the
-/// coefficients and active axes. Shape, local evidence and enclosure failures
-/// yield `None`.
-pub fn dense_tensor_interval_with_coefficient_precision(
-    polynomial: &DenseTensorPolynomial,
-    sources: &[AlgebraicRootRepresentation],
-    coefficient_precision: Option<i32>,
-) -> Option<RealInterval> {
-    dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
-        polynomial,
-        sources,
-        None,
-        coefficient_precision,
-    )
+/// Controls how a dense enclosure bounds coefficients and selected axes.
+/// The default uses unrounded arithmetic and only the roots’ own evidence.
+/// No option changes the selected roots or certifies their isolation.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DenseIntervalOptions<'a> {
+    /// Request outward dyadic bounds at this binary exponent for
+    /// coefficients and nonconstant axes. More negative means finer.
+    pub coefficient_precision: Option<i32>,
+    /// Optional scalar candidates in source order, one slot per axis.
+    /// Use a point only after strict equality with the selected root.
+    /// A conflict rejects the query. Undecided equality leaves the
+    /// original point witness or isolating bounds in force.
+    pub source_real_witnesses: Option<&'a [Option<Real>]>,
 }
 
-/// Evaluate a tensor enclosure with optional scalar witnesses for its axes.
-/// A supplied point can narrow its source interval only after strict equality
-/// with the selected root. A conflicting point yields `None`. When equality
-/// remains undecided, use the source's own replayed point witness or isolating
-/// bounds. Each source requires upstream isolation and replayable local
-/// evidence, even for a constant image.
-pub fn dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+/// Enclose a polynomial image with one axis per selected root followed
+/// by a unit output axis. The final axis takes no witness. Use
+/// [`dense_polynomial_interval`] for a tensor without that axis.
+/// The two queries share the same evidence and failure rules.
+pub fn dense_image_interval(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
-    source_real_witnesses: Option<&[Option<Real>]>,
-    coefficient_precision: Option<i32>,
-) -> Option<RealInterval> {
-    let (&1, axes) = polynomial.dimensions().split_last()? else {
-        return None;
+    options: DenseIntervalOptions<'_>,
+) -> Result<RealInterval, UncertaintyReason> {
+    let Some((&1, axes)) = polynomial.dimensions().split_last() else {
+        return Err(UncertaintyReason::Unsupported);
     };
-    dense_interval_over_axes(
-        polynomial,
-        axes,
-        sources,
-        source_real_witnesses,
-        coefficient_precision,
-    )
-    .ok()
+    dense_interval_over_axes(polynomial, axes, sources, options)
+}
+
+/// Poll after the last scalar operation so cancellation during allocation
+/// or evaluation cannot publish a completed enclosure.
+fn finish_dense_interval(interval: RealInterval) -> Result<RealInterval, UncertaintyReason> {
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    Ok(interval)
 }
 
 /// Evaluate the polynomial on its borrowed parameter dimensions in row-major order.
@@ -539,15 +545,19 @@ fn dense_interval_over_axes(
     polynomial: &DenseTensorPolynomial,
     dimensions: &[usize],
     sources: &[AlgebraicRootRepresentation],
-    source_real_witnesses: Option<&[Option<Real>]>,
-    coefficient_precision: Option<i32>,
+    options: DenseIntervalOptions<'_>,
 ) -> Result<RealInterval, UncertaintyReason> {
+    let DenseIntervalOptions {
+        source_real_witnesses,
+        coefficient_precision,
+    } = options;
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
     if dimensions.len() != sources.len()
         || source_real_witnesses.is_some_and(|witnesses| witnesses.len() != sources.len())
-        || !sources_replay_strictly(sources)
     {
         return Err(UncertaintyReason::Unsupported);
     }
+    replay_tensor_sources(sources)?;
     let stored_zero = dense_tensor_is_stored_zero(polynomial);
     let count = if stored_zero { 0 } else { sources.len() };
     let mut source_intervals = crate::integer_interpolation::reserved_row(count)
@@ -597,7 +607,7 @@ fn dense_interval_over_axes(
         source_intervals.push(interval);
     }
     if stored_zero {
-        return Ok(RealInterval {
+        return finish_dense_interval(RealInterval {
             lower: Real::zero(),
             upper: Real::zero(),
         });
@@ -675,15 +685,7 @@ fn dense_interval_over_axes(
         0,
     )
     .ok_or(UncertaintyReason::Unsupported)
-}
-
-/// Evaluate the tensor on its source isolators with exact interval arithmetic
-/// and unrounded coefficients. The final axis must have dimension one.
-pub fn dense_tensor_interval(
-    polynomial: &DenseTensorPolynomial,
-    sources: &[AlgebraicRootRepresentation],
-) -> Option<RealInterval> {
-    dense_tensor_interval_with_coefficient_precision(polynomial, sources, None)
+    .and_then(finish_dense_interval)
 }
 
 /// Tighten an upstream singleton isolator by at most `refinement_steps`
@@ -767,15 +769,8 @@ fn dense_value_relation(
     if rank != sources.len() + 1 || polynomial.dimensions().last() != Some(&1) {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
-    for source in sources {
-        if !source.is_valid() {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
-        match crate::algebraic::strict_root_payload_validity(source) {
-            Some(true) => {}
-            Some(false) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-            None => return Classification::Uncertain(UncertaintyReason::Predicate),
-        }
+    if let Err(reason) = replay_tensor_sources(sources) {
+        return Classification::Uncertain(reason);
     }
     let relation =
         DenseTensorPolynomial::from_axis_polynomial(rank, rank - 1, &[Real::zero(), Real::one()])
@@ -786,25 +781,15 @@ fn dense_value_relation(
     }
 }
 
-/// Bound a value with a validated trailing unit axis. A missing numerical
-/// enclosure allows a finer attempt. Resource denial ends the current one.
-fn dense_value_enclosure(
-    polynomial: &DenseTensorPolynomial,
-    sources: &[AlgebraicRootRepresentation],
-    precision: Option<i32>,
+/// Preserve a failed replay or resource denial. With an already
+/// admitted tuple, missing numerical bounds permit another refinement.
+fn optional_dense_interval(
+    interval: Result<RealInterval, UncertaintyReason>,
 ) -> Classification<Option<RealInterval>> {
-    match dense_interval_over_axes(
-        polynomial,
-        &polynomial.dimensions()[..sources.len()],
-        sources,
-        None,
-        precision,
-    ) {
+    match interval {
         Ok(bounds) => Classification::Decided(Some(bounds)),
-        Err(
-            reason @ (UncertaintyReason::StorageUnavailable | UncertaintyReason::BudgetExhausted),
-        ) => Classification::Uncertain(reason),
-        Err(_) => Classification::Decided(None),
+        Err(UncertaintyReason::Unsupported) => Classification::Decided(None),
+        Err(reason) => Classification::Uncertain(reason),
     }
 }
 
@@ -816,11 +801,14 @@ fn represented_dense_value_with_optional_coefficient_precision(
     coefficient_precision: Option<i32>,
 ) -> Classification<AlgebraicRootRepresentation> {
     let relation = crate::decided!(dense_value_relation(polynomial, sources));
-    let Some(interval) = crate::decided!(dense_value_enclosure(
+    let Some(interval) = crate::decided!(optional_dense_interval(dense_image_interval(
         polynomial,
         sources,
-        coefficient_precision
-    )) else {
+        DenseIntervalOptions {
+            coefficient_precision,
+            ..Default::default()
+        }
+    ))) else {
         return Classification::Uncertain(UncertaintyReason::Predicate);
     };
     #[cfg(test)]
@@ -895,7 +883,16 @@ pub fn represented_dense_value_refined(
         0,
         256,
         "represented-dense-image-separation",
-        |refined, _, precision| dense_value_enclosure(polynomial, refined, Some(precision)),
+        |refined, _, precision| {
+            optional_dense_interval(dense_image_interval(
+                polynomial,
+                refined,
+                DenseIntervalOptions {
+                    coefficient_precision: Some(precision),
+                    ..Default::default()
+                },
+            ))
+        },
     )
 }
 
@@ -1049,22 +1046,27 @@ fn build_tensor_coordinates(
 /// Enclose A + B·r over the selected source intervals and the signed radical interval.
 /// Both tensors need a trailing unit output axis. All inputs need valid local root
 /// evidence, including r when B vanishes. This interval operation takes no discriminant.
+/// Failures follow [`dense_image_interval`]. A missing product gives `Unsupported`.
 pub fn represented_tensor_nested_interval(
     retained: &DenseTensorPolynomial,
     candidate: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
     signed_radical: &AlgebraicRootRepresentation,
-) -> Option<RealInterval> {
-    if !signed_radical.has_valid_local_evidence() {
-        return None;
-    }
-    let retained = dense_tensor_interval(retained, sources)?;
-    let candidate = dense_tensor_interval(candidate, sources)?;
+) -> Result<RealInterval, UncertaintyReason> {
+    replay_tensor_sources(std::slice::from_ref(signed_radical))?;
+    let retained = dense_image_interval(retained, sources, Default::default())?;
+    let candidate = dense_image_interval(candidate, sources, Default::default())?;
     let radical = RealInterval {
         lower: signed_radical.interval.lower.clone(),
         upper: signed_radical.interval.upper.clone(),
     };
-    Some(retained.add(&candidate.multiply(&radical)?))
+    finish_dense_interval(
+        retained.add(
+            &candidate
+                .multiply(&radical)
+                .ok_or(UncertaintyReason::Unsupported)?,
+        ),
+    )
 }
 
 /// Exact represented tensor nested value refined over represented algebraic roots.
@@ -1110,7 +1112,7 @@ fn represented_tensor_nested_value_refined(
         |refined_sources, refinement_steps, _| {
             let refined_radical =
                 crate::decided!(refine_source_bounds(signed_radical, refinement_steps));
-            Classification::Decided(represented_tensor_nested_interval(
+            optional_dense_interval(represented_tensor_nested_interval(
                 retained,
                 candidate,
                 refined_sources,
@@ -1650,17 +1652,6 @@ pub fn represented_quarter_turns(
     )
 }
 
-/// Collapses affine-related selected tensor axes before quotient reduction
-/// or image projection, preserving their root correlation. Rank mismatch,
-/// failed local evidence replay, unavailable proof storage or an
-/// unrepresentable substitution yields `None`.
-pub fn dense_substitute_affinely_related_sources(
-    polynomial: DenseTensorPolynomial,
-    sources: &[AlgebraicRootRepresentation],
-) -> Option<(DenseTensorPolynomial, Vec<AlgebraicRootRepresentation>)> {
-    collapse_tensor_sources(polynomial, sources).ok()
-}
-
 /// Copy the selected axes, optionally appending one radical. Reserve
 /// the complete list before retaining the equations and their provenance.
 fn tensor_source_list(
@@ -1677,18 +1668,22 @@ fn tensor_source_list(
     Ok(axes)
 }
 
-/// Preserve resource failures across strict comparison and affine
-/// substitution. The ordered pair scan always supplies distinct live
-/// indices, so only storage can prevent expansion of a proved relation.
-fn collapse_tensor_sources(
+/// Substitute proven affine relations in the ordered source tuple before
+/// projection. Preserve the retained root and its correlation with every
+/// removed axis. Missing or disproved evidence and wrong rank give
+/// `Unsupported`. Unresolved source evidence gives `Predicate`. Work or
+/// storage denial stops comparison and substitution without a partial basis.
+pub fn dense_substitute_affinely_related_sources(
     mut polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Result<(DenseTensorPolynomial, Vec<AlgebraicRootRepresentation>), UncertaintyReason> {
-    let valid = polynomial.dimensions().len() == sources.len() && sources_replay_strictly(sources);
+    let replay = if polynomial.dimensions().len() == sources.len() {
+        replay_tensor_sources(sources)
+    } else {
+        Err(UncertaintyReason::Unsupported)
+    };
     crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
-    if !valid {
-        return Err(UncertaintyReason::Unsupported);
-    }
+    replay?;
     let mut sources = tensor_source_list(sources, None)?;
     'next_relation: loop {
         for retained in 0..sources.len() {
@@ -1716,6 +1711,7 @@ fn collapse_tensor_sources(
         }
         break;
     }
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
     Ok((polynomial, sources))
 }
 
@@ -1755,52 +1751,41 @@ pub fn dense_strict_interval_sign(value: &RealInterval) -> Option<RealSign> {
     }
 }
 
-/// Enclose a polynomial with one tensor axis per selected root, using its isolator
-/// or exact point witness. The evaluation borrows the stored coefficients. Invalid
-/// rank, unreplayable root evidence, refused interval storage or inconclusive
-/// arithmetic can yield `None`. A missing box supplies no sign information.
-pub fn dense_polynomial_value_interval(
+/// Enclose a polynomial with exactly one tensor axis per selected root.
+/// Use the empty tuple for a rank-zero scalar. The caller proves each
+/// source isolator. Replay checks local evidence even for a stored zero.
+/// Horner evaluation borrows the coefficient grid. A nonzero grid needs
+/// one interval per axis in addition to scalar arithmetic storage.
+///
+/// An incompatible shape, conflicting witness, refuted source or missing
+/// arithmetic bound gives `Unsupported`. Unresolved source replay gives
+/// `Predicate`. Refused interval storage gives `StorageUnavailable` and
+/// denied work gives `BudgetExhausted`. A failed query supplies no sign.
+pub fn dense_polynomial_interval(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
-) -> Option<RealInterval> {
-    dense_interval_over_axes(polynomial, polynomial.dimensions(), sources, None, None).ok()
-}
-
-/// Enclose the polynomial with coefficients and active source axes rounded outward
-/// at `coefficient_precision`. As in [`dense_polynomial_value_interval`], `None`
-/// leaves the reason for the missing enclosure unspecified.
-pub fn dense_polynomial_value_interval_with_coefficient_precision(
-    polynomial: &DenseTensorPolynomial,
-    sources: &[AlgebraicRootRepresentation],
-    coefficient_precision: i32,
-) -> Option<RealInterval> {
-    dense_interval_over_axes(
-        polynomial,
-        polynomial.dimensions(),
-        sources,
-        None,
-        Some(coefficient_precision),
-    )
-    .ok()
+    options: DenseIntervalOptions<'_>,
+) -> Result<RealInterval, UncertaintyReason> {
+    dense_interval_over_axes(polynomial, polynomial.dimensions(), sources, options)
 }
 
 /// Encloses a two-radical expression on its positive square-root branches at
 /// a represented root tuple, with optional real witnesses for the sources and
-/// outward coefficient rounding at `coefficient_precision`. The caller supplies
+/// outward rounding as in [`dense_polynomial_interval`]. The caller supplies
 /// real radical generators. All coefficient and radicand ranks must match
 /// the source count. Stored-zero terms need no generator enclosure, and
 /// a box straddling zero encloses the nonnegative part of a used radicand.
 /// A returned box alone therefore does not establish the radicands’ domain.
 /// Refused source interval storage yields [`UncertaintyReason::StorageUnavailable`].
 /// Incompatible ranks, conflicting evidence or unavailable arithmetic
-/// yield [`UncertaintyReason::Unsupported`]. Neither establishes a sign.
-pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
+/// yield [`UncertaintyReason::Unsupported`]. Source replay and work denial
+/// follow [`dense_polynomial_interval`].
+pub fn dense_two_positive_square_root_interval(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
     second_speed_squared: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
-    source_real_witnesses: Option<&[Option<Real>]>,
-    coefficient_precision: Option<i32>,
+    options: DenseIntervalOptions<'_>,
 ) -> Result<RealInterval, UncertaintyReason> {
     // An inactive term can skip arithmetic, but still belongs to this tuple’s ring.
     if [
@@ -1815,15 +1800,7 @@ pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
     {
         return Err(UncertaintyReason::Unsupported);
     }
-    let interval = |polynomial: &DenseTensorPolynomial| {
-        dense_interval_over_axes(
-            polynomial,
-            polynomial.dimensions(),
-            sources,
-            source_real_witnesses,
-            coefficient_precision,
-        )
-    };
+    let interval = |polynomial| dense_polynomial_interval(polynomial, sources, options);
     let radicands = [first_speed_squared, second_speed_squared];
     let mut roots: [Option<RealInterval>; 2] = [None, None];
     let mut value = interval(&expression.rational)?;
@@ -1842,7 +1819,7 @@ pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
                     Some(root) => root,
                     None => roots[index].insert(
                         interval(radicand)?
-                            .nonnegative_square_root(coefficient_precision)
+                            .nonnegative_square_root(options.coefficient_precision)
                             .ok_or(UncertaintyReason::Unsupported)?,
                     ),
                 };
@@ -1851,62 +1828,32 @@ pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
         }
         value = value.add(&term);
     }
-    Ok(value)
+    finish_dense_interval(value)
 }
 
-/// Encloses a two-radical expression on its positive square-root branches at
-/// a represented root tuple. As in
-/// [`dense_two_positive_square_root_interval_with_coefficient_precision`],
-/// this enclosure assumes real generators and skips stored-zero terms.
-/// This optional box omits the failure reason, including storage refusal.
-pub fn dense_two_positive_square_root_interval(
-    expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
-    first_speed_squared: &DenseTensorPolynomial,
-    second_speed_squared: &DenseTensorPolynomial,
-    sources: &[AlgebraicRootRepresentation],
-) -> Option<RealInterval> {
-    dense_two_positive_square_root_interval_with_coefficient_precision(
-        expression,
-        first_speed_squared,
-        second_speed_squared,
-        sources,
-        None,
-        None,
-    )
-    .ok()
-}
-
-/// Encloses `rational + radical*sqrt(radicand)` on the positive branch at a
-/// represented root tuple, rounding coefficients outward at the given precision.
-fn dense_positive_square_root_interval_with_coefficient_precision(
-    rational: &DenseTensorPolynomial,
-    radical: &DenseTensorPolynomial,
-    radicand: &DenseTensorPolynomial,
-    sources: &[AlgebraicRootRepresentation],
-    coefficient_precision: Option<i32>,
-) -> Option<RealInterval> {
-    let interval = |polynomial: &DenseTensorPolynomial| match coefficient_precision {
-        Some(precision) => dense_polynomial_value_interval_with_coefficient_precision(
-            polynomial, sources, precision,
-        ),
-        None => dense_polynomial_value_interval(polynomial, sources),
-    };
-    let speed = interval(radicand)?.nonnegative_square_root(coefficient_precision)?;
-    Some(interval(rational)?.add(&interval(radical)?.multiply(&speed)?))
-}
-
-/// Encloses `rational + radical*sqrt(radicand)` on the positive branch at a
-/// represented root tuple. A radicand box crossing zero uses its nonnegative
-/// portion. Use [`dense_positive_square_root_sum_sign`] when the sign decision
-/// also needs to establish the real domain at the selected point.
+/// Enclose `rational + radical * sqrt(radicand)` on the positive branch.
+/// The three tensors use [`dense_polynomial_interval`] with the same
+/// source order, bounds and failure rules. A box straddling zero uses
+/// its nonnegative part. This does not prove the real domain at the
+/// selected tuple. Use [`dense_positive_square_root_sum_sign`] for that
+/// decision. A missing real square root or product gives `Unsupported`.
 pub fn dense_positive_square_root_interval(
     rational: &DenseTensorPolynomial,
     radical: &DenseTensorPolynomial,
     radicand: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
-) -> Option<RealInterval> {
-    dense_positive_square_root_interval_with_coefficient_precision(
-        rational, radical, radicand, sources, None,
+    options: DenseIntervalOptions<'_>,
+) -> Result<RealInterval, UncertaintyReason> {
+    let interval = |polynomial| dense_polynomial_interval(polynomial, sources, options);
+    let speed = interval(radicand)?
+        .nonnegative_square_root(options.coefficient_precision)
+        .ok_or(UncertaintyReason::Unsupported)?;
+    finish_dense_interval(
+        interval(rational)?.add(
+            &interval(radical)?
+                .multiply(&speed)
+                .ok_or(UncertaintyReason::Unsupported)?,
+        ),
     )
 }
 
@@ -1998,7 +1945,7 @@ pub fn represented_policy_sign(
 /// `APPROXIMATE_512` operation stops at 512 refinement steps, where it either
 /// consumes the approximate terminal or, inside a strict pass, reports the
 /// sign as undecided for the outer replay. A refused two-root proof
-/// table or image comparison stops before further refinement, a global
+/// table, enclosure row or image comparison stops before further refinement, a global
 /// image fallback or a terminal sign.
 pub fn dense_tuple_sign_by_refinement(
     polynomial: &DenseTensorPolynomial,
@@ -2011,9 +1958,11 @@ pub fn dense_tuple_sign_by_refinement(
     }
     if polynomial.dimensions().len() != sources.len()
         || value.dimensions().split_last() != Some((&1, polynomial.dimensions()))
-        || !sources_replay_strictly(sources)
     {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
+    }
+    if let Err(reason) = replay_tensor_sources(sources) {
+        return Classification::Uncertain(reason);
     }
     // Both representations drive decisions. Copies from the normal lifting
     // path agree structurally. Independently built coefficients may need a
@@ -2043,11 +1992,14 @@ pub fn dense_tuple_sign_by_refinement(
             refinement_steps *= 2;
             continue;
         }
-        let enclosure = dense_tensor_interval_with_coefficient_precision(
+        let enclosure = crate::decided!(optional_dense_interval(dense_image_interval(
             value,
             &refined,
-            Some(coefficient_precision),
-        );
+            DenseIntervalOptions {
+                coefficient_precision: Some(coefficient_precision),
+                ..Default::default()
+            },
+        )));
         if let Some(sign) = enclosure.as_ref().and_then(dense_strict_interval_sign) {
             return Classification::Decided(sign);
         }
@@ -2227,7 +2179,8 @@ fn validate_nested_radical(
 /// its squared equation at the supplied sources. A proved mismatch returns
 /// `Unsupported`, and an unresolved relation cannot select a quotient. If verifying
 /// the squared relation cannot reserve the residual, reduction rows or
-/// unit output axis, the result carries `StorageUnavailable`. An exhausted shared work
+/// unit output axis, or either quotient enclosure cannot reserve its source intervals,
+/// the result carries `StorageUnavailable`. An exhausted shared work
 /// budget takes precedence. The same inputs can be retried.
 pub fn represented_tensor_nested_ratio(
     numerator_retained: &DenseTensorPolynomial,
@@ -2241,8 +2194,10 @@ pub fn represented_tensor_nested_ratio(
     if crate::work_budget::exhaustion().is_some() {
         return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
     }
-    if !sources_replay_strictly(sources) || !signed_radical.has_valid_local_evidence() {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    if let Err(reason) = replay_tensor_sources(sources)
+        .and_then(|()| replay_tensor_sources(std::slice::from_ref(signed_radical)))
+    {
+        return Classification::Uncertain(reason);
     }
     let rank = sources.len() + 1;
     if [
@@ -2325,18 +2280,18 @@ pub fn represented_tensor_nested_ratio(
         let refined_radical =
             crate::decided!(refine_source_bounds(signed_radical, refinement_steps));
         let (Some(numerator), Some(denominator)) = (
-            represented_tensor_nested_interval(
+            crate::decided!(optional_dense_interval(represented_tensor_nested_interval(
                 numerator_retained,
                 numerator_candidate,
                 &refined_sources,
-                &refined_radical,
-            ),
-            represented_tensor_nested_interval(
+                &refined_radical
+            ))),
+            crate::decided!(optional_dense_interval(represented_tensor_nested_interval(
                 denominator_retained,
                 denominator_candidate,
                 &refined_sources,
-                &refined_radical,
-            ),
+                &refined_radical
+            ))),
         ) else {
             continue;
         };
@@ -2381,21 +2336,27 @@ pub fn represented_tensor_nested_ratio(
         |refined_sources, refinement_steps, _| {
             let refined_radical =
                 crate::decided!(refine_source_bounds(signed_radical, refinement_steps));
-            Classification::Decided((|| {
-                let numerator = represented_tensor_nested_interval(
+            let Some(numerator) =
+                crate::decided!(optional_dense_interval(represented_tensor_nested_interval(
                     numerator_retained,
                     numerator_candidate,
                     refined_sources,
-                    &refined_radical,
-                )?;
-                let denominator = represented_tensor_nested_interval(
+                    &refined_radical
+                )))
+            else {
+                return Classification::Decided(None);
+            };
+            let Some(denominator) =
+                crate::decided!(optional_dense_interval(represented_tensor_nested_interval(
                     denominator_retained,
                     denominator_candidate,
                     refined_sources,
-                    &refined_radical,
-                )?;
-                numerator.divide(&denominator)
-            })())
+                    &refined_radical
+                )))
+            else {
+                return Classification::Decided(None);
+            };
+            Classification::Decided(numerator.divide(&denominator))
         },
     )
 }
@@ -2448,7 +2409,7 @@ fn reduced_tensor_ratio_rows(
 /// shortcut. The product in `denominator * z - numerator` observes the
 /// coefficient bit limit. Its refusal gives `BudgetExhausted`. A failed
 /// reservation for a GCD input, quotient, common factor, output axis,
-/// product or padded difference gives `StorageUnavailable`. Scalar
+/// product, padded difference or source interval row gives `StorageUnavailable`. Scalar
 /// arithmetic and normalization can still allocate independently.
 pub fn represented_tensor_ratio(
     numerator: &DenseTensorPolynomial,
@@ -2458,8 +2419,8 @@ pub fn represented_tensor_ratio(
     if crate::work_budget::exhaustion().is_some() {
         return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
     }
-    if !sources_replay_strictly(sources) {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    if let Err(reason) = replay_tensor_sources(sources) {
+        return Classification::Uncertain(reason);
     }
     let rank = sources.len() + 1;
     if [numerator, denominator].into_iter().any(|polynomial| {
@@ -2546,8 +2507,16 @@ pub fn represented_tensor_ratio(
     for refinement_steps in [0, 4, 8, 16, 32, 64, 128] {
         let refined_sources = crate::decided!(refine_source_tuple(sources, refinement_steps));
         let (Some(numerator), Some(denominator)) = (
-            dense_tensor_interval(numerator, &refined_sources),
-            dense_tensor_interval(denominator, &refined_sources),
+            crate::decided!(optional_dense_interval(dense_image_interval(
+                numerator,
+                &refined_sources,
+                Default::default()
+            ))),
+            crate::decided!(optional_dense_interval(dense_image_interval(
+                denominator,
+                &refined_sources,
+                Default::default()
+            ))),
         ) else {
             continue;
         };
@@ -2577,11 +2546,21 @@ pub fn represented_tensor_ratio(
         128,
         "represented-ratio-image-separation",
         |refined_sources, _, _| {
-            Classification::Decided((|| {
-                let numerator = dense_tensor_interval(numerator, refined_sources)?;
-                let denominator = dense_tensor_interval(denominator, refined_sources)?;
-                numerator.divide(&denominator)
-            })())
+            let Some(numerator) = crate::decided!(optional_dense_interval(dense_image_interval(
+                numerator,
+                refined_sources,
+                Default::default()
+            ))) else {
+                return Classification::Decided(None);
+            };
+            let Some(denominator) = crate::decided!(optional_dense_interval(dense_image_interval(
+                denominator,
+                refined_sources,
+                Default::default()
+            ))) else {
+                return Classification::Decided(None);
+            };
+            Classification::Decided(numerator.divide(&denominator))
         },
     )
 }
@@ -2923,7 +2902,8 @@ pub fn dense_polynomial_tuple_sign_owned<C: SelectedAlgebraContext>(
             UncertaintyReason::BudgetExhausted,
         ));
     }
-    let (polynomial, sources) = match collapse_tensor_sources(polynomial, sources) {
+    let (polynomial, sources) = match dense_substitute_affinely_related_sources(polynomial, sources)
+    {
         Ok(collapse) => collapse,
         Err(reason) => return Ok(Classification::Uncertain(reason)),
     };
@@ -3045,9 +3025,16 @@ fn real_radicand_is_zero<C: SelectedAlgebraContext>(
             UncertaintyReason::BudgetExhausted,
         ));
     }
-    let sign = match dense_polynomial_value_interval(radicand, sources)
-        .as_ref()
-        .and_then(dense_strict_interval_sign)
+    let sign = match crate::decided!(
+        optional_dense_interval(dense_polynomial_interval(
+            radicand,
+            sources,
+            Default::default()
+        )),
+        Ok
+    )
+    .as_ref()
+    .and_then(dense_strict_interval_sign)
     {
         Some(sign) => Classification::Decided(sign),
         None => policy.strict_predicate_pass(|| {
