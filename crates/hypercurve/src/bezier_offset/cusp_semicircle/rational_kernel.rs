@@ -3883,7 +3883,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 };
             let parameter_cache = BezierAlgebraicCuspSemicircleParameterCache2::default();
             for (other_parameter, cusp_parameter) in retained_parameters {
-                parameter_cache.retain_cusp_parameter(other_parameter, &cusp_parameter, policy);
+                parameter_cache.retain_cusp_parameter(other_parameter, &cusp_parameter, policy)?;
             }
             Some(BezierAlgebraicCuspSemicircleRationalParameterMap2 {
                 data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {

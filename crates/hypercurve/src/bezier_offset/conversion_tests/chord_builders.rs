@@ -523,26 +523,6 @@ fn parallel_replays_support() {
     }
 }
 
-/// Refuse a new image slot and then cancel at the same growth request.
-/// The caller checks that no image was installed before retrying.
-fn interrupt_image_growth<T, R>(mut image: impl FnMut() -> CurveResult<R>) {
-    use hypersolve::work_budget::{WorkBudget, WorkKind, with_cancellable_budget};
-    assert!(matches!(
-        crate::storage::interrupt_growth::<T, _>(0, None, &mut image),
-        Err(CurveError::StorageUnavailable)
-    ));
-    let token = crate::CancellationToken::new();
-    let stop = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
-        assert!(matches!(
-            crate::storage::interrupt_growth::<T, _>(0, Some(token.clone()), image),
-            Err(CurveError::UncertainFiniteCurveProjection {
-                reason: UncertaintyReason::BudgetExhausted
-            })
-        ));
-    });
-    assert_eq!(stop.result.unwrap_err().kind(), WorkKind::Cancellation);
-}
-
 /// The image of the eastward chord from (−3,1) to (3,1) has
 /// endpoints (5,1) and (−1,1). Refusal must precede cache insertion.
 #[test]
@@ -551,7 +531,7 @@ fn similarity_chord_growth() {
     let transform = reflect(2);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
-        interrupt_image_growth::<(BezierAlgebraicChord2, BezierAlgebraicChord2), _>(|| {
+        interrupt_cache_growth::<(BezierAlgebraicChord2, BezierAlgebraicChord2), _>(|| {
             crate::storage::require_slots(cache.chord(&source, &transform, &policy)?)
         });
         assert!(cache.chords.is_empty());
@@ -570,12 +550,12 @@ fn similarity_frame_growth() {
     let source = synthetic_independent_unit_cusp_semicircle(&strict);
     let transform = reflect(5);
     let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
-    interrupt_image_growth::<(BezierSelectedCircleFrame2, BezierSelectedCircleFrame2), _>(|| {
+    interrupt_cache_growth::<(BezierSelectedCircleFrame2, BezierSelectedCircleFrame2), _>(|| {
         cache.semicircle(&source, &transform)
     });
     assert!(cache.frames.is_empty());
     assert!(cache.semicircles.is_empty());
-    interrupt_image_growth::<
+    interrupt_cache_growth::<
         (
             BezierAlgebraicCuspSemicircle2,
             BezierAlgebraicCuspSemicircle2,
@@ -620,7 +600,7 @@ fn similarity_overlap_growth() {
         Err(CurveError::StorageUnavailable)
     ));
     assert!(cache.overlaps.is_empty());
-    interrupt_image_growth::<
+    interrupt_cache_growth::<
         (
             BezierAlgebraicCuspSemicirclePairOverlap2,
             BezierAlgebraicCuspSemicirclePairOverlap2,
@@ -645,7 +625,7 @@ fn similarity_mapped_growth() {
     let cut = map.first_contact_parameter(&contact);
     let transform = reflect(0);
     let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
-    interrupt_image_growth::<
+    interrupt_cache_growth::<
         (
             Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
             BezierAlgebraicCuspSemicircle2,

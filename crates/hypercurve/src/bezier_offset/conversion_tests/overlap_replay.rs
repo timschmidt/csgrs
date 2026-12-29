@@ -32,7 +32,8 @@ fn inverse_cache_separates_opposite_charts() {
         let complement = CurveParameter2::from(r!(2 / 3));
         for (a, b) in [(&forward, &reversed), (&reversed, &forward)] {
             let cut = decided_ok(a.cusp_parameter_for_other(&t, &policy));
-            a.retain_inverse_authority(&Classification::Decided(t.clone()), &cut, &policy);
+            a.retain_inverse_authority(&Classification::Decided(t.clone()), &cut, &policy)
+                .unwrap();
             let other = decided_ok(b.cusp_parameter_for_other(&t, &policy));
             assert_eq!(
                 decided_ok(a.other_parameter_for_cusp(&other, &policy)),
@@ -122,11 +123,9 @@ fn overlap_refusal_precedes_endpoint_and_cached_inverse() {
         for parameter in [r!(0), r!(1 / 3), r!(1)] {
             let other = CurveParameter2::from(parameter);
             let cut = decided_ok(overlap.cusp_parameter_for_other(&other, &policy));
-            overlap.retain_inverse_authority(
-                &Classification::Decided(other.clone()),
-                &cut,
-                &policy,
-            );
+            overlap
+                .retain_inverse_authority(&Classification::Decided(other.clone()), &cut, &policy)
+                .unwrap();
             let denied = with_budget(WorkBudget::ZERO, || {
                 consume(WorkKind::RootRefinement, 1).unwrap_err();
                 assert!(matches!(
@@ -1059,4 +1058,189 @@ fn full_pair_singleton_observes_denial_and_retry() {
         decided_ok(result.into_unverified()),
         Some([half.clone(), half])
     );
+}
+
+/// At t = 1/3 on the inward unit parallel of the radius-two
+/// quarter the semicircle coordinate t/(1+t) is 1/4. Neither a
+/// refused vector slot nor cancellation during growth may warm it.
+#[test]
+fn mapped_cache_scalar_growth() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (_, _, overlap) = general_analytic_circle_overlap(&policy);
+        let cut = decided_ok(overlap.cusp_parameter_for_other(&r!(1 / 3).into(), &policy));
+        let query = || cut.scalar_value(&policy);
+        interrupt_cache_growth::<BezierAlgebraicCuspSemicircleParameterCacheEntry2, _>(query);
+        assert_eq!(decided_ok(query()), Some(r!(1 / 4)));
+        assert_eq!(decided_ok(query()), Some(r!(1 / 4)));
+    }
+}
+
+/// A qualified scalar needs its own box. Its refusal must leave
+/// the same source available for an independent strict evaluation.
+#[test]
+fn mapped_cache_scalar_box() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let (_, _, overlap) = general_analytic_circle_overlap(&policy);
+    let cut = decided_ok(overlap.cusp_parameter_for_other(&r!(1 / 2).into(), &policy));
+    let query = || {
+        qualified_observation(|| {
+            policy.observe_approximate_512();
+            cut.scalar_value(&policy)
+        })
+    };
+    assert!(matches!(
+        crate::storage::refuse_box_for::<Option<Real>, _>(query),
+        Err(CurveError::StorageUnavailable)
+    ));
+    assert_eq!(decided_ok(query()), Some(r!(1 / 3)));
+    assert_eq!(
+        decided_ok(cut.scalar_value(&CurveContext::STRICT)),
+        Some(r!(1 / 3))
+    );
+}
+
+/// Bisection on the semicircle reaches the exact dyadic coordinate
+/// 1/4 after two steps. A refused bracket must leave no resume point.
+#[test]
+fn mapped_cache_bracket_publication() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (_, _, overlap) = general_analytic_circle_overlap(&policy);
+        let cut = decided_ok(overlap.cusp_parameter_for_other(&r!(1 / 3).into(), &policy));
+        let query = || cut.parameter_bracket(2, &policy);
+        assert!(matches!(
+            crate::storage::refuse_box_for::<BezierAlgebraicCuspSemicircleCachedParameterBracket2, _>(
+                query
+            ),
+            Err(CurveError::StorageUnavailable)
+        ));
+        interrupt_cache_growth::<BezierAlgebraicCuspSemicircleParameterCacheEntry2, _>(query);
+        for steps in [2, 1, 5] {
+            let BezierAlgebraicCuspSemicircleParameterBracket2::Exact(value) =
+                decided_ok(cut.parameter_bracket(steps, &policy))
+            else {
+                panic!("dyadic cut")
+            };
+            assert_eq!(value, r!(1 / 4));
+        }
+    }
+}
+
+/// Store the inverse in the original chart. Failure cannot install
+/// a weak witness. Once it expires the exact correlation survives.
+#[test]
+fn mapped_cache_inverse_growth() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (_, _, overlap) = general_analytic_circle_overlap(&policy);
+        let BezierAlgebraicCuspSemicircleMappedOverlapMap2::Parallel(map) = &overlap.parameter_map
+        else {
+            panic!("analytic quarter")
+        };
+        let cache = &map.data.parameter_cache;
+        let t = CurveParameter2::from(r!(1 / 3));
+        let cut = decided_ok(overlap.cusp_parameter_for_other(&t, &policy));
+        let target = Classification::Decided(t.clone());
+        let retain = || overlap.retain_inverse_authority(&target, &cut, &policy);
+        interrupt_cache_growth::<BezierAlgebraicCuspSemicircleParameterCacheEntry2, _>(retain);
+        assert!(cache.retained_cusp_parameter(&t, &policy).is_none());
+        retain().unwrap();
+        assert!(
+            decided_ok(overlap.cusp_parameter_for_other(&t, &policy)).shares_exact_evidence(&cut)
+        );
+        drop(cut);
+        assert!(matches!(
+            cache.retained_cusp_parameter(&t, &policy),
+            Some(None)
+        ));
+        let replay = decided_ok(overlap.cusp_parameter_for_other(&t, &policy));
+        assert_eq!(decided_ok(replay.scalar_value(&policy)), Some(r!(1 / 4)));
+    }
+}
+
+/// The inverse key for the reversed quarter is 1−√(1/2).
+/// Losing the three-term pullback to storage refusal must stop
+/// publication even though an unsupported key may skip caching.
+#[test]
+fn mapped_cache_reversed_key_refusal() {
+    let policy = CurveContext::STRICT;
+    let (_, _, overlap) = general_analytic_circle_overlap(&policy);
+    let reversed = reversed_quarter(&overlap);
+    let t = region_parameter(algebraic_parameter(vec![
+        r!(-1 / 2),
+        Real::zero(),
+        Real::one(),
+    ]));
+    let cut = decided_ok(reversed.cusp_parameter_for_other(&t, &policy));
+    let target = Classification::Decided(t.clone());
+    let retain = || reversed.retain_inverse_authority(&target, &cut, &policy);
+    assert!(matches!(
+        crate::storage::refuse_workspace_for::<Real, _>(3, retain),
+        Err(CurveError::StorageUnavailable)
+    ));
+    retain().unwrap();
+    let original = t.unit_complement().unwrap().unwrap();
+    assert!(
+        decided_ok(overlap.cusp_parameter_for_other(&original, &policy))
+            .shares_exact_evidence(&cut)
+    );
+}
+
+/// Workers may publish a certified or qualified inverse for the same
+/// analytic visit. Either order must leave the certified proof usable.
+/// A denied attempt to replace it cannot change that proof.
+#[test]
+fn mapped_cache_shared_inverse() {
+    let strict = CurveContext::STRICT;
+    let permit = CurveContext::APPROXIMATE_512;
+    let (_, _, overlap) = general_analytic_circle_overlap(&strict);
+    let key = CurveParameter2::from(r!(1 / 3));
+    let cut = decided_ok(overlap.cusp_parameter_for_other(&key, &strict));
+    let cache = BezierAlgebraicCuspSemicircleParameterCache2::default();
+    let record = |policy: &CurveContext| cache.retain_cusp_parameter(key.clone(), &cut, policy);
+    let observations = crate::test_support::shared_reads(4, |worker| {
+        let qualified = worker % 2 == 0;
+        let policy = if qualified { permit } else { strict };
+        evaluate_under(policy.predicate_policy(), || {
+            if qualified {
+                policy.observe_approximate_512();
+            }
+            record(&policy).unwrap();
+            let live = cache
+                .retained_cusp_parameter(&key, &policy)
+                .unwrap()
+                .unwrap();
+            assert!(live.shares_exact_evidence(&cut));
+        })
+        .certainty()
+    });
+    assert_eq!(
+        observations,
+        [
+            CurveCertainty::Approximate512Consumed,
+            CurveCertainty::Certified,
+            CurveCertainty::Approximate512Consumed,
+            CurveCertainty::Certified,
+        ]
+    );
+    crate::test_support::after_denial(|| {
+        assert!(matches!(
+            record(&strict),
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted
+            })
+        ));
+    });
+    assert_eq!(cache.entries.lock().unwrap().len(), 1);
+    for policy in [strict, permit, strict] {
+        let lookup = evaluate_under(policy.predicate_policy(), || {
+            cache.retained_cusp_parameter(&key, &policy)
+        });
+        assert_eq!(lookup.certainty(), CurveCertainty::Certified);
+        assert!(
+            lookup
+                .into_unverified()
+                .unwrap()
+                .unwrap()
+                .shares_exact_evidence(&cut)
+        );
+    }
 }

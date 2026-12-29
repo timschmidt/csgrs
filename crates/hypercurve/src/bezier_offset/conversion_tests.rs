@@ -5747,11 +5747,13 @@ fn mapped_overlap_retains_distinct_selected_inverse_keys_and_rebuilds_expired_va
                 parameter
             });
             for (target, source) in selected.iter().zip(&source) {
-                overlap.retain_inverse_authority(
-                    &Classification::Decided(target.clone()),
-                    source,
-                    &policy,
-                );
+                overlap
+                    .retain_inverse_authority(
+                        &Classification::Decided(target.clone()),
+                        source,
+                        &policy,
+                    )
+                    .unwrap();
             }
             for (target, source) in selected.iter().zip(&source) {
                 let Classification::Decided(replayed) =
@@ -7322,6 +7324,26 @@ fn mapped_overlap_angle_queries_observe_requested_policy() {
     );
 }
 
+/// Refuse a new cache slot and then cancel at the same growth request.
+/// The caller checks that no entry was installed before retrying.
+fn interrupt_cache_growth<T, R>(mut publish: impl FnMut() -> CurveResult<R>) {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_cancellable_budget};
+    assert!(matches!(
+        crate::storage::interrupt_growth::<T, _>(0, None, &mut publish),
+        Err(CurveError::StorageUnavailable)
+    ));
+    let token = crate::CancellationToken::new();
+    let stop = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert!(matches!(
+            crate::storage::interrupt_growth::<T, _>(0, Some(token.clone()), publish),
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted
+            })
+        ));
+    });
+    assert_eq!(stop.result.unwrap_err().kind(), WorkKind::Cancellation);
+}
+
 /// Recover the mapped midpoint with an approximate terminal at several refinements. A
 /// cached singleton must never turn a subsequent strict query into a certified decision.
 #[test]
@@ -7426,7 +7448,9 @@ fn mapped_circle_inverse_cache_retains_policy_without_strong_source_ownership() 
         let retain_approximately = || {
             crate::policy::resolve_certified_value(&CurveContext::APPROXIMATE_512, |attempt| {
                 assert_eq!(real_sign(&zero, attempt), Some(RealSign::Zero));
-                cache.retain_cusp_parameter(key.clone(), &source, attempt);
+                cache
+                    .retain_cusp_parameter(key.clone(), &source, attempt)
+                    .unwrap();
             })
         };
         assert_eq!(
@@ -7453,7 +7477,9 @@ fn mapped_circle_inverse_cache_retains_policy_without_strong_source_ownership() 
 
         // A later certified correspondence upgrades the fact, and an
         // approximate replay cannot replace that certified authority.
-        cache.retain_cusp_parameter(key.clone(), &source, &CurveContext::STRICT);
+        cache
+            .retain_cusp_parameter(key.clone(), &source, &CurveContext::STRICT)
+            .unwrap();
         assert_eq!(
             retain_approximately().certainty,
             CurveCertainty::Approximate512Consumed
@@ -7567,7 +7593,7 @@ fn mapped_circle_diameter_cache_preserves_consumed_policy() {
     let half = r!(1 / 2);
     let parameter = BezierParameter2::Exact(half.clone());
     let cache = BezierAlgebraicCuspSemicircleParameterCache2::default();
-    let query = |attempt: &CurveContext| {
+    let sign = |attempt: &CurveContext| {
         represented_circle_diameter_predicate_sign(
             &frame,
             &curve,
@@ -7577,8 +7603,19 @@ fn mapped_circle_diameter_cache_preserves_consumed_policy() {
             &cache,
             attempt,
         )
-        .unwrap()
     };
+    let query = |attempt: &CurveContext| sign(attempt).unwrap();
+    let cold = || sign(&CurveContext::STRICT);
+    assert!(matches!(
+        crate::storage::refuse_box_for::<(AlgebraicRootRepresentation, CurveContext), _>(cold),
+        Err(CurveError::StorageUnavailable)
+    ));
+    interrupt_cache_growth::<BezierAlgebraicCuspSemicircleParameterCacheEntry2, _>(cold);
+    assert!(
+        cache
+            .cached_represented_diameter_coordinate(&parameter, &CurveContext::STRICT)
+            .is_none()
+    );
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
     let zero = &sine * &sine + &cosine * &cosine - Real::one();

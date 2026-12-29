@@ -320,7 +320,7 @@ pub(super) fn rational_mapped_cusp_scalar_value(
     if let Classification::Decided(value) = &result {
         map.data
             .parameter_cache
-            .retain_scalar_value(other_parameter, value.clone(), policy);
+            .retain_scalar_value(other_parameter, value.clone(), policy)?;
     }
     Ok(result)
 }
@@ -416,7 +416,7 @@ pub(super) fn parallel_mapped_cusp_scalar_value(
             contact.parallel_parameter.clone(),
             value.clone(),
             policy,
-        );
+        )?;
     }
     Ok(result)
 }

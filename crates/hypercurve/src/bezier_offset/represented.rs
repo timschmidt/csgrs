@@ -372,7 +372,11 @@ pub(super) fn represented_circle_diameter_predicate_sign(
                 return Ok(Classification::Uncertain(reason));
             }
         };
-        cache.retain_represented_diameter_coordinate(curve_parameter.clone(), dot.clone(), policy);
+        cache.retain_represented_diameter_coordinate(
+            curve_parameter.clone(),
+            dot.clone(),
+            policy,
+        )?;
         dot
     };
     let diameter_scale = parameter_denominator * &frame.signed_radius;

@@ -2539,3 +2539,83 @@ upstream run or finding.
 Local evidence branch `rustdoc-mapped-contacts-20261229` at
 `02cf1c266661b6a6aae34130a948bd7fcc1ed061` retains `docs/evidence/2026-12-29-mapped-contacts`
 (177 files, 731,549 bytes, digest `30ac2d1a6d08e8fed3f3ad4386a3174afa50a93d95d37009c9ddd539617256db`).
+
+## Selected circle inverse cache (29 December 2026)
+
+Reviewed Hypercurve's map-local parameter facts against
+`4dd082a1661afafe7b567c5cc7abe767d038153e` for P8–P10,
+P14–P20 and P35–P37. The entry type lives in
+`crates/hypercurve/src/bezier_offset.rs`. Its readers, writers,
+selected-fiber replay and shared publication step are in
+`bezier_offset/cusp_semicircle.rs`. Traced the diameter sign in
+`represented.rs`, the scalar projections in `cusp_overlap.rs`,
+the rational contact map in `cusp_semicircle/rational_kernel.rs`
+and the four scalar inverse sites in `bezier_offset.rs`.
+
+### Cache evidence and refusal
+
+The parameter map owns a mutex-protected list. Lookups scan in
+insertion order using the parameter's own equality in that chart.
+Scalar absence differs from a miss. Brackets distinguish location
+and policy, prefer greater depth and favor certified evidence at
+equal depth. A weak inverse can expire while its key and receipt
+remain available to reconstruct the correspondence. No entry
+count, eviction or byte budget bounds this list.
+
+All six parent checks failed. Five missed checked allocations.
+The sixth lost a refused three-coefficient substitution when
+reversing the key √(1/2). A non-scalar cut may have no reversed
+key. Failure to construct an available key now propagates to
+the inverse caller. Reuse the same reserve and cancellation
+check for the five similarity lists and the parameter list.
+Box represented coordinates, qualified scalar results and
+refinement brackets through checked storage. A refused box or
+list returns `StorageUnavailable`. Cancellation at growth can
+leave spare capacity and reports a projection blocked by
+`BudgetExhausted`. Neither installs the pending entry.
+
+For the inward unit parallel of a radius-two quarter,
+t = 1/3 maps to the semicircle coordinate 1/4. Check the
+dyadic bracket after two steps, reuse at one, then refine to
+five. Repeat scalar projection after a refused qualified box.
+Test live and expired inverse replay and a reversed key through
+the original map. Four concurrent native writers using both
+policies leave one certified inverse. A denied replacement
+preserves it. The WASI fallback exercises serial reuse.
+The [cost record](feature-tradeoffs.md#selected-circle-inverse-cache-29-december-2026)
+includes isolated allocator refusal and the replay workload.
+
+The weak reference still relies on the original shared owner
+of each mapped cut. This change checks cache publication only.
+It does not make construction of that owner, scalar clones,
+the map itself or the entire operation fallible under memory
+pressure.
+
+### Checks
+
+- Passed 153 selected cases each in default and all-feature debug
+  and all-feature WASI release. Native release passed 237 including
+  the parent's 231 and all six additions. Seven downstream suites
+  passed 91 tests and the documentation suites passed 21. Formatting
+  and all-feature Hypercurve library and test Clippy passed.
+- Verified public and private default and all-feature Rustdoc and
+  13 rendered cache descriptions per private configuration. Raw
+  hidden output lacked only the compiler's
+  `Eq::assert_fields_are_eq` prose (40 default, 40 dispatch and
+  45 all-feature). Verified annotated companions, 3,473 fields
+  in all-feature test JSON and the expanded test inventories
+  (3,581 default and 3,686 all-feature).
+- Of 104,661 parsed declarations, 102,834 have literal documentation,
+  1,824 use module prose and three include READMEs. All 1,274
+  block-local declarations have literal prose. Refreshed 71 local
+  interval candidates and verified 115 integration digests.
+  The broader semantic audit remains open.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived C++ and Bash reproducer, serial failures
+and controls and the separate R7 results. No new upstream run
+or finding.
+
+Local evidence branch `rustdoc-inverse-cache-20261229` at
+`721b05999156be4110eda7fe82e72607c41ab02f` retains `docs/evidence/2026-12-29-inverse-cache`
+(115 files, 555,714 bytes, digest `5bd5fed21c51d570a2b86ec5a0a624e7eec74045783e57a0b10b6039f753b271`).

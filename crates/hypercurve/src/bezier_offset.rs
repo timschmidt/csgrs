@@ -967,8 +967,17 @@ struct BezierAlgebraicCuspSemicircleCachedParameterBracket2 {
     policy: CurveContext,
 }
 
-/// Map-local cache of completed facts. Lookups scan the shared entries linearly.
-/// Entries live with the map and have no separate count limit.
+/// Completed projections, brackets and inverse relations shared by clones
+/// of one parameter map. Lookups scan in insertion order under the mutex.
+/// Keys use structural parameter equality in the map's chart. Brackets
+/// also distinguish contact location and policy. Qualified entries
+/// require a permitted pass and contribute to its certainty receipt.
+///
+/// Replacement preserves certified evidence. There is no eviction,
+/// independent reset, entry limit or byte budget. Dropping the last
+/// map releases the list. A weak inverse witness can expire earlier.
+/// Refused list growth or boxed storage returns a storage error.
+/// A work refusal before publication leaves the previous facts usable.
 #[derive(Debug, Default)]
 struct BezierAlgebraicCuspSemicircleParameterCache2 {
     /// Mutex protecting lookup and replacement. Access panics on poisoning.
@@ -1647,7 +1656,7 @@ fn rational_overlap_parameter_for_exact_cusp(
                 map_parameter,
                 Some(parameter.clone()),
                 policy,
-            );
+            )?;
         }
         return Ok(retained);
     }
@@ -1757,7 +1766,7 @@ fn rational_overlap_parameter_for_exact_cusp(
                 map_parameter,
                 Some(parameter.clone()),
                 policy,
-            );
+            )?;
         }
         return Ok(retained);
     }
@@ -1841,7 +1850,7 @@ fn rational_overlap_parameter_for_exact_cusp(
                 map_parameter,
                 Some(parameter.clone()),
                 policy,
-            );
+            )?;
         }
         return Ok(retained);
     }
@@ -1933,7 +1942,7 @@ fn rational_overlap_parameter_for_exact_cusp(
             map_parameter,
             Some(parameter.clone()),
             policy,
-        );
+        )?;
     }
     Ok(retained)
 }

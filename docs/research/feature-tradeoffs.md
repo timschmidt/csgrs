@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected circle inverse cache (29 December 2026)
+
+Keep [checked cache publication](rustdoc-audit.md#selected-circle-inverse-cache-29-december-2026)
+and propagation of reversed-key construction errors. Refusing
+the first four cache slots (384 bytes) in an isolated release
+probe aborted `4dd082a16`. The same request on the revision
+returned `StorageUnavailable`, left the witness absent and
+allowed an exact retry.
+
+Each cycle publishes a weak inverse, scalar and bracket for
+the analytic quarter's t = 1/3 cut, checks the retained depth
+and value 1/4 and inverts the live selection on its source map.
+The initial projection is outside the timed loop. Both policies
+certified the result with identical dispatch counts and rational
+statistics. Requests on the calling thread stayed at 1,311
+and 67,496 bytes per cycle.
+
+| Series | Policy | Parent µs | Revised µs | Paired change |
+| --- | --- | ---: | ---: | ---: |
+| During builds | `STRICT` | 231.06 | 229.56 | −0.73% |
+| During builds | `APPROXIMATE_512` | 232.88 | 232.20 | −0.54% |
+| Repeat | `STRICT` | 230.38 | 229.24 | −0.36% |
+| Repeat | `APPROXIMATE_512` | 232.43 | 231.53 | −0.32% |
+
+Each row gives separate medians and the median paired change
+over 40 alternating process pairs on shared CPU 7, with 20
+warmups and 200 timed cycles per policy in each process.
+The six extruded L cuts in `successive_operations` took
+2.97% less time by paired median over 120 pairs on CPU 3
+during builds. After builds the paired change over 180 pairs
+on CPU 4 was −0.67% (19.117 → 18.997 ms by separate medians).
+Per-step allocation and retained growth records matched. Treat
+these as local observations. Development executables grew by
+6,704 bytes for the benchmark, 67,864 for the Hypercurve tests
+and 69,000 for the instrumented probe. No shipped artifact or
+peak memory measured.
+
 ### Selected circle policy and contact transport (29 December 2026)
 
 Keep the [checked pair and map owners](rustdoc-audit.md#selected-circle-policy-and-contact-transport-29-december-2026),

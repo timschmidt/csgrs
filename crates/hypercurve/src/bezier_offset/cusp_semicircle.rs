@@ -3126,29 +3126,33 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
 
     /// Resolve the chart before reading or writing the map's shared inverse
     /// cache. At equal external parameters, opposite traversals generally
-    /// describe different points. Avoid cloning a forward key for lookup.
-    fn map_key<'a>(&self, parameter: &'a CurveParameter2) -> CurveResult<Cow<'a, CurveParameter2>> {
+    /// describe different points. Borrow forward keys. A reversed
+    /// non-scalar cut has no complement in this chart. A failed
+    /// scalar pullback retains its error in either direction.
+    fn map_key<'a>(
+        &self,
+        parameter: &'a CurveParameter2,
+    ) -> CurveResult<Option<Cow<'a, CurveParameter2>>> {
         if self.map_reversed {
-            parameter
-                .unit_complement()?
-                .map(Cow::Owned)
-                .ok_or(CurveError::InvalidCurveParameter)
+            Ok(parameter.unit_complement()?.map(Cow::Owned))
         } else {
-            Ok(Cow::Borrowed(parameter))
+            Ok(Some(Cow::Borrowed(parameter)))
         }
     }
 
     /// Keep a weak reference to a successful inverse in the underlying
-    /// carrier chart. An unrepresentable key cannot seed a cache entry.
+    /// carrier chart. Skip an undecided inverse or a chart without a
+    /// key. Propagate failure to construct a key or store a completed fact.
     pub(super) fn retain_inverse_authority(
         &self,
         retained: &Classification<CurveParameter2>,
         source: &BezierAlgebraicCuspSemicircleParameter2,
         policy: &CurveContext,
-    ) {
+    ) -> CurveResult<()> {
         let Classification::Decided(target_parameter) = retained else {
-            return;
+            return Ok(());
         };
+        crate::policy::check_curve_work()?;
         let cache = match &self.parameter_map {
             BezierAlgebraicCuspSemicircleMappedOverlapMap2::Rational(target) => {
                 &target.data.parameter_cache
@@ -3157,9 +3161,10 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                 &target.data.parameter_cache
             }
         };
-        if let Ok(key) = self.map_key(target_parameter) {
-            cache.retain_cusp_parameter(key.into_owned(), source, policy);
-        }
+        let Some(key) = self.map_key(target_parameter)? else {
+            return Ok(());
+        };
+        cache.retain_cusp_parameter(key.into_owned(), source, policy)
     }
 
     /// Map the closed carrier interval to the selected semicircle. Reject
@@ -3189,7 +3194,9 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                 }
                 first_order = Some(order);
             }
-            let map_parameter = self.map_key(parameter)?;
+            let map_parameter = self
+                .map_key(parameter)?
+                .ok_or(CurveError::InvalidCurveParameter)?;
             let retained = match &self.parameter_map {
                 BezierAlgebraicCuspSemicircleMappedOverlapMap2::Rational(map) => map
                     .data
@@ -3666,7 +3673,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                             policy,
                             |_| Ok(Classification::Decided(RealSign::Zero)),
                         )?;
-                        self.retain_inverse_authority(&retained, parameter, policy);
+                        self.retain_inverse_authority(&retained, parameter, policy)?;
                         return Ok(retained);
                     }
                     Classification::Uncertain(reason) => {
@@ -3696,7 +3703,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                     policy,
                     |_| Ok(Classification::Decided(RealSign::Zero)),
                 )?;
-                self.retain_inverse_authority(&retained, parameter, policy);
+                self.retain_inverse_authority(&retained, parameter, policy)?;
                 return Ok(retained);
             }
 
@@ -3739,7 +3746,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                     policy,
                     |_| Ok(Classification::Decided(RealSign::Zero)),
                 )?;
-                self.retain_inverse_authority(&retained, parameter, policy);
+                self.retain_inverse_authority(&retained, parameter, policy)?;
                 return Ok(retained);
             }
 
@@ -3757,7 +3764,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                         policy,
                         |_| Ok(Classification::Decided(RealSign::Zero)),
                     )?;
-                    self.retain_inverse_authority(&retained, parameter, policy);
+                    self.retain_inverse_authority(&retained, parameter, policy)?;
                     return Ok(retained);
                 }
                 Classification::Decided(None) => {}
@@ -5223,7 +5230,7 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
                 refinement_steps,
                 bracket.clone(),
                 policy,
-            );
+            )?;
         }
         Ok(bracket)
     }
@@ -5296,6 +5303,17 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMapData2 {
     }
 }
 
+/// Publish one parameter fact or similarity image. A failed reservation
+/// leaves existing entries intact. Cancellation during growth can leave
+/// spare capacity but cannot install the pending entry.
+fn publish_cache_entry<T>(entries: &mut Vec<T>, entry: T) -> Classification<()> {
+    decided!(crate::policy::classification_after_work(
+        crate::storage::reserve_for_append(entries, 1)
+    ));
+    entries.push(entry);
+    Classification::Decided(())
+}
+
 impl BezierAlgebraicCuspSemicircleParameterCache2 {
     /// Clone an available projection, recording use of a qualified coordinate
     /// only when the active query permits it.
@@ -5318,13 +5336,15 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
     }
 
     /// Keep one coordinate per source cut. Certified evidence can replace a
-    /// qualified entry.
+    /// qualified entry in place. Return a box or list allocation failure
+    /// before the caller uses the new coordinate.
     pub(super) fn retain_represented_diameter_coordinate(
         &self,
         parameter: BezierParameter2,
         coordinate: AlgebraicRootRepresentation,
         policy: &CurveContext,
-    ) {
+    ) -> CurveResult<()> {
+        crate::policy::check_curve_work()?;
         let retained_policy = policy.retained_object_policy();
         let mut cache = self
             .entries
@@ -5342,16 +5362,21 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
                 continue;
             }
             if evidence.1.selects_approximate_512() && !retained_policy.selects_approximate_512() {
+                crate::policy::check_curve_work()?;
                 **evidence = (coordinate, retained_policy);
             }
-            return;
+            return Ok(());
         }
-        cache.push(
+        crate::storage::require_slots(publish_cache_entry(
+            &mut cache,
             BezierAlgebraicCuspSemicircleParameterCacheEntry2::RepresentedDiameterCoordinate {
                 parameter,
-                evidence: Box::new((coordinate, retained_policy)),
+                evidence: crate::storage::require_slots(crate::storage::boxed((
+                    coordinate,
+                    retained_policy,
+                )))?,
             },
-        );
+        ))
     }
 
     /// Resume from the deepest compatible bracket for this location. Break
@@ -5397,6 +5422,7 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
 
     /// Keep each policy's most refined enclosure for the source cut and
     /// contact location. Equal depth preserves the existing bounds.
+    /// On cancellation or allocation failure the previous depth survives.
     pub(super) fn retain_parameter_bracket(
         &self,
         parameter: BezierParameter2,
@@ -5404,7 +5430,8 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
         refinement_steps: usize,
         bracket: BezierAlgebraicCuspSemicircleParameterBracket2,
         policy: &CurveContext,
-    ) {
+    ) -> CurveResult<()> {
+        crate::policy::check_curve_work()?;
         let retained_policy = policy.retained_object_policy();
         let new_evidence = BezierAlgebraicCuspSemicircleCachedParameterBracket2 {
             location,
@@ -5429,17 +5456,19 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
                 && evidence.policy == retained_policy
             {
                 if evidence.refinement_steps < refinement_steps {
+                    crate::policy::check_curve_work()?;
                     **evidence = new_evidence;
                 }
-                return;
+                return Ok(());
             }
         }
-        cache.push(
+        crate::storage::require_slots(publish_cache_entry(
+            &mut cache,
             BezierAlgebraicCuspSemicircleParameterCacheEntry2::ParameterBracket {
                 parameter,
-                evidence: Box::new(new_evidence),
+                evidence: crate::storage::require_slots(crate::storage::boxed(new_evidence))?,
             },
-        );
+        ))
     }
 
     /// Look up an angular scalar and observe its qualification. An outer miss
@@ -5470,13 +5499,15 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
     }
 
     /// Record a completed projection, including a decided absence. An
-    /// approximate result cannot displace a certified one.
+    /// approximate result cannot displace a certified one. Refusal to box a
+    /// qualified value or grow the list leaves the previous result intact.
     pub(super) fn retain_scalar_value(
         &self,
         parameter: BezierParameter2,
         value: Option<Real>,
         policy: &CurveContext,
-    ) {
+    ) -> CurveResult<()> {
+        crate::policy::check_curve_work()?;
         let approximate = policy.retained_object_policy().selects_approximate_512();
         let mut cache = self
             .entries
@@ -5501,20 +5532,22 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
                 )
             })
         {
-            return;
+            return Ok(());
         }
         let entry = if approximate {
             BezierAlgebraicCuspSemicircleParameterCacheEntry2::Approximate512ScalarValue {
                 parameter,
-                value: Box::new(value),
+                value: crate::storage::require_slots(crate::storage::boxed(value))?,
             }
         } else {
             BezierAlgebraicCuspSemicircleParameterCacheEntry2::ScalarValue { parameter, value }
         };
         if let Some(index) = index {
+            crate::policy::check_curve_work()?;
             cache[index] = entry;
+            Ok(())
         } else {
-            cache.push(entry);
+            crate::storage::require_slots(publish_cache_entry(&mut cache, entry))
         }
     }
 
@@ -5556,18 +5589,20 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
 
     /// Remember a compatible mapped witness weakly to avoid cycles. Skip
     /// scalar cuts and preserve a certified inverse against qualified
-    /// replacement.
+    /// replacement. The key and policy outlive the witness. Failed growth
+    /// or cancelled publication leaves no new correspondence.
     pub(super) fn retain_cusp_parameter(
         &self,
         parameter: CurveParameter2,
         cusp: &BezierAlgebraicCuspSemicircleParameter2,
         policy: &CurveContext,
-    ) {
+    ) -> CurveResult<()> {
+        crate::policy::check_curve_work()?;
         let BezierAlgebraicCuspSemicircleParameter2::Mapped(mapped) = cusp else {
-            return;
+            return Ok(());
         };
         if cusp.validate_policy(policy).is_err() {
-            return;
+            return Ok(());
         }
         let retained_policy = if cusp.validate_policy(&policy.strict_counterpart()).is_ok() {
             policy.retained_object_policy()
@@ -5583,16 +5618,18 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
         ));
         if retained_policy.selects_approximate_512() && index.is_some_and(|index| matches!(&cache[index],
             BezierAlgebraicCuspSemicircleParameterCacheEntry2::RetainedCusp { policy, .. } if !policy.selects_approximate_512()
-        )) { return; }
+        )) { return Ok(()); }
         let entry = BezierAlgebraicCuspSemicircleParameterCacheEntry2::RetainedCusp {
             parameter,
             cusp: Arc::downgrade(mapped),
             policy: retained_policy,
         };
         if let Some(index) = index {
+            crate::policy::check_curve_work()?;
             cache[index] = entry;
+            Ok(())
         } else {
-            cache.push(entry);
+            crate::storage::require_slots(publish_cache_entry(&mut cache, entry))
         }
     }
 }
@@ -7047,7 +7084,7 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
                 CurveParameter2::from_selected_fiber(target.clone()),
                 parameter,
                 policy,
-            );
+            )?;
         }
         Ok(result)
     }
@@ -7534,16 +7571,6 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
 }
 
 impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
-    /// Commit one complete image. A cancellation while growing the list
-    /// can leave spare capacity but cannot install the pending entry.
-    fn remember<T>(images: &mut Vec<T>, entry: T) -> Classification<()> {
-        decided!(crate::policy::classification_after_work(
-            crate::storage::reserve_for_append(images, 1)
-        ));
-        images.push(entry);
-        Classification::Decided(())
-    }
-
     /// A different map invalidates all images, including indirectly
     /// referenced anchors and cuts. Keep the vectors for the next map.
     fn select_transform(&mut self, transform: &'a Similarity2) {
@@ -7588,7 +7615,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
         decided!(crate::policy::decided_after_work(()), Ok);
         if transformed.policy() == source.policy() {
             decided!(
-                Self::remember(&mut self.chords, (source.clone(), transformed.clone())),
+                publish_cache_entry(&mut self.chords, (source.clone(), transformed.clone())),
                 Ok
             );
         }
@@ -7660,7 +7687,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             }
         };
         let transformed = require_projection(Classification::Decided(transformed))?;
-        crate::storage::require_slots(Self::remember(
+        crate::storage::require_slots(publish_cache_entry(
             &mut self.frames,
             (source.clone(), transformed.clone()),
         ))?;
@@ -7719,7 +7746,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             }),
         };
         let transformed = require_projection(Classification::Decided(transformed))?;
-        crate::storage::require_slots(Self::remember(
+        crate::storage::require_slots(publish_cache_entry(
             &mut self.semicircles,
             (source.clone(), transformed.clone()),
         ))?;
@@ -7771,7 +7798,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             })?,
         };
         let transformed = require_projection(Classification::Decided(transformed))?;
-        crate::storage::require_slots(Self::remember(
+        crate::storage::require_slots(publish_cache_entry(
             &mut self.overlaps,
             (overlap.clone(), transformed.clone()),
         ))?;
@@ -8194,7 +8221,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             }
         };
         let transformed = require_projection(Classification::Decided(transformed))?;
-        crate::storage::require_slots(Self::remember(
+        crate::storage::require_slots(publish_cache_entry(
             &mut self.parameters,
             (data.clone(), source_carrier.clone(), transformed.clone()),
         ))?;
