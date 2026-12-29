@@ -5420,6 +5420,34 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Shared field certificates (29 December 2026)
+
+Keep [fallible ownership of roots and residues](rustdoc-audit.part-6.md#shared-field-certificates-29-december-2026).
+Twelve parent queries aborted under a refused owner allocation.
+All twelve now report unavailable storage. Hypersolve needs
+strong references only. On this x86-64 host each shared root
+requested 240 bytes instead of 248 and each shared residue 56
+instead of 64. The debug request counts stayed fixed. Creating
+a field, embedding a constant, adding, subtracting and raising
+√2 to powers 0, 1, 2, 3 and 7 each saved eight requested bytes.
+Reopening and signing were unchanged on both passes. These
+thread-local samples exclude setup and do not measure peak use.
+
+Over 240 alternating release pairs of 500 chains each, median
+time moved from 4.0223 to 4.0208 ms (−0.04%, median paired
+change −0.24%). Each chain constructs x = √2, retains x³,
+reopens it, then certifies x(x³−x) = 2 and its positive sign.
+The six certified extruded L cuts in `successive_operations`
+matched on every non-timing column including 3,382,267 bytes
+in 19,426 requests. For 120, 240 and 480 alternating pairs,
+median changes were −3.84%, −3.79% and −2.29% (median paired
+changes −3.86%, −3.69% and −2.86%). The shared host ran other
+builds. These results do not establish a general speedup.
+
+Benchmark text changed from 19,204,718 to 19,200,806 bytes
+and the section total from 19,609,414 to 19,605,326. Recheck
+shipped artifact sizes in the next coordinated comparison.
+
 ### Selected-field certificates and residues (29 December 2026)
 
 Keep [fallible field storage](rustdoc-audit.part-6.md#selected-field-certificates-and-residues-29-december-2026).

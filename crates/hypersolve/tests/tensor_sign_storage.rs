@@ -3393,7 +3393,7 @@ fn shared_root_dispatch_counts() {
 fn refused_transport_cache_retries() {
     use hypersolve::algebraic_fiber::{AlgebraicField, AlgebraicFieldError};
     use hypersolve::{AlgebraicRootAffineRelation, AlgebraicRootRepresentation};
-    use std::sync::Arc;
+    use triomphe::Arc;
     let base = sqrt2();
     let mut other = base.clone();
     other.constraint_index += 1;

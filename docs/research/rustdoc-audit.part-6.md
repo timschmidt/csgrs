@@ -1229,3 +1229,104 @@ to the Rust stack. No new C++ probe was run.
 Local evidence branch `rustdoc-field-residues-20261229` at
 `9a2bb4e1ced89b3491535f27370b17e3421b0878` retains `docs/evidence/2026-12-29-field-residues`
 (116 files, 959,808 bytes, digest `9d954690736ec1e29aa545ae3630ab09931d387f1edbc448a4a1bca33a3c4441`).
+
+## Shared field certificates (29 December 2026)
+
+Checked `b85674fa284e373345988489d049079c160a39a1` for P4–P6,
+P8–P11, P14–P20 and P35–P37. Hypersolve owns the original
+presentation, retained substitutions, immutable quotient rows
+and latest root of a finished value. Rejecting storage for an
+owner must stop the operation even after its arithmetic and
+coefficient reservations succeeded.
+
+### Evidence and recovery
+
+A first matching allocation aborted ten parent processes.
+Division and conversion of a foreign generator first requested
+scratch of the same layout and already handled that denial.
+Counting each layout on a separate successful call, then
+denying the last match, aborted all twelve parent processes.
+The revised calls report `StorageUnavailable` for both schedules.
+Retained results and dispatch traces matched across revisions
+for all twelve successful queries on each schedule. Counting
+before tracing changed the affine transport trace on both builds.
+Four Hypercurve squared speed and scalar comparisons at 4t³ = π
+also matched under strict and approximate policies.
+
+The private owners use `triomphe::Arc::try_new`. There are
+no weak handles. Newly computed rows are reduced before
+sharing them. A saved value that still fits the modulus keeps
+its owner. Finishing after removing an unselected factor can
+require two new owners, one for the reduced quotient and one
+for the shorter root. Failure consumes the batch. A caller
+can reopen the saved value and replay the calculation. A
+refused transport key cannot publish an identity or affine
+substitution. The arithmetic tests include √8 = 2√2 and
+x² = 2 at the positive root of x(x²−2). Scalar internals
+and allocations in unrelated consumers remain outside this
+owner check. Public signatures are unchanged.
+
+Reviewed all of `crates/hypersolve/Cargo.toml` and
+`crates/hypersolve/tests/tensor_sign_storage/field_residues.rs`.
+Checked field ownership, equality, transport, arithmetic and
+finalization in `crates/hypersolve/src/algebraic_fiber.rs`,
+the allocation harness and cache layout in
+`crates/hypersolve/tests/tensor_sign_storage.rs`, and error
+propagation through bivariate topology, selected polynomial
+replay and tangent sign consumers. The interval inventory has
+4,938 local candidates and preserves 3,526 external and
+historical entries.
+
+### Dependency and validation scope
+
+Compared all 19 affected locks. Each gains the Hypersolve
+edge to triomphe 0.1.17 with defaults disabled. Six also
+gain the package. No other package or edge changed. Checked
+580 packages, 1,692 edges and 552 registry archive checksums
+in the workspace. Eighteen frozen graphs resolved, including
+the two with archived Alumina siblings. The OpenSCAD worker
+requires external siblings. On both revisions SynapsCAD
+`a63c4c95f` required Hyperlimit ^0.4.1 where this tree
+supplies 0.5.0. The 801-package comparison used the recorded
+path and version edits only in a temporary SynapsCAD checkout
+with openscad-rs `c0d92e6ea`. The unmodified worker remains
+unverified.
+
+Formatting, all-feature all-target Clippy for both crates and
+the locked vertical component fuzz target check passed. Focused
+Hypersolve suites passed 556 cases with all features in debug
+and release and 535 with defaults in debug. Four README tests
+passed in each configuration. WASI Preview 1 passed eleven
+storage and three field tests. Hypercurve passed 231 and 226
+filtered unit tests. Fifteen release integration targets
+passed 186 and 102 tests. The default configuration ran zero
+cases for `fiber_point_incidence`, `svg_selected_replay` and
+`svg_chord_replay`. All three ran with all features. Three
+downstream csgrs SVG tests passed. Three fresh-process SVG
+exports matched byte for byte. See the
+[allocation and timing comparison](feature-tradeoffs.md#shared-field-certificates-29-december-2026)
+for the direct field chain and six extruded profile cuts.
+The session waiver applies to full CI.
+
+The inventory found 102,739 literal docs in 104,560 parsed
+declarations. Verified 1,818 inner module docs, three README
+inclusions, 1,271 block-local declarations and 115 integration
+digests. Both crates passed private and public default and
+all-feature Rustdoc, link, field and derived-method checks
+and 120 doctests. The storage test target also passed private
+item and field checks. Expanded test lists matched Hypercurve
+(3,618 and 3,516), Hypersolve (740 and 730) and the storage
+target (310 and 289). Raw hidden-item checks exited 1 only
+for generated `Eq::assert_fields_are_eq` members. Verified
+companion entries for 137 default, 145 all-feature and 137
+dispatch instances. Repository-wide semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived C++ probes at `e9b4e4af`. The 20 IDs,
+40 failures, four controls and separate R7 results (three
+failures and five passes) agree. No fresh C++ probe or new
+upstream finding. The shared owner failures belong to Rust.
+
+Local evidence branch `rustdoc-field-shares-20261229` at
+`fecb621e9ea53790a687e775a53de1bffb0e1b61` retains `docs/evidence/2026-12-29-field-shares`
+(138 files, 1,099,808 bytes, digest `21a559b1f4aa9d07f7fe773bbc3795f3c915291da0273c4d83fddd7a78345743`).

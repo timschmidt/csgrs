@@ -656,6 +656,7 @@ dependencies = [
  "hyperlimit",
  "hyperreal",
  "num",
+ "triomphe",
 ]
 
 [[package]]

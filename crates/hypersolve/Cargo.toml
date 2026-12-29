@@ -24,6 +24,8 @@ hyperreal = { version = "0.14.0", path = "../hyperreal", default-features = fals
 hyperlattice = { version = "0.7.0", path = "../hyperlattice", default-features = false }
 hyperlimit = { version = "0.5.0", path = "../hyperlimit", default-features = false }
 num = { version = "0.4.3", features = ["num-bigint"] }
+# Fallible ownership of selected roots and residues. No weak handles are needed.
+triomphe = { version = "0.1.17", default-features = false }
 serde = { version = "1.0", features = ["derive"], optional = true }
 hyperinterval = { version = "0.1.0", path = "../hyperinterval", default-features = false, optional = true }
 [dev-dependencies]

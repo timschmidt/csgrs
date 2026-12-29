@@ -66195,6 +66195,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Field storage, tangent evidence and retry](rustdoc-audit.part-6.md#selected-field-certificates-and-residues-29-december-2026)
 
+## Shared field certificates (29 December 2026)
+
+[Shared root and residue allocation, replay and recovery](rustdoc-audit.part-6.md#shared-field-certificates-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66938,13 +66942,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [selected-field certificates and residues](#selected-field-certificates-and-residues-29-december-2026)
-into shared owner allocation in `AlgebraicField::new`, `owned`,
-transport and finalization. Probe failures separately from scalar
-and coefficient storage. Review the effect on independent
-manifests before choosing an owner implementation. Also check
-root payload copies in `TangentVectorDefinition::Coordinates`
-and the remaining coefficient sign paths at selected parameters.
+Follow [shared field certificates](#shared-field-certificates-29-december-2026)
+into native tangent promotion in
+`crates/hypercurve/src/bezier_arrangement.rs`. Cloning a Cartesian
+tangent shares its roots. Probe the initial pair allocation in
+`BezierAlgebraicTangentVector2::new`, then check root copies
+in `power_representation` and `computed_root`, diagnostic
+retention and coefficient sign decisions at selected parameters.
 Check native authority and parameter allocations in
 `crates/hypercurve/src/bezier_offset/selected_fiber.rs`, including
 shared representations and affine forms.

@@ -1,4 +1,4 @@
-//! Refuse residue rows independently of scalar and shared-owner allocations.
+//! Refuse residue rows and shared owners separately, then retry from certified inputs.
 
 use super::*;
 use hypersolve::{AlgebraicField as Field, AlgebraicFieldError::StorageUnavailable};
@@ -211,4 +211,145 @@ fn fiber_padding_and_export() {
             check_quotient_dispatch(query, 0, if value == 1 { 4 } else { 11 }, 3);
         }
     }
+}
+
+/// Match the allocation layout of a triomphe owner, without relying on
+/// a particular pointer width. No instance or reference count is created.
+#[repr(C)]
+struct Owner<T> {
+    /// The single strong count precedes the aligned payload.
+    count: std::sync::atomic::AtomicUsize,
+    /// The field stores the certificate or both coefficient buffers here.
+    payload: T,
+}
+
+/// The original, transported and refined presentations use the same layout.
+type RootOwner = Owner<hypersolve::AlgebraicRootRepresentation>;
+
+/// A residue stores a numerator and an optional explicit denominator.
+type ResidueOwner = Owner<(Vec<Real>, Option<Vec<Real>>)>;
+
+/// Withhold the original presentation and the foreign transport key.
+/// Two denials on the same batch must each reach the owner allocation.
+/// A cached substitution would incorrectly skip the second refusal.
+#[test]
+fn shared_certificates() {
+    let root = sqrt2();
+    assert_eq!(
+        refuse_row::<RootOwner, _>(1, || Field::new(&root)).err(),
+        Some(StorageUnavailable)
+    );
+    let mut field = Field::new(&root).unwrap();
+    let foreign = support::root(&[-8, 0, 1], Real::from(2), Real::from(3));
+    let mut transport = || field.rational_function(&foreign, ints(&[0, 1]), ints(&[1]));
+    for _ in 0..2 {
+        assert_eq!(
+            refuse_row::<RootOwner, _>(1, &mut transport),
+            Err(StorageUnavailable)
+        );
+    }
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(&mut transport, 4, 23, 12);
+    let twice = transport().unwrap();
+    assert_eq!(twice.coefficients(), (ints(&[0, 2]).as_slice(), None));
+    assert_eq!(field.sign(&twice), Ok(Ordering::Greater));
+}
+
+/// Refuse the immutable result after the rows are ready. Fresh batches
+/// keep earlier scratch and cache insertions identical on the counting
+/// and failing runs, including division by the selected generator.
+#[test]
+fn shared_results() {
+    let root = sqrt2();
+    let mut field = Field::new(&root).unwrap();
+    let x = field
+        .rational_function(&root, ints(&[0, 1]), ints(&[1]))
+        .unwrap();
+    use hypersolve::{AlgebraicFieldError, AlgebraicFieldValue};
+    let check =
+        |operation: &dyn Fn(&mut Field) -> Result<AlgebraicFieldValue, AlgebraicFieldError>,
+         expected: &[i64]| {
+            let query = || operation(&mut Field::from_value(&x)?);
+            assert_eq!(
+                refuse_final_row::<ResidueOwner, _>(1, query),
+                Err(StorageUnavailable)
+            );
+            assert_eq!(
+                query().unwrap().coefficients(),
+                (ints(expected).as_slice(), None)
+            );
+        };
+    check(&|f| f.constant(Real::one()), &[1]);
+    check(
+        &|f| f.rational_function(&root, ints(&[0, 1]), ints(&[1])),
+        &[0, 1],
+    );
+    check(&|f| f.add(&x, &x), &[0, 2]);
+    check(&|f| f.subtract(&x, &x), &[0]);
+    check(&|f| f.multiply(&x, &x), &[2]);
+    check(&|f| f.divide(&x, &x), &[1]);
+    check(&|f| f.pow(&x, 3), &[0, 2]);
+    assert_eq!(field.sign(&x), Ok(Ordering::Greater));
+}
+
+/// Finalization in a different field must retain the transported element.
+/// Keep the original generator usable if publication of 2√2 fails.
+#[test]
+fn transported_owner() {
+    let root = sqrt2();
+    let foreign = support::root(&[-8, 0, 1], Real::from(2), Real::from(3));
+    let mut other = Field::new(&foreign).unwrap();
+    let y = other
+        .rational_function(&foreign, ints(&[0, 1]), ints(&[1]))
+        .unwrap();
+    let query = || Field::new(&root)?.finish(y.clone());
+    assert_eq!(
+        refuse_final_row::<ResidueOwner, _>(1, query),
+        Err(StorageUnavailable)
+    );
+    assert_eq!(y.selected_root(), &foreign);
+    assert_eq!(y.coefficients(), (ints(&[0, 1]).as_slice(), None));
+    let result = query().unwrap();
+    assert_eq!(result.selected_root(), &root);
+    assert_eq!(result.coefficients(), (ints(&[0, 2]).as_slice(), None));
+}
+
+/// Removing the unselected factor x makes the saved x² reduce to 2.
+/// The new residue and shorter root have independent owners. Withhold
+/// either, including after reduction succeeds, then retry from x².
+#[test]
+fn shortened_owners() {
+    let root = support::root(&[0, -2, 0, 1], Real::one(), Real::from(2));
+    let mut field = Field::new(&root).unwrap();
+    let square = field
+        .rational_function(&root, ints(&[0, 0, 1]), ints(&[1]))
+        .unwrap();
+    let x = field
+        .rational_function(&root, ints(&[0, 1]), ints(&[1]))
+        .unwrap();
+    let prepare = || {
+        let mut batch = Field::from_value(&square).unwrap();
+        let unit = batch.divide(&x, &x).unwrap();
+        assert_eq!(unit.exact_value(), Some(&Real::one()));
+        batch
+    };
+    let batch = prepare();
+    assert_eq!(
+        refuse_row::<ResidueOwner, _>(1, || batch.finish(square.clone())),
+        Err(StorageUnavailable)
+    );
+    for value in [&x, &square] {
+        let batch = prepare();
+        assert_eq!(
+            refuse_row::<RootOwner, _>(1, || batch.finish(value.clone())),
+            Err(StorageUnavailable)
+        );
+    }
+    assert_eq!(square.selected_root(), &root);
+    let result = prepare().finish(square).unwrap();
+    assert_eq!(
+        result.selected_root().polynomial_coefficients,
+        ints(&[-2, 0, 1])
+    );
+    assert_eq!(result.coefficients(), (ints(&[2]).as_slice(), None));
 }

@@ -9,7 +9,9 @@
 //! counts distinct roots, including roots of even multiplicity, without
 //! sampling either algebraic value.
 
-use std::{borrow::Cow, cell::RefCell, cmp::Ordering, collections::TryReserveError, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, cmp::Ordering, collections::TryReserveError};
+
+use triomphe::Arc;
 
 mod refinement;
 mod subresultant;
@@ -62,10 +64,10 @@ use crate::root_isolation::{
 /// Finish a result before dropping the context to retain its latest root
 /// refinement without retaining the calculation's temporary caches.
 ///
-/// A refused residue row, certificate copy or cache reservation returns
+/// A refused residue row, certificate copy, shared owner or cache reservation returns
 /// [`AlgebraicFieldError::StorageUnavailable`]. A retry can reuse earlier
-/// certified signs and refinements. Internal scalar allocations and shared
-/// ownership blocks remain outside these reservation checks.
+/// certified signs and refinements. Allocations inside scalar operations
+/// remain outside these checks.
 pub struct AlgebraicField {
     /// Original admitted presentation used to identify operands made in this batch.
     source: Arc<AlgebraicRootRepresentation>,
@@ -110,7 +112,7 @@ pub enum AlgebraicFieldError {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A coefficient row, proof table or inverse or transport cache entry could not be reserved.
+    /// A coefficient row, shared root or residue, proof table or cache could not be allocated.
     StorageUnavailable,
 }
 
@@ -202,12 +204,18 @@ impl AlgebraicFieldValue {
     }
 }
 
+/// Keep a certificate or residue alive across field batches. The owner
+/// needs its own allocation even when all coefficient rows already exist.
+fn share<T>(value: T) -> Result<Arc<T>, AlgebraicFieldError> {
+    Arc::try_new(value).map_err(|_| AlgebraicFieldError::StorageUnavailable)
+}
+
 impl AlgebraicField {
     /// Replays a selected-root payload and starts a strict arithmetic batch.
     /// Rechecks point membership or the interval's unique owned root.
     pub fn new(root: &AlgebraicRootRepresentation) -> Result<Self, AlgebraicFieldError> {
         Ok(Self {
-            source: Arc::new(copy_represented_root(root)?),
+            source: share(copy_represented_root(root)?)?,
             state: LocalAlgebraicField::new(root, PredicatePolicy::STRICT)?,
             transports: RefCell::new(Vec::new()),
         })
@@ -231,13 +239,17 @@ impl AlgebraicField {
         &self.state.root
     }
 
-    /// Attach an element to the original shared root certificate for this batch.
-    fn owned(&self, element: LocalFieldElement) -> AlgebraicFieldValue {
-        AlgebraicFieldValue {
+    /// Attach a new residue to the original certificate. Only allocate
+    /// a shared owner once both rows fit the current modulus.
+    fn owned(
+        &self,
+        element: LocalFieldElement,
+    ) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
+        Ok(AlgebraicFieldValue {
             source: self.source.clone(),
             root: self.source.clone(),
-            element: Arc::new(element),
-        }
+            element: self.retain_element(element)?,
+        })
     }
 
     /// Reuse a proved substitution, or establish equality or an affine relation to the foreign parameter under strict policy.
@@ -298,12 +310,12 @@ impl AlgebraicField {
                 Some(relation.ok_or(AlgebraicFieldError::Undecided)?)
             }
         };
-        self.cache_transport(Arc::new(copy_represented_root(root)?), relation.clone())?;
+        self.cache_transport(share(copy_represented_root(root)?)?, relation.clone())?;
         Ok(relation)
     }
 
     /// Retain only completed identities and affine proofs. A failed table
-    /// reservation adds no entry. The shared source itself can still allocate.
+    /// reservation adds no entry. The source already has a shared owner.
     fn cache_transport(
         &self,
         source: Arc<AlgebraicRootRepresentation>,
@@ -374,36 +386,38 @@ impl AlgebraicField {
         }))
     }
 
-    /// Reduce a saved element again when a changed working modulus has made one part too large.
-    fn reduced_value(
-        &self,
-        mut value: AlgebraicFieldValue,
-    ) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
-        let element = &value.element;
+    /// A shortened modulus can leave a previously reduced numerator
+    /// or denominator with degree at least that of the new modulus.
+    fn needs_reduction(&self, element: &LocalFieldElement) -> bool {
         let modulus_len = self.state.modulus().len();
-        if element.numerator.len() >= modulus_len
+        element.numerator.len() >= modulus_len
             || element
                 .denominator
                 .as_ref()
                 .is_some_and(|d| d.len() >= modulus_len)
-        {
-            value.element = Arc::new(LocalFieldElement {
-                numerator: self.state.reduce(copy_row(&element.numerator)?)?,
-                denominator: element
-                    .denominator
-                    .as_ref()
-                    .map(|d| self.state.reduce(copy_row(d)?))
-                    .transpose()?
-                    .and_then(|d| self.state.canonical_denominator(d)),
-            });
+    }
+
+    /// Reuse owned rows when reducing against a shorter modulus. A failed
+    /// reduction or owner allocation cannot publish a partial quotient.
+    fn retain_element(
+        &self,
+        mut element: LocalFieldElement,
+    ) -> Result<Arc<LocalFieldElement>, AlgebraicFieldError> {
+        if self.needs_reduction(&element) {
+            element.numerator = self.state.reduce(element.numerator)?;
+            element.denominator = element
+                .denominator
+                .map(|d| self.state.reduce(d))
+                .transpose()?
+                .and_then(|d| self.state.canonical_denominator(d));
         }
-        Ok(value)
+        share(element)
     }
 
     /// Embed an exact scalar with implicit unit denominator. A refused
-    /// one-entry numerator returns [`AlgebraicFieldError::StorageUnavailable`].
+    /// one-entry numerator or shared owner returns [`AlgebraicFieldError::StorageUnavailable`].
     pub fn constant(&self, value: Real) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
-        Ok(self.owned(LocalFieldElement::constant(value)?))
+        self.owned(LocalFieldElement::constant(value)?)
     }
 
     /// Retains a rational function after reducing and proving its denominator
@@ -411,7 +425,7 @@ impl AlgebraicField {
     /// after strict identity or affine-image replay selects that exact root.
     /// Sharing a polynomial is insufficient. In particular, zero over zero is rejected.
     /// A refused comparison, affine proof, transport table, integer scratch
-    /// row, inverse cache entry or reduced coefficient row returns
+    /// row, inverse cache entry, shared owner or reduced coefficient row returns
     /// [`AlgebraicFieldError::StorageUnavailable`]. A denied transport,
     /// including reuse under a cancelled scope, returns
     /// [`AlgebraicFieldError::BudgetExhausted`]. Retry on the same field
@@ -437,10 +451,10 @@ impl AlgebraicField {
         if denominator.numerator == [Real::one()]
             || local_field_element_is_structurally_zero(&numerator)
         {
-            return self.reduced_value(self.owned(numerator));
+            return self.owned(numerator);
         }
         let value = numerator.divide_after_nonzero(&denominator, &mut self.state)?;
-        self.reduced_value(self.owned(value))
+        self.owned(value)
     }
 
     /// Adds two values after certifying any required selected-parameter transport.
@@ -450,11 +464,9 @@ impl AlgebraicField {
         first: &AlgebraicFieldValue,
         second: &AlgebraicFieldValue,
     ) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
-        self.reduced_value(
-            self.owned(
-                self.operand(first)?
-                    .add(self.operand(second)?.as_ref(), &self.state)?,
-            ),
+        self.owned(
+            self.operand(first)?
+                .add(self.operand(second)?.as_ref(), &self.state)?,
         )
     }
     /// Subtracts two values after certifying any required selected-parameter transport.
@@ -463,11 +475,9 @@ impl AlgebraicField {
         first: &AlgebraicFieldValue,
         second: &AlgebraicFieldValue,
     ) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
-        self.reduced_value(
-            self.owned(
-                self.operand(first)?
-                    .subtract(self.operand(second)?.as_ref(), &self.state)?,
-            ),
+        self.owned(
+            self.operand(first)?
+                .subtract(self.operand(second)?.as_ref(), &self.state)?,
         )
     }
     /// Multiplies and reduces two values in this selected field.
@@ -476,11 +486,9 @@ impl AlgebraicField {
         first: &AlgebraicFieldValue,
         second: &AlgebraicFieldValue,
     ) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
-        self.reduced_value(
-            self.owned(
-                self.operand(first)?
-                    .multiply(self.operand(second)?.as_ref(), &self.state)?,
-            ),
+        self.owned(
+            self.operand(first)?
+                .multiply(self.operand(second)?.as_ref(), &self.state)?,
         )
     }
     /// Divides after proving the divisor nonzero at the selected root.
@@ -495,7 +503,7 @@ impl AlgebraicField {
         let first = self.operand(first)?;
         let second = self.operand(second)?;
         let value = first.divide(&second, &mut self.state)?;
-        self.reduced_value(self.owned(value))
+        self.owned(value)
     }
     /// Raise a compatible value to a nonnegative power by repeated squaring.
     /// Even exponent zero checks the operand before returning one, including
@@ -516,7 +524,7 @@ impl AlgebraicField {
                 factor = Cow::Owned(factor.multiply(&factor, &self.state)?);
             }
         }
-        self.reduced_value(self.owned(result))
+        self.owned(result)
     }
     /// Certifies a value's sign, sharing refinement within this arithmetic batch.
     pub fn sign(&mut self, value: &AlgebraicFieldValue) -> Result<Ordering, AlgebraicFieldError> {
@@ -525,19 +533,25 @@ impl AlgebraicField {
     /// Retains the result and the latest selected-root certificate, releasing
     /// the temporary arithmetic and sign caches with this context. Older values
     /// are reduced again when the context has removed foreign modulus factors.
+    /// Reuse unchanged owners. A transported or reduced element and a
+    /// changed root each need new storage. On refusal the batch is consumed.
+    /// Retry from a saved value with [`Self::from_value`].
     pub fn finish(
         self,
         mut value: AlgebraicFieldValue,
     ) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
-        if let Cow::Owned(element) = self.operand(&value)? {
-            value.element = Arc::new(element);
+        match self.operand(&value)? {
+            Cow::Owned(element) => value.element = self.retain_element(element)?,
+            Cow::Borrowed(element) if self.needs_reduction(element) => {
+                value.element = self.retain_element(element.copy_coefficients()?)?;
+            }
+            Cow::Borrowed(_) => {}
         }
-        value = self.reduced_value(value)?;
         value.source = self.source;
         value.root = if self.state.root == *value.source {
             value.source.clone()
         } else {
-            Arc::new(self.state.root)
+            share(self.state.root)?
         };
         Ok(value)
     }
