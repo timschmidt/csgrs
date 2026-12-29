@@ -5056,7 +5056,7 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
         &self,
         other: &Self,
     ) -> CurveResult<Option<CurveOverlapOrientation2>> {
-        if Arc::ptr_eq(&self.data, &other.data) || self.shares_parameterization(other) {
+        if triomphe::Arc::ptr_eq(&self.data, &other.data) || self.shares_parameterization(other) {
             return Ok(Some(CurveOverlapOrientation2::Same));
         }
         let (
@@ -6005,7 +6005,7 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
         &self,
         other: &Self,
     ) -> CurveResult<Option<CurveOverlapOrientation2>> {
-        if Arc::ptr_eq(&self.data, &other.data) || self.shares_parameterization(other) {
+        if triomphe::Arc::ptr_eq(&self.data, &other.data) || self.shares_parameterization(other) {
             return Ok(Some(CurveOverlapOrientation2::Same));
         }
         let (

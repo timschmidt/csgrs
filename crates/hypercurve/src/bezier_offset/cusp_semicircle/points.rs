@@ -329,7 +329,7 @@ impl BezierAlgebraicCuspChordPoint2 {
             }
         };
         if a.represented_oblique_system().is_some() || b.represented_oblique_system().is_some() {
-            if !Arc::ptr_eq(&a.data, &b.data) {
+            if !triomphe::Arc::ptr_eq(&a.data, &b.data) {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             }
             let left = &a.represented_oblique_contact(first)?.chord_parameter;
@@ -346,7 +346,7 @@ impl BezierAlgebraicCuspChordPoint2 {
                 .map(orient_order));
         }
         if a.has_chord_normal_projective_system() || b.has_chord_normal_projective_system() {
-            if !Arc::ptr_eq(&a.data, &b.data) {
+            if !triomphe::Arc::ptr_eq(&a.data, &b.data) {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             }
             return Ok(a

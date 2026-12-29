@@ -870,7 +870,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                         "a selected pair tangent lost its center branch".into(),
                     ));
                 };
-                if !Arc::ptr_eq(&center_map.data, &map.data)
+                if !triomphe::Arc::ptr_eq(&center_map.data, &map.data)
                     || center_contact != contact
                     || center_first != anchor_first
                     || center_reversed
@@ -1217,7 +1217,9 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 return Ok(Classification::Uncertain(reason));
             }
         };
-        if !Arc::ptr_eq(&first.map.data, &second.map.data) || first.contact != second.contact {
+        if !triomphe::Arc::ptr_eq(&first.map.data, &second.map.data)
+            || first.contact != second.contact
+        {
             return Ok(Classification::Decided(None));
         }
         let orientation = product_sign(first.orientation, second.orientation);

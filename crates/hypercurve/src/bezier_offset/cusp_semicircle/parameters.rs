@@ -19,13 +19,15 @@ fn chord_tangent_radical<P: hypersolve::radical_expression::ExactPolynomialRing>
 impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// Publishes a completed contact solve with the requirements of both
     /// participating supports and the decisions actually consumed.
+    /// Keep finite clipping distinct from support extension. Refused
+    /// storage or work stops the solve before returning the map.
     pub(in crate::bezier_offset) fn new(
         semicircle: BezierAlgebraicCuspSemicircle2,
         chord: BezierAlgebraicChord2,
         system: BezierAlgebraicCuspSemicircleChordParameterMapSystem2,
         finite_chord_domain: bool,
         policy: &CurveContext,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         let policy = policy.retained_object_policy_with_dependencies(
             semicircle
                 .data
@@ -34,16 +36,18 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 .into_iter()
                 .chain(Some(chord.data.policy)),
         );
-        Self {
-            data: Arc::new(BezierAlgebraicCuspSemicircleChordParameterMapData2 {
-                semicircle,
-                chord,
-                system,
-                finite_chord_domain,
-                policy,
-                recursive_import_field: OnceLock::new(),
-            }),
-        }
+        crate::policy::curve_result_with_work(|| {
+            Ok(Self {
+                data: crate::storage::share(BezierAlgebraicCuspSemicircleChordParameterMapData2 {
+                    semicircle,
+                    chord,
+                    system,
+                    finite_chord_domain,
+                    policy,
+                    recursive_import_field: OnceLock::new(),
+                })?,
+            })
+        })
     }
 
     /// Borrow the two-source radical system for a cardinal chord. Other
@@ -3943,7 +3947,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         ) else {
             return false;
         };
-        Arc::ptr_eq(&first_map.data, &second_map.data) && first_contact == second_contact
+        triomphe::Arc::ptr_eq(&first_map.data, &second_map.data) && first_contact == second_contact
     }
 
     /// Recovers the exact endpoint carrier beneath coincident-circle overlap
@@ -6290,7 +6294,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         };
         first_semicircle.data.frame == second_semicircle.data.frame
             && first_semicircle.is_clockwise() == second_semicircle.is_clockwise()
-            && Arc::ptr_eq(&first_map.data, &second_map.data)
+            && triomphe::Arc::ptr_eq(&first_map.data, &second_map.data)
             && first_contact == second_contact
             && first_anchor == second_anchor
             && first_radial == second_radial
@@ -6317,7 +6321,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                             contact: second_contact,
                         },
                     ) => {
-                        Arc::ptr_eq(&first_map.data, &second_map.data)
+                        triomphe::Arc::ptr_eq(&first_map.data, &second_map.data)
                             && first_contact == second_contact
                     }
                     (
@@ -6330,7 +6334,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                             contact: second_contact,
                         },
                     ) => {
-                        Arc::ptr_eq(&first_map.data, &second_map.data)
+                        triomphe::Arc::ptr_eq(&first_map.data, &second_map.data)
                             && first_contact == second_contact
                     }
                     (
@@ -6345,7 +6349,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                             first: second_side,
                         },
                     ) => {
-                        Arc::ptr_eq(&first_map.data, &second_map.data)
+                        triomphe::Arc::ptr_eq(&first_map.data, &second_map.data)
                             && first_contact == second_contact
                             && first_side == second_side
                     }
@@ -6370,7 +6374,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                         },
                     ) => {
                         first_semicircle == second_semicircle
-                            && Arc::ptr_eq(&first_map.data, &second_map.data)
+                            && triomphe::Arc::ptr_eq(&first_map.data, &second_map.data)
                             && first_contact == second_contact
                             && first_side == second_side
                             && first_radial == second_radial
@@ -6386,7 +6390,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                             contact: second_contact,
                         },
                     ) => {
-                        Arc::ptr_eq(&first_map.data, &second_map.data)
+                        triomphe::Arc::ptr_eq(&first_map.data, &second_map.data)
                             && first_contact == second_contact
                     }
                     (

@@ -2619,3 +2619,86 @@ or finding.
 Local evidence branch `rustdoc-inverse-cache-20261229` at
 `721b05999156be4110eda7fe82e72607c41ab02f` retains `docs/evidence/2026-12-29-inverse-cache`
 (115 files, 555,714 bytes, digest `5bd5fed21c51d570a2b86ec5a0a624e7eec74045783e57a0b10b6039f753b271`).
+
+## Selected circle contact maps (29 December 2026)
+
+Reviewed the shared equations behind selected semicircle cuts
+in Hypercurve against `c4f73922434e236cec0bb6786ec5963f375522c2`
+for P8–P9, P14–P20 and P35–P37. This review follows the contact
+map constructors into their consumers and tests. It covers
+parts of eleven files.
+
+A solved contact needs a correspondence to recover an angular
+cut from a visit on another curve. The parent allocated four
+kinds of these maps with infallible `Arc::new`. The new tests
+on that tree missed all four typed owner reservations. In a
+separate release process, refusing the actual 240-byte parallel
+map request aborted the parent. The revised 232-byte request
+returned `StorageUnavailable` and a retry succeeded.
+
+- Use Hypercurve's checked sharing and poll work around
+  publication. The chord constructor and reduced parallel
+  builder now return `CurveResult`. Cancellation during this
+  allocation reaches the error channel as projection budget
+  exhaustion and the work receipt records cancellation. In
+  particular the reduced parallel path previously used a
+  final classification poll. Propagate the construction error
+  before returning a decided map.
+- Preserve finite chord clipping versus extension, normal
+  sheet selection, the rational line reduction's populated
+  cache and both frame dependencies in a circle pair. Keep
+  the recursive pair field lazy. Compared the equation arguments
+  at all twelve rational and four pair sites in source order.
+  The map pointers still accelerate identity tests. Rebuilt
+  maps have independent storage and can replay equivalent cuts.
+- The individual cuts still use weak references in inverse
+  caches. A strong reference there could keep the map alive
+  through its own cache. The locked `triomphe` has no weak
+  handle and the standard `Arc::try_new` probe failed with
+  E0658 on Rust 1.95 and stable. Individual cut allocation
+  remains open, along with storage inside nested payloads.
+
+Four existing tests under both policies now refuse the
+corresponding owner, cancel during allocation, then retry on
+the same operands. The finite vertical chord through the
+selected center meets the radius-two half at height two.
+The rational line at x = 1/2 cuts the upper unit half at
+y = √3/2. A non-PH normal parallel touches at source zero
+and angular midpoint. The two translated unit halves retain
+opposite orders about their midpoints at the same upper
+intersection. The tests still consume the contacts after retry.
+
+Verification on this patch
+
+- Formatting and all-feature Hypercurve Clippy for the library
+  and tests passed with warnings denied. The same 158 tests
+  passed in default and all-feature native builds and release
+  WASI. The same 243 release tests including ignored fixtures
+  and a separate nonrational chamfer replay passed on the
+  parent and revision. Seven downstream Hypercurve suites
+  passed 91 checks and both doctest groups passed 21.
+- Both policies certified the [four-map workload](feature-tradeoffs.md#selected-circle-contact-maps-29-december-2026)
+  with matching dispatch counts and rational statistics.
+  The six-cut output, receipt and trace diagnostics matched
+  byte for byte across both revisions and policies. These
+  comparisons cover the fixtures and their formatted records.
+- Verified public and private Rustdoc, JSON, links, derived
+  members and six descriptions per private build under default
+  and all features. The hidden builds lacked only compiler
+  `Eq::assert_fields_are_eq` prose (40 default, 40 dispatch,
+  45 all-feature). Verified annotated companions, all 3,473
+  fields in the all-feature test JSON and expanded test
+  membership (3,581 default, 3,686 all-feature).
+- Of 104,665 declarations parsed across the repository,
+  102,838 have literal documentation, 1,824 use module prose
+  and three include READMEs. All 1,274 block-local declarations
+  have literal prose. Updated 71 local interval candidates and
+  verified 115 integration digests. Whole-file review continues.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived failures, controls, R7 results and reproducer
+syntax. No new upstream run or finding.
+
+Local evidence branch `rustdoc-contact-storage-20261229` at
+`2720ad793836ec75ee52930ddafe239f8a4bdd21` retains `docs/evidence/2026-12-29-contact-storage`
+(123 files, 537,355 bytes, digest `940ea34db1872f5f93e1fcba4132f01c9b5a3309135bafead560dafacd2c6e87`).

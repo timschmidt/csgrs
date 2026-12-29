@@ -804,12 +804,13 @@ pub(crate) enum BezierAlgebraicCuspSemicircleParameterBracket2 {
     ),
 }
 
-/// Pair-shared local-field map from rational-curve contacts to the algebraic
-/// semicircle's monotone parameter.
+/// Shared correspondence from rational-curve visits to the selected
+/// semicircle's monotone chart. Retain the actual field or recursive
+/// system and any inverse witnesses needed for replay.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleRationalParameterMap2 {
     /// Shared equations and replay cache for this circle and rational chart.
-    data: Arc<BezierAlgebraicCuspSemicircleRationalParameterMapData2>,
+    data: triomphe::Arc<BezierAlgebraicCuspSemicircleRationalParameterMapData2>,
 }
 
 /// Shared exact map for a rational-curve contact whose source parameter stays
@@ -1351,7 +1352,7 @@ struct BezierAlgebraicCuspSemicircleParallelSystem2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleParallelParameterMap2 {
     /// Immutable frame and parallel equations with a map-local replay cache.
-    data: Arc<BezierAlgebraicCuspSemicircleParallelParameterMapData2>,
+    data: triomphe::Arc<BezierAlgebraicCuspSemicircleParallelParameterMapData2>,
 }
 
 /// Evidence used to replay a parallel contact in the chart that produced it.
@@ -1985,7 +1986,7 @@ pub(crate) enum BezierAlgebraicCuspSemicircleParallelIntersections2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicirclePairParameterMap2 {
     /// Operands and contact evidence shared by both parameter directions.
-    data: Arc<BezierAlgebraicCuspSemicirclePairParameterMapData2>,
+    data: triomphe::Arc<BezierAlgebraicCuspSemicirclePairParameterMapData2>,
 }
 
 /// Operand order and evidence used to recover both charts of a circle-pair contact.
@@ -2241,7 +2242,7 @@ struct BezierAlgebraicCuspPositivePointField2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// Operands, domain convention and algebraic system used to recover the contact.
-    data: Arc<BezierAlgebraicCuspSemicircleChordParameterMapData2>,
+    data: triomphe::Arc<BezierAlgebraicCuspSemicircleChordParameterMapData2>,
 }
 
 /// Inputs and evidence needed to recover a contact by its discriminant branch.
@@ -7382,7 +7383,7 @@ impl PartialEq for BezierAlgebraicCuspChordPoint2 {
         }
         let (first_map, first_contact) = self.map_contact();
         let (second_map, second_contact) = other.map_contact();
-        Arc::ptr_eq(&first_map.data, &second_map.data) && first_contact == second_contact
+        triomphe::Arc::ptr_eq(&first_map.data, &second_map.data) && first_contact == second_contact
     }
 }
 

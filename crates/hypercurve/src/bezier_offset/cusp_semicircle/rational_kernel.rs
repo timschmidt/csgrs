@@ -4,6 +4,32 @@
 use super::*;
 
 impl BezierAlgebraicCuspSemicircle2 {
+    /// Share the equations for this rational chart and the selected half.
+    /// Carry the completed solve's policy and any inverse witnesses
+    /// supplied by line reduction. Other paths start with an empty cache.
+    /// Refused storage or work stops publication of the map and its cuts.
+    fn rational_contact_map(
+        &self,
+        other: &RationalBezier2,
+        system: BezierAlgebraicCuspSemicircleRationalParameterMapSystem2,
+        parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2,
+        policy: &CurveContext,
+    ) -> CurveResult<BezierAlgebraicCuspSemicircleRationalParameterMap2> {
+        crate::policy::curve_result_with_work(|| {
+            Ok(BezierAlgebraicCuspSemicircleRationalParameterMap2 {
+                data: crate::storage::share(
+                    BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
+                        semicircle: self.clone(),
+                        curve: other.clone(),
+                        system,
+                        policy: policy.retained_object_policy(),
+                        parameter_cache,
+                    },
+                )?,
+            })
+        })
+    }
+
     /// Intersects this selected algebraic half circle with a finite rational
     /// Bezier without constructing algebraic control points for the circle.
     ///
@@ -972,23 +998,20 @@ impl BezierAlgebraicCuspSemicircle2 {
             selected_relation: false,
         });
 
-        let parameter_map = BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-            data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                semicircle: self.clone(),
-                curve: other.clone(),
-                system: BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::SelectedRadial {
-                    pair_map: pair_map.clone(),
-                    branch,
-                    discriminant: discriminant.clone(),
-                    diameter: diameter.clone(),
-                    radius_squared_denominator,
-                    tangent_cross: tangent_cross.clone(),
-                    angular_tangent: angular_tangent.clone(),
-                },
-                policy: policy.retained_object_policy(),
-                parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-            }),
-        };
+        let parameter_map = self.rational_contact_map(
+            other,
+            BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::SelectedRadial {
+                pair_map: pair_map.clone(),
+                branch,
+                discriminant: discriminant.clone(),
+                diameter: diameter.clone(),
+                radius_squared_denominator,
+                tangent_cross: tangent_cross.clone(),
+                angular_tangent: angular_tangent.clone(),
+            },
+            BezierAlgebraicCuspSemicircleParameterCache2::default(),
+            policy,
+        )?;
         let expression_sign = |expression: &SquareRootExpression<TrivariatePolynomial>,
                                parameter: &BezierParameter2| {
             algebraic_cusp_trivariate_square_root_sum_sign(
@@ -1125,17 +1148,14 @@ impl BezierAlgebraicCuspSemicircle2 {
             correlation: BezierAlgebraicCuspSemicircleRationalCorrelation2::Independent,
             selected_relation: false,
         });
-        let parameter_map = BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-            data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                semicircle: self.clone(),
-                curve: other.clone(),
-                system: BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Recursive {
-                    system: Arc::clone(&system),
-                },
-                policy: policy.retained_object_policy(),
-                parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-            }),
-        };
+        let parameter_map = self.rational_contact_map(
+            other,
+            BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Recursive {
+                system: Arc::clone(&system),
+            },
+            BezierAlgebraicCuspSemicircleParameterCache2::default(),
+            policy,
+        )?;
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",
@@ -1429,17 +1449,12 @@ impl BezierAlgebraicCuspSemicircle2 {
             && contacts.iter().any(|contact| {
                 contact.location == BezierAlgebraicCuspSemicircleContactLocation2::Interior
             }) {
-            Some(BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-                data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                    semicircle: self.clone(),
-                    curve: other.clone(),
-                    system: BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Recursive {
-                        system,
-                    },
-                    policy: policy.retained_object_policy(),
-                    parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-                }),
-            })
+            Some(self.rational_contact_map(
+                other,
+                BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Recursive { system },
+                BezierAlgebraicCuspSemicircleParameterCache2::default(),
+                policy,
+            )?)
         } else {
             None
         };
@@ -1784,23 +1799,20 @@ impl BezierAlgebraicCuspSemicircle2 {
             && contacts.iter().any(|contact| {
                 contact.location == BezierAlgebraicCuspSemicircleContactLocation2::Interior
             }) {
-            Some(BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-                data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                    semicircle: self.clone(),
-                    curve: other.clone(),
-                    system: BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::OneField {
-                        cusp_parameter: center_parameter,
-                        incidence: root_incidence.clone(),
-                        diameter: BezierAlgebraicCuspSemicircleRationalDiameter2::ParallelNormal {
-                            coordinate: diameter,
-                            speed_squared,
-                        },
-                        radius_squared_denominator,
+            Some(self.rational_contact_map(
+                other,
+                BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::OneField {
+                    cusp_parameter: center_parameter,
+                    incidence: root_incidence.clone(),
+                    diameter: BezierAlgebraicCuspSemicircleRationalDiameter2::ParallelNormal {
+                        coordinate: diameter,
+                        speed_squared,
                     },
-                    policy: policy.retained_object_policy(),
-                    parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-                }),
-            })
+                    radius_squared_denominator,
+                },
+                BezierAlgebraicCuspSemicircleParameterCache2::default(),
+                policy,
+            )?)
         } else {
             None
         };
@@ -3151,18 +3163,14 @@ impl BezierAlgebraicCuspSemicircle2 {
             correlation: BezierAlgebraicCuspSemicircleRationalCorrelation2::Independent,
             selected_relation: false,
         });
-        let parameter_map = BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-            data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                semicircle: self.clone(),
-                curve: other.clone(),
-                system:
-                    BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::ChordNormalProjective {
-                        system: system.rational_parameter_map_system(),
-                    },
-                policy: policy.retained_object_policy(),
-                parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-            }),
-        };
+        let parameter_map = self.rational_contact_map(
+            other,
+            BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::ChordNormalProjective {
+                system: system.rational_parameter_map_system(),
+            },
+            BezierAlgebraicCuspSemicircleParameterCache2::default(),
+            policy,
+        )?;
         self.publish_partitioned_rational_circle_component(
             other,
             parameter_map,
@@ -3259,18 +3267,14 @@ impl BezierAlgebraicCuspSemicircle2 {
             && contacts.iter().any(|contact| {
                 contact.location == BezierAlgebraicCuspSemicircleContactLocation2::Interior
             }) {
-            Some(BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-                data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                    semicircle: self.clone(),
-                    curve: other.clone(),
-                    system:
-                        BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::ChordNormalProjective {
-                            system: system.rational_parameter_map_system(),
-                        },
-                    policy: policy.retained_object_policy(),
-                    parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-                }),
-            })
+            Some(self.rational_contact_map(
+                other,
+                BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::ChordNormalProjective {
+                    system: system.rational_parameter_map_system(),
+                },
+                BezierAlgebraicCuspSemicircleParameterCache2::default(),
+                policy,
+            )?)
         } else {
             None
         };
@@ -3371,15 +3375,12 @@ impl BezierAlgebraicCuspSemicircle2 {
             correlation: BezierAlgebraicCuspSemicircleRationalCorrelation2::Independent,
             selected_relation: false,
         });
-        let parameter_map = BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-            data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                semicircle: self.clone(),
-                curve: other.clone(),
-                system: parameter_system,
-                policy: policy.retained_object_policy(),
-                parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-            }),
-        };
+        let parameter_map = self.rational_contact_map(
+            other,
+            parameter_system,
+            BezierAlgebraicCuspSemicircleParameterCache2::default(),
+            policy,
+        )?;
         #[cfg(feature = "dispatch-trace")]
         {
             let path = match &parameter_map.data.system {
@@ -3517,17 +3518,14 @@ impl BezierAlgebraicCuspSemicircle2 {
             && contacts.iter().any(|contact| {
                 contact.location == BezierAlgebraicCuspSemicircleContactLocation2::Interior
             }) {
-            Some(BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-                data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                    semicircle: self.clone(),
-                    curve: other.clone(),
-                    system: BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Represented {
-                        frame: system.frame,
-                    },
-                    policy: policy.retained_object_policy(),
-                    parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-                }),
-            })
+            Some(self.rational_contact_map(
+                other,
+                BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Represented {
+                    frame: system.frame,
+                },
+                BezierAlgebraicCuspSemicircleParameterCache2::default(),
+                policy,
+            )?)
         } else {
             None
         };
@@ -3885,17 +3883,12 @@ impl BezierAlgebraicCuspSemicircle2 {
             for (other_parameter, cusp_parameter) in retained_parameters {
                 parameter_cache.retain_cusp_parameter(other_parameter, &cusp_parameter, policy)?;
             }
-            Some(BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-                data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                    semicircle: self.clone(),
-                    curve: other.clone(),
-                    system: BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Recursive {
-                        system,
-                    },
-                    policy: policy.retained_object_policy(),
-                    parameter_cache,
-                }),
-            })
+            Some(self.rational_contact_map(
+                other,
+                BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Recursive { system },
+                parameter_cache,
+                policy,
+            )?)
         } else {
             None
         };
@@ -4306,24 +4299,20 @@ impl BezierAlgebraicCuspSemicircle2 {
                 && contacts.iter().any(|contact| {
                     contact.location == BezierAlgebraicCuspSemicircleContactLocation2::Interior
                 }) {
-                Some(BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-                    data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                        semicircle: self.clone(),
-                        curve: other.clone(),
-                        system:
-                            BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::SelectedRadial {
-                                pair_map: system.pair_map,
-                                branch: system.branch,
-                                discriminant: system.discriminant,
-                                diameter: system.diameter,
-                                radius_squared_denominator: system.radius_squared_denominator,
-                                tangent_cross: system.tangent_cross,
-                                angular_tangent: system.angular_tangent,
-                            },
-                        policy: policy.retained_object_policy(),
-                        parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-                    }),
-                })
+                Some(self.rational_contact_map(
+                    other,
+                    BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::SelectedRadial {
+                        pair_map: system.pair_map,
+                        branch: system.branch,
+                        discriminant: system.discriminant,
+                        diameter: system.diameter,
+                        radius_squared_denominator: system.radius_squared_denominator,
+                        tangent_cross: system.tangent_cross,
+                        angular_tangent: system.angular_tangent,
+                    },
+                    BezierAlgebraicCuspSemicircleParameterCache2::default(),
+                    policy,
+                )?)
             } else {
                 None
             };
@@ -4644,22 +4633,19 @@ impl BezierAlgebraicCuspSemicircle2 {
             };
             let radius_squared_denominator =
                 decided!(reduce(&system.radius_squared_denominator)?, Ok);
-            Some(BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-                data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                    semicircle: self.clone(),
-                    curve: other.clone(),
-                    system: BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::OneField {
-                        cusp_parameter,
-                        incidence,
-                        diameter: BezierAlgebraicCuspSemicircleRationalDiameter2::Rational(
-                            diameter_side,
-                        ),
-                        radius_squared_denominator,
-                    },
-                    policy: policy.retained_object_policy(),
-                    parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-                }),
-            })
+            Some(self.rational_contact_map(
+                other,
+                BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::OneField {
+                    cusp_parameter,
+                    incidence,
+                    diameter: BezierAlgebraicCuspSemicircleRationalDiameter2::Rational(
+                        diameter_side,
+                    ),
+                    radius_squared_denominator,
+                },
+                BezierAlgebraicCuspSemicircleParameterCache2::default(),
+                policy,
+            )?)
         } else {
             None
         };
@@ -5030,22 +5016,19 @@ impl BezierAlgebraicCuspSemicircle2 {
             selected_relation: false,
         });
         let cusp_parameter = BezierParameter2::Algebraic(self.cusp_parameter().clone());
-        let parameter_map = BezierAlgebraicCuspSemicircleRationalParameterMap2 {
-            data: Arc::new(BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
-                semicircle: self.clone(),
-                curve: other.clone(),
-                system: BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::OneField {
-                    cusp_parameter: cusp_parameter.clone(),
-                    incidence: selected_half_plane.clone(),
-                    diameter: BezierAlgebraicCuspSemicircleRationalDiameter2::Rational(
-                        diameter_side.clone(),
-                    ),
-                    radius_squared_denominator,
-                },
-                policy: policy.retained_object_policy(),
-                parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-            }),
-        };
+        let parameter_map = self.rational_contact_map(
+            other,
+            BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::OneField {
+                cusp_parameter: cusp_parameter.clone(),
+                incidence: selected_half_plane.clone(),
+                diameter: BezierAlgebraicCuspSemicircleRationalDiameter2::Rational(
+                    diameter_side.clone(),
+                ),
+                radius_squared_denominator,
+            },
+            BezierAlgebraicCuspSemicircleParameterCache2::default(),
+            policy,
+        )?;
 
         let predicate_sign =
             |predicate: &BivariatePolynomial,

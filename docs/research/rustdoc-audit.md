@@ -66251,6 +66251,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Parameter facts, reversed keys and shared replay](rustdoc-audit.part-6.md#selected-circle-inverse-cache-29-december-2026)
 
+## Selected circle contact maps (29 December 2026)
+
+[Contact equations, refusal and replay](rustdoc-audit.part-6.md#selected-circle-contact-maps-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67001,9 +67005,10 @@ Preserve the cancellation and storage witnesses.
 Check the cost of the original curve and parameter clones in
 `retained_algebraic_derivative_source`, native point construction
 and `negated_retained_expression` separately.
-Follow [the inverse cache](#selected-circle-inverse-cache-29-december-2026)
-into the individual weakly referenced mapped contact owners in
-`crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`. Preserve
+Follow [the contact maps](#selected-circle-contact-maps-29-december-2026)
+into individual cuts in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`.
+Preserve [weak inverse cache](#selected-circle-inverse-cache-29-december-2026)
 expiry, retry and cycle avoidance. Check circle and frame storage,
 boundary rotation, affine source copies and scalar payloads.
 Measure the cost of detaching shared roots and polling work

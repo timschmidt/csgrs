@@ -6456,7 +6456,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         else {
             return Ok(None);
         };
-        if !Arc::ptr_eq(&first_map.data, &second_map.data)
+        if !triomphe::Arc::ptr_eq(&first_map.data, &second_map.data)
             || first_contact != second_contact
             || first_side == second_side
         {

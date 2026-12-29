@@ -12523,6 +12523,31 @@ fn direct_algebraic_circle_cardinal_offsets_translate_cached_endpoint_fields() {
     }
 }
 
+/// Refuse the allocation of a completed parameter map, then cancel
+/// while its storage is being obtained. Neither attempt may publish a
+/// contact without the equations needed to replay it. Return the retry
+/// to the original geometric assertions on the same operands.
+fn retry_contact_map<T, R>(
+    query: impl Fn() -> CurveResult<Classification<R>>,
+) -> Classification<R> {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_cancellable_budget};
+    assert!(matches!(
+        crate::storage::interrupt_owner::<T, _>(0, None, &query),
+        Err(CurveError::StorageUnavailable)
+    ));
+    let token = crate::CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert!(matches!(
+            crate::storage::interrupt_owner::<T, _>(0, Some(token.clone()), &query),
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted
+            })
+        ));
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    query().unwrap()
+}
+
 /// Keep the selected contact behind one shared pointer. Exercise finite
 /// axis clipping and compare each contact with a perpendicular support
 /// in both traversal directions. Refuse the bivariate shape on both
@@ -12615,9 +12640,9 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
         let Classification::Decided(BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
             contacts,
             parameter_map,
-        }) = semicircle
-            .axis_chord_intersections_in_domain(&vertical, true, &policy)
-            .unwrap()
+        }) = retry_contact_map::<BezierAlgebraicCuspSemicircleChordParameterMapData2, _>(|| {
+            semicircle.axis_chord_intersections_in_domain(&vertical, true, &policy)
+        })
         else {
             panic!("the upper vertical contact must be retained");
         };
@@ -13829,14 +13854,14 @@ fn algebraic_cusp_rational_parameter_map_brackets_an_interior_contact() {
                 overlaps: unexpected_overlaps,
             },
             Some(map),
-        )) = semicircle
-            .rational_intersections_internal(
+        )) = retry_contact_map::<BezierAlgebraicCuspSemicircleRationalParameterMapData2, _>(|| {
+            semicircle.rational_intersections_internal(
                 &vertical,
                 &crate::CurveParameterRange2::unit(),
                 true,
                 &policy,
             )
-            .unwrap()
+        })
         else {
             panic!("vertical-circle contacts and their shared map must complete");
         };
@@ -13853,7 +13878,7 @@ fn algebraic_cusp_rational_parameter_map_brackets_an_interior_contact() {
             std::mem::size_of::<usize>(),
         );
         let clone = map.clone();
-        assert!(Arc::ptr_eq(&map.data, &clone.data));
+        assert!(triomphe::Arc::ptr_eq(&map.data, &clone.data));
         let retained_parameter = map.contact_parameter(contact);
         assert!(matches!(
             &retained_parameter,
@@ -13960,9 +13985,10 @@ fn algebraic_cusp_semicircle_intersects_a_general_analytic_parallel_exactly() {
         );
         assert_eq!(contact.tangent_cross_sign, Some(RealSign::Zero));
 
-        let Classification::Decided(map) = semicircle
-            .parallel_parameter_map(&parallel, &policy)
-            .unwrap()
+        let Classification::Decided(map) =
+            retry_contact_map::<BezierAlgebraicCuspSemicircleParallelParameterMapData2, _>(|| {
+                semicircle.parallel_parameter_map(&parallel, &policy)
+            })
         else {
             panic!("analytic-parallel contact parameter map must complete");
         };
@@ -13971,7 +13997,7 @@ fn algebraic_cusp_semicircle_intersects_a_general_analytic_parallel_exactly() {
             std::mem::size_of::<usize>(),
         );
         let clone = map.clone();
-        assert!(Arc::ptr_eq(&map.data, &clone.data));
+        assert!(triomphe::Arc::ptr_eq(&map.data, &clone.data));
         let retained_parameter = map.contact_parameter(contact);
         assert_eq!(
             retained_parameter.order_to_real(&quarter, &policy).unwrap(),
@@ -15048,7 +15074,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         else {
             panic!("the rational cut must retain its source map");
         };
-        assert!(!Arc::ptr_eq(&source_map.data, &rebuilt_map.data));
+        assert!(!triomphe::Arc::ptr_eq(&source_map.data, &rebuilt_map.data));
         let Classification::Decided(rebuilt_algebraic_rational_cut) = rebuilt_rational_overlap
             .other_parameter_for_cusp(&algebraic_rational_cusp_cut, &policy)
             .unwrap()
@@ -15663,7 +15689,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         else {
             panic!("the analytic cut must retain its source map");
         };
-        assert!(!Arc::ptr_eq(&source_map.data, &rebuilt_map.data));
+        assert!(!triomphe::Arc::ptr_eq(&source_map.data, &rebuilt_map.data));
         let Classification::Decided(rebuilt_algebraic_parallel_cut) = rebuilt_parallel_overlap
             .other_parameter_for_cusp(&algebraic_parallel_cusp_cut, &policy)
             .unwrap()
@@ -18775,7 +18801,7 @@ fn nonrepresented_center_nonrational_chamfer_inverts_with_retained_authority() {
         else {
             panic!("the algebraic source cut must retain its rational map");
         };
-        assert!(!Arc::ptr_eq(&source.data, &target.data));
+        assert!(!triomphe::Arc::ptr_eq(&source.data, &target.data));
         let BezierAlgebraicCuspSemicircleParameter2::Mapped(chamfer_authority) = &chamfer_cut
         else {
             unreachable!("the chamfer authority was checked above");
@@ -19364,7 +19390,9 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
         let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
             contacts,
             parameter_map: map,
-        }) = first.pair_intersections(&second, &policy).unwrap()
+        }) = retry_contact_map::<BezierAlgebraicCuspSemicirclePairParameterMapData2, _>(|| {
+            first.pair_intersections(&second, &policy)
+        })
         else {
             panic!("independent algebraic cusp-circle pair must complete");
         };
@@ -19387,7 +19415,7 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
             std::mem::size_of::<usize>(),
         );
         let clone = map.clone();
-        assert!(Arc::ptr_eq(&map.data, &clone.data));
+        assert!(triomphe::Arc::ptr_eq(&map.data, &clone.data));
         let first_parameter = map.first_contact_parameter(contact);
         let second_parameter = map.second_contact_parameter(contact);
         assert_eq!(

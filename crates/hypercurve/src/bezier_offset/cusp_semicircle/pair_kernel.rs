@@ -107,6 +107,35 @@ fn pair_intersection_attempt(
 }
 
 impl BezierAlgebraicCuspSemicircle2 {
+    /// Bind the solved branches to the two selected halves in operand
+    /// order. A contact keeps both frame receipts even when the local
+    /// solve is certified. Allocate before returning either chart and
+    /// leave the recursive field lazy. Storage or work refusal is final.
+    fn pair_contact_map(
+        &self,
+        other: &Self,
+        system: BezierCirclePairParameterMapSystem2,
+        policy: &CurveContext,
+    ) -> CurveResult<BezierAlgebraicCuspSemicirclePairParameterMap2> {
+        crate::policy::curve_result_with_work(|| {
+            Ok(BezierAlgebraicCuspSemicirclePairParameterMap2 {
+                data: crate::storage::share(BezierAlgebraicCuspSemicirclePairParameterMapData2 {
+                    first_semicircle: self.clone(),
+                    second_semicircle: other.clone(),
+                    system,
+                    recursive_field: OnceLock::new(),
+                    policy: policy.retained_object_policy_with_dependencies(
+                        self.data
+                            .frame
+                            .evidence_policy()
+                            .into_iter()
+                            .chain(other.data.frame.evidence_policy()),
+                    ),
+                })?,
+            })
+        })
+    }
+
     /// Publishes the single coincident-support topology classification from
     /// exact start-radial signs. The identical-frame fast path and general
     /// represented frames both enter here. Refusing the shared correspondence
@@ -339,7 +368,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         ) else {
             return Ok(Classification::Decided(None));
         };
-        if !Arc::ptr_eq(&first.pair_map.data, &second.pair_map.data)
+        if !triomphe::Arc::ptr_eq(&first.pair_map.data, &second.pair_map.data)
             || first.pair_contact != second.pair_contact
             || first.support_first != second.support_first
         {
@@ -1246,27 +1275,17 @@ impl BezierAlgebraicCuspSemicircle2 {
                 BezierAlgebraicCuspSemicirclePairIntersections2::NoContacts,
             )));
         }
-        let parameter_map = BezierAlgebraicCuspSemicirclePairParameterMap2 {
-            data: Arc::new(BezierAlgebraicCuspSemicirclePairParameterMapData2 {
-                first_semicircle: self.clone(),
-                second_semicircle: other.clone(),
-                system: BezierCirclePairParameterMapSystem2::Represented(
-                    BezierRepresentedCirclePairParameterMapSystem2 {
-                        first_center: first_frame.center,
-                        second_center: second_frame.center,
-                        contacts: represented_contacts,
-                    },
-                ),
-                recursive_field: OnceLock::new(),
-                policy: policy.retained_object_policy_with_dependencies(
-                    self.data
-                        .frame
-                        .evidence_policy()
-                        .into_iter()
-                        .chain(other.data.frame.evidence_policy()),
-                ),
-            }),
-        };
+        let parameter_map = self.pair_contact_map(
+            other,
+            BezierCirclePairParameterMapSystem2::Represented(
+                BezierRepresentedCirclePairParameterMapSystem2 {
+                    first_center: first_frame.center,
+                    second_center: second_frame.center,
+                    contacts: represented_contacts,
+                },
+            ),
+            policy,
+        )?;
         Ok(Some(Classification::Decided(
             BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
                 contacts,
@@ -1714,27 +1733,17 @@ impl BezierAlgebraicCuspSemicircle2 {
                 BezierAlgebraicCuspSemicirclePairIntersections2::NoContacts,
             ));
         }
-        let parameter_map = BezierAlgebraicCuspSemicirclePairParameterMap2 {
-            data: Arc::new(BezierAlgebraicCuspSemicirclePairParameterMapData2 {
-                first_semicircle: self.clone(),
-                second_semicircle: other.clone(),
-                system: BezierCirclePairParameterMapSystem2::Represented(
-                    BezierRepresentedCirclePairParameterMapSystem2 {
-                        first_center: first_frame.center,
-                        second_center: second_frame.center,
-                        contacts: represented_contacts,
-                    },
-                ),
-                recursive_field: OnceLock::new(),
-                policy: policy.retained_object_policy_with_dependencies(
-                    self.data
-                        .frame
-                        .evidence_policy()
-                        .into_iter()
-                        .chain(other.data.frame.evidence_policy()),
-                ),
-            }),
-        };
+        let parameter_map = self.pair_contact_map(
+            other,
+            BezierCirclePairParameterMapSystem2::Represented(
+                BezierRepresentedCirclePairParameterMapSystem2 {
+                    first_center: first_frame.center,
+                    second_center: second_frame.center,
+                    contacts: represented_contacts,
+                },
+            ),
+            policy,
+        )?;
         Ok(Classification::Decided(
             BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
                 contacts,
@@ -2670,25 +2679,15 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "algebraic-circle-pair-kernel",
                 "recursive-contact-publisher",
             );
-            let parameter_map = BezierAlgebraicCuspSemicirclePairParameterMap2 {
-                data: Arc::new(BezierAlgebraicCuspSemicirclePairParameterMapData2 {
-                    first_semicircle: self.clone(),
-                    second_semicircle: other.clone(),
-                    system: BezierCirclePairParameterMapSystem2::Recursive(
-                        BezierRecursiveCirclePairParameterMapSystem2 {
-                            contacts: retained_contacts,
-                        },
-                    ),
-                    recursive_field: OnceLock::new(),
-                    policy: policy.retained_object_policy_with_dependencies(
-                        self.data
-                            .frame
-                            .evidence_policy()
-                            .into_iter()
-                            .chain(other.data.frame.evidence_policy()),
-                    ),
-                }),
-            };
+            let parameter_map = self.pair_contact_map(
+                other,
+                BezierCirclePairParameterMapSystem2::Recursive(
+                    BezierRecursiveCirclePairParameterMapSystem2 {
+                        contacts: retained_contacts,
+                    },
+                ),
+                policy,
+            )?;
             Ok(Classification::Decided(Some(
                 BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
                     contacts,
@@ -3030,21 +3029,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                 BezierAlgebraicCuspSemicirclePairIntersections2::NoContacts,
             )));
         }
-        let parameter_map = BezierAlgebraicCuspSemicirclePairParameterMap2 {
-            data: Arc::new(BezierAlgebraicCuspSemicirclePairParameterMapData2 {
-                first_semicircle: self.clone(),
-                second_semicircle: other.clone(),
-                system: BezierCirclePairParameterMapSystem2::Retained(retained),
-                recursive_field: OnceLock::new(),
-                policy: policy.retained_object_policy_with_dependencies(
-                    self.data
-                        .frame
-                        .evidence_policy()
-                        .into_iter()
-                        .chain(other.data.frame.evidence_policy()),
-                ),
-            }),
-        };
+        let parameter_map = self.pair_contact_map(
+            other,
+            BezierCirclePairParameterMapSystem2::Retained(retained),
+            policy,
+        )?;
         Ok(Some(Classification::Decided(
             BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
                 contacts,

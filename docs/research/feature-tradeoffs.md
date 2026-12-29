@@ -14,6 +14,45 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected circle contact maps (29 December 2026)
+
+Keep [fallible map construction](rustdoc-audit.md#selected-circle-contact-maps-29-december-2026).
+Refusing the parallel map's 240-byte request aborted
+`c4f739224`. Refusing the corresponding 232 bytes returned
+`StorageUnavailable` on the revision and allowed a retry.
+
+Each cycle builds chord, rational, analytic parallel and
+circle-pair maps and orders their cuts against the angular
+midpoint. Include the pair's construction and translation.
+Prepare the other operands and the parallel tangency before
+timing. Both policies certified the workload with matching
+dispatch counts and rational statistics. The calling thread
+made 4,160 requests per cycle on both revisions. Removing
+one unused weak count per map reduced requested bytes from
+350,811 to 350,779 on x86-64.
+
+| Series | Policy | Parent µs | Revised µs | Paired change |
+| --- | --- | ---: | ---: | ---: |
+| During builds | `STRICT` | 1,992.22 | 2,011.10 | +0.92% |
+| During builds | `APPROXIMATE_512` | 1,998.66 | 1,999.59 | +0.29% |
+| Repeat | `STRICT` | 1,291.22 | 1,295.01 | +0.24% |
+| Repeat | `APPROXIMATE_512` | 1,292.46 | 1,296.67 | +0.24% |
+
+The table reports separate medians and the median paired
+change over 40 alternating process pairs per series on CPU 7.
+Each process ran a preliminary cycle, a traced cycle, three
+warmups and ten timed cycles per policy. The six extruded L
+cuts in `successive_operations` took 0.55% less time by paired
+median during builds over 120 pairs on CPU 3. After builds
+the paired change over 180 pairs on CPU 4 was −0.28%
+(21.102 → 21.043 ms by separate medians).
+Allocation and retained growth records matched at every
+step of the six cuts. These are local timings on a shared
+host. The benchmark executable grew 9,056 bytes, the
+Hypercurve test binary 27,088 bytes and the instrumented
+probe 26,152 bytes. These are development targets. Shipped
+binaries and peak memory were not measured.
+
 ### Selected circle inverse cache (29 December 2026)
 
 Keep [checked cache publication](rustdoc-audit.md#selected-circle-inverse-cache-29-december-2026)

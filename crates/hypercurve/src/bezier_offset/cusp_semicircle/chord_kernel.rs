@@ -1719,7 +1719,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             ),
             clip_to_finite_chord,
             policy,
-        );
+        )?;
         Ok(Classification::Decided(Some(
             BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
                 contacts,
@@ -2549,7 +2549,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             ),
             clip_to_finite_chord,
             policy,
-        );
+        )?;
         Ok(Classification::Decided(Some(
             BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
                 contacts,
@@ -3280,7 +3280,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             ),
             clip_to_finite_chord,
             policy,
-        );
+        )?;
         Ok(Classification::Decided(
             BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
                 contacts,
@@ -3406,7 +3406,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             BezierAlgebraicCuspSemicircleChordParameterMapSystem2::Oblique(system.retained),
             clip_to_finite_chord,
             policy,
-        );
+        )?;
         Ok(Classification::Decided(
             BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
                 contacts,
@@ -5664,7 +5664,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             ),
             clip_to_finite_chord,
             policy,
-        );
+        )?;
         Ok(Classification::Decided(
             BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
                 contacts,
@@ -5834,7 +5834,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             BezierAlgebraicCuspSemicircleChordParameterMapSystem2::RetainedOffset(system.retained),
             clip_to_finite_chord,
             policy,
-        );
+        )?;
         Ok(Classification::Decided(
             BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
                 contacts,
@@ -5894,7 +5894,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             BezierAlgebraicCuspSemicircleChordParameterMapSystem2::SelectedRadial(system.retained),
             clip_to_finite_chord,
             policy,
-        );
+        )?;
         Ok(Classification::Decided(
             BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
                 contacts,
@@ -6976,7 +6976,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             ),
             clip_to_finite_chord,
             policy,
-        );
+        )?;
         Ok(Classification::Decided(Some(
             BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
                 contacts,
@@ -7086,7 +7086,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             ),
             clip_to_finite_chord,
             policy,
-        );
+        )?;
         Ok(Classification::Decided(
             BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
                 contacts,

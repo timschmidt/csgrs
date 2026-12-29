@@ -4194,7 +4194,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             radius_squared_denominator,
             speed_squared.clone(),
             policy,
-        );
+        )?;
         let endpoint = |boundary: &Boundary| {
             let selected_sign = if boundary.selected_relation {
                 algebraic_cusp_correlated_radical_sum_sign(
@@ -4378,25 +4378,18 @@ impl BezierAlgebraicCuspSemicircle2 {
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleParallelParameterMap2>> {
         decided!(crate::policy::decided_after_work(()), Ok);
         decided!(self.consume_frame_policy(policy)?, Ok);
-        let publish = |system| {
-            crate::policy::decided_after_work(BezierAlgebraicCuspSemicircleParallelParameterMap2 {
-                data: Arc::new(BezierAlgebraicCuspSemicircleParallelParameterMapData2 {
-                    semicircle: self.clone(),
-                    parallel: other.clone(),
-                    system,
-                    policy: policy.retained_object_policy(),
-                    parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-                }),
-            })
-        };
         if self.uses_retained_circle_parallel_system() {
             match self.recursive_circle_parallel_system(other, policy)? {
                 Classification::Decided(system) => {
-                    return Ok(publish(
-                        BezierAlgebraicCuspSemicircleParallelParameterMapSystem2::Recursive {
-                            system,
-                        },
-                    ));
+                    return self
+                        .parallel_contact_map(
+                            other,
+                            BezierAlgebraicCuspSemicircleParallelParameterMapSystem2::Recursive {
+                                system,
+                            },
+                            policy,
+                        )
+                        .map(Classification::Decided);
                 }
                 Classification::Uncertain(reason)
                     if reason.is_resource_failure() || !self.uses_selected_chord_normal_frame() =>
@@ -4407,14 +4400,16 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
         }
         if self.uses_selected_chord_normal_frame() {
-            return Ok(match self.represented_parallel_system(other, policy)? {
-                Classification::Decided(system) => publish(
+            let system = decided!(self.represented_parallel_system(other, policy)?, Ok);
+            return self
+                .parallel_contact_map(
+                    other,
                     BezierAlgebraicCuspSemicircleParallelParameterMapSystem2::Represented {
                         system,
                     },
-                ),
-                Classification::Uncertain(reason) => Classification::Uncertain(reason),
-            });
+                    policy,
+                )
+                .map(Classification::Decided);
         }
         let system = self.parallel_system(other)?;
         let incidence = decided!(
@@ -4449,19 +4444,18 @@ impl BezierAlgebraicCuspSemicircle2 {
             reduce_algebraic_cusp_bivariate(system.speed_squared, self.cusp_parameter(), policy,)?,
             Ok
         );
-        Ok(crate::policy::decided_after_work(
-            self.parallel_parameter_map_from_reduced(
-                other,
-                incidence,
-                BezierAlgebraicCuspTwoTermExpression2 {
-                    rational: diameter_rational,
-                    radical: diameter_radical,
-                },
-                radius_squared_denominator,
-                speed_squared,
-                policy,
-            ),
-        ))
+        self.parallel_parameter_map_from_reduced(
+            other,
+            incidence,
+            BezierAlgebraicCuspTwoTermExpression2 {
+                rational: diameter_rational,
+                radical: diameter_radical,
+            },
+            radius_squared_denominator,
+            speed_squared,
+            policy,
+        )
+        .map(Classification::Decided)
     }
 
     /// Share the reduced incidence and diameter equations, speed and
@@ -4475,22 +4469,42 @@ impl BezierAlgebraicCuspSemicircle2 {
         radius_squared_denominator: BivariatePolynomial,
         speed_squared: BivariatePolynomial,
         policy: &CurveContext,
-    ) -> BezierAlgebraicCuspSemicircleParallelParameterMap2 {
-        BezierAlgebraicCuspSemicircleParallelParameterMap2 {
-            data: Arc::new(BezierAlgebraicCuspSemicircleParallelParameterMapData2 {
-                semicircle: self.clone(),
-                parallel: other.clone(),
-                system: BezierAlgebraicCuspSemicircleParallelParameterMapSystem2::OneField {
-                    cusp_parameter: BezierParameter2::Algebraic(self.cusp_parameter().clone()),
-                    incidence,
-                    diameter: diameter_side,
-                    radius_squared_denominator,
-                    speed_squared,
-                },
-                policy: policy.retained_object_policy(),
-                parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
-            }),
-        }
+    ) -> CurveResult<BezierAlgebraicCuspSemicircleParallelParameterMap2> {
+        self.parallel_contact_map(
+            other,
+            BezierAlgebraicCuspSemicircleParallelParameterMapSystem2::OneField {
+                cusp_parameter: BezierParameter2::Algebraic(self.cusp_parameter().clone()),
+                incidence,
+                diameter: diameter_side,
+                radius_squared_denominator,
+                speed_squared,
+            },
+            policy,
+        )
+    }
+
+    /// Publish the selected normal sheet and its equations with a fresh
+    /// parameter cache. All frame systems share the same allocation and
+    /// work checks. Failure leaves no map for subsequent angular replay.
+    fn parallel_contact_map(
+        &self,
+        other: &BezierParallel2,
+        system: BezierAlgebraicCuspSemicircleParallelParameterMapSystem2,
+        policy: &CurveContext,
+    ) -> CurveResult<BezierAlgebraicCuspSemicircleParallelParameterMap2> {
+        crate::policy::curve_result_with_work(|| {
+            Ok(BezierAlgebraicCuspSemicircleParallelParameterMap2 {
+                data: crate::storage::share(
+                    BezierAlgebraicCuspSemicircleParallelParameterMapData2 {
+                        semicircle: self.clone(),
+                        parallel: other.clone(),
+                        system,
+                        policy: policy.retained_object_policy(),
+                        parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
+                    },
+                )?,
+            })
+        })
     }
 }
 
