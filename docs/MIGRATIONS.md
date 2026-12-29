@@ -5,6 +5,47 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Reading tensor image failures (2026-12-28)
+
+Check the status before using an image or its elimination count.
+`represent_algebraic_tensor_image` and
+`project_selected_tensor_fiber_via_tagged_norm` now return `Undecided`
+when strict replay cannot settle a source equation. A missing admission
+or a disproved point still gives `InvalidSourceEvidence` for an image
+and `InvalidEvidence` for a projection. Interval-only sources still
+require an upstream isolation proof.
+
+Dense value queries return `UncertaintyReason::Predicate` for an
+unresolved source and `StorageUnavailable` for a refused equation or
+enclosure buffer. Hypercurve preserves predicate uncertainty on tagged
+projection. A cancelled image attempt reports `BudgetExhausted` and
+withholds the result even when the substitutions already finished.
+Retry from the original inputs in a fresh scope.
+
+```rust
+use hyperreal::Real;
+use hypersolve::{
+    AlgebraicRootRepresentation as Root, AlgebraicTensorImageStatus as Status,
+    DenseTensorPolynomial, represent_algebraic_tensor_image as image,
+};
+
+let relation = DenseTensorPolynomial::try_new(
+    vec![2, 2], [0, 1, -1, 0].map(Real::from).to_vec(),
+).unwrap(); // y − x
+let source = Root::from_exact_value(&Real::from(2)).unwrap();
+let mut stale = source.clone();
+stale.polynomial_coefficients = vec![Real::zero(), Real::one()];
+let rejected = image(&relation, &[stale], &source.interval);
+assert_eq!(rejected.status, Status::InvalidSourceEvidence);
+assert!(rejected.representation.is_none());
+
+let result = image(&relation, std::slice::from_ref(&source), &source.interval);
+assert_eq!(result.status, Status::Transformed);
+let root = result.representation.unwrap();
+assert!(root.has_valid_local_evidence());
+assert_eq!(root.exact_point_witness(), Some(&Real::from(2)));
+```
+
 ## Reading sampled tensor norms (2026-12-28)
 
 Match `TensorConstraintResultantStatus` before consuming the tensor.

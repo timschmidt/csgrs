@@ -653,3 +653,42 @@ fn dense_projection_isolation_dispatch_counts() {
         .unwrap();
     }
 }
+
+/// Pass actual tagged reports for y = x through the same boundary as
+/// quotient projections. The sine identity is exact but its point
+/// equation is unresolved. The point one provably violates x = 0.
+#[test]
+fn tagged_source_replay_keeps_predicate_uncertainty() {
+    let relation =
+        DenseTensorPolynomial::try_new(vec![2, 2], [0, 1, -1, 0].map(Real::from).to_vec()).unwrap();
+    let selection = |point: Real| {
+        let mut source = AlgebraicRootRepresentation::from_exact_value(&point).unwrap();
+        source.polynomial_coefficients = vec![Real::zero(), Real::one()];
+        [source]
+    };
+    let project = |sources: &[AlgebraicRootRepresentation]| {
+        selected_projection_coefficients(project_selected_tensor_fiber_via_tagged_norm(
+            &relation, sources,
+        ))
+    };
+    let unresolved = selection(crate::test_support::terminally_unresolved_zero());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        assert_eq!(
+            selected_dense_last_axis_active_degree(&relation, &unresolved, &policy).unwrap(),
+            Classification::Uncertain(UncertaintyReason::Predicate)
+        );
+    }
+    assert!(matches!(
+        project(&unresolved),
+        Ok(Classification::Uncertain(UncertaintyReason::Predicate))
+    ));
+    assert!(matches!(
+        project(&selection(Real::one())),
+        Err(CurveError::InvalidBezierAlgebraicParameter)
+    ));
+    let Classification::Decided(row) = project(&selection(Real::zero())).unwrap() else {
+        panic!("the certified point must project")
+    };
+    assert!(row.iter().any(|value| !value.definitely_zero()));
+    assert_eq!(Real::eval_poly(&row, &Real::zero()), Real::zero());
+}

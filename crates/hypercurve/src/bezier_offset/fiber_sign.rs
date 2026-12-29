@@ -1226,6 +1226,27 @@ pub(super) fn isolate_polynomial_roots_in_range_envelope(
     polynomial.isolate_interval_roots(lower, upper, policy)
 }
 
+/// Extract the eliminant when a projection has no fallback left.
+/// An unresolved strict proof remains a predicate question. Only a
+/// refuted selection or a missing admission invalidates the parameter.
+/// Keep work and storage denials distinct so callers can retry.
+pub(super) fn selected_projection_coefficients(
+    report: hypersolve::AlgebraicFiberProjectionReport,
+) -> CurveResult<Classification<Vec<Real>>> {
+    use AlgebraicFiberProjectionStatus as Status;
+    let reason = match report.status {
+        Status::Constructed => return Ok(Classification::Decided(report.coefficients)),
+        Status::InvalidEvidence => return Err(CurveError::InvalidBezierAlgebraicParameter),
+        Status::BudgetExhausted => UncertaintyReason::BudgetExhausted,
+        Status::StorageUnavailable => UncertaintyReason::StorageUnavailable,
+        Status::DegreeLimitExceeded { .. } | Status::UnsupportedCoefficient => {
+            UncertaintyReason::Unsupported
+        }
+        Status::Undecided => UncertaintyReason::Predicate,
+    };
+    Ok(Classification::Uncertain(reason))
+}
+
 /// Project using a quotient matrix bounded by the caller. Return a degenerate projection for
 /// a certified zero norm and isolate finite root candidates in the range otherwise. A source
 /// over the matrix limit declines this path. Large norms use selected-fiber isolation.
@@ -1243,31 +1264,8 @@ pub(super) fn algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
         cusp_root,
         max_quotient_degree,
     );
-    match report.status {
-        AlgebraicFiberProjectionStatus::Constructed => {}
-        AlgebraicFiberProjectionStatus::StorageUnavailable => {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::StorageUnavailable,
-            ));
-        }
-        AlgebraicFiberProjectionStatus::BudgetExhausted => {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
-        }
-        AlgebraicFiberProjectionStatus::InvalidEvidence => {
-            return Err(CurveError::InvalidBezierAlgebraicParameter);
-        }
-        AlgebraicFiberProjectionStatus::DegreeLimitExceeded { .. }
-        | AlgebraicFiberProjectionStatus::UnsupportedCoefficient => {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        }
-        AlgebraicFiberProjectionStatus::Undecided => {
-            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-        }
-    }
-    if report
-        .coefficients
+    let coefficients = decided!(selected_projection_coefficients(report)?, Ok);
+    if coefficients
         .iter()
         .all(|coefficient| real_sign(coefficient, policy) == Some(RealSign::Zero))
     {
@@ -1275,8 +1273,7 @@ pub(super) fn algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
             ResultantParameterProjection::Degenerate,
         ));
     }
-    if report
-        .coefficients
+    if coefficients
         .iter()
         .all(|coefficient| real_sign(coefficient, policy).is_none())
     {
@@ -1288,7 +1285,7 @@ pub(super) fn algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
     // scalar field so squared eliminants do not inflate every later replay.
     // STRICT owns the reduction even under APPROXIMATE_512; if the exact GCD
     // cannot be certified, retaining the original norm is still exact.
-    let (coefficients, _) = decided!(isolation_equation(report.coefficients), Ok);
+    let (coefficients, _) = decided!(isolation_equation(coefficients), Ok);
     let polynomial = decided!(
         BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy)?,
         Ok

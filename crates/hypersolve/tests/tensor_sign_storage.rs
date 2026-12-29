@@ -9602,3 +9602,93 @@ fn sampled_tensor_image_retry() {
         );
     }
 }
+
+/// Refuse the final linear equation for y = x at x = 2. Keep the
+/// completed substitution count and let the caller retry the same input.
+#[test]
+fn tensor_linear_export_refusal() {
+    use hypersolve::{
+        AlgebraicRootRepresentation, AlgebraicTensorImageStatus as Status, DenseTensorPolynomial,
+        represent_algebraic_tensor_image as image,
+    };
+    let relation = DenseTensorPolynomial::try_new(vec![2, 2], ints(&[0, 1, -1, 0])).unwrap();
+    let sources = [AlgebraicRootRepresentation::from_exact_value(&Real::from(2)).unwrap()];
+    let run = || image(&relation, &sources, &sources[0].interval);
+    let failed = refuse_final_row::<Real, _>(2, run);
+    assert_eq!(failed.status, Status::StorageUnavailable);
+    assert_eq!(failed.elimination_count, 1);
+    assert!(failed.failed_elimination.is_none() && failed.representation.is_none());
+    let retry = run();
+    assert_eq!(retry.status, Status::Transformed);
+    assert_eq!(retry.elimination_count, 1);
+    let root = retry.representation.unwrap();
+    assert_eq!(root.polynomial_coefficients, ints(&[-2, 1]));
+    assert!(root.has_valid_local_evidence());
+    assert_eq!(root.exact_point_witness(), Some(&Real::from(2)));
+}
+
+/// Cancel on the copy of y − x and on its substituted row. This path
+/// needs no determinant whose own budget check could stop the export.
+#[test]
+fn tensor_point_cancellation() {
+    use hypersolve::{
+        AlgebraicRootRepresentation, AlgebraicTensorImageStatus as Status, DenseTensorPolynomial,
+        represent_algebraic_tensor_image as image,
+        work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
+    };
+    let relation = DenseTensorPolynomial::try_new(vec![2, 2], ints(&[0, 1, -1, 0])).unwrap();
+    let sources = [AlgebraicRootRepresentation::from_exact_value(&Real::from(2)).unwrap()];
+    let run = || image(&relation, &sources, &sources[0].interval);
+    for (length, completed) in [(4, 0), (2, 1)] {
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            WATCH.set(Some(Layout::array::<Real>(length).unwrap()));
+            CANCEL_ON_WATCH.set(Some(token.clone()));
+            let result = run();
+            assert!(WATCH.take().is_none());
+            assert!(CANCEL_ON_WATCH.take().is_none());
+            assert_eq!(result.status, Status::BudgetExhausted);
+            assert_eq!(result.elimination_count, completed);
+            assert!(result.representation.is_none());
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = run();
+        assert_eq!(retry.status, Status::Transformed);
+        assert_eq!(
+            retry.representation.unwrap().polynomial_coefficients,
+            ints(&[-2, 1])
+        );
+    }
+}
+
+/// Refuse the variable, padded relation y − x² and enclosure row independently.
+/// Both dense evaluation routes can retry and recover y = 2 from x = √2.
+#[test]
+fn dense_value_relation_storage() {
+    use hypersolve::{
+        DenseTensorPolynomial, represented_dense_value_refined,
+        represented_dense_value_with_coefficient_precision,
+    };
+    let x2 = DenseTensorPolynomial::try_new(vec![3, 1], ints(&[0, 0, 1])).unwrap();
+    let sources = [sqrt2()];
+    for refine in [false, true] {
+        let run = || {
+            if refine {
+                represented_dense_value_refined(&x2, &sources)
+            } else {
+                represented_dense_value_with_coefficient_precision(&x2, &sources, -64)
+            }
+        };
+        for (length, skip) in [(2, 0), (6, 0), (2, 1)] {
+            assert_eq!(
+                refuse_matching_row::<Real, _>(length, skip, run),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            let Classification::Decided(value) = run() else {
+                panic!("expected the selected square")
+            };
+            assert!(value.has_valid_local_evidence());
+            assert_eq!(value.exact_point_witness(), Some(&Real::from(2)));
+        }
+    }
+}

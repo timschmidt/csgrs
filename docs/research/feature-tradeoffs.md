@@ -5420,6 +5420,38 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Tensor image replay (28 December 2026)
+
+Keep the checked linear export, cancellation checks and typed source
+replay. On `02c781a55`, a refused output row aborted the process,
+a cancelled copy still produced an image, and valid but unresolved
+point equations could be reported as invalid. The
+[audit](rustdoc-audit.md#tensor-image-replay-28-december-2026)
+also covers refused relation and interval buffers upstream of projection.
+
+For y = x and y = x² at 2 and √2 on x86-64, eight debug probes matched
+the parent’s completed reports, dispatch traces and allocation totals.
+The tagged √2 case requested 40,304 bytes in 562 calls. Refining the
+dense square requested 9,320 bytes in 222 calls. These are cumulative
+requests in each measured call. They do not bound the scalar heap.
+
+Two Criterion runs per build on CPU 10 covered four tensor images and
+three tagged projections. Tagged opposite-conjugate cubic estimates
+were 558–560 µs before and 560–562 µs after. The image of two cubic
+conjugates varied from 311–317 µs to 314–342 µs. The second edited
+estimate had a 321–370 µs interval. Padded sums of four roots ranged
+from 4.25–4.46 ms before and 4.08–4.24 ms after. Other builds ran
+concurrently. Certification benchmark text, data and BSS together
+grew 4,096 bytes. Repeating the cubic case on CPU 7 in both orders
+with 60 samples per run gave 305.74 and 322.70 µs before and 303.57
+and 306.24 µs after. The slowdown did not repeat consistently.
+
+Across 120 alternating pairs on CPU 3, the six certified extruded L
+cuts matched at every step, including 3,382,267 requested bytes in
+19,426 calls per chain. Median summed step time went from 20.126 to
+19.919 ms. The benchmark grew 4,092 bytes. These development binaries
+do not establish shipped size or resolve the earlier timing variation.
+
 ### Sampled tensor norms (28 December 2026)
 
 On `43031255c` a refused workspace could abort the process and

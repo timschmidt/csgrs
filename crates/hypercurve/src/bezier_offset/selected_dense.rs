@@ -405,6 +405,8 @@ fn projected_power_coefficients(projection: DenseTensorPolynomial) -> Vec<Real> 
 /// univariate authority. Isolation domains must not repeat this projection or
 /// its potentially expensive square-free normalization. Checked storage
 /// failure in the tagged norm stops projection before any fallback.
+/// Unresolved STRICT source replay leaves a predicate uncertainty.
+/// Refuted source evidence is an invalid algebraic parameter.
 /// When the eliminant vanishes, replay the selected coefficients to
 /// distinguish a whole fiber, a nonzero constant and a component from
 /// another conjugate. An inconclusive square-free proof leaves the
@@ -466,35 +468,13 @@ pub(super) fn selected_dense_last_axis_univariate(
                     if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
                         eprintln!("tagged tensor projection end status={:?}", tagged.status);
                     }
-                    match tagged.status {
-                        AlgebraicFiberProjectionStatus::StorageUnavailable => {
-                            return Ok(Classification::Uncertain(
-                                UncertaintyReason::StorageUnavailable,
-                            ));
-                        }
-                        AlgebraicFiberProjectionStatus::BudgetExhausted => {
-                            return Ok(Classification::Uncertain(
-                                UncertaintyReason::BudgetExhausted,
-                            ));
-                        }
-                        AlgebraicFiberProjectionStatus::Constructed => {
-                            coefficients = tagged.coefficients;
-                            #[cfg(feature = "dispatch-trace")]
-                            hyperreal::dispatch_trace::record(
-                                "hypercurve",
-                                "selected-dense-degenerate",
-                                "tagged-norm-selected-fiber",
-                            );
-                        }
-                        AlgebraicFiberProjectionStatus::InvalidEvidence => {
-                            return Err(CurveError::InvalidBezierAlgebraicParameter);
-                        }
-                        AlgebraicFiberProjectionStatus::DegreeLimitExceeded { .. }
-                        | AlgebraicFiberProjectionStatus::UnsupportedCoefficient
-                        | AlgebraicFiberProjectionStatus::Undecided => {
-                            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                        }
-                    }
+                    coefficients = decided!(selected_projection_coefficients(tagged)?, Ok);
+                    #[cfg(feature = "dispatch-trace")]
+                    hyperreal::dispatch_trace::record(
+                        "hypercurve",
+                        "selected-dense-degenerate",
+                        "tagged-norm-selected-fiber",
+                    );
                 }
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(reason));

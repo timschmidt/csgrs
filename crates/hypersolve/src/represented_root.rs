@@ -756,6 +756,58 @@ fn refine_source_tuple(
     Classification::Decided(bounds)
 }
 
+/// Validate the trailing unit axis and replay each admitted source in
+/// order. The relation y − p has the same rank, so after these checks
+/// only storage can prevent construction of the output variable or sum.
+fn dense_value_relation(
+    polynomial: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+) -> Classification<DenseTensorPolynomial> {
+    let rank = polynomial.dimensions().len();
+    if rank != sources.len() + 1 || polynomial.dimensions().last() != Some(&1) {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    }
+    for source in sources {
+        if !source.is_valid() {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        }
+        match crate::algebraic::strict_root_payload_validity(source) {
+            Some(true) => {}
+            Some(false) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+            None => return Classification::Uncertain(UncertaintyReason::Predicate),
+        }
+    }
+    let relation =
+        DenseTensorPolynomial::from_axis_polynomial(rank, rank - 1, &[Real::zero(), Real::one()])
+            .and_then(|output| output.subtract(polynomial));
+    match relation {
+        Some(relation) => Classification::Decided(relation),
+        None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+    }
+}
+
+/// Bound a value with a validated trailing unit axis. A missing numerical
+/// enclosure allows a finer attempt. Resource denial ends the current one.
+fn dense_value_enclosure(
+    polynomial: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+    precision: Option<i32>,
+) -> Classification<Option<RealInterval>> {
+    match dense_interval_over_axes(
+        polynomial,
+        &polynomial.dimensions()[..sources.len()],
+        sources,
+        None,
+        precision,
+    ) {
+        Ok(bounds) => Classification::Decided(Some(bounds)),
+        Err(
+            reason @ (UncertaintyReason::StorageUnavailable | UncertaintyReason::BudgetExhausted),
+        ) => Classification::Uncertain(reason),
+        Err(_) => Classification::Decided(None),
+    }
+}
+
 /// Construct the output equation, bound its value once at optional precision,
 /// then ask the tensor-image authority to isolate that output root.
 fn represented_dense_value_with_optional_coefficient_precision(
@@ -763,29 +815,12 @@ fn represented_dense_value_with_optional_coefficient_precision(
     sources: &[AlgebraicRootRepresentation],
     coefficient_precision: Option<i32>,
 ) -> Classification<AlgebraicRootRepresentation> {
-    let dimensions = polynomial.dimensions();
-    if dimensions.len() != sources.len() + 1
-        || dimensions.last() != Some(&1)
-        || !sources_replay_strictly(sources)
-    {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    }
-    let output_axis = dimensions.len() - 1;
-    let Some(output) = DenseTensorPolynomial::from_axis_polynomial(
-        dimensions.len(),
-        output_axis,
-        &[Real::zero(), Real::one()],
-    ) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    let Some(relation) = output.subtract(polynomial) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    let Some(interval) = dense_tensor_interval_with_coefficient_precision(
+    let relation = crate::decided!(dense_value_relation(polynomial, sources));
+    let Some(interval) = crate::decided!(dense_value_enclosure(
         polynomial,
         sources,
-        coefficient_precision,
-    ) else {
+        coefficient_precision
+    )) else {
         return Classification::Uncertain(UncertaintyReason::Predicate);
     };
     #[cfg(test)]
@@ -800,6 +835,8 @@ fn represented_dense_value_with_optional_coefficient_precision(
 /// Select the tensor value by enclosing its coefficients and active axes at
 /// the requested binary precision, then isolating the exact output of the
 /// relation output − polynomial = 0. Outward rounding only bounds the query.
+/// As in [`represented_dense_value_refined`], an unresolved source gives
+/// `Predicate` and a refused relation or enclosure row gives `StorageUnavailable`.
 pub fn represented_dense_value_with_coefficient_precision(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -838,47 +875,27 @@ fn represented_dense_value(
 /// separates the intended output root. When the source bounds stay fixed,
 /// request finer outward rounding of the image. Repeated bounds can leave the
 /// predicate undecided. A reached work limit reports budget exhaustion.
-/// A source-free scalar becomes an exact point. Malformed axes or sources return unsupported.
+/// A source-free scalar becomes an exact point. The output axis must have
+/// extent one. A malformed shape or refuted source gives `Unsupported`.
+/// An unresolved source gives `Predicate`. A refused relation, enclosure
+/// or refinement row gives `StorageUnavailable` without a partial point.
 pub fn represented_dense_value_refined(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Classification<AlgebraicRootRepresentation> {
-    let dimensions = polynomial.dimensions();
-    if dimensions.len() != sources.len() + 1
-        || dimensions.last() != Some(&1)
-        || !sources_replay_strictly(sources)
-    {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    }
-    if sources.is_empty() {
+    if sources.is_empty() && polynomial.dimensions() == [1] {
         return crate::classification::coefficient_storage(
             AlgebraicRootRepresentation::from_exact_value(&polynomial.coefficients()[0]),
         );
     }
-    let output_axis = dimensions.len() - 1;
-    let Some(output) = DenseTensorPolynomial::from_axis_polynomial(
-        dimensions.len(),
-        output_axis,
-        &[Real::zero(), Real::one()],
-    ) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    let Some(relation) = output.subtract(polynomial) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
+    let relation = crate::decided!(dense_value_relation(polynomial, sources));
     represented_tensor_coordinate_refined(
         &relation,
         sources,
         0,
         256,
         "represented-dense-image-separation",
-        |refined, _, precision| {
-            Classification::Decided(dense_tensor_interval_with_coefficient_precision(
-                polynomial,
-                refined,
-                Some(precision),
-            ))
-        },
+        |refined, _, precision| dense_value_enclosure(polynomial, refined, Some(precision)),
     )
 }
 

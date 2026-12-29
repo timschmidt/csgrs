@@ -66985,6 +66985,72 @@ Local evidence branch `rustdoc-tensor-fibers-20261228` at
 `b49ddbeb8eff5959b637ea5ffa92dc8a35fba61f` retains `docs/evidence/2026-12-28-tensor-fibers`
 (162 files, 726,426 bytes, digest `736a4eaf65951d77600a3e11e34c2dd45c61fe49531318aa1f40c805d2c93bbf`).
 
+## Tensor image replay (28 December 2026)
+
+At `02c781a5548d3e6bf73c1f8bad258d213abfd740`, followed P4, P6,
+P8–P11 and P35–P37 through selected real roots, dense equations with
+a trailing unit axis and tagged projection. Reviewed the source checks,
+primitive extraction, image selection and publication paths in
+`crates/hypersolve/src/algebraic_tensor_image.rs` and both dense
+value routes in `crates/hypersolve/src/represented_root.rs`. The caller
+still proves isolation for interval-only sources and containment of
+the intended image. The retained tag has a separate admission check.
+
+Refusing a 96-byte linear output row aborted the parent. Cancellation
+during the copy still returned a transformed image. Checked reservation
+and a final work check now withhold the image while preserving completed
+eliminations. In `crates/hypersolve/tests/tensor_sign_storage.rs`,
+also refused the output variable, padded difference and enclosure row.
+The parent misreported these as unsupported or undecided. Both dense
+routes now preserve storage denial and retry the square of √2 to two.
+
+Reviewed all 14 tests and helpers in
+`crates/hypersolve/tests/fiber_interval_evidence.rs`, from closed
+counts and ordering to arithmetic, affine maps and constructed images.
+A sine identity can leave the equation x = 0 unresolved. One disproves
+it. The parent rejected both for y = x + u on either source axis and
+for dense y = x. Ordered STRICT replay now distinguishes the two before
+substitution. Two certified zeros still give a selected zero.
+
+Reviewed the terminal report mapping in
+`crates/hypercurve/src/bezier_offset/fiber_sign.rs` and its use in
+`crates/hypercurve/src/bezier_offset/selected_dense.rs`. Tagged and
+quotient projections preserve predicate uncertainty, invalid evidence,
+storage and work denial. Reviewed all 15 tests and helpers in
+`crates/hypercurve/src/bezier_offset/selected_dense/budget_tests.rs`,
+including selected degree, power order, guide refusal, subranges and
+dispatch counts. Checked tagged y = x under both policies.
+
+Passed 3,443 Hypersolve test and doctest executions across default
+debug and all-feature debug and release, plus 27 default and 28
+all-feature Hypercurve tests. These counts overlap. Checked the
+[migration](../MIGRATIONS.md) in both debug configurations. Formatting,
+two-crate all-target all-feature Clippy and the expanded test checks
+passed. Matched compiled and documented tests including 3,472 default
+and 3,574 all-feature Hypercurve registrations.
+
+Public and private default and all-feature Rustdoc passed field,
+derived, export and link checks. Inspected 30 rendered pages and four
+test inventories. Comparing hidden JSON to ordinary pages mixed scopes.
+Matched hidden builds found only compiler-generated Eq checks without
+prose in raw HTML, 96 + 40 for default and dispatch builds and 99 + 45
+with all features. Verified every corresponding annotated signature
+and index entry. Across the source inventory, 102,556 of 104,377
+declarations had literal prose. Resolved 1,818 child modules and
+three README inclusions. Checked all 1,266 block locals and 115
+integration digests. Two interval candidates were added.
+
+Eight successful reports, dispatch traces and allocation counts
+matched the parent. See [timing and size](feature-tradeoffs.md#tensor-image-replay-28-december-2026)
+for cubic repeats and 120 paired six-step chains. Full CI was waived.
+Shipped sizes, other configurations and repository-wide semantic
+coverage remain open. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived `e9b4e4af` evidence. No new upstream run or finding.
+
+Local evidence branch `rustdoc-tagged-projection-20261228` at
+`9fcc3a2176fb0eb69fb951e53baff5b4460d0580` retains `docs/evidence/2026-12-28-tagged-projection`
+(143 files, 766,309 bytes, digest `4d97d81bf41b85fa07baf0004f0f321d63cb2a1cbcdd88e6f2556123e9899dca`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67728,10 +67794,10 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [sampled tensor norms](#sampled-tensor-norms-28-december-2026),
-follow tagged projection through primitive component extraction in
-`crates/hypersolve/src/algebraic_tensor_image.rs`, including propagation
-of cancellation and storage failures into selected dense boxes.
+After [tensor image replay](#tensor-image-replay-28-december-2026),
+test storage refusal in selected dense candidate box copies and in
+face, tuple and derivative enclosures. Trace the optional dense
+interval APIs and remaining boolean `sources_replay_strictly` consumers.
 Separate scalar payload allocation from matrix storage. Check Cramer
 replacement columns and dense solve workspaces outside determinant
 construction. Follow the original denominator guard into endpoint subtraction.

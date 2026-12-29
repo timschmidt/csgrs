@@ -548,3 +548,81 @@ fn constructed_images_preserve_strict_replay_status() {
         }
     }
 }
+
+/// The source tuple can contain a point with an unresolved residual on
+/// either axis. Project y = x + u and distinguish it from a disproved
+/// point before substituting even the independently certified zero.
+#[test]
+fn tensor_sources_preserve_strict_replay_status() {
+    use hypersolve::{
+        AlgebraicFiberProjectionStatus as Projection, AlgebraicTensorImageStatus as Image,
+        DenseTensorPolynomial, project_selected_tensor_fiber_via_tagged_norm as project,
+        represent_algebraic_tensor_image as image,
+    };
+    let relation = DenseTensorPolynomial::try_new(
+        vec![2, 2, 2],
+        [0, 1, -1, 0, -1, 0, 0, 0].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
+    for (suspect, refuted) in replay_operands() {
+        let (image_status, projection_status) = if refuted {
+            (Image::InvalidSourceEvidence, Projection::InvalidEvidence)
+        } else {
+            (Image::Undecided, Projection::Undecided)
+        };
+        for tuple in [
+            [suspect.clone(), zero.clone()],
+            [zero.clone(), suspect.clone()],
+        ] {
+            let projection = project(&relation, &tuple);
+            let result = image(&relation, &tuple, &zero.interval);
+            assert_eq!(
+                (&result.status, projection.status),
+                (&image_status, projection_status)
+            );
+            assert_eq!(result.elimination_count, 0);
+            assert!(result.failed_elimination.is_none() && result.representation.is_none());
+            assert!(projection.coefficients.is_empty());
+        }
+    }
+    let sources = [zero.clone(), zero.clone()];
+    let retry = image(&relation, &sources, &zero.interval);
+    assert_eq!(retry.status, Image::Transformed);
+    assert_eq!(retry.elimination_count, 2);
+    let value = retry.representation.unwrap();
+    assert_eq!(value.exact_point_witness(), Some(&Real::zero()));
+    assert!(value.has_valid_local_evidence());
+    let projection = project(&relation, &sources);
+    assert_eq!(projection.status, Projection::Constructed);
+    assert!(projection.coefficients.iter().any(|c| !c.definitely_zero()));
+    assert_eq!(
+        Real::eval_poly(&projection.coefficients, &Real::zero()),
+        Real::zero()
+    );
+}
+
+/// Replay a selected source before constructing the dense equation y = x.
+/// Both the one-shot enclosure and refinement must preserve a strict
+/// predicate failure separately from an invalid payload.
+#[test]
+fn dense_value_sources_keep_uncertainty() {
+    use hypersolve::{
+        DenseTensorPolynomial,
+        classification::{Classification, UncertaintyReason},
+        represented_dense_value_refined as refine,
+        represented_dense_value_with_coefficient_precision as enclose,
+    };
+    let x = DenseTensorPolynomial::try_new(vec![2, 1], vec![Real::zero(), Real::one()]).unwrap();
+    for (root, refuted) in replay_operands() {
+        let sources = [root];
+        let expected = if refuted {
+            UncertaintyReason::Unsupported
+        } else {
+            UncertaintyReason::Predicate
+        };
+        for value in [refine(&x, &sources), enclose(&x, &sources, -64)] {
+            assert_eq!(value, Classification::Uncertain(expected));
+        }
+    }
+}

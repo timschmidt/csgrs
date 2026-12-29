@@ -15,7 +15,7 @@ use hyperreal::Real;
 
 use crate::algebraic::{
     AlgebraicRootAffineRelation, AlgebraicRootRepresentation, AlgebraicRootValidationReport,
-    AlgebraicRootValidationStatus, algebraic_root_affine_relation,
+    AlgebraicRootValidationStatus, algebraic_root_affine_relation, transform_input_failure,
     validate_algebraic_root_representation,
 };
 use crate::algebraic_fiber::{
@@ -42,7 +42,7 @@ use crate::tensor_resultant::{
 pub enum AlgebraicTensorImageStatus {
     /// The final polynomial and selector represent one root, possibly in a positive-width isolator.
     Transformed,
-    /// One selected source root failed STRICT structural validation.
+    /// A source lacks a saved admission or STRICT replay refuted its payload.
     InvalidSourceEvidence,
     /// The source tuple was empty or the tensor axes could not represent the relation.
     InvalidRelationShape,
@@ -54,11 +54,11 @@ pub enum AlgebraicTensorImageStatus {
     ImageSquareFreeFailed,
     /// The selector did not declare one root or exact replay disproved the selection.
     NonIsolatingImageInterval,
-    /// Root-count or coefficient predicates remained undecided under STRICT.
+    /// STRICT could not decide a source or output witness, root count or coefficient.
     Undecided,
     /// The proposed interval was malformed or the final represented root failed STRICT validation.
     InvalidTransformedEvidence,
-    /// The operation reached a work limit during promotion, elimination or interval refinement.
+    /// Work was denied or cancelled before the result could be published.
     BudgetExhausted,
     /// A checked source, eliminant or image selection row could not be reserved.
     StorageUnavailable,
@@ -152,6 +152,11 @@ fn primitive_first_parameter_component_from_flat_rows(
 /// against the complete selected tuple. Construction and saturation are
 /// always `STRICT`; no approximate predicate selects a factor or root.
 ///
+/// Sources need saved admission and a STRICT structural replay, in axis
+/// order. An unresolved replay gives [`AlgebraicFiberProjectionStatus::Undecided`].
+/// As for [`AlgebraicRootRepresentation::has_valid_local_evidence`], callers
+/// supply isolation proofs for interval-only sources. The final quotient
+/// projection also checks the retained tag selection independently.
 /// The caller must first prove that the authored selected fiber is not
 /// identically zero. A zero selected fiber is a component, not a finite root
 /// set, and therefore has no univariate projection.
@@ -188,12 +193,14 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
     if crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).is_err() {
         return projection_report(AlgebraicFiberProjectionStatus::BudgetExhausted);
     }
-    if source_roots.iter().any(|source| {
-        !source.is_valid()
-            || validate_algebraic_root_representation(source, PredicatePolicy::STRICT).status
-                != AlgebraicRootValidationStatus::Valid
-    }) {
-        return projection_report(AlgebraicFiberProjectionStatus::InvalidEvidence);
+    for source in source_roots {
+        if let Some(status) = transform_input_failure(
+            &[source],
+            AlgebraicFiberProjectionStatus::InvalidEvidence,
+            AlgebraicFiberProjectionStatus::Undecided,
+        ) {
+            return projection_report(status);
+        }
     }
     let mut constraints: Vec<Vec<Real>> = Vec::new();
     if constraints.try_reserve_exact(source_roots.len()).is_err() {
@@ -349,6 +356,9 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
     );
     if projection.status == AlgebraicFiberProjectionStatus::Constructed {
         projection.coefficients = compact_exact_coefficients(projection.coefficients);
+    }
+    if crate::work_budget::exhaustion().is_some() {
+        return projection_report(AlgebraicFiberProjectionStatus::BudgetExhausted);
     }
     projection
 }
@@ -690,6 +700,10 @@ fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
 ///
 /// The final tensor axis is the image variable. Every preceding axis matches
 /// the source root at the same index, with at least one source required.
+/// Replay saved admissions and live payloads in source order. An unresolved
+/// STRICT replay gives [`AlgebraicTensorImageStatus::Undecided`] before
+/// any substitution. For interval-only sources the caller supplies the
+/// isolation proof required by [`AlgebraicRootRepresentation::has_valid_local_evidence`].
 /// The caller establishes that the selected tuple's image lies in the supplied
 /// isolator. Elimination can also project images of other conjugates. This
 /// operation proves uniqueness among projected roots in the owned interval.
@@ -706,7 +720,9 @@ fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
 /// Refusal while removing an independent axis stops before attempting
 /// a resultant and leaves the completed count unchanged.
 /// A refused constrained resultant reports storage failure and retains
-/// the failed elimination report without a partial image.
+/// the failed elimination report without a partial image. Refusal of the
+/// linear output row also keeps the completed count. A work denial observed
+/// before publication, including cancellation, withholds the representation.
 pub fn represent_algebraic_tensor_image(
     relation: &DenseTensorPolynomial,
     source_roots: &[AlgebraicRootRepresentation],
@@ -748,13 +764,34 @@ pub(crate) fn select_tensor_image(
             error.to_string(),
         );
     }
+    let mut image = construct_tensor_image(relation, source_roots, image_interval, ownership);
+    if let Some(error) = crate::work_budget::exhaustion()
+        && image.status != AlgebraicTensorImageStatus::BudgetExhausted
+    {
+        image.status = AlgebraicTensorImageStatus::BudgetExhausted;
+        image.representation = None;
+        image.message = Some(error.to_string());
+    }
+    image
+}
+
+/// Replay each source before touching the next, substitute certified
+/// dependencies, then eliminate and select the image. The caller checks
+/// shape and promotion first and observes work denial again on return.
+fn construct_tensor_image(
+    relation: &DenseTensorPolynomial,
+    source_roots: &[AlgebraicRootRepresentation],
+    image_interval: &IsolatedRootInterval,
+    ownership: IntervalOwnership,
+) -> AlgebraicTensorImageReport {
     for source in source_roots {
-        if !source.is_valid()
-            || validate_algebraic_root_representation(source, PredicatePolicy::STRICT).status
-                != AlgebraicRootValidationStatus::Valid
-        {
+        if let Some(status) = transform_input_failure(
+            &[source],
+            AlgebraicTensorImageStatus::InvalidSourceEvidence,
+            AlgebraicTensorImageStatus::Undecided,
+        ) {
             return report(
-                AlgebraicTensorImageStatus::InvalidSourceEvidence,
+                status,
                 0,
                 None,
                 None,
@@ -767,6 +804,15 @@ pub(crate) fn select_tensor_image(
     let Some((mut source_roots, mut relation)) = tensor_image_inputs(relation, source_roots) else {
         return unavailable_image_storage(0);
     };
+    if let Err(error) = crate::work_budget::check_work() {
+        return report(
+            AlgebraicTensorImageStatus::BudgetExhausted,
+            0,
+            None,
+            None,
+            error.to_string(),
+        );
+    }
     let has_unresolved_source = source_roots
         .iter()
         .any(|source| source.exact_point_witness().is_none());
@@ -1117,8 +1163,14 @@ pub(crate) fn select_tensor_image(
         };
         interval
     };
-    let polynomial_coefficients =
-        exact_rational_root.map_or(polynomial_coefficients, |root| vec![-root, Real::one()]);
+    let polynomial_coefficients = if let Some(root) = exact_rational_root {
+        let Ok(row) = crate::integer_interpolation::array_row([-root, Real::one()]) else {
+            return unavailable_image_storage(original_source_count);
+        };
+        row
+    } else {
+        polynomial_coefficients
+    };
     let mut representation = AlgebraicRootRepresentation {
         constraint_index: first_source.constraint_index,
         symbol: first_source.symbol,
@@ -1134,7 +1186,12 @@ pub(crate) fn select_tensor_image(
         validate_algebraic_root_representation(&representation, PredicatePolicy::STRICT);
     if !representation.is_valid() {
         return AlgebraicTensorImageReport {
-            status: AlgebraicTensorImageStatus::InvalidTransformedEvidence,
+            status: if representation.validation.status == AlgebraicRootValidationStatus::Undecided
+            {
+                AlgebraicTensorImageStatus::Undecided
+            } else {
+                AlgebraicTensorImageStatus::InvalidTransformedEvidence
+            },
             elimination_count: original_source_count,
             failed_elimination: None,
             representation: Some(representation),
