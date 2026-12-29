@@ -6522,7 +6522,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             unreachable!("a dense quadratic line solve begins in its retained base field")
         };
         let strict_sign = |value: &RecursiveQuadraticValue| value.sign(&CurveContext::STRICT);
-        if dense_expression_last_axis_degree(incidence) != Some(2) {
+        if dense_expression_last_axis_degree(&[incidence]) != Some(2) {
             return Ok(Classification::Decided(None));
         }
         let (mut c, mut b, mut a) = match (|| {
@@ -6757,17 +6757,12 @@ impl BezierAlgebraicCuspSemicircle2 {
         let common_denominator = crate::policy::require_projection(Classification::from(
             TwoSquareRootExpression::from_rational(geometry.common_denominator.clone()),
         ))?;
-        let Some(center_degree) = [
-            dense_expression_last_axis_degree(&geometry.center_x),
-            dense_expression_last_axis_degree(&geometry.center_y),
-            dense_expression_last_axis_degree(&common_denominator),
-        ]
-        .into_iter()
-        .collect::<Option<Vec<_>>>()
-        .map(|degrees| degrees.into_iter().max().unwrap_or(0)) else {
-            return Ok(Classification::Decided(None));
-        };
-        if center_degree != 0 {
+        if dense_expression_last_axis_degree(&[
+            &geometry.center_x,
+            &geometry.center_y,
+            &common_denominator,
+        ]) != Some(0)
+        {
             return Ok(Classification::Decided(None));
         }
         let mut center = match (|| {
@@ -6810,28 +6805,25 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
         };
 
-        let maximum_degree = |expressions: &[&TwoSquareRootExpression<DenseTensorPolynomial>]| {
-            expressions
-                .iter()
-                .map(|expression| dense_expression_last_axis_degree(expression))
-                .collect::<Option<Vec<_>>>()?
-                .into_iter()
-                .max()
-        };
-        let Some(point_degree) =
-            maximum_degree(&[&geometry.point_x, &geometry.point_y, &common_denominator])
-        else {
+        let Some(point_degree) = dense_expression_last_axis_degree(&[
+            &geometry.point_x,
+            &geometry.point_y,
+            &common_denominator,
+        ]) else {
             return Ok(Classification::Decided(None));
         };
         let Some(angular_degree) =
-            maximum_degree(&[&map.diameter, &map.radius_squared_denominator])
+            dense_expression_last_axis_degree(&[&map.diameter, &map.radius_squared_denominator])
         else {
             return Ok(Classification::Decided(None));
         };
-        let Some(tangent_degree) = maximum_degree(&[tangent_cross, angular_tangent]) else {
+        let Some(tangent_degree) =
+            dense_expression_last_axis_degree(&[tangent_cross, angular_tangent])
+        else {
             return Ok(Classification::Decided(None));
         };
-        let Some(selected_degree) = dense_expression_last_axis_degree(selected_half_plane) else {
+        let Some(selected_degree) = dense_expression_last_axis_degree(&[selected_half_plane])
+        else {
             return Ok(Classification::Decided(None));
         };
         let turn_sign = if self.is_clockwise() {

@@ -146,3 +146,181 @@ fn circle_discriminant() {
         );
     }
 }
+
+/// Both alignment shortcuts and plain point pullback must respect a
+/// denied work scope. Retry on shared and distinct exact ordinates.
+#[test]
+fn alignment_replays_work() {
+    let a: CurvePoint2 = point(2, 3).into();
+    let y = bivariate(&[&[0, 1]]);
+    let one = bivariate(&[&[1]]);
+    let form = |source| PointFormSource2::new(source, y.clone(), one.clone());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let pull = || point_form_source(&a, &y, &one, &policy);
+        after_denial(|| {
+            assert!(matches!(
+                pull(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ))
+        });
+        let view = decided_ok(pull());
+        assert_eq!(
+            (&view.source, &view.numerator, &view.denominator),
+            (&a, &y, &one)
+        );
+        for (b, expected) in [
+            (a.clone(), Ordering::Equal),
+            (point(4, 5).into(), Ordering::Less),
+        ] {
+            let align = || common_point_form_sources(form(a.clone()), form(b.clone()), &policy);
+            after_denial(|| {
+                assert!(matches!(
+                    align(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ))
+            });
+            let [left, right] = decided_ok(align());
+            assert!(left.same_source(&right));
+            assert_eq!(
+                decided_ok(common_point_linear_order(
+                    &a,
+                    &b,
+                    &Real::zero(),
+                    &Real::one(),
+                    &policy,
+                )),
+                expected
+            );
+        }
+    }
+}
+
+/// With P = 1+2y+3y²+4y³+xy, multiply both numerators and the weight
+/// of (P,1)/(-y) by x³. This preserves the map and its first coordinate
+/// at both inputs because x is nonzero. Seven powers per row distinguish
+/// these reservations from the smaller integer buffers on native and WASI.
+#[test]
+fn recursive_power_tables() {
+    let a: CurvePoint2 = point(2, 3).into();
+    let n = bivariate(&[&[], &[], &[], &[1, 2, 3, 4], &[0, 1]]);
+    let w = bivariate(&[&[], &[], &[], &[0, -1]]);
+    let x3 = bivariate(&[&[], &[], &[], &[1]]);
+    let map = crate::RationalMap2::new([n.clone(), x3], w.clone());
+    let image = crate::curve_point::RationalPointImage2::construct(&a, &map, &CurveContext::STRICT)
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (source, expected, weight, tables) in [(&a, -148, 3, 6), (&image, 458, 9, 15)] {
+            let query = || recursive_rational_value(source, &n, &w, &policy);
+            let count = matching_rows::<RecursiveQuadraticValue>(7, || {
+                decided_ok(query()).unwrap();
+            });
+            // Each homogeneous evaluation constructs x, y and weight
+            // powers. The image adds three evaluations to the two queries.
+            assert_eq!(count, tables);
+            for skip in 0..count {
+                assert!(matches!(
+                    refuse_matching_row::<RecursiveQuadraticValue, _>(7, skip, query),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+            }
+            let value = decided_ok(query()).unwrap();
+            check_quotient(&value, expected, weight, &policy);
+        }
+    }
+}
+
+/// Check a finite quotient by its original cross product, including
+/// when the evaluated denominator is negative.
+fn check_quotient(
+    value: &RecursiveQuadraticProjectiveScalar,
+    expected: i32,
+    weight: i32,
+    policy: &CurveContext,
+) {
+    assert_ne!(decided_ok(value.denominator.sign(policy)), RealSign::Zero);
+    let left = value.numerator.scale(&Real::from(weight)).unwrap();
+    let right = value.denominator.scale(&Real::from(expected)).unwrap();
+    assert_eq!(
+        decided_ok(left.subtract(&right).unwrap().sign(policy)),
+        RealSign::Zero
+    );
+}
+
+/// P = 1+2y+3y²+4y³+xy gives 148 at (2,3). The map (P,1)/(-y)
+/// takes it to (-148/3,-1/3), where P is 458/27. The quotient
+/// P/(-y) must use one degree even with the explicit padding.
+#[test]
+fn recursive_quotient_storage() {
+    let a: CurvePoint2 = point(2, 3).into();
+    let n = bivariate(&[&[1, 2, 3, 4, 0, 0], &[0, 1], &[0, 0, 0]]);
+    let w = bivariate(&[&[0, -1]]);
+    let map = crate::RationalMap2::new([n.clone(), bivariate(&[&[1]])], w.clone());
+    let before = allocations();
+    let degree = crate::rational_map::common_homogeneous_degree;
+    assert_eq!(degree(&[&n, &w]), Classification::Decided(3));
+    assert_eq!(
+        degree(&[
+            &map.numerators()[0],
+            &map.numerators()[1],
+            map.denominator()
+        ]),
+        Classification::Decided(3)
+    );
+    assert_eq!(allocations(), before);
+    let image = crate::curve_point::RationalPointImage2::construct(&a, &map, &CurveContext::STRICT)
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (source, expected, weight, products) in [(&a, -148, 3, 13), (&image, 458, 9, 39)] {
+            let query = || recursive_rational_value(source, &n, &w, &policy);
+            after_denial(|| {
+                assert!(matches!(
+                    query(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ))
+            });
+            let value = check_rational_dispatch((0, products), || {
+                let v = decided_ok(query()).unwrap();
+                assert_eq!(decided_ok(v.numerator.sign(&policy)), RealSign::Positive);
+                let sign = if expected < 0 {
+                    RealSign::Negative
+                } else {
+                    RealSign::Positive
+                };
+                assert_eq!(decided_ok(v.denominator.sign(&policy)), sign);
+                v
+            });
+            check_quotient(&value, expected, weight, &policy);
+        }
+    }
+}
+
+/// The stored degree includes padding in all four radical components.
+/// A scalar lacks the target axis and cannot supply a degree, even if
+/// another component already supplies a positive bound.
+#[test]
+fn dense_degree_without_storage() {
+    let grid =
+        |n: usize| DenseTensorPolynomial::try_new(vec![1, n], vec![Real::zero(); n]).unwrap();
+    let mut p = TwoSquareRootExpression {
+        rational: grid(2),
+        first: grid(4),
+        second: grid(3),
+        product: grid(6),
+    };
+    let q = TwoSquareRootExpression::from_rational(grid(8)).unwrap();
+    let before = allocations();
+    assert_eq!(dense_expression_last_axis_degree(&[]), None);
+    assert_eq!(dense_expression_last_axis_degree(&[&p]), Some(5));
+    assert_eq!(dense_expression_last_axis_degree(&[&q, &p]), Some(7));
+    assert_eq!(allocations(), before);
+    p.first = DenseTensorPolynomial::try_new(vec![], vec![Real::zero()]).unwrap();
+    assert_eq!(dense_expression_last_axis_degree(&[&q, &p]), None);
+}

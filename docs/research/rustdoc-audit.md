@@ -66227,6 +66227,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Composition, projection guards and retained selections](rustdoc-audit.part-6.md#shared-point-projections-29-december-2026)
 
+## Shared point sources and degree scans (29 December 2026)
+
+[Constant operand replay, common degrees and power storage](rustdoc-audit.part-6.md#shared-point-sources-and-degree-scans-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66967,10 +66971,11 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [shared point projections](#shared-point-projections-29-december-2026)
-into common-field alignment, source cloning, recursive-field
-fallbacks and transformed or reconstructed boundary consumers.
-Keep the original guard, strict-pass and allocation witnesses.
+Follow [shared point sources](#shared-point-sources-and-degree-scans-29-december-2026)
+into scalar storage in `Rational::biguint_from_word` and its
+callers. Preserve the native and WASI allocation refusals in
+the archive. Check selected point cloning and recursive
+fallbacks in transformed and reconstructed boundaries.
 Revisit short unscoped batches against both [measured versions](#winding-cancellation-and-major-arcs-29-december-2026).
 Preserve the cancellation and storage witnesses.
 Check the cost of the original curve and parameter clones in

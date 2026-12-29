@@ -817,3 +817,21 @@ fn qualified_projection_source() {
         std::cmp::Ordering::Greater
     );
 }
+
+/// Subtraction at one qualified displaced endpoint cancels exactly,
+/// but the guard and its selected support still determine admissibility.
+#[test]
+fn identical_projection_replays_displacement() {
+    let chord = east(true);
+    let a = chord.start();
+    assert_eq!(
+        qualified_replay(|| common_point_linear_order(
+            a,
+            a,
+            &Real::zero(),
+            &Real::one(),
+            &CurveContext::APPROXIMATE_512,
+        )),
+        std::cmp::Ordering::Equal
+    );
+}

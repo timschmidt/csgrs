@@ -22,6 +22,23 @@ pub struct RationalMap2 {
     denominator: BivariatePolynomial,
 }
 
+/// Smallest common homogeneous degree justified by the coefficient grids.
+/// Skip only proved zeros. Empty grids contribute zero. Scan in place so
+/// neither a term count nor a list of separate degrees needs storage.
+/// A power sum that cannot fit an index blocks polynomial construction.
+pub(crate) fn common_homogeneous_degree(
+    polynomials: &[&BivariatePolynomial],
+) -> Classification<usize> {
+    let mut degree = 0;
+    for polynomial in polynomials {
+        let Some(active) = bivariate_active_total_degree(polynomial) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        degree = degree.max(active);
+    }
+    Classification::Decided(degree)
+}
+
 /// Report that a construction certificate could not be established on this input.
 fn blocked() -> ExactCurveError {
     ExactCurveError::blocked(
@@ -175,18 +192,13 @@ impl RationalMap2 {
         numerator: &BivariatePolynomial,
         denominator: &BivariatePolynomial,
     ) -> Classification<(BivariatePolynomial, BivariatePolynomial)> {
-        let (Some(n), Some(d)) = (
-            bivariate_active_total_degree(numerator),
-            bivariate_active_total_degree(denominator),
-        ) else {
-            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
-        };
+        let degree = decided!(common_homogeneous_degree(&[numerator, denominator]));
         let compose = |p: &BivariatePolynomial| {
             p.compose_homogeneous(
                 &self.numerators[0],
                 &self.numerators[1],
                 &self.denominator,
-                n.max(d),
+                degree,
             )
         };
         Classification::Decided((decided!(compose(numerator)), decided!(compose(denominator))))
@@ -410,10 +422,16 @@ fn axes(domain: &Aabb2) -> [RealInterval; 2] {
 }
 
 impl CurvePoint2 {
-    /// Applies a rational map while preserving the joint selected point.
-    /// Authored, selected rational-curve and polynomial-fiber points retain
-    /// their source authority through repeated maps and similarities.
-    /// Original poles remain invalid even if the image admits cancellation.
+    /// Evaluate both coordinates at this point after checking the original
+    /// weight. Even a removable pole remains excluded.
+    ///
+    /// A point with stored scalar coordinates yields a new scalar point.
+    /// Selected rational-curve points, retained rational images and
+    /// polynomial points keep their shared source and map for replay.
+    /// Similarities and endpoints need a strict definition or resolution
+    /// before applying the map. Other representations can return a typed
+    /// blocker even when the weight is known to be nonzero.
+    ///
     /// A refused grid, coefficient row, scalar point owner or polynomial
     /// point and map owner reports [`UncertaintyReason::StorageUnavailable`].
     /// Retry with the same source and map. Scalars and other source

@@ -732,3 +732,43 @@ fn oblique_cut_tangent_dot_preserves_traversal() {
         }
     }
 }
+
+/// A zero projection has no variable terms. Dropping those terms
+/// must still replay the selection of the intersection (0,1).
+#[test]
+fn constant_projection_keeps_crossing() {
+    let selected: CurvePoint2 = crossing(1, false, true).into();
+    let origin = pt!(0, 0).into();
+    for (first, second) in [(&selected, &origin), (&origin, &selected)] {
+        assert_eq!(
+            qualified_replay(|| common_point_linear_order(
+                first,
+                second,
+                &Real::zero(),
+                &Real::zero(),
+                &CurveContext::APPROXIMATE_512,
+            )),
+            Equal
+        );
+    }
+}
+
+/// A constant second operand can move to the first field. Retain
+/// the crossing's policy even when its coordinates disappear.
+#[test]
+fn constant_operand_keeps_crossing() {
+    use crate::test_support::bivariate;
+    let first: CurvePoint2 = crossing(2, false, false).into();
+    let second: CurvePoint2 = crossing(1, true, true).into();
+    let form = |source, numerator| PointFormSource2::new(source, numerator, bivariate(&[&[1]]));
+    let [left, right] = qualified_replay(|| {
+        common_point_form_sources(
+            form(first.clone(), bivariate(&[&[0, 1]])),
+            form(second.clone(), bivariate(&[&[3]])),
+            &CurveContext::APPROXIMATE_512,
+        )
+    });
+    assert_eq!(left.source, first);
+    assert_eq!(right.source, first);
+    assert_eq!(right.numerator, bivariate(&[&[3]]));
+}

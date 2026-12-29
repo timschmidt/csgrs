@@ -9100,23 +9100,25 @@ impl BezierChordNormalDenseMapSystem2 {
     }
 }
 
-/// Return the maximum stored target degree across the four coefficient
-/// grids. Missing or empty final axes can prevent degree extraction.
+/// Largest stored target degree across every radical component of the
+/// supplied expressions. Trailing zeros occupy slots in this chart.
+/// Return no bound for an empty input or a component without a target
+/// axis. Inspect only tensor shapes, without allocating a degree list.
 fn dense_expression_last_axis_degree(
-    expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
+    expressions: &[&TwoSquareRootExpression<DenseTensorPolynomial>],
 ) -> Option<usize> {
-    [
-        &expression.rational,
-        &expression.first,
-        &expression.second,
-        &expression.product,
-    ]
-    .into_iter()
-    .map(|polynomial| polynomial.dimensions().last().copied())
-    .collect::<Option<Vec<_>>>()?
-    .into_iter()
-    .max()
-    .and_then(|count| count.checked_sub(1))
+    let mut extent = 0;
+    for expression in expressions {
+        for polynomial in [
+            &expression.rational,
+            &expression.first,
+            &expression.second,
+            &expression.product,
+        ] {
+            extent = extent.max(*polynomial.dimensions().last()?);
+        }
+    }
+    extent.checked_sub(1)
 }
 
 /// Converts one coefficient of the final affine-parameter axis into the

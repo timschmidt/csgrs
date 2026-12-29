@@ -5420,6 +5420,36 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Shared point sources and degree scans (29 December 2026)
+
+Keep the [alignment and degree fixes](rustdoc-audit.part-6.md#shared-point-sources-and-degree-scans-29-december-2026).
+Refusing a degree list at `a51ddce20` could abort evaluation.
+A constant quotient could erase a qualified selection and
+alignment could finish after exhaustion.
+
+On x86-64 the warmed direct quotient and sign probe used two
+fewer allocations and 96 fewer requested bytes. With a retained
+rational map, the savings were three and 128 bytes. Signs,
+dispatch counts and rational trace statistics matched under
+both policies. The dense target degree scan also allocates
+nothing. Scalar arithmetic can still allocate independently.
+
+Median times for the six-step extruded L profile in
+`successive_operations` changed by +0.28%, −0.12% and +0.02%
+in 120, 240 and 480 alternating pairs. All retained the same
+certified output statistics, per-step peak growth and 3,377,227
+bytes in 19,300 allocations. Two opposite-order runs of the
+Bézier region suite completed all 18 cases with matching reported
+checksums. Algebraic ray classification went from 275.616 to
+150.089 µs and from 196.805 to 150.235 µs per iteration during
+concurrent builds. The variation precludes a speed claim.
+
+Development client text decreased by 3,712 bytes for the chain
+and 6,296 for the region suite. The region executable shrank by
+12,152 bytes. Shipped size and end-to-end peak memory remain
+unmeasured. Revisit if scalar storage or the recursive field's
+power tables change.
+
 ### Shared point projections (29 December 2026)
 
 Keep [checked composition and selection replay](rustdoc-audit.part-6.md#shared-point-projections-29-december-2026).

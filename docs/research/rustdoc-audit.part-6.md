@@ -2037,3 +2037,103 @@ failures and five passes) agree. No new CORE finding or C++ run.
 Local evidence branch `rustdoc-point-projections-20261229` at
 `4e3b31af13665fdd93c6f94e5446971fae463a46` retains `docs/evidence/2026-12-29-point-projections`
 (168 files, 923,125 bytes, digest `4a79d0f816ce6b739529696a3ae4d8672fc6c613dd82272dae4a1a18cd0f178d`).
+
+## Shared point sources and degree scans (29 December 2026)
+
+Reproduced on `a51ddce203c4088cbf8853e285804901e97faf0a`.
+Hypercurve owns common point queries, retained map replay and
+the dense circle–chord chart. Hypersolve owns the active degree
+of a bivariate grid and power arithmetic in the recursive field.
+P6, P8–P11, P14, P18–P20 and P37 apply. The signatures are
+unchanged. See [recomputation guidance](../MIGRATIONS.md#fallible-bivariate-composition-2026-12-29)
+and [measurements](feature-tradeoffs.md#shared-point-sources-and-degree-scans-29-december-2026).
+
+### Constant operands
+
+Intersect x=0 with y=1 under a qualified observation. The zero
+projection at that crossing equals the zero projection at the
+origin. Removing the first point as a constant produced an
+incorrect `Certified` receipt. The same failure occurred moving
+a constant three from a qualified second crossing into the
+first point's field. Both numerator and denominator must be
+constant for this shortcut. Validate the departing point before
+replacing it. The other point remains in the resulting recipe.
+An identity shortcut retaining both operands already preserved
+qualification when subtracting a displaced chord endpoint from
+itself. Keep that test alongside the two failures.
+
+Denied work could still return an aligned pair on the parent.
+Check shared work at pullback and alignment boundaries including
+identity, represented constants and joined fields. The witnesses
+cover strict withdrawal, work denial and retry. A strict pass
+cannot use a qualified crossing just because its projected value
+is constant.
+
+### Homogeneous degrees
+
+At (2,3), P = 1+2y+3y²+4y³+xy gives 148. The map (P,1)/(−y)
+takes the point to (−148/3,−1/3). The quotient P/(−y) therefore
+gives −148/3 on the source and 458/9 on its image. Compare by
+nonzero weights and exact cross products. Both components of
+the quotient and all three homogeneous map components need the
+same degree within each evaluation.
+
+Refusing a 32-byte degree list aborted three separate processes
+on the parent. The quotient and coordinate map now reuse the
+solver's active total degree in a running maximum. Unknown
+coefficients count toward the bound. Evaluate coordinates in
+order and stop at the first failure. The dense line chart uses
+a different convention. Keep the largest stored target degree
+among all four radical components of every expression, including
+zero padding. A missing target axis still prevents this proof.
+Both degree scans now require zero allocation.
+
+The cubic and padded forms preserve the arithmetic traces under
+both policies. Multiplying both map numerators and the weight
+by x³ at these nonzero abscissas also preserves the quotient.
+This fixture independently refuses all six seven-entry power
+tables for the quotient and all fifteen for the mapped query,
+then retries. Four-word allocation probes also reached
+`num_bigint` during scalar addition on native and WASI.
+Those refusals can still abort. Archive both traces separately
+from the checked degree and power table work. No general
+allocation guarantee follows.
+
+### Review and checks
+
+Read all of `crates/hypercurve/src/bezier_offset/rational_form.rs`,
+`crates/hypercurve/src/bezier_offset/rational_form/grid_tests.rs`
+and `crates/hypercurve/src/rational_map.rs`. Reviewed affected
+ranges of recursive point import, chord incidence, the dense
+degree helper, selected crossings and displacement tests. Other
+files remain partial. Checked public and private output for
+scalar point evaluation and retained images, private helper
+documentation and seven expanded regressions.
+
+Across two overlapping groups, 230 distinct default tests
+passed and 236 passed with all features on both native and
+WASI. The optimized selection passed 81 cases. Seven release
+integration targets passed 89 default and 112 all-feature
+cases, plus five downstream storage and SVG cases. Formatting,
+all-feature all-target Hypercurve Clippy with warnings denied
+and 21 doctests per configuration passed. Full CI was waived.
+
+Of 104,628 parsed declarations, 102,801 had literal prose,
+1,824 used module documentation and three included READMEs.
+All 1,274 block-local declarations had literal prose. Expanded
+membership matched 3,559 default and 3,664 all-feature tests.
+Public and private links and generated method checks passed.
+Raw hidden-item Rustdoc omits prose for 40 default, 40 dispatch
+and 45 all-feature compiler-generated equality checks. Verified
+the annotated companions for each. The inventories do not
+establish full semantic coverage. Refreshed interval locations
+and preserved 3,526 historical and external rows.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived C++ results at `e9b4e4af`. All 20 serial IDs,
+40 failures, four controls and the separate R7 results (three
+failures and five passes) agree. No new CORE finding or C++ run.
+
+Local evidence branch `rustdoc-point-sources-20261229` at
+`853dbd1f7de9931db1a4b4628c8a0a98b30c1830` retains `docs/evidence/2026-12-29-point-sources`
+(229 files, 916,729 bytes, digest `7526111c222e50a6e750a3533d44f6c7565c727bc9b6da48a5950664763729f8`).

@@ -727,6 +727,9 @@ pub(super) fn recursive_projective_algebraic_point_source(
 
 /// Import a point through its original guard and image policy, preserving
 /// its homogeneous denominator and selected field when available.
+/// Rational images check the original guard first and use one active
+/// total degree for both coordinates and the weight. A refused power
+/// table stops the import before evaluating any later component.
 pub(super) fn recursive_projective_point_source(
     point: &CurvePoint2,
     policy: &CurveContext,
@@ -747,29 +750,23 @@ pub(super) fn recursive_projective_point_source(
                 &image.map.numerators()[1],
                 image.map.denominator(),
             ];
-            let Some(degree) = polynomials
-                .iter()
-                .map(|polynomial| {
-                    hypersolve::bivariate_arithmetic::bivariate_active_total_degree(polynomial)
-                })
-                .collect::<Option<Vec<_>>>()
-                .and_then(|degrees| degrees.into_iter().max())
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let values = polynomials.map(|polynomial| {
-                evaluate_bivariate_homogeneous_polynomial(
+            let degree = decided!(
+                crate::rational_map::common_homogeneous_degree(&polynomials),
+                Ok
+            );
+            let evaluate = |polynomial| {
+                Classification::from(evaluate_bivariate_homogeneous_polynomial(
                     polynomial,
                     &source.x,
                     &source.y,
                     &source.denominator,
                     degree,
-                )
-            });
-            let [x, y, denominator] = values;
-            let x = decided!(Classification::from(x), Ok);
-            let y = decided!(Classification::from(y), Ok);
-            let denominator = decided!(Classification::from(denominator), Ok);
+                ))
+            };
+            let [x, y, denominator] = polynomials;
+            let x = decided!(evaluate(x), Ok);
+            let y = decided!(evaluate(y), Ok);
+            let denominator = decided!(evaluate(denominator), Ok);
             return Ok(positive_recursive_projective_point(
                 BezierRecursiveQuadraticProjectivePoint2 { x, y, denominator },
             )?

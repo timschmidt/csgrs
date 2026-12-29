@@ -20,10 +20,13 @@ available. Successful substitutions keep the original variable order
 and zero padding.
 
 Recompute cached certainty for projections through displaced chords
-and points derived from selected circle contacts. Even a constant
-projection can depend on a qualified cut. A forced strict pass must
-decline that evidence. Keep the resulting qualification when using
-the comparison in another operation.
+and points derived from selected circle contacts. Include comparisons
+where field alignment moved a constant away from a qualified chord
+intersection. Even a zero projection can depend on the original
+selection. A forced strict pass must decline that evidence. Keep
+the resulting qualification when using the comparison in another
+operation. Retry an interrupted pullback or alignment in a fresh
+work scope, including when both operands share a source.
 
 ## Winding of long circular arcs (2026-12-29)
 

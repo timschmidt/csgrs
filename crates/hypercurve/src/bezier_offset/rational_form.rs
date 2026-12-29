@@ -133,16 +133,18 @@ fn coordinate_queries(source: CurvePoint2) -> Classification<[PointFormSource2; 
     ])
 }
 
-/// Aligns source-bound queries using their retained coordinate maps. The
-/// caller keeps the original immutable inputs and denominator guards; these
-/// pulled-back forms are temporary predicate views, not replacement points.
+/// Express both queries over one point without deciding their signs.
+/// Even an identity shortcut requires available work. Returning the
+/// original recipes leaves guard and policy checks to their consumer.
+/// Keep both original operands for subsequent replay.
 pub(crate) fn common_point_form_sources(
     first: PointFormSource2,
     second: PointFormSource2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<[PointFormSource2; 2]>> {
+    decided!(crate::policy::poll_work(), Ok);
     if first.same_source(&second) {
-        return Ok(Classification::Decided([first, second]));
+        return Ok(crate::policy::decided_after_work([first, second]));
     }
     align_distinct_form_sources([first, second], policy)
 }
@@ -150,6 +152,18 @@ pub(crate) fn common_point_form_sources(
 /// Pull structurally distinct sources back in one sign scope. Keep the
 /// originals for the joint-field fallback without cloning either grid.
 pub(crate) fn align_distinct_form_sources(
+    original: [PointFormSource2; 2],
+    policy: &CurveContext,
+) -> CurveResult<Classification<[PointFormSource2; 2]>> {
+    crate::policy::classify_result_with_work(|| align_in_scope(original, policy))
+}
+
+/// Try coordinate pullback before joining fields. A constant can use
+/// the other source only when both its numerator and guard are constant.
+/// Consume the departing selection before replacing it, since evaluating
+/// the aligned form will check only the surviving point. An equality
+/// proof can avoid a join. A resource failure stops the operation.
+fn align_in_scope(
     original: [PointFormSource2; 2],
     policy: &CurveContext,
 ) -> CurveResult<Classification<[PointFormSource2; 2]>> {
@@ -180,8 +194,10 @@ pub(crate) fn align_distinct_form_sources(
         })
     };
     if constant(&first.numerator) && constant(&first.denominator) {
+        decided!(first.source.validate_image(policy)?, Ok);
         first.source = second.source.clone();
     } else if constant(&second.numerator) && constant(&second.denominator) {
+        decided!(second.source.validate_image(policy)?, Ok);
         second.source = first.source.clone();
     }
     if first.same_source(&second) {
@@ -673,7 +689,9 @@ pub(crate) fn point_form_source(
     denominator: &BivariatePolynomial,
     policy: &CurveContext,
 ) -> CurveResult<Classification<PointFormSource2>> {
-    PointSignScope::new(policy).form_source(source, numerator, denominator)
+    crate::policy::classify_result_with_work(|| {
+        PointSignScope::new(policy).form_source(source, numerator, denominator)
+    })
 }
 
 impl PointSignScope<'_> {
@@ -1179,8 +1197,9 @@ fn recursive_rational_form_parameter(
 /// degree. Its positive coordinate weight makes the common scaling positive.
 /// The returned numerator and denominator are raw values. Callers publishing
 /// a finite quotient must establish the sign of the evaluated denominator.
-/// Missing recursive evidence or unavailable evaluation can return decided
-/// absence. An undecided source or coordinate-weight sign retains its reason.
+/// Missing recursive evidence or unsupported evaluation can return decided
+/// absence. Keep the original blocker for denied work, unrepresentable
+/// power indices, refused power tables or an undecided weight sign.
 pub(super) fn recursive_rational_value(
     source: &CurvePoint2,
     numerator: &BivariatePolynomial,
@@ -1198,21 +1217,10 @@ pub(super) fn recursive_rational_value(
         Classification::Decided(point) => point,
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
-    let degree = [numerator, denominator]
-        .into_iter()
-        .flat_map(|p| {
-            p.coefficients.iter().enumerate().flat_map(|(i, row)| {
-                row.iter()
-                    .enumerate()
-                    .filter(|(_, c)| !c.definitely_zero())
-                    .map(move |(j, _)| i.checked_add(j))
-            })
-        })
-        .collect::<Option<Vec<_>>>()
-        .and_then(|degrees| degrees.into_iter().max().or(Some(0)));
-    let Some(degree) = degree else {
-        return Ok(Classification::Decided(None));
-    };
+    let degree = decided!(
+        crate::rational_map::common_homogeneous_degree(&[numerator, denominator]),
+        Ok
+    );
     let evaluate = |p| {
         evaluate_bivariate_homogeneous_polynomial(p, &point.x, &point.y, &point.denominator, degree)
     };
