@@ -5420,6 +5420,36 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Joint polynomial point owners (29 December 2026)
+
+Keep the [fallible point and map owners](rustdoc-audit.md#joint-polynomial-point-owners-29-december-2026).
+The parent aborted on refusal of the joint recipe, the point
+itself or an axis grid. Each allocation now carries one strong count.
+On x86-64 each retained translation adds two such owners. Keeping
+all 128 prefixes took 65,552 live requested bytes, down from
+67,600 in the same 1,153 blocks. At 512 prefixes the totals
+were 262,160 and 270,352 in 4,609 blocks. Translation requests,
+weight dispatch and native SVG sizes at 4, 8 and 16 spans matched.
+
+Warm requests fell by 16 bytes for a coordinate pair or its
+translated image, 24 for replay of that image and eight each
+for native construction, axis extraction and affine projection.
+Counts matched throughout. Bounds on the pair, image and native
+point, affine order and circle residual also matched in bytes.
+These observations count allocator requests around each call.
+Separate runs under both policies matched all 22 certified
+dispatch snapshots against `9a3e917a1`.
+
+In `successive_operations`, all six extruded L cuts matched on
+every non-timing field including 3,382,267 bytes in 19,426 calls.
+Alternating release builds on pinned CPUs gave median summed
+step times of 35.021 to 34.520 ms over 120 pairs and 36.023 to
+35.531 ms over 240 pairs. Concurrent builds and tests limit
+timing conclusions. The development benchmark's text fell
+from 19,220,062 to 19,218,222 bytes and its section total from
+19,625,798 to 19,621,718. Shipped size and peak memory remain
+unmeasured here.
+
 ### Selected root and fiber rows (29 December 2026)
 
 Keep the [checked buffers and retries](rustdoc-audit.md#selected-root-and-fiber-rows-29-december-2026).

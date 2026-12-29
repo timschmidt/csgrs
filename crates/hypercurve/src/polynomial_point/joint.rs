@@ -3,7 +3,6 @@
 use super::*;
 use crate::bezier_offset::PointFormSource2;
 use crate::selected_field::{self as field, Value};
-use std::sync::Arc;
 
 /// Coordinates embedded in one selected field, paired with the recipe that rebuilds them.
 pub(super) struct JointQueries2 {
@@ -78,33 +77,38 @@ impl JointQueries2 {
 impl PolynomialPoint2 {
     /// Store two already aligned field values and their defining recipe as an unmapped point.
     /// Callers establish the correspondence between the recipe and both coordinates.
+    /// Refusing the recipe or outer point owner drops both coordinates
+    /// before returning a storage failure to the originating operation.
     pub(super) fn from_joint_values(
         definition: crate::CurvePointDefinition2,
         values: [Value; 2],
-    ) -> CurvePoint2 {
-        CurvePoint2(CurvePointData2::Polynomial(Arc::new(Self {
-            authority: PolynomialPointAuthority2::Queries(Arc::new(JointQueries2 {
-                definition,
-                values,
-            })),
-            maps: None,
-        })))
+    ) -> field::Result<CurvePoint2> {
+        let queries = storage::share(JointQueries2 { definition, values })
+            .map_err(field::FieldError::Context)?;
+        field::decided(
+            Self {
+                authority: PolynomialPointAuthority2::Queries(queries),
+                maps: None,
+            }
+            .into_point(),
+        )
     }
 
     /// Evaluate both guarded rational queries under strict decisions, join their fields,
     /// and retain each original source and denominator for replay.
+    /// Borrow both original recipes until the join succeeds.
     /// Copy into checked, exact-length grids so an imported query cannot
     /// retain excess capacity from its input buffers.
     #[inline(never)]
     pub(crate) fn from_queries(
-        sources: [PointFormSource2; 2],
+        sources: [&PointFormSource2; 2],
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurvePoint2>> {
         let strict = policy.strict_counterpart();
         let policy = &strict;
         field::finish(|| {
-            let first = crate::bezier_offset::selected_field_query(&sources[0], policy)?;
-            let second = crate::bezier_offset::selected_field_query(&sources[1], policy)?;
+            let first = crate::bezier_offset::selected_field_query(sources[0], policy)?;
+            let second = crate::bezier_offset::selected_field_query(sources[1], policy)?;
             let values = field::joined(&first, &second, policy)?;
             let x = field::decided(sources[0].checked_copy())?;
             let y = field::decided(sources[1].checked_copy())?;
@@ -113,7 +117,7 @@ impl PolynomialPoint2 {
                 numerators: [x.numerator, y.numerator],
                 denominators: [x.denominator, y.denominator],
             };
-            Ok(Self::from_joint_values(definition, values))
+            Self::from_joint_values(definition, values)
         })
     }
 
@@ -156,7 +160,7 @@ impl PolynomialPoint2 {
         field::finish(|| {
             let value = self.field_query(numerator, denominator, policy)?;
             let query = PointFormSource2::new(
-                CurvePoint2(CurvePointData2::Polynomial(Arc::new(self.clone()))),
+                field::decided(self.clone().into_point())?,
                 field::decided(crate::storage::copy_bivariate(numerator))?,
                 field::decided(crate::storage::copy_bivariate(denominator))?,
             );
@@ -167,34 +171,26 @@ impl PolynomialPoint2 {
     }
 
     /// Enclose both coordinates after applying the requested field refinements.
-    /// Propagate field uncertainty; a curve error at this classification boundary yields predicate uncertainty.
+    /// Keep refused coordinate rows and box owners distinct from
+    /// undecided predicates. A failed second axis discards the first.
     pub(super) fn joint_bounds(
         &self,
         steps: usize,
         policy: &CurveContext,
     ) -> Classification<Aabb2> {
         let result = field::finish(|| {
-            let coordinate = |axis| match axis {
-                Axis2::X => BivariatePolynomial::new(vec![vec![Real::zero()], vec![Real::one()]]),
-                Axis2::Y => BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]),
+            let one = field::decided(storage::first_variable(&[Real::one()]))?;
+            let coordinate = |axis| {
+                let grid = field::decided(storage::coordinate_grid(axis))?;
+                field::bounds(&self.field_query(&grid, &one, policy)?, steps, policy)
             };
-            let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-            let x = field::bounds(
-                &self.field_query(&coordinate(Axis2::X), &one, policy)?,
-                steps,
-                policy,
-            )?;
-            let y = field::bounds(
-                &self.field_query(&coordinate(Axis2::Y), &one, policy)?,
-                steps,
-                policy,
-            )?;
-            Ok(Aabb2::new_unchecked(
-                Point2::new(x.lower, y.lower),
-                Point2::new(x.upper, y.upper),
+            let x = coordinate(Axis2::X)?;
+            let y = coordinate(Axis2::Y)?;
+            field::decided(Aabb2::from_ordered_extrema(
+                x.lower, y.lower, x.upper, y.upper,
             ))
         });
-        result.unwrap_or(Classification::Uncertain(UncertaintyReason::Predicate))
+        CurvePoint2::point_classification(result)
     }
 }
 

@@ -1,7 +1,6 @@
 //! Sections by a finite line whose endpoints retain selected point fields.
 
 use super::*;
-use crate::bezier_offset::PointFormSource2;
 use crate::{BezierAlgebraicChord2, CurvePointRationalForm2};
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::bivariate_parameter_derivative;
@@ -94,17 +93,8 @@ fn substitute(
 fn from_queries(forms: [Form; 2], policy: &CurveContext) -> ExactCurveResult<CurvePoint2> {
     ExactCurveError::decided(
         CurveOperation2::Intersection,
-        PolynomialPoint2::from_queries(
-            forms.map(|form| {
-                PointFormSource2::new(
-                    form.source().clone(),
-                    form.numerator().clone(),
-                    form.denominator().clone(),
-                )
-            }),
-            policy,
-        )
-        .map_err(invalid)?,
+        PolynomialPoint2::from_queries(forms.each_ref().map(Form::recipe), policy)
+            .map_err(invalid)?,
     )
 }
 

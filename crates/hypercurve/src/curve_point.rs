@@ -143,9 +143,11 @@ impl CurvePoint2 {
     ///
     /// A selected point may produce a nonzero box. The box encloses the exact
     /// point and does not replace its retained scalar or geometric evidence.
-    /// Mapping a native polynomial fiber's box needs temporary storage
-    /// proportional to its map count. A refused reservation blocks evaluation
-    /// with `StorageUnavailable` and leaves the point available for retry.
+    /// A native polynomial fiber needs temporary storage proportional
+    /// to its map count. Joint points enclose the two coordinate queries
+    /// in their common field. Refusing a coordinate grid, map traversal
+    /// buffer or polynomial box corner blocks evaluation with
+    /// [`crate::UncertaintyReason::StorageUnavailable`] and leaves the point reusable.
     pub fn bounds(&self) -> crate::ExactCurveResult<Aabb2> {
         crate::ExactCurveError::decided(
             crate::CurveOperation2::Evaluation,
@@ -200,7 +202,7 @@ pub(crate) enum CurvePointData2 {
     /// coefficients, or a pair of rational queries in a common field.
     Polynomial(
         /// Shares the defining relations and any rational map ancestry.
-        std::sync::Arc<crate::polynomial_point::PolynomialPoint2>,
+        triomphe::Arc<crate::polynomial_point::PolynomialPoint2>,
     ),
     /// A shared rational map of an exact point, retaining its original poles.
     RationalImage(
@@ -305,7 +307,7 @@ impl CurvePoint2 {
             (
                 Self(CurvePointData2::Polynomial(first)),
                 Self(CurvePointData2::Polynomial(second)),
-            ) => std::sync::Arc::ptr_eq(first, second),
+            ) => triomphe::Arc::ptr_eq(first, second),
             (
                 Self(CurvePointData2::RationalImage(first)),
                 Self(CurvePointData2::RationalImage(second)),
@@ -360,7 +362,9 @@ impl CurvePoint2 {
     /// report storage directly or carry a resource reason from a completed
     /// work scope. Both must stop the comparison before another projection.
     /// Other errors leave the predicate undecided.
-    fn point_classification<T>(answer: CurveResult<Classification<T>>) -> Classification<T> {
+    pub(crate) fn point_classification<T>(
+        answer: CurveResult<Classification<T>>,
+    ) -> Classification<T> {
         crate::policy::classification_after_work(answer.unwrap_or_else(|error| {
             Classification::Uncertain(match error {
                 crate::CurveError::StorageUnavailable => UncertaintyReason::StorageUnavailable,

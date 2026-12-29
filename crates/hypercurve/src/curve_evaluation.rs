@@ -397,18 +397,21 @@ impl Curve2 {
                 // same joint fiber, retaining its defining relations for
                 // comparison and replay. The denominator is identically one.
                 let coordinate = |delta: &Real, start: &Real| {
-                    hypersolve::BivariatePolynomial::new(vec![
-                        vec![delta * c + start, delta * b],
-                        vec![delta * a],
-                    ])
+                    let offset = delta * c + start;
+                    let y = delta * b;
+                    decided(
+                        crate::storage::affine_grid(&(delta * a), &y, &offset),
+                        family,
+                    )
                 };
-                Some(point.mapped(crate::RationalMap2::new(
+                let map = crate::RationalMap2::new(
                     [
-                        coordinate(&dx, line.start().x()),
-                        coordinate(&dy, line.start().y()),
+                        coordinate(&dx, line.start().x())?,
+                        coordinate(&dy, line.start().y())?,
                     ],
-                    hypersolve::BivariatePolynomial::new(vec![vec![Real::one()]]),
-                )))
+                    decided(crate::storage::first_variable(&[Real::one()]), family)?,
+                );
+                Some(decided(point.mapped(map), family)?)
             } else {
                 None
             };

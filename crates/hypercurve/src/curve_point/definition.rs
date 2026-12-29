@@ -169,8 +169,10 @@ impl CurvePoint2 {
     /// return a blocker. A refused coefficient list or row in a rational
     /// expression, map, polynomial fiber, query pair or selected polynomial
     /// root reports [`UncertaintyReason::StorageUnavailable`]. The original
-    /// point remains available for retry. This check excludes scalar internals
-    /// and shared point owners. [`CurvePointDefinition2::into_point`] checks
+    /// point remains available for retry. The same blocker covers the
+    /// source view of a mapped polynomial point. Scalar internals and
+    /// other shared owners can allocate separately.
+    /// [`CurvePointDefinition2::into_point`] checks
     /// the guards and selectors when reconstructing the point.
     pub fn definition(&self) -> ExactCurveResult<CurvePointDefinition2> {
         let blocked = || {
@@ -297,11 +299,12 @@ impl CurvePointDefinition2 {
     /// for a nonzero normal displacement, and tests uniqueness for a line
     /// intersection. Stored root counts cannot supply those proofs.
     /// Refusing a source table, isolated parameter equation, selected
-    /// coefficient row or query fiber output list blocks reconstruction
+    /// coefficient row, polynomial point owner, joint recipe owner
+    /// or query fiber output list blocks reconstruction
     /// with [`UncertaintyReason::StorageUnavailable`]. Interrupted parameter
     /// transfer reports [`UncertaintyReason::BudgetExhausted`]. Retain a
     /// copy of the definition to retry. These checks do not bound scalar
-    /// internals or allocations for shared point owners.
+    /// internals or allocations within the underlying solver.
     pub fn into_point(self) -> ExactCurveResult<CurvePoint2> {
         self.replay(false)
     }
@@ -359,7 +362,7 @@ impl CurvePointDefinition2 {
                 ExactCurveError::decided(
                     CurveOperation2::Construction,
                     crate::polynomial_point::PolynomialPoint2::from_queries(
-                        [query(x, nx, dx)?, query(y, ny, dy)?],
+                        [&query(x, nx, dx)?, &query(y, ny, dy)?],
                         policy,
                     )
                     .map_err(|cause| {

@@ -150,13 +150,13 @@ impl RationalMap2 {
     /// Build (au + bv + x, du + ev + y) with unit weight. Refuse
     /// storage before returning any partially assembled definition.
     pub(crate) fn from_affine([a, b, d, e, x, y]: &[Real; 6]) -> Classification<Self> {
-        use crate::storage::bivariate_rows;
-        let coordinate = |a: &Real, b: &Real, t: &Real| {
-            bivariate_rows([&[t.clone(), b.clone()][..], std::slice::from_ref(a)].into_iter())
-        };
+        use crate::storage::{affine_grid, first_variable};
         Classification::Decided(Self::new(
-            [decided!(coordinate(a, b, x)), decided!(coordinate(d, e, y))],
-            decided!(bivariate_rows([&[Real::one()][..]].into_iter())),
+            [
+                decided!(affine_grid(a, b, x)),
+                decided!(affine_grid(d, e, y)),
+            ],
+            decided!(first_variable(&[Real::one()])),
         ))
     }
 
@@ -195,7 +195,9 @@ impl RationalMap2 {
     /// A conservative image enclosure, after proving the denominator nonzero
     /// over the whole input box. An identically zero weight interval is invalid.
     /// An inconclusive enclosure blocks the query without proving a pole.
-    /// A denied work scope blocks entry or publication. No subdivision is performed.
+    /// A denied work scope blocks entry or publication. A refused
+    /// corner owner reports [`UncertaintyReason::StorageUnavailable`].
+    /// No subdivision is performed.
     pub fn bounds(&self, domain: &Aabb2) -> ExactCurveResult<Aabb2> {
         box_proof_after_work(())?;
         let axes = axes(domain);
@@ -214,10 +216,11 @@ impl RationalMap2 {
         let y = evaluate(&self.numerators[1])
             .and_then(|v| v.divide(&weight))
             .ok_or_else(blocked)?;
-        box_proof_after_work(Aabb2::new_unchecked(
-            Point2::new(x.lower, y.lower),
-            Point2::new(x.upper, y.upper),
-        ))
+        ExactCurveError::decided_for(
+            CurveOperation2::Construction,
+            CurveFamily2::ImplicitPolynomial,
+            Aabb2::from_ordered_extrema(x.lower, y.lower, x.upper, y.upper),
+        )
     }
 
     /// Carry an admitted image box into a subsequent operation. After
@@ -242,10 +245,11 @@ impl RationalMap2 {
         let (Some(x), Some(y)) = (coordinate(a, b, x), coordinate(d, e, y)) else {
             return box_proof_after_work(enclosure);
         };
-        box_proof_after_work(Aabb2::new_unchecked(
-            Point2::new(x.lower, y.lower),
-            Point2::new(x.upper, y.upper),
-        ))
+        ExactCurveError::decided_for(
+            CurveOperation2::Construction,
+            CurveFamily2::ImplicitPolynomial,
+            Aabb2::from_ordered_extrema(x.lower, y.lower, x.upper, y.upper),
+        )
     }
 
     /// Proves injectivity on a convex rectangle by strict monotonicity after
@@ -410,10 +414,10 @@ impl CurvePoint2 {
     /// Authored, selected rational-curve and polynomial-fiber points retain
     /// their source authority through repeated maps and similarities.
     /// Original poles remain invalid even if the image admits cancellation.
-    /// Refusal of a retained map grid or coefficient row reports
-    /// [`UncertaintyReason::StorageUnavailable`]. The caller can retry with
-    /// the same source and map. Shared owners and scalar internals can
-    /// allocate separately.
+    /// A refused grid, coefficient row, scalar point owner or polynomial
+    /// point and map owner reports [`UncertaintyReason::StorageUnavailable`].
+    /// Retry with the same source and map. Scalars and other source
+    /// families have separate allocation requirements.
     pub fn rational_image(&self, map: &RationalMap2) -> ExactCurveResult<Self> {
         self.rational_image_with_policy(map, &crate::policy::principal_context())
     }
@@ -439,10 +443,11 @@ impl CurvePoint2 {
         })?;
         ExactCurveError::decided(CurveOperation2::Construction, guard.into_value())?;
         match &self.0 {
-            CurvePointData2::Polynomial(point) => Ok(point.mapped(ExactCurveError::decided(
-                CurveOperation2::Construction,
-                map.copy_definition(),
-            )?)),
+            CurvePointData2::Polynomial(point) => {
+                let operation = CurveOperation2::Construction;
+                let map = ExactCurveError::decided(operation, map.copy_definition())?;
+                ExactCurveError::decided(operation, point.mapped(map))
+            }
             CurvePointData2::Exact(point) => {
                 let axes = [point.x(), point.y()].map(|value| RealInterval {
                     lower: value.clone(),
@@ -462,11 +467,13 @@ impl CurvePoint2 {
                         )
                     })
                 };
-                Ok(Point2::new(
-                    coordinate(&map.numerators[0])?,
-                    coordinate(&map.numerators[1])?,
-                )
-                .into())
+                let x = coordinate(&map.numerators[0])?;
+                let y = coordinate(&map.numerators[1])?;
+                crate::policy::curve_result_with_work(|| Point2::try_new(x, y))
+                    .map(Self::from)
+                    .map_err(|cause| {
+                        ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
+                    })
             }
             CurvePointData2::Similarity(image) => {
                 let (source, transform) = image.strict_definition().ok_or_else(blocked)?;

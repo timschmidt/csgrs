@@ -108,6 +108,22 @@ pub(crate) fn point_retains_joint_field(point: &CurvePoint2) -> bool {
     }
 }
 
+/// Express the two original values as x and y of their joined point.
+/// The unit weights belong to these new coordinate queries. The point
+/// itself retains the original denominators, including every pole guard.
+/// A refused grid or row drops the entire pair.
+fn coordinate_queries(source: CurvePoint2) -> Classification<[PointFormSource2; 2]> {
+    use crate::storage::{coordinate_grid, copy_bivariate, first_variable};
+    let one = decided!(first_variable(&[Real::one()]));
+    let x = decided!(coordinate_grid(crate::Axis2::X));
+    let weight = decided!(copy_bivariate(&one));
+    let y = decided!(coordinate_grid(crate::Axis2::Y));
+    crate::policy::decided_after_work([
+        PointFormSource2::new(source.clone(), x, weight),
+        PointFormSource2::new(source, y, one),
+    ])
+}
+
 /// Aligns source-bound queries using their retained coordinate maps. The
 /// caller keeps the original immutable inputs and denominator guards; these
 /// pulled-back forms are temporary predicate views, not replacement points.
@@ -182,22 +198,11 @@ pub(crate) fn align_distinct_form_sources(
     {
         return Ok(Classification::Uncertain(reason));
     }
-    match crate::polynomial_point::PolynomialPoint2::from_queries(original, policy)? {
-        Classification::Decided(source) => {
-            let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-            return Ok(Classification::Decided([
-                PointFormSource2::new(
-                    source.clone(),
-                    BivariatePolynomial::new(vec![vec![Real::zero()], vec![Real::one()]]),
-                    one.clone(),
-                ),
-                PointFormSource2::new(
-                    source,
-                    BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]),
-                    one,
-                ),
-            ]));
-        }
+    let joined =
+        crate::polynomial_point::PolynomialPoint2::from_queries(original.each_ref(), policy)?;
+    drop(original);
+    match joined {
+        Classification::Decided(source) => return Ok(coordinate_queries(source)),
         Classification::Uncertain(UncertaintyReason::Unsupported) => {}
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     }
@@ -1374,6 +1379,34 @@ mod tests {
     //! A query-local proof needs a complete key and a slot before it can be reused.
     use super::*;
     use crate::test_support::{bivariate, point};
+
+    /// After field alignment both axes and their individual unit weights
+    /// must survive. No coordinate may escape if the other cannot be built.
+    #[test]
+    fn joint_coordinate_query_grids() {
+        use crate::storage::interrupt_workspace_for;
+        let source = crate::test_support::cube_root_half_point();
+        let build = || coordinate_queries(source.clone());
+        for (len, skip) in [(1, 0), (2, 0), (1, 1), (1, 2)] {
+            assert!(matches!(
+                interrupt_workspace_for::<Vec<Real>, _>(len, skip, None, build),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        }
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                build(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ))
+        });
+        let [x, y] = crate::test_support::decided(build());
+        for query in [&x, &y] {
+            assert!(source.shares_storage(&query.source));
+            assert_eq!(query.denominator, bivariate(&[&[1]]));
+        }
+        assert_eq!(x.numerator, bivariate(&[&[0], &[1]]));
+        assert_eq!(y.numerator, bivariate(&[&[0, 1]]));
+    }
 
     /// A failed insertion must not turn the next lookup into a hit on a partial key.
     #[test]

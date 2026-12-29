@@ -15,12 +15,11 @@ fn coordinates(point: &CurvePoint2, policy: &CurveContext) -> field::Result<[Val
         )
     };
     let values = [
-        coordinate(field::decided(crate::storage::first_variable(&[
-            Real::zero(),
-            Real::one(),
-        ]))?)?,
-        coordinate(field::decided(crate::storage::bivariate_rows(
-            std::iter::once([Real::zero(), Real::one()].as_slice()),
+        coordinate(field::decided(crate::storage::coordinate_grid(
+            crate::Axis2::X,
+        ))?)?,
+        coordinate(field::decided(crate::storage::coordinate_grid(
+            crate::Axis2::Y,
         ))?)?,
     ];
     field::joined(&values[0], &values[1], policy)

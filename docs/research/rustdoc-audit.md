@@ -66731,6 +66731,107 @@ Local evidence branch `rustdoc-selected-root-rows-20261229` at
 `a895f028a6b254cc71460600cc68e7b9e0618d2d` retains `docs/evidence/2026-12-29-selected-root-rows`
 (131 files, 794,918 bytes, digest `7b420f616f23d9daa6681281e926dbc6da6c712a7e38ad4b5a9ba043f616cffa`).
 
+## Joint polynomial point owners (29 December 2026)
+
+Hypercurve owns the selected point, its defining queries and the
+chain of rational maps applied to it. Reviewed
+`9a3e917a18900cf485452a1c949a983a66ed1728` under P4, P6, P8–P11,
+P14, P18–P20 and P35–P37. The domain here includes a pair of
+guarded bivariate queries from different sources, selected roots
+and ordinates, native fibers and finite maps whose denominators
+are proved nonzero on the selected point. An enclosure can still
+straddle a pole and require refinement.
+
+Select x from (2,3) and y from (5,7). On the parent, refusing
+the 392-byte joint recipe, the 80-byte point or the 48-byte
+x-grid allocation aborted three independent processes. The
+same probes with the revised owner layouts returned
+`StorageUnavailable` and exited normally (`direct.log`,
+`finalrecovery.log`). Joint bounds also discarded field errors
+at the classification boundary. They now use the point error
+mapping shared with refined native fibers and construct both
+box corners fallibly. The shared map chain still releases
+unique ancestors iteratively, stopping at a shared prefix.
+Circle and chord callers borrow the original rational queries
+until their checked copies are retained.
+
+Seven new tests exercise refusal, cancellation, reuse, enclosure
+and replay. They check (2,7), its translated image (3,7), the
+affine value 20, a zero circle residual, both solutions of
+y² = 1 over x = 2 and a line image satisfying (x−1)³ = 4
+and y = 1. An identity quotient with denominator 1+x checks
+both stages of rational box evaluation on [1,2] × [2,3].
+An initial test required a singleton too early. It now asserts
+the first dyadic enclosure and the singleton after two refinements.
+A chord constructor bypassed the native line path, so that
+fixture now evaluates a native line. The old weak observer
+failed to compile with the new owner. Its replacement checks
+shared identity, the owner count before and after dropping the
+refinement, and successful exclusive recovery of the original.
+
+Reviewed all 3,137 lines across seven files.
+
+- `crates/hypercurve/src/polynomial_point.rs`
+- `crates/hypercurve/src/polynomial_point/joint.rs`
+- `crates/hypercurve/src/polynomial_point/storage_tests.rs`
+- `crates/hypercurve/src/storage.rs`
+- `crates/hypercurve/src/rational_map.rs`
+- `crates/hypercurve/src/polynomial_curve_selected_chord.rs`
+- `crates/hypercurve/src/polynomial_curve_selected_circle.rs`
+
+`whole-files.txt` identifies those versions. The chord section
+substitutes both affine coordinates by Horner evaluation, tests
+branch incidence and leaves active chord clipping to
+`polynomial_curve_chord.rs`. A shared line and isolated endpoint
+contacts on a different component require separate outcomes.
+The circle section clears powers of 1+t² on [−1,1]. Only the
+right chart owns seam endpoints. Checked tangency through a
+similarity and the reuse of selected center dependencies.
+`curve_corner_cuts.rs` retains interior cuts for a positive
+trim and blocks extension of a finite polynomial branch.
+Earlier coefficient buffers and result vectors in these section
+solvers still have unchecked allocations.
+
+In the other nine Rust files in `paths.txt`, reviewed the affected
+constructors, callers, failure conversions, docs and lifetime test.
+Updated the interval candidates for this change and preserved all 3,526
+historical and external rows. The 115 integration digests match.
+
+The tracked Rust scan found 102,643 literal docs in 104,464
+declarations. Checked the other 1,818 module declarations
+against inner docs and three inclusions against their READMEs.
+All 1,265 local declarations had docs. Default and all-feature
+Hypercurve public and private Rustdoc passed with warnings denied,
+including link, field and derived-method checks. Expanded test
+membership matched 3,500 default and 3,602 all-feature tests.
+Paired hidden-item runs with Hypersolve covered defaults, all
+features and dispatch tracing. Each raw derived-method check
+returned 1 solely for generated `Eq::assert_fields_are_eq`.
+The companion indexes cover all 137, 145 and 137 respective
+occurrences. These inventories do not establish semantic coverage.
+
+Formatting, Hypercurve all-target all-feature Clippy, 32 focused
+tests and 21 doctests in each feature configuration passed.
+Filtered library runs passed 372 default debug and 377 each
+in all-feature debug and release. Two ignored drivers passed
+separately in release for analytic contact Booleans and K06
+center imports. The historical K06 route comparison was omitted.
+The 44 Hypercurve release integration targets passed 474 cases
+with all features and 361 with defaults. Four targets require SVG
+and ran only in the first group. All three downstream csgrs
+polynomial SVG replay tests passed.
+The [tradeoff entry](feature-tradeoffs.md#joint-polynomial-point-owners-29-december-2026)
+records 22 matching certified dispatch traces, retained heap
+requests and the six-cut comparisons. Full CI was waived for
+this session. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the saved `e9b4e4af` runs for 20 serial IDs,
+40 failed checks, four controls and the separate R7 results.
+This check used the archived runs. There was no new CORE finding.
+
+Local evidence branch `rustdoc-joint-points-20261229` at
+`e6a8fa22141769b4e116df11bfba125f93381309` retains `docs/evidence/2026-12-29-joint-points`
+(105 files, 729,928 bytes, digest `681871dc68fa5eb5acb2a8effa4f9fdf95a68db52ff05f7547540755c77e086c`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67474,10 +67575,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [selected root and fiber rows](#selected-root-and-fiber-rows-29-december-2026)
-into the shared joint point and recipe owners in
-`crates/hypercurve/src/polynomial_point/joint.rs`. Check which
-field failures reach the generic predicate error in joint bounds.
+Follow [joint polynomial point owners](#joint-polynomial-point-owners-29-december-2026)
+into tensor powers and coefficient grids in
+`crates/hypercurve/src/polynomial_curve_selected_circle.rs` and
+the substitution rows in `polynomial_curve_selected_chord.rs`.
+Check native authority and parameter allocations in
+`crates/hypercurve/src/bezier_offset/selected_fiber.rs`, including
+shared representations and affine forms.
 Trace the axis conversions in
 `crates/hypercurve/src/bezier_offset/parallel/point.rs` through
 projection and promotion with nonempty and empty inputs.

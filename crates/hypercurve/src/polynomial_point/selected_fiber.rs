@@ -139,7 +139,7 @@ impl PolynomialPoint2 {
                         )?)?;
                         [selected.lift(&x)?, selected.generator()?]
                     };
-                    Ok(Self::from_joint_values(
+                    Self::from_joint_values(
                         crate::CurvePointDefinition2::PolynomialFiber {
                             equation: field::decided(crate::storage::copy_bivariate(&equation))?,
                             parameter: parameter.clone(),
@@ -149,7 +149,7 @@ impl PolynomialPoint2 {
                             },
                         },
                         values,
-                    ))
+                    )
                 },
             ))?)
         })

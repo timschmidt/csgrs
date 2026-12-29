@@ -104,7 +104,7 @@ impl Aabb2 {
 
     /// Store both corners after the caller has established their order.
     /// A refusal drops the first corner before a partial box can escape.
-    fn from_ordered_extrema(
+    pub(crate) fn from_ordered_extrema(
         min_x: Real,
         min_y: Real,
         max_x: Real,

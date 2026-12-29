@@ -1,6 +1,8 @@
 //! Correlated plane points retain their selected fibers or joint query sources.
 
-use std::{cmp::Ordering, sync::Arc};
+use crate::storage;
+use std::cmp::Ordering;
+use triomphe::Arc;
 
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 
@@ -66,7 +68,7 @@ impl Drop for PointMap {
         // ancestor. A still-shared ancestor remains owned by its other users.
         let mut parent = self.parent.take();
         while let Some(ancestor) = parent.take() {
-            let Some(mut node) = Arc::into_inner(ancestor) else {
+            let Some(mut node) = Arc::into_unique(ancestor) else {
                 break;
             };
             parent = node.parent.take();
@@ -87,7 +89,7 @@ enum PolynomialPointAuthority2 {
     /// Both coordinates in a common selected field with a recipe for replay.
     Queries(
         /// Shared selected coordinate pair and its defining sources.
-        std::sync::Arc<JointQueries2>,
+        Arc<JointQueries2>,
     ),
 }
 
@@ -95,9 +97,22 @@ mod joint;
 mod known_fiber;
 mod selected_fiber;
 mod selected_root;
+/// Regression checks for shared recipes, query grids and retained map owners.
+#[cfg(test)]
+mod storage_tests;
 use joint::JointQueries2;
 
 impl PolynomialPoint2 {
+    /// Publish the immutable authority and its map prefix together.
+    /// A failed owner allocation drops only this view. A stopped caller
+    /// must not receive the point even if the allocation succeeded.
+    fn into_point(self) -> Classification<CurvePoint2> {
+        crate::policy::curve_result_with_work(|| storage::share(self))
+            .map_or_else(crate::policy::projection_failure, |point| {
+                Classification::Decided(CurvePoint2(CurvePointData2::Polynomial(point)))
+            })
+    }
+
     /// Return whether the unmapped point is stored as a pair of selected field values.
     pub(crate) fn has_query_authority(&self) -> bool {
         matches!(self.authority, PolynomialPointAuthority2::Queries(_))
@@ -113,15 +128,13 @@ impl PolynomialPoint2 {
     /// keeps either key alive for the duration of one native export.
     pub(crate) fn replay_storage_key(&self) -> (u8, *const ()) {
         if let Some(map) = self.maps.as_ref() {
-            (4, std::sync::Arc::as_ptr(map).cast())
+            (4, Arc::as_ptr(map).cast())
         } else {
             match &self.authority {
                 PolynomialPointAuthority2::Fiber { fiber, .. } => {
                     (7, std::ptr::from_ref(fiber.root()).cast())
                 }
-                PolynomialPointAuthority2::Queries(queries) => {
-                    (11, std::sync::Arc::as_ptr(queries).cast())
-                }
+                PolynomialPointAuthority2::Queries(queries) => (11, Arc::as_ptr(queries).cast()),
             }
         }
     }
@@ -135,7 +148,7 @@ impl PolynomialPoint2 {
     ) -> CurveResult<Classification<hyperreal::RealSign>> {
         let PolynomialPointAuthority2::Fiber { fiber, .. } = &self.authority else {
             return crate::selected_field::finish(|| {
-                let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+                let one = crate::selected_field::decided(storage::first_variable(&[Real::one()]))?;
                 crate::selected_field::decided(
                     self.field_query(polynomial, &one, policy)?.sign(policy)?,
                 )
@@ -144,7 +157,7 @@ impl PolynomialPoint2 {
         if self.maps.is_none() {
             return fiber.predicate_sign(polynomial, policy);
         }
-        let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+        let one = decided!(storage::first_variable(&[Real::one()]), Ok);
         let (numerator, denominator) = decided!(self.pullback(polynomial, &one), Ok);
         let sign = decided!(fiber.predicate_sign(&denominator, policy)?, Ok);
         if sign == hyperreal::RealSign::Zero {
@@ -187,7 +200,9 @@ impl PolynomialPoint2 {
 
     /// Construct one point per supplied ordinate selector on a shared abscissa.
     /// For an exact abscissa, use its linear equation on the strict native fiber path.
-    /// An empty selector list yields an empty point list.
+    /// An empty selector list yields an empty point list. A refused
+    /// linear equation, point list or point owner blocks construction
+    /// and drops every earlier unpublished point.
     pub(crate) fn from_fiber(
         equation: BivariatePolynomial,
         base: BezierParameter2,
@@ -203,10 +218,11 @@ impl PolynomialPoint2 {
                 // A linear field keeps rational slices on the same native
                 // selected-fiber path. Its interval is certified, not a point
                 // approximation and not a global projection of the second root.
-                let polynomial = BezierParameterPolynomial::try_new_power_basis(vec![
-                    -value.clone(),
-                    Real::one(),
-                ])?;
+                let coefficients = ExactCurveError::decided(
+                    CurveOperation2::Construction,
+                    storage::copy(&[-value.clone(), Real::one()]),
+                )?;
+                let polynomial = BezierParameterPolynomial::try_new_power_basis(coefficients)?;
                 let interval =
                     BezierParameterInterval::try_new(value - Real::one(), value + Real::one())?;
                 BezierAlgebraicParameter2::try_isolate(polynomial, interval)?
@@ -224,15 +240,20 @@ impl PolynomialPoint2 {
             crate::CurveFamily2::ImplicitPolynomial,
             crate::storage::workspace(parameters.len()),
         )?;
-        points.extend(parameters.into_iter().map(|fiber| {
-            CurvePoint2(CurvePointData2::Polynomial(std::sync::Arc::new(Self {
+        for fiber in parameters {
+            let point = Self {
                 authority: PolynomialPointAuthority2::Fiber {
                     base: base.clone(),
                     fiber,
                 },
                 maps: None,
-            })))
-        }));
+            };
+            points.push(ExactCurveError::decided_for(
+                CurveOperation2::Construction,
+                crate::CurveFamily2::ImplicitPolynomial,
+                point.into_point(),
+            )?);
+        }
         Ok(points)
     }
 
@@ -244,7 +265,7 @@ impl PolynomialPoint2 {
             let mut source = self.clone();
             source.maps = map.parent.clone();
             return Ok(crate::CurvePointDefinition2::RationalImage {
-                source: CurvePoint2(CurvePointData2::Polynomial(Arc::new(source))),
+                source: ExactCurveError::decided(CurveOperation2::Evaluation, source.into_point())?,
                 map: ExactCurveError::decided(
                     CurveOperation2::Evaluation,
                     map.map.copy_definition(),
@@ -266,14 +287,20 @@ impl PolynomialPoint2 {
         }
     }
 
-    /// Append a map to the shared ancestry. Evaluation and bounds consume it later.
-    pub(crate) fn mapped(&self, map: crate::RationalMap2) -> CurvePoint2 {
-        let mut point = self.clone();
-        point.maps = Some(Arc::new(PointMap {
+    /// Append a map after the caller proves its denominator nonzero.
+    /// Refusing either owner leaves the original prefix reusable.
+    pub(crate) fn mapped(&self, map: crate::RationalMap2) -> Classification<CurvePoint2> {
+        let node = PointMap {
             parent: self.maps.clone(),
             map,
-        }));
-        CurvePoint2(CurvePointData2::Polynomial(std::sync::Arc::new(point)))
+        };
+        let maps = storage::share(node)
+            .map_or_else(crate::policy::projection_failure, Classification::Decided);
+        Self {
+            authority: self.authority.clone(),
+            maps: Some(decided!(maps)),
+        }
+        .into_point()
     }
 
     /// Iterate from the outermost map toward the original point, in query pullback order.
@@ -332,7 +359,7 @@ impl PolynomialPoint2 {
         let mut source = self.clone();
         source.maps = None;
         Classification::Decided(crate::bezier_offset::PointFormSource2::new(
-            CurvePoint2(CurvePointData2::Polynomial(std::sync::Arc::new(source))),
+            decided!(source.into_point()),
             numerator,
             denominator,
         ))
@@ -349,15 +376,9 @@ impl PolynomialPoint2 {
         {
             return Ok(Classification::Decided(self.source_coordinate(axis)));
         }
-        let polynomial = match axis {
-            Axis2::X => BivariatePolynomial::new(vec![vec![Real::zero()], vec![Real::one()]]),
-            Axis2::Y => BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]),
-        };
-        self.rational_parameter(
-            &polynomial,
-            &BivariatePolynomial::new(vec![vec![Real::one()]]),
-            policy,
-        )
+        let polynomial = decided!(storage::coordinate_grid(axis), Ok);
+        let one = decided!(storage::first_variable(&[Real::one()]), Ok);
+        self.rational_parameter(&polynomial, &one, policy)
     }
 
     /// Extract the original abscissa or ordinate of an unmapped fiber. The caller
@@ -381,7 +402,7 @@ impl PolynomialPoint2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Ordering>> {
         self.polynomial_sign(
-            &BivariatePolynomial::new(vec![vec![-value.clone(), b.clone()], vec![a.clone()]]),
+            &decided!(storage::affine_grid(a, b, &-value.clone()), Ok),
             policy,
         )
         .map(|sign| {
@@ -401,18 +422,16 @@ impl PolynomialPoint2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<hyperreal::RealSign>> {
         let two = Real::from(2);
-        self.polynomial_sign(
-            &BivariatePolynomial::new(vec![
-                vec![
-                    center.x() * center.x() + center.y() * center.y() - radius_squared,
-                    -(&two * center.y()),
-                    Real::one(),
-                ],
-                vec![-(&two * center.x())],
-                vec![Real::one()],
-            ]),
-            policy,
-        )
+        let constant = center.x() * center.x() + center.y() * center.y() - radius_squared;
+        let grid = storage::bivariate_rows(
+            [
+                [constant, -(&two * center.y()), Real::one()].as_slice(),
+                [-(&two * center.x())].as_slice(),
+                [Real::one()].as_slice(),
+            ]
+            .into_iter(),
+        );
+        self.polynomial_sign(&decided!(grid, Ok), policy)
     }
 
     /// Construct ax + by + c as a parameter. Reuse a single native coordinate
@@ -424,8 +443,8 @@ impl PolynomialPoint2 {
     ) -> CurveResult<Classification<CurveParameter2>> {
         if self.maps.is_some() || matches!(self.authority, PolynomialPointAuthority2::Queries(_)) {
             return self.rational_parameter(
-                &BivariatePolynomial::new(vec![vec![c.clone(), b.clone()], vec![a.clone()]]),
-                &BivariatePolynomial::new(vec![vec![Real::one()]]),
+                &decided!(storage::affine_grid(a, b, c), Ok),
+                &decided!(storage::first_variable(&[Real::one()]), Ok),
                 policy,
             );
         }
@@ -454,8 +473,8 @@ impl PolynomialPoint2 {
         }
         Ok(fiber
             .rational_image_in_retained_field(
-                &BivariatePolynomial::new(vec![vec![c.clone(), b.clone()], vec![a.clone()]]),
-                &BivariatePolynomial::new(vec![vec![Real::one()]]),
+                &decided!(storage::affine_grid(a, b, c), Ok),
+                &decided!(storage::first_variable(&[Real::one()]), Ok),
                 policy,
             )?
             .map(CurveParameter2::from_selected_fiber))
@@ -481,18 +500,18 @@ impl PolynomialPoint2 {
             }
         };
         let fiber = match fiber.refined(steps, policy) {
-            Ok(Classification::Decided(fiber)) => fiber,
-            Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
             Err(CurveError::InvalidBezierAlgebraicParameter) => {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             }
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),
+            result => decided!(CurvePoint2::point_classification(result)),
         };
         let (bottom, top) = fiber.isolating_bounds();
-        let bounds = Aabb2::new_unchecked(
-            Point2::new(lower.clone(), bottom.clone()),
-            Point2::new(upper.clone(), top.clone()),
-        );
+        let bounds = decided!(Aabb2::from_ordered_extrema(
+            lower.clone(),
+            bottom.clone(),
+            upper.clone(),
+            top.clone(),
+        ));
         self.map_bounds(bounds)
     }
 

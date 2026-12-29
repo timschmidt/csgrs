@@ -129,17 +129,7 @@ fn point_on_circle(
     // construction graph before the very next incidence predicate.
     ExactCurveError::decided(
         CurveOperation2::Construction,
-        PolynomialPoint2::from_queries(
-            [x, y].map(|form| {
-                crate::bezier_offset::PointFormSource2::new(
-                    form.source().clone(),
-                    form.numerator().clone(),
-                    form.denominator().clone(),
-                )
-            }),
-            policy,
-        )
-        .map_err(invalid)?,
+        PolynomialPoint2::from_queries([x.recipe(), y.recipe()], policy).map_err(invalid)?,
     )
 }
 impl PolynomialCurveBranch2 {

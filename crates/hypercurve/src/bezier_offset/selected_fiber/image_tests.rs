@@ -330,7 +330,9 @@ fn affine_source_identity_survives_refinement_without_a_cycle() {
     let CurvePointData2::Polynomial(data) = &point.0 else {
         panic!("polynomial")
     };
-    let weak = Arc::downgrade(data);
+    // Keep one observer handle. The refined parameter must be the
+    // only other owner after the original handles have been released.
+    let observer = triomphe::Arc::clone(data);
     let value = point
         .affine_form(1.into(), 1.into(), 0.into())
         .parameter()
@@ -353,7 +355,8 @@ fn affine_source_identity_survives_refinement_without_a_cycle() {
     );
     drop(point);
     drop(value);
-    assert!(weak.upgrade().is_some());
+    assert_eq!(triomphe::Arc::strong_count(&observer), 2);
     drop(refined);
-    assert!(weak.upgrade().is_none());
+    assert_eq!(triomphe::Arc::strong_count(&observer), 1);
+    assert!(triomphe::Arc::try_unwrap(observer).is_ok());
 }

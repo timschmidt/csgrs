@@ -94,7 +94,7 @@ impl PolynomialPoint2 {
                 &strict,
             )?;
             let zero = value.field().constant(Real::zero())?;
-            Ok(Self::from_joint_values(
+            Self::from_joint_values(
                 CurvePointDefinition2::SelectedPolynomialRoot {
                     coefficients,
                     root: IsolatedRootInterval {
@@ -103,7 +103,7 @@ impl PolynomialPoint2 {
                     },
                 },
                 [value, zero],
-            ))
+            )
         })
     }
 
@@ -165,10 +165,10 @@ impl PolynomialPoint2 {
                     let zero = value.field().constant(Real::zero())?;
                     let coefficients =
                         field::decided(CurvePointRationalForm2::copy_coefficients(&coefficients))?;
-                    Ok(Self::from_joint_values(
+                    Self::from_joint_values(
                         CurvePointDefinition2::SelectedPolynomialRoot { coefficients, root },
                         [value, zero],
-                    ))
+                    )
                 },
             ))?;
             Ok(Some(field::decided(points)?))

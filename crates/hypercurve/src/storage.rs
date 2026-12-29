@@ -243,6 +243,28 @@ pub(crate) fn first_variable(
     bivariate_rows(coefficients.iter().map(std::slice::from_ref))
 }
 
+/// Exact x or y coordinate in the original bivariate chart, including
+/// its zero constant term. A refused row leaves no partial coordinate.
+pub(crate) fn coordinate_grid(
+    axis: crate::Axis2,
+) -> Classification<hypersolve::BivariatePolynomial> {
+    let powers = [hyperreal::Real::zero(), hyperreal::Real::one()];
+    match axis {
+        crate::Axis2::X => first_variable(&powers),
+        crate::Axis2::Y => bivariate_rows(std::iter::once(powers.as_slice())),
+    }
+}
+
+/// The polynomial ax + by + c in ascending x rows and y columns.
+/// Keep zero coefficients so the original chart shape survives replay.
+pub(crate) fn affine_grid(
+    a: &hyperreal::Real,
+    b: &hyperreal::Real,
+    c: &hyperreal::Real,
+) -> Classification<hypersolve::BivariatePolynomial> {
+    bivariate_rows([&[c.clone(), b.clone()][..], std::slice::from_ref(a)].into_iter())
+}
+
 /// Substitute three first-variable grids at a common degree and recover
 /// the resulting column. Reject a residual second variable unless all
 /// its positive powers are known zeros. Poll work before publication.
