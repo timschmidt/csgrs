@@ -66849,6 +66849,72 @@ Local evidence branch `rustdoc-sylvester-20261228` at
 `7e1337fb051a71e8647ad76bb3316c6c0b84e1f6` retains `docs/evidence/2026-12-28-sylvester`
 (142 files, 579,046 bytes, digest `10789ea6a57e8cf55e63b311167b4c79e6b93e4d1921e0f5e58c26c72f2e0814`).
 
+## Resultant pair schedules (28 December 2026)
+
+Reviewed strict polynomial-pair schedules in
+`crates/hypersolve/src/resultant.rs` at `b283b750e` under P4, P6,
+P8–10 and P35–37. Inputs are ordered pairs of ascending coefficient
+rows. Labels can repeat. Polynomial coprimality and a nonconstant
+common factor are separate from a geometric incidence claim.
+A zero pair has empty determinant one but no last nonzero member.
+
+Reproduced three failures. Withholding one 392-byte report slot
+aborted the parent process. After replacing a certified row with an
+error carrying the same label, `all_classified()` still returned true.
+Cancelling before a constant pair let the scheduler return a
+certification inside the scope. The outer work wrapper suppressed
+that value on exit.
+
+Reserve the entire report vector first. Poll at entry and after
+each polynomial pair. A failed reservation or work denial withholds
+the schedule. An unsuccessful polynomial proof retains its own
+location and cause without preventing unrelated pairs from running.
+A single outcome carries the evidence available at its terminal
+stage. Count queries read the current variants without replay.
+Checked the exports in `crates/hypersolve/src/lib.rs` and ran the
+[migration example](../MIGRATIONS.md#reading-scheduled-resultant-evidence-2026-12-28)
+under default and all features. No compatibility API remains.
+
+Reviewed all of `crates/hypersolve/tests/resultant_zero_pair.rs`,
+including both input orders, padded zeros, a unit, an empty row,
+replacement, empty schedules and budget retry. In
+`crates/hypersolve/tests/tensor_sign_storage.rs`, rejected a batch
+and individual determinant and chain input rows. A repeated label
+still selects two reports in order. A separate cancellation on the
+second pair's five-entry copy discards the first result. A fresh
+attempt restores 2⁴ = 16. Compared parent and edited proof fields,
+labels, counts and full dispatch snapshots on three schedules.
+Checked the two-pair workload in
+`crates/hypersolve/benches/certification.rs`, including the cost
+of querying all counts. See the
+[tradeoff record](feature-tradeoffs.md#resultant-pair-schedules-28-december-2026).
+
+The library and both affected integration binaries passed 980 tests
+with defaults and 1,010 with all features in debug, plus 1,010 with
+all features in release. The final integration runs include the
+added mid-batch cancellation test. Matched registrations to expanded
+tests and checked the 30 feature differences. Passed 39 doctests per
+configuration, formatting and all-target all-feature Hypersolve
+Clippy. Checked private JSON, public and private HTML, links, fields
+and derived methods. Direct nightly `cargo rustdoc --bench certification`
+omitted required externs. Using the actual Cargo benchmark build
+arguments, private JSON and 129 HTML pages passed in both feature
+sets. The owner waived full CI.
+
+The repository scan found 102,536 literal docs among 104,357 parsed
+declarations. Reconciled the remainder with 1,818 inner module docs
+and three README inclusions. All 1,266 block locals and 115 integration
+digests passed. The interval inventory kept 4,931 local candidates.
+Line review of the full repository remains open. Rechecked the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) against
+archived upstream evidence at `e9b4e4af`, including 40 failed serial
+checks across 20 IDs and four passing controls. No new run or
+upstream finding.
+
+Local evidence branch `rustdoc-resultant-schedule-20261228` at
+`a29d0e6219a710586ba6c54aab5085deed8dd4fd` retains `docs/evidence/2026-12-28-resultant-schedule`
+(102 files, 421,246 bytes, digest `bfa57a57f029c64227c9b9233edd38870d53cafecfff95a507866e0db3bf5dd0`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67592,8 +67658,9 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [Sylvester workspaces and signed minors](#sylvester-workspaces-and-signed-minors-28-december-2026),
-follow the unchecked outer pair schedule and tensor fiber scratch.
+After [resultant pair schedules](#resultant-pair-schedules-28-december-2026),
+review tensor fiber scratch and the axis specialization, interpolation
+and canonicalization buffers in `crates/hypersolve/src/tensor_resultant.rs`.
 Separate scalar payload allocation from matrix storage. Check Cramer
 replacement columns and dense solve workspaces outside determinant
 construction. Follow the original denominator guard into endpoint subtraction.

@@ -5420,6 +5420,33 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Resultant pair schedules (28 December 2026)
+
+Keep one outcome with its evidence per pair. On `b283b750e` a refused
+report vector aborted the process, and replacing a classified row
+could leave an error counted as coprime. The
+[audit](rustdoc-audit.md#resultant-pair-schedules-28-december-2026)
+covers both failures and cancellation. A count query now scans the
+current outcomes. Repeated queries cost linear time each. Callers
+processing many pairs can accumulate statistics in their own pass.
+
+On x86-64 the debug client measured 392 to 336 bytes per report slot.
+Two pairs requested 3,776 to 3,664 bytes in 31 allocations, six pairs
+6,720 to 6,384 bytes in 52 allocations. Empty batches requested none.
+All three runs preserved the normalized proof fields and full dispatch
+traces. The final Criterion workload includes all three summary counts
+and checks them. In two runs per build on CPU 3, point estimates were
+6.707–6.713 µs before and 6.674–6.775 µs after. Earlier timings omitted
+the new summary scans and cannot establish equivalent cost.
+
+The development certification executable grew 12,256 bytes in combined
+text, data and BSS. The successive-operations executable shrank 12 bytes.
+Its six certified extruded L profile steps kept the same output shape,
+19,426 allocations and 3,382,267 requested bytes across 120 alternating
+pairs. Median totals were 35.02 and 35.06 ms. This downstream check
+does not call the scheduler. Revisit repeated queries on long schedules
+and measure shipped consumers before drawing broader conclusions.
+
 ### Sylvester workspaces and signed minors (28 December 2026)
 
 Keep checked elimination rows and borrowed pivots. On `d23c9e8fb`

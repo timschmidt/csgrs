@@ -192,10 +192,12 @@ pub struct UnivariateSubresultantChainReport {
     pub has_nonconstant_common_factor: bool,
 }
 
-/// Input pair for batch resultant scheduling.
+/// Two power-basis polynomials for elimination. Each row must have at
+/// least one coefficient. A row of zeros denotes the zero polynomial.
+/// Padding is removed only after a certified zero decision.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnivariateResultantPairInput {
-    /// Caller-supplied pair id preserved in reports.
+    /// Caller label preserved verbatim. Repeated labels do not merge pairs.
     pub pair_index: usize,
     /// Left polynomial coefficients in ascending power order.
     pub left_coefficients: Vec<Real>,
@@ -203,61 +205,130 @@ pub struct UnivariateResultantPairInput {
     pub right_coefficients: Vec<Real>,
 }
 
-/// Classification for one resultant-scheduled polynomial pair.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum UnivariateResultantPairStatus {
-    /// A certified nonzero resultant proves coprimality for this pair. At least one
-    /// input is a nonzero polynomial.
-    CertifiedCoprime,
-    /// The resultant was zero and the pseudo-remainder chain ended with a
-    /// nonconstant common factor.
-    CertifiedCommonFactor,
-    /// The resultant was zero but the chain did not expose a nonconstant
-    /// common factor under this narrow report surface.
-    ResultantZeroWithoutCommonFactorReport,
-    /// Resultant construction failed.
-    ResultantError,
-    /// The requested chain has no last nonzero member, or a working coefficient was undecidable.
-    SubresultantChainError,
-    /// Resultant sign could not be certified.
-    UndecidedResultantSign,
+/// What the strict resultant and, when needed, signed pseudo-remainders
+/// establish for one pair. Each variant retains every completed proof stage.
+/// A nonconstant factor need not have a real root on a particular curve span.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UnivariateResultantPairOutcome {
+    /// A nonzero resultant after excluding the pair of zero polynomials.
+    CertifiedCoprime(
+        /// Signed determinant and trimmed operands.
+        UnivariateResultantReport,
+    ),
+    /// A nonconstant last nonzero chain member witnesses a shared factor.
+    CertifiedCommonFactor {
+        /// The zero resultant that prompted the chain.
+        resultant: UnivariateResultantReport,
+        /// Signed steps and the retained common factor.
+        chain: UnivariateSubresultantChainReport,
+    },
+    /// The chain ended in a constant despite a zero resultant. Withhold
+    /// both certifications so the caller can investigate the discrepancy.
+    ZeroWithoutFactor {
+        /// The zero resultant that prompted the chain.
+        resultant: UnivariateResultantReport,
+        /// Completed steps without a nonconstant final member.
+        chain: UnivariateSubresultantChainReport,
+    },
+    /// Elimination stopped before producing a resultant.
+    ResultantError(
+        /// Original input, storage, coefficient or determinant failure.
+        UnivariateResultantError,
+    ),
+    /// The determinant exists but the common-factor test failed.
+    SubresultantChainError {
+        /// Either a zero resultant or the empty determinant one for two zeros.
+        resultant: UnivariateResultantReport,
+        /// The chain failure, including the absence of any nonzero member.
+        error: UnivariateSubresultantChainError,
+    },
+    /// Neither refinement nor the strict fallback proved the determinant sign.
+    UndecidedResultantSign(
+        /// Completed determinant, with no claim of a zero or nonzero value.
+        UnivariateResultantReport,
+    ),
 }
 
-/// Batch resultant scheduling report for one polynomial pair.
+impl UnivariateResultantPairOutcome {
+    /// Whether this outcome claims coprimality or a nonconstant common factor.
+    /// This reads the variant without replaying its evidence.
+    pub fn is_certified(&self) -> bool {
+        matches!(
+            self,
+            Self::CertifiedCoprime(_) | Self::CertifiedCommonFactor { .. }
+        )
+    }
+}
+
+/// One input label and its elimination evidence. Equal labels stay separate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnivariateResultantPairReport {
-    /// Caller-supplied pair id.
+    /// Label copied from the input at the same position.
     pub pair_index: usize,
-    /// Pair classification.
-    pub status: UnivariateResultantPairStatus,
-    /// Resultant report when construction succeeded.
-    pub resultant: Option<UnivariateResultantReport>,
-    /// Chain evidence when the zero resultant led to a successful factor test.
-    pub subresultant_chain: Option<UnivariateSubresultantChainReport>,
-    /// Resultant construction error, if any.
-    pub resultant_error: Option<UnivariateResultantError>,
-    /// Subresultant construction error, if any.
-    pub subresultant_error: Option<UnivariateSubresultantChainError>,
+    /// The certified claim or the stage that prevented one.
+    pub outcome: UnivariateResultantPairOutcome,
 }
 
-/// Batch resultant scheduling report.
+/// A failure of the complete batch. Individual polynomial failures live in
+/// [`UnivariateResultantPairOutcome`] and leave other pairs available.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnivariateResultantScheduleError {
+    /// The complete report vector could not be reserved before elimination.
+    StorageUnavailable,
+    /// The enclosing work scope stopped the batch. No prefix is returned.
+    WorkDenied(
+        /// First recorded denial, including cancellation.
+        crate::work_budget::BudgetExceeded,
+    ),
+}
+
+/// Ordered elimination results. Summary queries scan the current outcomes
+/// without allocating or replaying proofs. Replacing or removing a report
+/// changes the counts immediately.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnivariateResultantScheduleReport {
-    /// One report per input pair.
+    /// One report per input in request order when the schedule returns.
     pub pairs: Vec<UnivariateResultantPairReport>,
-    /// Number of nonzero determinants that certify coprimality after excluding the zero pair.
-    pub certified_coprime_pairs: usize,
-    /// Number of pairs certified to have a nonconstant common factor.
-    pub certified_common_factor_pairs: usize,
-    /// Number of pairs that ended in explicit error or uncertainty.
-    pub unresolved_pairs: usize,
 }
 
 impl UnivariateResultantScheduleReport {
-    /// Returns true when every pair has a certified resultant classification.
+    /// Count outcomes carrying a nonzero resultant that certifies coprimality.
+    pub fn certified_coprime_pairs(&self) -> usize {
+        self.pairs
+            .iter()
+            .filter(|pair| {
+                matches!(
+                    pair.outcome,
+                    UnivariateResultantPairOutcome::CertifiedCoprime(_)
+                )
+            })
+            .count()
+    }
+
+    /// Count outcomes carrying a chain with a nonconstant common factor.
+    pub fn certified_common_factor_pairs(&self) -> usize {
+        self.pairs
+            .iter()
+            .filter(|pair| {
+                matches!(
+                    pair.outcome,
+                    UnivariateResultantPairOutcome::CertifiedCommonFactor { .. }
+                )
+            })
+            .count()
+    }
+
+    /// Count errors, undecided signs and zero determinants lacking a factor witness.
+    pub fn unresolved_pairs(&self) -> usize {
+        self.pairs
+            .iter()
+            .filter(|pair| !pair.outcome.is_certified())
+            .count()
+    }
+
+    /// Stop at the first unresolved pair. An empty batch is fully classified.
     pub fn all_classified(&self) -> bool {
-        self.unresolved_pairs == 0
-            && self.pairs.len() == self.certified_coprime_pairs + self.certified_common_factor_pairs
+        self.pairs.iter().all(|pair| pair.outcome.is_certified())
     }
 }
 
@@ -1107,38 +1178,42 @@ pub fn subresultant_chain_univariate_polynomials(
     })
 }
 
-/// Schedule exact univariate resultant checks for many polynomial pairs.
+/// Classify polynomial pairs in input order using strict sign decisions.
 ///
-/// This is the generic hypersolve side of curve-pair elimination scheduling:
-/// curve crates own span construction and topology, then pass univariate
-/// coefficient pairs here for exact algebraic filtering. Each pair first runs
-/// the Sylvester resultant. Zero resultants and pairs of zero polynomials
-/// then enter the fraction-free pseudo-remainder chain. Exact reports, rather than sampled approximations,
-/// drive every branching decision.
+/// A nonzero resultant certifies coprimality except for the empty
+/// determinant of two zero polynomials. A zero determinant or two zero
+/// inputs require a signed pseudo-remainder chain. These are polynomial
+/// claims. The caller still owns span selection and geometric incidence.
+///
+/// Reserve all report slots before the first elimination. Poll the active
+/// work scope at entry and after each pair, even for constant inputs.
+/// Either batch failure returns no reports. A pair-local failure, including
+/// a refused determinant or chain row, retains its position and cause
+/// and allows later pairs to run. Inspect
+/// [`UnivariateResultantScheduleReport::all_classified`] before using the
+/// batch as a complete classification. An empty request succeeds unless
+/// work is denied.
+///
+/// `min_precision` controls initial sign refinement. It does not bound
+/// coefficient growth, scalar allocations or the sum of retained reports.
 pub fn schedule_univariate_resultant_pairs(
     pairs: &[UnivariateResultantPairInput],
     min_precision: i32,
-) -> UnivariateResultantScheduleReport {
-    let reports = pairs
-        .iter()
-        .map(|pair| schedule_one_resultant_pair(pair, min_precision))
-        .collect::<Vec<_>>();
-    let certified_coprime_pairs = reports
-        .iter()
-        .filter(|pair| pair.status == UnivariateResultantPairStatus::CertifiedCoprime)
-        .count();
-    let certified_common_factor_pairs = reports
-        .iter()
-        .filter(|pair| pair.status == UnivariateResultantPairStatus::CertifiedCommonFactor)
-        .count();
-    let unresolved_pairs = reports.len() - certified_coprime_pairs - certified_common_factor_pairs;
-
-    UnivariateResultantScheduleReport {
-        pairs: reports,
-        certified_coprime_pairs,
-        certified_common_factor_pairs,
-        unresolved_pairs,
+) -> Result<UnivariateResultantScheduleReport, UnivariateResultantScheduleError> {
+    let poll =
+        || crate::work_budget::check_work().map_err(UnivariateResultantScheduleError::WorkDenied);
+    poll()?;
+    let mut reports = reserved_row(pairs.len())
+        .map_err(|_| UnivariateResultantScheduleError::StorageUnavailable)?;
+    for pair in pairs {
+        let outcome = schedule_one_resultant_pair(pair, min_precision);
+        poll()?;
+        reports.push(UnivariateResultantPairReport {
+            pair_index: pair.pair_index,
+            outcome,
+        });
     }
+    Ok(UnivariateResultantScheduleReport { pairs: reports })
 }
 
 /// Retain the trimmed inputs and signed scalar, with their stored degrees and the optional
@@ -1162,29 +1237,21 @@ fn resultant_report(
     }
 }
 
-/// Keep the caller’s pair ID and the first failed proof. A nonzero determinant certifies
-/// coprimality except for the two-zero case. A completed nonconstant last remainder certifies
-/// a shared factor.
+/// Keep each completed proof stage. A nonzero determinant certifies
+/// coprimality except for two zero inputs. A nonconstant last nonzero
+/// remainder certifies a shared factor.
 fn schedule_one_resultant_pair(
     pair: &UnivariateResultantPairInput,
     min_precision: i32,
-) -> UnivariateResultantPairReport {
+) -> UnivariateResultantPairOutcome {
+    use UnivariateResultantPairOutcome as Outcome;
     let resultant = match resultant_univariate_polynomials(
         &pair.left_coefficients,
         &pair.right_coefficients,
         min_precision,
     ) {
         Ok(resultant) => resultant,
-        Err(error) => {
-            return UnivariateResultantPairReport {
-                pair_index: pair.pair_index,
-                status: UnivariateResultantPairStatus::ResultantError,
-                resultant: None,
-                subresultant_chain: None,
-                resultant_error: Some(error),
-                subresultant_error: None,
-            };
-        }
+        Err(error) => return Outcome::ResultantError(error),
     };
 
     let resultant_sign = match resultant.resultant.certified_sign_until(min_precision) {
@@ -1193,14 +1260,7 @@ fn schedule_one_resultant_pair(
             let Some(sign) =
                 crate::policy_division::strict_sign_after_refinement_failure(&resultant.resultant)
             else {
-                return UnivariateResultantPairReport {
-                    pair_index: pair.pair_index,
-                    status: UnivariateResultantPairStatus::UndecidedResultantSign,
-                    resultant: Some(resultant),
-                    subresultant_chain: None,
-                    resultant_error: None,
-                    subresultant_error: None,
-                };
+                return Outcome::UndecidedResultantSign(resultant);
             };
             sign
         }
@@ -1211,46 +1271,19 @@ fn schedule_one_resultant_pair(
             &resultant.right_coefficients,
         )
     {
-        return UnivariateResultantPairReport {
-            pair_index: pair.pair_index,
-            status: UnivariateResultantPairStatus::CertifiedCoprime,
-            resultant: Some(resultant),
-            subresultant_chain: None,
-            resultant_error: None,
-            subresultant_error: None,
-        };
+        return Outcome::CertifiedCoprime(resultant);
     }
 
-    let chain = match subresultant_chain_univariate_polynomials(
+    match subresultant_chain_univariate_polynomials(
         &pair.left_coefficients,
         &pair.right_coefficients,
         min_precision,
     ) {
-        Ok(chain) => chain,
-        Err(error) => {
-            return UnivariateResultantPairReport {
-                pair_index: pair.pair_index,
-                status: UnivariateResultantPairStatus::SubresultantChainError,
-                resultant: Some(resultant),
-                subresultant_chain: None,
-                resultant_error: None,
-                subresultant_error: Some(error),
-            };
+        Ok(chain) if chain.has_nonconstant_common_factor => {
+            Outcome::CertifiedCommonFactor { resultant, chain }
         }
-    };
-    let status = if chain.has_nonconstant_common_factor {
-        UnivariateResultantPairStatus::CertifiedCommonFactor
-    } else {
-        UnivariateResultantPairStatus::ResultantZeroWithoutCommonFactorReport
-    };
-
-    UnivariateResultantPairReport {
-        pair_index: pair.pair_index,
-        status,
-        resultant: Some(resultant),
-        subresultant_chain: Some(chain),
-        resultant_error: None,
-        subresultant_error: None,
+        Ok(chain) => Outcome::ZeroWithoutFactor { resultant, chain },
+        Err(error) => Outcome::SubresultantChainError { resultant, error },
     }
 }
 
@@ -1861,10 +1894,13 @@ mod tests {
             resultant.resultant.exact_rational_normal_form(),
             (-real(2).powi_i64(-3000).unwrap()).exact_rational(),
         );
-        let report = schedule_univariate_resultant_pairs(&[pair], -64);
-        assert_eq!(
-            report.pairs[0].status,
-            UnivariateResultantPairStatus::CertifiedCoprime
+        let report = schedule_univariate_resultant_pairs(&[pair], -64).unwrap();
+        assert!(
+            matches!(
+                &report.pairs[0].outcome,
+                UnivariateResultantPairOutcome::CertifiedCoprime(_)
+            ),
+            "unexpected pair outcome"
         );
 
         let unsupported_shifted = root.clone() + crate::test_support::terminal_zero();
@@ -1875,10 +1911,14 @@ mod tests {
                 right_coefficients: vec![-unsupported_shifted, real(1)],
             }],
             -64,
-        );
-        assert_eq!(
-            report.pairs[0].status,
-            UnivariateResultantPairStatus::UndecidedResultantSign
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                &report.pairs[0].outcome,
+                UnivariateResultantPairOutcome::UndecidedResultantSign(_)
+            ),
+            "unexpected pair outcome"
         );
     }
 
@@ -1951,27 +1991,43 @@ mod tests {
                 },
             ],
             -64,
-        );
+        )
+        .unwrap();
 
         assert_eq!(report.pairs.len(), 3);
-        assert_eq!(report.certified_coprime_pairs, 1);
-        assert_eq!(report.certified_common_factor_pairs, 1);
-        assert_eq!(report.unresolved_pairs, 1);
+        assert_eq!(report.certified_coprime_pairs(), 1);
+        assert_eq!(report.certified_common_factor_pairs(), 1);
+        assert_eq!(report.unresolved_pairs(), 1);
         assert_eq!(report.pairs[0].pair_index, 10);
-        assert_eq!(
-            report.pairs[0].status,
-            UnivariateResultantPairStatus::CertifiedCoprime
+        assert!(
+            matches!(
+                &report.pairs[0].outcome,
+                UnivariateResultantPairOutcome::CertifiedCoprime(_)
+            ),
+            "unexpected pair outcome"
         );
-        assert_eq!(
-            report.pairs[1].status,
-            UnivariateResultantPairStatus::CertifiedCommonFactor
+        assert!(
+            matches!(
+                &report.pairs[1].outcome,
+                UnivariateResultantPairOutcome::CertifiedCommonFactor { .. }
+            ),
+            "unexpected pair outcome"
         );
-        assert_eq!(
-            report.pairs[2].status,
-            UnivariateResultantPairStatus::ResultantError
+        assert!(
+            matches!(
+                &report.pairs[2].outcome,
+                UnivariateResultantPairOutcome::ResultantError(
+                    UnivariateResultantError::EmptyPolynomial
+                )
+            ),
+            "unexpected pair outcome"
         );
-        assert!(report.pairs[1].subresultant_chain.is_some());
-        assert!(report.pairs[2].resultant_error.is_some());
+        let UnivariateResultantPairOutcome::CertifiedCommonFactor { chain, .. } =
+            &report.pairs[1].outcome
+        else {
+            panic!("missing chain")
+        };
+        assert_eq!(chain.last_nonzero, vec![real(-1), real(1)]);
     }
 
     proptest! {
@@ -2191,20 +2247,14 @@ mod tests {
                     right_coefficients: vec![real(-right_root), real(1)],
                 }],
                 -64,
-            );
+            ).unwrap();
 
             if left_root == right_root {
-                prop_assert_eq!(
-                    &report.pairs[0].status,
-                    &UnivariateResultantPairStatus::CertifiedCommonFactor
-                );
-                prop_assert_eq!(report.certified_common_factor_pairs, 1);
+                prop_assert!(matches!(&report.pairs[0].outcome, UnivariateResultantPairOutcome::CertifiedCommonFactor { .. }), "unexpected pair outcome");
+                prop_assert_eq!(report.certified_common_factor_pairs(), 1);
             } else {
-                prop_assert_eq!(
-                    &report.pairs[0].status,
-                    &UnivariateResultantPairStatus::CertifiedCoprime
-                );
-                prop_assert_eq!(report.certified_coprime_pairs, 1);
+                prop_assert!(matches!(&report.pairs[0].outcome, UnivariateResultantPairOutcome::CertifiedCoprime(_)), "unexpected pair outcome");
+                prop_assert_eq!(report.certified_coprime_pairs(), 1);
             }
             prop_assert!(report.all_classified());
         }

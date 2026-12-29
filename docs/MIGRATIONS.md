@@ -5,6 +5,52 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Reading scheduled resultant evidence (2026-12-28)
+
+Match the outer result from `schedule_univariate_resultant_pairs` before
+reading any pair. `UnivariateResultantScheduleError::StorageUnavailable`
+means the report vector could not be reserved. `WorkDenied` carries the
+active scope's denial, including cancellation. Either ends the batch
+without a prefix. A failed polynomial calculation inside a completed
+schedule retains its own position and cause. Labels may repeat.
+
+Match `pair.outcome` in place of `pair.status` and the four optional
+evidence fields. `UnivariateResultantPairOutcome` carries the completed
+resultant even when the chain fails. In particular, two zero polynomials
+have empty determinant one and no last nonzero remainder. The three
+summary counts are now methods. They scan the current outcomes, so a
+replaced pair changes the counts. `all_classified()` stops at the first
+unresolved pair. Neither query replays the algebra.
+
+```rust
+use hyperreal::Real;
+use hypersolve::{
+    UnivariateResultantPairInput, UnivariateResultantPairOutcome as Outcome,
+    UnivariateResultantScheduleError, schedule_univariate_resultant_pairs,
+};
+
+let pairs = [UnivariateResultantPairInput {
+    pair_index: 7,
+    left_coefficients: [-1, 0, 1].map(Real::from).to_vec(),
+    right_coefficients: [-1, 1].map(Real::from).to_vec(),
+}];
+match schedule_univariate_resultant_pairs(&pairs, -64) {
+    Ok(batch) => {
+        assert_eq!(batch.certified_common_factor_pairs(), 1);
+        let Outcome::CertifiedCommonFactor { resultant, chain } = &batch.pairs[0].outcome
+        else { panic!("expected the common factor x−1") };
+        assert_eq!(resultant.resultant, Real::zero());
+        assert_eq!(chain.last_nonzero, pairs[0].right_coefficients);
+    }
+    Err(UnivariateResultantScheduleError::StorageUnavailable) => {
+        eprintln!("Retry the batch when report storage is available");
+    }
+    Err(UnivariateResultantScheduleError::WorkDenied(receipt)) => {
+        eprintln!("Elimination stopped with {receipt:?}");
+    }
+}
+```
+
 ## Retrying elimination after storage refusal (2026-12-28)
 
 Handle `StorageUnavailable` in `BareissError`, `UnivariateResultantError`,

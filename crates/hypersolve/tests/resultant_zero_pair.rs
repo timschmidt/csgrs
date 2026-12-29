@@ -2,9 +2,9 @@
 use hyperreal::Real;
 use hypersolve::UnivariateSubresultantChainError::BothPolynomialsZero;
 use hypersolve::{
-    UnivariateResultantPairInput, UnivariateResultantPairStatus as Status,
-    resultant_univariate_polynomials, schedule_univariate_resultant_pairs,
-    subresultant_chain_univariate_polynomials,
+    UnivariateResultantError, UnivariateResultantPairInput,
+    UnivariateResultantPairOutcome as Outcome, resultant_univariate_polynomials,
+    schedule_univariate_resultant_pairs, subresultant_chain_univariate_polynomials,
 };
 
 /// Padded zero inputs have an empty Sylvester determinant and no last nonzero remainder.
@@ -28,43 +28,117 @@ fn batch_never_certifies_two_zero_polynomials_as_coprime() {
     let zero = [Real::zero(), Real::zero()];
     let unit = [Real::from(-3)];
     let linear = [Real::from(-1), Real::one()];
-    let pairs = [
-        (&zero[..], &zero[..1], Status::SubresultantChainError),
-        (&unit[..], &zero[..], Status::CertifiedCoprime),
-        (&zero[..], &unit[..], Status::CertifiedCoprime),
-        (&linear[..], &zero[..], Status::CertifiedCommonFactor),
-        (&zero[..], &linear[..], Status::CertifiedCommonFactor),
-        (&zero[..0], &zero[..], Status::ResultantError),
+    let rows = [
+        (&zero[..], &zero[..1]),
+        (&unit[..], &zero[..]),
+        (&zero[..], &unit[..]),
+        (&linear[..], &zero[..]),
+        (&zero[..], &linear[..]),
+        (&zero[..0], &zero[..]),
     ];
-    let inputs = pairs
+    let inputs = rows
         .iter()
         .enumerate()
-        .map(|(i, (left, right, _))| UnivariateResultantPairInput {
+        .map(|(i, (left, right))| UnivariateResultantPairInput {
             pair_index: 90 + i,
             left_coefficients: left.to_vec(),
             right_coefficients: right.to_vec(),
         })
         .collect::<Vec<_>>();
-    let batch = schedule_univariate_resultant_pairs(&inputs, -64);
+    let batch = schedule_univariate_resultant_pairs(&inputs, -64).unwrap();
     assert_eq!(batch.pairs.len(), inputs.len());
-    for ((pair, input), (_, _, status)) in batch.pairs.iter().zip(inputs).zip(pairs) {
+    for (pair, input) in batch.pairs.iter().zip(inputs) {
         assert_eq!(pair.pair_index, input.pair_index);
-        assert_eq!(pair.status, status);
-        if status == Status::CertifiedCommonFactor {
-            assert_eq!(
-                pair.subresultant_chain.as_ref().unwrap().last_nonzero,
-                linear
-            );
+        match (pair.pair_index, &pair.outcome) {
+            (
+                90,
+                Outcome::SubresultantChainError {
+                    resultant,
+                    error: BothPolynomialsZero,
+                },
+            )
+            | (91 | 92, Outcome::CertifiedCoprime(resultant)) => {
+                assert_eq!(resultant.resultant, Real::one());
+                assert_eq!(resultant.sylvester_dimension, 0);
+            }
+            (93 | 94, Outcome::CertifiedCommonFactor { resultant, chain }) => {
+                assert_eq!(resultant.resultant, Real::zero());
+                assert_eq!(chain.last_nonzero, linear);
+            }
+            (95, Outcome::ResultantError(UnivariateResultantError::EmptyPolynomial)) => {}
+            _ => panic!("unexpected pair {pair:?}"),
         }
     }
-    assert!(batch.pairs[0].subresultant_chain.is_none());
-    assert_eq!(batch.pairs[0].subresultant_error, Some(BothPolynomialsZero));
-    assert_eq!(
-        batch.pairs[0].resultant.as_ref().unwrap().resultant,
-        Real::one()
-    );
-    assert_eq!(batch.certified_coprime_pairs, 2);
-    assert_eq!(batch.certified_common_factor_pairs, 2);
-    assert_eq!(batch.unresolved_pairs, 2);
+    assert_eq!(batch.certified_coprime_pairs(), 2);
+    assert_eq!(batch.certified_common_factor_pairs(), 2);
+    assert_eq!(batch.unresolved_pairs(), 2);
     assert!(!batch.all_classified());
+}
+
+/// A replacement with the same label and length must invalidate the
+/// previous classification. Removing it leaves a valid empty schedule.
+#[test]
+fn summary_tracks_replaced_evidence() {
+    let mut inputs = [UnivariateResultantPairInput {
+        pair_index: 4,
+        left_coefficients: vec![Real::one()],
+        right_coefficients: vec![Real::from(2)],
+    }];
+    let mut batch = schedule_univariate_resultant_pairs(&inputs, -64).unwrap();
+    assert!(batch.all_classified());
+    assert_eq!(batch.certified_coprime_pairs(), 1);
+    inputs[0].left_coefficients.clear();
+    let mut invalid = schedule_univariate_resultant_pairs(&inputs, -64).unwrap();
+    batch.pairs[0] = invalid.pairs.remove(0);
+    assert!(!batch.all_classified());
+    assert_eq!(batch.unresolved_pairs(), 1);
+    assert_eq!(batch.certified_coprime_pairs(), 0);
+    assert_eq!(batch.certified_common_factor_pairs(), 0);
+    batch.pairs.clear();
+    assert!(batch.all_classified());
+    assert_eq!(
+        batch,
+        schedule_univariate_resultant_pairs(&[], -64).unwrap()
+    );
+}
+
+/// Constant inputs bypass matrix work. The schedule must still poll
+/// cancellation and retain the enclosing scope's first denial, even
+/// for an empty request. A fresh zero-unit budget admits both cases.
+#[test]
+fn scalar_schedule_checks_the_enclosing_work_scope() {
+    use hypersolve::{
+        UnivariateResultantScheduleError::WorkDenied,
+        work_budget::{
+            CancellationToken, WorkBudget, WorkKind, consume, with_budget, with_cancellable_budget,
+        },
+    };
+    let inputs = [UnivariateResultantPairInput {
+        pair_index: 4,
+        left_coefficients: vec![Real::one()],
+        right_coefficients: vec![Real::from(2)],
+    }];
+    for pairs in [&inputs[..], &inputs[..0]] {
+        let run = || schedule_univariate_resultant_pairs(pairs, -64);
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            let Err(WorkDenied(receipt)) = run() else {
+                panic!("missing cancellation receipt")
+            };
+            assert_eq!(receipt.kind(), WorkKind::Cancellation);
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let exhausted = with_budget(WorkBudget::ZERO, || {
+            let first = consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            assert_eq!(run(), Err(WorkDenied(first)));
+        });
+        assert_eq!(
+            exhausted.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let retry = with_budget(WorkBudget::ZERO, run).result.unwrap().unwrap();
+        assert_eq!(retry.certified_coprime_pairs(), pairs.len());
+        assert!(retry.all_classified());
+    }
 }

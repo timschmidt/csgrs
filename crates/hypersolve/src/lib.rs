@@ -1293,15 +1293,15 @@ pub use resultant::UnivariateResultantError;
 /// Groups two polynomial coefficient lists for scheduled elimination.
 ///
 pub use resultant::UnivariateResultantPairInput;
-/// Retains the elimination and any common-factor check for one scheduled pair.
-///
+/// Carries only the proofs and failures available at the completed elimination stage.
+pub use resultant::UnivariateResultantPairOutcome;
+/// Associates a caller label with the corresponding elimination outcome.
 pub use resultant::UnivariateResultantPairReport;
-/// Separates certified coprimality and common factors from a zero resultant alone.
-///
-pub use resultant::UnivariateResultantPairStatus;
 /// Reports an exact determinant construction for a pair of polynomial inputs.
 ///
 pub use resultant::UnivariateResultantReport;
+/// Separates failure to reserve the batch from an enclosing work denial.
+pub use resultant::UnivariateResultantScheduleError;
 /// Collects per-pair elimination outcomes in the requested schedule.
 ///
 pub use resultant::UnivariateResultantScheduleReport;

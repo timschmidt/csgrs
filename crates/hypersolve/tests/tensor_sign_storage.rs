@@ -26,6 +26,9 @@ thread_local! {
     /// Observe a scratch layout before a separate refusal. A later
     /// scalar may reuse the same layout after the observed stage.
     static WATCH: Cell<Option<Layout>> = const { Cell::new(None) };
+    /// Optionally request cancellation at the watched allocation. The
+    /// caller keeps another token alive until the proof has returned.
+    static CANCEL_ON_WATCH: Cell<Option<hypersolve::work_budget::CancellationToken>> = const { Cell::new(None) };
     /// Smallest unavailable single allocation while evaluating a previously built polynomial.
     static SIZE_LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
     /// Size and ordinal to refuse on this thread. Size zero matches any allocation at that ordinal.
@@ -47,6 +50,11 @@ unsafe impl GlobalAlloc for TensorAllocator {
         let _ = WATCH.try_with(|watch| {
             if watch.get() == Some(layout) {
                 watch.set(None);
+                let _ = CANCEL_ON_WATCH.try_with(|request| {
+                    if let Some(token) = request.take() {
+                        token.cancel();
+                    }
+                });
             }
         });
         let refuse = REFUSAL
@@ -9284,4 +9292,126 @@ fn sylvester_cofactor_lifts() {
         );
         assert_eq!(run(), expected);
     }
+}
+
+/// Distinguish an unavailable batch from a failed pair at either
+/// proof stage. A repeated label must not merge the failed x²−1,
+/// x−1 pair with the later coprime constants.
+#[test]
+fn resultant_schedule_storage() {
+    use hypersolve::{
+        UnivariateResultantError, UnivariateResultantPairInput,
+        UnivariateResultantPairOutcome as Outcome, UnivariateResultantPairReport,
+        UnivariateResultantScheduleError, UnivariateSubresultantChainError,
+        schedule_univariate_resultant_pairs,
+    };
+    let inputs = [
+        UnivariateResultantPairInput {
+            pair_index: 4,
+            left_coefficients: ints(&[-1, 0, 1]),
+            right_coefficients: ints(&[-1, 1]),
+        },
+        UnivariateResultantPairInput {
+            pair_index: 4,
+            left_coefficients: ints(&[1]),
+            right_coefficients: ints(&[2]),
+        },
+    ];
+    let run = || schedule_univariate_resultant_pairs(&inputs, -64);
+    assert_eq!(
+        refuse_row::<UnivariateResultantPairReport, _>(inputs.len(), run),
+        Err(UnivariateResultantScheduleError::StorageUnavailable),
+    );
+    // The left input is copied once before the two 3×3 matrices,
+    // then again as the first step of the common-factor proof.
+    for skip in [0, 7] {
+        let batch = refuse_matching_row::<Real, _>(3, skip, run).unwrap();
+        assert!(!batch.all_classified());
+        assert_eq!(batch.unresolved_pairs(), 1);
+        assert_eq!(batch.certified_coprime_pairs(), 1);
+        assert_eq!(batch.certified_common_factor_pairs(), 0);
+        assert_eq!(batch.pairs.len(), 2);
+        assert!(batch.pairs.iter().all(|p| p.pair_index == 4));
+        match (skip, &batch.pairs[0].outcome) {
+            (0, Outcome::ResultantError(UnivariateResultantError::StorageUnavailable)) => {}
+            (
+                7,
+                Outcome::SubresultantChainError {
+                    resultant,
+                    error: UnivariateSubresultantChainError::StorageUnavailable,
+                },
+            ) => {
+                assert_eq!(resultant.resultant, Real::zero());
+                assert_eq!(resultant.left_coefficients, inputs[0].left_coefficients);
+            }
+            _ => panic!("unexpected failure {:?}", batch.pairs[0]),
+        }
+        assert!(matches!(
+            batch.pairs[1].outcome,
+            Outcome::CertifiedCoprime(_)
+        ));
+        let retry = run().unwrap();
+        assert!(retry.all_classified());
+        assert_eq!(retry.certified_common_factor_pairs(), 1);
+        assert_eq!(retry.pairs[1], batch.pairs[1]);
+        let Outcome::CertifiedCommonFactor { chain, .. } = &retry.pairs[0].outcome else {
+            panic!("missing common factor")
+        };
+        assert_eq!(chain.last_nonzero, inputs[0].right_coefficients);
+    }
+    #[cfg(feature = "dispatch-trace")]
+    {
+        let trace = check_quotient_dispatch(run, 0, 9, 3);
+        assert_eq!(trace.path_count("real", "mul", "exact-rational"), 9);
+        assert_eq!(trace.path_count("real", "sub", "same-symbolic-basis"), 4);
+    }
+}
+
+/// Cancel during scalar elimination after the initial batch poll.
+/// Neither the last pair nor an earlier successful prefix may escape
+/// the schedule. Observe the error before the outer budget finishes.
+#[test]
+fn resultant_schedule_stops_before_publication() {
+    use hypersolve::{
+        UnivariateResultantPairInput,
+        UnivariateResultantScheduleError::WorkDenied,
+        schedule_univariate_resultant_pairs,
+        work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
+    };
+    let inputs = [
+        UnivariateResultantPairInput {
+            pair_index: 0,
+            left_coefficients: ints(&[2]),
+            right_coefficients: ints(&[1]),
+        },
+        UnivariateResultantPairInput {
+            pair_index: 1,
+            left_coefficients: ints(&[1, 0, 0, 0, 1]),
+            right_coefficients: ints(&[2]),
+        },
+    ];
+    let run = || schedule_univariate_resultant_pairs(&inputs, -64);
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        // The constant pair has no five-entry row. The second pair uses
+        // the constant-resultant power rule without a matrix poll.
+        WATCH.set(Some(Layout::array::<Real>(5).unwrap()));
+        CANCEL_ON_WATCH.set(Some(token.clone()));
+        let result = run();
+        assert!(WATCH.take().is_none());
+        assert!(CANCEL_ON_WATCH.take().is_none());
+        let Err(WorkDenied(receipt)) = result else {
+            panic!("cancelled batch returned evidence")
+        };
+        assert_eq!(receipt.kind(), WorkKind::Cancellation);
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let batch = run().unwrap();
+    assert_eq!(batch.certified_coprime_pairs(), 2);
+    let hypersolve::UnivariateResultantPairOutcome::CertifiedCoprime(resultant) =
+        &batch.pairs[1].outcome
+    else {
+        panic!("missing scalar power")
+    };
+    assert_eq!(resultant.resultant, Real::from(16));
 }

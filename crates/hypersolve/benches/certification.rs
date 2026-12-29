@@ -4875,7 +4875,7 @@ fn certification(c: &mut Criterion) {
     c.bench_function("BivariatePolynomial::exact_quotient", |b| b.iter(divide));
     c.bench_function("schedule_univariate_resultant_pairs", |b| {
         b.iter(|| {
-            schedule_univariate_resultant_pairs(
+            let report = schedule_univariate_resultant_pairs(
                 &[
                     UnivariateResultantPairInput {
                         pair_index: 0,
@@ -4890,6 +4890,15 @@ fn certification(c: &mut Criterion) {
                 ],
                 -64,
             )
+            .expect("two pair reports fit the benchmark workspace");
+            // Include every summary scan in the measured schedule.
+            let counts = (
+                report.certified_coprime_pairs(),
+                report.certified_common_factor_pairs(),
+                report.unresolved_pairs(),
+            );
+            assert_eq!(counts, (1, 1, 0));
+            (report, counts)
         })
     });
     let parabola = PolynomialParametricCurve2::new(vec![r(0), r(1)], vec![r(0), r(0), r(1)]);
