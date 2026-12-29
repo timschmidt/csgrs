@@ -66545,6 +66545,76 @@ Local evidence branch `rustdoc-parallel-candidates-20261228` at
 `e656f1e5ddaef6ad83c6de879a52fc87becec5e2` retains `docs/evidence/2026-12-28-parallel-candidates`
 (116 files, 575,655 bytes, digest `ffa5befb37ae1b71f7e7a9ae460612839ac1599a2614385538d2e9d189df8228`).
 
+## Selector events (28 December 2026)
+
+Reviewed the Hypercurve event and image paths at `4bc89ff20` under
+P6, P8–9, P14–20 and P35–37. For rational graphs in the closed
+unit square, implicit fibers and fixed-axis cells, a complete answer
+needs all distinct cuts, the selected ranges and both point partitions.
+Five parent tests missed reservations for sorted cuts, isolated pairs,
+fibers, rational square boundaries and cached image charts. A sixth
+reproduced a wrong blocker. At the positive root of `t² = 1/2`,
+refusing storage for the strict image of `√2 t²` led the preview
+wrapper to retry and report `Unsupported`. On a fresh attempt with
+storage that scalar limitation remains the expected outcome.
+
+In `bezier_offset/parallel_components.rs`, ordered insertion reserves
+only after comparison establishes a new entry. Coincident events keep
+their combined flags. A common numerator and denominator root declines
+the graph proof because an entire lifted fiber satisfies the equation.
+The implicit sweep admits neighborhoods, rank tables and tracks before
+use. Refused growth in either point partition, including at an isolated
+touch, blocks certification. A failed insertion may leave an empty
+scratch fiber. No successful result consumes it. Reviewed the new
+`storage.rs` helpers and the tests in `parallel_components/budget_tests.rs`
+for retry, duplicate cuts, endpoint ownership and both projection orders.
+
+In `rational_bezier_general/parameter_images.rs` the operation borrows
+its coefficient slices. Each normalized candidate still owns its
+coefficients. Reviewed preparation, fallback and cache publication
+with the callers in `rational_bezier_general.rs`, its `intersections.rs`,
+`bezier_offset/parallel.rs`, `parallel/rational_kernel.rs` and
+`conversion_tests.rs`. A resource failure stops chart search and
+policy fallback. Cancellation during cache growth leaves the key
+unpublished. Retry selects one third and two thirds independently
+from the same polynomial using a shared quotient computation.
+This review covers the changed paths, with solver map copies,
+polynomial arithmetic and nested owners still open.
+
+All six regressions passed. Of 282 distinct targeted library tests
+under all features in debug and release, 277 also ran and passed
+under defaults. The compiled inventories account for the five
+feature-specific cusp replay tests. Passed 26 downstream Hyperbrep
+checks and 21 Hypercurve documentation tests. Verified seven
+certified queries under both policies, including the open cut at
+`(1/2, 1/4)` and isolated touch at `(1/2, 0)`. See the
+[measured tradeoffs](feature-tradeoffs.md#selector-events-28-december-2026).
+In the first 100-pair run a wider sample number added one live byte
+at every step of pair 100 on both builds. Fixed-width filenames
+restored the invariant. Checked all 1,200 original rows against
+the repeat, including the exact one-byte difference.
+
+Passed formatting and all-feature, all-target Hypercurve Clippy with
+warnings denied. Checked expanded documentation against all 3,467
+default and 3,569 all-feature test entries. The private inventories
+covered 3,321 default, 3,455 all-feature and 3,477 test fields.
+Checked links and derived methods in four HTML trees and read back
+nine selector, storage and chart pages in each private tree.
+Repository scans counted 102,492 literal docs in 104,313 declarations,
+1,818 inner module docs, three README inclusions and 1,266 documented
+local declarations. Verified 115 integration digests and refreshed
+nine of 4,928 local interval candidates. Automated coverage and
+whole-file semantic review remain separate.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived source, build, serial results and separate probes at
+`e9b4e4af`. The serial counts remain 40 failed checks across 20 IDs and
+four passing controls. No new upstream run or finding.
+
+Local evidence branch `rustdoc-selector-events-20261228` at
+`64059e86fbc5c134b5ce5540b4a540ed838028e3` retains `docs/evidence/2026-12-28-selector-events`
+(123 files, 625,533 bytes, digest `c5bca703d3140daf836bfe29c9cb1dd4e9394b11580f1bdcb1c0587802e312d2`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67288,12 +67358,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [parameter component ownership](#parameter-component-ownership-28-december-2026),
-check selector-event insertion, draft capacity, isolated pair growth
-and rational image coefficient copies in
-`crates/hypercurve/src/bezier_offset/parallel_components.rs`. Follow
-`push_unique_parameter_component_pair` into implicit event selection
-and `insert_ordered_parameter_component_boundary` into axis events.
+After [selector events](#selector-events-28-december-2026), follow
+`AlgebraicRootRationalMap::new` in
+`crates/hypersolve/src/algebraic_rational_image.rs` through its
+consumers. Check admission of all three coefficient copies, the
+source equation and denominator guards on retry. Audit the
+`polynomial_subtract` square-edge difference in Hypercurve and the
+fallback conic coordinate buffers at their arithmetic owners.
 Check the temporary polynomial arithmetic before the monotone lift
 in `bezier_offset/recursive_field.rs` and nested projections.
 Preserve the actual reduction error from Hypersolve products over

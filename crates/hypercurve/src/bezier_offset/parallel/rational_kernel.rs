@@ -455,7 +455,7 @@ impl BezierParallel2 {
             parameter_map_coefficients
                 .each_ref()
                 .map(|(numerator, denominator)| {
-                    RationalParameterImageMap2::new(numerator.clone(), denominator.clone(), policy)
+                    RationalParameterImageMap2::new(numerator, denominator, policy)
                 });
         let mut parameter_lifts: [Option<CurveIntersectionParameterLiftReport>; 2] = [None, None];
         let lift_config = CurveIntersectionResultantConfig {

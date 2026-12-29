@@ -927,7 +927,8 @@ fn unit_square_queries_preserve_denial_before_exclusion_and_retry() {
 
 /// The graph u = −(2t−1)²/(1+t) touches the closed square only at (1/2, 0).
 /// An exhausted scope cannot decline a mismatched equation as an ordinary
-/// chart miss. A fresh retry keeps the isolated point in authored axis order.
+/// chart miss. Refuse the isolated point and then the authored pair. A fresh
+/// retry keeps the correct partition and the point in authored axis order.
 #[test]
 fn rational_component_certification_preserves_denial_and_the_isolated_event() {
     use hypersolve::work_budget::{consume, with_budget};
@@ -972,7 +973,19 @@ fn rational_component_certification_preserves_denial_and_the_isolated_event() {
             let equations = [support.clone(), support];
             let zero = polynomial(&[&[0]]);
             for (selector, selected) in [(&positive, true), (&zero, false)] {
-                let Classification::Decided(Some(evidence)) = certify(&equations, selector) else {
+                let run = || certify(&equations, selector);
+                for denied in [
+                    crate::storage::interrupt_growth::<ParameterComponentPoint, _>(0, None, run),
+                    crate::storage::interrupt_growth::<BezierParallelIntersectionParameterPair2, _>(
+                        0, None, run,
+                    ),
+                ] {
+                    assert!(matches!(
+                        denied,
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    ));
+                }
+                let Classification::Decided(Some(evidence)) = run() else {
                     panic!("the isolated graph touch must be classified");
                 };
                 assert!(evidence.overlaps.is_empty());
@@ -1930,4 +1943,220 @@ fn candidate_map_append() {
     assert_eq!(maps, std::slice::from_ref(&graph));
     crate::test_support::decided(crate::storage::append(&mut maps, vec![reverse.clone()]));
     assert_eq!(maps, [graph, reverse]);
+}
+
+/// Refusing a slot on either side of the current cut preserves its exact position.
+/// Retrying restores sorted order and another copy of the cut needs no new entry.
+#[test]
+fn selector_storage_orders_cuts_without_publishing_partial_growth() {
+    let half = BezierParameter2::Exact(r!(1 / 2));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (value, index) in [(Real::zero(), 0), (Real::one(), 1)] {
+            let edge = BezierParameter2::Exact(value);
+            let mut cuts = vec![half.clone()];
+            let insert = |cuts: &mut Vec<_>| {
+                insert_ordered_parameter_component_boundary(cuts, edge.clone(), &policy)
+            };
+            assert!(matches!(
+                crate::storage::interrupt_growth::<BezierParameter2, _>(0, None, || insert(
+                    &mut cuts
+                )),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert_eq!(cuts.as_slice(), std::slice::from_ref(&half));
+            for _ in 0..2 {
+                crate::test_support::decided_ok(insert(&mut cuts));
+                assert_eq!(cuts.len(), 2);
+                assert_eq!(cuts[index], edge);
+                assert_eq!(cuts[1 - index], half);
+            }
+        }
+    }
+}
+
+/// Selected and excluded points must both survive a retry in authored axis
+/// order, including when the second coordinate is the projection parameter.
+#[test]
+fn selector_storage_retries_isolated_points_in_both_charts() {
+    let point = ParameterComponentPoint {
+        retained_parameter: BezierParameter2::Exact(r!(1 / 4)),
+        lifted_parameter: BezierParameter2::Exact(r!(1 / 2)),
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for axis in [
+            CurveResultantParameter::First,
+            CurveResultantParameter::Second,
+        ] {
+            for sign in [-1, 1] {
+                let branch = polynomial(&[&[sign]]);
+                let mut kept = Vec::new();
+                let mut rejected = Vec::new();
+                let insert = |kept: &mut Vec<_>, rejected: &mut Vec<_>| {
+                    partition_parameter_component_selector_point(
+                        &ParameterComponentSelector2::Positive(&branch, None),
+                        axis,
+                        &point,
+                        kept,
+                        rejected,
+                        &policy,
+                    )
+                };
+                assert!(matches!(
+                    crate::storage::interrupt_growth::<BezierParallelIntersectionParameterPair2, _>(
+                        0,
+                        None,
+                        || insert(&mut kept, &mut rejected)
+                    ),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+                assert!(kept.is_empty() && rejected.is_empty());
+                for _ in 0..2 {
+                    assert_eq!(
+                        crate::test_support::decided_ok(insert(&mut kept, &mut rejected)),
+                        sign > 0
+                    );
+                }
+                let (pairs, empty) = if sign > 0 {
+                    (kept, rejected)
+                } else {
+                    (rejected, kept)
+                };
+                assert!(empty.is_empty());
+                assert_eq!(pairs.len(), 1);
+                let (first, second) = match axis {
+                    CurveResultantParameter::First => {
+                        (&point.retained_parameter, &point.lifted_parameter)
+                    }
+                    CurveResultantParameter::Second => {
+                        (&point.lifted_parameter, &point.retained_parameter)
+                    }
+                };
+                assert_eq!(&pairs[0].parallel_parameter, first);
+                assert_eq!(&pairs[0].other_parameter, second);
+            }
+        }
+    }
+}
+
+/// A fiber and its event list can grow independently. Coincident insertions
+/// must accumulate all three conditions on the same exact point after retry.
+#[test]
+fn selector_storage_retries_fiber_then_merges_event_conditions() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut fibers = Vec::new();
+        let insert = |fibers: &mut Vec<_>, boundary: bool| {
+            insert_implicit_parameter_component_event(
+                fibers,
+                ImplicitParameterComponentEvent {
+                    point: ParameterComponentPoint {
+                        retained_parameter: BezierParameter2::Exact(Real::zero()),
+                        lifted_parameter: BezierParameter2::Exact(r!(1 / 2)),
+                    },
+                    domain_boundary: boundary,
+                    singular: !boundary,
+                    selection_boundary: !boundary,
+                },
+                &policy,
+            )
+        };
+        assert!(matches!(
+            crate::storage::interrupt_growth::<ImplicitParameterComponentFiber, _>(0, None, || {
+                insert(&mut fibers, true)
+            }),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert!(fibers.is_empty());
+        assert!(matches!(
+            crate::storage::interrupt_growth::<ImplicitParameterComponentEvent, _>(0, None, || {
+                insert(&mut fibers, true)
+            }),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert!(fibers.iter().all(|fiber| fiber.events.is_empty()));
+        for boundary in [true, false] {
+            crate::test_support::decided_ok(insert(&mut fibers, boundary));
+        }
+        assert_eq!(fibers.len(), 1);
+        assert_eq!(fibers[0].events.len(), 1);
+        let event = &fibers[0].events[0];
+        assert!(event.domain_boundary && event.singular && event.selection_boundary);
+    }
+}
+
+/// The identity graph contributes both square endpoints and two coincident
+/// edge roots. Refusing the boundary slots, monotone run or overlap draft
+/// cannot certify an empty graph. Both closed endpoints survive retry.
+#[test]
+fn selector_storage_retries_identity_partition_with_both_edges() {
+    let map = CurveIntersectionParameterLiftMap {
+        cofactor_row: 0,
+        numerator_coefficients: vec![Real::zero(), Real::one()],
+        denominator_coefficients: vec![Real::one()],
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || {
+            rational_parameter_component_domains(
+                &map,
+                &[Real::one()],
+                &mut RationalParameterImageMap2::new(
+                    &map.numerator_coefficients,
+                    &map.denominator_coefficients,
+                    &policy,
+                ),
+                &policy,
+            )
+        };
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<RationalParameterComponentBoundary, _>(4, run),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert!(matches!(
+            crate::storage::interrupt_growth::<(usize, usize, std::cmp::Ordering), _>(0, None, run),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let partition = crate::test_support::decided_ok(run()).unwrap();
+        assert!(partition.isolated_points.is_empty());
+        assert_eq!(partition.domains.len(), 1);
+        let (domain, order) = &partition.domains[0];
+        assert_eq!(*order, std::cmp::Ordering::Less);
+        assert_eq!(domain.retained_start, BezierParameter2::Exact(Real::zero()));
+        assert_eq!(domain.retained_end, BezierParameter2::Exact(Real::one()));
+        assert_eq!(domain.lifted_start, domain.retained_start);
+        assert_eq!(domain.lifted_end, domain.retained_end);
+
+        let equations = [polynomial(&[&[0, 1], &[-1]]), polynomial(&[&[0, 2], &[-2]])];
+        let positive = polynomial(&[&[1]]);
+        let certify = || {
+            certify_rational_parameter_component_map(
+                &equations,
+                &positive,
+                CurveResultantParameter::First,
+                &map,
+                &policy,
+            )
+        };
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<ParameterComponentOverlapDraft2, _>(1, certify),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let evidence = crate::test_support::decided_ok(certify()).unwrap();
+        assert_eq!(evidence.component_overlaps.len(), 1);
+        assert_eq!(evidence.overlaps.len(), 1);
+        assert!(evidence.overlaps[0].includes_start() && evidence.overlaps[0].includes_end());
+        assert!(evidence.selected_pairs.is_empty() && evidence.excluded_pairs.is_empty());
+    }
 }

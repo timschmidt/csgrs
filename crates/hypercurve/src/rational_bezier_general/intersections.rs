@@ -1002,7 +1002,7 @@ impl RationalBezier2 {
         };
         let primary_parameter_candidate = match conic_parameter_candidate(
             polynomial.coefficients(),
-            &parameter_map.primary,
+            (&parameter_map.primary.0, &parameter_map.primary.1),
             policy,
         )? {
             Classification::Decided(candidate) => candidate,
@@ -1511,7 +1511,7 @@ impl RationalBezier2 {
                 let root = parameter_root_representation(&parameter, policy)?;
                 let candidate = match conic_parameter_candidate(
                     &root.polynomial_coefficients,
-                    &(parameter_numerator.clone(), parameter_denominator.clone()),
+                    (&parameter_numerator, &parameter_denominator),
                     policy,
                 )? {
                     Classification::Decided(candidate) => candidate,

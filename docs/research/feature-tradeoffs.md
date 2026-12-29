@@ -5420,6 +5420,31 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Selector events (28 December 2026)
+
+Keep the [selector changes](rustdoc-audit.md#selector-events-28-december-2026).
+A failed event reservation now stops partitioning. A strict storage
+failure survives a preview request. Borrowing the authored coefficients
+removes two allocations per rational chart in both measured selectors.
+All 14 dispatch traces matched `4bc89ff20`. The table covers eight
+completed calls per case and policy on the calling thread.
+
+| Certified result | Fewer requests per call | Fewer bytes per call |
+| --- | ---: | ---: |
+| `u = t²` with `t > 1/2`, including the excluded pair | 2 | 192 |
+| Isolated square contact of `u = −(2t−1)²/(1+t)` | 2 | 240 |
+| Crossing, free endpoint, coincident ranges, seam and transposed square graph | 0 | 0 |
+
+The development `successive_operations` executable gained 1,412 text
+and 2,784 BSS bytes and lost 112 data bytes. All six certified steps
+kept their output and memory counters, including 19,426 allocation
+calls and 3,382,267 requested bytes. Parent and edited median totals
+were 33.08 and 33.35 ms over 20 alternating pairs, 32.97 and 33.23 ms
+over 40, and 34.02 and 34.24 ms over 100. The edited totals were
+0.62–0.80% higher under concurrent load. This change fixes a failure
+contract. Shipped size, peak selector memory and general performance
+remain unqualified.
+
 ### Parameter component ownership (28 December 2026)
 
 Keep the [component changes](rustdoc-audit.md#parameter-component-ownership-28-december-2026).

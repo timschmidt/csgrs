@@ -222,7 +222,7 @@ pub(super) fn overlap_parameter_on_curve(
                 let root = parameter_root_representation(source_parameter, policy)?;
                 match conic_parameter_candidate(
                     &root.polynomial_coefficients,
-                    &parameter_map.primary,
+                    (&parameter_map.primary.0, &parameter_map.primary.1),
                     policy,
                 )? {
                     Classification::Decided(primary) => {
@@ -273,7 +273,7 @@ pub(super) fn overlap_parameter_on_curve(
         let root = parameter_root_representation(source_parameter, policy)?;
         let candidate = match conic_parameter_candidate(
             &root.polynomial_coefficients,
-            &(numerator, denominator),
+            (&numerator, &denominator),
             policy,
         )? {
             Classification::Decided(candidate) => candidate,
@@ -538,6 +538,7 @@ pub(super) fn conic_parameter_map(
 
 /// Try the primary conic chart, then localize two alternative charts when needed. A certified
 /// disjoint primary image excludes an algebraic parameter from the target range.
+/// A resource failure terminates the search even if a previous chart had a pole.
 pub(super) fn conic_parameter_from_curve_parameter(
     parameter_map: &ConicParameterMap2,
     primary_candidate: &ConicParameterCandidate2,
@@ -551,6 +552,9 @@ pub(super) fn conic_parameter_from_curve_parameter(
         {
             Classification::Decided(Some(parameter)) => {
                 return Ok(Classification::Decided(Some(parameter)));
+            }
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
             }
             Classification::Decided(None) | Classification::Uncertain(_) => {}
         }
@@ -574,6 +578,9 @@ pub(super) fn conic_parameter_from_curve_parameter(
             return Ok(Classification::Decided(None));
         }
         Classification::Decided(None) => true,
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Ok(Classification::Uncertain(reason));
+        }
         Classification::Uncertain(_) => false,
     };
 
@@ -595,9 +602,12 @@ pub(super) fn conic_parameter_from_curve_parameter(
             &parameter_map.range_span,
         ),
     ];
-    let mut fallback_candidates = Vec::with_capacity(fallback_candidate_polynomials.len());
-    for candidate in &fallback_candidate_polynomials {
-        match conic_parameter_candidate(source_polynomial, candidate, policy)? {
+    let mut fallback_candidates = decided!(
+        crate::storage::workspace(fallback_candidate_polynomials.len()),
+        Ok
+    );
+    for (numerator, denominator) in &fallback_candidate_polynomials {
+        match conic_parameter_candidate(source_polynomial, (numerator, denominator), policy)? {
             Classification::Decided(candidate) => fallback_candidates.push(candidate),
             Classification::Uncertain(reason) => {
                 return Ok(Classification::Uncertain(reason));
@@ -607,7 +617,9 @@ pub(super) fn conic_parameter_from_curve_parameter(
     match conic_parameter_from_candidates(&fallback_candidates, curve_parameter, policy)? {
         Classification::Decided(Some(parameter)) => Ok(Classification::Decided(Some(parameter))),
         Classification::Decided(None) => Ok(Classification::Decided(None)),
-        Classification::Uncertain(_) if primary_absent => Ok(Classification::Decided(None)),
+        Classification::Uncertain(reason) if primary_absent && !reason.is_resource_failure() => {
+            Ok(Classification::Decided(None))
+        }
         Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
     }
 }
@@ -630,7 +642,8 @@ pub(super) fn localize_conic_parameter_candidate(
 
 /// Search strict chart images for a finite unit parameter. Exact-source poles leave other
 /// charts available. Algebraic selections try progressively refined direct images before the
-/// general image-root search.
+/// general image-root search. A resource failure stops both schedules before
+/// another chart can replace the blocker with a value or an absence claim.
 pub(super) fn conic_parameter_from_candidates(
     candidates: &[ConicParameterCandidate2],
     curve_parameter: &BezierParameter2,
@@ -652,6 +665,9 @@ pub(super) fn conic_parameter_from_candidates(
                     return Ok(Classification::Decided(Some(parameter)));
                 }
                 Classification::Decided(None) => {}
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(reason) => uncertain = Some(reason),
             }
         }
@@ -659,7 +675,7 @@ pub(super) fn conic_parameter_from_candidates(
     }
 
     let refinement_steps = [2, 4, 8, 16, 32, 64, 128];
-    let mut certified_absent = vec![false; candidates.len()];
+    let mut certified_absent: Vec<bool> = decided!(crate::storage::defaults(candidates.len()), Ok);
     let mut refinement = BezierParameterRefinement2::new(curve_parameter, &strict);
     for max_refinement_steps in refinement_steps {
         let refined_curve_parameter = decided!(refinement.refine_to(max_refinement_steps)?, Ok);
@@ -673,6 +689,9 @@ pub(super) fn conic_parameter_from_candidates(
                     return Ok(Classification::Decided(Some(parameter)));
                 }
                 Classification::Decided(None) => certified_absent[candidate_index] = true,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => {}
             }
         }
@@ -695,6 +714,9 @@ pub(super) fn conic_parameter_from_candidates(
                 return Ok(Classification::Decided(Some(parameter)));
             }
             Classification::Decided(None) => certified_absent[candidate_index] = true,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => uncertainty = Some(reason),
         }
     }
@@ -1312,7 +1334,7 @@ pub(crate) fn rational_parameter_image_matches(
             let candidate = decided!(
                 conic_parameter_candidate(
                     source.polynomial().coefficients(),
-                    &(numerator.to_vec(), denominator.to_vec()),
+                    (numerator, denominator),
                     policy,
                 )?,
                 Ok
@@ -1354,19 +1376,25 @@ pub(crate) fn rational_parameter_image_matches(
     }
 }
 
-/// Operation-scoped exact rational map with policy-isolated algebraic proof caches.
-pub(crate) struct RationalParameterImageMap2 {
+/// Borrow a single chart for one operation. An algebraic source polynomial
+/// can share the normalized quotient computation across isolators. Each root
+/// still needs its own image selection and the original denominator guard.
+pub(crate) struct RationalParameterImageMap2<'a> {
     /// Authored numerator and denominator shared by every call on this map.
-    pub(super) coefficients: (Vec<Real>, Vec<Real>),
+    pub(super) coefficients: (&'a [Real], &'a [Real]),
     /// Cached normalized chart for each structurally matching source polynomial.
     pub(super) candidates: Vec<(Vec<Real>, ConicParameterCandidate2)>,
     /// Requested policy for parameter evaluation and permitted fallback decisions.
     pub(super) policy: CurveContext,
 }
 
-impl RationalParameterImageMap2 {
+impl<'a> RationalParameterImageMap2<'a> {
     /// Retain the rational map and policy with an empty cache of source charts.
-    pub(crate) fn new(numerator: Vec<Real>, denominator: Vec<Real>, policy: &CurveContext) -> Self {
+    pub(crate) fn new(
+        numerator: &'a [Real],
+        denominator: &'a [Real],
+        policy: &CurveContext,
+    ) -> Self {
         Self {
             coefficients: (numerator, denominator),
             candidates: Vec::new(),
@@ -1376,7 +1404,8 @@ impl RationalParameterImageMap2 {
 
     /// Map to the closed unit interval. Scalar evaluation tries strict decisions first.
     /// Represented inputs share a chart by defining polynomial and select the image under
-    /// strict policy.
+    /// strict policy. A refused cache key or entry leaves prior charts usable.
+    /// Resource failures never trigger a second attempt under a weaker policy.
     pub(crate) fn image(
         &mut self,
         source: &BezierParameter2,
@@ -1385,18 +1414,21 @@ impl RationalParameterImageMap2 {
         if let Some(source) = source.scalar() {
             let strict = exact_rational_parameter_image(
                 source,
-                &self.coefficients.0,
-                &self.coefficients.1,
+                self.coefficients.0,
+                self.coefficients.1,
                 true,
                 &strict_policy,
             )?;
-            if strict.is_decided() || !self.policy.permits_approximate_512() {
+            if strict.is_decided()
+                || strict.is_resource_failure()
+                || !self.policy.permits_approximate_512()
+            {
                 return Ok(strict);
             }
             return exact_rational_parameter_image(
                 source,
-                &self.coefficients.0,
-                &self.coefficients.1,
+                self.coefficients.0,
+                self.coefficients.1,
                 true,
                 &self.policy,
             );
@@ -1413,11 +1445,16 @@ impl RationalParameterImageMap2 {
             index
         } else {
             let candidate = decided!(
-                conic_parameter_candidate(source_polynomial, &self.coefficients, &strict_policy,)?,
+                conic_parameter_candidate(source_polynomial, self.coefficients, &strict_policy,)?,
                 Ok
             );
-            self.candidates
-                .push((source_polynomial.to_vec(), candidate));
+            let key = decided!(crate::storage::copy(source_polynomial), Ok);
+            decided!(
+                crate::storage::reserve_for_append(&mut self.candidates, 1),
+                Ok
+            );
+            decided!(decided_after_work(()), Ok);
+            self.candidates.push((key, candidate));
             self.candidates.len() - 1
         };
         real_coefficient_rational_image_parameter(
@@ -1428,7 +1465,7 @@ impl RationalParameterImageMap2 {
     }
 
     /// Maps to any finite affine parameter. The caller owns the projective
-    /// cell and placement checks; unlike [`Self::image`], this does not clip
+    /// cell and placement checks. Unlike [`Self::image`], this does not clip
     /// the image to the authored unit segment.
     pub(crate) fn image_unbounded(
         &self,
@@ -1437,17 +1474,20 @@ impl RationalParameterImageMap2 {
         let strict_policy = self.policy.strict_counterpart();
         let strict = rational_parameter_image_unbounded(
             source,
-            &self.coefficients.0,
-            &self.coefficients.1,
+            self.coefficients.0,
+            self.coefficients.1,
             &strict_policy,
         )?;
-        if strict.is_decided() || !self.policy.permits_approximate_512() {
+        if strict.is_decided()
+            || strict.is_resource_failure()
+            || !self.policy.permits_approximate_512()
+        {
             return Ok(strict);
         }
         rational_parameter_image_unbounded(
             source,
-            &self.coefficients.0,
-            &self.coefficients.1,
+            self.coefficients.0,
+            self.coefficients.1,
             &self.policy,
         )
     }
@@ -1541,15 +1581,23 @@ pub(super) fn rational_parameter_image_unbounded(
 }
 
 /// Trim the map under strict policy. Divide by a common nonzero coefficient only when all
-/// normalized coefficients acquire rational payloads. Start with empty image caches.
+/// normalized coefficients acquire rational payloads. Refusal while copying or
+/// normalizing the borrowed chart blocks construction. The nested solver map
+/// still takes its own infallible copies. Start with empty image caches.
 pub(super) fn conic_parameter_candidate(
     source_polynomial: &[Real],
-    candidate: &(Vec<Real>, Vec<Real>),
+    candidate: (&[Real], &[Real]),
     policy: &CurveContext,
 ) -> CurveResult<Classification<ConicParameterCandidate2>> {
     let strict = policy.strict_counterpart();
-    let mut numerator = decided!(trim_power_polynomial(candidate.0.clone(), &strict), Ok);
-    let mut denominator = decided!(trim_power_polynomial(candidate.1.clone(), &strict), Ok);
+    let mut numerator = decided!(
+        trim_power_polynomial(decided!(crate::storage::copy(candidate.0), Ok), &strict),
+        Ok
+    );
+    let mut denominator = decided!(
+        trim_power_polynomial(decided!(crate::storage::copy(candidate.1), Ok), &strict),
+        Ok
+    );
     if numerator
         .iter()
         .chain(&denominator)
@@ -1560,14 +1608,22 @@ pub(super) fn conic_parameter_candidate(
             .find(|coefficient| is_zero(coefficient, &strict) == Some(false))
             .cloned()
     {
-        let normalized_numerator = numerator
-            .iter()
-            .map(|coefficient| coefficient.clone() / scale.clone())
-            .collect::<Result<Vec<_>, _>>()?;
-        let normalized_denominator = denominator
-            .iter()
-            .map(|coefficient| coefficient.clone() / scale.clone())
-            .collect::<Result<Vec<_>, _>>()?;
+        let normalized_numerator = decided!(
+            crate::storage::collect_exact(
+                numerator
+                    .iter()
+                    .map(|coefficient| coefficient.clone() / scale.clone())
+            )?,
+            Ok
+        );
+        let normalized_denominator = decided!(
+            crate::storage::collect_exact(
+                denominator
+                    .iter()
+                    .map(|coefficient| coefficient.clone() / scale.clone())
+            )?,
+            Ok
+        );
         if normalized_numerator
             .iter()
             .chain(&normalized_denominator)

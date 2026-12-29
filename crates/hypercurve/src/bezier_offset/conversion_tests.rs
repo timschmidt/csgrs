@@ -56020,8 +56020,8 @@ fn rational_component_partition(
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<RationalParameterComponentPartition>>> {
     let mut parameter_image_map = RationalParameterImageMap2::new(
-        map.numerator_coefficients.clone(),
-        map.denominator_coefficients.clone(),
+        &map.numerator_coefficients,
+        &map.denominator_coefficients,
         policy,
     );
     rational_parameter_component_domains(

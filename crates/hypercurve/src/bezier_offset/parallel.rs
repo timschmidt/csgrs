@@ -4769,8 +4769,8 @@ impl BezierParallel2 {
         let line_length_squared = &line_x * &line_x + &line_y * &line_y;
         let line_parameter_denominator = polynomial_scale(&denominator, &line_length_squared);
         let mut parameter_map = RationalParameterImageMap2::new(
-            line_parameter_numerator,
-            line_parameter_denominator,
+            &line_parameter_numerator,
+            &line_parameter_denominator,
             policy,
         );
         let line_parameter = match if affine_line_parameter {

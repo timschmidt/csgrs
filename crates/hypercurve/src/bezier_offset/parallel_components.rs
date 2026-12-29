@@ -2540,22 +2540,21 @@ pub(super) fn certify_regular_implicit_parameter_graph_with_selector(
             }
         }
     }
-    let mut component_branches = start_roots
-        .into_iter()
-        .zip(end_roots)
-        .map(|(lifted_start, lifted_end)| {
-            vec![
-                ParameterComponentPoint {
-                    retained_parameter: BezierParameter2::Exact(Real::zero()),
-                    lifted_parameter: lifted_start,
-                },
-                ParameterComponentPoint {
-                    retained_parameter: BezierParameter2::Exact(Real::one()),
-                    lifted_parameter: lifted_end,
-                },
-            ]
-        })
-        .collect::<Vec<_>>();
+    let mut component_branches = decided!(crate::storage::workspace(branch_count), Ok);
+    for (lifted_start, lifted_end) in start_roots.into_iter().zip(end_roots) {
+        let mut branch = decided!(crate::storage::workspace(2), Ok);
+        branch.extend([
+            ParameterComponentPoint {
+                retained_parameter: BezierParameter2::Exact(Real::zero()),
+                lifted_parameter: lifted_start,
+            },
+            ParameterComponentPoint {
+                retained_parameter: BezierParameter2::Exact(Real::one()),
+                lifted_parameter: lifted_end,
+            },
+        ]);
+        component_branches.push(branch);
+    }
     for point in turning_points {
         let rank =
             match parameter_component_point_root_rank(component, &point, branch_count, policy)? {
@@ -2628,25 +2627,31 @@ pub(super) fn certify_regular_implicit_parameter_graph_with_selector(
                 Ok
             );
             if selected_branch {
-                overlap_drafts.push(ParameterComponentOverlapDraft2 {
-                    overlap: parameter_component_overlap_from_domain(
-                        retained_parameter,
-                        ParameterComponentDomain {
-                            retained_start: start.retained_parameter.clone(),
-                            retained_end: end.retained_parameter.clone(),
-                            lifted_start: start.lifted_parameter.clone(),
-                            lifted_end: end.lifted_parameter.clone(),
-                        },
-                        direction,
+                decided!(
+                    crate::storage::push(
+                        &mut overlap_drafts,
+                        ParameterComponentOverlapDraft2 {
+                            overlap: parameter_component_overlap_from_domain(
+                                retained_parameter,
+                                ParameterComponentDomain {
+                                    retained_start: start.retained_parameter.clone(),
+                                    retained_end: end.retained_parameter.clone(),
+                                    lifted_start: start.lifted_parameter.clone(),
+                                    lifted_end: end.lifted_parameter.clone(),
+                                },
+                                direction,
+                            ),
+                            witness: rational_parameter_component_pair(
+                                retained_parameter,
+                                ParameterComponentPoint {
+                                    retained_parameter: BezierParameter2::Exact(retained_sample),
+                                    lifted_parameter: lifted_sample,
+                                },
+                            ),
+                        }
                     ),
-                    witness: rational_parameter_component_pair(
-                        retained_parameter,
-                        ParameterComponentPoint {
-                            retained_parameter: BezierParameter2::Exact(retained_sample),
-                            lifted_parameter: lifted_sample,
-                        },
-                    ),
-                });
+                    Ok
+                );
             }
         }
     }
@@ -2678,6 +2683,7 @@ pub(super) fn certify_regular_implicit_parameter_graph_with_selector(
 /// root counts and ranks govern which tracks continue through each event.
 /// Test the selector at the event itself for endpoint inclusion and isolated
 /// pairs. Publish evidence in authored axis order only after every track closes.
+/// A refused fiber, rank list or track table discards the partial sweep.
 pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
     component: &BivariatePolynomial,
     selector: &ParameterComponentSelector2<'_>,
@@ -2714,7 +2720,7 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
         bivariate_system_unit_square_solution_pairs(component, &lifted_derivative, policy, config,)?,
         Ok
     );
-    let mut critical_points = Vec::with_capacity(folds.len());
+    let mut critical_points = decided!(crate::storage::workspace(folds.len()), Ok);
     for point in folds {
         let singular = match signed_bivariate_at_parameter_pair(
             &retained_derivative,
@@ -2739,7 +2745,10 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
         )?,
         Ok
     );
-    critical_points.reserve(turns.len());
+    decided!(
+        crate::storage::reserve_for_append(&mut critical_points, turns.len()),
+        Ok
+    );
     for point in turns {
         let singular = match signed_bivariate_at_parameter_pair(
             &lifted_derivative,
@@ -2770,7 +2779,7 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
         );
         for point in points {
             if !selection_events.contains(&point) {
-                selection_events.push(point);
+                decided!(crate::storage::push(&mut selection_events, point), Ok);
             }
         }
     }
@@ -2918,9 +2927,8 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
             return Ok(Classification::Decided(None));
         }
         let right_root_count = incidence.right.as_ref().map_or(0, |side| side.roots.len());
-        let mut next_tracks: Vec<Option<ImplicitParameterTrack>> = std::iter::repeat_with(|| None)
-            .take(right_root_count)
-            .collect();
+        let mut next_tracks: Vec<Option<ImplicitParameterTrack>> =
+            decided!(crate::storage::defaults(right_root_count), Ok);
 
         if let (Some(left), Some(right)) = (&incidence.left, &incidence.right) {
             for (left_ranks, right_ranks) in left.gap_ranks.iter().zip(&right.gap_ranks) {
@@ -2949,14 +2957,17 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
                 Ok
             );
             if event.selection_boundary {
-                push_unique_parameter_component_pair(
-                    if event_selected {
-                        &mut selected_pairs
-                    } else {
-                        &mut excluded_pairs
-                    },
-                    retained_parameter,
-                    event.point.clone(),
+                decided!(
+                    push_unique_parameter_component_pair(
+                        if event_selected {
+                            &mut selected_pairs
+                        } else {
+                            &mut excluded_pairs
+                        },
+                        retained_parameter,
+                        event.point.clone(),
+                    ),
+                    Ok
                 );
             }
             let left_ranks = incidence
@@ -3018,10 +3029,13 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
                     continue;
                 }
                 if event_selected {
-                    push_unique_parameter_component_pair(
-                        &mut selected_pairs,
-                        retained_parameter,
-                        event.point.clone(),
+                    decided!(
+                        push_unique_parameter_component_pair(
+                            &mut selected_pairs,
+                            retained_parameter,
+                            event.point.clone(),
+                        ),
+                        Ok
                     );
                 }
             }
@@ -3091,12 +3105,16 @@ pub(super) fn ensure_implicit_parameter_component_fiber(
             .cmp_by_refinement_with_policy(&fibers[index].retained_parameter, policy)?
         {
             Classification::Decided(std::cmp::Ordering::Less) => {
-                fibers.insert(
-                    index,
-                    ImplicitParameterComponentFiber {
-                        retained_parameter,
-                        events: Vec::new(),
-                    },
+                decided!(
+                    crate::storage::insert(
+                        fibers,
+                        index,
+                        ImplicitParameterComponentFiber {
+                            retained_parameter,
+                            events: Vec::new(),
+                        },
+                    ),
+                    Ok
                 );
                 return Ok(Classification::Decided(index));
             }
@@ -3109,15 +3127,23 @@ pub(super) fn ensure_implicit_parameter_component_fiber(
             }
         }
     }
-    fibers.push(ImplicitParameterComponentFiber {
-        retained_parameter,
-        events: Vec::new(),
-    });
+    decided!(
+        crate::storage::push(
+            fibers,
+            ImplicitParameterComponentFiber {
+                retained_parameter,
+                events: Vec::new(),
+            }
+        ),
+        Ok
+    );
     Ok(Classification::Decided(fibers.len() - 1))
 }
 
 /// Insert an event in lifted-coordinate order using the stored retained parameter.
 /// At a coincident point keep the union of its domain, singular and selector flags.
+/// A failed event reservation can leave an empty scratch fiber. Propagate the
+/// failure before using any of these fibers to construct tracks.
 pub(super) fn insert_implicit_parameter_component_event(
     fibers: &mut Vec<ImplicitParameterComponentFiber>,
     mut event: ImplicitParameterComponentEvent,
@@ -3140,8 +3166,7 @@ pub(super) fn insert_implicit_parameter_component_event(
             .cmp_by_refinement_with_policy(&events[index].point.lifted_parameter, policy)?
         {
             Classification::Decided(std::cmp::Ordering::Less) => {
-                events.insert(index, event);
-                return Ok(Classification::Decided(()));
+                return Ok(crate::storage::insert(events, index, event));
             }
             Classification::Decided(std::cmp::Ordering::Equal) => {
                 events[index].domain_boundary |= event.domain_boundary;
@@ -3155,8 +3180,7 @@ pub(super) fn insert_implicit_parameter_component_event(
             }
         }
     }
-    events.push(event);
-    Ok(Classification::Decided(()))
+    Ok(crate::storage::push(events, event))
 }
 
 /// Isolate one distinct lifted root per event on a common retained fiber. Narrow
@@ -3168,7 +3192,7 @@ pub(super) fn implicit_parameter_event_neighborhoods(
     fiber: &ImplicitParameterComponentFiber,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<ImplicitParameterEventNeighborhood>>>> {
-    let mut neighborhoods = Vec::with_capacity(fiber.events.len());
+    let mut neighborhoods = decided!(crate::storage::workspace(fiber.events.len()), Ok);
     for event in &fiber.events {
         match implicit_parameter_event_neighborhood(&event.point.lifted_parameter, policy)? {
             Classification::Decided(Some(neighborhood)) => neighborhoods.push(neighborhood),
@@ -3623,8 +3647,12 @@ pub(super) fn implicit_parameter_fiber_side(
     };
     let zero = BezierParameter2::Exact(Real::zero());
     let one = BezierParameter2::Exact(Real::one());
-    let mut event_ranks = vec![Vec::new(); neighborhoods.len()];
-    let mut gap_ranks = vec![Vec::new(); neighborhoods.len() + 1];
+    let mut event_ranks: Vec<Vec<usize>> =
+        decided!(crate::storage::defaults(neighborhoods.len()), Ok);
+    let mut gap_ranks: Vec<Vec<usize>> = decided!(
+        crate::storage::defaults(neighborhoods.len().saturating_add(1)),
+        Ok
+    );
     for (rank, root) in roots.iter().enumerate() {
         for boundary in [&zero, &one] {
             match root.cmp_by_refinement_with_policy(boundary, policy)? {
@@ -3644,7 +3672,7 @@ pub(super) fn implicit_parameter_fiber_side(
             let lower = BezierParameter2::Exact(neighborhood.lower.clone());
             match root.cmp_by_refinement_with_policy(&lower, policy)? {
                 Classification::Decided(std::cmp::Ordering::Less) => {
-                    gap_ranks[event_index].push(rank);
+                    decided!(crate::storage::push(&mut gap_ranks[event_index], rank), Ok);
                     placed = true;
                     break;
                 }
@@ -3661,7 +3689,10 @@ pub(super) fn implicit_parameter_fiber_side(
             let upper = BezierParameter2::Exact(neighborhood.upper.clone());
             match root.cmp_by_refinement_with_policy(&upper, policy)? {
                 Classification::Decided(std::cmp::Ordering::Less) => {
-                    event_ranks[event_index].push(rank);
+                    decided!(
+                        crate::storage::push(&mut event_ranks[event_index], rank),
+                        Ok
+                    );
                     placed = true;
                     break;
                 }
@@ -3677,7 +3708,10 @@ pub(super) fn implicit_parameter_fiber_side(
             }
         }
         if !placed {
-            gap_ranks[neighborhoods.len()].push(rank);
+            decided!(
+                crate::storage::push(&mut gap_ranks[neighborhoods.len()], rank),
+                Ok
+            );
         }
     }
     Ok(Classification::Decided(
@@ -3802,20 +3836,26 @@ pub(super) fn finish_implicit_parameter_track(
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
     if track.selected {
-        overlaps.push(ParameterComponentOverlapDraft2 {
-            overlap: parameter_component_overlap_from_domain_with_endpoint_inclusion(
-                retained_parameter,
-                ParameterComponentDomain {
-                    retained_start: track.start.retained_parameter,
-                    retained_end: end.retained_parameter.clone(),
-                    lifted_start: track.start.lifted_parameter,
-                    lifted_end: end.lifted_parameter.clone(),
-                },
-                direction,
-                [track.start_included, end_included],
+        decided!(
+            crate::storage::push(
+                overlaps,
+                ParameterComponentOverlapDraft2 {
+                    overlap: parameter_component_overlap_from_domain_with_endpoint_inclusion(
+                        retained_parameter,
+                        ParameterComponentDomain {
+                            retained_start: track.start.retained_parameter,
+                            retained_end: end.retained_parameter.clone(),
+                            lifted_start: track.start.lifted_parameter,
+                            lifted_end: end.lifted_parameter.clone(),
+                        },
+                        direction,
+                        [track.start_included, end_included],
+                    ),
+                    witness: track.witness,
+                }
             ),
-            witness: track.witness,
-        });
+            Ok
+        );
     }
     Ok(Classification::Decided(Some(())))
 }
@@ -3829,7 +3869,10 @@ pub(super) fn polynomial_is_rootless_on_open_parameter_range(
     end: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<bool>>> {
-    let polynomial = match polynomial_from_coefficients(coefficients.to_vec(), policy)? {
+    let polynomial = match polynomial_from_coefficients(
+        decided!(crate::storage::copy(coefficients), Ok),
+        policy,
+    )? {
         Classification::Decided(Some(polynomial)) => polynomial,
         Classification::Decided(None) => return Ok(Classification::Decided(None)),
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -4129,8 +4172,7 @@ pub(super) fn insert_parameter_component_point(
             }
         }
     }
-    points.insert(index, point);
-    Ok(Classification::Decided(()))
+    Ok(crate::storage::insert(points, index, point))
 }
 
 /// Check that every contact with this lifted boundary is either at a retained
@@ -4375,7 +4417,7 @@ pub(super) fn bivariate_system_unit_square_solution_pairs(
                         other_parameter: second_parameter.clone(),
                     };
                     if !pairs.contains(&pair) {
-                        pairs.push(pair);
+                        decided!(crate::storage::push(&mut pairs, pair), Ok);
                     }
                 }
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
@@ -4410,7 +4452,8 @@ pub(super) fn certify_rational_parameter_component_map(
 /// intersection at selector events. Keep isolated pairs and endpoint inclusion
 /// alongside selected ranges. A declined chart leaves the component for another
 /// method. A certified empty partition permits removal of this component.
-/// An unavailable support or boundary grid blocks the partition.
+/// An unavailable support, event list, draft or isolated pair blocks the
+/// entire partition. The chart borrows both coefficient slices from the map.
 pub(super) fn certify_rational_parameter_component_map_with_selector(
     equations: [&BivariatePolynomial; 2],
     selector: &ParameterComponentSelector2<'_>,
@@ -4457,8 +4500,8 @@ pub(super) fn certify_rational_parameter_component_map_with_selector(
         Ok
     );
     let mut parameter_image_map = RationalParameterImageMap2::new(
-        map.numerator_coefficients.clone(),
-        map.denominator_coefficients.clone(),
+        &map.numerator_coefficients,
+        &map.denominator_coefficients,
         policy,
     );
     let partition = match rational_parameter_component_domains(
@@ -4512,14 +4555,17 @@ pub(super) fn certify_rational_parameter_component_map_with_selector(
         }
     }
 
-    let mut overlap_drafts = Vec::with_capacity(
-        partition
-            .domains
-            .len()
-            .saturating_add(selection_events.len()),
+    let mut overlap_drafts = decided!(
+        crate::storage::workspace(
+            partition
+                .domains
+                .len()
+                .saturating_add(selection_events.len())
+        ),
+        Ok
     );
-    let mut selected_pairs = Vec::with_capacity(selection_events.len());
-    let mut excluded_pairs = Vec::with_capacity(selection_events.len());
+    let mut selected_pairs = decided!(crate::storage::workspace(selection_events.len()), Ok);
+    let mut excluded_pairs = decided!(crate::storage::workspace(selection_events.len()), Ok);
     for (domain, direction) in partition.domains {
         let mut segment_start = ParameterComponentPoint {
             retained_parameter: domain.retained_start.clone(),
@@ -4706,26 +4752,33 @@ pub(super) fn append_selected_rational_parameter_component_domain(
                 lifted_parameter: lifted_sample,
             },
         );
-        overlaps.push(ParameterComponentOverlapDraft2 {
-            overlap: parameter_component_overlap_from_domain_with_endpoint_inclusion(
-                retained_parameter,
-                ParameterComponentDomain {
-                    retained_start: start.retained_parameter,
-                    retained_end: end.retained_parameter,
-                    lifted_start: start.lifted_parameter,
-                    lifted_end: end.lifted_parameter,
-                },
-                direction,
-                endpoint_inclusion,
+        decided!(
+            crate::storage::push(
+                overlaps,
+                ParameterComponentOverlapDraft2 {
+                    overlap: parameter_component_overlap_from_domain_with_endpoint_inclusion(
+                        retained_parameter,
+                        ParameterComponentDomain {
+                            retained_start: start.retained_parameter,
+                            retained_end: end.retained_parameter,
+                            lifted_start: start.lifted_parameter,
+                            lifted_end: end.lifted_parameter,
+                        },
+                        direction,
+                        endpoint_inclusion,
+                    ),
+                    witness,
+                }
             ),
-            witness,
-        });
+            Ok
+        );
     }
     Ok(Classification::Decided(Some(())))
 }
 
 /// Insert a selector event in increasing projection order. Equal algebraic
 /// values share an entry even when their isolating descriptions differ.
+/// Only a distinct cut requires space. Refusal leaves all previous cuts intact.
 pub(super) fn insert_ordered_parameter_component_boundary(
     boundaries: &mut Vec<BezierParameter2>,
     boundary: BezierParameter2,
@@ -4734,8 +4787,7 @@ pub(super) fn insert_ordered_parameter_component_boundary(
     for index in 0..boundaries.len() {
         match boundary.cmp_by_refinement_with_policy(&boundaries[index], policy)? {
             Classification::Decided(std::cmp::Ordering::Less) => {
-                boundaries.insert(index, boundary);
-                return Ok(Classification::Decided(()));
+                return Ok(crate::storage::insert(boundaries, index, boundary));
             }
             Classification::Decided(std::cmp::Ordering::Equal) => {
                 return Ok(Classification::Decided(()));
@@ -4746,8 +4798,7 @@ pub(super) fn insert_ordered_parameter_component_boundary(
             }
         }
     }
-    boundaries.push(boundary);
-    Ok(Classification::Decided(()))
+    Ok(crate::storage::push(boundaries, boundary))
 }
 
 /// Evaluate the selector at an exact event and record the pair in authored
@@ -4769,14 +4820,17 @@ pub(super) fn partition_parameter_component_selector_point(
         )?,
         Ok
     );
-    push_unique_parameter_component_pair(
-        if selected {
-            selected_pairs
-        } else {
-            excluded_pairs
-        },
-        retained_parameter,
-        point.clone(),
+    decided!(
+        push_unique_parameter_component_pair(
+            if selected {
+                selected_pairs
+            } else {
+                excluded_pairs
+            },
+            retained_parameter,
+            point.clone(),
+        ),
+        Ok
     );
     Ok(Classification::Decided(selected))
 }
@@ -5060,10 +5114,12 @@ pub(super) struct RationalParameterComponentBoundary {
 /// derivative and square-edge roots bound cells on which one interior sign
 /// sample decides direction and membership. Retain isolated boundary touches.
 /// Decline a graph chart when the cleared support contains an entire fiber.
+/// A refused boundary, run or output buffer blocks the complete partition.
+/// A root shared with the denominator never supplies a square-edge image.
 pub(super) fn rational_parameter_component_domains(
     map: &CurveIntersectionParameterLiftMap,
     derivative_numerator: &[Real],
-    parameter_image_map: &mut RationalParameterImageMap2,
+    parameter_image_map: &mut RationalParameterImageMap2<'_>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<RationalParameterComponentPartition>>> {
     let denominator_roots =
@@ -5090,9 +5146,16 @@ pub(super) fn rational_parameter_component_domains(
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
 
-    let mut boundaries = Vec::with_capacity(
-        denominator_roots.len() + derivative_roots.len() + zero_roots.len() + unit_roots.len() + 2,
-    );
+    // Even when several roots coincide the two square edges need slots.
+    let capacity = [
+        denominator_roots.len(),
+        derivative_roots.len(),
+        zero_roots.len(),
+        unit_roots.len(),
+    ]
+    .into_iter()
+    .fold(2usize, usize::saturating_add);
+    let mut boundaries = decided!(crate::storage::workspace(capacity), Ok);
     for boundary in [Real::zero(), Real::one()] {
         boundaries.push(RationalParameterComponentBoundary {
             parameter: BezierParameter2::Exact(boundary),
@@ -5163,15 +5226,19 @@ pub(super) fn rational_parameter_component_domains(
         {
             *end = index + 1;
         } else {
-            runs.push((index, index + 1, direction));
+            decided!(
+                crate::storage::push(&mut runs, (index, index + 1, direction)),
+                Ok
+            );
         }
     }
 
-    let mut covered_boundaries = vec![false; boundaries.len()];
+    let mut covered_boundaries: Vec<bool> =
+        decided!(crate::storage::defaults(boundaries.len()), Ok);
     for (start, end, _) in &runs {
         covered_boundaries[*start..=*end].fill(true);
     }
-    let mut domains = Vec::with_capacity(runs.len());
+    let mut domains = decided!(crate::storage::workspace(runs.len()), Ok);
     for (start, end, direction) in runs {
         let lifted_start = match rational_parameter_component_boundary_image(
             &boundaries[start],
@@ -5222,10 +5289,16 @@ pub(super) fn rational_parameter_component_domains(
                 Classification::Decided(None) => continue,
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             };
-        isolated_points.push(ParameterComponentPoint {
-            retained_parameter: boundary.parameter.clone(),
-            lifted_parameter,
-        });
+        decided!(
+            crate::storage::push(
+                &mut isolated_points,
+                ParameterComponentPoint {
+                    retained_parameter: boundary.parameter.clone(),
+                    lifted_parameter,
+                }
+            ),
+            Ok
+        );
     }
     Ok(Classification::Decided(Some(
         RationalParameterComponentPartition {
@@ -5241,7 +5314,10 @@ pub(super) fn polynomial_unit_interval_roots(
     coefficients: &[Real],
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<BezierParameter2>>>> {
-    let polynomial = match polynomial_from_coefficients(coefficients.to_vec(), policy)? {
+    let polynomial = match polynomial_from_coefficients(
+        decided!(crate::storage::copy(coefficients), Ok),
+        policy,
+    )? {
         Classification::Decided(Some(polynomial)) => polynomial,
         Classification::Decided(None) => return Ok(Classification::Decided(None)),
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -5277,15 +5353,14 @@ pub(super) fn insert_rational_parameter_component_boundary(
             }
         }
     }
-    boundaries.insert(index, boundary);
-    Ok(Classification::Decided(()))
+    Ok(crate::storage::insert(boundaries, index, boundary))
 }
 
 /// Enforce the original denominator guard before using an edge equation to
 /// return zero or one. Other values require a bounded image in the same chart.
 pub(super) fn rational_parameter_component_boundary_image(
     boundary: &RationalParameterComponentBoundary,
-    parameter_image_map: &mut RationalParameterImageMap2,
+    parameter_image_map: &mut RationalParameterImageMap2<'_>,
 ) -> CurveResult<Classification<Option<BezierParameter2>>> {
     if boundary.denominator_root {
         return Ok(Classification::Decided(None));
@@ -5386,16 +5461,18 @@ pub(super) fn rational_parameter_component_pair(
     }
 }
 
-/// Append a pair in authored order if this list has no equal stored pair.
+/// Append in authored order unless the stored representation already occurs.
+/// Refused growth blocks the entire partition, including for excluded points.
 pub(super) fn push_unique_parameter_component_pair(
     pairs: &mut Vec<BezierParallelIntersectionParameterPair2>,
     retained_parameter: CurveResultantParameter,
     point: ParameterComponentPoint,
-) {
+) -> Classification<()> {
     let pair = rational_parameter_component_pair(retained_parameter, point);
-    if !pairs.contains(&pair) {
-        pairs.push(pair);
+    if pairs.contains(&pair) {
+        return Classification::Decided(());
     }
+    crate::storage::push(pairs, pair)
 }
 
 /// Check that a nonzero polynomial has no roots between ordered closed
@@ -5407,7 +5484,10 @@ pub(super) fn polynomial_is_rootless_on_parameter_range(
     end: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    let polynomial = match polynomial_from_coefficients(coefficients.to_vec(), policy)? {
+    let polynomial = match polynomial_from_coefficients(
+        decided!(crate::storage::copy(coefficients), Ok),
+        policy,
+    )? {
         Classification::Decided(Some(polynomial)) => polynomial,
         Classification::Decided(None) => return Ok(Classification::Decided(false)),
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -6897,7 +6977,8 @@ pub(super) fn retained_component_domains<'a>(
 /// from the open sign cells and clip each selected cell to both operands’ owned intervals.
 /// Append owned event pairs even when they are isolated. A true return indicates a
 /// positive-length cell. Finite-only queries report its existence without storing it.
-/// The caller discards accumulated output if classification or construction fails.
+/// The caller discards accumulated output on a failed classification, construction
+/// or reservation, including when earlier events have already supplied pairs.
 pub(super) fn select_axis_parameter_components_on_chart(
     factor: &[Real],
     fixed_axis: CurveResultantParameter,
@@ -6913,13 +6994,14 @@ pub(super) fn select_axis_parameter_components_on_chart(
     if factor.len() <= 1 {
         return Ok(Classification::Decided(false));
     }
-    let polynomial = match polynomial_from_coefficients(factor.to_vec(), policy)? {
-        Classification::Decided(Some(polynomial)) => polynomial,
-        Classification::Decided(None) => {
-            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-        }
-        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-    };
+    let polynomial =
+        match polynomial_from_coefficients(decided!(crate::storage::copy(factor), Ok), policy)? {
+            Classification::Decided(Some(polynomial)) => polynomial,
+            Classification::Decided(None) => {
+                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+            }
+            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+        };
     let fixed_parameters = decided!(
         polynomial.isolate_unit_interval_roots_with_policy(policy)?,
         Ok
@@ -6940,10 +7022,11 @@ pub(super) fn select_axis_parameter_components_on_chart(
         // Select complete sign cells before clipping. An arbitrary retained
         // domain end inside one cell inherits that cell's certified signs;
         // it must not need a standalone root reconstruction.
-        let mut events = vec![
+        let mut events = decided!(crate::storage::workspace(2), Ok);
+        events.extend([
             BezierParameter2::Exact(Real::zero()),
             BezierParameter2::Exact(Real::one()),
-        ];
+        ]);
         for boundary in decided!(selector.boundary_polynomials(), Ok) {
             let boundary = match fixed_axis {
                 CurveResultantParameter::First => boundary,
@@ -6990,7 +7073,7 @@ pub(super) fn select_axis_parameter_components_on_chart(
                 other_parameter: fixed.clone(),
             },
         };
-        let mut event_inclusion = Vec::with_capacity(events.len());
+        let mut event_inclusion = decided!(crate::storage::workspace(events.len()), Ok);
         for event in &events {
             let event_pair = pair(event.clone());
             let selected = decided!(
@@ -7017,12 +7100,13 @@ pub(super) fn select_axis_parameter_components_on_chart(
                     }
                 };
                 if !selected_pairs.contains(&mapped) {
-                    selected_pairs.push(mapped);
+                    decided!(crate::storage::push(selected_pairs, mapped), Ok);
                 }
             }
         }
 
-        let boundaries: Vec<_> = events.into_iter().map(CurveParameter2::from).collect();
+        let mut boundaries = decided!(crate::storage::workspace(events.len()), Ok);
+        boundaries.extend(events.into_iter().map(CurveParameter2::from));
         for (boundaries, inclusion) in boundaries.windows(2).zip(event_inclusion.windows(2)) {
             match boundaries[0].cmp_by_refinement(&boundaries[1], policy)? {
                 Classification::Decided(std::cmp::Ordering::Less) => {}
@@ -7096,11 +7180,17 @@ pub(super) fn select_axis_parameter_components_on_chart(
                             } else {
                                 [None, Some(fixed.clone().into())]
                             };
-                            components.push(CurveParameterComponent2::product(
-                                fixed,
-                                Arc::clone(charts),
-                                intervals,
-                            ));
+                            decided!(
+                                crate::storage::push(
+                                    components,
+                                    CurveParameterComponent2::product(
+                                        fixed,
+                                        Arc::clone(charts),
+                                        intervals,
+                                    )
+                                ),
+                                Ok
+                            );
                             found = true;
                             if matches!(query, ParameterComponentQuery2::FirstComponent(_)) {
                                 return Ok(Classification::Decided(true));

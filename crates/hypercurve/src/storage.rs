@@ -129,6 +129,22 @@ pub(crate) fn push<T>(values: &mut Vec<T>, value: T) -> Classification<()> {
     Classification::Decided(())
 }
 
+/// Insert at a certified position (at most the current length). A refused
+/// reservation leaves the existing order and all entries untouched.
+pub(crate) fn insert<T>(values: &mut Vec<T>, index: usize, value: T) -> Classification<()> {
+    decided!(reserve_for_append(values, 1));
+    values.insert(index, value);
+    Classification::Decided(())
+}
+
+/// Initialize one independent default per slot after admitting the entire
+/// table. The default itself must require no additional allocation.
+pub(crate) fn defaults<T: Default>(len: usize) -> Classification<Vec<T>> {
+    let mut values = decided!(workspace(len));
+    values.resize_with(len, T::default);
+    Classification::Decided(values)
+}
+
 /// Run a fallible reservation for the requested additional slots. A failed
 /// layout or allocation is a storage refusal. Tests can refuse one request
 /// or request cancellation before allocation on the current thread.

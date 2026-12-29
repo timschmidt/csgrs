@@ -4249,7 +4249,7 @@ impl RationalBezier2 {
             let root = parameter_root_representation(first_parameter, policy)?;
             let candidate = match conic_parameter_candidate(
                 &root.polynomial_coefficients,
-                &(numerator.clone(), denominator.clone()),
+                (&numerator, &denominator),
                 policy,
             )? {
                 Classification::Decided(candidate) => candidate,
@@ -11319,7 +11319,7 @@ mod tests {
         };
         let Classification::Decided(candidate) = conic_parameter_candidate(
             polynomial.coefficients(),
-            &(vec![Real::zero(), Real::one()], vec![Real::one()]),
+            (&[Real::zero(), Real::one()], &[Real::one()]),
             &policy,
         )
         .unwrap() else {
@@ -11370,8 +11370,12 @@ mod tests {
             );
             let root = parameter_root_representation(&source, &policy).unwrap();
             let candidate = decided(
-                conic_parameter_candidate(&root.polynomial_coefficients, &coefficients, &policy)
-                    .unwrap(),
+                conic_parameter_candidate(
+                    &root.polynomial_coefficients,
+                    (&coefficients.0, &coefficients.1),
+                    &policy,
+                )
+                .unwrap(),
             );
             for result in [
                 rational_image_parameter(&root, &candidate, &policy),
@@ -11430,8 +11434,12 @@ mod tests {
                 vec![Real::one()],
             );
             let candidate = decided(
-                conic_parameter_candidate(&root.polynomial_coefficients, &coefficients, &policy)
-                    .unwrap(),
+                conic_parameter_candidate(
+                    &root.polynomial_coefficients,
+                    (&coefficients.0, &coefficients.1),
+                    &policy,
+                )
+                .unwrap(),
             );
             let images = || {
                 [
@@ -11457,6 +11465,20 @@ mod tests {
             assert_eq!(
                 stopped.unwrap(),
                 Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            // The operation-scoped map must propagate strict storage failure even
+            // when a preview pass could return a different blocker on retry.
+            let scoped = RationalParameterImageMap2::new(&coefficients.0, &coefficients.1, &policy);
+            let refused = crate::storage::refuse_workspace_for::<Real, _>(3, || {
+                scoped.image_unbounded(&source)
+            });
+            assert_eq!(
+                refused.unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(
+                scoped.image_unbounded(&source).unwrap(),
+                Classification::Uncertain(UncertaintyReason::Unsupported)
             );
             let denied = hypersolve::work_budget::with_budget(
                 hypersolve::work_budget::WorkBudget::ZERO,
@@ -11493,7 +11515,9 @@ mod tests {
     }
 
     /// Map separate isolators for one third and two thirds through a single cached
-    /// quotient representation without conflating the roots.
+    /// quotient representation without conflating the roots. Refuse coefficient
+    /// preparation and then cache growth. Cancellation during growth must also
+    /// leave the cache empty and both isolators usable on retry.
     #[test]
     fn rational_parameter_image_map_reuses_quotient_authority_across_isolators() {
         let third = r!(1 / 3);
@@ -11529,11 +11553,55 @@ mod tests {
             };
             let first = make_parameter(r!(1 / 4), r!(1 / 2));
             let second = make_parameter(r!(1 / 2), r!(3 / 4));
-            let mut map = RationalParameterImageMap2::new(
-                vec![Real::zero(), Real::one()],
-                vec![Real::one()],
-                &policy,
+            let numerator = [Real::zero(), Real::one()];
+            let denominator = [Real::one()];
+            let mut map = RationalParameterImageMap2::new(&numerator, &denominator, &policy);
+
+            for len in [2, 1, 3] {
+                assert!(matches!(
+                    crate::storage::refuse_workspace_for::<Real, _>(len, || map.image(&first)),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+                assert!(map.candidates.is_empty());
+            }
+            let refused = crate::storage::interrupt_growth::<
+                (Vec<Real>, ConicParameterCandidate2),
+                _,
+            >(0, None, || map.image(&first));
+            assert!(matches!(
+                refused,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert!(map.candidates.is_empty());
+
+            let token = crate::CancellationToken::new();
+            let cancelled = hypersolve::work_budget::with_cancellable_budget(
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result = crate::storage::interrupt_growth::<
+                        (Vec<Real>, ConicParameterCandidate2),
+                        _,
+                    >(0, Some(token.clone()), || {
+                        map.image(&first)
+                    });
+                    assert!(matches!(
+                        result,
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::BudgetExhausted
+                        ))
+                    ));
+                },
             );
+            assert_eq!(
+                cancelled.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            assert!(map.candidates.is_empty());
 
             for source in [&first, &second] {
                 let Classification::Decided(Some(image)) = map.image(source).unwrap() else {
@@ -11591,7 +11659,7 @@ mod tests {
         };
         let Classification::Decided(candidate) = conic_parameter_candidate(
             polynomial.coefficients(),
-            &(vec![-half, Real::one()], vec![Real::zero(), Real::one()]),
+            (&[-half, Real::one()], &[Real::zero(), Real::one()]),
             &policy,
         )
         .unwrap() else {
@@ -11755,7 +11823,7 @@ mod tests {
             };
             let Classification::Decided(candidate) = conic_parameter_candidate(
                 polynomial.coefficients(),
-                &(vec![Real::zero(), Real::one()], vec![Real::one()]),
+                (&[Real::zero(), Real::one()], &[Real::one()]),
                 &CurveContext::STRICT,
             )
             .unwrap() else {
@@ -11827,9 +11895,9 @@ mod tests {
                 // At the selected root of t^2-1/2, the map is exactly value.
                 let Classification::Decided(candidate) = conic_parameter_candidate(
                     polynomial.coefficients(),
-                    &(
-                        vec![Real::from(value) - &half, Real::zero(), Real::one()],
-                        vec![Real::one()],
+                    (
+                        &[Real::from(value) - &half, Real::zero(), Real::one()],
+                        &[Real::one()],
                     ),
                     &CurveContext::STRICT,
                 )
@@ -11914,7 +11982,7 @@ mod tests {
         let numerator = vec![quarter, -one.clone() + epsilon.clone(), one.clone()];
         let Classification::Decided(candidate) = conic_parameter_candidate(
             source_polynomial.coefficients(),
-            &(numerator.clone(), vec![one.clone()]),
+            (&numerator, std::slice::from_ref(&one)),
             &strict,
         )
         .unwrap() else {
