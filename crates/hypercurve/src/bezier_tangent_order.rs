@@ -912,7 +912,7 @@ fn graph_third_derivative_witness(
         |field, values| {
             let normal = field.multiply(&values[0], &values[1])?;
             let along = field.multiply(&values[2], &values[3])?;
-            let correction = field.multiply(&field.constant(Real::from(3)), &along)?;
+            let correction = field.multiply(&field.constant(Real::from(3))?, &along)?;
             field.subtract(&normal, &correction)
         },
     )) {
@@ -1296,7 +1296,7 @@ pub(crate) fn parallel_speed_ratio_sign(
             &field.multiply(&velocity_x, &acceleration_y)?,
             &field.multiply(&velocity_y, &acceleration_x)?,
         )?;
-        let offset_curvature = field.multiply(&field.constant(distance.clone()), &cross)?;
+        let offset_curvature = field.multiply(&field.constant(distance.clone())?, &cross)?;
         if sign(field.sign(&offset_curvature)?) != RealSign::Positive {
             return Ok(Some(RealSign::Positive));
         }
@@ -1371,6 +1371,9 @@ fn source_bilinear_evidence(
     let result = source_bilinear_sign(first, second, dot, policy);
     decided!(decided_after_work(()));
     let (sign, message) = match result {
+        Err(crate::CurveError::StorageUnavailable) => {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        }
         Ok(Some(Classification::Uncertain(reason)))
         | Err(crate::CurveError::UncertainFiniteCurveProjection { reason })
             if reason.is_resource_failure() =>
@@ -1400,11 +1403,13 @@ fn source_bilinear_evidence(
     };
     let evidence = BezierAlgebraicScalarSignEvidence {
         arithmetic: Vec::new(),
-        value: Some(TangentScalar::Bilinear(Box::new(RetainedTangentBilinear {
-            first: first.clone(),
-            second: second.clone(),
-            dot,
-        }))),
+        value: Some(TangentScalar::Bilinear(decided!(crate::storage::boxed(
+            RetainedTangentBilinear {
+                first: first.clone(),
+                second: second.clone(),
+                dot,
+            }
+        )))),
         sign,
         message,
     };
@@ -1438,7 +1443,7 @@ fn selected_scalar_calculation(
             input
                 .selected_scalar()
                 .filter(|value| value.exact_value().is_none())
-                .map(|value| Ok(AlgebraicField::from_value(value)))
+                .map(AlgebraicField::from_value)
         })
         .or_else(|| {
             inputs.iter().find_map(|input| {
@@ -1453,21 +1458,20 @@ fn selected_scalar_calculation(
             })
         })
         .or_else(|| {
-            inputs.iter().find_map(|input| {
-                input
-                    .selected_scalar()
-                    .map(|value| Ok(AlgebraicField::from_value(value)))
-            })
+            inputs
+                .iter()
+                .find_map(|input| input.selected_scalar().map(AlgebraicField::from_value))
         })
     else {
         return decided_after_work(None);
     };
     let result = (|| {
         let mut field = context?;
-        let values = inputs
-            .iter()
-            .map(|input| scalar_in_field(input, &mut field))
-            .collect::<Result<Vec<_>, _>>()?;
+        let values = field_workspace(crate::storage::collect_exact(
+            inputs
+                .iter()
+                .map(|input| scalar_in_field(input, &mut field)),
+        )?)?;
         let value = calculate(&mut field, &values)?;
         let sign = field.sign(&value);
         let value = field.finish(value)?;
@@ -1499,6 +1503,21 @@ fn selected_scalar_calculation(
             )),
         },
     }))
+}
+
+/// Keep unavailable tangent scratch distinct from a declined field
+/// embedding so a failed reservation cannot trigger geometric fallback.
+fn field_workspace<T>(row: Classification<Vec<T>>) -> Result<Vec<T>, AlgebraicFieldError> {
+    match row {
+        Classification::Decided(values) => Ok(values),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable) => {
+            Err(AlgebraicFieldError::StorageUnavailable)
+        }
+        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
+            Err(AlgebraicFieldError::BudgetExhausted)
+        }
+        Classification::Uncertain(_) => Err(AlgebraicFieldError::Undecided),
+    }
 }
 
 /// Supply a selected value, embed a represented root, or expand a deferred dot or cross
@@ -1549,11 +1568,15 @@ fn represented_scalar_in_field(
     field: &mut AlgebraicField,
 ) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
     if let Some(value) = strict_exact_witness(root) {
-        return Ok(field.constant(value.clone()));
+        return field.constant(value.clone());
     }
     // This root can be the selected parameter itself. An unrelated algebraic
     // coordinate requires an extension field, so the identity guard must hold.
-    field.rational_function(root, vec![Real::zero(), Real::one()], vec![Real::one()])
+    field.rational_function(
+        root,
+        field_workspace(crate::storage::copy(&[Real::zero(), Real::one()]))?,
+        field_workspace(crate::storage::singleton(Real::one()))?,
+    )
 }
 
 /// Embed two verified point witnesses, then try the original rational derivative maps.
@@ -1565,14 +1588,18 @@ fn vector_in_field(
     if let Some((x, y)) = vector.represented_coordinates()
         && let (Some(x), Some(y)) = (strict_exact_witness(x), strict_exact_witness(y))
     {
-        return Ok([field.constant(x.clone()), field.constant(y.clone())]);
+        return Ok([field.constant(x.clone())?, field.constant(y.clone())?]);
     }
     if let Some(image) = vector.image() {
         let (x, y, denominator) = image.coordinate_polynomials();
-        return Ok([
-            field.rational_function(image.parameter(), x.to_vec(), denominator.to_vec())?,
-            field.rational_function(image.parameter(), y.to_vec(), denominator.to_vec())?,
-        ]);
+        let mut coordinate = |row: &[Real]| {
+            field.rational_function(
+                image.parameter(),
+                field_workspace(crate::storage::copy(row))?,
+                field_workspace(crate::storage::copy(denominator))?,
+            )
+        };
+        return Ok([coordinate(x)?, coordinate(y)?]);
     }
     let (x, y) = vector
         .represented_coordinates()
@@ -2333,7 +2360,7 @@ mod exact_real_status_tests {
                         assert_eq!(comparison.ordering, Some(expected));
                         let difference = comparison.normalized_difference.unwrap();
                         let value = difference.selected_scalar().unwrap();
-                        let mut replay = AlgebraicField::from_value(value);
+                        let mut replay = AlgebraicField::from_value(value).unwrap();
                         assert_eq!(replay.sign(value).ok(), difference.sign);
                         assert!(
                             value.coefficients().0.len()
@@ -2399,7 +2426,7 @@ mod exact_real_status_tests {
             &AlgebraicRootRepresentation::from_exact_value(&Real::from(2)).unwrap(),
         )
         .unwrap();
-        let constant = field.constant(Real::pi());
+        let constant = field.constant(Real::pi()).unwrap();
         let constant = BezierAlgebraicScalarSignEvidence {
             arithmetic: Vec::new(),
             value: Some(TangentScalar::Selected(field.finish(constant).unwrap())),

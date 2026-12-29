@@ -32,7 +32,7 @@ use crate::algebraic::{
     evaluate_polynomial_at_algebraic_root, strict_root_payload_validity,
     validate_algebraic_root_representation,
 };
-use crate::bivariate_arithmetic::trim_structural_leading_zeros;
+use crate::bivariate_arithmetic::{trim_structural_leading_zeros, zero_power_row};
 use crate::classification::UncertaintyReason;
 use crate::curve_resultant::{
     BivariatePolynomial, CurveResultantParameter, fiber_coefficient_polynomials,
@@ -46,6 +46,7 @@ use crate::ordered_field_roots::{
     OrderedFieldRootIsolationStatus, isolate_ordered_field_polynomial_roots,
 };
 use crate::policy_division::strict_exact_zero_for_storage;
+use crate::represented_root::copy_represented_root;
 use crate::resultant::{FiberNormScale, quotient_ring_fiber_resultant_polynomial};
 use crate::root_isolation::{
     IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError, copy_row,
@@ -60,6 +61,11 @@ use crate::root_isolation::{
 /// own their selected-root evidence and reduced coefficients independently.
 /// Finish a result before dropping the context to retain its latest root
 /// refinement without retaining the calculation's temporary caches.
+///
+/// A refused residue row, certificate copy or cache reservation returns
+/// [`AlgebraicFieldError::StorageUnavailable`]. A retry can reuse earlier
+/// certified signs and refinements. Internal scalar allocations and shared
+/// ownership blocks remain outside these reservation checks.
 pub struct AlgebraicField {
     /// Original admitted presentation used to identify operands made in this batch.
     source: Arc<AlgebraicRootRepresentation>,
@@ -106,6 +112,13 @@ pub enum AlgebraicFieldError {
     BudgetExhausted,
     /// A coefficient row, proof table or inverse or transport cache entry could not be reserved.
     StorageUnavailable,
+}
+
+impl From<TryReserveError> for AlgebraicFieldError {
+    /// Preserve a refused coefficient row or root certificate as a storage failure.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
 }
 
 impl From<LocalFieldError> for AlgebraicFieldError {
@@ -194,20 +207,23 @@ impl AlgebraicField {
     /// Rechecks point membership or the interval's unique owned root.
     pub fn new(root: &AlgebraicRootRepresentation) -> Result<Self, AlgebraicFieldError> {
         Ok(Self {
-            source: Arc::new(root.clone()),
+            source: Arc::new(copy_represented_root(root)?),
             state: LocalAlgebraicField::new(root, PredicatePolicy::STRICT)?,
             transports: RefCell::new(Vec::new()),
         })
     }
 
     /// Starts a new batch from an owned, already-admitted value's certificate.
-    /// Temporary caches are not retained by the value.
-    pub fn from_value(value: &AlgebraicFieldValue) -> Self {
-        Self {
+    /// Shares the source and copies the working root, including its saved
+    /// interval and validation message. A refused copy returns
+    /// [`AlgebraicFieldError::StorageUnavailable`] and leaves the value usable.
+    /// The new batch starts with empty arithmetic caches.
+    pub fn from_value(value: &AlgebraicFieldValue) -> Result<Self, AlgebraicFieldError> {
+        Ok(Self {
             source: value.source.clone(),
-            state: LocalAlgebraicField::from_validated_root(&value.root, PredicatePolicy::STRICT),
+            state: LocalAlgebraicField::from_validated_root(&value.root, PredicatePolicy::STRICT)?,
             transports: RefCell::new(Vec::new()),
-        }
+        })
     }
 
     /// Returns the current selected-root presentation and certified interval.
@@ -282,7 +298,7 @@ impl AlgebraicField {
                 Some(relation.ok_or(AlgebraicFieldError::Undecided)?)
             }
         };
-        self.cache_transport(Arc::new(root.clone()), relation.clone())?;
+        self.cache_transport(Arc::new(copy_represented_root(root)?), relation.clone())?;
         Ok(relation)
     }
 
@@ -309,10 +325,10 @@ impl AlgebraicField {
         relation: &AlgebraicRootAffineRelation,
     ) -> Result<Vec<Real>, AlgebraicFieldError> {
         let Some((leading, remaining)) = coefficients.split_last() else {
-            return Ok(vec![Real::zero()]);
+            return Ok(array_row([Real::zero()])?);
         };
         let linear = [relation.offset.clone(), relation.scale.clone()];
-        let mut result = vec![leading.clone()];
+        let mut result = array_row([leading.clone()])?;
         // Horner substitution reduces after every step instead of constructing
         // unreduced powers of the affine map or a nested scalar expression.
         for coefficient in remaining.iter().rev() {
@@ -372,11 +388,11 @@ impl AlgebraicField {
                 .is_some_and(|d| d.len() >= modulus_len)
         {
             value.element = Arc::new(LocalFieldElement {
-                numerator: self.state.reduce(element.numerator.clone())?,
+                numerator: self.state.reduce(copy_row(&element.numerator)?)?,
                 denominator: element
                     .denominator
                     .as_ref()
-                    .map(|d| self.state.reduce(d.clone()))
+                    .map(|d| self.state.reduce(copy_row(d)?))
                     .transpose()?
                     .and_then(|d| self.state.canonical_denominator(d)),
             });
@@ -384,12 +400,10 @@ impl AlgebraicField {
         Ok(value)
     }
 
-    /// Constructs an arbitrary exact constant in this field.
-    pub fn constant(&self, value: Real) -> AlgebraicFieldValue {
-        self.owned(LocalFieldElement {
-            numerator: vec![value],
-            denominator: None,
-        })
+    /// Embed an exact scalar with implicit unit denominator. A refused
+    /// one-entry numerator returns [`AlgebraicFieldError::StorageUnavailable`].
+    pub fn constant(&self, value: Real) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
+        Ok(self.owned(LocalFieldElement::constant(value)?))
     }
 
     /// Retains a rational function after reducing and proving its denominator
@@ -483,24 +497,23 @@ impl AlgebraicField {
         let value = first.divide(&second, &mut self.state)?;
         self.reduced_value(self.owned(value))
     }
-    /// Raises a value to a nonnegative power with reduction after each product.
+    /// Raise a compatible value to a nonnegative power by repeated squaring.
+    /// Even exponent zero checks the operand before returning one, including
+    /// for a zero base. Refused residue storage stops before publishing a power.
     pub fn pow(
         &self,
         value: &AlgebraicFieldValue,
         mut power: usize,
     ) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
-        let mut factor = self.operand(value)?.into_owned();
-        let mut result = LocalFieldElement {
-            numerator: vec![Real::one()],
-            denominator: None,
-        };
+        let mut factor = self.operand(value)?;
+        let mut result = LocalFieldElement::constant(Real::one())?;
         while power != 0 {
             if power & 1 != 0 {
                 result = result.multiply(&factor, &self.state)?;
             }
             power >>= 1;
             if power != 0 {
-                factor = factor.multiply(&factor, &self.state)?;
+                factor = Cow::Owned(factor.multiply(&factor, &self.state)?);
             }
         }
         self.reduced_value(self.owned(result))
@@ -2175,6 +2188,8 @@ pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
 /// ring. The caller must still know that the authored rational denominator is
 /// nonzero at the selected fiber root; this routine reports
 /// `ZeroDenominator` only when it vanishes throughout that quotient ring.
+/// Unavailable coefficient rows, including implicit zero padding and the
+/// exported unit denominator, return `StorageUnavailable` with neither row.
 pub fn reduce_bivariate_rational_function_at_algebraic_parameter(
     fiber_equation: &BivariatePolynomial,
     numerator: &BivariatePolynomial,
@@ -2255,66 +2270,67 @@ pub fn reduce_bivariate_rational_function_at_algebraic_parameter(
             field.certainty,
         );
     };
-    let zero = std::cell::OnceCell::new();
-    let numerator_pivot = numerator
-        .get(pivot)
-        .unwrap_or_else(|| zero.get_or_init(LocalFieldElement::zero));
-    let ratio = match numerator_pivot.divide_after_nonzero(&denominator[pivot], &mut field) {
-        Ok(ratio) => ratio,
-        Err(error) => {
-            return algebraic_fiber_rational_reduction_error_report(error, field.certainty);
-        }
-    };
+    match proportional_fiber_coefficients(&numerator, &denominator, pivot, &mut field) {
+        Ok(Some(value)) => algebraic_fiber_rational_reduction_report(
+            AlgebraicFiberRationalReductionStatus::ReducedToRetainedField,
+            Some(value),
+            field.certainty,
+        ),
+        Ok(None) => algebraic_fiber_rational_reduction_report(
+            AlgebraicFiberRationalReductionStatus::FiberDependent,
+            None,
+            field.certainty,
+        ),
+        Err(error) => algebraic_fiber_rational_reduction_error_report(error, field.certainty),
+    }
+}
 
+/// Ascending numerator and explicit nonzero denominator in the retained parameter.
+type RetainedQuotient = (Vec<Real>, Vec<Real>);
+
+/// Divide at the certified nonzero denominator entry, then check every
+/// other power on the same sheet. Allocate one shared zero only when a
+/// shorter row needs padding. A proved mismatch returns `None`, while
+/// unavailable padding or export storage stops the proof.
+fn proportional_fiber_coefficients(
+    numerator: &[LocalFieldElement],
+    denominator: &[LocalFieldElement],
+    pivot: usize,
+    field: &mut LocalAlgebraicField,
+) -> Result<Option<RetainedQuotient>, LocalFieldError> {
+    let zero = std::cell::OnceCell::new();
+    let padding = || {
+        zero.get_or_init(|| LocalFieldElement::constant(Real::zero()))
+            .as_ref()
+            .map_err(|_| LocalFieldError::StorageUnavailable)
+    };
+    let ratio = numerator
+        .get(pivot)
+        .map_or_else(padding, Ok)?
+        .divide_after_nonzero(&denominator[pivot], field)?;
     for power in 0..numerator.len().max(denominator.len()) {
         if power == pivot {
-            // `ratio` was constructed from this exact coefficient pair, so
-            // its cross-multiplied residual is identically zero.
             continue;
         }
-        let numerator_coefficient = numerator
-            .get(power)
-            .unwrap_or_else(|| zero.get_or_init(LocalFieldElement::zero));
-        let denominator_coefficient = denominator
-            .get(power)
-            .unwrap_or_else(|| zero.get_or_init(LocalFieldElement::zero));
-        let residual = match ratio
-            .multiply(denominator_coefficient, &field)
-            .and_then(|product| numerator_coefficient.subtract(&product, &field))
-        {
-            Ok(residual) => residual,
-            Err(error) => {
-                return algebraic_fiber_rational_reduction_error_report(error, field.certainty);
-            }
-        };
-        match residual.is_zero(&mut field) {
-            Ok(true) => {}
-            Ok(false) => {
-                return algebraic_fiber_rational_reduction_report(
-                    AlgebraicFiberRationalReductionStatus::FiberDependent,
-                    None,
-                    field.certainty,
-                );
-            }
-            Err(error) => {
-                return algebraic_fiber_rational_reduction_error_report(error, field.certainty);
-            }
+        let left = numerator.get(power).map_or_else(padding, Ok)?;
+        let right = denominator.get(power).map_or_else(padding, Ok)?;
+        let residual = left.subtract(&ratio.multiply(right, field)?, field)?;
+        if !residual.is_zero(field)? {
+            return Ok(None);
         }
     }
-
-    algebraic_fiber_rational_reduction_report(
-        AlgebraicFiberRationalReductionStatus::ReducedToRetainedField,
-        Some(normalized_local_field_rational_coefficients(ratio)),
-        field.certainty,
-    )
+    Ok(Some(normalized_local_field_rational_coefficients(ratio)?))
 }
 
 /// Export numerator and denominator together, rescaling both if the leading denominator coefficient is invertible.
 fn normalized_local_field_rational_coefficients(
     value: LocalFieldElement,
-) -> (Vec<Real>, Vec<Real>) {
+) -> Result<RetainedQuotient, TryReserveError> {
     let mut numerator = value.numerator;
-    let mut denominator = value.denominator.unwrap_or_else(|| vec![Real::one()]);
+    let mut denominator = match value.denominator {
+        Some(row) => row,
+        None => array_row([Real::one()])?,
+    };
     // A local-field quotient is projective in these two coefficient vectors.
     // Make the denominator monic when its exact leading scalar is invertible;
     // otherwise an irrelevant division scale would be raised through every
@@ -2329,13 +2345,13 @@ fn normalized_local_field_rational_coefficients(
             *coefficient *= &inverse;
         }
     }
-    (numerator, denominator)
+    Ok((numerator, denominator))
 }
 
 /// Package a reduced quotient when available and preserve the supplied status and certainty.
 fn algebraic_fiber_rational_reduction_report(
     status: AlgebraicFiberRationalReductionStatus,
-    value: Option<(Vec<Real>, Vec<Real>)>,
+    value: Option<RetainedQuotient>,
     certainty: Certainty,
 ) -> AlgebraicFiberRationalReductionReport {
     let (numerator_coefficients, denominator_coefficients) = value.unwrap_or_default();
@@ -4746,14 +4762,6 @@ impl LocalFieldElement {
         })
     }
 
-    /// Represent zero by one scalar coefficient and the implicit unit denominator.
-    fn zero() -> Self {
-        Self {
-            numerator: vec![Real::zero()],
-            denominator: None,
-        }
-    }
-
     /// Reduce the numerator modulo the selected modulus and use the unit denominator.
     fn from_polynomial(
         numerator: Vec<Real>,
@@ -5035,19 +5043,23 @@ impl LocalAlgebraicField {
             return Err(LocalFieldError::BudgetExhausted);
         }
         selection?;
-        Ok(Self::from_validated_root(root, policy))
+        Self::from_validated_root(root, policy)
     }
 
-    /// Clone the selected root into a fresh field with empty proof caches and restrict the supplied policy to certified decisions.
-    fn from_validated_root(root: &AlgebraicRootRepresentation, policy: PredicatePolicy) -> Self {
-        Self {
-            root: root.clone(),
+    /// Retain the admitted root with empty proof caches and certified decisions only.
+    /// A failed polynomial or diagnostic copy leaves the source unchanged.
+    fn from_validated_root(
+        root: &AlgebraicRootRepresentation,
+        policy: PredicatePolicy,
+    ) -> Result<Self, LocalFieldError> {
+        Ok(Self {
+            root: copy_represented_root(root)?,
             signed_polynomials: Vec::new(),
             inverse_polynomials: Vec::new(),
             policy: policy.certified_only(),
             certainty: Certainty::Exact,
             refinement_steps: 0,
-        }
+        })
     }
 
     /// Borrow the current defining polynomial, which may have lost factors foreign to this root.
@@ -5094,6 +5106,7 @@ impl LocalAlgebraicField {
             polynomial.pop();
         }
         if polynomial.is_empty() {
+            polynomial.try_reserve_exact(1)?;
             polynomial.push(Real::zero());
         }
         if polynomial.len() < self.modulus().len() {
@@ -5224,7 +5237,7 @@ impl LocalAlgebraicField {
         right: &[Real],
         subtract: bool,
     ) -> Result<Vec<Real>, LocalFieldError> {
-        let mut result = vec![Real::zero(); left.len().max(right.len())];
+        let mut result = zero_power_row(left.len().max(right.len()))?;
         for (power, coefficient) in left.iter().enumerate() {
             result[power] = result[power].clone() + coefficient;
         }
@@ -5299,12 +5312,25 @@ impl LocalAlgebraicField {
             .map(|(_, sign)| *sign)
     }
 
+    /// Retain a proved sign with the original reduced row. Either
+    /// reservation can fail without inserting a partial cache entry.
+    fn remember_sign(
+        &mut self,
+        polynomial: &[Real],
+        sign: Ordering,
+    ) -> Result<(), LocalFieldError> {
+        let row = copy_row(polynomial)?;
+        self.signed_polynomials.try_reserve(1)?;
+        self.signed_polynomials.push((row, sign));
+        Ok(())
+    }
+
     /// Reduce against the current modulus as needed and cache a newly established sign.
     fn sign_polynomial(&mut self, polynomial: &[Real]) -> Result<Ordering, LocalFieldError> {
         let polynomial = trim_structural_leading_zeros(polynomial);
         // A prior inverse may have removed a foreign modulus factor.
         if polynomial.len() >= self.modulus().len() {
-            let reduced = self.reduce(polynomial.to_vec())?;
+            let reduced = self.reduce(copy_row(polynomial)?)?;
             return self.sign_polynomial(&reduced);
         }
         self.debug_assert_reduced_polynomial(polynomial);
@@ -5312,7 +5338,7 @@ impl LocalAlgebraicField {
             return Ok(sign);
         }
         let sign = self.sign_reduced_polynomial(polynomial)?;
-        self.signed_polynomials.push((polynomial.to_vec(), sign));
+        self.remember_sign(polynomial, sign)?;
         Ok(sign)
     }
 
@@ -5324,7 +5350,7 @@ impl LocalAlgebraicField {
         let polynomial = trim_structural_leading_zeros(polynomial);
         // A prior inverse may have removed a foreign modulus factor.
         if polynomial.len() >= self.modulus().len() {
-            let reduced = self.reduce(polynomial.to_vec())?;
+            let reduced = self.reduce(copy_row(polynomial)?)?;
             return self.sign_polynomial_if_separated(&reduced);
         }
         self.debug_assert_reduced_polynomial(polynomial);
@@ -5362,7 +5388,7 @@ impl LocalAlgebraicField {
             }
         }
         if let Some(sign) = sign {
-            self.signed_polynomials.push((polynomial.to_vec(), sign));
+            self.remember_sign(polynomial, sign)?;
         }
         Ok(sign)
     }
@@ -5394,7 +5420,7 @@ impl LocalAlgebraicField {
         let polynomial = trim_structural_leading_zeros(polynomial);
         // A prior inverse may have removed a foreign modulus factor.
         if polynomial.len() >= self.modulus().len() {
-            let reduced = self.reduce(polynomial.to_vec())?;
+            let reduced = self.reduce(copy_row(polynomial)?)?;
             return self.is_zero_polynomial(&reduced);
         }
         self.debug_assert_reduced_polynomial(polynomial);
@@ -5403,13 +5429,12 @@ impl LocalAlgebraicField {
         }
         let evaluation = evaluate_polynomial_at_algebraic_root(&self.root, polynomial, self.policy);
         if let Some(sign) = local_evaluation_sign(&evaluation)? {
-            self.signed_polynomials.push((polynomial.to_vec(), sign));
+            self.remember_sign(polynomial, sign)?;
             return Ok(sign == Ordering::Equal);
         }
         match self.owned_root_vanishing(polynomial)? {
             Some(true) => {
-                self.signed_polynomials
-                    .push((polynomial.to_vec(), Ordering::Equal));
+                self.remember_sign(polynomial, Ordering::Equal)?;
                 return Ok(true);
             }
             Some(false) => return Ok(false),
@@ -5424,14 +5449,13 @@ impl LocalAlgebraicField {
             let evaluation =
                 evaluate_polynomial_at_algebraic_root(&self.root, polynomial, self.policy);
             if let Some(sign) = local_evaluation_sign(&evaluation)? {
-                self.signed_polynomials.push((polynomial.to_vec(), sign));
+                self.remember_sign(polynomial, sign)?;
                 return Ok(sign == Ordering::Equal);
             }
         }
         match self.owned_root_vanishing(polynomial)? {
             Some(true) => {
-                self.signed_polynomials
-                    .push((polynomial.to_vec(), Ordering::Equal));
+                self.remember_sign(polynomial, Ordering::Equal)?;
                 Ok(true)
             }
             Some(false) => Ok(false),

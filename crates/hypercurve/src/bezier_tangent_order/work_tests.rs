@@ -224,3 +224,49 @@ fn root_order_tangent_refusal() {
         assert_eq!(decided(sign()), Some(Ordering::Greater));
     }
 }
+
+/// Retaining the two source vectors is part of the sign evidence.
+/// A denied owner cannot leave a positive dot product without its inputs.
+#[test]
+fn refused_bilinear_owner() {
+    with_frame(|v, _, policy| {
+        let query = || norm_squared_sign(v, policy);
+        assert_eq!(
+            crate::storage::refuse_box_for::<RetainedTangentBilinear, _>(query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let speed = decided(query());
+        assert_eq!(speed.sign, Some(Ordering::Greater));
+        assert!(matches!(speed.value, Some(TangentScalar::Bilinear(_))));
+    });
+}
+
+/// Lose the operand table or a coordinate map while embedding the
+/// positive squared speed. A retry must still admit the selected scalar
+/// in a fresh field and certify the same sign.
+#[test]
+fn refused_selected_rows() {
+    with_frame(|v, _, policy| {
+        let speed = decided(norm_squared_sign(v, policy));
+        let query = || selected_scalar_calculation(&[&speed], |_, values| Ok(values[0].clone()));
+        let unavailable = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<AlgebraicFieldValue, _>(1, query),
+            unavailable,
+        );
+        let (x, y, d) = v.image().unwrap().coordinate_polynomials();
+        let lengths = [x.len(), d.len(), y.len(), d.len()];
+        for (i, len) in lengths.iter().copied().enumerate() {
+            let skip = lengths[..i].iter().filter(|&&n| n == len).count();
+            assert_eq!(
+                crate::storage::interrupt_workspace_for::<Real, _>(len, skip, None, query),
+                unavailable,
+            );
+        }
+        let retry = decided(query()).unwrap();
+        assert_eq!(retry.sign, Some(Ordering::Greater));
+        let value = retry.selected_scalar().unwrap();
+        let mut field = AlgebraicField::from_value(value).unwrap();
+        assert_eq!(field.sign(value), Ok(Ordering::Greater));
+    });
+}

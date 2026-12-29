@@ -5420,6 +5420,33 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Selected-field certificates and residues (29 December 2026)
+
+Keep [fallible field storage](rustdoc-audit.part-6.md#selected-field-certificates-and-residues-29-december-2026).
+Fourteen field probes and four quotient probes aborted
+`9fb7da368`. The same requests now report unavailable storage.
+A borrowed factor stays borrowed until a square replaces it.
+At the positive square root of two, each power with exponent
+0, 1, 2, 3 or 7 avoided one 96-byte numerator copy on both
+passes. Initial construction, reopening, constant embedding,
+addition, subtraction and sign retained their request counts
+and sizes. Reusing the cached sign required no allocation.
+These debug measurements count requested bytes on the calling
+thread, excluding fixture setup. They do not establish peak use.
+
+The six certified extruded L cuts in `successive_operations`
+agreed in every non-timing column, including 3,382,267 bytes
+in 19,426 requests. For 120, 240 and 480 alternating pairs,
+the respective changes in median time were −1.10%, −1.79% and
++0.31%. Median paired changes were −1.26%, −1.54% and +0.24%.
+The last batch ran faster overall and the edited binary was
+slower in 311 of 480 pairs. The direction changed across runs
+on this shared host. No speedup or timing parity claim follows.
+Benchmark text changed from 19,205,346 to 19,204,718 bytes and
+the section total from 19,609,418 to 19,609,414. These development
+measurements leave shipped size and isolated field latency open.
+Recheck in the next coordinated comparison.
+
 ### Ordered-field coefficient ownership (29 December 2026)
 
 Keep [fallible field copies](rustdoc-audit.md#ordered-field-coefficient-ownership-29-december-2026).

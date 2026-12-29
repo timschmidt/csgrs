@@ -1130,3 +1130,102 @@ Rust coefficient storage.
 Local evidence branch `rustdoc-field-copies-20261229` at
 `d16b67f58634c39d0dabf73d00bd6571b405f816` retains `docs/evidence/2026-12-29-field-copies`
 (110 files, 915,747 bytes, digest `1d16eb0e3585d81411fa9089985c014f79b75539186d97a9c524dab611633599`).
+
+## Selected-field certificates and residues (29 December 2026)
+
+Reviewed `9fb7da368606bb87be7448f57e96b83fedcdf288` for P4–P6,
+P8–P11, P14–P20 and P35–P37. Hypersolve owns the selected
+root, working modulus, quotient residues and sign proofs.
+Hypercurve owns the operands retained for a later tangent
+comparison and the mapping to an uncertain decision.
+
+### Storage and retry
+
+Denying one allocation per process aborted 14 parent queries.
+They exercised field creation, reopening, a constant, addition,
+subtraction, positive and zero powers, affine transport, empty
+input, sign keys and table growth, and older residues after
+modulus reduction. Each now reports `StorageUnavailable`.
+For example, dividing x by itself at the positive root of
+x(x²−2) removes the unselected factor x. An earlier x² still
+reduces to 2. Refusing a copy during sign or final reduction
+must leave the saved value usable. Finalization consumes the
+field, so a retry can require reopening that value.
+
+For 1/1 and 0/(1+u) modulo u²−2, denying each of the final
+eight singleton rows in turn aborted four parent processes
+during padding and unit export. The other twelve were controls.
+All sixteen now return a storage failure with empty coefficient
+rows under both policies. Retries give exactly 1 and 0 with
+unit denominators. The proportionality check allocates a
+shared zero only if a shorter series needs padding.
+
+Changed `AlgebraicField::from_value` and `AlgebraicField::constant`
+and [migrated callers](../MIGRATIONS.md#selected-field-certificates-and-residues-2026-12-29).
+A failed sign insertion publishes no entry. Power validates
+the operand even at exponent zero and borrows the initial
+factor. The first square supplies an owned replacement.
+
+Both new Hypercurve tests missed their intended reservations
+on the parent. With v = (1, 3t²) at 4t³ = π, denying the box
+for a dot product, the operand table or any of four coordinate
+rows now stops evaluation with a storage reason. Both policies
+recover a positive squared speed. The saved scalar keeps its
+sign in a reopened field. These repairs cover the identified
+storage sites. Scalar internals, nested payload clones and
+shared ownership blocks remain separate work.
+
+Read all of
+`crates/hypersolve/tests/tensor_sign_storage/field_residues.rs`
+and `crates/hypercurve/src/bezier_tangent_order/work_tests.rs`.
+Reviewed affected paths in
+`crates/hypersolve/src/algebraic_fiber.rs`,
+`crates/hypersolve/src/algebraic_fiber/tests.rs`,
+`crates/hypersolve/tests/tensor_sign_storage.rs` and
+`crates/hypercurve/src/bezier_tangent_order.rs`, including
+selected-field consumers and the public reduction boundary.
+The interval inventory records 4,936 local candidates and
+preserves 3,526 historical and external records.
+
+### Acceptance evidence
+
+Fourteen field, four quotient and four tangent comparisons
+matched the parent in successful results and dispatch traces.
+Three fresh-process SVG exports were byte-identical. The
+[tradeoff entry](feature-tradeoffs.md#selected-field-certificates-and-residues-29-december-2026)
+records one fewer allocation per tested power, stable model
+allocation totals and mixed timing results.
+
+Formatting, all-target all-feature Clippy for both crates and
+the locked Hypersolve vertical component fuzz target check
+passed. Focused Hypersolve suites passed 552 cases with all
+features in both debug and release and 531 with defaults in
+debug. Hypercurve passed 231 and 226 filtered unit tests.
+Fifteen release integration targets passed 186 and 102 tests.
+Three targets (`fiber_point_incidence`, `svg_selected_replay`
+and `svg_chord_replay`) ran only with all features. Three
+downstream csgrs polynomial SVG replay tests passed. Full CI
+was waived for this session.
+
+Of 104,549 parsed declarations, 102,728 had literal docs.
+Checked 1,818 module interiors, three README inclusions,
+1,271 local declarations and 115 integration digests. Both
+crates passed default and all-feature public and private
+Rustdoc, link, field and derived-method checks and 120
+doctests. Expanded tests matched the all-feature and default
+lists for Hypercurve (3,618 and 3,516), Hypersolve (740 and
+730) and `tensor_sign_storage` (306 and 285). Raw hidden-item
+checks exited 1 only for generated `Eq::assert_fields_are_eq`.
+Matched companion entries for 137 default, 145 all-feature
+and 137 dispatch instances. Repository-wide semantic review
+remains open.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived evidence at `e9b4e4af`. All 20 serial IDs,
+40 failures, four controls and the separate R7 results (three
+failures and five passes) agree. The new storage faults belong
+to the Rust stack. No new C++ probe was run.
+
+Local evidence branch `rustdoc-field-residues-20261229` at
+`9a2bb4e1ced89b3491535f27370b17e3421b0878` retains `docs/evidence/2026-12-29-field-residues`
+(116 files, 959,808 bytes, digest `9d954690736ec1e29aa545ae3630ab09931d387f1edbc448a4a1bca33a3c4441`).

@@ -195,7 +195,7 @@ fn owned_field_values_keep_exact_coefficients_reduced_across_batches() {
         .rational_function(&root, vec![real(0), real(1)], vec![real(1)])
         .unwrap();
     let cube = field.pow(&alpha, 3).unwrap();
-    let expected = field.constant((Real::pi() / real(4)).unwrap());
+    let expected = field.constant((Real::pi() / real(4)).unwrap()).unwrap();
     assert_eq!(
         field
             .sign(&field.subtract(&cube, &expected).unwrap())
@@ -204,19 +204,19 @@ fn owned_field_values_keep_exact_coefficients_reduced_across_batches() {
     );
     assert_eq!(field.sign(&alpha).unwrap(), Ordering::Greater);
     let separated = field
-        .subtract(&alpha, &field.constant(rational(9, 10)))
+        .subtract(&alpha, &field.constant(rational(9, 10)).unwrap())
         .unwrap();
     assert_eq!(field.sign(&separated).unwrap(), Ordering::Greater);
     let mut retained = field.finish(alpha).unwrap();
     assert_ne!(retained.selected_root().interval, root.interval);
     for _ in 0..32 {
-        let mut batch = AlgebraicField::from_value(&retained);
+        let mut batch = AlgebraicField::from_value(&retained).unwrap();
         assert!(batch.state.signed_polynomials.is_empty());
         assert!(batch.state.inverse_polynomials.is_empty());
         assert!(batch.transports.borrow().is_empty());
         // alpha -> alpha^4/(pi/4) = alpha, without a growing expression tree.
         let fourth = batch.pow(&retained, 4).unwrap();
-        let factor = batch.constant((Real::pi() / real(4)).unwrap());
+        let factor = batch.constant((Real::pi() / real(4)).unwrap()).unwrap();
         let next = batch.divide(&fourth, &factor).unwrap();
         assert_eq!(
             batch
@@ -294,7 +294,7 @@ fn owned_field_values_preserve_identity_and_transport_distinct_conjugates() {
         .unwrap();
     let product = first.multiply(&original, &negative).unwrap();
     assert_eq!(product.exact_value(), Some(&real(-2)));
-    let independent = foreign.constant(Real::pi());
+    let independent = foreign.constant(Real::pi()).unwrap();
     assert_eq!(
         first
             .sign(&first.add(&original, &independent).unwrap())
@@ -335,24 +335,31 @@ fn owned_field_values_reject_poles_and_preserve_local_denominator_domains() {
         .unwrap();
     assert_eq!(field.selected_root().polynomial_coefficients.len(), 3);
     assert_eq!(field.sign(&inverse).unwrap(), Ordering::Less);
-    let denominator = field.subtract(&old, &field.constant(real(3))).unwrap();
+    let denominator = field
+        .subtract(&old, &field.constant(real(3)).unwrap())
+        .unwrap();
     let product = field.multiply(&inverse, &denominator).unwrap();
     assert_eq!(
         field
-            .sign(&field.subtract(&product, &field.constant(real(1))).unwrap())
+            .sign(
+                &field
+                    .subtract(&product, &field.constant(real(1)).unwrap())
+                    .unwrap()
+            )
             .unwrap(),
         Ordering::Equal
     );
     let retained = field.finish(inverse).unwrap();
     assert_eq!(retained.selected_root().polynomial_coefficients.len(), 3);
-    let mut next = AlgebraicField::from_value(&retained);
+    let mut next = AlgebraicField::from_value(&retained).unwrap();
     assert_eq!(
         next.sign(&next.multiply(&retained, &denominator).unwrap())
             .unwrap(),
         Ordering::Greater
     );
     assert_eq!(
-        next.divide(&retained, &next.constant(real(0))).unwrap_err(),
+        next.divide(&retained, &next.constant(real(0)).unwrap())
+            .unwrap_err(),
         AlgebraicFieldError::DivisionByZero
     );
 }
@@ -413,7 +420,11 @@ fn owned_field_transport_reuses_affine_evidence_and_preserves_poles() {
     let product = field.multiply(&inverse, &expected).unwrap();
     assert_eq!(
         field
-            .sign(&field.add(&product, &field.constant(real(1))).unwrap())
+            .sign(
+                &field
+                    .add(&product, &field.constant(real(1)).unwrap())
+                    .unwrap()
+            )
             .unwrap(),
         Ordering::Equal
     );
@@ -421,7 +432,7 @@ fn owned_field_transport_reuses_affine_evidence_and_preserves_poles() {
     assert_eq!(cube.exact_value(), Some(&(Real::pi() / real(32)).unwrap()));
     let retained = field.finish(value).unwrap();
     assert_eq!(retained.coefficients().0, &[real(0), rational(1, 2)]);
-    let mut next = AlgebraicField::from_value(&retained);
+    let mut next = AlgebraicField::from_value(&retained).unwrap();
     assert!(next.transports.borrow().is_empty());
     assert_eq!(next.sign(&retained).unwrap(), Ordering::Greater);
 }
@@ -575,8 +586,8 @@ fn owned_field_finishing_reduces_older_values_after_factor_removal() {
     assert_eq!(retained.selected_root().polynomial_coefficients.len(), 3);
     assert_eq!(old.coefficients().0.len(), 3); // A shared older value is unchanged.
     assert_eq!(old.selected_root().polynomial_coefficients.len(), 4);
-    let next = AlgebraicField::from_value(&retained);
-    let sum = next.add(&old, &next.constant(real(1))).unwrap();
+    let next = AlgebraicField::from_value(&retained).unwrap();
+    let sum = next.add(&old, &next.constant(real(1)).unwrap()).unwrap();
     assert_eq!(sum.exact_value(), Some(&real(3)));
 }
 
@@ -1266,7 +1277,11 @@ fn local_exact_division_preserves_skipped_degrees_and_reduced_coefficients() {
     assert!(half_root.denominator.is_none());
 
     let divisor = vec![one.clone(), one.clone()];
-    let expected = vec![one, LocalFieldElement::zero(), half_root];
+    let expected = vec![
+        one,
+        LocalFieldElement::constant(Real::zero()).unwrap(),
+        half_root,
+    ];
     let dividend =
         local_image_polynomial_multiply(&divisor, &expected, &mut field).expect("exact product");
     let quotient = local_polynomial_divide_exact(dividend, &divisor, &mut field)
@@ -1334,7 +1349,11 @@ fn local_image_convolution_preserves_sparse_zero_slots() {
     let mut field = LocalAlgebraicField::new(&alpha, policy).expect("valid local field");
     let one =
         LocalFieldElement::from_polynomial(vec![Real::one()], &field).expect("unit coefficient");
-    let sparse = vec![one.clone(), LocalFieldElement::zero(), one];
+    let sparse = vec![
+        one.clone(),
+        LocalFieldElement::constant(Real::zero()).unwrap(),
+        one,
+    ];
     let product = local_image_polynomial_multiply(&sparse, &sparse, &mut field)
         .expect("sparse local convolution");
 

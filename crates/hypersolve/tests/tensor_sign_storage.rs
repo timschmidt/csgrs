@@ -2651,7 +2651,7 @@ fn refused_field_denominator_retries_in_same_field() {
         .unwrap();
     let product = field.multiply(&value, &factor).unwrap();
     let residual = field
-        .subtract(&product, &field.constant(Real::one()))
+        .subtract(&product, &field.constant(Real::one()).unwrap())
         .unwrap();
     assert_eq!(field.sign(&residual), Ok(std::cmp::Ordering::Equal));
 }
@@ -3414,7 +3414,7 @@ fn refused_transport_cache_retries() {
     let value = run().unwrap();
     let square = field.multiply(&value, &value).unwrap();
     let residual = field
-        .subtract(&square, &field.constant(Real::from(2)))
+        .subtract(&square, &field.constant(Real::from(2)).unwrap())
         .unwrap();
     assert_eq!(field.sign(&residual), Ok(std::cmp::Ordering::Equal));
     assert_eq!(field.sign(&value), Ok(std::cmp::Ordering::Greater));
@@ -6456,7 +6456,7 @@ fn inverse_row_local() {
     let divisor = field
         .rational_function(&root, ints(&[-1, 1]), ints(&[1]))
         .unwrap();
-    let one = field.constant(Real::one());
+    let one = field.constant(Real::one()).unwrap();
     assert_eq!(field.sign(&divisor), Ok(std::cmp::Ordering::Greater));
     let mut divide = || field.divide(&one, &divisor);
     // Refuse each Bézout coefficient row and then the first lift.
@@ -6543,7 +6543,7 @@ fn inverse_row_foreign_factor() {
         Real::from(2),
     );
     let mut field = AlgebraicField::new(&root).unwrap();
-    let one = field.constant(Real::one());
+    let one = field.constant(Real::one()).unwrap();
     let x = field
         .rational_function(&root, ints(&[0, 1]), ints(&[1]))
         .unwrap();
@@ -6618,7 +6618,7 @@ fn inverse_row_dispatch() {
     let divisor = field
         .rational_function(&root, ints(&[-1, 1]), ints(&[1]))
         .unwrap();
-    let one = field.constant(Real::one());
+    let one = field.constant(Real::one()).unwrap();
     assert_eq!(field.sign(&divisor), Ok(std::cmp::Ordering::Greater));
     let mut divide = || field.divide(&one, &divisor).unwrap();
     check_quotient_dispatch(&mut divide, 2, 2, 0);
@@ -10324,3 +10324,7 @@ fn radical_sheet_storage() {
 /// Check elimination rows, final publication and formal perturbation storage.
 #[path = "tensor_sign_storage/resultants.rs"]
 mod resultants;
+
+/// Check selected-field residue storage, sign caching and quotient export.
+#[path = "tensor_sign_storage/field_residues.rs"]
+mod field_residues;

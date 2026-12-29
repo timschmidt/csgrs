@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected-field certificates and residues (2026-12-29)
+
+Use `AlgebraicField::from_value(&saved)?` to reopen a certified
+value and `field.constant(scalar)?` to embed a scalar. Both now
+return `Result<_, AlgebraicFieldError>`. Reopening shares the
+original source and copies the working root, including any refined
+isolator and shorter modulus. It starts with empty caches. A
+constant needs one numerator entry and no stored denominator.
+
+Propagate `AlgebraicFieldError::StorageUnavailable` when a root,
+residue or cache row cannot be reserved. A caller can retry from
+the saved value. Treat storage refusal as a failed calculation
+even if an alternative chart could be tried for an undecided
+predicate. Scalar internals and reference-counted ownership
+blocks have separate allocation requirements.
+
 ## Ordered-field coefficient ownership (2026-12-29)
 
 Implement `copy_coefficient(&mut self, value: &C) -> Result<C, Self::Error>`

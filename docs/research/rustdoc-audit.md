@@ -66191,6 +66191,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Coefficient retention, public fiber count failures and exact retries](rustdoc-audit.part-6.md#ordered-field-coefficient-ownership-29-december-2026)
 
+## Selected-field certificates and residues (29 December 2026)
+
+[Field storage, tangent evidence and retry](rustdoc-audit.part-6.md#selected-field-certificates-and-residues-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66934,13 +66938,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [ordered-field coefficient ownership](#ordered-field-coefficient-ownership-29-december-2026)
-into `crates/hypersolve/src/algebraic_fiber.rs`. Exercise
-`AlgebraicField::pow`, affine substitution, reduced-value
-copies, implicit zero padding and the public constant factory
-with unavailable residue storage. Review the remaining owned
-and borrowed operand paths and propagate typed refusal to each
-consumer. Keep scalar and shared handle allocations separate.
+Follow [selected-field certificates and residues](#selected-field-certificates-and-residues-29-december-2026)
+into shared owner allocation in `AlgebraicField::new`, `owned`,
+transport and finalization. Probe failures separately from scalar
+and coefficient storage. Review the effect on independent
+manifests before choosing an owner implementation. Also check
+root payload copies in `TangentVectorDefinition::Coordinates`
+and the remaining coefficient sign paths at selected parameters.
 Check native authority and parameter allocations in
 `crates/hypercurve/src/bezier_offset/selected_fiber.rs`, including
 shared representations and affine forms.
