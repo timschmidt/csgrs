@@ -154,3 +154,32 @@ fn rational_source_and_negative_fiber_scale_remain_independent() {
     let expected = [-1, -6, -12, -8].map(|n| (Real::from(n) / Real::from(216)).unwrap());
     assert_eq!(result.coefficients(), expected);
 }
+
+/// At x=2 the u term in t+(x−2)u vanishes. A certified drop of
+/// the entire last axis retains its extent one, including when
+/// the remaining polynomial is identically zero. The result is
+/// an operand for the next elimination on the original first axis.
+#[test]
+fn sampled_norm_compacts_a_cancelled_axis_and_composes() {
+    for slope in [0, 1] {
+        let relation = Tensor::try_new(
+            vec![2, 2, 2],
+            [0, -2, 0, 1, slope, 0, 0, 0].map(Real::from).to_vec(),
+        )
+        .unwrap();
+        let report = eliminate(&relation, &[-2, 1].map(Real::from), 1, -64);
+        assert_eq!(report.status, Status::Constructed);
+        assert_eq!(report.degree_bounds, [slope as usize, 1]);
+        let norm = report.resultant.unwrap();
+        assert_eq!(norm.dimensions(), &[slope as usize + 1, 1]);
+        assert_eq!(
+            norm.coefficients(),
+            &[Real::zero(), Real::one()][..=slope as usize]
+        );
+        let at_three = eliminate(&norm, &[-3, 1].map(Real::from), 0, -64)
+            .resultant
+            .unwrap();
+        assert_eq!(at_three.dimensions(), &[1]);
+        assert_eq!(at_three.coefficients(), &[Real::from(3 * slope)]);
+    }
+}

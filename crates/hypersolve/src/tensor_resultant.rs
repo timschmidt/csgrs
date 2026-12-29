@@ -16,7 +16,7 @@
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
 use crate::classification::{Classification, UncertaintyReason};
-use crate::integer_interpolation::reserved_row;
+use crate::integer_interpolation::{array_row, reserved_row};
 use crate::resultant::{FiberNormScale, quotient_ring_fiber_resultant_polynomial};
 use crate::resultant::{UnivariateResultantError, resultant_univariate_polynomials};
 use crate::root_isolation::CertifiedPolynomialDivisor;
@@ -876,8 +876,8 @@ pub enum TensorConstraintResultantStatus {
     AllocationFailed,
     /// A sampled resultant failed for a reason other than storage refusal.
     ResultantError,
-    /// A sampled line could not be converted to the power basis, including when
-    /// trailing-coefficient classification during interpolation remained undecided.
+    /// Exact division failed while interpolating a sampled line. An
+    /// unresolved leading sign gives [`Self::UndecidedCoefficient`].
     InterpolationDivisionFailed,
 }
 
@@ -909,11 +909,17 @@ pub struct TensorConstraintResultantReport {
 /// eliminated axis, use the two coefficient fibers directly. The compact
 /// output shape is checked before convolution. An extent product outside
 /// `usize` gives [`TensorConstraintResultantStatus::DimensionOverflow`].
-/// A refused fiber, quotient matrix, product row or sampled Sylvester workspace gives [`TensorConstraintResultantStatus::AllocationFailed`].
-/// Scalar internals, diagnostics and the general interpolation path can
-/// still allocate independently.
-/// A work budget charges one promotion before constraint normalization or
-/// elimination. A denied attempt returns no resultant tensor.
+/// A refused shape, fiber, quotient matrix, product, sample, interpolation
+/// or canonicalization row gives [`TensorConstraintResultantStatus::AllocationFailed`].
+/// Scalar payloads and diagnostics can still allocate independently. The
+/// sample count is the product of one plus each retained degree bound.
+/// Each axis needs a line of forward differences and a falling factorial
+/// basis. An undecided trailing sign withholds the entire interpolant.
+///
+/// A valid axis costs one promotion before constraint normalization.
+/// The grid polls the enclosing scope between samples and lines. Every
+/// route checks for denial before publication. This does not bound the
+/// cost of a single coefficient operation or the total grid size.
 pub fn resultant_tensor_polynomial_univariate_constraint(
     polynomial: &DenseTensorPolynomial,
     constraint: &[Real],
@@ -921,6 +927,21 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
     min_precision: i32,
 ) -> TensorConstraintResultantReport {
     let report = |status, degree_bounds, resultant, resultant_error, message| {
+        use TensorConstraintResultantStatus as Status;
+        // Validate the axis before admission. Once admitted, never publish
+        // a tensor or a secondary failure over an enclosing work denial.
+        if !matches!(status, Status::InvalidAxis | Status::BudgetExhausted)
+            && let Some(error) = crate::work_budget::exhaustion()
+        {
+            return TensorConstraintResultantReport {
+                status: Status::BudgetExhausted,
+                eliminated_axis,
+                degree_bounds,
+                resultant: None,
+                resultant_error: None,
+                message: Some(error.to_string()),
+            };
+        }
         TensorConstraintResultantReport {
             status,
             eliminated_axis,
@@ -1059,30 +1080,59 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
         return unavailable();
     };
     retained_axes.extend((0..polynomial.dimensions.len()).filter(|axis| *axis != eliminated_axis));
+    let grid_failure = |error, bounds| {
+        use TensorConstraintResultantStatus as Status;
+        let (status, message) = match error {
+            TensorGridError::WorkDenied(error) => return exhausted(error),
+            TensorGridError::Resultant(error) => {
+                let status = match error {
+                    UnivariateResultantError::StorageUnavailable => Status::AllocationFailed,
+                    _ => Status::ResultantError,
+                };
+                return report(
+                    status,
+                    bounds,
+                    None,
+                    Some(error),
+                    Some("one exact tensor-grid resultant failed".to_owned()),
+                );
+            }
+            TensorGridError::UndecidedCoefficient => (
+                Status::UndecidedCoefficient,
+                "tensor coefficient sign was not certified exactly",
+            ),
+            TensorGridError::DimensionOverflow => (
+                Status::DimensionOverflow,
+                "tensor resultant dimensions overflowed",
+            ),
+            TensorGridError::Division => (
+                Status::InterpolationDivisionFailed,
+                "exact tensor-grid division failed",
+            ),
+            TensorGridError::AllocationFailed => {
+                return report(Status::AllocationFailed, bounds, None, None, None);
+            }
+        };
+        report(status, bounds, None, None, Some(message.to_owned()))
+    };
     let degrees = match certified_tensor_degrees(polynomial, min_precision) {
         Ok(Some(degrees)) => degrees,
         Ok(None) => {
-            let retained_rank = polynomial.dimensions.len() - 1;
-            let dimensions = vec![1; retained_rank];
-            let zero = DenseTensorPolynomial::try_new(dimensions, vec![Real::zero()])
-                .expect("a scalar zero tensor has a valid shape");
+            let Some(zero) =
+                unit_extents(retained_axes.len()).and_then(DenseTensorPolynomial::zero)
+            else {
+                return unavailable();
+            };
+            retained_axes.fill(0);
             return report(
                 TensorConstraintResultantStatus::Constructed,
-                vec![0; retained_rank],
+                retained_axes,
                 Some(zero),
                 None,
                 None,
             );
         }
-        Err(()) => {
-            return report(
-                TensorConstraintResultantStatus::UndecidedCoefficient,
-                Vec::new(),
-                None,
-                None,
-                Some("tensor polynomial degree was not certified exactly".to_owned()),
-            );
-        }
+        Err(error) => return grid_failure(error, Vec::new()),
     };
     // When only one retained axis remains, construct its exact quotient-ring
     // norm directly. This avoids reconstructing a high-degree univariate
@@ -1094,48 +1144,26 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
         // retained-axis coefficient zero. Reuse that evidence instead of
         // materializing nominal padding into the quotient-ring determinant.
         let retained_count = degrees[retained_axis] + 1;
-        let mut fiber_coefficients = Vec::new();
-        if fiber_coefficients
-            .try_reserve_exact(retained_count)
-            .is_err()
-        {
-            return report(
-                TensorConstraintResultantStatus::AllocationFailed,
-                vec![
-                    polynomial.dimensions[retained_axis]
-                        .saturating_sub(1)
-                        .saturating_mul(constraint_degree),
-                ],
-                None,
-                None,
-                Some("direct quotient-ring fiber storage could not be reserved".to_owned()),
-            );
-        }
+        let Ok(mut bound) = array_row([
+            (polynomial.dimensions[retained_axis] - 1).saturating_mul(constraint_degree)
+        ]) else {
+            return unavailable();
+        };
+        let Ok(mut fiber_coefficients) = reserved_row(retained_count) else {
+            return grid_failure(TensorGridError::AllocationFailed, bound);
+        };
         for retained_power in 0..retained_count {
-            let mut fiber = Vec::new();
-            if fiber
-                .try_reserve_exact(polynomial.dimensions[eliminated_axis])
-                .is_err()
-            {
-                return report(
-                    TensorConstraintResultantStatus::AllocationFailed,
-                    vec![
-                        polynomial.dimensions[retained_axis]
-                            .saturating_sub(1)
-                            .saturating_mul(constraint_degree),
-                    ],
-                    None,
-                    None,
-                    Some("direct quotient-ring source fiber could not be reserved".to_owned()),
-                );
-            }
+            let Ok(mut fiber) = reserved_row(polynomial.dimensions[eliminated_axis]) else {
+                return grid_failure(TensorGridError::AllocationFailed, bound);
+            };
             for eliminated_power in 0..polynomial.dimensions[eliminated_axis] {
-                let mut exponents = vec![0; polynomial.dimensions.len()];
-                exponents[eliminated_axis] = eliminated_power;
-                exponents[retained_axis] = retained_power;
+                // Exactly two axes remain. A stack pair suffices for either orientation.
+                let mut powers = [0; 2];
+                powers[eliminated_axis] = eliminated_power;
+                powers[retained_axis] = retained_power;
                 fiber.push(
                     polynomial
-                        .coefficient(&exponents)
+                        .coefficient(&powers)
                         .expect("both powers are within the validated source shape")
                         .clone(),
                 );
@@ -1152,12 +1180,15 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
             Err(_) => return unavailable(),
         };
         if let Some(coefficients) = coefficients {
-            let degree = coefficients.len().saturating_sub(1);
-            let resultant = DenseTensorPolynomial::try_new(vec![coefficients.len()], coefficients)
+            let Ok(dimensions) = array_row([coefficients.len()]) else {
+                return unavailable();
+            };
+            bound[0] = coefficients.len().saturating_sub(1);
+            let resultant = DenseTensorPolynomial::try_new(dimensions, coefficients)
                 .expect("a direct univariate quotient-ring norm has a valid dense shape");
             return report(
                 TensorConstraintResultantStatus::Constructed,
-                vec![degree],
+                bound,
                 Some(resultant),
                 None,
                 None,
@@ -1168,128 +1199,31 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
             return exhausted(error);
         }
     }
-    let Some(degree_bounds) = retained_axes
-        .iter()
-        .map(|axis| degrees[*axis].checked_mul(constraint_degree))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return report(
-            TensorConstraintResultantStatus::DimensionOverflow,
-            Vec::new(),
-            None,
-            None,
-            Some("tensor resultant degree multiplication overflowed".to_owned()),
-        );
-    };
-    let Some(sample_dimensions) = degree_bounds
-        .iter()
-        .map(|degree| degree.checked_add(1))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return report(
-            TensorConstraintResultantStatus::DimensionOverflow,
-            degree_bounds,
-            None,
-            None,
-            Some("tensor resultant sample dimension overflowed".to_owned()),
-        );
-    };
-    let Some(sample_count) = checked_coefficient_count(&sample_dimensions) else {
-        return report(
-            TensorConstraintResultantStatus::DimensionOverflow,
-            degree_bounds,
-            None,
-            None,
-            Some("tensor resultant sample grid overflowed".to_owned()),
-        );
-    };
-    let mut samples = Vec::new();
-    if samples.try_reserve_exact(sample_count).is_err() {
-        return report(
-            TensorConstraintResultantStatus::AllocationFailed,
-            degree_bounds,
-            None,
-            None,
-            Some("tensor resultant sample grid could not be reserved".to_owned()),
-        );
-    }
-    for sample_index in 0..sample_count {
-        let sample_exponents = exponents(&sample_dimensions, sample_index);
-        let retained_values = sample_exponents
-            .iter()
-            .map(|value| Real::from(*value as u64))
-            .collect::<Vec<_>>();
-        let fiber = evaluate_retained_tensor_fiber(
-            polynomial,
-            eliminated_axis,
-            &retained_axes,
-            &retained_values,
-        );
-        let resultant = match resultant_univariate_polynomials(&constraint, &fiber, min_precision) {
-            Ok(resultant) => resultant.resultant,
-            Err(error) => {
-                return report(
-                    match error {
-                        UnivariateResultantError::StorageUnavailable => {
-                            TensorConstraintResultantStatus::AllocationFailed
-                        }
-                        _ => TensorConstraintResultantStatus::ResultantError,
-                    },
-                    degree_bounds,
-                    None,
-                    Some(error),
-                    Some("one exact tensor-grid resultant failed".to_owned()),
-                );
-            }
+    let mut bounds = degrees;
+    bounds.remove(eliminated_axis);
+    for bound in &mut bounds {
+        let Some(product) = bound.checked_mul(constraint_degree) else {
+            return grid_failure(TensorGridError::DimensionOverflow, Vec::new());
         };
-        samples.push(resultant);
+        *bound = product;
     }
-    if interpolate_tensor_grid(&mut samples, &sample_dimensions, min_precision).is_none() {
-        return report(
-            TensorConstraintResultantStatus::InterpolationDivisionFailed,
-            degree_bounds,
+    match sampled_tensor_norm(
+        polynomial,
+        &constraint,
+        eliminated_axis,
+        &retained_axes,
+        &bounds,
+        min_precision,
+    ) {
+        Ok(resultant) => report(
+            TensorConstraintResultantStatus::Constructed,
+            bounds,
+            Some(resultant),
             None,
             None,
-            Some("exact tensor-grid interpolation failed".to_owned()),
-        );
+        ),
+        Err(error) => grid_failure(error, bounds),
     }
-    let resultant = match canonical_tensor(sample_dimensions, samples, min_precision) {
-        Ok(resultant) => resultant,
-        Err(CanonicalTensorError::UndecidedCoefficient) => {
-            return report(
-                TensorConstraintResultantStatus::UndecidedCoefficient,
-                degree_bounds,
-                None,
-                None,
-                Some("interpolated tensor degree was not certified exactly".to_owned()),
-            );
-        }
-        Err(CanonicalTensorError::DimensionOverflow) => {
-            return report(
-                TensorConstraintResultantStatus::DimensionOverflow,
-                degree_bounds,
-                None,
-                None,
-                Some("canonical tensor dimensions overflowed".to_owned()),
-            );
-        }
-        Err(CanonicalTensorError::AllocationFailed) => {
-            return report(
-                TensorConstraintResultantStatus::AllocationFailed,
-                degree_bounds,
-                None,
-                None,
-                Some("canonical tensor could not be reserved".to_owned()),
-            );
-        }
-    };
-    report(
-        TensorConstraintResultantStatus::Constructed,
-        degree_bounds,
-        Some(resultant),
-        None,
-        None,
-    )
 }
 
 /// A² and B² occupy extents 2a − 1 and 2b − 1. Their padded sum
@@ -1495,140 +1429,166 @@ fn embedded_nonzero_terms<'a>(
     Some(terms)
 }
 
-/// Decode a validated flat index into ascending-power coordinates using successive extent remainders.
-fn exponents(dimensions: &[usize], mut index: usize) -> Vec<usize> {
-    let mut exponents = vec![0; dimensions.len()];
-    for axis in (0..dimensions.len()).rev() {
-        exponents[axis] = index % dimensions[axis];
-        index /= dimensions[axis];
+/// Decode a validated row-major index into an existing coordinate row.
+/// The last axis varies fastest. All extents must be positive.
+fn write_exponents(dimensions: &[usize], mut index: usize, powers: &mut [usize]) {
+    debug_assert_eq!(dimensions.len(), powers.len());
+    for (power, &extent) in powers.iter_mut().zip(dimensions).rev() {
+        *power = index % extent;
+        index /= extent;
     }
-    exponents
 }
 
-/// Find the largest power on each axis among proved nonzero coefficients. Return an absent degree tuple for the zero tensor and fail on an unresolved sign.
+/// Find the largest power on each axis among proved nonzero coefficients.
+/// Zero has no degree tuple. An undecided sign or a refused tuple stops
+/// the scan. No per-coefficient coordinate row is needed.
 #[inline]
 fn certified_tensor_degrees(
     polynomial: &DenseTensorPolynomial,
     min_precision: i32,
-) -> Result<Option<Vec<usize>>, ()> {
+) -> Result<Option<Vec<usize>>, TensorGridError> {
     let mut degrees = None;
-    for (index, coefficient) in polynomial.coefficients.iter().enumerate() {
-        match coefficient.certified_sign_until(min_precision) {
-            CertifiedRealSign::Known {
-                sign: RealSign::Zero,
-                ..
-            } => {}
-            CertifiedRealSign::Known { .. } => {
-                let source = exponents(&polynomial.dimensions, index);
-                let degrees = degrees.get_or_insert_with(|| vec![0; polynomial.dimensions.len()]);
-                for (degree, exponent) in degrees.iter_mut().zip(source) {
-                    *degree = (*degree).max(exponent);
-                }
-            }
+    for (mut index, coefficient) in polynomial.coefficients.iter().enumerate() {
+        let sign = match coefficient.certified_sign_until(min_precision) {
+            CertifiedRealSign::Known { sign, .. } => sign,
             CertifiedRealSign::Unknown { .. } => {
-                match crate::policy_division::strict_sign_after_refinement_failure(coefficient) {
-                    Some(RealSign::Zero) => {}
-                    Some(RealSign::Negative | RealSign::Positive) => {
-                        let source = exponents(&polynomial.dimensions, index);
-                        let degrees =
-                            degrees.get_or_insert_with(|| vec![0; polynomial.dimensions.len()]);
-                        for (degree, exponent) in degrees.iter_mut().zip(source) {
-                            *degree = (*degree).max(exponent);
-                        }
-                    }
-                    None => return Err(()),
-                }
+                crate::policy_division::strict_sign_after_refinement_failure(coefficient)
+                    .ok_or(TensorGridError::UndecidedCoefficient)?
             }
+        };
+        if sign == RealSign::Zero {
+            continue;
+        }
+        let maxima = match &mut degrees {
+            Some(row) => row,
+            None => {
+                let mut row = reserved_row(polynomial.dimensions.len())?;
+                row.resize(polynomial.dimensions.len(), 0);
+                degrees.insert(row)
+            }
+        };
+        for (maximum, &extent) in maxima.iter_mut().zip(&polynomial.dimensions).rev() {
+            *maximum = (*maximum).max(index % extent);
+            index /= extent;
         }
     }
     Ok(degrees)
 }
 
-/// Evaluate every retained axis at its grid coordinate and accumulate a univariate polynomial on the eliminated axis. Skip only stored rational zeros.
-fn evaluate_retained_tensor_fiber(
+/// Evaluate the norm on a rectangular integer grid in retained-axis order.
+/// Reuse the coordinate rows, power tables and fiber across nodes. The
+/// table includes every nominal power because opaque zeros must still
+/// participate. A failure drops all samples, including earlier successes.
+fn sampled_tensor_norm(
     polynomial: &DenseTensorPolynomial,
+    constraint: &[Real],
     eliminated_axis: usize,
     retained_axes: &[usize],
-    retained_values: &[Real],
-) -> Vec<Real> {
-    let powers = retained_axes
-        .iter()
-        .zip(retained_values)
-        .map(|(axis, value)| {
-            let mut powers = Vec::with_capacity(polynomial.dimensions[*axis]);
-            let mut power = Real::one();
-            for _ in 0..polynomial.dimensions[*axis] {
-                powers.push(power.clone());
-                power *= value;
-            }
-            powers
-        })
-        .collect::<Vec<_>>();
-    let mut fiber = vec![Real::zero(); polynomial.dimensions[eliminated_axis]];
-    for (index, coefficient) in polynomial.coefficients.iter().enumerate() {
-        // Nominal dense shapes commonly carry explicit rational padding.
-        // Degree certification has already handled semantic zero decisions;
-        // this is only a no-refinement arithmetic fast path, so every opaque
-        // or otherwise unknown exact coefficient still participates.
-        if coefficient
-            .exact_rational_ref()
-            .is_some_and(|value| value.is_zero())
-        {
-            continue;
-        }
-        let source = exponents(&polynomial.dimensions, index);
-        let mut value = coefficient.clone();
-        for ((axis, powers), _) in retained_axes.iter().zip(&powers).zip(retained_values) {
-            value *= &powers[source[*axis]];
-        }
-        fiber[source[eliminated_axis]] += value;
+    degree_bounds: &[usize],
+    min_precision: i32,
+) -> Result<DenseTensorPolynomial, TensorGridError> {
+    let mut dimensions = reserved_row(degree_bounds.len())?;
+    for &bound in degree_bounds {
+        dimensions.push(
+            bound
+                .checked_add(1)
+                .ok_or(TensorGridError::DimensionOverflow)?,
+        );
     }
-    fiber
+    let count = checked_coefficient_count(&dimensions).ok_or(TensorGridError::DimensionOverflow)?;
+    let mut samples = reserved_row(count)?;
+    crate::work_budget::check_work().map_err(TensorGridError::WorkDenied)?;
+    let mut node = unit_extents(retained_axes.len()).ok_or(TensorGridError::AllocationFailed)?;
+    let mut source =
+        unit_extents(polynomial.dimensions.len()).ok_or(TensorGridError::AllocationFailed)?;
+    let mut powers = reserved_row(retained_axes.len())?;
+    for &axis in retained_axes {
+        powers.push(reserved_row(polynomial.dimensions[axis])?);
+    }
+    let mut fiber = reserved_row(polynomial.dimensions[eliminated_axis])?;
+    for index in 0..count {
+        crate::work_budget::check_work().map_err(TensorGridError::WorkDenied)?;
+        write_exponents(&dimensions, index, &mut node);
+        for ((row, &axis), &coordinate) in powers.iter_mut().zip(retained_axes).zip(&node) {
+            row.clear();
+            let value = Real::from(coordinate as u64);
+            let mut power = Real::one();
+            for _ in 0..polynomial.dimensions[axis] {
+                row.push(power.clone());
+                power *= &value;
+            }
+        }
+        fiber.clear();
+        fiber.resize(polynomial.dimensions[eliminated_axis], Real::zero());
+        for (offset, coefficient) in polynomial.coefficients.iter().enumerate() {
+            if stored_rational_zero(coefficient) {
+                continue;
+            }
+            write_exponents(&polynomial.dimensions, offset, &mut source);
+            let mut value = coefficient.clone();
+            for (&axis, row) in retained_axes.iter().zip(&powers) {
+                value *= &row[source[axis]];
+            }
+            fiber[source[eliminated_axis]] += value;
+        }
+        let report = resultant_univariate_polynomials(constraint, &fiber, min_precision)
+            .map_err(TensorGridError::Resultant)?;
+        samples.push(report.resultant);
+    }
+    interpolate_tensor_grid(&mut samples, &dimensions, min_precision)?;
+    canonical_tensor(dimensions, samples, min_precision)
 }
 
-/// Convert node values at consecutive integers into power-basis coefficients in place, one axis at a time. Fail if the shape or an interpolation step is unavailable.
+/// Replace consecutive-node values by ascending coefficients one axis at
+/// a time. Gather each strided line into the forward-difference workspace.
+/// After an error the caller must discard the partially converted grid.
 fn interpolate_tensor_grid(
     values: &mut [Real],
     dimensions: &[usize],
     min_precision: i32,
-) -> Option<()> {
-    let total = checked_coefficient_count(dimensions)?;
-    if values.len() != total {
-        return None;
+) -> Result<(), TensorGridError> {
+    let total = checked_coefficient_count(dimensions).ok_or(TensorGridError::DimensionOverflow)?;
+    if values.len() != total || total == 0 {
+        return Err(TensorGridError::DimensionOverflow);
     }
-    for axis in 0..dimensions.len() {
-        let length = dimensions[axis];
-        let stride = checked_coefficient_count(&dimensions[axis + 1..])?;
-        let outer = total.checked_div(length.checked_mul(stride)?)?;
-        for outer_index in 0..outer {
-            for inner_index in 0..stride {
-                let line = (0..length)
-                    .map(|power| {
-                        values[outer_index * length * stride + power * stride + inner_index].clone()
-                    })
-                    .collect::<Vec<_>>();
-                let coefficients = interpolate_integer_values(&line, min_precision)?;
-                for (power, coefficient) in coefficients.into_iter().enumerate() {
-                    values[outer_index * length * stride + power * stride + inner_index] =
-                        coefficient;
+    let mut stride = total;
+    for &length in dimensions {
+        let block = stride;
+        stride /= length;
+        for chunk in values.chunks_exact_mut(block) {
+            for offset in 0..stride {
+                crate::work_budget::check_work().map_err(TensorGridError::WorkDenied)?;
+                let mut line = reserved_row(length)?;
+                line.extend(chunk[offset..].iter().step_by(stride).cloned());
+                let coefficients = interpolate_integer_values(line, min_precision)?;
+                for (slot, coefficient) in
+                    chunk[offset..].iter_mut().step_by(stride).zip(coefficients)
+                {
+                    *slot = coefficient;
                 }
             }
         }
     }
-    Some(())
+    Ok(())
 }
 
-/// Reconstruct consecutive-node samples using forward differences and falling factorials. Certify trailing zeros and pad back to the original line length.
-fn interpolate_integer_values(values: &[Real], min_precision: i32) -> Option<Vec<Real>> {
-    if values.is_empty() {
-        return None;
-    }
-    let mut result = vec![Real::zero(); values.len()];
-    let mut differences = values.to_vec();
-    let mut falling_factorial = vec![Real::one()];
+/// Convert a nonempty line at nodes 0 through n−1 using forward
+/// differences and falling factorials. Retain the actual scale and
+/// restore padding after certifying the leading power. A failed degree
+/// proof is distinct from a missing quotient or a refused work row.
+fn interpolate_integer_values(
+    mut differences: Vec<Real>,
+    min_precision: i32,
+) -> Result<Vec<Real>, TensorGridError> {
+    let length = differences.len();
+    debug_assert_ne!(length, 0);
+    let mut result = reserved_row(length)?;
+    result.resize(length, Real::zero());
+    let mut falling_factorial = reserved_row(length)?;
+    falling_factorial.push(Real::one());
     let mut factorial = Real::one();
-    for order in 0..values.len() {
-        let scale = (differences[0].clone() / &factorial).ok()?;
+    for order in 0..length {
+        let scale = (differences[0].clone() / &factorial).map_err(|_| TensorGridError::Division)?;
         for (coefficient, basis) in result.iter_mut().zip(&falling_factorial) {
             *coefficient += basis * &scale;
         }
@@ -1636,26 +1596,18 @@ fn interpolate_integer_values(values: &[Real], min_precision: i32) -> Option<Vec
             differences[index] = &differences[index + 1] - &differences[index];
         }
         differences.pop();
-        if order + 1 < values.len() {
-            falling_factorial =
-                multiply_by_linear_factor(falling_factorial, -Real::from(order as u64));
+        if order + 1 < length {
+            crate::curve_resultant::multiply_by_linear_factor(
+                &mut falling_factorial,
+                -Real::from(order as u64),
+            );
             factorial *= Real::from((order + 1) as u64);
         }
     }
-    let trimmed = trim_trailing_zeroes(result, min_precision).ok()?;
-    let mut padded = trimmed;
-    padded.resize(values.len(), Real::zero());
-    Some(padded)
-}
-
-/// Multiply ascending coefficients by x plus the supplied constant when extending the Newton basis.
-fn multiply_by_linear_factor(polynomial: Vec<Real>, constant: Real) -> Vec<Real> {
-    let mut result = vec![Real::zero(); polynomial.len() + 1];
-    for (index, coefficient) in polynomial.into_iter().enumerate() {
-        result[index] += &coefficient * &constant;
-        result[index + 1] += coefficient;
-    }
-    result
+    let mut padded = trim_trailing_zeroes(result, min_precision)
+        .map_err(|_| TensorGridError::UndecidedCoefficient)?;
+    padded.resize(length, Real::zero());
+    Ok(padded)
 }
 
 /// Trim only certified zeros above the leading term, using strict fallback after bounded refinement. Represent a zero input by one zero coefficient.
@@ -1701,58 +1653,72 @@ fn strict_prefix(coefficients: &[Real], min_precision: i32) -> Result<&[Real], (
     Ok(&[])
 }
 
-/// Failure certifying or materializing the compact retained tensor.
-enum CanonicalTensorError {
-    /// A coefficient needed to decide the output degree could not be classified.
+/// Failures while certifying, sampling, interpolating or compacting the
+/// tensor. Keep the sampled determinant cause for the public report.
+#[derive(Debug, PartialEq)]
+enum TensorGridError {
+    /// A required sign remained unresolved under strict refinement.
     UndecidedCoefficient,
-    /// The extents or supplied coefficient count do not form a representable shape.
+    /// An extent or coefficient count is unrepresentable or inconsistent.
     DimensionOverflow,
-    /// The canonical coefficient vector could not be reserved.
+    /// The requested workspace could not be reserved.
     AllocationFailed,
+    /// A forward difference could not be divided by its factorial.
+    Division,
+    /// A sampled elimination failed before supplying its signed value.
+    Resultant(
+        /// The original trimmed-input or determinant failure at this node.
+        UnivariateResultantError,
+    ),
+    /// The active scope blocked a sample or an interpolation line.
+    WorkDenied(
+        /// First denial recorded in this work scope.
+        crate::work_budget::BudgetExceeded,
+    ),
 }
 
-/// Certify a dense tensor’s support bounds and copy the enclosing rectangular coefficient block. An all-zero tensor has extent one on each axis.
+impl From<std::collections::TryReserveError> for TensorGridError {
+    /// Keep unavailable storage distinct from an arithmetic failure.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        Self::AllocationFailed
+    }
+}
+
+/// Certify the compact rectangular support and move the retained block
+/// into its own storage. A zero tensor has one slot per axis and one
+/// coefficient. No partial tensor survives a refused shape or value row.
 fn canonical_tensor(
     dimensions: Vec<usize>,
     coefficients: Vec<Real>,
     min_precision: i32,
-) -> Result<DenseTensorPolynomial, CanonicalTensorError> {
+) -> Result<DenseTensorPolynomial, TensorGridError> {
     let source = DenseTensorPolynomial::try_new(dimensions, coefficients)
-        .ok_or(CanonicalTensorError::DimensionOverflow)?;
-    let Some(degrees) = certified_tensor_degrees(&source, min_precision)
-        .map_err(|()| CanonicalTensorError::UndecidedCoefficient)?
-    else {
-        return DenseTensorPolynomial::try_new(
-            vec![1; source.dimensions.len()],
-            vec![Real::zero()],
-        )
-        .ok_or(CanonicalTensorError::DimensionOverflow);
+        .ok_or(TensorGridError::DimensionOverflow)?;
+    let Some(mut dimensions) = certified_tensor_degrees(&source, min_precision)? else {
+        let mut dimensions = source.dimensions;
+        dimensions.fill(1);
+        return DenseTensorPolynomial::zero(dimensions).ok_or(TensorGridError::AllocationFailed);
     };
-    let dimensions = degrees
-        .iter()
-        .map(|degree| degree.checked_add(1))
-        .collect::<Option<Vec<_>>>()
-        .ok_or(CanonicalTensorError::DimensionOverflow)?;
-    let count =
-        checked_coefficient_count(&dimensions).ok_or(CanonicalTensorError::DimensionOverflow)?;
-    let mut coefficients = Vec::new();
-    coefficients
-        .try_reserve_exact(count)
-        .map_err(|_| CanonicalTensorError::AllocationFailed)?;
+    // Each power came from the original shape, so the extent fits.
+    for degree in &mut dimensions {
+        *degree += 1;
+    }
+    let count = checked_coefficient_count(&dimensions).ok_or(TensorGridError::DimensionOverflow)?;
+    let mut coefficients = reserved_row(count)?;
     coefficients.resize(count, Real::zero());
-    for (source_index, coefficient) in source.coefficients.into_iter().enumerate() {
-        let source_exponents = exponents(&source.dimensions, source_index);
-        if source_exponents
+    let mut powers = unit_extents(dimensions.len()).ok_or(TensorGridError::AllocationFailed)?;
+    for (index, coefficient) in source.coefficients.into_iter().enumerate() {
+        write_exponents(&source.dimensions, index, &mut powers);
+        if powers
             .iter()
             .zip(&dimensions)
-            .all(|(exponent, dimension)| exponent < dimension)
+            .all(|(power, extent)| power < extent)
         {
-            let target = flat_index(&dimensions, &source_exponents);
-            coefficients[target] = coefficient;
+            coefficients[flat_index(&dimensions, &powers)] = coefficient;
         }
     }
     DenseTensorPolynomial::try_new(dimensions, coefficients)
-        .ok_or(CanonicalTensorError::DimensionOverflow)
+        .ok_or(TensorGridError::DimensionOverflow)
 }
 
 /// Independent coefficient, certified degree, layout, resource and composition witnesses.
@@ -2086,13 +2052,22 @@ mod tests {
         let terminal = crate::test_support::terminal_zero();
         let mut unsupported =
             DenseTensorPolynomial::try_new(vec![2, 1], vec![real(1), terminal.clone()]).unwrap();
-        assert_eq!(certified_tensor_degrees(&unsupported, -64), Err(()));
+        assert_eq!(
+            certified_tensor_degrees(&unsupported, -64),
+            Err(TensorGridError::UndecidedCoefficient)
+        );
         let original = unsupported.clone();
         assert_eq!(
             unsupported.remove_independent_axis(0, -64),
             Classification::Uncertain(UncertaintyReason::RealSign)
         );
         assert_eq!(unsupported, original);
+        // Division by one succeeds. The remaining sign decision must
+        // not be attributed to the factorial quotient.
+        assert_eq!(
+            interpolate_integer_values(vec![terminal.clone()], -64),
+            Err(TensorGridError::UndecidedCoefficient),
+        );
         assert_eq!(trim_trailing_zeroes(vec![real(1), terminal], -64), Err(()));
     }
 
@@ -2415,7 +2390,8 @@ mod tests {
                 .filter_map(|(source_axis, dimension)| (source_axis != axis).then_some(*dimension))
                 .collect::<Vec<_>>();
             for fiber_index in 0..checked_coefficient_count(&retained_dimensions).unwrap() {
-                let retained_exponents = exponents(&retained_dimensions, fiber_index);
+                let mut retained_exponents = vec![0; retained_dimensions.len()];
+                write_exponents(&retained_dimensions, fiber_index, &mut retained_exponents);
                 let mut source = vec![0; polynomial.dimensions.len()];
                 let mut retained_axis = 0;
                 for (source_axis, exponent) in source.iter_mut().enumerate() {

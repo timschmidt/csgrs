@@ -36,6 +36,8 @@ use component::{
     common_fiber_component_report_from_coefficients, component_failure, divide_rational_component,
     remove_linear_content,
 };
+/// Extend a reserved Newton basis for the dense tensor grid.
+pub(crate) use interpolation::multiply_by_linear_factor;
 use interpolation::{
     InterpolationFailure, interpolate_parameter_values, interpolate_rectangular_tensor_cube,
     interpolate_rectangular_tensor_grid, interpolate_samples, interpolate_samples_untrimmed,

@@ -5420,6 +5420,42 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Sampled tensor norms (28 December 2026)
+
+On `43031255c` a refused workspace could abort the process and
+cancellation after the initial charge could publish a tensor. The
+[audit](rustdoc-audit.md#sampled-tensor-norms-28-december-2026)
+covers failure and retry tests. Reuse the power table, fiber and
+coordinates across a grid. Within each interpolation line, update
+the falling factorial in place. Keep nominal powers for undecided
+zeros. The grid size still grows with the product of the retained
+extents. A single coefficient operation can delay cancellation.
+
+Ten debug comparisons on x86-64 preserved completed reports and
+dispatch traces. Allocations and requested bytes fell from 127 and
+32,056 to 78 and 11,672 on the padded grid, and from 1,773 and
+138,432 to 1,151 and 77,680 on the wide probe. These totals do
+not measure peak memory.
+
+In two Criterion runs per build on CPU 10, compact grid estimates
+went from 16.05–16.17 to 15.41–15.79 µs, padded grid from 200.5–201.2
+to 191.4–193.0 µs. Padded direct norms stayed near 23 µs. Direct
+norms on compact input varied from 2.28 to 2.41 µs after the change,
+against 2.38–2.39 µs before. The initial CPU 3 run during compilation
+varied widely.
+
+Six certified extruded L profile cuts kept the same shape, 19,426
+allocations and 3,382,267 requested bytes. Median total times rose
+from 19.61 to 19.88 ms on CPU 3 and 21.64 to 21.93 ms on CPU 10
+(120 alternating pairs each). Rebuilding in the parent directory
+gave a byte-identical edited executable and 21.72 to 22.00 ms on CPU
+3. An instrumented run entered neither tensor elimination nor tagged
+projection. The roughly 1.3% slowdown remains unexplained. Retain the
+fixes for the process aborts and incorrect failure reports. Check
+code layout and shipped consumers before drawing broader conclusions.
+Combined text, data and BSS grew 20 bytes for the certification
+executable and 16 for successive operations, both development targets.
+
 ### Resultant pair schedules (28 December 2026)
 
 Keep one outcome with its evidence per pair. On `b283b750e` a refused

@@ -157,7 +157,7 @@ pub(super) fn interpolate_samples_untrimmed(
 /// Multiply by x plus the supplied constant in ascending order. Carry
 /// each coefficient into the next slot before overwriting its source.
 /// The caller reserves one slot per node before the Newton recurrence.
-fn multiply_by_linear_factor(polynomial: &mut Vec<Real>, constant: Real) {
+pub(crate) fn multiply_by_linear_factor(polynomial: &mut Vec<Real>, constant: Real) {
     let zero = Real::zero();
     let mut carry = zero.clone();
     for slot in polynomial.iter_mut() {

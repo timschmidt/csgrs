@@ -159,9 +159,11 @@ fn primitive_first_parameter_component_from_flat_rows(
 /// resultant that is needed, and another at the final bivariate quotient norm.
 /// These share the caller's allowance; exhaustion returns `BudgetExhausted`
 /// without partial coefficients. A checked refusal while copying or
-/// square-freeing a constraint, lifting the tag, reducing a source axis,
-/// removing an independent axis or eliminating a tensor axis returns
+/// square-freeing a constraint, lifting the tag, forming the sum of
+/// squares, reducing a source axis, removing an independent axis or
+/// eliminating a tensor axis returns
 /// [`AlgebraicFiberProjectionStatus::StorageUnavailable`].
+/// This includes a square or sum whose dense grid exceeds host capacity.
 /// The same status covers the final transpose and primitive
 /// component extraction, including content removal. An inconclusive
 /// arithmetic proof remains `Undecided`.
@@ -237,7 +239,10 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
         .multiply(&lifted_relation)
         .and_then(|square| square.add(&tag_difference_square))
     else {
-        return projection_report(AlgebraicFiberProjectionStatus::Undecided);
+        // Both tensors have the same validated rank. Apart from a work
+        // denial (handled by projection_report), only an unaddressable
+        // grid or a failed reservation can prevent this polynomial sum.
+        return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
     };
 
     if let Err(status) = reduce_tagged_axes(&mut tagged_relation, &constraints) {

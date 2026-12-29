@@ -3516,9 +3516,9 @@ fn tensor_image_reports_refused_norm() {
     assert!(Real::eval_poly(&root.polynomial_coefficients, &bracket.upper) > Real::zero());
 }
 
-/// The tagged relation (y − x)² + (z − x)² at x² = 2 needs a
-/// nine-entry tag grid and a 5 by 5 norm. Refusing either grid, its fiber table
-/// or the primitive transpose leaves no coefficients. Retry keeps the selected y = √2.
+/// At x² = 2, (z − x)² and (y − x)² each need nine entries. Their sum
+/// needs 27 and the norm needs 25. Refuse each grid, the fiber table and
+/// the primitive transpose. Retry must retain the selected y = √2.
 #[test]
 fn tagged_norm_reports_refused_rows() {
     use hypersolve::{
@@ -3530,6 +3530,8 @@ fn tagged_norm_reports_refused_rows() {
     let solve = || project_selected_tensor_fiber_via_tagged_norm(&relation, &sources);
     for failed in [
         refuse_row::<Real, _>(9, solve),
+        refuse_matching_row::<Real, _>(9, 1, solve),
+        refuse_row::<Real, _>(27, solve),
         refuse_row::<Real, _>(25, solve),
         refuse_row::<Vec<Real>, _>(5, solve),
         refuse_matching_row::<Vec<Real>, _>(5, 1, solve),
@@ -9414,4 +9416,189 @@ fn resultant_schedule_stops_before_publication() {
         panic!("missing scalar power")
     };
     assert_eq!(resultant.resultant, Real::from(16));
+}
+
+/// Independent of x, 1+t²+u has norm (1+t²+u)³ over x³=2. Shape
+/// padding separates the source powers from the seven-node Newton line.
+/// Six leading unit axes make the rank buffers distinguishable from
+/// scalar storage. The retained axes must stay in their original order.
+#[test]
+fn sampled_tensor_workspace() {
+    use hypersolve::{
+        DenseTensorPolynomial as Tensor, TensorConstraintResultantStatus as Status,
+        resultant_tensor_polynomial_univariate_constraint as eliminate,
+    };
+    let constraint = ints(&[-2, 0, 0, 1]);
+    let input = |n| {
+        let mut row = vec![Real::zero(); n * 2];
+        row[0] = Real::one();
+        row[1] = Real::one();
+        row[4] = Real::one();
+        Tensor::try_new(vec![1, 1, 1, 1, 1, 1, n, 2], row).unwrap()
+    };
+    let padded = input(9);
+    let compact = input(3);
+    let expected = Tensor::try_new(
+        vec![1, 1, 1, 1, 1, 7, 4],
+        ints(&[
+            1, 3, 3, 1, 0, 0, 0, 0, 3, 6, 3, 0, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+        ]),
+    )
+    .unwrap();
+    for source in [&padded, &compact] {
+        let run = || eliminate(source, &constraint, 0, -64);
+        #[cfg(feature = "dispatch-trace")]
+        check_quotient_dispatch(run, 0, 718, 559);
+        for stage in 0..10 {
+            let failure = match stage {
+                0 => refuse_row::<usize, _>(8, run),
+                1 => refuse_row::<usize, _>(7, run),
+                2 => refuse_matching_row::<usize, _>(7, 1, run),
+                3 => refuse_row::<Vec<Real>, _>(7, run),
+                4 => refuse_row::<Real, _>(28, run),
+                5 => refuse_matching_row::<Real, _>(28, 1, run),
+                6..=8 => refuse_matching_row::<Real, _>(7, stage - 6, run),
+                _ if source.dimensions()[6] == 9 => refuse_row::<Real, _>(9, run),
+                _ => refuse_matching_row::<usize, _>(8, 1, run),
+            };
+            assert_eq!(failure.status, Status::AllocationFailed, "stage {stage}");
+            assert!(failure.resultant.is_none());
+            assert!(failure.resultant_error.is_none());
+            let retry = run();
+            assert_eq!(retry.status, Status::Constructed);
+            assert_eq!(retry.degree_bounds, [0, 0, 0, 0, 0, 6, 3]);
+            assert_eq!(retry.resultant.as_ref(), Some(&expected));
+        }
+    }
+    let zero = Tensor::try_new(vec![1; 8], ints(&[0])).unwrap();
+    let run = || eliminate(&zero, &constraint, 0, -64);
+    let denied = refuse_matching_row::<usize, _>(7, 1, run);
+    assert_eq!(denied.status, Status::AllocationFailed);
+    assert!(denied.resultant.is_none());
+    let retry = run();
+    assert_eq!(retry.degree_bounds, [0; 7]);
+    let tensor = retry.resultant.unwrap();
+    assert_eq!(tensor.dimensions(), &[1; 7]);
+    assert_eq!(tensor.coefficients(), &[Real::zero()]);
+}
+
+/// Cancel after the grid is reserved and during interpolation. A
+/// constant fiber needs no Bareiss pivot, so the tensor layer must
+/// observe cancellation even when no inner matrix can poll for it.
+#[test]
+fn sampled_tensor_cancellation() {
+    use hypersolve::{
+        DenseTensorPolynomial as Tensor, TensorConstraintResultantStatus as Status,
+        resultant_tensor_polynomial_univariate_constraint as eliminate,
+        work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
+    };
+    let source = Tensor::try_new(vec![1, 1, 1, 1, 1, 1, 3, 2], ints(&[1, 1, 0, 0, 1, 0])).unwrap();
+    let constraint = ints(&[-2, 0, 0, 1]);
+    let run = || eliminate(&source, &constraint, 0, -64);
+    for layout in [
+        Layout::array::<Real>(28).unwrap(),
+        Layout::array::<Real>(7).unwrap(),
+    ] {
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            WATCH.set(Some(layout));
+            CANCEL_ON_WATCH.set(Some(token.clone()));
+            let report = run();
+            assert!(WATCH.take().is_none());
+            assert!(CANCEL_ON_WATCH.take().is_none());
+            assert_eq!(report.status, Status::BudgetExhausted);
+            assert!(report.resultant.is_none());
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = run();
+        assert_eq!(retry.status, Status::Constructed);
+        let norm = retry.resultant.unwrap();
+        let at_minus_one = eliminate(&norm, &ints(&[1, 1]), 6, -64).resultant.unwrap();
+        assert_eq!(at_minus_one.coefficients(), ints(&[0, 0, 0, 0, 0, 0, 1]));
+    }
+}
+
+/// With x on the middle axis, Res(x³−2, t+u−x) = (t+u)³−2.
+/// Reject the first nested constraint copy and preserve its original
+/// error. A retry must restore the signed coefficients in t,u order.
+#[test]
+fn sampled_tensor_nested_resultant() {
+    use hypersolve::{
+        DenseTensorPolynomial, TensorConstraintResultantStatus as Status, UnivariateResultantError,
+        resultant_tensor_polynomial_univariate_constraint as eliminate,
+    };
+    let tensor =
+        DenseTensorPolynomial::try_new(vec![2, 2, 2], ints(&[0, 1, -1, 0, 1, 0, 0, 0])).unwrap();
+    let constraint = ints(&[-2, 0, 0, 1]);
+    let run = || eliminate(&tensor, &constraint, 1, -64);
+    let failure = refuse_matching_row::<Real, _>(4, 1, run);
+    assert_eq!(failure.status, Status::AllocationFailed);
+    assert_eq!(
+        failure.resultant_error,
+        Some(UnivariateResultantError::StorageUnavailable)
+    );
+    assert!(failure.resultant.is_none());
+    let retry = run();
+    assert_eq!(retry.status, Status::Constructed);
+    let norm = retry.resultant.unwrap();
+    assert_eq!(norm.dimensions(), &[4, 4]);
+    assert_eq!(
+        norm.coefficients(),
+        ints(&[-2, 0, 0, 1, 0, 0, 3, 0, 0, 3, 0, 0, 1, 0, 0, 0])
+    );
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(run, 0, 272, 104);
+}
+
+/// The first norm for y = ∛2 + √2 samples a 4×4 grid. Reject the
+/// samples and the canonical output separately. On retry eliminate both
+/// sources and check (y³+6y−2)²−2(3y²+2)² at the positive selection.
+#[test]
+fn sampled_tensor_image_retry() {
+    use hypersolve::{
+        AlgebraicTensorImageStatus, DenseTensorPolynomial, IsolatedRootInterval,
+        TensorConstraintResultantStatus, represent_algebraic_tensor_image,
+    };
+    let sources = [support::cbrt2(), sqrt2()];
+    let relation =
+        DenseTensorPolynomial::try_new(vec![2, 2, 2], ints(&[0, 1, -1, 0, -1, 0, 0, 0])).unwrap();
+    let interval = IsolatedRootInterval {
+        lower: Real::from(2),
+        upper: Real::from(3),
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    let run = || represent_algebraic_tensor_image(&relation, &sources, &interval);
+    for skip in 0..2 {
+        let failure = refuse_matching_row::<Real, _>(16, skip, run);
+        assert_eq!(
+            failure.status,
+            AlgebraicTensorImageStatus::StorageUnavailable
+        );
+        assert_eq!(failure.elimination_count, 0);
+        assert!(failure.representation.is_none());
+        let step = failure.failed_elimination.unwrap();
+        assert_eq!(
+            step.status,
+            TensorConstraintResultantStatus::AllocationFailed
+        );
+        assert_eq!(step.degree_bounds, [3, 3]);
+        assert!(step.resultant.is_none());
+        let retry = run();
+        assert_eq!(retry.status, AlgebraicTensorImageStatus::Transformed);
+        assert_eq!(retry.elimination_count, 2);
+        let root = retry.representation.unwrap();
+        assert_eq!(
+            root.polynomial_coefficients,
+            ints(&[-4, -24, 12, -4, -6, 0, 1])
+        );
+        assert!(root.has_valid_local_evidence());
+        assert!(interval.lower <= root.interval.lower && root.interval.upper <= interval.upper);
+        assert!(
+            Real::eval_poly(&root.polynomial_coefficients, &root.interval.lower) < Real::zero()
+        );
+        assert!(
+            Real::eval_poly(&root.polynomial_coefficients, &root.interval.upper) > Real::zero()
+        );
+    }
 }

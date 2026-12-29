@@ -5,6 +5,46 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Reading sampled tensor norms (2026-12-28)
+
+Match `TensorConstraintResultantStatus` before consuming the tensor.
+An unresolved trailing coefficient during interpolation now reports
+`UndecidedCoefficient`. Reserve `InterpolationDivisionFailed` for a failed
+division. A refused workspace reports `AllocationFailed` and may have no
+message. Check `resultant_error` for a nested determinant failure. A denied
+work scope, including cancellation, reports `BudgetExhausted`. Retry from
+the original operands after resolving the cause. No partial grid is usable.
+
+For `project_selected_tensor_fiber_via_tagged_norm`, handle
+`AlgebraicFiberProjectionStatus::StorageUnavailable` when either
+square or their sum cannot fit in memory. Increasing predicate
+precision cannot resolve a refused buffer. A coefficient growth
+limit still gives `BudgetExhausted`.
+
+Eliminating x = 2 from t + (x − 2)u leaves t. The u axis stays in place
+with extent one, so a second elimination can still use the original order
+of the remaining axes.
+
+```rust
+use hyperreal::Real;
+use hypersolve::{
+    DenseTensorPolynomial as Tensor, TensorConstraintResultantStatus as Status,
+    resultant_tensor_polynomial_univariate_constraint as eliminate,
+};
+
+let source = Tensor::try_new(
+    vec![2, 2, 2],
+    [0, -2, 0, 1, 1, 0, 0, 0].map(Real::from).to_vec(),
+).unwrap();
+let first = eliminate(&source, &[-2, 1].map(Real::from), 1, -64);
+assert_eq!(first.status, Status::Constructed);
+let t = first.resultant.unwrap();
+assert_eq!(t.dimensions(), &[2, 1]);
+let second = eliminate(&t, &[-3, 1].map(Real::from), 0, -64);
+assert_eq!(second.status, Status::Constructed);
+assert_eq!(second.resultant.unwrap().coefficients(), &[Real::from(3)]);
+```
+
 ## Reading scheduled resultant evidence (2026-12-28)
 
 Match the outer result from `schedule_univariate_resultant_pairs` before

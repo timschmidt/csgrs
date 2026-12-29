@@ -66915,6 +66915,76 @@ Local evidence branch `rustdoc-resultant-schedule-20261228` at
 `a29d0e6219a710586ba6c54aab5085deed8dd4fd` retains `docs/evidence/2026-12-28-resultant-schedule`
 (102 files, 421,246 bytes, digest `bfa57a57f029c64227c9b9233edd38870d53cafecfff95a507866e0db3bf5dd0`).
 
+## Sampled tensor norms (28 December 2026)
+
+Reviewed constrained axis elimination in
+`crates/hypersolve/src/tensor_resultant.rs` from admission through
+degree certification, specialization, sampling, interpolation and
+compaction, including the shared linear factor in
+`curve_resultant/interpolation.rs` and its parent import. P4, P6,
+P8–10 and P35–37 apply to exact ascending tensors, their designated
+axis and a nonconstant univariate constraint. Retain the signed norm
+over all roots with multiplicity. Selection of one real image needs
+additional evidence.
+
+On `43031255c`, refusing the zero shape, degree row, power table or
+first interpolation line aborted separate processes (56, 64, 432
+and 336 bytes on this host). Cancellation on allocating the grid
+still returned `Constructed`. Check reservations, reuse fiber and
+power storage and update each line's falling factorial in place.
+Poll between nodes and lines and withhold results on a recorded
+denial. Preserve nested storage errors. A failed trailing sign now
+reports `UndecidedCoefficient` separately from a failed division.
+[Caller example](../MIGRATIONS.md#reading-sampled-tensor-norms-2026-12-28)
+passed with default and all features. This does not bound one scalar
+operation, total work, diagnostic allocations or the full grid.
+
+In `crates/hypersolve/tests/tensor_sign_storage.rs`, deny ten rows
+per shape on compact and padded sources, then check all 28 entries
+of (1 + t² + u)³. Cover zero, cancellation, retry, nested refusal
+and the sign of (t + u)³ − 2 after middle-axis elimination. Follow
+the image of ∛2 + √2 into its selecting interval and polynomial.
+`tensor_resultant_contract.rs` checks a vanished power axis through
+a second elimination. Reviewed the new tests, sign failure witness
+and affected consumers in `algebraic_tensor_image.rs` and Hypercurve
+`bezier_offset/selected_dense.rs`.
+
+The tagged projection of y − x at x = √2 reported `Undecided`
+on refusing the second nine-entry grid or the 27-entry sum.
+The strengthened `tagged_norm_reports_refused_rows` failed on that
+status. Both now yield `StorageUnavailable` without coefficients,
+and the same status covers an unaddressable grid by inspection. The
+retry polynomial vanishes at √2. Coefficient exhaustion retains its
+budget status. Hypercurve already propagates the storage reason.
+
+Ten completed tensor reports and dispatch traces matched the parent. See [costs](feature-tradeoffs.md#sampled-tensor-norms-28-december-2026)
+for allocation, timing and development size limits.
+
+Hypersolve default and all features passed 730/740 library tests,
+8 tensor contracts, 250/270 storage tests, one remainder scale case
+and 39 doctests each. Optimized all features passed the same set.
+Compared expanded declarations, compiled lists and executed names
+for the library and two edited integration targets. Hypercurve passed
+172 focused tests in debug and release plus the normally ignored
+analytic Boolean in release before the tagged correction. Reran 16
+projection tests per profile after it, including the foreign component
+cubic. Workspace formatting,
+all-target all-feature Hypersolve Clippy, default and all public
+and private library Rustdoc, links, derived methods, fields, test
+JSON and 22 page inspections passed. The source inventory resolved
+102,546 literal declarations plus 1,818 child modules and three
+README inclusions. All 1,266 block locals and 115 recorded digests
+checked. Only 60 line references changed in the interval inventory.
+
+Focused session waiver. Full CI, other configurations, shipped
+size and whole-repository semantic review remain open. Rechecked
+the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived `e9b4e4af` evidence. No new upstream run or finding.
+
+Local evidence branch `rustdoc-tensor-fibers-20261228` at
+`b49ddbeb8eff5959b637ea5ffa92dc8a35fba61f` retains `docs/evidence/2026-12-28-tensor-fibers`
+(162 files, 726,426 bytes, digest `736a4eaf65951d77600a3e11e34c2dd45c61fe49531318aa1f40c805d2c93bbf`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67658,9 +67728,10 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [resultant pair schedules](#resultant-pair-schedules-28-december-2026),
-review tensor fiber scratch and the axis specialization, interpolation
-and canonicalization buffers in `crates/hypersolve/src/tensor_resultant.rs`.
+After [sampled tensor norms](#sampled-tensor-norms-28-december-2026),
+follow tagged projection through primitive component extraction in
+`crates/hypersolve/src/algebraic_tensor_image.rs`, including propagation
+of cancellation and storage failures into selected dense boxes.
 Separate scalar payload allocation from matrix storage. Check Cramer
 replacement columns and dense solve workspaces outside determinant
 construction. Follow the original denominator guard into endpoint subtraction.
