@@ -42,14 +42,11 @@ impl PolynomialPoint2 {
     ) -> ExactCurveResult<Option<(usize, usize)>> {
         let strict = policy.strict_counterpart();
         selected_fiber::resolve(CurveOperation2::Intersection, || {
-            let (x, polynomial) = selected_fiber::coefficients(equation, parameter, &strict)?;
+            let (x, mut polynomial) = selected_fiber::coefficients(equation, parameter, &strict)?;
             let y = crate::bezier_offset::selected_field_query(ordinate, &strict)?;
             let join = field::decided(x.field().joined_with(y.field(), &strict)?)?;
             let y = join.embed(&y)?;
-            let mut polynomial = polynomial
-                .iter()
-                .map(|value| join.embed(value))
-                .collect::<std::result::Result<Vec<_>, _>>()?;
+            field::embed_row(&join, &mut polynomial)?;
             let base = join.field();
             let lower = base.constant(domain[0].clone())?;
             let upper = base.constant(domain[1].clone())?;

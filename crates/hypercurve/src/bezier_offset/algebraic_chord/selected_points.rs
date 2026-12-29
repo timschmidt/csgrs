@@ -6,40 +6,38 @@ use crate::selected_field::{self as field, Value};
 /// Query x and y as coordinate polynomials over the retained point, then
 /// embed them in a common selected field so later arithmetic keeps their dependence.
 fn coordinates(point: &CurvePoint2, policy: &CurveContext) -> field::Result<[Value; 2]> {
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+    let unit = [Real::one()];
     let coordinate = |polynomial| {
+        let one = field::decided(crate::storage::first_variable(&unit))?;
         selected_field_query(
-            &PointFormSource2::new(point.clone(), polynomial, one.clone()),
+            &PointFormSource2::new(point.clone(), polynomial, one),
             policy,
         )
     };
     let values = [
-        coordinate(BivariatePolynomial::new(vec![
-            vec![Real::zero()],
-            vec![Real::one()],
-        ]))?,
-        coordinate(BivariatePolynomial::new(vec![vec![
+        coordinate(field::decided(crate::storage::first_variable(&[
             Real::zero(),
             Real::one(),
-        ]]))?,
+        ]))?)?,
+        coordinate(field::decided(crate::storage::bivariate_rows(
+            std::iter::once([Real::zero(), Real::one()].as_slice()),
+        ))?)?,
     ];
     field::joined(&values[0], &values[1], policy)
 }
 
-/// Embed a nonempty tuple into successive common fields in input order.
-/// Re-embed the preceding values after each join and propagate any failed join or lift.
-fn common_values(values: Vec<Value>, policy: &CurveContext) -> field::Result<Vec<Value>> {
-    let mut iter = values.into_iter();
-    let mut values = vec![iter.next().expect("source coordinates are nonempty")];
-    for value in iter {
-        let join = field::decided(values[0].field().joined_with(value.field(), policy)?)?;
-        values = values
-            .iter()
-            .map(|value| join.embed(value))
-            .collect::<Result<_, _>>()?;
-        values.push(join.embed(&value)?);
+/// Align the four ordered pairs without allocating intermediate
+/// coordinate rows. Each new coordinate joins the preceding field,
+/// then the entire prefix is embedded in order. Discard failed joins.
+fn common_values(
+    mut pairs: [[Value; 2]; 4],
+    policy: &CurveContext,
+) -> field::Result<[[Value; 2]; 4]> {
+    let row = pairs.as_flattened_mut();
+    for end in 2..=row.len() {
+        field::join_last(&mut row[..end], policy)?;
     }
-    Ok(values)
+    Ok(pairs)
 }
 
 impl BezierAlgebraicChordParallelPoint2 {
@@ -113,16 +111,11 @@ impl BezierAlgebraicChordParallelPoint2 {
         let [start, end] = self
             .source_direction_endpoints(policy)
             .map(|point| coordinates(point, policy));
-        let values = common_values(
-            [start?, end?, origins[0].clone(), origins[1].clone()]
-                .into_iter()
-                .flatten()
-                .collect(),
-            policy,
-        )?;
-        let parent = values[0].field();
-        let dx = values[2].subtract(&values[0])?;
-        let dy = values[3].subtract(&values[1])?;
+        let [first, second] = origins;
+        let [start, end, first, second] = common_values([start?, end?, first, second], policy)?;
+        let parent = start[0].field();
+        let dx = end[0].subtract(&start[0])?;
+        let dy = end[1].subtract(&start[1])?;
         let squared = dx.multiply(&dx)?.add(&dy.multiply(&dy)?)?;
         if field::decided(squared.sign(policy)?)? != RealSign::Positive {
             return Err(field::FieldError::Context(CurveError::Topology(
@@ -137,16 +130,11 @@ impl BezierAlgebraicChordParallelPoint2 {
             .upper
             .clone()
             + Real::one();
-        let selected = field::decided(parent.select(
-            vec![
-                squared.scale(&Real::from(-1))?,
-                parent.constant(Real::zero())?,
-                parent.constant(Real::one())?,
-            ],
-            Real::zero(),
-            upper,
-            policy,
-        )?)?;
+        let mut equation = field::decided(crate::storage::workspace(3))?;
+        equation.push(squared.scale(&Real::from(-1))?);
+        equation.push(parent.constant(Real::zero())?);
+        equation.push(parent.constant(Real::one())?);
+        let selected = field::decided(parent.select(equation, Real::zero(), upper, policy)?)?;
         let speed = selected.generator()?;
         let factor = field::decided(
             selected
@@ -165,13 +153,13 @@ impl BezierAlgebraicChordParallelPoint2 {
             .lift(&uy)?
             .multiply(&factor)?
             .add(&selected.constant(displacement[1].clone())?)?;
-        let point = |offset| -> field::Result<[Value; 2]> {
+        let point = |origin: &[Value; 2]| -> field::Result<[Value; 2]> {
             Ok([
-                selected.lift(&values[offset])?.add(&ux)?,
-                selected.lift(&values[offset + 1])?.add(&uy)?,
+                selected.lift(&origin[0])?.add(&ux)?,
+                selected.lift(&origin[1])?.add(&uy)?,
             ])
         };
-        Ok([point(4)?, point(6)?])
+        Ok([point(&first)?, point(&second)?])
     }
 }
 
@@ -188,7 +176,8 @@ impl BezierAlgebraicChordPairPoint2 {
 
     /// Return the two selected coordinates of the support intersection. Consume the point and both
     /// support policies before returning a fresh or cached value. Only successful strict
-    /// coordinate construction enters the immutable point cache.
+    /// coordinate construction enters the immutable point cache. Refusing
+    /// a coordinate grid or the final pair owner leaves the cache retryable.
     pub(crate) fn selected_field_values(&self, policy: &CurveContext) -> field::Result<[Value; 2]> {
         field::decided(self.consume_policy(policy))?;
         if hypersolve::work_budget::exhaustion().is_some() {
@@ -207,7 +196,10 @@ impl BezierAlgebraicChordPairPoint2 {
         }
         // These exact values depend only on the immutable four source points
         // and their nonparallel supports. Failed joins/proofs are never cached.
-        let _ = self.data.selected_point.set(Box::new(values));
+        let owner = field::decided(crate::policy::classification_after_work(
+            crate::storage::boxed(values),
+        ))?;
+        let _ = self.data.selected_point.set(owner);
         Ok((**self
             .data
             .selected_point
@@ -220,29 +212,145 @@ impl BezierAlgebraicChordPairPoint2 {
     /// determinant gives the first line parameter. A zero denominator reports
     /// parallel supports. This computation imposes no segment parameter bounds.
     fn build_selected_point(&self, policy: &CurveContext) -> field::Result<[Value; 2]> {
-        let mut endpoints = Vec::with_capacity(8);
-        for line in [&self.data.first, &self.data.second] {
-            for point in [line.start(), line.end()] {
-                endpoints.extend(coordinates(point, policy)?);
-            }
-        }
-        let values = common_values(endpoints, policy)?;
-        let dx = values[2].subtract(&values[0])?;
-        let dy = values[3].subtract(&values[1])?;
-        let ex = values[6].subtract(&values[4])?;
-        let ey = values[7].subtract(&values[5])?;
+        let [a, b, c, d] = common_values(
+            [
+                coordinates(self.data.first.start(), policy)?,
+                coordinates(self.data.first.end(), policy)?,
+                coordinates(self.data.second.start(), policy)?,
+                coordinates(self.data.second.end(), policy)?,
+            ],
+            policy,
+        )?;
+        let dx = b[0].subtract(&a[0])?;
+        let dy = b[1].subtract(&a[1])?;
+        let ex = d[0].subtract(&c[0])?;
+        let ey = d[1].subtract(&c[1])?;
         let denominator = dx.multiply(&ey)?.subtract(&dy.multiply(&ex)?)?;
         if field::decided(denominator.sign(policy)?)? == RealSign::Zero {
             return Err(field::FieldError::Context(CurveError::ParallelLineSupports));
         }
-        let numerator = values[4]
-            .subtract(&values[0])?
+        let numerator = c[0]
+            .subtract(&a[0])?
             .multiply(&ey)?
-            .subtract(&values[5].subtract(&values[1])?.multiply(&ex)?)?;
+            .subtract(&c[1].subtract(&a[1])?.multiply(&ex)?)?;
         let parameter = field::decided(numerator.divide(&denominator, policy)?)?;
         Ok([
-            values[0].add(&dx.multiply(&parameter)?)?,
-            values[1].add(&dy.multiply(&parameter)?)?,
+            a[0].add(&dx.multiply(&parameter)?)?,
+            a[1].add(&dy.multiply(&parameter)?)?,
         ])
+    }
+}
+
+/// A left unit displacement along (3,4) uses the positive root of
+/// s²−25. A refused speed equation must leave both endpoints uncached.
+/// An exhausted caller cannot publish the warm pair either.
+#[test]
+fn selected_chord_speed_row() {
+    use crate::test_support::{after_denial, check_rational_dispatch, displaced_point, point};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let make = || {
+            let CurvePointData2::AlgebraicChordParallel(value) =
+                displaced_point(&point(2, 3), &policy).0
+            else {
+                unreachable!()
+            };
+            value
+        };
+        let value = make();
+        let run = || value.selected_field_values(&policy);
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<Value, _>(3, run),
+            Err(field::FieldError::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert!(value.data.selected_points.get().is_none());
+        let check = |values: [Value; 2]| {
+            for (v, n) in values.iter().zip([2, 3]) {
+                let error = v.subtract(&v.field().constant(n.into()).unwrap()).unwrap();
+                assert_eq!(
+                    field::decided(error.sign(&policy).unwrap()).unwrap(),
+                    RealSign::Zero
+                );
+            }
+        };
+        check(run().unwrap());
+        assert!(value.data.selected_points.get().is_some());
+        after_denial(|| {
+            assert!(matches!(
+                run(),
+                Err(field::FieldError::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ))
+        });
+        check(run().unwrap());
+        check(
+            check_rational_dispatch((14, 48), || {
+                crate::evaluate_under(policy.predicate_policy(), || {
+                    make().selected_field_values(&policy)
+                })
+            })
+            .certified()
+            .unwrap()
+            .unwrap(),
+        );
+    }
+}
+
+/// Intersect y = x with y = 2−x. Neither a refused coordinate grid
+/// nor a refused owner of the completed point may publish a cache hit.
+#[test]
+fn selected_chord_intersection_owner() {
+    use crate::classify::LineSide::{Left, Right};
+    use crate::test_support::{after_denial, decided_ok, point};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = |a: Point2, b: Point2| {
+            decided_ok(BezierAlgebraicChord2::try_new(a.into(), b.into(), &policy))
+        };
+        let pair = BezierAlgebraicChordPairPoint2::new(
+            chord(point(0, 0), point(3, 3)),
+            chord(point(0, 2), point(3, -1)),
+            [Right, Left],
+            [Left, Right],
+            RealSign::Negative,
+            &policy,
+        );
+        let run = || pair.selected_field_values(&policy);
+        for attempt in [
+            crate::storage::refuse_workspace_for::<Vec<Real>, _>(2, run),
+            crate::storage::refuse_workspace_for::<Real, _>(2, run),
+            crate::storage::refuse_box_for::<[Value; 2], _>(run),
+        ] {
+            assert!(
+                matches!(
+                    attempt,
+                    Err(field::FieldError::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ),
+                "{attempt:?}"
+            );
+        }
+        assert!(pair.data.selected_point.get().is_none());
+        for _ in 0..2 {
+            after_denial(|| {
+                assert!(matches!(
+                    run(),
+                    Err(field::FieldError::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ))
+            });
+            for coordinate in run().unwrap() {
+                let one = coordinate.field().constant(Real::one()).unwrap();
+                let delta = coordinate.subtract(&one).unwrap();
+                assert_eq!(
+                    field::decided(delta.sign(&policy).unwrap()).unwrap(),
+                    RealSign::Zero
+                );
+            }
+            assert!(pair.data.selected_point.get().is_some());
+        }
     }
 }

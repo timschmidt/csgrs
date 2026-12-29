@@ -648,10 +648,11 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                         .iter()
                         .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero)),
                 );
-                let Some(tensor) = DenseTensorPolynomial::from_axis_polynomial(1, 0, &column)
-                else {
-                    return Ok(None);
-                };
+                // Positive fiber degree guarantees a nonempty column.
+                // Rank one with axis zero is valid, so only the extent
+                // or coefficient allocation can fail here.
+                let tensor = DenseTensorPolynomial::from_axis_polynomial(1, 0, &column)
+                    .ok_or(CurveError::StorageUnavailable)?;
                 let Some(value) = crate::storage::require_slots(optional_recursive_image(
                     recursive_quadratic_rational_value(base, tensor),
                 ))?

@@ -92,22 +92,7 @@ fn import_selected_field_fiber(
     if let Some(value) = &root.exact_root {
         return Ok([x.clone(), parent.constant(value.clone())?]);
     }
-    let degree = equation
-        .coefficients
-        .iter()
-        .map(Vec::len)
-        .max()
-        .unwrap_or(0);
-    let coefficients = (0..degree)
-        .map(|power| {
-            let coefficients = equation
-                .coefficients
-                .iter()
-                .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero))
-                .collect::<Vec<_>>();
-            field::polynomial(&coefficients, &x)
-        })
-        .collect::<field::Result<Vec<_>>>()?;
+    let coefficients = field::fiber_coefficients(equation, &x)?;
     // Non-point fiber selectors are admitted endpoint-free open intervals.
     // Native base roots retain their own endpoint ownership in the native field.
     let selected = field::decided(parent.select(

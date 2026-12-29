@@ -63,11 +63,7 @@ impl JointQueries2 {
                 Definition::SelectedPolynomialRoot {
                     coefficients: ExactCurveError::decided(
                         CurveOperation2::Evaluation,
-                        crate::storage::collect_exact(
-                            coefficients
-                                .iter()
-                                .map(crate::CurvePointRationalForm2::try_clone),
-                        )?,
+                        crate::CurvePointRationalForm2::copy_coefficients(coefficients),
                     )?,
                     root: root.clone(),
                 }

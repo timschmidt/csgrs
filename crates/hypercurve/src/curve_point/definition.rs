@@ -296,9 +296,12 @@ impl CurvePointDefinition2 {
     /// original denominator and root selectors, requires a regular tangent
     /// for a nonzero normal displacement, and tests uniqueness for a line
     /// intersection. Stored root counts cannot supply those proofs.
-    /// A refused source table or isolated parameter equation blocks replay
-    /// with `StorageUnavailable`. Interrupted parameter transfer reports
-    /// `BudgetExhausted`. Retain a copy of the definition to retry.
+    /// Refusing a source table, isolated parameter equation, selected
+    /// coefficient row or query fiber output list blocks reconstruction
+    /// with [`UncertaintyReason::StorageUnavailable`]. Interrupted parameter
+    /// transfer reports [`UncertaintyReason::BudgetExhausted`]. Retain a
+    /// copy of the definition to retry. These checks do not bound scalar
+    /// internals or allocations for shared point owners.
     pub fn into_point(self) -> ExactCurveResult<CurvePoint2> {
         self.replay(false)
     }

@@ -5420,6 +5420,35 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Selected root and fiber rows (29 December 2026)
+
+Keep the [checked buffers and retries](rustdoc-audit.md#selected-root-and-fiber-rows-29-december-2026).
+The parent aborted on a refused second root recipe. A refused
+projective coefficient tensor could trigger fallback as if the
+fiber had no usable projective root. Both failures now preserve
+the storage reason. Borrowing coefficient recipes, joining private
+rows in place and reusing a column reduce temporary allocation.
+
+Warm x86-64 requests before and after the changes are shown as
+calls / bytes. Runs used the same policy order. Each dispatch
+trace was recorded separately from its allocation measurement.
+
+| Completed query | Strict before | Strict after | Approximate 512 before | Approximate 512 after |
+| --- | ---: | ---: | ---: | ---: |
+| Two guarded roots | 7,546 / 468,648 | 7,509 / 466,920 | 7,537 / 467,880 | 7,500 / 466,152 |
+| Two points on the ragged fiber | 2,514 / 169,600 | 2,511 / 168,848 | 2,514 / 169,600 | 2,511 / 168,848 |
+| Unit left chord displacement | 6,711 / 421,596 | 6,690 / 420,756 | 6,704 / 420,724 | 6,683 / 419,884 |
+
+All six dispatch snapshots matched with certified receipts.
+The six extruded L cuts in `successive_operations` matched on
+all non-timing columns including 3,382,267 bytes in 19,426 calls.
+Median paired changes in summed step time were −0.68% and
+−0.55% across 120 and 240 pairs with other jobs running. The
+development benchmark's text shrank from 19,229,650 to 19,220,062
+bytes. These fixture measurements establish neither a general
+speedup nor a bound on peak memory or shipped binary size.
+Recheck allocation traffic when changing shared point ownership.
+
 ### Recursive quadratic projection (29 December 2026)
 
 Keep the [typed failures and borrowed input](rustdoc-audit.md#recursive-quadratic-projection-29-december-2026).

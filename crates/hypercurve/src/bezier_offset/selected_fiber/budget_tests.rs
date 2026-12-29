@@ -1185,3 +1185,49 @@ fn native_refinement_fiber_cache_requires_completion() {
         assert_eq!(refine(), Classification::Decided(half));
     }
 }
+
+/// Select u = α with 2α² = 1 and α positive. Padding the x rows
+/// gives the temporary column and its rank-one tensor copy a
+/// distinctive length. Neither refusal may trigger global promotion.
+#[test]
+fn selected_fiber_projective_column_storage() {
+    use crate::bezier_offset::refuse_matching_row;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let alpha = selected_base();
+        let interval = IsolatedRootInterval {
+            lower: alpha.interval().start().clone(),
+            upper: alpha.interval().end().clone(),
+            exact_root: None,
+            distinct_root_count: 1,
+        };
+        let mut rows = vec![vec![Real::zero(), Real::one()], vec![-Real::one()]];
+        rows.resize_with(13, Vec::new);
+        let selected = BezierAlgebraicSelectedFiberAuthority2::new(
+            BivariatePolynomial::new(rows),
+            alpha,
+            &policy,
+        )
+        .parameter(interval);
+        let project = || selected.recursive_projective_parameter(&policy);
+        for skip in 0..=1 {
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(13, skip, project),
+                Err(CurveError::StorageUnavailable)
+            ));
+            assert!(selected.data.representations.projective.get().is_none());
+            assert!(selected.data.representations.bezier.get().is_none());
+        }
+        let retry = project().unwrap().unwrap();
+        assert_eq!(
+            retry
+                .polynomial_sign(&[(-1).into(), 0.into(), 2.into()], &policy)
+                .unwrap(),
+            Classification::Decided(RealSign::Zero)
+        );
+        assert_eq!(
+            retry.order_to_real(&Real::zero(), &policy).unwrap(),
+            Classification::Decided(std::cmp::Ordering::Greater)
+        );
+        assert!(Arc::ptr_eq(&retry.data, &project().unwrap().unwrap().data));
+    }
+}

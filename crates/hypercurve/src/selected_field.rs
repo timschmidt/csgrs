@@ -70,6 +70,52 @@ pub(crate) fn polynomial(coefficients: &[Real], value: &Value) -> Result<Value> 
     Ok(sum)
 }
 
+/// Specialize a ragged equation at x in its selected field. Store one
+/// coefficient per represented power of y, including trailing zeros.
+/// Reuse a single zero-padded column in ascending x order. A refused
+/// column or result row drops the partial specialization.
+pub(crate) fn fiber_coefficients(equation: &BivariatePolynomial, x: &Value) -> Result<Vec<Value>> {
+    let rows = &equation.coefficients;
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if width == 0 {
+        return Ok(Vec::new());
+    }
+    let mut coefficients = decided(crate::storage::workspace(width))?;
+    let mut column = decided(crate::storage::workspace(rows.len()))?;
+    for power in 0..width {
+        column.clear();
+        column.extend(
+            rows.iter()
+                .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero)),
+        );
+        coefficients.push(polynomial(&column, x)?);
+    }
+    Ok(coefficients)
+}
+
+/// Transport a private row in source order. On failure the unchanged
+/// suffix may belong to a different field. Discard the whole row.
+pub(crate) fn embed_row(
+    join: &hypersolve::selected_polynomial_field::SelectedPolynomialJoin,
+    row: &mut [Value],
+) -> Result<()> {
+    for value in row {
+        *value = join.embed(value)?;
+    }
+    Ok(())
+}
+
+/// Join the next value to an already aligned prefix. A singleton
+/// needs no join. Keep the embedding order and discard the entire
+/// working row if any embedding fails.
+pub(crate) fn join_last(row: &mut [Value], policy: &CurveContext) -> Result<()> {
+    if let [first, .., last] = row {
+        let join = decided(first.field().joined_with(last.field(), policy)?)?;
+        embed_row(&join, row)?;
+    }
+    Ok(())
+}
+
 /// Evaluate each row in the second coordinate and combine the rows in the first. Callers
 /// provide coordinates with compatible field embeddings.
 pub(crate) fn bivariate(polynomial: &BivariatePolynomial, point: &[Value; 2]) -> Result<Value> {

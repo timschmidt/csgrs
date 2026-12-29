@@ -89,13 +89,27 @@ impl CurvePointRationalForm2 {
     /// [`crate::UncertaintyReason::StorageUnavailable`] construction blocker.
     /// This does not bound allocations inside scalars or the source point.
     pub fn try_clone(&self) -> ExactCurveResult<Self> {
-        Ok(Self {
-            recipe: ExactCurveError::decided(
-                CurveOperation2::Construction,
-                self.recipe.checked_copy(),
-            )?,
+        ExactCurveError::decided(CurveOperation2::Construction, self.checked_copy())
+    }
+
+    /// Duplicate both grids while sharing the immutable operand graph.
+    /// The caller attributes a refusal to the operation retaining the query.
+    fn checked_copy(&self) -> Classification<Self> {
+        self.recipe.checked_copy().map(|recipe| Self {
+            recipe,
             operands: self.operands.clone(),
         })
+    }
+
+    /// Give a selected root its own ordered queries, retaining every
+    /// original guard, including those on trailing zeros. A refused
+    /// list or grid drops the prefix before it can become a recipe.
+    pub(crate) fn copy_coefficients(coefficients: &[Self]) -> Classification<Vec<Self>> {
+        let mut row = decided!(crate::storage::workspace(coefficients.len()));
+        for coefficient in coefficients {
+            row.push(decided!(coefficient.checked_copy()));
+        }
+        crate::policy::decided_after_work(row)
     }
 
     /// Original operands of a binary query, when this form was constructed by
@@ -103,6 +117,13 @@ impl CurvePointRationalForm2 {
     pub fn operands(&self) -> Option<(&Self, &Self)> {
         self.operands.as_deref().map(|pair| (&pair[0], &pair[1]))
     }
+
+    /// Borrow the original guarded query for joint field evaluation. The
+    /// form keeps its operand history and both grids throughout the call.
+    pub(crate) fn recipe(&self) -> &PointFormSource2 {
+        &self.recipe
+    }
+
     /// Borrows the complete correlated source point.
     pub const fn source(&self) -> &CurvePoint2 {
         &self.recipe.source
@@ -259,20 +280,15 @@ mod tests {
     use super::*;
     use crate::UncertaintyReason;
     use crate::storage::with_refused_workspace;
-    use crate::test_support::{bivariate as p, cube_root_half_point, point, ratio};
+    use crate::test_support::{
+        assert_storage_blocker as refused, bivariate as p, cube_root_half_point, point, ratio,
+    };
 
     /// At y³ = 1/2, 2y⁴ − y − 1 is −1. At y = 1 the same guard vanishes.
     fn selected() -> CurvePointRationalForm2 {
         cube_root_half_point()
             .rational_form(p(&[&[1, 0, 0, 1]]), p(&[&[-1, -1, 0, 0, 2]]))
             .unwrap()
-    }
-
-    /// Reject success, invalid geometry and work exhaustion at the selected reservation.
-    #[track_caller]
-    fn refused<T>(result: ExactCurveResult<T>, kind: CurveOperation2) {
-        assert!(matches!(result, Err(ExactCurveError::Blocked(b))
-            if b.reason() == UncertaintyReason::StorageUnavailable && b.operation() == kind));
     }
 
     /// Denying a residual or scalar row must leave the original selected point reusable.

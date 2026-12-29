@@ -9297,33 +9297,8 @@ fn retain_projected_parameters(
     Ok(crate::policy::decided_after_work(candidates))
 }
 
-/// Pin exact rational comparisons and products of one completed query.
-/// Neither policy needs an approximation for these fixtures.
 #[cfg(test)]
-fn check_rational_dispatch<T>(counts: (u64, u64), query: impl FnOnce() -> T) -> T {
-    #[cfg(feature = "dispatch-trace")]
-    {
-        use hyperreal::dispatch_trace as trace;
-        trace::reset();
-        let result = trace::with_recording(query);
-        let snapshot = trace::take_trace();
-        assert_eq!(
-            snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
-            counts.0
-        );
-        assert_eq!(
-            snapshot.path_count("real", "mul", "exact-rational"),
-            counts.1
-        );
-        assert_eq!(snapshot.correlation_summary().approximation_events, 0);
-        result
-    }
-    #[cfg(not(feature = "dispatch-trace"))]
-    {
-        let _ = counts;
-        query()
-    }
-}
+use crate::test_support::check_rational_dispatch;
 
 /// Project over both radical signs, then filter isolated candidates on
 /// the original speed sheets. For a zero projection, distinguish a true

@@ -66589,6 +66589,148 @@ Local evidence branch `rustdoc-native-axis-20261229` at
 `3fdde5cce385f12c3aca15fdbd4ead240165289f` retains `docs/evidence/2026-12-29-native-axis`
 (56 files, 395,609 bytes, digest `bb3a6b9435cfcf2a6a378ed53d0740a9b96d0e41015a4f14badb17fe5bd336e2`).
 
+## Selected root and fiber rows (29 December 2026)
+
+Hypercurve owns the conversion from source-bound queries to
+selected field values and back to retained point recipes. Reviewed
+`5e32d4a4b3c857bfa5b61807735fe1920fb8f274` under P4, P6, P8–P11,
+P18–P20 and P35–P37. Inputs include ascending coefficient queries,
+ragged bivariate fibers over a selected abscissa, exact singletons,
+open isolators and chords whose endpoints can occupy different
+fields. Each denominator guard applies even to a trailing zero.
+
+At (2,3), use the seven coefficients −3, 0, 3, 0, 0, 0, 0,
+each divided by the source ordinate. The equation reduces to
+t²−1 on [−2,2]. Refusing the second seven-query recipe aborted
+the parent process on a 504-byte allocation. The same allocator
+probe now returns an intersection blocker with
+`StorageUnavailable` (`red.log` and `recovery.log`).
+The regression also refuses the field row, isolation copy and
+point output, interrupts publication and retries on the same
+sources. Both signed solutions must survive replay. Another
+fixture puts 0/(x−2) last and requires a pole on that same
+source, including on reconstruction.
+
+Also reproduced a distinct loss in the optional projective import.
+For u = α with 2α² = 1, α positive, padded the equation to thirteen
+x rows. Both policies reported a refused temporary column but
+returned `Ok(None)` on refusal of the tensor copy (`nextaxis.log`).
+The test with the required outcome failed before the correction.
+A positive ordinate degree guarantees a nonempty column. The
+rank-one tensor on axis zero has exactly its length, so no
+shape or product overflow can explain a failed construction.
+Both refusals now return `StorageUnavailable`, leave the local
+and global caches cold and permit retry. The retry checks
+2u²−1 = 0, u > 0 and reuse of the successful owner.
+
+### Whole-file review
+
+Reviewed 3,788 lines in ten files under `crates/hypercurve/src/`.
+`whole-files.txt` records their hashes.
+
+- `curve_point/rational.rs` borrows a guarded recipe for field
+  evaluation. Checked copies own both grids and share the operand
+  history. `polynomial_point/joint.rs` uses the same operation to
+  recover a complete root definition.
+- `polynomial_point/selected_root.rs` evaluates each query before
+  joining its field to the prefix. Isolation takes a private copy.
+  Reconstruction moves its owned row. A candidate borrows the
+  common values and copies them only to adjoin a generator.
+  The positive root of t²−2 exercises this latter copy.
+- `selected_field.rs` reuses one column for successive powers of
+  y, padding missing entries in x order and keeping high zeros.
+  `bezier_offset/polynomial_field.rs` and
+  `polynomial_point/selected_fiber.rs` use that specialization.
+  Checked y³ = x at x = 1/2 on the native route and y² = 2x over
+  the selected query 1/2. The latter mixes an interval and an exact
+  selector. Invalid later selectors cannot publish an earlier point.
+- `polynomial_point/known_fiber.rs` embeds the ordinate first and
+  transports its working polynomial in place before counting
+  distinct roots. A failed embedding discards the mixed row.
+- `bezier_offset/algebraic_chord/selected_points.rs` aligns four
+  coordinate pairs in a fixed array in the original join order.
+  Checked the positive speed 5 for direction (3,4) and the crossing
+  of y = x with y = 2−x. Refusals leave the affected cache cold.
+  A later denial must also block reuse of a successful entry.
+- `curve_point/definition.rs` keeps a traversal-local memo for
+  shared sources. Each entry keeps the original point alive as well
+  as the validated result. Checked the coordinate owner and the
+  separate encoder lookup in `svg/exact/graph/points.rs`. The
+  checked-source path skips predecessor replay, with the current
+  selector and guard checks still required.
+- `test_support.rs` shares the storage and dispatch assertions.
+  Both policies exercise the paired roots, ragged query fiber and
+  displaced endpoint. The extra irrational generator test runs
+  under strict predicates.
+
+Scoped checks cover the helper move in `bezier_offset.rs`, the
+projective import in `bezier_offset/selected_fiber.rs` and its new
+test in `bezier_offset/selected_fiber/budget_tests.rs`. The storage checks
+cover these buffers and the selected intersection cache owner.
+Shared joint point owners and scalar internals still have separate
+allocation requirements. No public signature changed.
+
+### Checks and limits
+
+The eight new regressions run in both feature configurations.
+The final Hypercurve filters passed 287 tests with all features
+in debug and release and 283 in default debug. Each filter
+selected three ignored drivers. The release analytic contact
+region Boolean and K06 center import drivers passed separately.
+The rejected K06 alternative route comparison was not repeated.
+Its earlier deadline outcomes remain in the
+[projection record](#recursive-quadratic-projection-29-december-2026).
+The first integration run started before the chord owner change
+and was stopped. The final 37 release integration targets passed
+401 tests with all features and 310 with default features. The default
+build excludes the SVG-only `fiber_point_incidence` and
+`svg_selected_replay` suites.
+The three csgrs SVG polynomial replay tests passed. Each Hypercurve
+doctest configuration passed 16 examples and five compile-fail
+cases. The owner waived full CI.
+
+All-feature all-target Hypercurve Clippy, formatting and both
+public and private documentation builds passed. Checked fields,
+links, derived members and exports. For hidden items the raw
+checker still flags only compiler-generated Eq assertions.
+Verified their indexed companion pages on both sides of the
+Hypercurve and Hypersolve boundary. Hypercurve had 40 default,
+45 all-feature and 40 dispatch entries. Hypersolve had 97, 100
+and 97. An extra check looked for a test body in the
+test-helper Rustdoc JSON. That build includes the helpers but
+omits the harness functions. Checked the eight functions in
+both compiler expansions and test lists, with the two shared
+helpers in JSON. All 3,595 all-feature and 3,493 default
+discovered tests had docs.
+
+The repository scan found 102,629 literal comments among 104,450
+declarations. Checked the remaining 1,818 inner module comments
+and three included READMEs separately. All 1,265 block-local
+declarations had comments. Verified 115 integration digests
+and refreshed the changed interval locations among 4,931 local
+candidates, preserving the historical and external suffix.
+The first ledger check caught a stale digest after the cost
+entry changed. Rechecked its figures, updated the integration
+register and verified all 115 hashes again. The repository budget
+and 104 integrity tests passed on retry. These counts do not
+establish a repository-wide semantic audit.
+
+The [cost record](feature-tradeoffs.md#selected-root-and-fiber-rows-29-december-2026)
+compares six certified dispatch snapshots and 360 paired runs
+of the six extruded L cuts. Early samples preceded the column
+correction. The benchmark rejected an existing output filename
+on restart. Moved those samples aside and ran both series again
+using fresh files.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived `e9b4e4af` evidence. The 20 serial IDs,
+40 failed checks, four controls and separate R7 results agree.
+No upstream run or new CORE defect was involved.
+
+Local evidence branch `rustdoc-selected-root-rows-20261229` at
+`a895f028a6b254cc71460600cc68e7b9e0618d2d` retains `docs/evidence/2026-12-29-selected-root-rows`
+(131 files, 794,918 bytes, digest `7b420f616f23d9daa6681281e926dbc6da6c712a7e38ad4b5a9ba043f616cffa`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67332,10 +67474,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [selected native root import](#selected-native-root-import-29-december-2026),
-check coefficient transport and output storage for selected root
-candidates, including the original point queries and their pole
-guards. Check the selected fiber equation and candidate rows.
+Follow [selected root and fiber rows](#selected-root-and-fiber-rows-29-december-2026)
+into the shared joint point and recipe owners in
+`crates/hypercurve/src/polynomial_point/joint.rs`. Check which
+field failures reach the generic predicate error in joint bounds.
+Trace the axis conversions in
+`crates/hypercurve/src/bezier_offset/parallel/point.rs` through
+projection and promotion with nonempty and empty inputs.
 Review the allocation of extension paths
 and work checks in shared and mismatched native field joins.
 Follow dense construction before

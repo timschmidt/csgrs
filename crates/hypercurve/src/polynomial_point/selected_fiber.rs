@@ -32,22 +32,7 @@ pub(super) fn coefficients(
     // Re-evaluate the original recipe, including its denominator. The stored
     // enclosure and a serialized singleton flag are not selection evidence.
     let x = crate::bezier_offset::selected_field_query(&query, policy)?;
-    let degree = equation
-        .coefficients
-        .iter()
-        .map(Vec::len)
-        .max()
-        .unwrap_or(0);
-    let coefficients = (0..degree)
-        .map(|power| {
-            let coefficients = equation
-                .coefficients
-                .iter()
-                .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero))
-                .collect::<Vec<_>>();
-            field::polynomial(&coefficients, &x)
-        })
-        .collect::<field::Result<Vec<_>>>()?;
+    let coefficients = field::fiber_coefficients(equation, &x)?;
     Ok((x, coefficients))
 }
 
@@ -100,7 +85,8 @@ impl PolynomialPoint2 {
     /// Bézier parameters use native fiber construction. Over a selected query, exact ordinates
     /// must equal both bounds and satisfy the specialized nonzero equation. Other selectors
     /// must isolate one distinct root, which is adjoined to the abscissa field. The supplied
-    /// count flag does not certify either case. Any failure aborts the entire list.
+    /// count flag does not certify either case. Any failure aborts the entire list,
+    /// including a refused output row, selector polynomial or retained equation.
     pub(crate) fn from_parameter_fiber(
         equation: BivariatePolynomial,
         parameter: CurveParameter2,
@@ -122,9 +108,8 @@ impl PolynomialPoint2 {
             if !nonzero {
                 return Err(FieldError::ZeroPolynomial);
             }
-            roots
-                .iter()
-                .map(|root| {
+            field::decided(crate::storage::collect_exact(roots.iter().map(
+                |root| -> field::Result<_> {
                     let values = if let Some(exact) = &root.exact_root {
                         for endpoint in [&root.lower, &root.upper] {
                             match crate::classify::compare_reals(endpoint, exact, &strict) {
@@ -147,7 +132,7 @@ impl PolynomialPoint2 {
                         point
                     } else {
                         let selected = field::decided(parent.select(
-                            coefficients.clone(),
+                            field::decided(crate::storage::copy(&coefficients))?,
                             root.lower.clone(),
                             root.upper.clone(),
                             &strict,
@@ -156,7 +141,7 @@ impl PolynomialPoint2 {
                     };
                     Ok(Self::from_joint_values(
                         crate::CurvePointDefinition2::PolynomialFiber {
-                            equation: equation.clone(),
+                            equation: field::decided(crate::storage::copy_bivariate(&equation))?,
                             parameter: parameter.clone(),
                             root: IsolatedRootInterval {
                                 distinct_root_count: 1,
@@ -165,8 +150,172 @@ impl PolynomialPoint2 {
                         },
                         values,
                     ))
-                })
-                .collect()
+                },
+            ))?)
         })
+    }
+}
+
+/// Test retained selected abscissas independently of the native Bézier path.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{interrupt_workspace_for as interrupt, refuse_workspace_for as refuse};
+    use crate::test_support::{
+        assert_same_point, assert_storage_blocker, bivariate as p, check_rational_dispatch, point,
+        ratio,
+    };
+
+    /// The ragged equation y²−2x specializes at x = 1/2 to y²−1.
+    /// Select −1 by interval and +1 by value. Neither supplied count
+    /// is evidence, and losing the second equation must drop both points.
+    #[test]
+    fn selected_fiber_candidate_rows() {
+        let base: CurvePoint2 = point(1, 2).into();
+        let parameter = base
+            .rational_form(p(&[&[1]]), p(&[&[2]]))
+            .unwrap()
+            .parameter()
+            .unwrap();
+        assert!(parameter.as_polynomial_query().is_some());
+        let eq = p(&[&[0, 0, 1, 0], &[-2], &[], &[], &[]]);
+        let selectors = [
+            IsolatedRootInterval {
+                lower: (-2).into(),
+                upper: 0.into(),
+                exact_root: None,
+                distinct_root_count: 7,
+            },
+            IsolatedRootInterval {
+                lower: 1.into(),
+                upper: 1.into(),
+                exact_root: Some(1.into()),
+                distinct_root_count: 9,
+            },
+        ];
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let run = || {
+                PolynomialPoint2::from_parameter_fiber(
+                    eq.clone(),
+                    parameter.clone(),
+                    &selectors,
+                    &policy,
+                )
+            };
+            let denied = |result| assert_storage_blocker(result, CurveOperation2::Construction);
+            denied(refuse::<Real, _>(5, run));
+            denied(refuse::<CurvePoint2, _>(2, run));
+            for skip in 0..2 {
+                denied(interrupt::<Value, _>(4, skip, None, run));
+                denied(interrupt::<Vec<Real>, _>(5, skip, None, run));
+            }
+            let roots = || {
+                PolynomialPoint2::query_fiber_roots(
+                    &eq,
+                    &parameter,
+                    &[(-2).into(), 2.into()],
+                    Default::default(),
+                    &policy,
+                )
+            };
+            assert_storage_blocker(refuse::<Value, _>(4, roots), CurveOperation2::Evaluation);
+            assert_eq!(roots().unwrap().len(), 2);
+            let points = check_rational_dispatch((15, 15), || {
+                crate::evaluate_under(policy.predicate_policy(), run)
+            })
+            .certified()
+            .unwrap()
+            .unwrap();
+            assert_eq!(points.len(), 2);
+            for (value, y) in points.iter().zip([-1, 1]) {
+                let expected = Point2::new(ratio(1, 2), y.into()).into();
+                assert_same_point(value, &expected, &policy);
+                let definition = value.definition().unwrap();
+                let crate::CurvePointDefinition2::PolynomialFiber { equation, root, .. } =
+                    &definition
+                else {
+                    unreachable!()
+                };
+                assert_eq!(equation, &eq);
+                assert_eq!(root.distinct_root_count, 1);
+                assert_same_point(&definition.into_point().unwrap(), &expected, &policy);
+            }
+            let mut wrong = selectors.clone();
+            wrong[1].lower = Real::zero();
+            assert!(matches!(
+                PolynomialPoint2::from_parameter_fiber(
+                    eq.clone(),
+                    parameter.clone(),
+                    &wrong,
+                    &policy
+                ),
+                Err(ExactCurveError::Invalid {
+                    operation: CurveOperation2::Construction,
+                    cause: CurveError::InvalidBezierAlgebraicParameter,
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// The native import of y³ = x at x = 1/2 shares the specialization
+    /// with query-based fibers. Both rows must be retryable while cold,
+    /// then a warm lookup must respect stopped work.
+    #[test]
+    fn native_fiber_candidate_rows() {
+        use crate::test_support::{after_denial, cube_root_half_point};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let CurvePointData2::Polynomial(point) = cube_root_half_point().0 else {
+                unreachable!()
+            };
+            let PolynomialPointAuthority2::Fiber { fiber, .. } = &point.authority else {
+                unreachable!()
+            };
+            let run = || crate::bezier_offset::selected_field_fiber(fiber, &policy);
+            // The first two-scalar row transfers the base equation.
+            // Its curve error and the subsequent field refusals must all
+            // remain storage blockers at the construction boundary.
+            let construct = || resolve(CurveOperation2::Construction, run);
+            assert!(matches!(
+                refuse::<Real, _>(2, run),
+                Err(FieldError::Context(CurveError::StorageUnavailable))
+            ));
+            for skip in 0..=1 {
+                assert_storage_blocker(
+                    interrupt::<Real, _>(2, skip, None, construct),
+                    CurveOperation2::Construction,
+                );
+            }
+            for result in [
+                refuse::<Value, _>(4, run),
+                interrupt::<Real, _>(2, 1, None, run),
+            ] {
+                assert!(matches!(
+                    result,
+                    Err(FieldError::Uncertain(UncertaintyReason::StorageUnavailable))
+                ));
+            }
+            for _ in 0..2 {
+                after_denial(|| {
+                    assert!(matches!(
+                        run(),
+                        Err(FieldError::Uncertain(UncertaintyReason::BudgetExhausted))
+                    ))
+                });
+                let values = run().unwrap();
+                let sign = |g| {
+                    field::decided(
+                        field::bivariate(&g, &values)
+                            .unwrap()
+                            .sign(&policy)
+                            .unwrap(),
+                    )
+                    .unwrap()
+                };
+                assert_eq!(sign(p(&[&[-1], &[2]])), hyperreal::RealSign::Zero);
+                assert_eq!(sign(p(&[&[0, 0, 0, 1], &[-1]])), hyperreal::RealSign::Zero);
+                assert_eq!(sign(p(&[&[0, 1]])), hyperreal::RealSign::Positive);
+            }
+        }
     }
 }
