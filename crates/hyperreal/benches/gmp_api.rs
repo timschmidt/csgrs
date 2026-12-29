@@ -1611,6 +1611,8 @@ fn bench_real_derived_api(c: &mut Criterion) {
 /// inside timing, while four-lane partners borrow existing arrays. Horner rows
 /// use coefficients in ascending degree and x=3/4; the rational-polynomial partner
 /// computes numerator/denominator separately before rounded division.
+/// The positive-scale row consumes only the sign. The dyadic cubic
+/// and all its Horner intermediates are exactly representable in MPFR.
 ///
 /// The local linear_pair macro adds no equivalence, fused-rounding or certificate
 /// check. All in-loop allocations/clones and output drops are measured; active
@@ -1812,16 +1814,25 @@ fn bench_real_linear_algebra_api(c: &mut Criterion) {
     group.bench_function(BenchmarkId::new("hyperreal", "eval_poly"), |b| {
         b.iter(|| black_box(Real::eval_poly(&h_coeffs, &h_x)))
     });
+    let horner = || {
+        g_coeffs
+            .iter()
+            .rev()
+            .fold(gmp(0.0), |acc, coefficient| acc * &g_x + coefficient)
+    };
     group.bench_function(BenchmarkId::new("gmp_mpfr128", "eval_poly"), |b| {
-        b.iter(|| {
-            black_box(
-                g_coeffs
-                    .iter()
-                    .rev()
-                    .fold(gmp(0.0), |acc, coefficient| acc * &g_x + coefficient),
-            )
-        })
+        b.iter(|| black_box(horner()))
     });
+
+    // 1 - 2x + 3x² - 4x³ = -1/2 at 3/4. A positive scale preserves its sign.
+    let scaled_sign = || Real::eval_poly_up_to_positive_scale(&h_coeffs, &h_x).immediate_sign();
+    assert_eq!(scaled_sign(), Some(hyperreal::RealSign::Negative));
+    assert_eq!(horner(), -0.5);
+    linear_pair!(
+        "eval_poly_up_to_positive_scale",
+        scaled_sign(),
+        horner().cmp0()
+    );
 
     let h_den_coeffs = [real(1.0), real(0.5), real(0.25)];
     let g_den_coeffs = [gmp(1.0), gmp(0.5), gmp(0.25)];
@@ -1847,7 +1858,9 @@ fn bench_real_linear_algebra_api(c: &mut Criterion) {
 /// Register collections, statistics, exact constructions and conversion partners.
 ///
 /// Rows include constants, sums/means/sample deviation, affine/interpolated points,
-/// line intersections and conversions of 3/4. The non-dyadic line-intersection
+/// line intersections and conversions of 3/4. The rounded binary64 row
+/// constructs the midpoint above one exactly in both backends before
+/// timing the nearest-even conversion. The non-dyadic line-intersection
 /// partner rounds its rational coordinates to MPFR before arithmetic, changing
 /// input fidelity. Even dyadic-input quotients/intersections need not have dyadic
 /// outputs; an exact rational result and a rounded point have different contracts.
@@ -2158,6 +2171,16 @@ fn bench_real_collection_and_conversion_api(c: &mut Criterion) {
 
     let value = real(0.75);
     let g_value = gmp(0.75);
+    let half_ulp = f64::EPSILON / 2.0;
+    let midpoint = Real::one() + real(half_ulp);
+    let g_midpoint = gmp(1.0) + gmp(half_ulp);
+    assert_eq!(midpoint.to_f64_rounded(-128).unwrap(), 1.0);
+    assert_eq!(g_midpoint.to_f64(), 1.0);
+    pair!(
+        "to_f64_rounded",
+        midpoint.to_f64_rounded(-128).unwrap(),
+        g_midpoint.to_f64()
+    );
     group.bench_function(BenchmarkId::new("hyperreal", "to_f64_lossy"), |b| {
         b.iter(|| black_box(value.to_f64_lossy().unwrap()))
     });

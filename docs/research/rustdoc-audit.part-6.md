@@ -2137,3 +2137,91 @@ failures and five passes) agree. No new CORE finding or C++ run.
 Local evidence branch `rustdoc-point-sources-20261229` at
 `853dbd1f7de9931db1a4b4628c8a0a98b30c1830` retains `docs/evidence/2026-12-29-point-sources`
 (229 files, 916,729 bytes, digest `7526111c222e50a6e750a3533d44f6c7565c727bc9b6da48a5950664763729f8`).
+
+## Single-digit storage and wide quotients (29 December 2026)
+
+On `24c1e413a0fee06127dc0e3a5a3c98755ba61174`, checked P1, P4,
+P6, P8–P10, P18–P20 and P35–P37 for reduced rational word
+results, positive wide GCD operands, decimal formatting and the
+recursive evaluation of finite rational maps.
+
+- Followed integer-plus-fraction sums in
+  `crates/hyperreal/src/rational/arithmetic/ops.rs` into
+  `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`.
+  Checked reduction preconditions, signs, denominator guards,
+  pooled results and both integer conversions against
+  `crates/hyperreal/src/rational/arithmetic/construction.rs` and
+  `crates/hyperreal/src/rational/arithmetic/representation.rs`.
+  On the cubic from the preceding entry, denying one matching
+  allocation in `biguint_from_word` aborted on native Linux
+  (32 bytes) and WASI (16 bytes). The locked backend now stores
+  a single digit inline. Followed both sources and all three
+  power tables per polynomial in
+  `crates/hypercurve/src/bezier_offset/rational_form/grid_tests.rs`.
+  Both policies reject each of seven direct and 17 image
+  reservations with `StorageUnavailable`. Retry preserves
+  −148/3 and 458/9, denominator signs and 13 and 39 products.
+  Replayed the earlier Sturm and repeated-root owner refusals.
+  Both already passed on this parent. Multiple digits, carries
+  and shared scalar owners still permit infallible allocation.
+- Reviewed the head bounds, both directions of adjusted division,
+  the initial alignment remainder and Euclidean step in
+  `aggregate_products.rs`. Checked the exact multiplication and
+  stop rules in both half-GCD branches. The new acceptance cases
+  in `crates/hyperreal/src/rational/arithmetic/tests.rs` construct
+  96 dividend identities through 262,144 divisor bits, including
+  exact multiples, neighboring residues and the last certifiable
+  quotient for a half-divisor remainder. A failed certificate
+  retains ordinary division. The [three builds and six cuts](feature-tradeoffs.md#single-digit-storage-and-wide-quotients-29-december-2026)
+  show the wide GCD recovery and downstream slowdown separately.
+- Rechecked the locked digit width, multiplication cutoffs,
+  normalization before recursive division and decimal output in
+  `crates/hyperreal/src/rational/arithmetic/algorithm_dispatch.rs`.
+  Preserved old input sizes, added normalized carry and crossover
+  cases and checked exact remainder parts and trace counts.
+  Reviewed the import in `crates/hyperreal/src/rational/arithmetic.rs`,
+  manifest, all 35 affected lockfile graphs, verification pin and
+  cached checksum. Cargo resolved 34, including both external
+  Alumina fixtures through local checkouts. The OpenSCAD corpus
+  lacked sibling `openscad-rs` and `synaps-cad` sources.
+  See the [migration](../MIGRATIONS.md#single-digit-storage-and-dispatch-traces-2026-12-29).
+- Checked the changed constructors, closures, names and catalogue
+  rows in `crates/hyperreal/benches/scalar_micro.rs` and
+  `crates/hyperreal/benches/gmp_api.rs`. The public API coverage
+  test exposed two unmeasured methods. Both now run against
+  exactly representable MPFR inputs with preflight checks.
+  The cubic at 3/4 has sign negative and the midpoint 1+2⁻⁵³
+  rounds to one. All 659 fixed registrations matched the five
+  [catalogue sections](../../crates/hyperreal/benchmarks.md#scalar_micro).
+  The benchmark comparison concerns those inputs only.
+
+Passed 1,651 Hyperreal release tests with four ignored, 1,232
+all-feature and 1,108 default debug unit tests with four ignored
+per configuration, and 46 and 39 doctests. Hypercurve passed
+199 all-feature and 194 default native selections, 21 additional
+root owner checks and 199 WASI selections. Passed 311 Hypersolve
+storage tests, six Hyperinterval and 297 Hyperlimit unit tests and
+five csgrs replay and storage tests. Formatting and both crates'
+all-feature, all-target Clippy passed. Full workflows were waived.
+
+Checked public and private Rustdoc, fields, links and generated
+methods. Matched the expanded 1,112 and 1,236 Hyperreal and
+3,559 and 3,664 Hypercurve default and all-feature test names.
+The two changed benchmark inventories have no missing declarations.
+Raw hidden Hyperreal pages omit prose for 21 default, 30 dispatch
+and 30 all-feature compiler equality checks. Verified the annotated
+companions in each configuration. Of 104,632 parsed declarations
+102,805 have literal prose, 1,824 use inner module documentation
+and three include READMEs. All 1,274 block-local declarations have
+literal prose. Refreshed interval locations and checked all 115
+integration digests. These counts do not establish complete semantic
+review of every file.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with archived results for 20 serial IDs, 40 failed
+checks, four controls and the separate R7 run with three failures
+and five passes. No new C++ run or CORE finding.
+
+Local evidence branch `rustdoc-word-storage-20261229` at
+`6694c6d97ec0ba808107f48f914537dfd4ea5cfc` retains `docs/evidence/2026-12-29-word-storage`
+(165 files, 874,856 bytes, digest `2f8b888372e3237c1e769ee941637263498931dfc491f5c7722a6c1e9cc92e25`).

@@ -1652,6 +1652,39 @@ impl Rational {
         }
     }
 
+    /// Certify a short Euclidean quotient from equally shifted positive magnitudes.
+    ///
+    /// For a large divisor keep its top 64 bits B and shift the dividend
+    /// by the same count to get A. The full ratio is strictly between
+    /// A/(B+1) and (A+1)/B. With q = floor(A/B), the upper bound is
+    /// at most q+1. If A-qB >= q then the lower bound is at least q,
+    /// proving that q is the exact quotient even with unknown low bits.
+    ///
+    /// Skip small inputs, wide quotients and inconclusive heads. Callers
+    /// retain full division in those cases, including exact multiples close
+    /// to the boundary. Extracting heads can allocate temporary integers.
+    fn gcd_head_quotient(larger: &BigUint, smaller: &BigUint) -> Option<u64> {
+        let bits = smaller.bits();
+        if bits <= 64 * u64::from(usize::BITS) || larger.bits() > bits.saturating_add(63) {
+            return None;
+        }
+        let shift = usize::try_from(bits - 64).ok()?;
+        let a = (larger >> shift).to_u128()?;
+        let b = (smaller >> shift).to_u128()?;
+        let q = a / b;
+        // A has at most 127 bits and B has 64, so q fits u64.
+        (a - q * b >= q).then_some(q as u64)
+    }
+
+    /// Reduce ordered positive GCD operands, taking the full remainder
+    /// whenever the leading digits do not determine the quotient.
+    fn gcd_remainder(larger: &BigUint, smaller: &BigUint) -> BigUint {
+        match Self::gcd_head_quotient(larger, smaller) {
+            Some(q) => larger - smaller * q,
+            None => larger % smaller,
+        }
+    }
+
     /// Attempt one adjusted Euclidean subtraction while transporting reconstruction.
     ///
     /// Both remainders must be positive and the matrix must reconstruct the
@@ -1674,7 +1707,9 @@ impl Rational {
             return None;
         }
         if left > right {
-            let mut quotient = &*left / &*right;
+            let mut quotient = Self::gcd_head_quotient(left, right)
+                .map(BigUint::from)
+                .unwrap_or_else(|| &*left / &*right);
             let mut remainder = &*left
                 - Self::multiply_magnitudes("half-gcd-sdiv-product", &quotient, right);
             if remainder.bits() <= stop_bits {
@@ -1687,7 +1722,9 @@ impl Rational {
             *left = remainder;
             matrix.update_right_column(&quotient);
         } else {
-            let mut quotient = &*right / &*left;
+            let mut quotient = Self::gcd_head_quotient(right, left)
+                .map(BigUint::from)
+                .unwrap_or_else(|| &*right / &*left);
             let mut remainder = &*right
                 - Self::multiply_magnitudes("half-gcd-sdiv-product", &quotient, left);
             if remainder.bits() <= stop_bits {
@@ -1977,7 +2014,7 @@ impl Rational {
         }
         let mut lehmer_selected = smaller.bits() >= Self::LEHMER_GCD_THRESHOLD_BITS;
         if lehmer_selected && larger.bits().abs_diff(smaller.bits()) > 1 {
-            let remainder = &larger % &smaller;
+            let remainder = Self::gcd_remainder(&larger, &smaller);
             larger = smaller;
             smaller = remainder;
             lehmer_selected = smaller.bits() >= Self::LEHMER_GCD_THRESHOLD_BITS
@@ -2000,7 +2037,7 @@ impl Rational {
                 };
                 continue;
             }
-            let remainder = &larger % &smaller;
+            let remainder = Self::gcd_remainder(&larger, &smaller);
             larger = smaller;
             smaller = remainder;
         }
@@ -2527,8 +2564,8 @@ impl Rational {
     /// Convert an exact u128 magnitude to BigUint using a u64 value when it fits.
     ///
     /// Zero is supported. Both branches preserve the integer exactly; the narrower
-    /// branch selects the corresponding From implementation, not a different
-    /// arithmetic result or a guaranteed allocation-free path.
+    /// branch uses inline storage through one native digit with the locked
+    /// backend. Larger integers and the shared Rational owner can allocate.
     #[inline]
     fn biguint_from_word(value: u128) -> BigUint {
         if let Ok(value) = u64::try_from(value) {

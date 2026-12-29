@@ -32,6 +32,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 [dependencies]
 ciborium = { version = "0.2.2", optional = true }
 num = { version = "0.4.3", features = ["num-bigint"] }
+# Single-digit magnitudes must stay inline, including in downstream builds.
+num-bigint = "0.4.8"
 serde = { version = "1.0.228", features = ["derive", "rc"], optional = true }
 serde_json = { version = "1.0.149", optional = true }
 

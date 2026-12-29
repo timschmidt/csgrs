@@ -9,9 +9,9 @@
 
 use crate::Problem;
 use crate::structural::{RationalFacts, RationalStorageClass};
-use num::bigint::Sign::{self, *};
-use num::{BigInt, BigUint, ToPrimitive};
-use num::{One, Zero};
+use num::{One, ToPrimitive, Zero};
+use num_bigint::Sign::{self, *};
+use num_bigint::{BigInt, BigUint};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Deserializer, Serialize};
 use std::cmp::Ordering;

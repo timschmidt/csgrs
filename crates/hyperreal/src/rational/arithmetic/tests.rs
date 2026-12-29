@@ -2018,13 +2018,8 @@ mod tests {
         );
     }
 
-    /// Pin four local division tags for smaller dividends and one-/multi-limb divisors.
-    ///
-    /// Requires the trivial/small-quotient, single-limb and Knuth-basecase labels
-    /// on the listed original widths, including two multi-limb cases. No quotient
-    /// or remainder is computed here. The diagnostic classifier's shortcuts can
-    /// differ from the locked backend's actual division/remainder dispatch; these
-    /// assertions do not validate all backend thresholds or zero-divisor behavior.
+    /// Pin the two early labels and both normalized width thresholds.
+    /// A 128-limb dividend can gain a limb when the divisor is shifted.
     #[test]
     fn backend_division_classifier_matches_locked_num_bigint_thresholds() {
         let limbs = magnitude_with_backend_limbs;
@@ -2041,7 +2036,22 @@ mod tests {
             BackendDivisionAlgorithm::KnuthBasecase
         );
         assert_eq!(
-            Rational::backend_division_algorithm(&limbs(129), &limbs(65)),
+            Rational::backend_division_algorithm(&limbs(129), &limbs(64)),
+            BackendDivisionAlgorithm::KnuthBasecase
+        );
+        assert_eq!(
+            Rational::backend_division_algorithm(&limbs(128), &limbs(65)),
+            BackendDivisionAlgorithm::KnuthBasecase
+        );
+        for dividend in [limbs(128) << 1_usize, limbs(129)] {
+            assert_eq!(
+                Rational::backend_division_algorithm(&dividend, &limbs(65)),
+                BackendDivisionAlgorithm::BurnikelZiegler
+            );
+        }
+        let normalized = &limbs(65) << (usize::BITS - 1);
+        assert_eq!(
+            Rational::backend_division_algorithm(&(limbs(129) - 1_u8), &normalized),
             BackendDivisionAlgorithm::KnuthBasecase
         );
     }
@@ -2155,13 +2165,11 @@ mod tests {
         );
     }
 
-    /// Pin the non-power-of-two conversion boundary in num-bigint 0.4.6.
-    /// Include both sides of the former 32-limb trace boundary and the
-    /// actual 64-limb boundary. The labels classify sizes only.
+    /// Pin the inclusive 32-limb crossover and keep the wider fixtures.
     #[test]
     fn backend_radix_classifier_matches_locked_num_bigint_threshold() {
         for limbs in [31, 32, 63, 64, 65] {
-            let expected = if limbs < 64 {
+            let expected = if limbs < 32 {
                 BackendRadixOutputAlgorithm::RepeatedSingleLimbDivision
             } else {
                 BackendRadixOutputAlgorithm::DivideAndConquer
@@ -2300,17 +2308,11 @@ mod tests {
         );
     }
 
-    /// Require reduction labels while constructing three exact rational fixtures.
-    ///
-    /// Checks the values of a one-limb cancellation and a shared-factor 3/5 case;
-    /// a wider shared-factor construction is only required to succeed. Across the
-    /// whole recording, reduction-numerator must report at least one single-limb
-    /// and at least two Knuth-basecase events. These are lower bounds on local labels,
-    /// not exact total work, an assertion of every result's canonical parts, or
-    /// instrumentation inside the backend division implementation.
+    /// Check exact cancellation and count one single-limb, two Knuth
+    /// and one Burnikel–Ziegler numerator reduction in the same scope.
     #[cfg(feature = "dispatch-trace")]
     #[test]
-    fn exact_reduction_traces_single_limb_and_small_and_large_knuth_division() {
+    fn exact_reduction_traces_backend_divisions() {
         crate::dispatch_trace::reset();
         crate::dispatch_trace::with_recording(|| {
             let single_limb_numerator = magnitude_with_backend_limbs(10) * 3_u8;
@@ -2333,64 +2335,52 @@ mod tests {
                 Rational::fraction(3, 5).unwrap()
             );
 
-            let wide_common = magnitude_with_backend_limbs(65) + 1_u8;
-            let wide_factor = magnitude_with_backend_limbs(65) + 2_u8;
-            let _ = Rational::from_bigint_fraction(
-                BigInt::from(&wide_common * &wide_factor),
-                &wide_common * 3_u8,
-            )
-            .unwrap();
+            for width in [64, 65] {
+                let wide_common = magnitude_with_backend_limbs(width) + 1_u8;
+                let wide_factor = magnitude_with_backend_limbs(width) + 2_u8;
+                let reduced = Rational::from_bigint_fraction(
+                    BigInt::from(&wide_common * &wide_factor),
+                    &wide_common * 3_u8,
+                )
+                .unwrap();
+                // The power of two has an even exponent, so the factor
+                // is divisible by three and the entire denominator cancels.
+                assert_eq!(reduced.numerator() * 3_u8, wide_factor);
+                assert!(reduced.is_integer());
+            }
         });
         let trace = crate::dispatch_trace::take_trace();
-        assert!(
-            trace.path_count(
-                "rational_algorithm",
-                "reduction-numerator",
-                "backend-single-limb"
-            )
-                >= 1
-        );
-        assert!(
-            trace.path_count(
-                "rational_algorithm",
-                "reduction-numerator",
-                "backend-knuth-basecase"
-            )
-                >= 2
-        );
+        let count = |path| trace.path_count("rational_algorithm", "reduction-numerator", path);
+        assert_eq!(count("backend-single-limb"), 1);
+        assert_eq!(count("backend-knuth-basecase"), 2);
+        assert_eq!(count("backend-burnikel-ziegler"), 1);
     }
 
-    /// Check a nonintegral fractional part and one local remainder-dispatch label.
-    ///
-    /// Builds a wide positive rational before recording, then calls fract within
-    /// the scope and requires it not to be an integer. Exactly one exact-fractional-
-    /// remainder/backend-knuth-basecase event must be recorded. This fixture does
-    /// not independently compare the fractional numerator/denominator or trace the
-    /// construction work performed before the recording scope.
+    /// Both normalized division families leave exactly 17 over the
+    /// original denominator. Each fraction emits one remainder label.
     #[cfg(feature = "dispatch-trace")]
     #[test]
     fn exact_fractional_remainder_traces_backend_division() {
-        let denominator = magnitude_with_backend_limbs(65) + 3_u8;
-        let numerator = (&denominator << (64 * usize::BITS as usize)) + 17_u8;
-        let value = Rational::from_bigint_fraction(BigInt::from(numerator), denominator).unwrap();
-        crate::dispatch_trace::reset();
-        crate::dispatch_trace::with_recording(|| {
-            assert!(!value.fract().is_integer());
-        });
-        assert_eq!(
-            crate::dispatch_trace::take_trace().path_count(
-                "rational_algorithm",
-                "exact-fractional-remainder",
-                "backend-knuth-basecase"
-            ),
-            1
-        );
+        for (width, label) in [(64, "backend-knuth-basecase"), (65, "backend-burnikel-ziegler")] {
+            let denominator = magnitude_with_backend_limbs(width) + 3_u8;
+            let numerator = (&denominator << (64 * usize::BITS as usize)) + 17_u8;
+            let value = Rational::from_bigint_fraction(BigInt::from(numerator), denominator.clone()).unwrap();
+            crate::dispatch_trace::reset();
+            crate::dispatch_trace::with_recording(|| {
+                let part = value.fract();
+                assert!(!part.is_integer());
+                assert_eq!(part.numerator(), &BigUint::from(17_u8));
+                assert_eq!(part.denominator(), &denominator);
+            });
+            let trace = crate::dispatch_trace::take_trace();
+            assert_eq!(trace.path_count("rational_algorithm", "exact-fractional-remainder", label), 1);
+            assert_eq!(trace.operation_count("rational_algorithm", "exact-fractional-remainder"), 1);
+        }
     }
 
-    /// Record both the original 32-limb integer and the 64-limb crossover.
-    /// The small integer and original fixture each take repeated division.
-    /// Only the added case needs large-base conversion. Keep the parse
-    /// round trip and truncated four-place representation of 1/7.
+    /// Keep the parse round trip and truncated four-place output of
+    /// 1/7. Two short integers use repeated division and the 32- and
+    /// 64-limb integers each use large-base conversion.
     #[cfg(feature = "dispatch-trace")]
     #[test]
     fn radix_conversion_paths_are_traced_at_backend_crossover() {
@@ -2398,6 +2388,9 @@ mod tests {
             Plus,
             magnitude_with_backend_limbs(32) + 17_u8,
         ));
+        let below = magnitude_with_backend_limbs(31) + 17_u8;
+        let below_decimal = below.to_string();
+        let below = Rational::from_bigint(BigInt::from(below));
         let large_decimal = large.to_string();
         let crossover = magnitude_with_backend_limbs(64) + 17_u8;
         let expected = crossover.to_string();
@@ -2406,6 +2399,7 @@ mod tests {
         crate::dispatch_trace::reset();
         crate::dispatch_trace::with_recording(|| {
             assert_eq!(Rational::new(17).to_string(), "17");
+            assert_eq!(below.to_string(), below_decimal);
             assert_eq!(large.to_string(), large_decimal);
             assert_eq!(crossover.to_string(), expected);
             assert_eq!(large_decimal.parse::<Rational>().unwrap(), large);
@@ -2426,7 +2420,7 @@ mod tests {
                 "binary-to-radix",
                 "backend-divide-and-conquer"
             ),
-            1
+            2
         );
         assert_eq!(
             trace.path_count(
@@ -2446,18 +2440,20 @@ mod tests {
         );
     }
 
-    /// Classify the actual decimal components. A 64-limb numerator divided
-    /// by a 63-limb denominator can print as three small integers. Conversely,
-    /// a wide whole part or a wide denominator must be counted exactly once.
+    /// Classify each printed component. Across the 32-limb crossover a
+    /// wide numerator can print as three small integers. Also exercise
+    /// the original 64/63-limb case where the denominator stays wide.
     #[cfg(feature = "dispatch-trace")]
     #[test]
     fn radix_trace_follows_the_printed_fraction_parts() {
         use crate::dispatch_trace::{reset, take_trace, with_recording};
         let wide = magnitude_with_backend_limbs(64);
         let narrow = magnitude_with_backend_limbs(63);
+        let short = magnitude_with_backend_limbs(31);
         let whole = BigUint::one() << usize::BITS;
         for (n, d, expected, small, large) in [
-            (&wide + 1_u8, narrow.clone(), format!("{whole} 1/{narrow}"), 3, 0),
+            (magnitude_with_backend_limbs(32) + 1_u8, short.clone(), format!("{whole} 1/{short}"), 3, 0),
+            (&wide + 1_u8, narrow.clone(), format!("{whole} 1/{narrow}"), 2, 1),
             (&wide * 3_u8 + 1_u8, BigUint::from(3_u8), format!("{wide} 1/3"), 2, 1),
             (BigUint::one(), wide.clone(), format!("1/{wide}"), 1, 1),
         ] {
@@ -2976,6 +2972,35 @@ mod tests {
             "lehmer-leading-limb",
         ] {
             assert_eq!(trace.path_count("rational_algorithm", "gcd", path), 1);
+        }
+    }
+
+    /// Check the head certificate against constructed Euclidean identities.
+    /// At exact multiples and either adjacent integer the discarded bits can
+    /// decide the quotient. Full remainders must still respect both bounds.
+    #[test]
+    fn gcd_head_quotient_boundaries() {
+        let limit = 64 * usize::BITS as usize;
+        for bits in [limit, limit + 1, 2 * limit + 5, 262_144] {
+            let divisor = (BigUint::one() << (bits - 1)) + 37_u8;
+            let half = &divisor >> 1_usize;
+            for q in [1_u64, 2, 17, 1 << 62, (1 << 62) + 1, u64::MAX] {
+                let multiple = &divisor * q;
+                for r in [BigUint::ZERO, BigUint::one(), half.clone(), &divisor - 1_u8] {
+                    let dividend = &multiple + &r;
+                    let head = Rational::gcd_head_quotient(&dividend, &divisor);
+                    if bits <= limit || q == u64::MAX || r.is_zero() {
+                        assert_eq!(head, None);
+                    } else if r == half {
+                        // Half the divisor contributes exactly 2^62 to A-qB.
+                        assert_eq!(head, (q <= 1 << 62).then_some(q));
+                    }
+                    if let Some(certified) = head {
+                        assert_eq!(certified, q);
+                    }
+                    assert_eq!(Rational::gcd_remainder(&dividend, &divisor), r);
+                }
+            }
         }
     }
 

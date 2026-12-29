@@ -276,7 +276,9 @@ fn recursive_quotient_storage() {
     let image = crate::curve_point::RationalPointImage2::construct(&a, &map, &CurveContext::STRICT)
         .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        for (source, expected, weight, products) in [(&a, -148, 3, 13), (&image, 458, 9, 39)] {
+        for (source, expected, weight, products, rows) in
+            [(&a, -148, 3, 13, 7), (&image, 458, 9, 39, 17)]
+        {
             let query = || recursive_rational_value(source, &n, &w, &policy);
             after_denial(|| {
                 assert!(matches!(
@@ -286,6 +288,24 @@ fn recursive_quotient_storage() {
                     ))
                 ))
             });
+            // The source row and three power tables per polynomial all
+            // request four words. The mapped point adds one source and
+            // three polynomials. Refusing this layout used to abort in
+            // scalar addition when a single digit needed a vector.
+            assert_eq!(
+                matching_rows::<usize>(4, || {
+                    decided_ok(query()).unwrap();
+                }),
+                rows
+            );
+            for skip in 0..rows {
+                assert!(matches!(
+                    refuse_matching_row::<usize, _>(4, skip, query),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+            }
             let value = check_rational_dispatch((0, products), || {
                 let v = decided_ok(query()).unwrap();
                 assert_eq!(decided_ok(v.numerator.sign(&policy)), RealSign::Positive);

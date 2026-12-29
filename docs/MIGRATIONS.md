@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Single-digit storage and dispatch traces (2026-12-29)
+
+Resolve Hyperreal with `num-bigint` 0.4.8 or later in the 0.4 series.
+The repository locks 0.4.8. Downstream trace readers should recognize
+`backend-burnikel-ziegler` for large normalized divisions. Count
+`backend-divide-and-conquer` from 32 native limbs for each displayed
+decimal magnitude. The [algorithm ledger](../crates/hyperreal/ALGORITHM_PARITY.md)
+explains both cutoffs.
+
+Use `reduce_backend_burnikel_ziegler_cold` and
+`exact_remainder_burnikel_ziegler` for the two large division cases
+in `scalar_micro`. Select `radix_format_large_integer` for the
+32-limb crossover and `radix_format_64_limbs` for the wider input.
+Historical measurements retain their original backend names.
+
 ## Fallible bivariate composition (2026-12-29)
 
 Use `bivariate_compose(&equation, &x, &y)?` in callers that can

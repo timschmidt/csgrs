@@ -750,16 +750,16 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Reduces a fresh wide fraction through normalized Knuth basecase division.",
             },
             BenchDoc {
-                name: "reduce_backend_large_knuth_cold",
-                description: "Reduces a fresh 129-limb numerator by a 65-limb exact divisor through normalized Knuth division.",
+                name: "reduce_backend_burnikel_ziegler_cold",
+                description: "Reduces a fresh 129-limb numerator by a 65-limb exact divisor through Burnikel–Ziegler division.",
             },
             BenchDoc {
                 name: "reduce_fixed_512_coprime_cold",
                 description: "Reduces fresh balanced 512-bit operands through the fixed-limb rational-operation GCD.",
             },
             BenchDoc {
-                name: "exact_remainder_large_knuth",
-                description: "Computes a wide rational fractional remainder through the traced normalized Knuth backend.",
+                name: "exact_remainder_burnikel_ziegler",
+                description: "Computes a wide rational fractional remainder through the traced Burnikel–Ziegler backend.",
             },
             BenchDoc {
                 name: "division_trivial_small_quotient",
@@ -931,11 +931,11 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             },
             BenchDoc {
                 name: "radix_format_large_integer",
-                description: "Formats a 32-limb integer below the locked backend's large-base threshold.",
+                description: "Formats a 32-limb integer at the locked backend's large-base threshold.",
             },
             BenchDoc {
-                name: "radix_format_large_base_boundary",
-                description: "Formats a 64-limb integer at the locked backend's large-base threshold.",
+                name: "radix_format_64_limbs",
+                description: "Formats a 64-limb integer above the locked backend's large-base threshold.",
             },
             BenchDoc {
                 name: "radix_parse_short_decimal",
@@ -2460,14 +2460,14 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         )
     });
 
-    let large_knuth_common = (BigUint::from(1_u8) << (64 * usize::BITS as usize)) + 1_u8;
-    let large_knuth_factor = (BigUint::from(1_u8) << (64 * usize::BITS as usize)) + 2_u8;
-    group.bench_function("reduce_backend_large_knuth_cold", |b| {
+    let burnikel_ziegler_common = (BigUint::from(1_u8) << (64 * usize::BITS as usize)) + 1_u8;
+    let burnikel_ziegler_factor = (BigUint::from(1_u8) << (64 * usize::BITS as usize)) + 2_u8;
+    group.bench_function("reduce_backend_burnikel_ziegler_cold", |b| {
         b.iter_batched(
             || {
                 (
-                    &large_knuth_common * &large_knuth_factor,
-                    &large_knuth_common * 3_u8,
+                    &burnikel_ziegler_common * &burnikel_ziegler_factor,
+                    &burnikel_ziegler_common * 3_u8,
                 )
             },
             |(numerator, denominator)| {
@@ -2498,7 +2498,7 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
     let remainder_rational =
         Rational::from_bigint_fraction(BigInt::from(remainder_numerator), remainder_denominator)
             .unwrap();
-    group.bench_function("exact_remainder_large_knuth", |b| {
+    group.bench_function("exact_remainder_burnikel_ziegler", |b| {
         b.iter(|| black_box(black_box(&remainder_rational).fract()))
     });
 
@@ -2751,7 +2751,7 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
     group.bench_function("radix_format_large_integer", |b| {
         b.iter(|| black_box(format!("{}", black_box(&large_radix))))
     });
-    group.bench_function("radix_format_large_base_boundary", |b| {
+    group.bench_function("radix_format_64_limbs", |b| {
         b.iter(|| black_box(format!("{}", black_box(&boundary_radix))))
     });
     group.bench_function("radix_parse_short_decimal", |b| {

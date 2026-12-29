@@ -14,6 +14,63 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Single-digit storage and wide quotients (29 December 2026)
+
+Keep inline single-digit integers. In the [allocation replay](rustdoc-audit.md#single-digit-storage-and-wide-quotients-29-december-2026)
+against `24c1e413a`, refusing a four-word buffer could abort the
+process during a scalar sum on both native and WASI builds. All
+matching requests in the cubic fixture now come from checked rows.
+Larger integers and shared scalar owners can still allocate infallibly.
+
+The earlier backend-only trial lost performance on wide GCDs.
+For ordered positive operands with a divisor wider than 64 native
+limbs and a bit-length difference at most 63, use leading bits
+to prove the short quotient when possible. Otherwise retain full
+division. The divisor head B has 64 bits and the dividend head A
+has at most 127 after the same shift. For q = ⌊A/B⌋ the test
+A − qB ≥ q puts the full ratio between q inclusive and q+1
+exclusive. Both Euclidean reduction and the recursive candidate
+use this proof. The selected GCD family is unchanged.
+
+Repeated both `scalar_micro` magnitude generators in standalone
+release binaries. Each column gives the median of 12 processes on
+shared CPU 4 in milliseconds, with build order reversed each round.
+Each cell lists recursive half-GCD followed by Lehmer. Inputs were
+prepared before timing. All three builds returned the same GCDs.
+These measurements cover one deterministic pair per width.
+
+| Bits | Parent, 0.4.6 | Parent, 0.4.8 | Revised, 0.4.8 |
+| ---: | ---: | ---: | ---: |
+| 8,192 | 0.797 / 0.707 | 0.825 / 0.725 | 0.744 / 0.634 |
+| 16,384 | 6.837 / 2.016 | 7.094 / 3.153 | 5.642 / 1.639 |
+| 65,536 | 24.514 / 21.262 | 30.565 / 49.697 | 22.508 / 14.254 |
+| 262,144 | 714.434 / 298.452 | 2,809.099 / 920.865 | 240.928 / 193.626 |
+
+The six extruded L cuts in `successive_operations` used 15,510
+allocation calls and 3,266,723 requested bytes, down from 19,300
+and 3,377,227. Maximum per-step peak growth fell from 180,378 to
+178,826 bytes. Each step remained certified and manifold with the
+same recorded geometry counts and complexity. These summaries
+alone cannot certify equality of the sets. The development executable
+grew from 24,041,832 to 24,158,048 bytes. Text grew by 98,456 bytes.
+No shipped binary measurement is inferred.
+
+The median paired change in summed step time was **+3.84%, +4.17%,
++4.57% and +4.05%** across 120, 240, 480 and 240 alternating pairs.
+The first series used CPU 3 and the others CPU 4. The last series
+ran after the concurrent builds and took 21.564 versus 22.441 ms
+by separate medians. Retain the storage repair and revisit small
+operand costs before release. Keep the wide GCD and geometry
+measurements separate.
+
+The [scalar catalogue](../../crates/hyperreal/benchmarks.md#scalar_micro)
+records mean times and 95% intervals for the two recursive division
+cases and the 32- and 64-limb decimal outputs. Criterion used 30
+samples, a 0.5 s warmup and a one-second target on shared CPU 4.
+The archive includes the new GMP/MPFR comparisons. Only the
+polynomial sign and rounded binary64 value are compared on their
+respective exact dyadic fixtures.
+
 ### Positive generator lookup (28 December 2026)
 
 At `3f0947739`, refusing the last comparison row for a tower already

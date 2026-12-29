@@ -3,7 +3,7 @@
 This file is the coverage ledger for Hyperreal's exact-rational algorithm
 dispatch. The authoritative taxonomy is GNU MP 6.3.0's
 [Algorithms](https://gmplib.org/manual/Algorithms) chapter. “Backend” below
-means the locked `num-bigint` 0.4.6 dependency; “rational” means specialization
+means the locked `num-bigint` 0.4.8 dependency. “Rational” means specialization
 owned by Hyperreal before or after a magnitude operation.
 
 Parity here means that an operation applicable to Hyperreal's public numeric
@@ -24,11 +24,18 @@ A division label does not validate the divisor or observe a remainder
 shortcut. See the [classifiers](src/rational/arithmetic/algorithm_dispatch.rs)
 and [boundary tests](src/rational/arithmetic/tests.rs).
 
-For decimal output, the 64-limb threshold is inclusive. Classify the
-integer or each displayed fraction component separately. For example,
-an improper fraction can have a 64-limb numerator while the whole part,
-remainder and denominator all fit below 64 limbs. Earlier traces used
-32 limbs and classified the input numerator. Alternate fractional decimal
+For division, shifting both operands to put the divisor’s leading bit
+at the top of a limb can add a dividend limb. The recursive algorithm
+needs more than 128 dividend limbs and more than 64 divisor limbs
+after that shift. Within GCD, a separate shortcut uses an exact short
+quotient only when bounds on both discarded tails agree. See the
+[three-build comparison](../../docs/research/feature-tradeoffs.md#single-digit-storage-and-wide-quotients-29-december-2026)
+for the cost of enabling the backend without that check.
+
+For decimal output, the 32-limb threshold is inclusive. Classify the
+integer or each displayed fraction component separately. An improper
+fraction can have a 32-limb numerator while the whole part, remainder
+and denominator all fit below 32 limbs. Alternate fractional decimal
 output has a separate long-division event. These counts do not measure
 the operations inside a conversion or guarantee that a sink accepted it.
 
@@ -54,10 +61,10 @@ to verify that each row actually executes.
 | Multiplication: unbalanced | rational dyadic/general cancellation plus backend half-Karatsuba | `dyadic-general-cross-cancel`, `backend-half-karatsuba` | cross-cancel tests and benches | Covered |
 | Division: single limb | backend single-limb division | `backend-single-limb` | classifier and path tests; cold exact-reduction bench | Covered |
 | Division: basecase | backend normalized Knuth Algorithm D | `backend-knuth-basecase` | classifier and path tests; cold exact-reduction bench | Covered |
-| Division: divide and conquer | production retains normalized Knuth division; a temporary `num-bigint` 0.4.8 Burnikel–Ziegler upgrade was rejected after materially regressing the measured GCD workload | production `backend-knuth-basecase` | locked-backend classifier/path tests; at 262K bits the 0.4.8 upgrade slowed half-GCD from 273.69 ms to 1.237 s and Lehmer from 131.00 ms to 406.32 ms | Partial: benchmark-rejected for release |
-| Division: block-wise Barrett | correct Hyperreal-owned `BigUint` candidate with a reusable reciprocal and overflow-free direct product subtraction; production retains locked normalized Knuth division because Barrett loses all measured shapes | candidate `division-candidate/block-wise-barrett`; production backend paths | differential tests from word divisors through 4,096 bits; one-shot and batch-16 benches at 8,192/1,024 and 65,536/4,096 bits | Partial: benchmark-rejected for dispatch |
-| Division: exact division | rational cross-cancellation, known-divisor reduction, and dyadic shifts | `reduction-*`, backend division subpaths, and `power-of-two-common-factor` reducer stats | rational oracle, cross-cancel/path tests, and single-limb/small/large Knuth reduction benches | Covered |
-| Division: exact remainder | rational fractional remainder delegates to the selected native backend; GCD remainders remain inside their separately traced family | `exact-fractional-remainder/backend-*`; GCD family paths | fractional-remainder path test and wide normalized-Knuth benchmark; parse/format/square tests | Covered |
+| Division: divide and conquer | normalized Burnikel–Ziegler division above both width thresholds | `backend-burnikel-ziegler` | normalization and crossover tests, exact reduction and remainder traces, 129/65-limb benchmarks | Covered |
+| Division: block-wise Barrett | correct Hyperreal-owned `BigUint` candidate with a reusable reciprocal and overflow-free direct product subtraction; production uses the locked backend. The earlier Barrett comparison used 0.4.6 | candidate `division-candidate/block-wise-barrett`; production backend paths | differential tests from word divisors through 4,096 bits; one-shot and batch-16 benches at 8,192/1,024 and 65,536/4,096 bits | Partial: benchmark-rejected for dispatch |
+| Division: exact division | rational cross-cancellation, known-divisor reduction, and dyadic shifts | `reduction-*`, backend division subpaths, and `power-of-two-common-factor` reducer stats | rational oracle, cross-cancel/path tests, and single-limb, Knuth and Burnikel–Ziegler reduction benchmarks | Covered |
+| Division: exact remainder | rational fractional remainder delegates to the selected native backend; GCD remainders remain inside their separately traced family | `exact-fractional-remainder/backend-*`; GCD family paths | fractional-remainder path test and wide Burnikel–Ziegler benchmark; parse/format/square tests | Covered |
 | Division: small quotient | comparisons and backend trivial/small-quotient exits | `backend-trivial-or-small-quotient` | classifier test and wide zero-quotient benchmark | Covered |
 | GCD: binary | tuned `u64`/`u128` Stein reducer | `rational_algorithm/gcd/binary-word` | randomized word-GCD oracle test | Covered |
 | GCD: Lehmer | leading-limb quotient batching for balanced magnitudes at and above three 64-bit limbs | `lehmer-leading-limb` | differential/path tests and paired 192/512/1,024/4,096-bit crossover benches | Covered |
@@ -70,7 +77,7 @@ to verify that each row actually executes.
 | Root: nth root | backend Newton root with exact power verification | `newton-nth-root` | exact/non-exact root tests; comparison bench | Covered |
 | Root: perfect square | mod-64/mod-63 rejection followed by exact square verification | `mod64-reject`, `mod63-reject`, `newton-square-root` | square extraction tests | Covered |
 | Root: perfect power | general prime-degree discovery narrowed by small-factor multiplicity gcd, plus exact fixed-degree extraction | `factor-multiplicity-reject`, `prime-root-candidate`, `prime-root-exact` | definition/path tests and measured reject/general/fixed-degree benches | Covered |
-| Radix: binary to radix | decimal magnitudes use repeated single-limb division below 64 limbs and large-base subdivision from 64 limbs. Alternate fractional decimals use exact digit division | `binary-to-radix/*` | 31/32/63/64/65-limb tests, mixed-fraction traces and 16/32/64-limb benchmark fixtures | Covered |
+| Radix: binary to radix | decimal magnitudes use repeated single-limb division below 32 limbs and large-base subdivision from 32 limbs. Alternate fractional decimals use exact digit division | `binary-to-radix/*` | 31/32/63/64/65-limb tests, mixed-fraction traces and 16/32/64-limb benchmark fixtures | Covered |
 | Radix: radix to binary | backend chunked multiply-add below 8,192 digits and a cached-power divide-and-conquer product tree above it | `backend-chunked-multiply-add`, `divide-conquer-product-tree` | correctness/path tests and paired 10,240/20,480-digit crossover benches | Covered |
 | Prime testing | outside Hyperreal's rational/real API | — | — | Not applicable |
 | Factorial, binomial, Fibonacci, Lucas | only derived statistical helpers need small fixed cases; no public integer sequence API | — | — | Not applicable |

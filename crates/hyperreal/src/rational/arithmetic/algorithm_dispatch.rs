@@ -2,7 +2,7 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 /// Diagnostic multiplication label inferred from the original operand widths.
 ///
-/// The thresholds mirror num-bigint 0.4.6's four-family schedule, but the locked
+/// The thresholds mirror num-bigint 0.4.8's four-family schedule, but the locked
 /// backend strips low zero limbs before choosing its full-product kernel and has
 /// separate zero/scalar exits. This classifier does neither, so its label is not
 /// proof of the actual backend path. Rational-level cancellation and Hyperreal's
@@ -62,23 +62,25 @@ enum BackendDivisionAlgorithm {
     SingleLimb,
     /// Dividend exceeds a multi-limb divisor; predicts normalized Knuth division without observing backend execution.
     KnuthBasecase,
+    /// Normalization leaves more than 128 dividend limbs and more than 64 divisor limbs.
+    BurnikelZiegler,
 }
 
 #[cfg(any(feature = "dispatch-trace", test))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 /// Size-only diagnostic for magnitude-to-text work, not an exact conversion-path report.
 ///
-/// Predict the large-base branch of num-bigint 0.4.6 for each decimal
-/// magnitude in integer or fraction output. The backend switches at 64
+/// Predict the large-base branch of num-bigint 0.4.8 for each decimal
+/// magnitude in integer or fraction output. The backend switches at 32
 /// native-word limbs. This does not model power-of-two radices, the zero
 /// shortcut or whether the output sink accepts every component.
 ///
 /// Available for tracing or tests. Derived Clone/Copy duplicate the tag, Debug
 /// prints its name and Eq/PartialEq compare tags, without validating formatted output.
 enum BackendRadixOutputAlgorithm {
-    /// Below the 64-limb threshold, including zero.
+    /// Below the 32-limb threshold, including zero.
     RepeatedSingleLimbDivision,
-    /// At least 64 native-word limbs, eligible for large-base subdivision.
+    /// At least 32 native-word limbs, eligible for large-base subdivision.
     DivideAndConquer,
 }
 
@@ -103,6 +105,7 @@ impl BackendDivisionAlgorithm {
             Self::TrivialOrSmallQuotient => "backend-trivial-or-small-quotient",
             Self::SingleLimb => "backend-single-limb",
             Self::KnuthBasecase => "backend-knuth-basecase",
+            Self::BurnikelZiegler => "backend-burnikel-ziegler",
         }
     }
 }
@@ -120,7 +123,7 @@ impl Rational {
     #[inline]
     /// Count native-word limbs as ceil(bits(value)/usize::BITS), with zero yielding zero.
     ///
-    /// Matches num-bigint 0.4.6's digit width on 32/64-bit pointer targets. The count
+    /// Matches num-bigint 0.4.8's digit width on 32/64-bit pointer targets. The count
     /// includes low zero limbs and does not model any backend trimming; it is not an
     /// allocation or temporary-memory measurement. Conversion to usize uses expect.
     /// Available for dispatch tracing or unit tests.
@@ -166,8 +169,10 @@ impl Rational {
     ///
     /// Compute divisor width first, then test dividend<divisor, zero dividend and
     /// equality in that short-circuit order. A hit yields TrivialOrSmallQuotient;
-    /// otherwise <=1 divisor limb yields SingleLimb and larger divisors yield
-    /// KnuthBasecase. No division or nonzero-divisor validation is performed: 0/0
+    /// otherwise <=1 divisor limb yields SingleLimb. Multi-limb division
+    /// normalizes the divisor by shifting both operands left. Only the
+    /// dividend can gain a limb. Predict Burnikel–Ziegler above both
+    /// normalized thresholds and Knuth otherwise. No division occurs. Zero over zero
     /// classifies as trivial and positive/0 as single-limb. Backend one-limb and u32
     /// remainder shortcuts have different ordering, so the label can differ from the
     /// executed kernel even on valid input.
@@ -176,22 +181,28 @@ impl Rational {
         divisor: &BigUint,
     ) -> BackendDivisionAlgorithm {
         let divisor_limbs = Self::backend_limb_count(divisor);
+        let limb_bits = u64::from(usize::BITS);
+        let shift = (limb_bits - divisor.bits() % limb_bits) % limb_bits;
         if dividend < divisor || dividend.is_zero() || dividend == divisor {
             BackendDivisionAlgorithm::TrivialOrSmallQuotient
         } else if divisor_limbs <= 1 {
             BackendDivisionAlgorithm::SingleLimb
+        } else if divisor_limbs > 64
+            && dividend.bits().saturating_add(shift) > 128 * limb_bits
+        {
+            BackendDivisionAlgorithm::BurnikelZiegler
         } else {
             BackendDivisionAlgorithm::KnuthBasecase
         }
     }
 
     #[cfg(any(feature = "dispatch-trace", test))]
-    /// Predict the large-base step in num-bigint 0.4.6 to_radix_digits_le
+    /// Predict the large-base step in num-bigint 0.4.8 to_radix_digits_le
     /// from the canonical magnitude's limb count. Decimal formatting selects
-    /// this step at 64 limbs or more. This diagnostic neither formats the
+    /// this step at 32 limbs or more. This diagnostic neither formats the
     /// number nor counts divisions inside the conversion.
     fn backend_radix_output_algorithm(value: &BigUint) -> BackendRadixOutputAlgorithm {
-        if Self::backend_limb_count(value) >= 64 {
+        if Self::backend_limb_count(value) >= 32 {
             BackendRadixOutputAlgorithm::DivideAndConquer
         } else {
             BackendRadixOutputAlgorithm::RepeatedSingleLimbDivision

@@ -214,6 +214,11 @@ Low-level approximation kernels and deep expression-tree stress cases.
 
 Microbenchmarks for scalar operations, structural queries, cache hits, and dense exact arithmetic.
 
+The Burnikel–Ziegler rows and 32- and 64-limb formatting rows
+use the [29 December 2026 measurements](../../docs/research/feature-tradeoffs.md#single-digit-storage-and-wide-quotients-29-december-2026)
+with num-bigint 0.4.8. Other timings are historical. The complete
+report below retains the old Knuth labels and measurements.
+
 ### `construction_speed`
 
 Cost of constructing common exact scalar identities and small integers.
@@ -418,9 +423,9 @@ Measures arithmetic candidates and selectors on fixed inputs. Equal bit widths n
 | `rational_algorithm_dispatch_speed/mul_ntt_candidate_4194304_bits` | 328.426 ms | 327.815 ms - 329.071 ms | Runs the Rust-native NTT/CRT candidate on balanced 4,194,304-bit operands. |
 | `rational_algorithm_dispatch_speed/reduce_backend_single_limb_cold` | 136.07 ns | 135.69 ns - 136.56 ns | Reduces a fresh wide fraction by a single-limb exact divisor. |
 | `rational_algorithm_dispatch_speed/reduce_backend_knuth_cold` | 755.92 ns | 752.29 ns - 759.89 ns | Reduces a fresh wide fraction through normalized Knuth basecase division. |
-| `rational_algorithm_dispatch_speed/reduce_backend_large_knuth_cold` | 10.482 us | 10.424 us - 10.551 us | Reduces a fresh 129-limb numerator by a 65-limb exact divisor through normalized Knuth division. |
+| `rational_algorithm_dispatch_speed/reduce_backend_burnikel_ziegler_cold` | 27.958 us | 27.945 us - 27.973 us | Reduces a fresh 129-limb numerator by a 65-limb exact divisor through Burnikel–Ziegler division. |
 | `rational_algorithm_dispatch_speed/reduce_fixed_512_coprime_cold` | 2.812 us | 2.789 us - 2.838 us | Reduces fresh balanced 512-bit operands through the fixed-limb rational-operation GCD. |
-| `rational_algorithm_dispatch_speed/exact_remainder_large_knuth` | 5.093 us | 5.074 us - 5.114 us | Computes a wide rational fractional remainder through the traced normalized Knuth backend. |
+| `rational_algorithm_dispatch_speed/exact_remainder_burnikel_ziegler` | 1.713 us | 1.711 us - 1.715 us | Computes a wide rational fractional remainder through the traced Burnikel–Ziegler backend. |
 | `rational_algorithm_dispatch_speed/division_trivial_small_quotient` | 83.35 ns | 82.72 ns - 84.06 ns | Exercises the backend's zero-quotient magnitude division exit on wide operands. |
 | `rational_algorithm_dispatch_speed/gcd_selected_128_bits` | 129.68 ns | 129.35 ns - 130.07 ns | Runs selected magnitude GCD on an ascending balanced two-limb pair. |
 | `rational_algorithm_dispatch_speed/gcd_euclidean_128_bits` | 5.589 us | 5.542 us - 5.640 us | Runs the full-width Euclidean baseline on the same 128-bit pair. |
@@ -463,7 +468,8 @@ Measures arithmetic candidates and selectors on fixed inputs. Equal bit widths n
 | `rational_algorithm_dispatch_speed/perfect_power_fixed_seventh` | 208.53 ns | 207.88 ns - 209.30 ns | Checks the same value when the seventh-root degree is already known. |
 | `rational_algorithm_dispatch_speed/perfect_power_unfactored_reject` | 3.273 us | 3.264 us - 3.283 us | Rejects mismatched seventh- and fifth-power rational components beyond the trial table. |
 | `rational_algorithm_dispatch_speed/radix_format_small_integer` | 948.97 ns | 941.01 ns - 958.28 ns | Formats a 16-limb integer using repeated single-limb radix division. |
-| `rational_algorithm_dispatch_speed/radix_format_large_integer` | 2.996 us | 2.989 us - 3.004 us | Formats a 32-limb integer below the locked backend's large-base threshold. |
+| `rational_algorithm_dispatch_speed/radix_format_large_integer` | 17.835 us | 16.854 us - 18.787 us | Formats a 32-limb integer at the locked backend’s large-base threshold. |
+| `rational_algorithm_dispatch_speed/radix_format_64_limbs` | 32.813 us | 32.701 us - 33.010 us | Formats a 64-limb integer above the locked backend’s large-base threshold. |
 | `rational_algorithm_dispatch_speed/radix_parse_short_decimal` | 81.78 ns | 81.55 ns - 82.05 ns | Parses a short exact decimal through the checked word-sized path. |
 | `rational_algorithm_dispatch_speed/radix_parse_short_scientific` | 75.44 ns | 75.35 ns - 75.54 ns | Parses a representative file-I/O scientific literal through the checked word-sized path. |
 | `rational_algorithm_dispatch_speed/radix_parse_wide_scientific` | 42.858 us | 42.796 us - 42.966 us | Parses a 5,120-digit significand with a negative decimal exponent exactly. |

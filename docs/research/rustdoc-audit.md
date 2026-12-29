@@ -66231,6 +66231,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Constant operand replay, common degrees and power storage](rustdoc-audit.part-6.md#shared-point-sources-and-degree-scans-29-december-2026)
 
+## Single-digit storage and wide quotients (29 December 2026)
+
+[Inline integers, exact short quotients and benchmark coverage](rustdoc-audit.part-6.md#single-digit-storage-and-wide-quotients-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66971,10 +66975,11 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [shared point sources](#shared-point-sources-and-degree-scans-29-december-2026)
-into scalar storage in `Rational::biguint_from_word` and its
-callers. Preserve the native and WASI allocation refusals in
-the archive. Check selected point cloning and recursive
+Follow [single-digit storage](#single-digit-storage-and-wide-quotients-29-december-2026)
+into the small arithmetic costs of the six extruded L cuts.
+Profile the new backend against both builds and recheck the
+allocation refusals. Follow multiple-digit growth and shared scalar
+owner failure separately. Check selected point cloning and recursive
 fallbacks in transformed and reconstructed boundaries.
 Revisit short unscoped batches against both [measured versions](#winding-cancellation-and-major-arcs-29-december-2026).
 Preserve the cancellation and storage witnesses.
