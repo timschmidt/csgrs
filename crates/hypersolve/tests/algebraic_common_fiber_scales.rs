@@ -118,7 +118,7 @@ fn composed_scaled_quintic(delta: Real) -> BivariatePolynomial {
     ]);
     let x = BivariatePolynomial::new(vec![vec![], vec![s.clone()]]);
     let y = BivariatePolynomial::new(vec![vec![0.into(), s]]);
-    bivariate_compose(&world, &x, &y)
+    bivariate_compose(&world, &x, &y).unwrap()
 }
 
 /// Count distinct common ordinates in the negative test interval at the retained quintic abscissa.

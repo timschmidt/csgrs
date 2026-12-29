@@ -1,8 +1,18 @@
-//! Rational queries dispatch through the original joint point authority.
+//! Evaluate rational queries in the original joint point field.
+//!
+//! Alignment and similarity pullback preserve denominator guards. Failure
+//! to reserve a coefficient row or grid blocks that construction. Scalar
+//! payloads, shared point owners and nested solvers have separate costs.
 
 use super::*;
-use hypersolve::bivariate_arithmetic::{
-    bivariate_add, bivariate_compose, bivariate_multiply, bivariate_scale, bivariate_subtract,
+use crate::storage::{affine_grid, coordinate_grid, copy_bivariate, first_variable};
+use hypersolve::bivariate_arithmetic::{bivariate_compose, bivariate_scale};
+
+mod arithmetic;
+pub(super) use arithmetic::point_form_linear_combination;
+use arithmetic::{
+    common_coordinates, guarded_quotient, point_form_difference, point_form_dot,
+    point_form_product, projection_difference,
 };
 
 /// A rational scalar expression over the two coordinates of one retained point.
@@ -113,7 +123,6 @@ pub(crate) fn point_retains_joint_field(point: &CurvePoint2) -> bool {
 /// itself retains the original denominators, including every pole guard.
 /// A refused grid or row drops the entire pair.
 fn coordinate_queries(source: CurvePoint2) -> Classification<[PointFormSource2; 2]> {
-    use crate::storage::{coordinate_grid, copy_bivariate, first_variable};
     let one = decided!(first_variable(&[Real::one()]));
     let x = decided!(coordinate_grid(crate::Axis2::X));
     let weight = decided!(copy_bivariate(&one));
@@ -217,34 +226,6 @@ pub(crate) fn align_distinct_form_sources(
     )
 }
 
-/// Subtract two source-bound quotients after aligning their points. Equal denominators
-/// are retained once. Other denominators enter the product in the result.
-fn point_form_difference(
-    first: PointFormSource2,
-    second: PointFormSource2,
-    policy: &CurveContext,
-) -> CurveResult<Classification<PointFormSource2>> {
-    Ok(
-        common_point_form_sources(first, second, policy)?.map(|[first, second]| {
-            let (numerator, denominator) = if first.denominator == second.denominator {
-                (
-                    bivariate_subtract(&first.numerator, &second.numerator),
-                    first.denominator,
-                )
-            } else {
-                (
-                    bivariate_subtract(
-                        &bivariate_multiply(&first.numerator, &second.denominator),
-                        &bivariate_multiply(&second.numerator, &first.denominator),
-                    ),
-                    bivariate_multiply(&first.denominator, &second.denominator),
-                )
-            };
-            PointFormSource2::new(first.source, numerator, denominator)
-        }),
-    )
-}
-
 /// Recovers a represented displacement when common-field cancellation makes
 /// both differences constant. This never materializes the original coordinates
 /// or substitutes an enclosure for a nonconstant selected value.
@@ -253,20 +234,11 @@ pub(super) fn common_point_constant_displacement(
     second: &CurvePoint2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<(Real, Real)>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let mut values = [Real::zero(), Real::zero()];
-    for (value, numerator) in values.iter_mut().zip([
-        BivariatePolynomial::new(vec![vec![Real::zero()], vec![Real::one()]]),
-        BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]),
-    ]) {
-        let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-        let difference = decided!(
-            point_form_difference(
-                PointFormSource2::new(first.clone(), numerator.clone(), one.clone()),
-                PointFormSource2::new(second.clone(), numerator, one),
-                policy,
-            )?,
-            Ok
-        );
+    for (value, axis) in values.iter_mut().zip([Axis2::X, Axis2::Y]) {
+        let numerator = decided!(coordinate_grid(axis), Ok);
+        let difference = decided!(projection_difference(first, second, numerator, policy)?, Ok);
         let constant = |polynomial: &BivariatePolynomial| {
             polynomial
                 .coefficients
@@ -303,7 +275,9 @@ pub(super) fn common_point_constant_displacement(
     Ok(Classification::Decided(Some((x, y))))
 }
 
-/// Compares a linear projection before separating correlated point coordinates.
+/// Compare ax + by on two correlated points. Keep the first projection's
+/// denominator guard and the second's even if subtraction yields zero.
+/// A refused coefficient row prevents a decision.
 pub(super) fn common_point_linear_order(
     first: &CurvePoint2,
     second: &CurvePoint2,
@@ -311,16 +285,9 @@ pub(super) fn common_point_linear_order(
     b: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<std::cmp::Ordering>> {
-    let numerator = BivariatePolynomial::new(vec![vec![Real::zero(), b.clone()], vec![a.clone()]]);
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-    let form = decided!(
-        point_form_difference(
-            PointFormSource2::new(first.clone(), numerator.clone(), one.clone()),
-            PointFormSource2::new(second.clone(), numerator, one),
-            policy,
-        )?,
-        Ok
-    );
+    decided!(crate::policy::decided_after_work(()), Ok);
+    let numerator = decided!(affine_grid(a, b, &Real::zero()), Ok);
+    let form = decided!(projection_difference(first, second, numerator, policy)?, Ok);
     Ok(
         point_rational_form_sign(&form.source, &form.numerator, &form.denominator, policy)?.map(
             |sign| match sign {
@@ -339,26 +306,23 @@ pub(super) fn common_point_displacement(
     center: &CurvePoint2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<[PointFormSource2; 2]>> {
-    let coordinate_difference = |numerator: BivariatePolynomial| {
-        let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-        point_form_difference(
-            PointFormSource2::new(point.clone(), numerator.clone(), one.clone()),
-            PointFormSource2::new(center.clone(), numerator, one),
-            policy,
-        )
-    };
+    decided!(crate::policy::decided_after_work(()), Ok);
     let dx = decided!(
-        coordinate_difference(BivariatePolynomial::new(vec![
-            vec![Real::zero()],
-            vec![Real::one()],
-        ]))?,
+        projection_difference(
+            point,
+            center,
+            decided!(coordinate_grid(Axis2::X), Ok),
+            policy
+        )?,
         Ok
     );
     let dy = decided!(
-        coordinate_difference(BivariatePolynomial::new(vec![vec![
-            Real::zero(),
-            Real::one(),
-        ]]))?,
+        projection_difference(
+            point,
+            center,
+            decided!(coordinate_grid(Axis2::Y), Ok),
+            policy
+        )?,
         Ok
     );
     common_point_form_sources(dx, dy, policy)
@@ -376,18 +340,22 @@ pub(super) fn common_point_line_at_coordinate(
     policy: &CurveContext,
 ) -> CurveResult<Classification<CurvePoint2>> {
     let [dx, dy] = decided!(common_point_displacement(end, start, policy)?, Ok);
+    let powers = [-coordinate, Real::one()];
     let (direction, other_direction, axis_polynomial, other_polynomial) = match axis {
         Axis2::X => (
             dx,
             dy,
-            BivariatePolynomial::new(vec![vec![-coordinate], vec![Real::one()]]),
-            BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]),
+            decided!(first_variable(&powers), Ok),
+            decided!(coordinate_grid(Axis2::Y), Ok),
         ),
         Axis2::Y => (
             dy,
             dx,
-            BivariatePolynomial::new(vec![vec![-coordinate, Real::one()]]),
-            BivariatePolynomial::new(vec![vec![Real::zero()], vec![Real::one()]]),
+            decided!(
+                crate::storage::bivariate_rows(std::iter::once(powers.as_slice())),
+                Ok
+            ),
+            decided!(coordinate_grid(Axis2::X), Ok),
         ),
     };
     match point_rational_form_sign(
@@ -402,32 +370,17 @@ pub(super) fn common_point_line_at_coordinate(
         }
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     }
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+    let one = decided!(first_variable(&[Real::one()]), Ok);
     let axis_difference = decided!(
         point_form_source(start, &axis_polynomial, &one, policy)?,
         Ok
     );
-    let [axis_difference, other_direction] = decided!(
-        common_point_form_sources(axis_difference, other_direction, policy)?,
+    let product = decided!(
+        point_form_product(axis_difference, other_direction, policy)?,
         Ok
     );
-    let product = PointFormSource2::new(
-        axis_difference.source,
-        bivariate_multiply(&axis_difference.numerator, &other_direction.numerator),
-        bivariate_multiply(&axis_difference.denominator, &other_direction.denominator),
-    );
     let [product, direction] = decided!(common_point_form_sources(product, direction, policy)?, Ok);
-    let quotient = PointFormSource2::new(
-        product.source,
-        bivariate_multiply(
-            &bivariate_multiply(&product.numerator, &direction.denominator),
-            &direction.denominator,
-        ),
-        bivariate_multiply(
-            &bivariate_multiply(&product.denominator, &direction.numerator),
-            &direction.denominator,
-        ),
-    );
+    let quotient = decided!(guarded_quotient(product, direction), Ok);
     let other = decided!(
         point_form_difference(
             PointFormSource2::new(start.clone(), other_polynomial, one),
@@ -436,7 +389,7 @@ pub(super) fn common_point_line_at_coordinate(
         )?,
         Ok
     );
-    let fixed = bivariate_scale(other.denominator.clone(), coordinate);
+    let fixed = bivariate_scale(decided!(copy_bivariate(&other.denominator), Ok), coordinate);
     let numerators = match axis {
         Axis2::X => [fixed, other.numerator],
         Axis2::Y => [other.numerator, fixed],
@@ -445,69 +398,6 @@ pub(super) fn common_point_line_at_coordinate(
         &crate::RationalMap2::new(numerators, other.denominator),
         policy,
     ))
-}
-
-/// A linear query of two already aligned field coordinates. Keep a shared
-/// denominator instead of multiplying it into itself on every angular query.
-pub(super) fn point_form_linear_combination(
-    [x, y]: &[PointFormSource2; 2],
-    a: &Real,
-    b: &Real,
-) -> PointFormSource2 {
-    let (numerator, denominator) = if x.denominator == y.denominator {
-        (
-            bivariate_add(
-                &bivariate_scale(x.numerator.clone(), a),
-                &bivariate_scale(y.numerator.clone(), b),
-            ),
-            x.denominator.clone(),
-        )
-    } else {
-        (
-            bivariate_add(
-                &bivariate_scale(bivariate_multiply(&x.numerator, &y.denominator), a),
-                &bivariate_scale(bivariate_multiply(&y.numerator, &x.denominator), b),
-            ),
-            bivariate_multiply(&x.denominator, &y.denominator),
-        )
-    };
-    PointFormSource2::new(x.source.clone(), numerator, denominator)
-}
-
-/// Multiply the aligned numerators and denominators, propagating a failed or undecided alignment.
-fn point_form_product(
-    first: PointFormSource2,
-    second: PointFormSource2,
-    policy: &CurveContext,
-) -> CurveResult<Classification<PointFormSource2>> {
-    Ok(
-        common_point_form_sources(first, second, policy)?.map(|[first, second]| {
-            PointFormSource2::new(
-                first.source,
-                bivariate_multiply(&first.numerator, &second.numerator),
-                bivariate_multiply(&first.denominator, &second.denominator),
-            )
-        }),
-    )
-}
-
-/// Form the two component products and align them before summing their rational forms.
-/// An undecided product or alignment propagates to the dot product.
-fn point_form_dot(
-    first: &[PointFormSource2; 2],
-    second: &[PointFormSource2; 2],
-    policy: &CurveContext,
-) -> CurveResult<Classification<PointFormSource2>> {
-    let mut products = Vec::with_capacity(2);
-    for (first, second) in first.iter().zip(second) {
-        match point_form_product(first.clone(), second.clone(), policy)? {
-            Classification::Decided(product) => products.push(product),
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
-    }
-    let [x, y] = products.try_into().expect("two vector components");
-    Ok(common_point_form_sources(x, y, policy)?
-        .map(|forms| point_form_linear_combination(&forms, &Real::one(), &Real::one())))
 }
 
 /// Given an incident point A, the second contact on direction D is
@@ -542,54 +432,21 @@ pub(super) fn common_point_circle_second_line_contact(
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         };
     let [dot, norm] = decided!(common_point_form_sources(dot, norm, policy)?, Ok);
-    // Division moves the norm denominator upstairs. Keep it as an original
-    // nonzero guard as well, including after native replay of the final map.
-    let scale = PointFormSource2::new(
-        dot.source,
-        bivariate_scale(
-            bivariate_multiply(
-                &bivariate_multiply(&dot.numerator, &norm.denominator),
-                &norm.denominator,
-            ),
-            &Real::from(2),
-        ),
-        bivariate_multiply(
-            &bivariate_multiply(&dot.denominator, &norm.numerator),
-            &norm.denominator,
-        ),
+    let mut scale = decided!(guarded_quotient(dot, norm), Ok);
+    scale.numerator = bivariate_scale(scale.numerator, &Real::from(2));
+    let [dx, dy] = direction;
+    let [x, y] = decided!(coordinate_queries(incident.clone()), Ok);
+    let x_delta = decided!(
+        point_form_product(decided!(scale.checked_copy(), Ok), dx, policy)?,
+        Ok
     );
-    let coordinates = [
-        BivariatePolynomial::new(vec![vec![Real::zero()], vec![Real::one()]]),
-        BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]),
-    ];
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-    let mut result = Vec::with_capacity(2);
-    for (direction, coordinate) in direction.into_iter().zip(coordinates) {
-        let delta = decided!(point_form_product(scale.clone(), direction, policy)?, Ok);
-        match point_form_difference(
-            PointFormSource2::new(incident.clone(), coordinate, one.clone()),
-            delta,
-            policy,
-        )? {
-            Classification::Decided(form) => result.push(form),
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
-    }
-    let [x, y] = result.try_into().expect("two contact coordinates");
+    let x = decided!(point_form_difference(x, x_delta, policy)?, Ok);
+    let y_delta = decided!(point_form_product(scale, dy, policy)?, Ok);
+    let y = decided!(point_form_difference(y, y_delta, policy)?, Ok);
     let [x, y] = decided!(common_point_form_sources(x, y, policy)?, Ok);
-    let (numerators, denominator) = if x.denominator == y.denominator {
-        ([x.numerator, y.numerator], x.denominator)
-    } else {
-        (
-            [
-                bivariate_multiply(&x.numerator, &y.denominator),
-                bivariate_multiply(&y.numerator, &x.denominator),
-            ],
-            bivariate_multiply(&x.denominator, &y.denominator),
-        )
-    };
+    let (source, numerators, denominator) = decided!(common_coordinates(x, y), Ok);
     Ok(crate::ExactCurveError::classify_result(
-        x.source
+        source
             .rational_image_with_policy(&crate::RationalMap2::new(numerators, denominator), policy),
     )?
     .map(|point| (point, sign)))
@@ -627,23 +484,16 @@ pub(super) fn common_point_circle_residual_sign(
             return Ok(Classification::Uncertain(reason));
         }
     }
-    let (x, y, denominator) = if dx.denominator == dy.denominator {
-        (dx.numerator, dy.numerator, dx.denominator)
-    } else {
-        (
-            bivariate_multiply(&dx.numerator, &dy.denominator),
-            bivariate_multiply(&dy.numerator, &dx.denominator),
-            bivariate_multiply(&dx.denominator, &dy.denominator),
-        )
-    };
-    let residual = bivariate_subtract(
-        &bivariate_add(&bivariate_multiply(&x, &x), &bivariate_multiply(&y, &y)),
-        &bivariate_scale(
-            bivariate_multiply(&denominator, &denominator),
-            radius_squared,
-        ),
+    let (source, [x, y], denominator) = decided!(common_coordinates(dx, dy), Ok);
+    let x2 = decided!(coefficient_storage(x.product(&x)), Ok);
+    let y2 = decided!(coefficient_storage(y.product(&y)), Ok);
+    let sum = decided!(coefficient_storage(x2.sum(&y2)), Ok);
+    let weight = decided!(coefficient_storage(denominator.product(&denominator)), Ok);
+    let residual = decided!(
+        coefficient_storage(sum.difference(&bivariate_scale(weight, radius_squared))),
+        Ok
     );
-    point_polynomial_sign(&dx.source, &residual, policy)
+    point_polynomial_sign(&source, &residual, policy)
 }
 
 /// Signs the circle-pair discriminant in the centers' shared point field.
@@ -666,20 +516,20 @@ pub(super) fn common_point_circle_pair_discriminant_sign(
         }
     }
     let norm = decided!(point_form_dot(&displacement, &displacement, policy)?, Ok);
-    let line = bivariate_add(
-        &norm.numerator,
-        &bivariate_scale(
-            norm.denominator.clone(),
-            &(first_radius_squared - second_radius_squared),
-        ),
+    let shift = bivariate_scale(
+        decided!(copy_bivariate(&norm.denominator), Ok),
+        &(first_radius_squared - second_radius_squared),
     );
-    let discriminant = bivariate_subtract(
-        &bivariate_scale(
-            bivariate_multiply(&norm.numerator, &norm.denominator),
-            &(Real::from(4) * first_radius_squared),
+    let line = decided!(coefficient_storage(norm.numerator.sum(&shift)), Ok);
+    let scaled_norm = bivariate_scale(
+        decided!(
+            coefficient_storage(norm.numerator.product(&norm.denominator)),
+            Ok
         ),
-        &bivariate_multiply(&line, &line),
+        &(Real::from(4) * first_radius_squared),
     );
+    let square = decided!(coefficient_storage(line.product(&line)), Ok);
+    let discriminant = decided!(coefficient_storage(scaled_norm.difference(&square)), Ok);
     point_polynomial_sign(&norm.source, &discriminant, policy)
 }
 
@@ -720,7 +570,8 @@ pub(super) fn common_point_oriented_side(
     }))
 }
 
-/// Reuses the original common field for Q=C+a(P-C)+b*J(P-C)+T.
+/// After the caller admits the selection, reuse its common field
+/// for Q=C+a(P-C)+b*J(P-C)+T.
 /// This temporary rational map is only a query view; Q keeps its circle and
 /// selected contact authority for reconstruction and native replay.
 fn derived_circle_point_form(
@@ -729,7 +580,6 @@ fn derived_circle_point_form(
     denominator: &BivariatePolynomial,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<PointFormSource2>>> {
-    point.data.source.validate_policy(policy)?;
     let Some(source) = point.data.source.retained_point() else {
         return Ok(Classification::Decided(None));
     };
@@ -753,77 +603,70 @@ fn derived_circle_point_form(
             return Ok(Classification::Uncertain(reason));
         }
     }
-    let displacement = [
+    let dx = decided!(
         point_form_linear_combination(
             &radial,
             &point.data.radial_scale,
-            &(-point.data.perpendicular_scale.clone()),
+            &(-point.data.perpendicular_scale.clone())
         ),
+        Ok
+    );
+    let dy = decided!(
         point_form_linear_combination(
             &radial,
             &point.data.perpendicular_scale,
-            &point.data.radial_scale,
+            &point.data.radial_scale
         ),
-    ];
-    let mut coordinates = Vec::with_capacity(2);
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-    for ((displacement, coordinate), translation) in displacement
-        .into_iter()
-        .zip([
-            BivariatePolynomial::new(vec![vec![Real::zero()], vec![Real::one()]]),
-            BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]),
-        ])
-        .zip([&point.data.translation_x, &point.data.translation_y])
-    {
-        let center_coordinate =
-            decided!(point_form_source(&center, &coordinate, &one, policy)?, Ok);
-        if let Classification::Uncertain(reason) = point_rational_denominator_sign(
-            &center_coordinate.source,
-            &center_coordinate.denominator,
-            policy,
-        )? {
-            return Ok(Classification::Uncertain(reason));
-        }
-        let forms = decided!(
-            common_point_form_sources(displacement, center_coordinate, policy)?,
-            Ok
-        );
-        let mut coordinate = point_form_linear_combination(&forms, &Real::one(), &Real::one());
-        coordinate.numerator = bivariate_add(
-            &coordinate.numerator,
-            &bivariate_scale(coordinate.denominator.clone(), translation),
-        );
-        coordinates.push(coordinate);
-    }
-    let [x, y] = coordinates
-        .try_into()
-        .expect("two affine-derived coordinates were constructed");
+        Ok
+    );
+    let one = decided!(first_variable(&[Real::one()]), Ok);
+    let translated =
+        |displacement, axis, translation: &Real| -> CurveResult<Classification<PointFormSource2>> {
+            let coordinate = decided!(coordinate_grid(axis), Ok);
+            let center_coordinate =
+                decided!(point_form_source(&center, &coordinate, &one, policy)?, Ok);
+            if let Classification::Uncertain(reason) = point_rational_denominator_sign(
+                &center_coordinate.source,
+                &center_coordinate.denominator,
+                policy,
+            )? {
+                return Ok(Classification::Uncertain(reason));
+            }
+            let forms = decided!(
+                common_point_form_sources(displacement, center_coordinate, policy)?,
+                Ok
+            );
+            let mut coordinate = decided!(
+                point_form_linear_combination(&forms, &Real::one(), &Real::one()),
+                Ok
+            );
+            let offset = bivariate_scale(
+                decided!(copy_bivariate(&coordinate.denominator), Ok),
+                translation,
+            );
+            coordinate.numerator =
+                decided!(coefficient_storage(coordinate.numerator.sum(&offset)), Ok);
+            Ok(crate::policy::decided_after_work(coordinate))
+        };
+    let x = decided!(translated(dx, Axis2::X, &point.data.translation_x)?, Ok);
+    let y = decided!(translated(dy, Axis2::Y, &point.data.translation_y)?, Ok);
     let [x, y] = decided!(common_point_form_sources(x, y, policy)?, Ok);
-    let (coordinates, common_denominator) = if x.denominator == y.denominator {
-        ([x.numerator, y.numerator], x.denominator)
-    } else {
-        (
-            [
-                bivariate_multiply(&x.numerator, &y.denominator),
-                bivariate_multiply(&y.numerator, &x.denominator),
-            ],
-            bivariate_multiply(&x.denominator, &y.denominator),
-        )
-    };
+    let (source, coordinates, common_denominator) = decided!(common_coordinates(x, y), Ok);
     if let Classification::Uncertain(reason) =
-        point_rational_denominator_sign(&x.source, &common_denominator, policy)?
+        point_rational_denominator_sign(&source, &common_denominator, policy)?
     {
         return Ok(Classification::Uncertain(reason));
     }
     Ok(crate::RationalMap2::new(coordinates, common_denominator)
         .pullback(numerator, denominator)
         .map(|(numerator, denominator)| {
-            Some(PointFormSource2::new(x.source, numerator, denominator))
+            Some(PointFormSource2::new(source, numerator, denominator))
         }))
 }
 
 /// Pulls a query into its original coordinate field. The public form retains
-/// its original operands/guards; this is not a replacement point definition.
+/// its original operands and guards. Eliminating a displacement or a circle
+/// selection still consumes its retained policy, even for a constant projection.
 pub(crate) fn point_form_source(
     source: &CurvePoint2,
     numerator: &BivariatePolynomial,
@@ -869,18 +712,19 @@ impl PointSignScope<'_> {
                 }
                 self.form_source(
                     &image.data.source,
-                    &pullback(numerator, &image.data.transform),
-                    &pullback(denominator, &image.data.transform),
+                    &decided!(pullback(numerator, &image.data.transform), Ok),
+                    &decided!(pullback(denominator, &image.data.transform), Ok),
                 )
             }
             CurvePointData2::AlgebraicChordParallel(point)
                 if let Some((tangent_x, tangent_y)) =
                     point.data.source.certified_unit_tangent() =>
             {
-                if !policy.accepts_retained_policy(point.data.policy) {
+                if !point.accepts_policy(policy) {
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                 }
                 point.data.source.validate_policy(policy)?;
+                decided!(point.consume_policy(policy), Ok);
                 let (x, y) = match point.data.direction {
                     BezierAlgebraicChordUnitDisplacement2::Tangent => (tangent_x, tangent_y),
                     BezierAlgebraicChordUnitDisplacement2::LeftNormal => (-tangent_y, tangent_x),
@@ -898,11 +742,15 @@ impl PointSignScope<'_> {
                 )?;
                 self.form_source(
                     point.source_endpoint(),
-                    &pullback(numerator, &transform),
-                    &pullback(denominator, &transform),
+                    &decided!(pullback(numerator, &transform), Ok),
+                    &decided!(pullback(denominator, &transform), Ok),
                 )
             }
             CurvePointData2::AlgebraicCuspChordDerived(point) => {
+                // Admit the cut before trying the optional coordinate map.
+                // A fallback to the original point still depends on this selection.
+                point.data.source.validate_policy(policy)?;
+                decided!(point.consume_policy(policy), Ok);
                 match decided!(
                     crate::policy::optional_specialization(derived_circle_point_form(
                         point,
@@ -1080,7 +928,7 @@ impl<'a> PointSignScope<'a> {
         let policy = self.policy;
         match &source.0 {
             CurvePointData2::RationalImage(image) => {
-                let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+                let one = decided!(first_variable(&[Real::one()]), Ok);
                 if let Classification::Uncertain(reason) = image.validate_policy(policy) {
                     return Ok(Classification::Uncertain(reason));
                 }
@@ -1104,7 +952,7 @@ impl<'a> PointSignScope<'a> {
             )),
             CurvePointData2::Polynomial(point) => point.polynomial_sign(polynomial, policy),
             CurvePointData2::AlgebraicChordPair(point) if point.uses_selected_field() => {
-                let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+                let one = decided!(first_variable(&[Real::one()]), Ok);
                 let recursive = match recursive_rational_value(source, polynomial, &one, policy)? {
                     Classification::Decided(Some(value)) => value.numerator.sign(policy)?,
                     Classification::Decided(None) => {
@@ -1142,11 +990,11 @@ impl<'a> PointSignScope<'a> {
                 }
                 self.polynomial_sign(
                     &image.data.source,
-                    &pullback(polynomial, &image.data.transform),
+                    &decided!(pullback(polynomial, &image.data.transform), Ok),
                 )
             }
             _ => {
-                let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+                let one = decided!(first_variable(&[Real::one()]), Ok);
                 match recursive_rational_value(source, polynomial, &one, policy)? {
                     Classification::Decided(Some(value)) => value.numerator.sign(policy),
                     Classification::Decided(None) => {
@@ -1161,13 +1009,17 @@ impl<'a> PointSignScope<'a> {
 
 /// Substitute both coordinates of the similarity into the polynomial so the
 /// transformed query can be evaluated on the original joint point.
-fn pullback(polynomial: &BivariatePolynomial, transform: &Similarity2) -> BivariatePolynomial {
+/// Return a refused map or Horner grid as storage uncertainty.
+fn pullback(
+    polynomial: &BivariatePolynomial,
+    transform: &Similarity2,
+) -> Classification<BivariatePolynomial> {
     let (a, b, c, d, x, y) = transform.affine_components();
-    bivariate_compose(
-        polynomial,
-        &BivariatePolynomial::new(vec![vec![x.clone(), b.clone()], vec![a.clone()]]),
-        &BivariatePolynomial::new(vec![vec![y.clone(), d.clone()], vec![c.clone()]]),
-    )
+    let first = decided!(affine_grid(a, b, x));
+    let second = decided!(affine_grid(c, d, y));
+    crate::policy::classification_after_work(coefficient_storage(bivariate_compose(
+        polynomial, &first, &second,
+    )))
 }
 
 /// Construct a scalar parameter for the guarded quotient in one policy scope.
@@ -1279,8 +1131,8 @@ impl PointSignScope<'_> {
                 }
                 self.rational_form_parameter(
                     &image.data.source,
-                    &pullback(numerator, &image.data.transform),
-                    &pullback(denominator, &image.data.transform),
+                    &decided!(pullback(numerator, &image.data.transform), Ok),
+                    &decided!(pullback(denominator, &image.data.transform), Ok),
                 )
             }
             _ => recursive_rational_form_parameter(source, numerator, denominator, sign, policy),
@@ -1463,3 +1315,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod grid_tests;

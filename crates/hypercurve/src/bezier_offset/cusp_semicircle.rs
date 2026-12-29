@@ -2032,11 +2032,14 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// returned parameter retains which of the two half charts owns the point.
     /// A radial chord has exactly one finite circle contact, at its supplied
     /// endpoint; reuse that incidence instead of selecting another root.
+    /// Failed projection storage or denied work stops inversion before
+    /// another chart or chord construction can obscure the refusal.
     pub(crate) fn parameter_at_certified_incident_point(
         &self,
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveParameter2>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let halves = [self.clone(), self.complementary_half()];
         let publish = |parameter: BezierAlgebraicCuspSemicircleParameter2, complementary| {
             if complementary {
@@ -2098,22 +2101,24 @@ impl BezierAlgebraicCuspSemicircle2 {
         {
             for (index, half) in halves.iter().enumerate() {
                 let fragment = BezierAlgebraicCuspSemicircleFragment2::full(half.clone(), policy);
-                if let Classification::Decided(Some(parameter)) =
-                    policy.strict_predicate_pass(|| {
+                if let Some(parameter) = decided!(
+                    crate::policy::optional_specialization(policy.strict_predicate_pass(|| {
                         fragment.parameter_of_shared_circle_endpoint(source, endpoint.start, policy)
-                    })?
-                {
+                    })?),
+                    Ok
+                ) {
                     return Ok(Classification::Decided(publish(parameter, index != 0)));
                 }
             }
         }
         if let CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) = point {
             let parameter = BezierAlgebraicCuspSemicircleParameter2::Mapped(point.data.clone());
-            if let Classification::Decided(Some(complementary)) =
-                policy.strict_predicate_pass(|| {
+            if let Some(complementary) = decided!(
+                crate::policy::optional_specialization(policy.strict_predicate_pass(|| {
                     self.shared_frame_chart_relation(point.data.semicircle_carrier(), policy)
-                })
-            {
+                })),
+                Ok
+            ) {
                 return Ok(Classification::Decided(publish(parameter, complementary)));
             }
         }
@@ -2161,10 +2166,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                         )));
                     }
                 }
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                    return Ok(Classification::Uncertain(
-                        UncertaintyReason::BudgetExhausted,
-                    ));
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Decided(None) | Classification::Uncertain(_) => {}
             }
@@ -2179,10 +2182,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                 Classification::Decided((parameter, complementary)) => {
                     return Ok(Classification::Decided(publish(parameter, complementary)));
                 }
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                    return Ok(Classification::Uncertain(
-                        UncertaintyReason::BudgetExhausted,
-                    ));
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(_) => {}
             }
@@ -7772,8 +7773,8 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             } if semicircle == source_carrier => {
                 let (m00, m01, m10, m11, _, _) = transform.affine_components();
                 let radial = Arc::new([
-                    point_form_linear_combination(radial, m00, m01),
-                    point_form_linear_combination(radial, m10, m11),
+                    require_projection(point_form_linear_combination(radial, m00, m01))?,
+                    require_projection(point_form_linear_combination(radial, m10, m11))?,
                 ]);
                 Some(BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
                     BezierAlgebraicCuspSemicircleMappedParameterData2::IncidentPoint {

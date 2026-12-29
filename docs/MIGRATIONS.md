@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Fallible bivariate composition (2026-12-29)
+
+Use `bivariate_compose(&equation, &x, &y)?` in callers that can
+propagate `std::collections::TryReserveError`. Otherwise handle that
+error before using the polynomial. The solver now checks reservations
+for the constants, products and sums in both Horner loops. This
+does not bound allocations inside scalar arithmetic.
+
+Hypercurve maps a refused coefficient grid to `StorageUnavailable`.
+A failed projection cannot justify a geometric decision or a retry
+through another angular chart. Retry the operation once storage is
+available. Successful substitutions keep the original variable order
+and zero padding.
+
+Recompute cached certainty for projections through displaced chords
+and points derived from selected circle contacts. Even a constant
+projection can depend on a qualified cut. A forced strict pass must
+decline that evidence. Keep the resulting qualification when using
+the comparison in another operation.
+
 ## Winding of long circular arcs (2026-12-29)
 
 Recompute saved membership decisions that used major circular arcs.

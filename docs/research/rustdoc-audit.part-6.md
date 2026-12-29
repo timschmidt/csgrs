@@ -1936,3 +1936,104 @@ failures and five passes) agree. No new CORE finding or C++ run.
 Local evidence branch `rustdoc-arc-rays-20261229` at
 `f84be7207f738827771fc28bac0cf90fbc0de86f` retains `docs/evidence/2026-12-29-arc-rays`
 (157 files, 676,906 bytes, digest `7c302b525dabac8d74e400d4bceea23bb71a7fe90cbf6f9501f7280d340c6195`).
+
+## Shared point projections (29 December 2026)
+
+Reproduced on `9e563a1a1261dee023737fe40e3fb43035b6d8f9`.
+Hypersolve owns polynomial substitution. Hypercurve owns
+the shared selection, quotient guards, angular inversion and
+certainty receipt under P6, P8–P11, P14, P18–P20 and P37.
+See the [caller changes](../MIGRATIONS.md#fallible-bivariate-composition-2026-12-29)
+and [measurements](feature-tradeoffs.md#shared-point-projections-29-december-2026).
+
+### Reservations and guards
+
+Substitute (x³,y³) into 1+s²+t². Refusing the final seven-row
+table used to abort the solver process. The reservation error
+now reaches the caller. Refusing the last seven-coefficient row
+also fails explicitly. Retry yields 1+x⁶+y⁶ with both intervening
+zero runs. Empty inputs and missing coefficients keep their
+previous meaning. All callers use the fallible signature.
+
+In three separate child processes, refusing a two-row affine
+table, a seven-term difference and a pair of dot product operands
+aborted at 48, 336 and 128 bytes respectively. The first two now
+return `StorageUnavailable` and the pair no longer allocates.
+The new grids preserve common roots and denominator guards.
+For example, (2/x)/(3/y) retains both exclusions as 2y²/(3xy).
+The degree-twelve dot product checks every coefficient of twice
+the square of 1+2y+…+7y⁶. The circle test uses distance five
+with radii three and two. Both policies distinguish refusal
+from a proved zero and test the retry. These checks concern
+the named reservations. Scalar payloads, source clones and
+other temporary structures can require additional storage.
+
+An incident north pole on the upper unit circle could still
+produce a mapped cut after displacement storage failed.
+Resource failures now stop inversion. Retry yields the exact
+half parameter. The earlier ray and cut tests still refuse the
+original row as well as the new checked copies. The derivative
+test checks the public storage diagnostic after cancellation of
+the center in the differential formula.
+
+### Evidence through projection
+
+The eastward chord at y=1 displaced left by two has y=3.
+For the normal contact with t positive and 2t²=1, rotation,
+scaling and translation give (4−3t,1+t). Its projection x+3y
+equals seven independently of t. Both queries returned
+`Certified` on the parent despite qualified constructions.
+Replay the displacement and its support or the selected cut
+before eliminating those coordinates. Both regressions check
+qualification, denied work, strict withdrawal and a fresh retry.
+
+On WASI, comparing a selected inverse with its original root
+could affect a later independent incident cut on the same
+thread. One of 14 isolated sequences failed. The inverse test
+now checks the comparison's own receipt in an observation.
+All 14 pairs passed, as did all 167 selected tests in one
+process. Production observation semantics were unchanged.
+
+### Review and checks
+
+Read all of `crates/hypercurve/src/bezier_offset/rational_form/arithmetic.rs`,
+`crates/hypercurve/src/bezier_offset/rational_form/grid_tests.rs` and
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/differentials.rs` in Hypercurve.
+Reviewed affected ranges of the point forms, chord and incident
+kernels, circle inversion, conversion cases, solver composition
+and all direct callers. Other files remain partial. Checked the
+solver signature in both public and private HTML configurations,
+the projection helpers in JSON and the new regression names
+against compiled tests and expanded declarations.
+
+Native Hypercurve passed 163 default and 167 all-feature cases,
+with 37 optimized cases including mapped cuts under similarities,
+repeated offsets and selected circle components. Hypersolve
+passed 29 default, 30 all-feature and 22 WASI cases. Seven
+release integration targets passed 89 default and 112 all-feature
+cases, plus five downstream SVG and storage tests. Formatting,
+all-feature all-target Clippy with warnings denied for both
+crates and 60 doctests per configuration passed. Full CI was waived.
+
+Of 104,618 parsed declarations, 102,791 had literal prose,
+1,824 used module documentation and three included READMEs.
+All 1,274 block-local declarations had literal prose. Expanded
+test membership matched both configurations for Hypercurve
+(3,552 and 3,657), Hypersolve (730 and 740) and three solver
+integration binaries (308 and 329 combined). Public and private
+links and generated method checks passed. Including hidden items,
+raw Rustdoc omits prose on compiler-generated equality checks.
+Verified every annotated entry for Hypercurve (40 default,
+40 dispatch-only, 45 all features) and Hypersolve (97, 97, 100).
+These inventories do not establish a full semantic review.
+Refreshed interval locations and preserved 3,526 historical and
+external rows.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived C++ results at `e9b4e4af`. All 20 serial IDs,
+40 failures, four controls and the separate R7 results (three
+failures and five passes) agree. No new CORE finding or C++ run.
+
+Local evidence branch `rustdoc-point-projections-20261229` at
+`4e3b31af13665fdd93c6f94e5446971fae463a46` retains `docs/evidence/2026-12-29-point-projections`
+(168 files, 923,125 bytes, digest `4a79d0f816ce6b739529696a3ae4d8672fc6c613dd82272dae4a1a18cd0f178d`).

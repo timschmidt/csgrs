@@ -65029,3 +65029,32 @@ fn cubic_chord_crossing_preserves_parallel_tangents() {
         }
     }
 }
+
+/// The unit chart starts on the positive x axis. An exact incident
+/// north pole must not be reconstructed by another angular route
+/// after refusal of a displacement grid.
+#[test]
+fn angular_projection_refusal() {
+    use crate::test_support::decided_ok;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let north = pt!(0, 1).into();
+        let locate = || circle.parameter_at_certified_incident_point(&north, &policy);
+        // Refuse the x grid, its copy, then the first two-row pullback
+        // that the original angular shortcut retried on another route.
+        for skip in 0..=2 {
+            let refused =
+                crate::storage::interrupt_workspace_for::<Vec<Real>, _>(2, skip, None, locate)
+                    .unwrap();
+            assert!(
+                matches!(
+                    refused,
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ),
+                "{refused:?}"
+            );
+        }
+        let cut = decided_ok(locate());
+        assert!(decided_ok(cut.same_value(&r!(1 / 2).into(), &policy)));
+    }
+}

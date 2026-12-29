@@ -7749,17 +7749,20 @@ impl BezierAlgebraicCuspSemicircle2 {
         {
             return Ok(Classification::Decided(None));
         }
-        let mut endpoints = Vec::with_capacity(2);
-        for point in [chord.start(), chord.end()] {
-            match common_point_constant_displacement(point, &center, policy)? {
-                Classification::Decided(Some((x, y))) => endpoints.push(Point2::new(x, y)),
-                Classification::Decided(None) => return Ok(Classification::Decided(None)),
-                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-            }
-        }
-        let [start, end]: [Point2; 2] = endpoints
-            .try_into()
-            .expect("both translated chord endpoints were checked");
+        let Some((x, y)) = decided!(
+            common_point_constant_displacement(chord.start(), &center, policy)?,
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
+        };
+        let start = Point2::new(x, y);
+        let Some((x, y)) = decided!(
+            common_point_constant_displacement(chord.end(), &center, policy)?,
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
+        };
+        let end = Point2::new(x, y);
         let (dx, dy) = end.delta_from(&start);
         match real_sign(&(&dx * &dx + &dy * &dy), policy) {
             Some(RealSign::Positive) => {}

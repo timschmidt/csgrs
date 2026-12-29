@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::bezier_algebraic_image::map_rational_derivatives_from_power_basis;
+use crate::storage::{copy_bivariate, first_variable};
 use crate::{CurveFamily2, CurveOperation2, CurveVector2, ExactCurveError, ExactCurveResult};
-use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale, bivariate_subtract};
+use hypersolve::bivariate_arithmetic::bivariate_scale;
 
 /// Attributes an invalid frame or angular definition to circle evaluation.
 fn invalid(cause: CurveError) -> ExactCurveError {
@@ -32,17 +33,14 @@ fn unsupported() -> ExactCurveError {
     )
 }
 
-/// Embeds coefficients in the first variable of a joint-field polynomial.
-fn lift(coefficients: Vec<Real>) -> BivariatePolynomial {
-    BivariatePolynomial::new(coefficients.into_iter().map(|value| vec![value]).collect())
-}
-
 impl BezierAlgebraicCuspSemicircleFragment2 {
     /// Evaluates orders one through `max_order` in the original rational half-circle chart.
     /// The caller checks the fragment range. The frame must supply a represented unit
     /// normal and the cut must be a scalar chart value or admit a guarded joint-field
     /// inverse. Differentiation holds the center fixed. Its inherited qualification
     /// remains attached to every vector, including after center cancellation.
+    /// A refused control, angular or derivative grid blocks the entire
+    /// vector sequence. Scalar payloads can still allocate separately.
     pub(crate) fn derivatives_at_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -64,26 +62,25 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         // the evaluation parameter depend on the same selected field.
         let rx = circle.radial_distance() * &nx;
         let ry = circle.radial_distance() * &ny;
+        let mut controls = decided(crate::storage::workspace(3))?;
+        controls.extend([
+            crate::HomogeneousControl2::new(rx.clone(), ry.clone(), Real::one()),
+            crate::HomogeneousControl2::new(
+                -&ry * circle.turn_sign(),
+                &rx * circle.turn_sign(),
+                Real::zero(),
+            ),
+            crate::HomogeneousControl2::new(-rx, -ry, Real::one()),
+        ]);
         let source = decided(
-            RationalBezier2::from_homogeneous_controls_with_policy(
-                vec![
-                    crate::HomogeneousControl2::new(rx.clone(), ry.clone(), Real::one()),
-                    crate::HomogeneousControl2::new(
-                        -&ry * circle.turn_sign(),
-                        &rx * circle.turn_sign(),
-                        Real::zero(),
-                    ),
-                    crate::HomogeneousControl2::new(-rx, -ry, Real::one()),
-                ],
-                policy,
-            )
-            .map_err(invalid)?,
+            RationalBezier2::from_homogeneous_controls_with_policy(controls, policy)
+                .map_err(invalid)?,
         )?;
         let angular = match local {
             BezierAlgebraicCuspSemicircleParameter2::Exact(value) => PointFormSource2::new(
                 Point2::new(value.clone(), Real::zero()).into(),
-                lift(vec![Real::zero(), Real::one()]),
-                lift(vec![Real::one()]),
+                decided(crate::storage::coordinate_grid(Axis2::X))?,
+                decided(first_variable(&[Real::one()]))?,
             ),
             _ => circle.angular_point_form(local, (&nx, &ny), policy)?,
         };
@@ -122,8 +119,11 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             |derivative| {
                 let point = angular_point
                     .rational_image(&crate::RationalMap2::new(
-                        [lift(derivative.dx_numerator), lift(derivative.dy_numerator)],
-                        lift(derivative.denominator),
+                        [
+                            decided(first_variable(&derivative.dx_numerator))?,
+                            decided(first_variable(&derivative.dy_numerator))?,
+                        ],
+                        decided(first_variable(&derivative.denominator))?,
                     ))
                     .map_err(|error| error.with_operation(CurveOperation2::Evaluation))?;
                 // A constant center can cancel from a derivative without
@@ -183,27 +183,34 @@ impl BezierAlgebraicCuspSemicircle2 {
                     .map_err(invalid)?,
             )?;
         }
-        let normal = point_form_linear_combination(radial, nx, ny);
-        let tangent = point_form_linear_combination(
+        let normal = decided(point_form_linear_combination(radial, nx, ny))?;
+        let tangent = decided(point_form_linear_combination(
             radial,
             &(-self.turn_sign() * ny),
             &(self.turn_sign() * nx),
-        );
+        ))?;
         // These linear projections share the same radial coordinate denominator.
         debug_assert_eq!(normal.denominator, tangent.denominator);
-        let radius = bivariate_scale(normal.denominator.clone(), self.radial_distance());
+        let radius = bivariate_scale(
+            decided(copy_bivariate(&normal.denominator))?,
+            self.radial_distance(),
+        );
         // u=b/(r+n+b). The second inverse covers the diameter endpoint u=1,
         // where the first has 0/0. Incidence and branch ownership were retained
         // by the parameter; every original radial guard is checked above.
-        let mut numerator = tangent.numerator.clone();
-        let mut denominator = bivariate_add(&bivariate_add(&radius, &normal.numerator), &numerator);
+        let mut numerator = decided(copy_bivariate(&tangent.numerator))?;
+        let mut denominator = decided(coefficient_storage(
+            radius
+                .sum(&normal.numerator)
+                .and_then(|sum| sum.sum(&numerator)),
+        ))?;
         if decided(
             point_rational_form_sign(&normal.source, &denominator, &normal.denominator, &strict)
                 .map_err(invalid)?,
         )? == RealSign::Zero
         {
-            numerator = bivariate_subtract(&radius, &normal.numerator);
-            denominator = bivariate_add(&numerator, &tangent.numerator);
+            numerator = decided(coefficient_storage(radius.difference(&normal.numerator)))?;
+            denominator = decided(coefficient_storage(numerator.sum(&tangent.numerator)))?;
         }
         decided(
             point_rational_denominator_sign(&normal.source, &denominator, &strict)

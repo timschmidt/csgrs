@@ -104,7 +104,7 @@ fn mixed_polynomial_pullback_preserves_joint_relation() {
     ]);
     let x = BivariatePolynomial::new(vec![vec![2.into(), (-4).into()], vec![3.into()]]);
     let y = BivariatePolynomial::new(vec![vec![(-1).into(), 3.into()], vec![4.into()]]);
-    let mapped = bivariate_compose(&p, &x, &y);
+    let mapped = bivariate_compose(&p, &x, &y).unwrap();
     let mut terms = Vec::new();
     for (i, row) in mapped.coefficients.iter().enumerate() {
         for (j, c) in row.iter().enumerate() {

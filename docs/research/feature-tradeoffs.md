@@ -5420,6 +5420,41 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Shared point projections (29 December 2026)
+
+Keep [checked composition and selection replay](rustdoc-audit.part-6.md#shared-point-projections-29-december-2026).
+At `9e563a1a1` an unavailable grid could abort or yield an angular
+cut via another chart. Projecting a displaced chord or a rotated
+circle contact could also discard the original qualification.
+
+On x86-64 the dot product and circle discriminant each saved one
+128-byte allocation for a pair of forms. Successful projection,
+subtraction and displacement requests were unchanged. These are
+differences between warmed probes including result formatting.
+All five pairs of results, dispatch counts and rational statistics
+agreed under both policies on unqualified inputs.
+
+Median six-step times for the extruded L profile in
+`successive_operations` increased by 0.36%, 0.51%, 0.74% and
+0.19% over 120, 240, 480 and 240 alternating pairs. Another
+240 pairs with a two-byte longer output path on both builds
+gave +0.49% and two extra live bytes at entry. All versions
+retained the same certified output statistics, peak growth
+per step and 3,377,227 bytes in 19,300 allocation calls.
+In the Bézier region suite, algebraic ray classification changed
+from 152.426 to 153.308 µs and from 149.170 to 223.282 µs
+in reverse run order during parallel builds. A further run
+after compilation went from 148.042 to 151.703 µs. All runs
+completed all 18 cases with matching checksums where reported.
+Neither suite isolates projection arithmetic. The consistent
+increase in median chain time merits follow-up.
+
+GNU text decreased by 3,812 bytes for the development chain and
+4,696 for the region benchmark. The region executable shrank
+by 7,656 bytes. Shipped size and whole-operation peak memory
+remain unmeasured. Revisit on changes to common-field alignment
+or point storage.
+
 ### Prepared semicircle rays (29 December 2026)
 
 Keep the [range receipt and fixed endpoint pair](rustdoc-audit.part-6.md#prepared-semicircle-rays-29-december-2026).

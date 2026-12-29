@@ -166,9 +166,11 @@ fn rational_inverse_replays_cut() {
     let root = CurveParameter2::from(BezierParameter2::Algebraic(
         point.retained_parameter().unwrap().clone(),
     ));
-    assert!(decided_ok(
-        cuts[0].same_value(&root, &CurveContext::APPROXIMATE_512)
-    ));
+    // The comparison itself consumes the selected inverse. Keep that
+    // observation separate from later constructions on the same thread.
+    assert!(decided_ok(crate::test_support::qualified_observation(
+        || cuts[0].same_value(&root, &CurveContext::APPROXIMATE_512)
+    )));
 }
 
 /// Compare C+2N to the chord displaced by d along the same left normal.
@@ -400,5 +402,31 @@ fn concentric_radius_replays_displacement() {
             .concentric_circle_incidence_sign(data.semicircle_carrier(), &policy, &policy)?
             .unwrap())),
         RealSign::Zero
+    );
+}
+
+/// The displaced contact (4-3t,1+t) satisfies x+3y=7 even when the
+/// projection erases the selected root. The cut still qualifies the result.
+#[test]
+fn derived_projection_replays_cut() {
+    let (data, _, point) = normal_cut(true);
+    let derived = BezierAlgebraicCuspChordDerivedPoint2::rotated_from_mapped_source(
+        data,
+        point.into(),
+        Real::from(2),
+        Real::one(),
+    )
+    .translated(&Real::from(3), &Real::from(-1));
+    let image = CurvePoint2::from(derived);
+    let reference = pt!(7, 0).into();
+    assert_eq!(
+        qualified_replay(|| common_point_linear_order(
+            &image,
+            &reference,
+            &Real::one(),
+            &Real::from(3),
+            &CurveContext::APPROXIMATE_512,
+        )),
+        Equal
     );
 }

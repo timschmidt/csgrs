@@ -9,6 +9,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// endpoints already exhaust it; otherwise construct the other contact in
     /// the same selected field. Recheck the original circle and selected half,
     /// and retain finite-line clipping and transverse evidence separately.
+    /// A refused candidate or contact row discards the entire result.
     pub(super) fn shared_point_incident_chord_contacts(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -37,10 +38,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         for (index, point) in [chord.start(), chord.end()].into_iter().enumerate() {
             match common_point_circle_residual_sign(point, &center, &radius_squared, policy)? {
                 Classification::Decided(sign) => incidence[index] = sign == RealSign::Zero,
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                    return Ok(Classification::Uncertain(
-                        UncertaintyReason::BudgetExhausted,
-                    ));
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(reason) => undecided = Some(reason),
             }
@@ -56,7 +55,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             RealSign::Positive => RealSign::Negative,
             RealSign::Zero => RealSign::Zero,
         };
-        let mut candidates = Vec::with_capacity(2);
+        let mut candidates = decided!(crate::storage::workspace(2), Ok);
         if incidence == [true, true] {
             // (A-C).(B-A) = -|B-A|^2/2, with the opposite sign at B.
             let start_cross = if self.is_clockwise() {
@@ -112,7 +111,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 candidates.push((second, reverse_sign(first_cross), None));
             }
         }
-        let mut contacts = Vec::with_capacity(candidates.len());
+        let mut contacts = decided!(crate::storage::workspace(candidates.len()), Ok);
         for (point, tangent_cross_sign, endpoint_parameter) in candidates {
             let (cusp_parameter, complementary) = decided!(
                 self.selected_incident_point_parameter(
@@ -146,7 +145,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 tangent_cross_sign,
             });
         }
-        Ok(Classification::Decided(Some(contacts)))
+        Ok(crate::policy::decided_after_work(Some(contacts)))
     }
 
     /// Returns Cartesian components when the frame can represent its unit left normal.
@@ -252,7 +251,7 @@ fn radial_order(
     b: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Ordering>> {
-    let form = point_form_linear_combination(radial, a, b);
+    let form = decided!(point_form_linear_combination(radial, a, b), Ok);
     Ok(
         point_rational_form_sign(&form.source, &form.numerator, &form.denominator, policy)?.map(
             |sign| match sign {
@@ -351,6 +350,9 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         // cancels from this comparison, including independently replayed
         // definitions of the same point and arbitrarily close distinct cuts.
         let order = common_point_linear_order(first, second, &x, &y, policy)?;
+        if order.is_resource_failure() {
+            return Ok(Some(order));
+        }
         Ok(Some(match real_sign(circle.radial_distance(), policy) {
             Some(RealSign::Positive) => order.map(Ordering::reverse),
             Some(RealSign::Negative) => order,
@@ -634,6 +636,16 @@ mod tests {
                 ),
             ),
         );
+        // Refusing the three chart controls must reach the public
+        // evaluation blocker before a vector or its image is returned.
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            crate::test_support::assert_storage_blocker(
+                crate::storage::refuse_workspace_for::<crate::HomogeneousControl2, _>(3, || {
+                    strict.derivative_at_with_policy(&at, &policy)
+                }),
+                crate::CurveOperation2::Evaluation,
+            );
+        }
         let fresh = strict
             .derivative_at_with_policy(&at, &CurveContext::APPROXIMATE_512)
             .unwrap();

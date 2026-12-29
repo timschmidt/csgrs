@@ -66223,6 +66223,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Selected range replay, storage and WASI test isolation](rustdoc-audit.part-6.md#prepared-semicircle-rays-29-december-2026)
 
+## Shared point projections (29 December 2026)
+
+[Composition, projection guards and retained selections](rustdoc-audit.part-6.md#shared-point-projections-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66963,9 +66967,10 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [prepared semicircle rays](#prepared-semicircle-rays-29-december-2026)
-into the common projection polynomial grids and the selected
-ray consumers of transformed and reconstructed boundaries.
+Follow [shared point projections](#shared-point-projections-29-december-2026)
+into common-field alignment, source cloning, recursive-field
+fallbacks and transformed or reconstructed boundary consumers.
+Keep the original guard, strict-pass and allocation witnesses.
 Revisit short unscoped batches against both [measured versions](#winding-cancellation-and-major-arcs-29-december-2026).
 Preserve the cancellation and storage witnesses.
 Check the cost of the original curve and parameter clones in

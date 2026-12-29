@@ -15,28 +15,32 @@ use std::collections::TryReserveError;
 use crate::curve_resultant::{BivariatePolynomial, CurveResultantParameter};
 use crate::root_isolation::copy_row;
 
-/// Composes a polynomial with two polynomial coordinate maps.
+/// Substitute two polynomial coordinate maps into a bivariate polynomial.
 ///
-/// Returns `polynomial(first(s,t), second(s,t))`. The two maps share the same
-/// variables; no elimination or independent-root reconstruction is involved.
-/// Ragged and empty grids retain their ordinary zero-coefficient meaning.
+/// Return `polynomial(first(s,t), second(s,t))`. Both maps retain the same
+/// variables throughout nested Horner evaluation. Empty or ragged rows
+/// contribute zero for missing coefficients. Explicit padding may remain.
+///
+/// Return a reservation error if a constant, product or sum cannot fit
+/// its coefficient grid. No partial polynomial escapes. Scalar arithmetic
+/// can allocate separately, and the output degree can grow with both maps.
 pub fn bivariate_compose(
     polynomial: &BivariatePolynomial,
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
-) -> BivariatePolynomial {
+) -> Result<BivariatePolynomial, TryReserveError> {
     let mut result = BivariatePolynomial::new(Vec::new());
     for row in polynomial.coefficients.iter().rev() {
         let mut value = BivariatePolynomial::new(Vec::new());
         for coefficient in row.iter().rev() {
-            value = bivariate_add(
-                &bivariate_multiply(&value, second),
-                &BivariatePolynomial::new(vec![vec![coefficient.clone()]]),
-            );
+            let product = value.product(second)?;
+            let mut constant = reserved_row(1)?;
+            constant.push(copy_row(std::slice::from_ref(coefficient))?);
+            value = product.sum(&BivariatePolynomial::new(constant))?;
         }
-        result = bivariate_add(&bivariate_multiply(&result, first), &value);
+        result = result.product(first)?.sum(&value)?;
     }
-    result
+    Ok(result)
 }
 
 /// Apply the homogeneous substitution in ascending source power order.

@@ -143,10 +143,14 @@ fn blocked_projection() {
         let center = pt!(0, 0).into();
         let signs =
             || ray.endpoint_side_signs_for_point(&center, &Real::one(), &Real::zero(), &policy);
-        assert_eq!(
-            crate::storage::refuse_workspace_for::<Real, _>(1, signs).unwrap(),
-            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
-        );
+        // The two affine grids and their weights now reserve four
+        // singleton rows before the original common-field refusal.
+        for skip in 0..=4 {
+            assert_eq!(
+                crate::storage::interrupt_workspace_for::<Real, _>(1, skip, None, signs).unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
         assert_eq!(
             decided_ok(signs()),
             [RealSign::Positive, RealSign::Negative]

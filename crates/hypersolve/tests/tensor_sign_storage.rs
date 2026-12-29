@@ -10328,3 +10328,23 @@ mod resultants;
 /// Check selected-field residue storage, sign caching and quotient export.
 #[path = "tensor_sign_storage/field_residues.rs"]
 mod field_residues;
+
+/// Compose 1 + s² + t² with (x³,y³). Both sixth powers must
+/// survive a retry after refusal of the last table or coefficient row.
+#[test]
+fn composition_storage() {
+    use hypersolve::{BivariatePolynomial, bivariate_arithmetic::bivariate_compose};
+    let f = BivariatePolynomial::new(vec![ints(&[1, 0, 1]), vec![], ints(&[1])]);
+    let x = BivariatePolynomial::new(vec![vec![], vec![], vec![], ints(&[1])]);
+    let y = BivariatePolynomial::new(vec![ints(&[0, 0, 0, 1])]);
+    let image = || bivariate_compose(&f, &x, &y);
+    assert!(refuse_final_row::<Vec<Real>, _>(7, image).is_err());
+    assert!(refuse_final_row::<Real, _>(7, image).is_err());
+    let mut expected = vec![vec![Real::zero(); 7]; 7];
+    for (i, j) in [(0, 0), (0, 6), (6, 0)] {
+        expected[i][j] = Real::one();
+    }
+    assert_eq!(image().unwrap().coefficients, expected);
+    let empty = BivariatePolynomial::new(vec![]);
+    assert_eq!(bivariate_compose(&empty, &x, &y).unwrap(), empty);
+}

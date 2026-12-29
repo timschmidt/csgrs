@@ -799,3 +799,21 @@ fn interior_coordinate_denial() {
         assert_eq!(query(), Classification::Decided(Real::zero()));
     }
 }
+
+/// Pulling y back from a displaced chord endpoint to its original
+/// horizontal source must retain the displacement's qualification.
+#[test]
+fn qualified_projection_source() {
+    let chord = east(true);
+    let origin = pt!(0, 0).into();
+    assert_eq!(
+        qualified_replay(|| common_point_linear_order(
+            chord.start(),
+            &origin,
+            &Real::zero(),
+            &Real::one(),
+            &CurveContext::APPROXIMATE_512,
+        )),
+        std::cmp::Ordering::Greater
+    );
+}
