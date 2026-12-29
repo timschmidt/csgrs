@@ -1156,10 +1156,10 @@ fn batched_classifier_and_structural_facts_use_the_unified_surface() {
         .unwrap()
         .into_value();
     assert_eq!(
-        batched,
+        crate::test_support::decided(batched),
         points
             .iter()
-            .map(|point| classify(&region, point))
+            .map(|point| crate::test_support::decided(classify(&region, point)))
             .collect::<Vec<_>>()
     );
 }
@@ -1863,4 +1863,5 @@ fn native_arc_junctions_exclude_canceled_spurs() {
     }
 }
 
+mod batch_tests;
 mod filter_tests;

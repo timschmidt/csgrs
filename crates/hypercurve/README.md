@@ -108,8 +108,16 @@ Region and closed-path point queries accept `CurvePoint2`, preserving selected
 roots and generated contact evidence. Convert authored coordinates with
 `Point2::into()`; `coordinates()` is an optional stored-coordinate view. Region
 batches accept `&[CurvePoint2]` and share query preparation across scalar and
-generated points. Closed paths retain their trace and even-odd interior; filled
-regions classify their regularized boundary, including holes and nested islands.
+generated points. A region returns the locations in input order only if
+every point can be classified. Closed paths retain their trace and even-odd
+interior. Filled regions classify their regularized boundary, including
+holes and nested islands.
+
+For a contour of lines and circular arcs, `classify_points` accepts a
+`&[Point2]` slice. Use `let results = contour.classify_points(&points)?;`. The outer result
+covers invalid connections, preparation, output storage and shared work
+limits. Inspect each entry in `results` to keep other locations when one
+point's boundary lookup fails.
 
 `CurveRegion2::try_from_boundary_paths(paths, fill_rule)` applies one
 fill rule to the total signed winding of all closed paths, then publishes the
@@ -431,7 +439,7 @@ exact signatures.
   A continuous fillet family requires an additional exact constraint and returns
   `CurveError::FilletConstraintRequired`; it never publishes an arbitrary sample.
 - `Contour2::{try_new, try_new_with_fill_rule, from_bulge_vertices,
-  signed_area, winding_number, classify_point, point_on_boundary,
+  signed_area, winding_number, classify_point, classify_points, point_on_boundary,
   intersect_contour, intersect_self, split_at_intersections,
   split_at_self_intersections}` handles closed line/arc boundaries.
 - `CurveRegion2::{empty, arrange_unordered_segments,

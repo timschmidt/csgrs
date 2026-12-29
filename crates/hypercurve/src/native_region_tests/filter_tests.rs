@@ -83,8 +83,8 @@ fn native_contour_filters_reject_refusal() {
     }
 }
 
-/// Preparation precedes the point scan. A shared failure reaches every
-/// entry, including an exterior point and a vertex. A retry is independent.
+/// Preparation precedes the point scan. A shared failure blocks the
+/// whole batch. A retry checks the interior, exterior and vertex in order.
 #[test]
 fn native_batch_filters_reject_refusal() {
     for ctx in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -99,9 +99,9 @@ fn native_batch_filters_reject_refusal() {
         crate::evaluate_under(ctx.predicate_policy(), || {
             for skip in [0, 7, 8, 19] {
                 let err = storage(CurveOperation2::Classification);
-                assert_eq!(refuse_bound_point(skip, batch), vec![Err(err); 3]);
+                assert_eq!(refuse_bound_point(skip, batch), Err(err));
             }
-            assert_eq!(batch(), expected.map(Ok));
+            assert_eq!(batch().unwrap(), expected.map(Ok));
         })
         .certified()
         .unwrap();
@@ -302,12 +302,12 @@ fn native_contact_and_batch_rows_are_required() {
             for skip in 0..2 {
                 assert_eq!(
                     with_refused_workspace(4, skip, batch),
-                    vec![Err(storage(CurveOperation2::Classification)); 2]
+                    Err(storage(CurveOperation2::Classification))
                 );
             }
             assert!(!contacts().unwrap());
             assert_eq!(
-                batch(),
+                batch().unwrap(),
                 [
                     Ok(ContourPointLocation::Boundary),
                     Ok(ContourPointLocation::Inside)

@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Contour and region point batches (2026-12-29)
+
+Use `let results = contour.classify_points(&points)?;` before iterating.
+The outer `ExactCurveResult` now carries connection errors, failed index
+preparation, refused output storage and shared work exhaustion. Even
+an empty slice checks the contour and work scope. On success each
+input has one `ExactCurveResult<ContourPointLocation>` in input order.
+Handle these individually to keep later decisions when a single point's
+boundary lookup fails.
+
+`CurveRegion2::classify_points` still returns
+`ExactCurveResult<Vec<RegionPointLocation>>`. The whole batch must
+succeed. A resource failure takes precedence over an earlier undecided
+predicate. Retry a refused batch on the same geometry once resources
+are available.
+
 ## Structural facts for native paths (2026-12-29)
 
 Use `let facts = path.structural_facts()?;` for a `CurveString2` or

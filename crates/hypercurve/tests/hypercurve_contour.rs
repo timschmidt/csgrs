@@ -201,7 +201,7 @@ fn batched_contour_classification_matches_scalar_classification() {
     let points = [p(1, 1), p(-1, 1), p(4, 2), p(0, 0), p(9, 2)];
     let facts = hypercurve::Contour2::structural_facts(&contour).unwrap();
     assert_eq!(facts.segment_kinds, SegmentKindCounts { lines: 4, arcs: 0 });
-    let batched = contour.classify_points(&points);
+    let batched = contour.classify_points(&points).unwrap();
     assert_eq!(
         batched,
         points
@@ -236,7 +236,7 @@ fn batched_line_contour_classification_preserves_half_open_vertex_cases() {
         p(3, 2),
         p(0, -2),
     ];
-    let batched = contour.classify_points(&points);
+    let batched = contour.classify_points(&points).unwrap();
     assert_eq!(
         batched,
         points
@@ -406,7 +406,11 @@ fn open_contour_cannot_publish_closed_topology() {
         }
         assert_eq!(
             open.classify_points(&points),
-            vec![Err(invalid(CurveOperation2::Classification)); points.len()]
+            Err(invalid(CurveOperation2::Classification))
+        );
+        assert_eq!(
+            open.classify_points(&[]),
+            Err(invalid(CurveOperation2::Classification))
         );
         assert_eq!(
             open.has_self_contacts(),

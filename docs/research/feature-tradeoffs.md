@@ -5420,6 +5420,48 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Point batch output and shared errors (29 December 2026)
+
+Keep the [checked result buffers](rustdoc-audit.part-6.md#point-batch-results-and-refusals-29-december-2026)
+for correctness. Five allocation failures used to abort the process.
+The caller now receives one shared error without needing storage for
+a repeated error. A contour still reports independent point failures
+in place.
+
+On the square [0,2]² the warmed 37-point mixed-location traversal
+requested 6,514 → 6,440 bytes in 26 → 25 calls for the contour and
+5,370 → 5,333 bytes in 26 calls for the region. Empty queries had
+no requests. Both policies kept identical successful locations and
+dispatch snapshots. The byte counts measure allocator traffic on the
+calling thread. They exclude peak live memory and input construction.
+
+Alternating release pairs ran on a shared host with a fixed CPU per
+series. The first two rows check all 64 results on every iteration,
+cycling through (1,1), (2,1) and (3,1). Positive differences mean
+slower completion.
+
+| Completed workload | Pairs | Median time before → after (ms) | Median paired change |
+| --- | ---: | ---: | ---: |
+| 500 contour batches | 96 | 30.584 → 30.750 | +0.75% |
+| 500 region batches | 96 | 34.397 → 34.796 | +1.36% |
+| 5,000 summaries of a 16-line string | 96 | 111.234 → 111.895 | +1.21% |
+| Six successive extruded L cuts | 120 | 34.826 → 35.332 | +1.90% |
+| Same cuts, repeat | 240 | 19.989 → 20.395 | +1.69% |
+| Same cuts, longer repeat | 480 | 32.947 → 33.505 | +2.09% |
+| Same cuts, rebuilt at the parent path | 240 | 19.757 → 19.830 | +0.09% |
+
+The two revised cut executables were byte-identical. Every listed
+cut series retained certification, manifold status, counts, peak
+growth, initial live bytes and 3,377,227 bytes in 19,300 requests.
+An extra 240 pairs used longer log filenames. Initial live memory
+grew by exactly the extra two and three bytes in the respective
+paths. Repeating with equal-length names removed the difference.
+The development benchmark lost 3,164 bytes of text and 1,040 of
+BSS and gained 128 of initialized data. These results do not
+establish a speedup, a cause for the timing differences or a change
+in shipped binary size. Revisit the cost of work polling and batch
+preparation when changing the index.
+
 ### Native summary refusal and region borrowing (29 December 2026)
 
 The [square and hole tests](rustdoc-audit.part-6.md#native-summary-refusals-and-contour-borrowing-29-december-2026)

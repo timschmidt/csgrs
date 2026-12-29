@@ -599,47 +599,39 @@ impl Contour2 {
         })
     }
 
-    /// Classifies a batch of points through one immediate exact contour pass.
+    /// Classify points in input order with one shared boundary and winding index.
     ///
-    /// Conservative bounds, winding order, and prepared predicate facts are
-    /// built once for the batch and remain internal to this call. Each point
-    /// is decided independently after preparation. A failed preparation
-    /// returns the same blocker for every input point. A refused candidate
-    /// list during boundary lookup blocks just that point.
+    /// The outer result reports invalid connections, failed preparation,
+    /// refused output storage or exhaustion of the shared work budget. An
+    /// empty batch still checks connections and work but needs no index.
+    /// After preparation, a local failure such as a refused boundary
+    /// candidate list occupies only that point's slot. Later points can
+    /// still be decided using the same index.
     pub fn classify_points(
         &self,
         points: &[Point2],
-    ) -> Vec<crate::ExactCurveResult<ContourPointLocation>> {
-        if let Err(error) = self.require_connections(crate::CurveOperation2::Classification) {
-            return vec![Err(error); points.len()];
-        }
-        self.classify_points_with_policy(points, &crate::policy::principal_context())
-            .into_iter()
-            .map(|location| {
-                crate::ExactCurveError::decided(crate::CurveOperation2::Classification, location)
-            })
-            .collect()
-    }
-
-    /// [`Self::classify_points`] under an explicit predicate policy.
-    pub(crate) fn classify_points_with_policy(
-        &self,
-        points: &[Point2],
-        policy: &CurveContext,
-    ) -> Vec<Classification<ContourPointLocation>> {
-        if points.is_empty() {
-            return Vec::new();
-        }
-        let index = match crate::prepared::ContourQuery2::from_contour(self, policy) {
-            Classification::Decided(index) => index,
-            Classification::Uncertain(reason) => {
-                return vec![Classification::Uncertain(reason); points.len()];
-            }
-        };
-        points
-            .iter()
-            .map(|point| index.classify_point(point, policy))
-            .collect()
+    ) -> crate::ExactCurveResult<Vec<crate::ExactCurveResult<ContourPointLocation>>> {
+        let operation = crate::CurveOperation2::Classification;
+        self.require_connections(operation)?;
+        let policy = crate::policy::principal_context();
+        crate::ExactCurveError::decided(
+            operation,
+            crate::policy::classify_with_work(|| {
+                if points.is_empty() {
+                    return Classification::Decided(Vec::new());
+                }
+                let index = decided!(crate::prepared::ContourQuery2::from_contour(self, &policy));
+                let mut results = decided!(crate::storage::workspace(points.len()));
+                for point in points {
+                    decided!(crate::policy::decided_after_work(()));
+                    results.push(crate::ExactCurveError::decided(
+                        operation,
+                        index.classify_point(point, &policy),
+                    ));
+                }
+                Classification::Decided(results)
+            }),
+        )
     }
 
     /// Summarize each stored segment once per traversal, including the

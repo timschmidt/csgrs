@@ -23,11 +23,11 @@ fn winding_tables_reject_refusal() {
                 for skip in 0..rows {
                     assert_eq!(
                         with_refused_workspace(edges, skip, batch),
-                        vec![Err(refused(CurveOperation2::Classification)); 3]
+                        Err(refused(CurveOperation2::Classification))
                     );
                 }
                 assert_eq!(
-                    batch(),
+                    batch().unwrap(),
                     [
                         Ok(ContourPointLocation::Boundary),
                         Ok(ContourPointLocation::Inside),
@@ -137,7 +137,7 @@ fn retained_crossing_rows_reject_refusal() {
 fn boundary_candidate_growth_preserves_position() {
     let a = star(128, (0., 0.), (100., 100.), 0.);
     let points = [pt!(100, 0), pt!(0, 0)];
-    let batch = || a.classify_points(&points);
+    let batch = || a.classify_points(&points).unwrap();
     assert_eq!(
         with_refused_workspace(1, 0, batch),
         [
@@ -339,7 +339,7 @@ fn winding_index_preserves_dispatch() {
             });
             let trace = dispatch_trace::take_trace();
             assert_eq!(
-                out.certified().unwrap(),
+                out.certified().unwrap().unwrap(),
                 [
                     Ok(ContourPointLocation::Boundary),
                     Ok(ContourPointLocation::Inside),

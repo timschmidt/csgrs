@@ -1665,3 +1665,86 @@ five passes) agree. No new upstream finding or fresh C++ run.
 Local evidence branch `rustdoc-box-facts-20261229` at
 `9334bf5fd240aad94fc814270a5fbbc2c3c48e01` retains `docs/evidence/2026-12-29-box-facts`
 (127 files, 662,425 bytes, digest `071284e22f12eed7032ab178273528135d98dbfc7394556e13bb6ca7414122e8`).
+
+## Point batch results and refusals (29 December 2026)
+
+On `3e012359184631bdf6294c80cd1653570ce7a3cd`, checked P4, P6,
+P8–P11, P14, P19–P20 and P35–P37 for finite point slices.
+Hypercurve owns shared index preparation, independent contour
+decisions and complete region membership. The [migration](../MIGRATIONS.md#contour-and-region-point-batches-2026-12-29)
+and [guide](../../crates/hypercurve/README.md) describe both public
+contracts.
+
+### Evidence and changes
+
+Reproduced the [five aborts](#native-summary-refusals-and-contour-borrowing-29-december-2026)
+in separate processes with 37 copies of (1,1) in [0,2]².
+Both methods aborted on a 74-byte intermediate row after successful
+preparation and again when asked to repeat a preparation error.
+The contour also aborted on its 1,480-byte output. The parent
+made no separate 37-byte region output request. All six revised
+processes exited successfully. Both output refusals now return
+`StorageUnavailable` at `Classification`. Neither method requests
+the intermediate layout in either preparation case.
+
+A contour checks connections even on empty input. The outer
+result covers admission, preparation, output and shared work.
+A local boundary lookup can still fail without losing a later
+inside result. The region prepares a single row of final locations
+and returns it only on complete success. It retains the first
+geometric uncertainty while continuing the scan for errors or
+resource refusal. Both paths keep their existing ordering of
+native and retained predicates.
+
+Reviewed all of `crates/hypercurve/src/native_region_tests/batch_tests.rs`.
+It covers the original layout, preparation refusal, work denial
+on empty and nonempty slices, cancellation at output reservation
+and retry. The 37-point mixed-location test pins 12 orientations
+and 113 contour or 163 region box decisions. The eight successful
+location and trace snapshots match the parent under both policies.
+The [tradeoff record](feature-tradeoffs.md#point-batch-output-and-shared-errors-29-december-2026)
+includes lower requested bytes and slower direct batch measurements.
+
+Rechecked the batch paths and callers in
+`crates/hypercurve/src/contour.rs`,
+`crates/hypercurve/src/bezier_region.rs`,
+`crates/hypercurve/src/native_region_tests.rs`,
+`crates/hypercurve/src/native_region_tests/filter_tests.rs`,
+`crates/hypercurve/src/events/storage_tests.rs`,
+`crates/hypercurve/tests/hypercurve_contour.rs` and
+`crates/hypercurve/benches/containment.rs`. Checked connection
+validation, workspace reservation, work scopes, boundary candidates,
+retained point fallbacks, polynomial ray refusal and qualified
+membership consumers. These partial reviews give no new whole-file
+credit for those modules.
+
+### Qualification
+
+Formatting, all-feature all-target Hypercurve Clippy, 108 all-feature,
+103 default and 107 WASI focused unit tests passed. The WASI set
+omits the 64-bit depth fixture. Eight optimized integration targets
+passed 129 all-feature and 106 default cases. SVG replay has no
+default cases. Also passed four README tests and 21 doctests per
+configuration, the containment benchmark, three downstream SVG
+tests and two downstream storage tests. Full CI was waived.
+
+Checked both signatures in public and private HTML, links, fields
+and removal of the private contour batch adapter. Matched expanded
+Rustdoc to 3,637 all-feature and 3,533 default test descriptors.
+Raw hidden-item checks reported only `Eq::assert_fields_are_eq`
+without prose. Verified the generated companion entries for all
+45 all-feature, 40 default and 40 dispatch cases.
+The source inventory found 102,759 literal docs in 104,582
+declarations, 1,820 inner module docs and three README inclusions.
+Checked 1,274 block-local declarations, 115 integration digests,
+4,938 local interval candidates and 3,526 historical or external
+records. Repository-wide semantic coverage remains open.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with archived probes at `e9b4e4af` across 20 serial
+IDs, 40 failed checks, four controls and the separate R7 results
+(three failures and five passes). No new upstream issue or C++ run.
+
+Local evidence branch `rustdoc-point-batches-20261229` at
+`774a166458088e48ac792925707f6371c04b094e` retains `docs/evidence/2026-12-29-point-batches`
+(126 files, 685,671 bytes, digest `d7aa6f09418b9dbd494b4ee75326504c4cd7f7d4575f05ded59497f4a5a07561`).

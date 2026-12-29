@@ -5936,69 +5936,51 @@ impl CurveRegion2 {
     /// Native query indexes and generated-point boundary preparation are shared
     /// within the batch. Input order, selected evidence and the operation-wide
     /// policy terminal are preserved, including in mixed-representation batches.
-    /// A work or storage refusal during preparation or point location
-    /// blocks the batch. No partial list of locations is returned.
+    /// Every point must be decided. A work or storage refusal during
+    /// preparation, output reservation or point location blocks the batch.
+    /// No partial list is returned. Even an empty batch checks topology and work.
     pub fn classify_points(
         &self,
         points: &[CurvePoint2],
     ) -> crate::ExactCurveResult<Vec<RegionPointLocation>> {
-        self.classify_points_with_policy(points, &crate::policy::principal_context())
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(
-                    crate::CurveOperation2::Classification,
-                    cause,
-                )
-            })
-            .and_then(|outcome| {
-                outcome
-                    .into_value()
-                    .into_iter()
-                    .map(|value| {
-                        crate::ExactCurveError::decided(
-                            crate::CurveOperation2::Classification,
-                            value,
-                        )
-                    })
-                    .collect()
-            })
+        crate::ExactCurveError::principal_query(
+            crate::CurveOperation2::Classification,
+            self.classify_points_with_policy(points, &crate::policy::principal_context()),
+        )
     }
 
-    /// [`Self::classify_points`] under an explicit predicate policy.
+    /// Resolve the whole batch under one policy. Keep the first undecided
+    /// predicate while checking later points for invalid input or resource
+    /// failure, either of which takes precedence.
     pub(crate) fn classify_points_with_policy(
         &self,
         points: &[CurvePoint2],
         policy: &CurveContext,
-    ) -> CurveResult<CurveOutcome<Vec<Classification<RegionPointLocation>>>> {
+    ) -> CurveResult<CurveOutcome<Classification<Vec<RegionPointLocation>>>> {
         resolve_certified_operation(policy, |attempt| {
             self.validate_regularized_topology_policy(attempt)?;
-            // A nonempty batch can carry a refusal on each classification.
-            // An empty batch has only the error channel.
-            if points.is_empty() {
-                crate::policy::check_curve_work()?;
-            }
+            decided!(crate::policy::decided_after_work(()), Ok);
             let native = if points.iter().any(|point| point.coordinates().is_some())
                 && self.has_regularized_filled_left_topology(attempt)
             {
-                match optional_query_evidence(self.native_line_arc_region(attempt)?) {
-                    Classification::Decided(Some(region)) => {
-                        match crate::prepared::RegionQuery2::from_region(region, attempt) {
-                            Classification::Decided(query) => Some(query),
-                            Classification::Uncertain(reason) => {
-                                return Ok(vec![Classification::Uncertain(reason); points.len()]);
-                            }
-                        }
-                    }
-                    Classification::Decided(None) => None,
-                    Classification::Uncertain(reason) => {
-                        return Ok(vec![Classification::Uncertain(reason); points.len()]);
-                    }
+                match decided!(
+                    optional_query_evidence(self.native_line_arc_region(attempt)?),
+                    Ok
+                ) {
+                    Some(region) => Some(decided!(
+                        crate::prepared::RegionQuery2::from_region(region, attempt),
+                        Ok
+                    )),
+                    None => None,
                 }
             } else {
                 None
             };
             let mut prepared = None;
-            let mut results = Vec::with_capacity(points.len());
+            let mut results = decided!(crate::storage::workspace(points.len()), Ok);
+            let mut first_uncertain = None;
             for point in points {
+                decided!(crate::policy::decided_after_work(()), Ok);
                 let native_location = match (&native, point.coordinates()) {
                     (Some(native), Some(coordinates)) => {
                         optional_query_evidence(native.classify_point(coordinates, attempt))
@@ -6012,15 +5994,22 @@ impl CurveRegion2 {
                     }
                     Classification::Uncertain(reason) => Classification::Uncertain(reason),
                 };
-                if let Classification::Uncertain(reason) = location
-                    && reason.is_resource_failure()
-                {
-                    results.resize(points.len(), Classification::Uncertain(reason));
-                    break;
+                match location {
+                    Classification::Decided(value) => results.push(value),
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    Classification::Uncertain(reason) => {
+                        first_uncertain.get_or_insert(reason);
+                    }
                 }
-                results.push(location);
             }
-            Ok(results)
+            Ok(crate::policy::classification_after_work(
+                match first_uncertain {
+                    Some(reason) => Classification::Uncertain(reason),
+                    None => Classification::Decided(results),
+                },
+            ))
         })
     }
 
@@ -8094,7 +8083,7 @@ mod retained_point_classification_tests {
                         ContourPointLocation::Outside => RegionPointLocation::Outside,
                         ContourPointLocation::Boundary => RegionPointLocation::Boundary,
                     };
-                    expected_region.push(Classification::Decided(location));
+                    expected_region.push(location);
                     let public = region.classify_point_with_policy(point, &policy).unwrap();
                     assert_eq!(public.certainty, CurveCertainty::Certified);
                     assert_eq!(public.value, Classification::Decided(location));
@@ -8115,7 +8104,10 @@ mod retained_point_classification_tests {
                     .classify_points_with_policy(&images, &policy)
                     .unwrap();
                 assert_eq!(batch.certainty, CurveCertainty::Certified);
-                assert_eq!(batch.value, expected_region);
+                assert_eq!(
+                    batch.value,
+                    Classification::Decided(expected_region.clone())
+                );
                 let mixed: Vec<_> = coordinates
                     .iter()
                     .zip(&images)
@@ -8130,7 +8122,7 @@ mod retained_point_classification_tests {
                     .collect();
                 let mixed = region.classify_points_with_policy(&mixed, &policy).unwrap();
                 assert_eq!(mixed.certainty, CurveCertainty::Certified);
-                assert_eq!(mixed.value, expected_region);
+                assert_eq!(mixed.value, Classification::Decided(expected_region));
             }
         }
         eprintln!(
@@ -8221,29 +8213,24 @@ mod retained_point_classification_tests {
                     .iter()
                     .map(|((x, y), _)| image(&Point2::from_values(*x, *y), kind, &policy))
                     .collect();
-                let expected: Vec<_> = cases
-                    .iter()
-                    .map(|(_, location)| Classification::Decided(*location))
-                    .collect();
+                let expected: Vec<_> = cases.iter().map(|(_, location)| *location).collect();
                 let batch = region
                     .classify_points_with_policy(&points, &policy)
                     .unwrap();
                 assert_eq!(batch.certainty, CurveCertainty::Certified);
-                assert_eq!(batch.value, expected);
+                assert_eq!(batch.value, Classification::Decided(expected.clone()));
                 for (point, expected) in points.iter().zip(&expected) {
                     let result = region.classify_point_with_policy(point, &policy).unwrap();
                     assert_eq!(result.certainty, CurveCertainty::Certified);
-                    assert_eq!(&result.value, expected);
+                    assert_eq!(result.value, Classification::Decided(*expected));
                 }
                 let empty = CurveRegion2::empty()
                     .classify_points_with_policy(&points, &policy)
                     .unwrap();
                 assert_eq!(empty.certainty, CurveCertainty::Certified);
-                assert!(
-                    empty
-                        .value
-                        .iter()
-                        .all(|v| *v == Classification::Decided(RegionPointLocation::Outside))
+                assert_eq!(
+                    empty.value,
+                    Classification::Decided(vec![RegionPointLocation::Outside; points.len()])
                 );
             }
         }
@@ -8322,23 +8309,20 @@ mod retained_point_classification_tests {
                 .iter()
                 .map(|(y, _)| displaced_point(&Point2::new(Real::zero(), y.clone()), &policy))
                 .collect();
-            let expected: Vec<_> = cases
-                .iter()
-                .map(|(_, location)| Classification::Decided(*location))
-                .collect();
+            let expected: Vec<_> = cases.iter().map(|(_, location)| *location).collect();
             let batch = offset
                 .value
                 .classify_points_with_policy(&points, &policy)
                 .unwrap();
             assert_eq!(batch.certainty, CurveCertainty::Certified);
-            assert_eq!(batch.value, expected);
+            assert_eq!(batch.value, Classification::Decided(expected.clone()));
             for (point, expected) in points.iter().zip(expected) {
                 let result = offset
                     .value
                     .classify_point_with_policy(point, &policy)
                     .unwrap();
                 assert_eq!(result.certainty, CurveCertainty::Certified);
-                assert_eq!(result.value, expected);
+                assert_eq!(result.value, Classification::Decided(expected));
             }
         }
     }

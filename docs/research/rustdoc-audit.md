@@ -66211,6 +66211,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Structural coverage, borrowing and batch output failures](rustdoc-audit.part-6.md#native-summary-refusals-and-contour-borrowing-29-december-2026)
 
+## Point batch results and refusals (29 December 2026)
+
+[Checked reservations, shared failures and per-point results](rustdoc-audit.part-6.md#point-batch-results-and-refusals-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66842,8 +66846,8 @@ sorting callbacks for partial comparisons, including those in
 storage in `crates/hypercurve/src/prepared.rs` and cancellation latency
 in long sweeps. Audit long-loop cancellation
 latency in `crates/hypercurve/src/self_intersect.rs`, the large string
-schedule in `crates/hypercurve/src/curve_string.rs` and output vectors
-on public batch paths. Review selected chord and
+schedule in `crates/hypercurve/src/curve_string.rs` and prepared
+boundary scans on public batch paths. Review selected chord and
 semicircle bounds internally, particularly corner construction and
 policy changes. Check mixed-net cancellation during control projection
 and the remaining affine weight composition and source allocations.
@@ -66953,13 +66957,10 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow the [batch allocation failures](#native-summary-refusals-and-contour-borrowing-29-december-2026)
-in `crates/hypercurve/src/contour.rs` and
-`crates/hypercurve/src/bezier_region.rs`. Use `batches.log` and
-`batch-callers.txt` to distinguish output denial, shared preparation
-failure and independent point errors. Preserve input order, empty
-batch semantics, policy qualification and retry. Recheck the cost
-of 16-line summaries and successive extruded L cuts.
+Follow the [batch measurements](#point-batch-results-and-refusals-29-december-2026)
+into cancellation latency and the cost of building large boundary
+indexes. Separate preparation, scanning and work polling under
+both policies. Keep the 37-point and 64-point witnesses.
 Check the cost of the original curve and parameter clones in
 `retained_algebraic_derivative_source`, native point construction
 and `negated_retained_expression` separately.

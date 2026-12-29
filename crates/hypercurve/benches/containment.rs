@@ -74,15 +74,14 @@ fn bench_contour_bbox_miss(iterations: u32) -> CurveResult<()> {
 }
 
 /// Time batches of 64 identical exterior points under the default policy and check every result.
-fn bench_batched_contour_bbox_miss(iterations: u32) -> CurveResult<()> {
+fn bench_batched_contour_bbox_miss(iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
     let contour = rectangle(0, 0, 10, 10);
     let points = vec![p(100, 100); 64];
-    let _policy = PredicatePolicy::STRICT;
     let started = Instant::now();
     let mut outside_count = 0_usize;
 
     for _ in 0..iterations {
-        for result in contour.classify_points(black_box(&points)) {
+        for result in contour.classify_points(black_box(&points))? {
             match result {
                 Ok(ContourPointLocation::Outside) => {
                     outside_count += black_box(1);
