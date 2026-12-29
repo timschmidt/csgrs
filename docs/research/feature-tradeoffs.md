@@ -5420,6 +5420,59 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Ordered-field resultant storage (29 December 2026)
+
+Keep [checked resultant storage](rustdoc-audit.md#ordered-field-resultant-storage-29-december-2026).
+Seven isolated allocation failures aborted `d8b745e8e`. Six now
+return storage errors and moving a constant row into exponentiation
+eliminates the seventh request. Cancellation while allocating the
+final singleton now withholds a zero result. The existing Bézout
+refusal still reports storage exhaustion.
+
+The first table gives changes in one warmed call with a deliberately
+128-byte-aligned scalar wrapper. This isolates the allocator trigger
+from unrelated scalar allocations. The field uses exact rational
+arithmetic and both policies gave identical deltas. All 16 dispatch
+traces and arithmetic counts matched. These are cumulative requests
+on x86-64. Alignment affects the sizes.
+
+| Completed elimination | Requests | Requested bytes |
+| --- | ---: | ---: |
+| Two empty inputs | 0 | 0 |
+| (2+x)² by the constant rule | −1 | −256 |
+| y²−x against y−2 | −3 | −768 |
+| y²−x against y²−1 | 0 | −512 |
+| y²−x against y³−1 | 0 | −1,536 |
+| Perturb absent constant on a zero first input | 0 | −256 |
+| (y²−x)(y−2) against y−2+z | −6 | −4,160 |
+| y−x against y−x+z | −7 | −4,288 |
+
+Repeating the previous Hypercurve fixtures with native selected
+points gave 16 matching traces and certified receipts. Each policy
+gave these changes. Peak and retained memory remain unmeasured.
+
+| Completed operation | Requests | Requested bytes |
+| --- | ---: | ---: |
+| Lift, combination or evaluation alone | 0 | 0 |
+| Chord crossing | −22 | −1,656 |
+| Folded abscissa with either field | −15 | −792 |
+| Folded abscissa with a removable pole | −21 | −1,152 |
+| Ordinate level | −15 | −1,104 |
+
+All six extruded L cuts in `successive_operations` matched on
+every non-timing field including 3,382,267 bytes in 19,426 calls.
+Median summed step times during concurrent builds were 61.345 to
+52.065 ms across 120 alternating pairs on CPU 3 and 37.674 to
+37.703 ms across 240 pairs on CPU 4. With builds and tests
+finished, 480 pairs on CPU 4 gave 21.662 to 21.646 ms. Median
+within-pair changes were −4.82%, −0.15% and −0.09% respectively.
+The small repeat difference does not establish a speedup.
+The development benchmark's text fell from 19,219,882 to
+19,211,450 bytes and its section total from 19,625,794 to
+19,617,618. Revisit timing in the next coordinated comparison.
+These measurements leave shipped binary sizes and the latency
+of individual resultant calls open.
+
 ### Mapped polynomial sections (29 December 2026)
 
 Keep the [checked mapped sections](rustdoc-audit.md#mapped-polynomial-sections-29-december-2026).

@@ -988,6 +988,19 @@ pub struct SelectedPolynomialContext<'a, C> {
     pub policy: &'a C,
 }
 
+impl<C: SelectedAlgebraContext>
+    crate::ordered_field_resultant::ResultantField<SelectedPolynomialValue>
+    for SelectedPolynomialContext<'_, C>
+{
+    /// Retain the shared value and its defining field without copying coordinates.
+    fn copy_coefficient(
+        &mut self,
+        value: &SelectedPolynomialValue,
+    ) -> Result<SelectedPolynomialValue, Self::Error> {
+        Ok(value.clone())
+    }
+}
+
 impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomialValue>
     for SelectedPolynomialContext<'_, C>
 {

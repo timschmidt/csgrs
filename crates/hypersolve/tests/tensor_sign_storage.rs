@@ -10310,3 +10310,7 @@ fn radical_sheet_storage() {
         }
     }
 }
+
+/// Check elimination rows, final publication and formal perturbation storage.
+#[path = "tensor_sign_storage/resultants.rs"]
+mod resultants;

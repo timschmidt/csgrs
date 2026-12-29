@@ -8,7 +8,23 @@ use std::cmp::Ordering;
 use hyperreal::Real;
 
 use crate::bareiss::{DeterminantArithmetic, pivot_free_determinant_with};
+use crate::integer_interpolation::array_row;
 use crate::{CurveResultantParameter, OrderedFieldPolynomialContext};
+
+/// An ordered coefficient field that can retain exact values during elimination.
+///
+/// Polynomial tails, repeated matrix entries and formal perturbations may
+/// need independent storage for a value. Copying must preserve the original
+/// selection, scale and denominator guards without arithmetic, validation
+/// or new sign decisions. A copy consumes no coefficient operation.
+///
+/// Shared immutable handles can be cloned directly. For an owned coefficient
+/// with nested buffers, propagate reservation failures through the field
+/// error before publishing the copy.
+pub trait ResultantField<C>: OrderedFieldPolynomialContext<C> {
+    /// Retain one coefficient or return the field's error for the failed copy.
+    fn copy_coefficient(&mut self, value: &C) -> std::result::Result<C, Self::Error>;
+}
 
 /// Failure before a complete exact elimination polynomial is available.
 #[derive(Debug)]
@@ -50,11 +66,27 @@ fn reserve<T, E>(size: usize) -> Result<Vec<T>, E> {
     Ok(crate::integer_interpolation::reserved_row(size)?)
 }
 
-/// Remove trailing coefficients whose exact sign is zero. A failed sign decision stops the scan.
-fn trim<C, F: OrderedFieldPolynomialContext<C>>(
-    values: &mut Vec<C>,
+/// Retain a complete ascending row without invoking polynomial arithmetic.
+/// Check the work scope between entries even when copying shared handles.
+fn copy_polynomial<C, F: ResultantField<C>>(
+    values: &[C],
     field: &mut F,
-) -> Result<(), F::Error> {
+) -> Result<Vec<C>, F::Error> {
+    check()?;
+    let mut row = reserve(values.len())?;
+    for value in values {
+        check()?;
+        row.push(
+            field
+                .copy_coefficient(value)
+                .map_err(OrderedFieldResultantError::Context)?,
+        );
+    }
+    Ok(row)
+}
+
+/// Remove trailing coefficients whose exact sign is zero. A failed sign decision stops the scan.
+fn trim<C, F: ResultantField<C>>(values: &mut Vec<C>, field: &mut F) -> Result<(), F::Error> {
     while let Some(value) = values.last() {
         check()?;
         if field
@@ -70,7 +102,7 @@ fn trim<C, F: OrderedFieldPolynomialContext<C>>(
 }
 
 /// Ascending eliminated powers, whose entries are retained-axis polynomials.
-fn oriented<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+fn oriented<C: Clone, F: ResultantField<C>>(
     input: &[Vec<C>],
     retained: CurveResultantParameter,
     field: &mut F,
@@ -125,9 +157,7 @@ struct PolynomialArithmetic<'a, F>(
     /// The same base-field authority validates coefficients and performs arithmetic throughout elimination.
     &'a mut F,
 );
-impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>>
-    for PolynomialArithmetic<'_, F>
-{
+impl<C: Clone, F: ResultantField<C>> DeterminantArithmetic<Vec<C>> for PolynomialArithmetic<'_, F> {
     /// Propagate coefficient, checked storage and shared work failures through the determinant.
     type Error = OrderedFieldResultantError<F::Error>;
     /// Embed a scalar as a constant polynomial, using the empty representation for known zero.
@@ -136,7 +166,7 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
         if value.definitely_zero() {
             Ok(Vec::new())
         } else {
-            Ok(crate::integer_interpolation::array_row([self
+            Ok(array_row([self
                 .0
                 .constant(value)
                 .map_err(OrderedFieldResultantError::Context)?])?)
@@ -153,7 +183,10 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
                     .0
                     .add(a, b)
                     .map_err(OrderedFieldResultantError::Context)?,
-                (Some(value), None) | (None, Some(value)) => value.clone(),
+                (Some(value), None) | (None, Some(value)) => self
+                    .0
+                    .copy_coefficient(value)
+                    .map_err(OrderedFieldResultantError::Context)?,
                 (None, None) => unreachable!("one polynomial has this coefficient"),
             });
         }
@@ -170,7 +203,8 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
             .checked_add(b.len() - 1)
             .ok_or(OrderedFieldResultantError::StorageUnavailable)?;
         let mut result = reserve(size)?;
-        result.resize_with(size, || None);
+        // Row zero initializes a contiguous prefix. Each later row
+        // contributes to that prefix and appends one new highest power.
         for (i, a) in a.iter().enumerate() {
             check()?;
             for (j, b) in b.iter().enumerate() {
@@ -179,41 +213,31 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
                     .0
                     .multiply(a, b)
                     .map_err(OrderedFieldResultantError::Context)?;
-                result[i + j] = Some(match result[i + j].take() {
-                    Some(old) => self
+                if let Some(old) = result.get_mut(i + j) {
+                    *old = self
                         .0
-                        .add(&old, &value)
-                        .map_err(OrderedFieldResultantError::Context)?,
-                    None => value,
-                });
+                        .add(old, &value)
+                        .map_err(OrderedFieldResultantError::Context)?;
+                } else {
+                    result.push(value);
+                }
             }
         }
-        result
-            .into_iter()
-            .map(|value| {
-                value.map_or_else(
-                    || {
-                        self.0
-                            .constant(&Real::zero())
-                            .map_err(OrderedFieldResultantError::Context)
-                    },
-                    Ok,
-                )
-            })
-            .collect()
+        Ok(result)
     }
     /// Apply the supplied scalar to each coefficient, preserving exact determinant magnitude.
     fn scale(&mut self, value: &Vec<C>, scale: &Real) -> Result<Vec<C>, F::Error> {
         check()?;
-        value
-            .iter()
-            .map(|value| {
-                check()?;
+        let mut scaled = reserve(value.len())?;
+        for coefficient in value {
+            check()?;
+            scaled.push(
                 self.0
-                    .scale(value, scale)
-                    .map_err(OrderedFieldResultantError::Context)
-            })
-            .collect()
+                    .scale(coefficient, scale)
+                    .map_err(OrderedFieldResultantError::Context)?,
+            );
+        }
+        Ok(scaled)
     }
     /// Negate the polynomial by scaling each coefficient by minus one.
     fn negate(&mut self, value: Vec<C>) -> Result<Vec<C>, F::Error> {
@@ -221,7 +245,7 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
     }
 }
 
-impl<C: Clone, F: OrderedFieldPolynomialContext<C>> crate::resultant::BezoutArithmetic<Vec<C>>
+impl<C: Clone, F: ResultantField<C>> crate::resultant::BezoutArithmetic<Vec<C>>
     for PolynomialArithmetic<'_, F>
 {
     /// Form the Bézout entry difference by adding the negative of the second polynomial.
@@ -247,20 +271,20 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> crate::resultant::BezoutArit
 }
 
 impl<F> PolynomialArithmetic<'_, F> {
-    /// Evaluate a nonempty degree-d polynomial at a projective pair (a,b) as the sum of cᵢ aⁱ bᵈ⁻ⁱ.
+    /// Evaluate a nonempty degree-d polynomial at a projective pair (a,b)
+    /// as the sum of cᵢ aⁱ bᵈ⁻ⁱ. Move the leading row into the accumulator.
     fn homogeneous_value<C: Clone>(
         &mut self,
-        coefficients: &[Vec<C>],
+        mut coefficients: Vec<Vec<C>>,
         numerator: Vec<C>,
-        denominator: &[C],
+        denominator: Vec<C>,
     ) -> Result<Vec<C>, F::Error>
     where
-        F: OrderedFieldPolynomialContext<C>,
+        F: ResultantField<C>,
     {
-        let mut sum = coefficients.last().expect("nonzero polynomial").clone();
-        let denominator = denominator.to_vec();
+        let mut sum = coefficients.pop().expect("nonzero polynomial");
         let mut weight = self.constant(&Real::one())?;
-        for coefficient in coefficients[..coefficients.len() - 1].iter().rev() {
+        for coefficient in coefficients.iter().rev() {
             weight = self.multiply(&weight, &denominator)?;
             let retained = self.multiply(&sum, &numerator)?;
             let added = self.multiply(coefficient, &weight)?;
@@ -275,7 +299,7 @@ impl<F> PolynomialArithmetic<'_, F> {
         mut exponent: usize,
     ) -> Result<Vec<C>, F::Error>
     where
-        F: OrderedFieldPolynomialContext<C>,
+        F: ResultantField<C>,
     {
         let mut product = self.constant(&Real::one())?;
         while exponent != 0 {
@@ -309,9 +333,10 @@ impl<F> PolynomialArithmetic<'_, F> {
 /// One shared promotion unit admits the call. Cancellation is checked between
 /// polynomial operations and multiplication rows, including coefficient scans.
 /// This does not bound one field operation, coefficient growth, total work,
-/// heap, or elapsed time. Checked storage failure and actual budget exhaustion
-/// remain distinct; neither publishes a partial elimination polynomial.
-pub fn ordered_field_resultant_bivariate<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+/// heap, or elapsed time. The solver reserves its rows before filling them.
+/// Nested coefficient storage belongs to [`ResultantField::copy_coefficient`].
+/// A reported failure discards the entire polynomial.
+pub fn ordered_field_resultant_bivariate<C: Clone, F: ResultantField<C>>(
     first: &[Vec<C>],
     second: &[Vec<C>],
     retained: CurveResultantParameter,
@@ -319,34 +344,36 @@ pub fn ordered_field_resultant_bivariate<C: Clone, F: OrderedFieldPolynomialCont
 ) -> Result<Vec<C>, F::Error> {
     crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1)
         .map_err(|_| OrderedFieldResultantError::BudgetExhausted)?;
-    let first = oriented(first, retained, field)?;
-    let second = oriented(second, retained, field)?;
+    let mut first = oriented(first, retained, field)?;
+    let mut second = oriented(second, retained, field)?;
     if first.is_empty() || second.is_empty() {
         let zero = field
             .constant(&Real::zero())
             .map_err(OrderedFieldResultantError::Context)?;
         check()?;
-        return Ok(vec![zero]);
+        let coefficients = array_row([zero])?;
+        check()?;
+        return Ok(coefficients);
     }
     let (m, n) = (first.len() - 1, second.len() - 1);
     let mut result = if m == 0 || n == 0 {
         // Res(a(s), G(s,t)) = a(s)^deg_t(G), with the symmetric
         // identity for a constant second operand. No matrix is needed.
         let (value, exponent) = if m == 0 {
-            (first[0].clone(), n)
+            (first.remove(0), n)
         } else {
-            (second[0].clone(), m)
+            (second.remove(0), m)
         };
         PolynomialArithmetic(field).power(value, exponent)?
     } else if n == 1 || m == 1 {
-        let (polynomial, linear, negate) = if n == 1 {
-            (&first, &second, !m.is_multiple_of(2))
+        let (polynomial, mut linear, negate) = if n == 1 {
+            (first, second, !m.is_multiple_of(2))
         } else {
-            (&second, &first, false)
+            (second, first, false)
         };
         let mut arithmetic = PolynomialArithmetic(field);
-        let numerator = arithmetic.negate(linear[0].clone())?;
-        let result = arithmetic.homogeneous_value(polynomial, numerator, &linear[1])?;
+        let numerator = arithmetic.negate(linear.remove(0))?;
+        let result = arithmetic.homogeneous_value(polynomial, numerator, linear.remove(0))?;
         if negate {
             arithmetic.negate(result)?
         } else {
@@ -388,7 +415,7 @@ pub fn ordered_field_resultant_bivariate<C: Clone, F: OrderedFieldPolynomialCont
                 (&second, row - n)
             };
             for (degree, coefficient) in equation.iter().rev().enumerate() {
-                entries[shift + degree] = coefficient.clone();
+                entries[shift + degree] = copy_polynomial(coefficient, field)?;
             }
             matrix.push(entries);
         }
@@ -396,6 +423,7 @@ pub fn ordered_field_resultant_bivariate<C: Clone, F: OrderedFieldPolynomialCont
     };
     trim(&mut result, field)?;
     if result.is_empty() {
+        result.try_reserve_exact(1)?;
         result.push(
             field
                 .constant(&Real::zero())

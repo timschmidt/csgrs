@@ -286,6 +286,13 @@ impl CancellingScalars {
         }
     }
 }
+impl hypersolve::ordered_field_resultant::ResultantField<Real> for CancellingScalars {
+    /// Retain a coefficient without triggering arithmetic or cancellation hooks.
+    fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
+        Ok(value.clone())
+    }
+}
+
 impl OrderedFieldPolynomialContext<Real> for CancellingScalars {
     /// Propagate the wrapped scalar fixture diagnostic.
     type Error = &'static str;
@@ -370,6 +377,13 @@ fn perturbation_does_not_publish_after_cancellation_in_the_final_coefficient_sca
     );
     assert_eq!(retry.coefficients, complete.coefficients);
 }
+impl hypersolve::ordered_field_resultant::ResultantField<Real> for Scalars {
+    /// Retain a coefficient without triggering arithmetic or cancellation hooks.
+    fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
+        Ok(value.clone())
+    }
+}
+
 impl OrderedFieldPolynomialContext<Real> for Scalars {
     /// Report a deliberately refused sign or an unresolved scalar comparison.
     type Error = &'static str;

@@ -355,6 +355,13 @@ struct CancellingContext<'a> {
     /// Select zero embedding as the trigger. Otherwise multiplication triggers cancellation.
     at_zero: bool,
 }
+impl hypersolve::ordered_field_resultant::ResultantField<Value> for CancellingContext<'_> {
+    /// Retain a coefficient without triggering arithmetic or cancellation hooks.
+    fn copy_coefficient(&mut self, value: &Value) -> Result<Value, Self::Error> {
+        Ok(value.clone())
+    }
+}
+
 impl OrderedFieldPolynomialContext<Value> for CancellingContext<'_> {
     /// Propagate the selected-field error with its test policy diagnostics.
     type Error = SelectedPolynomialError<support::TestError>;
@@ -819,6 +826,13 @@ impl CountedRationalField {
         Ok(())
     }
 }
+impl hypersolve::ordered_field_resultant::ResultantField<Real> for CountedRationalField {
+    /// Retain a coefficient without triggering arithmetic or cancellation hooks.
+    fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
+        Ok(value.clone())
+    }
+}
+
 impl OrderedFieldPolynomialContext<Real> for CountedRationalField {
     /// Identify a callback-limit refusal or an undecided sign.
     type Error = &'static str;

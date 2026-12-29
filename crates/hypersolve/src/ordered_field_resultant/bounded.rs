@@ -1,6 +1,6 @@
 //! Resource admission around the shared exact resultant implementation.
 
-use super::{OrderedFieldResultantError, ordered_field_resultant_bivariate};
+use super::{OrderedFieldResultantError, ResultantField, ordered_field_resultant_bivariate};
 use crate::{CurveResultantParameter, OrderedFieldPolynomialContext};
 use hyperreal::Real;
 use std::cmp::Ordering;
@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 /// the cost of a single coefficient operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OrderedFieldResultantConfig {
-    /// Total calls to the coefficient arithmetic and sign authority.
+    /// Total arithmetic and sign calls. Storage-only copies consume no calls.
     pub max_coefficient_operations: usize,
     /// Admission bound on the square Sylvester problem size `(m + n)^2`.
     /// This bound applies even when a constant, linear or Bezout shortcut uses
@@ -146,6 +146,15 @@ impl<C, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<C> fo
     }
 }
 
+impl<C, F: ResultantField<C>> ResultantField<C> for Counted<'_, F> {
+    /// Copy without charging arithmetic. Preserve the field's storage diagnostic.
+    fn copy_coefficient(&mut self, value: &C) -> Result<C, Self::Error> {
+        self.field
+            .copy_coefficient(value)
+            .map_err(Error::Coefficient)
+    }
+}
+
 /// Eliminates the second variable over the original coefficient field, with
 /// explicit admission and coefficient-call limits. Coefficients use ascending
 /// `[first_power][second_power]` grids. The shared engine owns all resultant
@@ -156,7 +165,7 @@ impl<C, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<C> fo
 /// retained or temporary heap bytes, or cancellation latency inside the field.
 /// After the degree scan, observed cancellation or a prior shared denial takes
 /// precedence over the matrix-size check. Local counters are fresh on retry.
-pub fn resultant_bivariate_ordered_field<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+pub fn resultant_bivariate_ordered_field<C: Clone, F: ResultantField<C>>(
     first: &[Vec<C>],
     second: &[Vec<C>],
     config: OrderedFieldResultantConfig,

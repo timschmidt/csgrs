@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Ordered-field resultant storage (2026-12-29)
+
+For custom fields passed to `ordered_field_resultant_bivariate`,
+`resultant_bivariate_ordered_field` or
+`resultant_bivariate_perturbation_ordered_field`, implement
+`hypersolve::ordered_field_resultant::ResultantField<C>` on the
+existing `OrderedFieldPolynomialContext<C>`. Use that bound on
+generic callers. The coefficient type still needs `Clone`.
+The supplied selected polynomial and recursive quadratic contexts
+already implement the new trait.
+
+Implement `copy_coefficient` as a storage operation. Retain the
+same value, dependencies and guards. Share immutable handles
+directly. For owned buffers, check every reservation and return
+the original field error on refusal. Re-evaluating the coefficient
+or scaling by one would change the arithmetic trace and budget.
+The solver reports its own failed reservations as
+`StorageUnavailable`. A failed field copy follows the existing
+`Context` or bounded `Coefficient` error path. Neither case
+returns a partial polynomial.
+
 ## Recursive quadratic projection (2026-12-29)
 
 Pass a borrowed slice of ascending coefficients to

@@ -277,3 +277,56 @@ fn mapped_common_level_retry() {
         );
     }
 }
+
+/// Lift the same linear equation twice over a selected cubic point.
+/// A refusal in either original grid is a construction blocker even
+/// when the two equations have a common root. Their resultant after
+/// adding z to the second equation is exactly z.
+#[test]
+fn mapped_perturbation_copies() {
+    use hypersolve::ordered_field_resultant::ResultantField;
+
+    let origin = cube_root_half_point();
+    let coefficient = origin
+        .rational_form(p(&[&[0, 1], &[0, 2]]), p(&[&[1], &[2]]))
+        .unwrap();
+    let input = [vec![
+        coefficient,
+        constant_form(&origin, &Real::one()).unwrap(),
+    ]];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || {
+            resultant_bivariate_perturbation_ordered_field(
+                &input,
+                &input,
+                OrderedFieldResultantConfig::default(),
+                &mut Coefficients { origin: &origin },
+            )
+        };
+        for skip in 0..4 {
+            let Err(OrderedFieldResultantError::Coefficient(error)) =
+                interrupt_workspace_for::<Vec<Real>, _>(2, skip, None, run)
+            else {
+                panic!("failure must retain its original field error")
+            };
+            blocked_at::<()>(Err(error), CurveOperation2::Construction);
+        }
+        let copy = Coefficients { origin: &origin }
+            .copy_coefficient(&input[0][0])
+            .unwrap();
+        assert_eq!(copy.numerator(), input[0][0].numerator());
+        assert_eq!(copy.denominator(), input[0][0].denominator());
+        assert_same_point(copy.source(), &origin, &policy);
+        let retry = crate::evaluate_under(policy.predicate_policy(), run)
+            .certified()
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.first_nonzero_power, 1);
+        assert_eq!(retry.coefficients.len(), 1);
+        assert_eq!(
+            retry.coefficients[0].compare_to_real(&Real::one()).unwrap(),
+            Ordering::Equal
+        );
+    }
+}

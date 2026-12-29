@@ -67056,6 +67056,131 @@ Local evidence branch `rustdoc-mapped-sections-20261229` at
 `4ace3490d864b243c17f0edf16eaf7d893e5a9ca` retains `docs/evidence/2026-12-29-mapped-sections`
 (106 files, 713,220 bytes, digest `da2b5158313026a511918105067b30115aa1ac55d76e24c7d293b0d0f9894f0a`).
 
+## Ordered-field resultant storage (29 December 2026)
+
+Reviewed `d8b745e8e722abdd620a07b6c7d377c6e6100925` under P4–P6,
+P8–P11, P14–P20 and P35–P37. Hypersolve owns the ascending rows,
+matrix entries, formal perturbation and publication checks for
+bivariate elimination over a supplied ordered field. The field
+owns copies of individual coefficients and their defining relations.
+The input may be ragged, empty or identically zero. A zero
+eliminant alone proves neither common real support nor absence
+of isolated contacts. Consumers still validate the original
+branch, poles and domains.
+
+### Refusal and retry
+
+The isolated parent processes in `original.log` distinguish
+coefficient rows from scalar storage using a 128-byte-aligned
+fixture. Seven failed requests aborted the process. The same
+Bézout refusal already returned a typed storage failure. On the
+edited build in `fixedrows.log`, six formerly fatal requests
+return `StorageUnavailable`. The two-entry constant power row
+moves directly into exponentiation and its old copy request
+stays unspent. The tests check that absence separately from a
+real refusal inside exponentiation.
+
+| Input | Exact evidence on retry |
+| --- | --- |
+| Two empty equations | One zero coefficient and one field operation |
+| 2+x, y²+1 | (2+x)² with coefficients 4,4,1 |
+| y²−x against y−2, y²−1 or y³−1 | 4−x, (1−x)² or 1−x³ with the original determinant sign |
+| Zero first input and absent second constant | The formal resultant vanishes identically |
+| (y²−x)(y−2) against y−2+z | First surviving power 1, coefficient 4−x |
+| y−x against y−x+z | First surviving power 1, coefficient 1 |
+
+The parent also returned an ordinary zero when cancellation
+arrived during the last singleton allocation in `beforecancel.log`.
+The fixed solver checks work before returning the completed row.
+The caller sees `BudgetExhausted`, the shared receipt identifies
+cancellation and the same inputs succeed on retry.
+
+### Resultant review
+
+The six files in `whole-files.txt` cover 1,947 lines including
+the previously reviewed mapped solver and its tests. Rechecked
+the edits against their consumers and the archived parent.
+
+- `crates/hypersolve/src/ordered_field_resultant.rs` retains
+  the constant and linear identities. Horner substitution moves
+  its leading coefficient. Convolution visits products in the
+  original order. The first nonempty row initializes a contiguous
+  prefix and each subsequent row extends it by one power.
+  Bézout and Sylvester still share the pivot-free determinant.
+  Repeated Sylvester entries and unmatched addends use checked
+  coefficient copies.
+- `crates/hypersolve/src/ordered_field_resultant/bounded.rs`
+  keeps arithmetic and sign allowances separate from copying.
+  The nominal Sylvester size still controls admission on the
+  shortcuts. A field refusal preserves its original diagnostic.
+- `crates/hypersolve/src/ordered_field_resultant/pencil.rs`
+  checks singleton rows, the missing constant, nested polynomial
+  copies and retained powers of z. One base counter covers the
+  perturbation including the final scan.
+- `crates/hypersolve/tests/tensor_sign_storage/resultants.rs`
+  exercises both policies. The exact operation counts and
+  rational dispatch paths match the independently run parent.
+- `crates/hypercurve/src/polynomial_curve_mapped_chord.rs`
+  uses the selected rational form's fallible copy. The numerator
+  and denominator retain every stored term and share the
+  immutable operand history.
+- `crates/hypercurve/src/polynomial_curve_mapped_chord_tests.rs`
+  refuses each grid in two inputs over a selected cubic point.
+  Copying the guarded coefficient (1+2x)y/(1+2x) retains both
+  grids. The construction failure reaches the caller intact.
+  The retried linear pair gives exactly z under both policies.
+
+The [migration](../MIGRATIONS.md#ordered-field-resultant-storage-2026-12-29)
+updates field implementations and generic bounds directly.
+Reviewed the changed implementations in
+`crates/hypersolve/src/recursive_quadratic_field.rs` and
+`crates/hypersolve/src/selected_polynomial_field.rs` for shared
+handle ownership, together with the affected test contexts in
+`crates/hypersolve/tests/ordered_field_resultant.rs`,
+`crates/hypersolve/tests/ordered_field_resultants.rs` and
+the refusal harness in `crates/hypersolve/tests/tensor_sign_storage.rs`.
+The solver cannot bound arbitrary scalar or caller allocations.
+
+### Verification of resultant storage
+
+Formatting and all-target all-feature Clippy passed for both
+crates. The solver suites passed 306 default debug, 327 all-feature
+debug and 327 all-feature release cases. Hypercurve passed 73
+default and 74 all-feature filtered library tests. The first
+all-feature integration build preceded the last publication check.
+Repeated all 49 targets on the final source with 507 passes.
+Default release passed 371 cases across the same targets, six
+without enabled tests. The three root SVG cases passed and three
+fresh-process chamfer documents matched the parent byte for byte.
+See the [tradeoff entry](feature-tradeoffs.md#ordered-field-resultant-storage-29-december-2026)
+for 32 trace comparisons, traffic, timings and development size.
+The owner waived full CI for this session.
+
+The tracked scan found 102,697 literal docs in 104,518 parsed
+declarations. Verified 1,818 inner module docs, three README
+inclusions, 1,265 local declarations and all 115 integration
+digests. The interval inventory remained unchanged.
+Default and all-feature public and private Rustdoc passed with
+warnings denied, including link, field and derived-method checks.
+Each configuration passed 39 Hypersolve and 21 Hypercurve
+doctests. Expansion matched both compiled Hypercurve test lists
+(3,514 and 3,616) and all six affected Hypersolve integration
+lists. Paired hidden-item checks returned raw status 1 only for
+generated `Eq::assert_fields_are_eq` members. Verified companion
+entries for all 137 default, 145 all-feature and 137 dispatch
+instances. These inventories leave repository-wide semantic
+review open.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived C++ runs at `e9b4e4af`. All 20 serial IDs,
+40 failed checks, four controls and separate R7 results agree.
+No upstream finding was added. The allocation and cancellation
+regressions above are local to the Rust stack.
+
+Local evidence branch `rustdoc-resultant-storage-20261229` at
+`674d9792b31c58d81faa0c47fd3b59eff6fde157` retains `docs/evidence/2026-12-29-resultant-storage`
+(118 files, 903,514 bytes, digest `ed066409f4f7fc4b51bbfeebf91adaf5813737566412d0df58c3074e59e14bd0`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67799,12 +67924,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [mapped polynomial sections](#mapped-polynomial-sections-29-december-2026)
-into `crates/hypersolve/src/ordered_field_resultant/pencil.rs`
-and `crates/hypersolve/src/ordered_field_resultant.rs`. Reproduce
-refusals in the singleton rows of the perturbation lift, missing
-constant term and coefficient copies. Check nested selected fields,
-common components, work limits and retry through the mapped path.
+Follow [ordered-field resultant storage](#ordered-field-resultant-storage-29-december-2026)
+into `crates/hypersolve/src/ordered_field_roots.rs` and
+`crates/hypersolve/src/algebraic_fiber.rs`. Check nested
+`LocalFieldElement` numerator and denominator copies during
+root evaluation, remainder, GCD and Bernstein subdivision.
+Reproduce allocator refusal on each reachable route. Determine
+whether to share the field copy contract across these consumers.
 Check native authority and parameter allocations in
 `crates/hypercurve/src/bezier_offset/selected_fiber.rs`, including
 shared representations and affine forms.

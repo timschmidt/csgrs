@@ -2,8 +2,8 @@
 use super::bounded::Counted;
 use super::{
     BoundedOrderedFieldResultantError as Error, OrderedFieldResultantConfig,
-    OrderedFieldResultantError as ArithmeticError, PolynomialArithmetic, check, reserve,
-    resultant_bivariate_ordered_field, trim,
+    OrderedFieldResultantError as ArithmeticError, PolynomialArithmetic, ResultantField, check,
+    copy_polynomial, reserve, resultant_bivariate_ordered_field, trim,
 };
 use crate::OrderedFieldPolynomialContext;
 use crate::bareiss::DeterminantArithmetic;
@@ -29,7 +29,7 @@ struct PolynomialField<'a, F>(
     /// Base field that performs and accounts for operations on coefficients of z.
     &'a mut F,
 );
-impl<C: Clone, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<Vec<C>>
+impl<C: Clone, F: ResultantField<C>> OrderedFieldPolynomialContext<Vec<C>>
     for PolynomialField<'_, F>
 {
     /// Wrap a base-field failure or an arithmetic storage or work-scope failure.
@@ -85,6 +85,13 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContex
     }
 }
 
+impl<C: Clone, F: ResultantField<C>> ResultantField<Vec<C>> for PolynomialField<'_, F> {
+    /// Retain every stored power of z without trimming or charging a field operation.
+    fn copy_coefficient(&mut self, value: &Vec<C>) -> Result<Vec<C>, Self::Error> {
+        copy_polynomial(value, self.0)
+    }
+}
+
 /// Unwrap a counted field error and preserve storage or work-scope failures from polynomial arithmetic.
 fn arithmetic_error<E>(error: ArithmeticError<Error<E>>) -> Error<E> {
     match error {
@@ -125,13 +132,11 @@ fn nested_error<E>(error: Error<ArithmeticError<Error<E>>>) -> Error<E> {
 /// The existing resultant engine is lifted to polynomials in the formal `z`;
 /// no specialization, interpolation, scalar materialization, or division is
 /// used. One coefficient-call limit covers all original-field operations,
-/// including the final coefficient scan. The original matrix admission limit
+/// including the final coefficient scan. Copying stored terms does not
+/// charge arithmetic. The original matrix admission limit
 /// applies. Neither limit bounds coefficient growth, total work, heap, or one
 /// caller-field operation; cancellation has the shared engine's contract.
-pub fn resultant_bivariate_perturbation_ordered_field<
-    C: Clone,
-    F: OrderedFieldPolynomialContext<C>,
->(
+pub fn resultant_bivariate_perturbation_ordered_field<C: Clone, F: ResultantField<C>>(
     first: &[Vec<C>],
     second: &[Vec<C>],
     config: OrderedFieldResultantConfig,
@@ -142,12 +147,19 @@ pub fn resultant_bivariate_perturbation_ordered_field<
         limit: config.max_coefficient_operations,
         calls: 0,
     };
-    let lift = |input: &[Vec<C>]| {
+    let mut lift = |input: &[Vec<C>]| {
+        check()?;
         let mut lifted = reserve(input.len())?;
         for row in input {
             check()?;
             let mut values = reserve(row.len())?;
-            values.extend(row.iter().map(|c| vec![c.clone()]));
+            for coefficient in row {
+                check()?;
+                let copy = counted
+                    .copy_coefficient(coefficient)
+                    .map_err(ArithmeticError::Context)?;
+                values.push(crate::integer_interpolation::array_row([copy])?);
+            }
             lifted.push(values);
         }
         Ok::<_, ArithmeticError<Error<F::Error>>>(lifted)
@@ -164,7 +176,11 @@ pub fn resultant_bivariate_perturbation_ordered_field<
         second[0]
             .try_reserve(1)
             .map_err(|_| Error::StorageUnavailable)?;
-        second[0].push(vec![counted.constant(&Real::zero())?]);
+        let zero = counted.constant(&Real::zero())?;
+        second[0].push(
+            crate::integer_interpolation::array_row([zero])
+                .map_err(|_| Error::StorageUnavailable)?,
+        );
     }
     second[0][0]
         .try_reserve(1)
@@ -186,8 +202,9 @@ pub fn resultant_bivariate_perturbation_ordered_field<
     for power in 0..powers {
         let mut coefficients = reserve(report.coefficients.len()).map_err(arithmetic_error)?;
         for polynomial in &report.coefficients {
+            check().map_err(arithmetic_error)?;
             coefficients.push(match polynomial.get(power) {
-                Some(value) => value.clone(),
+                Some(value) => counted.copy_coefficient(value)?,
                 None => counted.constant(&Real::zero())?,
             });
         }
