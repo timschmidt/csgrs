@@ -335,3 +335,49 @@ fn keyed_cache_keeps_terminal_results_out_of_the_strict_slot() {
         CurveCertainty::Approximate512Consumed
     );
 }
+
+/// Refusing the box for an invalid input or a provisional outcome
+/// leaves the key available for retry and preserves the strict blocker.
+#[test]
+fn keyed_cache_storage_failures() {
+    let cache = BoundedPolicyResultCache::new();
+    let operation = CurveOperation2::KnotInsertion;
+    let family = CurveFamily2::Nurbs;
+    let failure =
+        ExactCurveError::blocked(operation, family, UncertaintyReason::StorageUnavailable);
+    let invalid =
+        ExactCurveError::invalid(operation, family, crate::CurveError::InvalidCurveParameter);
+    let blocker = ExactCurveError::blocked(operation, family, UncertaintyReason::RealSign);
+    let query = |key, policy: &CurveContext| {
+        resolve_bounded_cached_result(&cache, key, 2, policy, operation, family, |key, attempt| {
+            if *key == 0 {
+                Err(invalid.clone())
+            } else if attempt.permits_approximate_512() {
+                attempt.observe_approximate_512();
+                Ok(42_u8)
+            } else {
+                Err(blocker.clone())
+            }
+        })
+    };
+    let strict = &CurveContext::STRICT;
+    let fallback = || query(1, &CurveContext::APPROXIMATE_512);
+    assert_eq!(
+        crate::storage::refuse_box_for::<ExactCurveError, _>(|| query(0, strict)),
+        Err(failure.clone())
+    );
+    assert!(cache.get().unwrap().lock().unwrap().is_empty());
+    assert_eq!(query(0, strict), Err(invalid.clone()));
+    assert_eq!(query(1, strict), Err(blocker.clone()));
+    let attempt =
+        provisional(|| crate::storage::refuse_box_for::<ApproximateResult<u8>, _>(fallback));
+    assert_eq!(attempt.certainty(), CurveCertainty::Approximate512Consumed);
+    assert_eq!(attempt.into_unverified(), Err(failure));
+    assert_eq!(query(1, strict), Err(blocker.clone()));
+    for _ in 0..2 {
+        let retry = provisional(fallback);
+        assert_eq!(retry.certainty(), CurveCertainty::Approximate512Consumed);
+        assert_eq!(retry.into_unverified(), Ok(42));
+        assert_eq!(query(1, strict), Err(blocker.clone()));
+    }
+}

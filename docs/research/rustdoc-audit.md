@@ -66267,15 +66267,20 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Checked edits, derivative rows and directed spans](rustdoc-audit.part-6.md#polynomial-spline-edits-29-december-2026)
 
+## NURBS knot edits (29 December 2026)
+
+[Insertion, inverse refinement and subdivision](rustdoc-audit.part-6.md#nurbs-knot-edits-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Follow [polynomial spline edits](#polynomial-spline-edits-29-december-2026)
-into direct NURBS insertion, cache ownership and subdivision.
-Reproduce the symbolic identity classification and audit
-curve-string and contour transform storage.
+paired entry points. Follow [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
+into the 16 scalar allocation aborts, degree elevation, clamping,
+denied full-domain trim, weight materialization, transformations
+and derivative rows. Separate symbolic similarity uncertainty
+from invalid input and audit curve-string and contour storage.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.

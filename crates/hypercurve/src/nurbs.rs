@@ -1,9 +1,9 @@
 //! Retained NURBS carrier with policy-isolated exact decomposition caches.
 
-use crate::HomogeneousControl2;
 use crate::bspline::{
     RationalBSplineCurve2, SpanParameterLocation, require_matching_span_points, select_span_indices,
 };
+use crate::{HomogeneousControl2, storage};
 use std::sync::{Arc, OnceLock};
 
 use crate::bspline::{RationalBSplineBezierExtraction2, RationalBezierSpan2};
@@ -54,7 +54,10 @@ struct NurbsData2 {
 /// Clones share the same immutable source carrier and lazy exact caches. The
 /// homogeneous Boehm decomposition and native-topology promotion retain one
 /// decided exact value together with any strict blocker, so approximate-first
-/// evaluation cannot certify a later strict request.
+/// evaluation cannot certify a later strict request. The shared source uses
+/// one checked allocation. Refusal blocks publication with
+/// [`UncertaintyReason::StorageUnavailable`]. A denied work scope also
+/// prevents publication after periodic seam validation.
 ///
 /// Point and derivative queries on the active or wrapped chart poll the
 /// original [`Real::abort`] signal before work and before returning, except
@@ -66,7 +69,7 @@ struct NurbsData2 {
 #[derive(Clone, Debug)]
 pub struct NurbsCurve2 {
     /// Cloning this handle shares the unchanged control net, endpoints and evaluation caches.
-    data: Arc<NurbsData2>,
+    data: triomphe::Arc<NurbsData2>,
 }
 
 /// Clone-shared exact degree elevation of every NURBS knot span.
@@ -345,7 +348,7 @@ impl NurbsCurve2 {
             policy,
             CurveOperation2::Construction,
         )? {
-            exact_classification(
+            require_classification(
                 retained.project_endpoint_controls(policy),
                 CurveOperation2::Construction,
             )?
@@ -371,8 +374,10 @@ impl NurbsCurve2 {
             }
             [start, end]
         };
-        let curve = Self {
-            data: Arc::new(NurbsData2 {
+        let operation = CurveOperation2::Construction;
+        let family = CurveFamily2::Nurbs;
+        crate::curve::curve_operation_with_work(operation, Some(family), || {
+            let data = storage::share(NurbsData2 {
                 retained,
                 endpoints,
                 decomposition,
@@ -381,10 +386,12 @@ impl NurbsCurve2 {
                 knot_removals: OnceLock::new(),
                 degree_elevations: OnceLock::new(),
                 elevated_curves: OnceLock::new(),
-            }),
-        };
-        curve.validate_periodic_seam(policy)?;
-        Ok(curve)
+            })
+            .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?;
+            let curve = Self { data };
+            curve.validate_periodic_seam(policy)?;
+            Ok(curve)
+        })
     }
 
     /// Returns the rational polynomial degree.
@@ -458,15 +465,19 @@ impl NurbsCurve2 {
         knot: Real,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        self.insert_knots_with_policy(vec![knot], policy)
+        let knots =
+            require_classification(storage::singleton(knot), CurveOperation2::KnotInsertion)?;
+        self.insert_knots_with_policy(knots, policy)
     }
 
     /// Inserts an ordered batch of exact knots in one homogeneous refinement pass.
     ///
-    /// The working control net is projected and validated only once. Exact
+    /// The working net stays homogeneous through final validation. Exact
     /// periodicity, endpoints, and parameterization are preserved. Repeated
     /// equal requests from any clone reuse a bounded retained result. An active work
     /// denial blocks even an empty batch or a previously completed insertion.
+    /// Refusing request, working net, owner or cache storage blocks the
+    /// operation without retaining a partial result. Retry on the same source.
     pub fn insert_knots(&self, knots: Vec<Real>) -> crate::ExactCurveResult<Self> {
         self.insert_knots_with_policy(knots, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -503,7 +514,7 @@ impl NurbsCurve2 {
             CurveOperation2::KnotInsertion,
             CurveFamily2::Nurbs,
             |retained_knots, attempt| {
-                self.insert_knots_uncached_with_policy(retained_knots.clone(), attempt)
+                self.insert_knots_uncached_with_policy(retained_knots, attempt)
             },
         )
         .map(|refined| refined.unwrap_or_else(|| self.clone()))
@@ -824,21 +835,21 @@ impl NurbsCurve2 {
     /// requested knot was already saturated and the caller can share the source.
     fn insert_knots_uncached_with_policy(
         &self,
-        knots: Vec<Real>,
+        knots: &[Real],
         policy: &CurveContext,
     ) -> ExactCurveResult<Option<Self>> {
-        let (retained, inserted_count) = exact_value(
-            self.data.retained.insert_knots(knots, policy),
-            CurveOperation2::KnotInsertion,
-        )?;
-        if inserted_count == 0 {
+        let operation = CurveOperation2::KnotInsertion;
+        let Some((retained, _)) =
+            exact_value(self.data.retained.insert_knots(knots, policy), operation)?
+        else {
             return Ok(None);
-        }
+        };
         Self::from_retained(
             retained,
             Some((self.start().clone(), self.end().clone())),
             policy,
         )
+        .map_err(|error| remap_nurbs_operation(error, operation))
         .map(Some)
     }
 
@@ -866,6 +877,9 @@ impl NurbsCurve2 {
     }
 
     /// Splits this NURBS exactly at a strict interior knot-domain parameter.
+    /// Both nonperiodic children keep the original parameter scale. A
+    /// discontinuous knot has distinct one-sided controls. Failure to store
+    /// either child returns a subdivision error without publishing a prefix.
     #[inline(always)]
     pub fn split_at(&self, parameter: Real) -> crate::ExactCurveResult<(Self, Self)> {
         self.split_at_with_policy(parameter, &crate::policy::principal_context())
@@ -889,55 +903,58 @@ impl NurbsCurve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<(Self, Self)> {
         validate_strict_interior_parameter(self, &parameter, policy)?;
+        let operation = CurveOperation2::Subdivision;
+        let degree = self.degree();
+        let mut request = require_classification(storage::workspace(degree), operation)?;
+        request.resize(degree, parameter.clone());
         let refined = self
-            .insert_knots_raw(vec![parameter.clone(); self.degree()], policy)
-            .map_err(|error| remap_nurbs_operation(error, CurveOperation2::Subdivision))?;
-        let equal_indices = refined
-            .knots()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, knot)| {
-                (crate::classify::compare_reals(knot, &parameter, policy)
-                    == Some(std::cmp::Ordering::Equal))
-                .then_some(index)
-            })
-            .collect::<Vec<_>>();
-        if !matches!(equal_indices.len(), count if count == self.degree() || count == self.degree() + 1)
-        {
-            return Err(ExactCurveError::blocked(
-                CurveOperation2::Subdivision,
-                CurveFamily2::Nurbs,
-                UncertaintyReason::Ordering,
-            ));
-        }
-        let first_knot = equal_indices[0];
-        let last_knot = *equal_indices.last().expect("nonempty knot run");
-        let right_start = last_knot - self.degree();
-        let left_end = if equal_indices.len() == self.degree() {
-            right_start
-        } else {
-            right_start - 1
+            .insert_knots_raw(request, policy)
+            .map_err(|error| remap_nurbs_operation(error, operation))?;
+
+        // Keep the scan in source order. Only the boundaries of the
+        // contiguous run are needed to select the two control nets.
+        let ordering = || {
+            ExactCurveError::blocked(operation, CurveFamily2::Nurbs, UncertaintyReason::Ordering)
         };
-        let mut left_knots = refined.knots()[..first_knot].to_vec();
-        left_knots.extend(std::iter::repeat_n(parameter.clone(), self.degree() + 1));
-        let mut right_knots = vec![parameter; self.degree() + 1];
-        right_knots.extend_from_slice(&refined.knots()[last_knot + 1..]);
-        let left = Self::from_homogeneous_raw(
-            self.degree(),
-            refined.homogeneous_controls()[..=left_end].to_vec(),
-            left_knots,
-            SplinePeriodicity2::NonPeriodic,
-            policy,
-        )
-        .map_err(|error| remap_nurbs_operation(error, CurveOperation2::Subdivision))?;
-        let right = Self::from_homogeneous_raw(
-            self.degree(),
-            refined.homogeneous_controls()[right_start..].to_vec(),
-            right_knots,
-            SplinePeriodicity2::NonPeriodic,
-            policy,
-        )
-        .map_err(|error| remap_nurbs_operation(error, CurveOperation2::Subdivision))?;
+        let mut run = None;
+        for (index, knot) in refined.knots().iter().enumerate() {
+            if crate::classify::compare_reals(knot, &parameter, policy).ok_or_else(ordering)?
+                == std::cmp::Ordering::Equal
+            {
+                let (_, end) = run.get_or_insert((index, index));
+                if *end != index {
+                    return Err(ordering());
+                }
+                *end += 1;
+            }
+        }
+        let (first, end) = run.ok_or_else(ordering)?;
+        if end - first != degree && end - first != degree + 1 {
+            return Err(ordering());
+        }
+        // At multiplicity degree the two slices share one control. At
+        // degree + 1 they meet without sharing a control.
+        let right_start = end - 1 - degree;
+        let child = |controls: &[HomogeneousControl2], prefix: &[Real], suffix: &[Real]| {
+            // A child has controls.len() + degree + 1 knots. Its clamped
+            // boundary replaces the whole equal run, including at a jump.
+            let mut knots =
+                require_classification(storage::workspace(controls.len() + degree + 1), operation)?;
+            knots.extend_from_slice(prefix);
+            knots.extend(std::iter::repeat_n(parameter.clone(), degree + 1));
+            knots.extend_from_slice(suffix);
+            Self::from_homogeneous_raw(
+                degree,
+                require_classification(storage::copy(controls), operation)?,
+                knots,
+                SplinePeriodicity2::NonPeriodic,
+                policy,
+            )
+            .map_err(|error| remap_nurbs_operation(error, operation))
+        };
+        let controls = refined.homogeneous_controls();
+        let left = child(&controls[..first], &refined.knots()[..first], &[])?;
+        let right = child(&controls[right_start..], &[], &refined.knots()[end..])?;
         Ok((left, right))
     }
 
@@ -1271,7 +1288,7 @@ impl NurbsCurve2 {
             let operation = CurveOperation2::NativeTopology;
             let spans = self.native_subcurves_for_operation(attempt, operation)?;
             let mut output =
-                exact_classification(crate::storage::workspace(spans.len()), operation)?;
+                require_classification(crate::storage::workspace(spans.len()), operation)?;
             output.extend(
                 spans
                     .iter()
@@ -1496,7 +1513,7 @@ impl NurbsCurve2 {
             SpanParameterLocation::Interior => {}
         }
         let local = local_span_parameter(span, parameter)?;
-        exact_classification(
+        require_classification(
             curve.point_at_classified(&local, policy),
             CurveOperation2::Evaluation,
         )
@@ -1846,12 +1863,12 @@ impl NurbsCurve2 {
         };
         let rational_span = span.curve();
         let local_derivatives = if max_order == 1 {
-            vec![exact_classification(
+            vec![require_classification(
                 rational_span.derivative_at_classified(&local, policy),
                 CurveOperation2::Evaluation,
             )?]
         } else {
-            exact_classification(
+            require_classification(
                 rational_span.derivatives_at_classified(&local, max_order, policy),
                 CurveOperation2::Evaluation,
             )?
@@ -2197,21 +2214,6 @@ fn local_span_parameter(span: &RationalBezierSpan2, parameter: &Real) -> ExactCu
     })
 }
 
-/// Extract the decided value or retain the uncertainty reason in a NURBS operation blocker.
-fn exact_classification<T>(
-    classification: Classification<T>,
-    operation: CurveOperation2,
-) -> ExactCurveResult<T> {
-    match classification {
-        Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
-            operation,
-            CurveFamily2::Nurbs,
-            reason,
-        )),
-    }
-}
-
 /// Guard the 64-bit storage costs of the public handle and its shared state.
 #[cfg(all(test, target_pointer_width = "64"))]
 mod layout_tests {
@@ -2256,3 +2258,7 @@ mod native_span_cache_tests {
 /// API.
 #[cfg(test)]
 mod api_tests;
+
+/// Exercise checked insertion, cache publication and child construction.
+#[cfg(test)]
+mod insertion_tests;

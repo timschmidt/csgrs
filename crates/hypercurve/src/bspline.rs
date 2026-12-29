@@ -397,15 +397,16 @@ impl RationalBSplineCurve2 {
         &self.periodicity
     }
 
-    /// Insert a batch on a temporary homogeneous net and validate it once. Return the number of
-    /// effective insertions and reuse the original definition when this is zero.
+    /// Borrow the ordered request and validate the temporary homogeneous net once.
+    /// Return the new net and effective count only when insertion changed the
+    /// definition. An empty or saturated batch leaves ownership with the caller.
     pub(crate) fn insert_knots(
         &self,
-        knots: Vec<Real>,
+        knots: &[Real],
         policy: &CurveContext,
-    ) -> CurveResult<Classification<(Self, usize)>> {
+    ) -> CurveResult<Classification<Option<(Self, usize)>>> {
         if knots.is_empty() {
-            return Ok(Classification::Decided((self.clone(), 0)));
+            return Ok(Classification::Decided(None));
         }
         let mut refined = HomogeneousBSplineWorkingCurve {
             degree: self.degree,
@@ -414,7 +415,7 @@ impl RationalBSplineCurve2 {
             inserted_knot_count: 0,
         };
         for knot in knots {
-            match refined.insert_knot(knot, policy)? {
+            match refined.insert_knot(knot.clone(), policy)? {
                 Classification::Decided(()) => {}
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(reason));
@@ -422,7 +423,7 @@ impl RationalBSplineCurve2 {
             }
         }
         if refined.inserted_knot_count == 0 {
-            return Ok(Classification::Decided((self.clone(), 0)));
+            return Ok(Classification::Decided(None));
         }
         let inserted_knot_count = refined.inserted_knot_count;
         match Self::from_homogeneous_controls(
@@ -433,7 +434,7 @@ impl RationalBSplineCurve2 {
             policy,
         )? {
             Classification::Decided(curve) => {
-                Ok(Classification::Decided((curve, inserted_knot_count)))
+                Ok(Classification::Decided(Some((curve, inserted_knot_count))))
             }
             Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
         }
@@ -453,7 +454,7 @@ impl RationalBSplineCurve2 {
                 return Ok(Classification::Uncertain(reason));
             }
         };
-        let mut coarse_knots = self.knots.clone();
+        let mut coarse_knots = decided!(storage::copy(&self.knots), Ok);
         coarse_knots.remove(knot_index);
         let coarse_control_count = self.homogeneous_controls.len() - 1;
         let span = match find_insertion_span(
@@ -477,7 +478,8 @@ impl RationalBSplineCurve2 {
         }
 
         let fine_controls = &self.homogeneous_controls;
-        let mut coarse_controls = vec![fine_controls[0].clone(); coarse_control_count];
+        let mut coarse_controls = decided!(storage::workspace(coarse_control_count), Ok);
+        coarse_controls.resize(coarse_control_count, fine_controls[0].clone());
         let left_end = span - self.degree;
         coarse_controls[..=left_end].clone_from_slice(&fine_controls[..=left_end]);
         let blend_end = span - multiplicity;
@@ -507,8 +509,8 @@ impl RationalBSplineCurve2 {
             )?,
             Ok
         );
-        let replayed = match candidate.insert_knots(vec![knot], policy)? {
-            Classification::Decided((curve, 1)) => curve,
+        let replayed = match candidate.insert_knots(&[knot], policy)? {
+            Classification::Decided(Some((curve, 1))) => curve,
             Classification::Decided(_) => return Ok(Classification::Decided(None)),
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         };
@@ -1705,7 +1707,7 @@ mod tests {
             .unwrap(),
         );
         let (inserted, inserted_count) =
-            decided_ok(rational.insert_knots(vec![r!(1 / 2)], &policy));
+            decided_ok(rational.insert_knots(&[r!(1 / 2)], &policy)).unwrap();
         assert_eq!(inserted_count, 1);
         assert_eq!(inserted.periodicity(), &periodicity);
     }

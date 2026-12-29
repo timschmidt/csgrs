@@ -857,11 +857,12 @@ impl<T> PolicyResultCacheEntry<T> {
     fn evaluate_fallback(
         strict_blocker: ExactCurveBlocker,
         evaluate: impl FnOnce() -> ExactCurveResult<T>,
-    ) -> Self {
-        Self::Approximate512(Box::new(ApproximateResult {
+    ) -> Classification<Self> {
+        crate::storage::boxed(ApproximateResult {
             strict_blocker,
             result: Provisional::observe(evaluate),
-        }))
+        })
+        .map(Self::Approximate512)
     }
 }
 
@@ -878,7 +879,9 @@ pub(crate) type BoundedPolicyResultCache<K, T> =
 /// retained results but do not add entries: their blockers describe a
 /// particular attempt. A denied scope blocks replay and a denial during evaluation
 /// takes precedence over its result. Nested principal queries use the policy of the
-/// attempt whose result will be retained.
+/// attempt whose result will be retained. A refused diagnostic box, fallback
+/// record or entry buffer blocks the operation without publishing the new
+/// key or overwriting a retained strict blocker.
 pub(crate) fn resolve_bounded_cached_result<K, T>(
     cache: &BoundedPolicyResultCache<K, T>,
     key: K,
@@ -951,6 +954,7 @@ where
         None => retain_strict_result(attempt(policy)),
     };
 
+    let resolved = ExactCurveError::decided_for(operation, family, resolved)?;
     let resource_blocked = match &resolved {
         PolicyResultCacheEntry::StrictBlocked(blocker) => blocker.reason().is_resource_failure(),
         PolicyResultCacheEntry::Approximate512(resolved) => matches!(
@@ -983,7 +987,11 @@ where
     if entries.len() == capacity {
         let _ = entries.remove(0);
     }
-    entries.push((key, resolved));
+    ExactCurveError::decided_for(
+        operation,
+        family,
+        crate::storage::push(&mut entries, (key, resolved)),
+    )?;
     replay_cached_result(
         &entries.last().expect("a policy result was retained").1,
         policy,
@@ -992,13 +1000,17 @@ where
 
 #[inline]
 /// Store a completed strict evaluation in its matching value, invalid-input or blocker variant.
-fn retain_strict_result<T>(result: ExactCurveResult<T>) -> PolicyResultCacheEntry<T> {
+fn retain_strict_result<T>(
+    result: ExactCurveResult<T>,
+) -> Classification<PolicyResultCacheEntry<T>> {
     match result {
-        Ok(value) => PolicyResultCacheEntry::Decided(value),
+        Ok(value) => Classification::Decided(PolicyResultCacheEntry::Decided(value)),
         Err(error @ ExactCurveError::Invalid { .. }) => {
-            PolicyResultCacheEntry::Invalid(Box::new(error))
+            crate::storage::boxed(error).map(PolicyResultCacheEntry::Invalid)
         }
-        Err(ExactCurveError::Blocked(blocker)) => PolicyResultCacheEntry::StrictBlocked(blocker),
+        Err(ExactCurveError::Blocked(blocker)) => {
+            Classification::Decided(PolicyResultCacheEntry::StrictBlocked(blocker))
+        }
     }
 }
 

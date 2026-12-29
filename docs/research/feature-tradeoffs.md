@@ -14,6 +14,49 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### NURBS knot edits (29 December 2026)
+
+Keep [checked knot editing](rustdoc-audit.md#nurbs-knot-edits-29-december-2026).
+The shared owner fell from 504 to 496 bytes on this target.
+The public insertion path borrows its retained request and
+a saturated edit shares the source. The common batch of
+twenty edit chains fell from 2,240 requests and 656,480 bytes
+to 2,060 and 621,920 under both policies. This saves nine
+requests and 1,728 bytes per chain. Occasional batches on both
+sides added four requests and 900 bytes. Scalar allocations
+can still abort on refusal.
+
+Paired median elapsed changes against `aa2d18874` follow.
+Each series alternated processes. The repeat ran after builds.
+
+| Completed work | First series | Repeat |
+| --- | ---: | ---: |
+| NURBS cold batch insertion | −1.23% | −0.75% |
+| Cold sequential insertion | +0.94% | +0.75% |
+| Retained batch insertion | −0.29% | −0.60% |
+| Removal proof | +0.58% | +0.82% |
+| Retained removal | +0.44% | +1.32% |
+| NURBS cached rational point | −11.57% | −10.91% |
+| Polynomial cold construction and decomposition | +1.29% | +0.57% |
+| Polynomial cached native promotion | +11.87% | +11.69% |
+| Edit chain under strict predicates | −2.76% | −2.39% |
+| Edit chain under approximate predicates | −2.00% | −2.10% |
+| Six extruded L cuts | −0.94% | −1.02% |
+
+On CPU 6 twelve pairs ran the first eighteen Hypercurve
+`bspline` loops through retained removal. All checksums and
+counts matched. Cached polynomial promotion rose from 12.42
+to 13.88 ns in the repeat. This path has no direct knot edit.
+Recheck it alongside the remaining NURBS paths before assigning
+a cause. Sequential insertion and removal also warrant review.
+On CPU 7 forty pairs ran twenty edit chains per policy. The
+cuts used 180 pairs on CPU 4. Geometry and dispatch records
+matched. Cut allocations were unchanged.
+
+Development executable sizes fell by 7,664 bytes for the
+filtered benchmark, 1,944 for the probe and 2,496 for the
+six-cut driver. No peak memory or shipped size measurement.
+
 ### Polynomial spline edits (29 December 2026)
 
 Keep [checked storage and directed line evidence](rustdoc-audit.md#polynomial-spline-edits-29-december-2026).

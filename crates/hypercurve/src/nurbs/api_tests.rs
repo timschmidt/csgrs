@@ -2381,19 +2381,15 @@ fn spline_parameter_search_preserves_every_discontinuous_knot_side() {
 /// without making the source own a strong reference to itself.
 #[test]
 fn nurbs_cached_noop_releases_its_source() {
-    let weak = {
-        let source = quadratic_nurbs().insert_knot(r(1)).unwrap();
-        let weak = std::sync::Arc::downgrade(&source.data);
-        for _ in 0..2 {
-            let unchanged = source.insert_knots(vec![r(1), r(1)]).unwrap();
-            assert!(std::sync::Arc::ptr_eq(&source.data, &unchanged.data));
-        }
-        weak
-    };
-    assert!(
-        weak.upgrade().is_none(),
-        "the last external handle was dropped"
-    );
+    let source = quadratic_nurbs().insert_knot(r(1)).unwrap();
+    for _ in 0..2 {
+        let unchanged = source.insert_knots(vec![r(1), r(1)]).unwrap();
+        assert!(triomphe::Arc::ptr_eq(&source.data, &unchanged.data));
+        assert_eq!(triomphe::Arc::strong_count(&source.data), 2);
+    }
+    // Consuming the final handle must recover and drop the complete
+    // source. A retained self-reference would prevent unique ownership.
+    drop(triomphe::Arc::try_unwrap(source.data).expect("cache retained its own source"));
 }
 
 /// Check the operation and family on denied insertion, removal and degree elevation,
@@ -2438,9 +2434,9 @@ fn nurbs_cached_edits_observe_denial_before_replay() {
     assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
     with_budget(WorkBudget::ZERO, || {
         let retry = source.elevated_to_degree(3).unwrap();
-        assert!(std::sync::Arc::ptr_eq(&elevated.data, &retry.data));
+        assert!(triomphe::Arc::ptr_eq(&elevated.data, &retry.data));
         let retry = source.insert_knot(r(1)).unwrap();
-        assert!(std::sync::Arc::ptr_eq(&inserted.data, &retry.data));
+        assert!(triomphe::Arc::ptr_eq(&inserted.data, &retry.data));
         assert!(source.remove_knot(q(1, 2)).unwrap().is_none());
     })
     .result

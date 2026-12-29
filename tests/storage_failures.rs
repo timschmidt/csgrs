@@ -2788,3 +2788,105 @@ fn ring_recovery_dispatch() {
         check(24);
     }
 }
+
+/// Deny the actual public request, control and owner allocations. Each
+/// attempt uses a cold edit cache. Retry on that same source, and check
+/// that insertion no longer duplicates its single-scalar request.
+#[test]
+fn nurbs_edits_recover_from_storage_refusal() {
+    use hypercurve::{
+        CurveFamily2, CurveOperation2, ExactCurveError, HomogeneousControl2, NurbsCurve2,
+        Point2, Real,
+    };
+    use std::alloc::Layout;
+    let controls = || {
+        vec![
+            Point2::from_values(0, 0),
+            Point2::from_values(2, 4),
+            Point2::from_values(4, 0),
+        ]
+    };
+    let knots = || [0, 0, 0, 2, 2, 2].map(Real::from).to_vec();
+    let source =
+        || NurbsCurve2::try_new(2, controls(), vec![Real::one(); 3], knots()).unwrap();
+    // Measure the owner after the homogeneous net on this target.
+    let _ = source();
+    let net = controls();
+    let weights = vec![Real::one(); 3];
+    let chart = knots();
+    let (failed, owner) =
+        test_allocation::try_refuse(None, 1, || NurbsCurve2::try_new(2, net, weights, chart));
+    assert!(
+        matches!(failed,Err(ExactCurveError::Blocked(b)) if b.operation()==CurveOperation2::Construction && b.reason()==UncertaintyReason::StorageUnavailable)
+    );
+    let owner = owner.unwrap();
+    let single = Layout::new::<Real>();
+    let row = Layout::array::<HomogeneousControl2>(3).unwrap();
+    for (operation, layout, count) in [
+        (CurveOperation2::KnotInsertion, single, 1),
+        (CurveOperation2::KnotInsertion, owner, 1),
+        (
+            CurveOperation2::KnotRemoval,
+            Layout::array::<Real>(7).unwrap(),
+            1,
+        ),
+        (CurveOperation2::KnotRemoval, row, 2),
+        (CurveOperation2::KnotRemoval, owner, 1),
+        (
+            CurveOperation2::Subdivision,
+            Layout::array::<Real>(2).unwrap(),
+            1,
+        ),
+        (CurveOperation2::Subdivision, row, 3),
+        (CurveOperation2::Subdivision, owner, 3),
+    ] {
+        for skip in 0..=count {
+            let source = source();
+            let refined = (operation == CurveOperation2::KnotRemoval)
+                .then(|| source.insert_knot(Real::one()).unwrap());
+            let edit = || match operation {
+                CurveOperation2::KnotInsertion => {
+                    source.insert_knot(Real::one()).map(|curve| {
+                        assert_eq!(curve.homogeneous_controls().len(), 4);
+                        assert_eq!(curve.knots()[3], Real::one());
+                    })
+                },
+                CurveOperation2::KnotRemoval => refined
+                    .as_ref()
+                    .unwrap()
+                    .remove_knot(Real::one())
+                    .map(|curve| {
+                        assert_eq!(curve.unwrap(), source);
+                    }),
+                CurveOperation2::Subdivision => {
+                    source.split_at(Real::one()).map(|(left, right)| {
+                        assert_eq!(left.end(), right.start());
+                        assert_eq!(
+                            (left.end().x(), left.end().y()),
+                            (&Real::from(2), &Real::from(2))
+                        );
+                    })
+                },
+                _ => unreachable!(),
+            };
+            let (result, denied) = test_allocation::try_refuse(Some(layout), skip, edit);
+            if skip == count {
+                assert_eq!(denied, None);
+                result.unwrap();
+                break;
+            }
+            assert_eq!(denied, Some(layout));
+            let error = result.unwrap_err();
+            assert_eq!(error.operation(), operation);
+            assert_eq!(error.family(), Some(CurveFamily2::Nurbs));
+            assert!(
+                matches!(&error, ExactCurveError::Blocked(b) if b.reason()==UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(
+                ValidationError::from(error).kind(),
+                ValidationErrorKind::ResourceUnavailable
+            );
+            edit().unwrap();
+        }
+    }
+}

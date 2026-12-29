@@ -3022,3 +3022,118 @@ curve-string and line-arc contour storage as well.
 Local evidence branch `rustdoc-spline-edits-20261229` at
 `c45ab39fd4c0964eb1efe18f43c4aa7326fd3dec` retains `docs/evidence/2026-12-29-spline-edits`
 (108 files, 465,492 bytes, digest `a9fe431986c355eeccc38741354cdff2b3a75b5d4dba66fa2fef839bd5d1e139`).
+
+## NURBS knot edits (29 December 2026)
+
+On `aa2d1887440963496966e0bfd330c969bc30f07e` refusing either
+of the first two 48-byte allocations or the first 504-byte
+allocation during single-knot insertion aborted the release
+process. Five new unit tests missed reservations on that
+revision. Reviewed P6, P8–P10, P14–P20 and P35–P37 for
+Hypercurve's homogeneous rational B-spline editing paths.
+
+### Whole-file review
+
+- `crates/hypercurve/src/nurbs.rs`. Traced affine, homogeneous
+  and periodic input through endpoint projection, seam
+  validation, decomposition, native promotion, side selection
+  and wrapped evaluation. Reviewed insertion, inverse
+  insertion, degree elevation and continuity recovery, trim,
+  clamping, reversal, transform, jet scaling, error mapping,
+  layout and sharing tests. The 488-byte source on this host
+  now has a single checked count and a 496-byte allocation.
+  Shared work is checked around publication and seam validation.
+  The two identical classification helpers now share one implementation.
+- `crates/hypercurve/src/nurbs/insertion_tests.rs`. Covered
+  cold requests, owner refusal and cancellation, cache growth,
+  retry through a clone, both child nets, removal proof and
+  dispatch under strict and approximate policies.
+- `crates/hypercurve/src/policy/budget_tests.rs`. Followed
+  construction, optional decisions, nested denials, promotion
+  and refinement limits, warm replay, bounded dispatch and
+  strict versus approximate results. Refusing storage for an
+  invalid input or provisional entry leaves the key retryable.
+  A consumed terminal still qualifies the observation even
+  when the cache cannot store its result.
+
+### Callers and evidence
+
+- `bspline.rs` borrows the requested batch. An empty or
+  saturated batch no longer clones the entire net. The
+  public caller reuses the existing source. The updated
+  `nurbs/api_tests.rs` ownership test checks both live handle
+  counts and consumes the last handle to recover and drop
+  the source. The cache cannot keep it alive through a cycle.
+- Inverse refinement reserves the coarse net and replays a
+  borrowed single knot. `policy.rs` checks cache growth and
+  boxes. The subdivision scan keeps the bounds of one
+  contiguous run in source order and blocks on unresolved
+  order. Multiplicity equal to degree shares a control.
+  One more occurrence retains separate one-sided controls.
+  Both children must finish before the pair can escape.
+- For weights `1,2,1` on controls `(0,0), (2,4), (4,0)` and
+  chart `[0,2]`, both children meet at `(2,8/3)`. The first
+  child at `1/2` gives `(14/11,24/11)`. Inverse refinement
+  recovers every homogeneous control and knot. The reflected
+  unit-weight chain keeps the parent's rational dispatch
+  counts `(0,133)` and certified derivatives. Geometry,
+  certainty and trace records matched under both policies,
+  including downstream cuts. See the [paired measurements](feature-tradeoffs.md#nurbs-knot-edits-29-december-2026).
+- `tests/storage_failures.rs` measures the actual owner layout,
+  denies request, control, knot and source storage and checks
+  the error chain through the modeling layer. Successful
+  retry uses the same source. A second single-knot request
+  buffer would fail the allocation count check.
+
+### Remaining scalar failures
+
+The archived `sweep.rs` and `sweep.sh` isolate one refused
+allocation per process on the original clamped quadratic.
+The broader test still aborts inside scalar arithmetic.
+
+| Operation | Parent aborts | Revised aborts | Revised typed refusals with retry |
+| --- | ---: | ---: | ---: |
+| Insert knot 1 | 8 | 4 | 7 |
+| Remove inserted knot 1 | 12 | 7 | 8 |
+| Split at 1 | 18 | 5 | 17 |
+
+The 16 remaining aborts request 104 bytes each. Parent stacks
+include Hyperreal's small integer and dyadic pools and fresh
+fraction construction in `subtract_one` during forward and
+inverse blending. The point owner can have the same layout.
+Keep the original isolated processes and stack witnesses.
+A separate 176-byte refusal in `retain_linear` allowed correct
+removal on both revisions and tripped the probe's blanket
+error expectation. That cache is optional.
+
+Audit elevated span storage and clamped assembly, full-domain
+trim under denied work, weight materialization, reversal,
+similarity and derivative rows next. The symbolic identity
+still returned `InvalidSimilarityTransform` on the parent.
+
+### Verification
+
+- Passed 171 selected native tests, 169 on WASI (two layout
+  tests require 64 bits), 21 doctests and 59 release consumer
+  tests. Workspace formatting, all-feature Hypercurve library
+  and test Clippy and release storage-test Clippy passed.
+  Both Clippy runs denied warnings.
+- Default and all-feature public and private Rustdoc passed
+  field, link and rendered checks. Paired annotation verified
+  all 45 hidden equality members. Matched 3,701 expanded tests
+  and checked 3,473 local fields. Added the missing local
+  cache-slot description, then rechecked expanded registration,
+  JSON, native regressions and source inventory.
+- Passed 15 registration and 14 interval fixtures. Updated
+  four interval line references. Counted 1,275 documented
+  block locals and 102,865 literal descriptions among 104,694
+  parsed declarations. Inner docs account for 1,826 and
+  README inclusions for three. Manual review remains open.
+- The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  still matches 40 archived failures and four controls plus
+  three R7 failures and five passes. No new CORE run. No full
+  CI, native serialization, peak memory or shipped size claim.
+
+Local evidence branch `rustdoc-nurbs-insertion-20261229` at
+`823e86cbea613bf4e33561a817f250b982fa6893` retains `docs/evidence/2026-12-29-nurbs-insertion`
+(120 files, 551,149 bytes, digest `a039f1383882450e76a3e1c9eaf493e14b12db233a5b20003e858156475c2bfc`).
