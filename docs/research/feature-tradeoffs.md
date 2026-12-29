@@ -5420,6 +5420,47 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Polynomial chord and circle sections (29 December 2026)
+
+Keep the [checked section rows](rustdoc-audit.md#polynomial-chord-and-circle-sections-29-december-2026).
+The parent aborted on refusals of a chord product, an axis
+restriction and a circle power table. The first revision allocated
+a new row per product. For substituting x = 1+2t and y = 2+3t
+in y²−x it took 192 calls and 9,824 requested bytes. Reusing
+each owned row cut both totals and preserved the addition order.
+
+The table shows changes from `1959b509e` for one warm call on
+x86-64. Both policies gave the same deltas. Each of 14 separate
+dispatch recordings matched and produced a certified receipt.
+
+| Completed operation | Allocation requests | Requested bytes |
+| --- | ---: | ---: |
+| Multiply a full three-term row by 1+2t | 0 | +144 |
+| Complete y²−x substitution | −4 | −1,152 |
+| Vertical crossing of y = x | −23 | −1,680 |
+| Endpoint contact or proved separation | 0 | 0 |
+| Circle chart coefficients of 2y−1 | −3 | −504 |
+| Both charts and one seam tangency | −6 | −1,008 |
+
+The counter charges a resize at its full new size. The isolated
+product grew from three to six slots where the old algorithm
+allocated four new slots alongside the input. Revisit this trade
+for chains of full high-degree rows. These data measure cumulative
+requests. Peak and retained memory remain unmeasured.
+
+All six extruded L cuts in `successive_operations` matched on
+every non-timing field including 3,382,267 bytes in 19,426 calls.
+During concurrent builds, median summed step times increased
+from 36.469 to 36.532 ms over 120 alternating release pairs and
+from 32.926 to 33.355 ms over 240 pairs. After compilation, a
+480-pair repeat on the second pinned CPU gave 21.604 to 21.594 ms.
+All three runs used the same inputs and equal-length output paths.
+The changes in medians were +0.17%, +1.30% and −0.05% respectively.
+These runs do not establish a speedup or a general latency bound.
+The development benchmark's text decreased from 19,218,222 to
+19,216,882 bytes and its section total from 19,621,718 to
+19,621,706. This measurement excludes shipped binaries.
+
 ### Joint polynomial point owners (29 December 2026)
 
 Keep the [fallible point and map owners](rustdoc-audit.md#joint-polynomial-point-owners-29-december-2026).

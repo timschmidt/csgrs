@@ -3,7 +3,6 @@
 use super::*;
 use crate::{BezierAlgebraicChord2, CurvePointRationalForm2};
 use hypersolve::BivariatePolynomial;
-use hypersolve::bivariate_arithmetic::bivariate_parameter_derivative;
 
 /// A scalar query retaining the selected point and its rational expression.
 type Form = CurvePointRationalForm2;
@@ -21,39 +20,52 @@ enum AbscissaSection {
     ),
 }
 
-/// Store ascending powers of y in each row, with rows in ascending powers of x.
-fn polynomial(rows: Vec<Vec<Real>>) -> BivariatePolynomial {
-    BivariatePolynomial::new(rows)
-}
-
 /// Evaluate a bivariate numerator over the selected point with unit denominator.
 /// The returned query retains its source and propagates construction errors.
 pub(super) fn form(point: &CurvePoint2, numerator: BivariatePolynomial) -> ExactCurveResult<Form> {
-    point.rational_form(numerator, polynomial(vec![vec![Real::one()]]))
+    point.rational_form(
+        numerator,
+        section_storage(storage::first_variable(&[Real::one()]))?,
+    )
+}
+
+/// Store the monomial ax with the absent constant row kept empty.
+/// Chord and circle recipes retain this ragged layout through replay.
+pub(super) fn x_term(a: Real) -> ExactCurveResult<BivariatePolynomial> {
+    section_storage(storage::bivariate_rows([&[][..], &[a]].into_iter()))
 }
 
 /// Return x and y as queries on the same selected point. Either query can fail.
 pub(super) fn coordinates(point: &CurvePoint2) -> ExactCurveResult<[Form; 2]> {
     Ok([
-        form(point, polynomial(vec![vec![], vec![Real::one()]]))?,
-        form(point, polynomial(vec![vec![Real::zero(), Real::one()]]))?,
+        form(point, x_term(Real::one())?)?,
+        form(
+            point,
+            section_storage(storage::coordinate_grid(crate::Axis2::Y))?,
+        )?,
     ])
 }
 
 /// Multiply an ascending coefficient vector by a₀ + a₁t using selected-field
-/// arithmetic. An empty vector stays empty and arithmetic errors propagate.
-fn times_linear(values: Vec<Form>, linear: &[Form; 2]) -> ExactCurveResult<Vec<Form>> {
-    let mut result: Vec<Form> = Vec::new();
-    for (index, value) in values.into_iter().enumerate() {
-        let constant = value.multiply(&linear[0])?;
-        if let Some(existing) = result.get_mut(index) {
-            *existing = existing.add(&constant)?;
-        } else {
-            result.push(constant);
-        }
-        result.push(value.multiply(&linear[1])?);
+/// arithmetic. Reuse the owned row, carrying the preceding a₁ product
+/// forward until its a₀ counterpart is available. Keep the final slot
+/// even for a zero leading term. A refusal discards the entire row.
+fn times_linear(mut values: Vec<Form>, linear: [&Form; 2]) -> ExactCurveResult<Vec<Form>> {
+    if values.is_empty() {
+        return Ok(values);
     }
-    Ok(result)
+    section_storage(storage::reserve_for_append(&mut values, 1))?;
+    let (first, rest) = values.split_first_mut().expect("nonempty coefficient row");
+    let constant = first.multiply(linear[0])?;
+    let mut carry = first.multiply(linear[1])?;
+    *first = constant;
+    for value in rest {
+        let coefficient = carry.add(&value.multiply(linear[0])?)?;
+        carry = value.multiply(linear[1])?;
+        *value = coefficient;
+    }
+    values.push(carry);
+    Ok(values)
 }
 
 /// Horner substitution uses the existing common-field query arithmetic. The
@@ -61,8 +73,8 @@ fn times_linear(values: Vec<Form>, linear: &[Form; 2]) -> ExactCurveResult<Vec<F
 fn substitute(
     equation: &BivariatePolynomial,
     origin: &CurvePoint2,
-    x: &[Form; 2],
-    y: &[Form; 2],
+    x: [&Form; 2],
+    y: [&Form; 2],
 ) -> ExactCurveResult<Vec<Form>> {
     let mut result = Vec::<Form>::new();
     for row in equation.coefficients.iter().rev() {
@@ -70,18 +82,25 @@ fn substitute(
         let mut substituted = Vec::<Form>::new();
         for coefficient in row.iter().rev() {
             substituted = times_linear(substituted, y)?;
-            let constant = form(origin, polynomial(vec![vec![coefficient.clone()]]))?;
+            let constant = form(
+                origin,
+                section_storage(storage::first_variable(std::slice::from_ref(coefficient)))?,
+            )?;
             if let Some(existing) = substituted.first_mut() {
                 *existing = existing.add(&constant)?;
             } else {
-                substituted.push(constant);
+                section_storage(storage::push(&mut substituted, constant))?;
             }
+        }
+        if result.is_empty() {
+            result = substituted;
+            continue;
         }
         for (index, coefficient) in substituted.into_iter().enumerate() {
             if let Some(existing) = result.get_mut(index) {
                 *existing = existing.add(&coefficient)?;
             } else {
-                result.push(coefficient);
+                section_storage(storage::push(&mut result, coefficient))?;
             }
         }
     }
@@ -153,13 +172,12 @@ impl PolynomialCurveBranch2 {
         if sample == side {
             return Ok(false);
         }
-        let section = self
-            .topology()
-            .graph_equation()
-            .coefficients
-            .iter()
-            .map(|row| row.first().cloned().unwrap_or_else(Real::zero))
-            .collect::<Vec<_>>();
+        let rows = &self.topology().graph_equation().coefficients;
+        let mut section = section_storage(storage::workspace(rows.len()))?;
+        section.extend(
+            rows.iter()
+                .map(|row| row.first().cloned().unwrap_or_else(Real::zero)),
+        );
         if !polynomial_is_zero(&section, policy)? {
             let events = self.topology().events();
             let start = CurveParameter2::from(parameter(events[self.slab].parameter())?);
@@ -187,6 +205,8 @@ impl PolynomialCurveBranch2 {
     /// chord. When the equation vanishes on another component, collinear
     /// branch endpoints are candidates. The caller clips to the active chord.
     /// A tangent-cross sign is optional at a singular or undecided contact.
+    /// Refused coefficient, derivative or contact storage blocks the whole
+    /// section, including an optional separation or tangent proof.
     pub(crate) fn selected_chord_sections(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -225,21 +245,20 @@ impl PolynomialCurveBranch2 {
         }
         let dx = bx.subtract(&ax)?;
         let dy = by.subtract(&ay)?;
-        let fx = bivariate_parameter_derivative(
-            self.topology().graph_equation(),
-            CurveResultantParameter::First,
-        );
-        let fy = bivariate_parameter_derivative(
-            self.topology().graph_equation(),
-            CurveResultantParameter::Second,
-        );
+        let equation = self.topology().graph_equation();
+        let fx = equation
+            .partial_derivative(CurveResultantParameter::First)
+            .map_err(row_failure)?;
+        let fy = equation
+            .partial_derivative(CurveResultantParameter::Second)
+            .map_err(row_failure)?;
         let tangent = |point: &CurvePoint2| -> ExactCurveResult<Option<RealSign>> {
             let local = local(point)?;
-            let fy = form(&local, fy.clone())?;
+            let fy = form(&local, section_storage(storage::copy_bivariate(&fy))?)?;
             if fy.compare_to_real(&Real::zero())? == Ordering::Equal {
                 return Ok(None);
             }
-            let sign = form(&local, fx.clone())?
+            let sign = form(&local, section_storage(storage::copy_bivariate(&fx))?)?
                 .multiply(&dx)?
                 .add(&fy.multiply(&dy)?)?
                 .multiply(&fy)?
@@ -268,11 +287,13 @@ impl PolynomialCurveBranch2 {
                     // may establish stronger evidence; retain that route.
                     return Ok(None);
                 };
-                Ok(Some(vec![PolynomialLineSection2 {
-                    parameter,
-                    point: point.clone(),
-                    cross: Some(cross),
-                }]))
+                Ok(Some(section_storage(storage::singleton(
+                    PolynomialLineSection2 {
+                        parameter,
+                        point: point.clone(),
+                        cross: Some(cross),
+                    },
+                ))?))
             };
             if let Some(sections) =
                 crate::error::optional_exact_proof(boundary_section())?.flatten()
@@ -283,8 +304,8 @@ impl PolynomialCurveBranch2 {
         let coefficients = substitute(
             self.topology().graph_equation(),
             &start,
-            &[ax.clone(), dx.clone()],
-            &[ay.clone(), dy.clone()],
+            [&ax, &dx],
+            [&ay, &dy],
         )?;
         let roots = PolynomialPoint2::selected_root_candidates(
             coefficients,
@@ -314,18 +335,21 @@ impl PolynomialCurveBranch2 {
                 .zip(&self.endpoints)
             {
                 if collinear(&local(point)?)? {
-                    sections.push(PolynomialLineSection2 {
-                        parameter: parameter.clone(),
-                        point: point.clone(),
-                        cross: None,
-                    });
+                    section_storage(storage::push(
+                        &mut sections,
+                        PolynomialLineSection2 {
+                            parameter: parameter.clone(),
+                            point: point.clone(),
+                            cross: None,
+                        },
+                    ))?;
                 }
             }
             return Ok(Some(sections));
         };
         let mut sections = Vec::new();
         for root in roots {
-            let t = coordinates(&root)?[0].clone();
+            let [t, _] = coordinates(&root)?;
             let point = if t.compare_to_real(&Real::zero())? == Ordering::Equal {
                 chord.start().clone()
             } else if t.compare_to_real(&Real::one())? == Ordering::Equal {
@@ -343,12 +367,159 @@ impl PolynomialCurveBranch2 {
                 continue;
             };
             let cross = crate::error::optional_exact_proof(tangent(&point))?.flatten();
-            sections.push(PolynomialLineSection2 {
-                parameter,
-                point,
-                cross,
-            });
+            section_storage(storage::push(
+                &mut sections,
+                PolynomialLineSection2 {
+                    parameter,
+                    point,
+                    cross,
+                },
+            ))?;
         }
         Ok(Some(sections))
+    }
+}
+
+/// Refusals during substitution and clipping must leave both operands reusable.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{interrupt_growth, refuse_workspace_for};
+    use crate::test_support::{
+        assert_same_point, assert_storage_blocker as blocked_at, bivariate as p,
+        check_rational_dispatch as trace, decided_ok, point, polynomial_diagonal,
+    };
+    use CurveOperation2::Evaluation;
+
+    /// Multiply (1+2t+3t²) by (1+2t) and keep the last slot even
+    /// when the slope vanishes. A refused extension loses no source.
+    #[test]
+    fn chord_linear_row() {
+        let origin = point(1, 2).into();
+        let constant = |n| form(&origin, p(&[&[n]])).unwrap();
+        let x = [constant(1), constant(2)];
+        let row = || vec![constant(1), constant(2), constant(3)];
+        let product = || times_linear(row(), x.each_ref());
+        blocked_at(interrupt_growth::<Form, _>(0, None, product), Evaluation);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let result = trace((0, 23), || {
+                crate::evaluate_under(policy.predicate_policy(), product)
+            })
+            .certified()
+            .unwrap()
+            .unwrap();
+            assert_eq!(result.len(), 4);
+            for (value, n) in result.iter().zip([1, 4, 7, 6]) {
+                assert_eq!(value.compare_to_real(&n.into()).unwrap(), Ordering::Equal);
+            }
+        }
+        let padded = times_linear(row(), [&x[0], &constant(0)]).unwrap();
+        assert_eq!(padded.len(), 4);
+        assert_eq!(
+            padded[3].compare_to_real(&Real::zero()).unwrap(),
+            Ordering::Equal
+        );
+        assert!(times_linear(Vec::new(), x.each_ref()).unwrap().is_empty());
+    }
+
+    /// For x = 1+2t and y = 2+3t, y²−x has ascending coefficients
+    /// 3,10,9. Refuse each row start before merging unequal rows.
+    #[test]
+    fn chord_substitution_rows() {
+        let origin = point(1, 2).into();
+        let constant = |v| form(&origin, p(&[&[v]])).unwrap();
+        let x = [constant(1), constant(2)];
+        let y = [constant(2), constant(3)];
+        let equation = p(&[&[0, 0, 1], &[-1]]);
+        let build = || substitute(&equation, &origin, x.each_ref(), y.each_ref());
+        for skip in 0..2 {
+            blocked_at(interrupt_growth::<Form, _>(skip, None, build), Evaluation);
+        }
+        blocked_at(refuse_workspace_for::<Vec<Real>, _>(1, build), Evaluation);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let result = trace((0, 33), || {
+                crate::evaluate_under(policy.predicate_policy(), build)
+            })
+            .certified()
+            .unwrap()
+            .unwrap();
+            assert_eq!(result.len(), 3);
+            for (value, n) in result.iter().zip([3, 10, 9]) {
+                assert_eq!(value.compare_to_real(&n.into()).unwrap(), Ordering::Equal);
+            }
+        }
+    }
+
+    /// Intersect y = x first with a vertical chord, then with a chord
+    /// meeting the right endpoint alone. Both publication paths must
+    /// propagate refusal and preserve the oriented crossing on retry.
+    #[test]
+    fn chord_section_contacts() {
+        let curve = polynomial_diagonal();
+        let branch = curve.polynomial_branch().unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (interior, a, b, n, sign) in [
+                (true, point(0, -1), point(0, 1), 0, RealSign::Positive),
+                (false, point(1, 1), point(2, 1), 1, RealSign::Negative),
+            ] {
+                let chord = decided_ok(BezierAlgebraicChord2::try_new(a.into(), b.into(), &policy));
+                let cut = || branch.selected_chord_sections(&chord, &policy);
+                let refused = if interior {
+                    interrupt_growth::<PolynomialLineSection2, _>(0, None, cut)
+                } else {
+                    refuse_workspace_for::<PolynomialLineSection2, _>(1, cut)
+                };
+                blocked_at(refused, Evaluation);
+                let counts = if interior { (3, 85) } else { (18, 60) };
+                let cuts = trace(counts, || {
+                    crate::evaluate_under(policy.predicate_policy(), cut)
+                })
+                .certified()
+                .unwrap()
+                .unwrap()
+                .unwrap();
+                let [section] = cuts.as_slice() else {
+                    panic!("one intersection")
+                };
+                assert_eq!(section.cross, Some(sign));
+                assert_eq!(
+                    section.parameter.compare(&Real::from(n).into()).unwrap(),
+                    Ordering::Equal
+                );
+                assert_same_point(&section.point, &point(n, n).into(), &policy);
+                assert_same_point(
+                    &section.point,
+                    &curve.point_at(&section.parameter).unwrap(),
+                    &policy,
+                );
+            }
+        }
+    }
+
+    /// The graph y = x⁶ + 1/2 stays strictly above the chord y = −1.
+    /// Its optional separator proof must propagate a refused seven-term
+    /// restriction F(x,0) before a retry proves the empty section.
+    #[test]
+    fn chord_axis_separation_row() {
+        let graph =
+            crate::test_support::polynomial_graph(&[&[-1, 2], &[], &[], &[], &[], &[], &[-2]]);
+        let branch = graph.polynomial_branch().unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let chord = decided_ok(BezierAlgebraicChord2::try_new(
+                point(-1, -1).into(),
+                point(1, -1).into(),
+                &policy,
+            ));
+            let cut = || branch.selected_chord_sections(&chord, &policy);
+            blocked_at(refuse_workspace_for::<Real, _>(7, cut), Evaluation);
+            let sections = trace((14, 136), || {
+                crate::evaluate_under(policy.predicate_policy(), cut)
+            })
+            .certified()
+            .unwrap()
+            .unwrap()
+            .unwrap();
+            assert!(sections.is_empty());
+        }
     }
 }

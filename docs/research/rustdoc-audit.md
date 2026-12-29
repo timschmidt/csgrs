@@ -66832,6 +66832,124 @@ Local evidence branch `rustdoc-joint-points-20261229` at
 `e6a8fa22141769b4e116df11bfba125f93381309` retains `docs/evidence/2026-12-29-joint-points`
 (105 files, 729,928 bytes, digest `681871dc68fa5eb5acb2a8effa4f9fdf95a68db52ff05f7547540755c77e086c`).
 
+## Polynomial chord and circle sections (29 December 2026)
+
+Hypercurve owns the coefficient rows, selected root queries and
+contact lists used to intersect an implicit graph with a finite
+chord or a circle. Reviewed `1959b509e0176dc790bb65b99b58a63851839f7f`
+under P4–P6, P8–P11, P14–P20 and P35–P37. Inputs retain the
+selected branch and its endpoint fields, original pole guards and
+active source domain. The circle path requires a positive radius
+and a certified similarity view. Whole chart components still
+need an overlap solver.
+
+Three independent processes on the parent aborted on refused allocations
+in the section solvers. The probes in `parentrows.log` and
+`finalrows.log` isolate each request. The regression tests retry on the same
+sources. All three refusals now block implicit polynomial
+evaluation with `StorageUnavailable` and return control to the caller.
+
+- A three-term row multiplied by 1+2t requested a 288-byte output.
+  The solver now extends its owned row before replacing any entry.
+  The scratch allocator also refuses the revised resize request.
+  Checked the ascending result 1,4,7,6 and a zero slope with its
+  trailing slot retained. For x = 1+2t and y = 2+3t, the coefficients
+  of y²−x are 3,10,9. Each Horner row starts fallibly. The first
+  nonempty row transfers its buffer to the result.
+- Restricting 2y−1−2x⁶ to y = 0 requested 336 bytes. A probe around
+  the whole operation first hit a different allocation of the same size.
+  The decisive comparison arms the allocator just around the
+  restriction. A failed optional proof must stop the section.
+  A retry separates the graph from y = −1. On y = x, a vertical
+  chord through the origin and a horizontal chord starting at
+  (1,1) exercise opposite crossing signs and two publication paths.
+- The circle identity table requested 48 bytes before the first
+  product. The table now reserves degree plus one slots, including
+  degree zero. Valid rank-three chart operations have matching axes
+  and nonempty inputs. After checking for exhausted work, a missing
+  tensor indicates unavailable shape or coefficient storage.
+  The existing coefficient-bit refusal still reports the work limit.
+  On y = 1/2 the cleared equation −1+2t−t² gives a repeated seam
+  root at 1. A refused or cancelled contact cannot publish an empty
+  answer. The retry checks the unique point (0,1/2) through replay.
+
+### Section review and remaining scope
+
+Reviewed 2,480 lines across five files. `whole-files.txt` records
+the reviewed versions.
+
+- `crates/hypercurve/src/polynomial_curve_selected_chord.rs`
+  preserves ragged coordinate and derivative grids and borrows
+  the original affine coefficients throughout Horner substitution.
+  The previous high product is added on the left in ascending order.
+- `crates/hypercurve/src/polynomial_curve_selected_circle.rs`
+  checks power tables, each center-coordinate grid and both chart
+  results. Only the right chart owns the common seam. Retained
+  numerators and denominators keep their original row structure.
+- `crates/hypercurve/src/polynomial_curve_chord.rs` chooses world,
+  source or selected supports inside the strict predicate pass.
+  Checked clipping before nonlinear inverse transport, singleton
+  incidence and orientation under traversal and operand exchange.
+- `crates/hypercurve/src/polynomial_curve_mapped_chord.rs` keeps
+  zero-resultant evidence per axis and immutable request. Projection
+  gaps and the checked simple-root slab determine component membership.
+  Mapped coefficient grids, derivatives, copies and section growth
+  still have unchecked allocations.
+- `crates/hypercurve/src/polynomial_curve_mapped_components.rs`
+  checks the selected factor and revalidates each potential pole
+  on the active source. A constant image with deleted parameters
+  keeps open ends at those holes.
+
+In `crates/hypercurve/src/polynomial_curve.rs`, reviewed the new
+storage check and its callers, the two-axis fallback, constant-image
+dispatch and resource propagation. Scope excludes a general storage
+guarantee for scalar payloads, point internals and elimination.
+Updated the three shifted interval candidates and preserved the
+3,526 historical and external rows. All 115 integration digests match.
+
+### Section verification
+
+Formatting, all-feature all-target Hypercurve Clippy and 31 focused
+tests passed. The filtered library suites passed 122 default debug
+and 123 each in all-feature debug and release. Two K06 cases were
+ignored in those suites. Ran the center imports and the long
+analytic contact Boolean driver separately in release. The historical
+K06 route comparison was omitted. Full CI was waived for this session.
+The 49 release integration targets passed 507 cases with all
+features and 371 with defaults. Six targets require SVG and
+ran only with all features. All three downstream csgrs replay
+tests passed. The parent and edited builds produced identical
+SVG bytes for a cut chord, a chamfer path and a trimmed branch
+(18,721, 27,220 and 21,444 bytes respectively). Each document
+passed geometry and deterministic re-export checks in a fresh
+receiver. The archive keeps one copy of each. An initial export
+check looked for an outdated scratch filename. After correcting
+the verifier it matched both compiled lists and expansions.
+See the [tradeoff entry](feature-tradeoffs.md#polynomial-chord-and-circle-sections-29-december-2026)
+for dispatch, allocation, size and timing comparisons.
+
+The tracked declaration scan found 102,651 literal docs in 104,472
+declarations. Verified the 1,818 inner module docs and three README
+inclusions separately. All 1,265 block-local declarations had docs.
+Hypercurve default and all-feature public and private Rustdoc passed
+with warnings denied, including field, derived-method and link checks.
+Each configuration passed 21 doctests. Expansion matched 3,507 and
+3,609 documented compiled tests respectively, including all seven
+new regressions. In paired hidden-item runs with Hypersolve, the raw
+derived checks returned 1 only for compiler-generated
+`Eq::assert_fields_are_eq`. Matched all 137 default, 145 all-feature
+and 137 dispatch entries to companion indexes. Semantic review
+remains separate from inventory coverage.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived `e9b4e4af` probes. The 20 serial IDs, 40 failed
+checks, four controls and separate R7 outcomes agree. This review
+added no upstream finding and used the existing C++ runs.
+
+Local evidence branch `rustdoc-section-rows-20261229` at
+`42af08071c7e10d7b4058d1c538cf1d492baac50` retains `docs/evidence/2026-12-29-section-rows`
+(112 files, 946,321 bytes, digest `f44380047ae918e49cdb0b488cc588f996f30c02185a5a4cb885dfe55402147d`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67575,10 +67693,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [joint polynomial point owners](#joint-polynomial-point-owners-29-december-2026)
-into tensor powers and coefficient grids in
-`crates/hypercurve/src/polynomial_curve_selected_circle.rs` and
-the substitution rows in `polynomial_curve_selected_chord.rs`.
+Follow [polynomial chord and circle sections](#polynomial-chord-and-circle-sections-29-december-2026)
+into mapped line elimination in
+`crates/hypercurve/src/polynomial_curve_mapped_chord.rs`.
+Check lifting of real coefficients, ragged field combinations,
+guard and derivative copies, contact growth and retry across
+both coordinate axes. Check the owners used to construct
+vertical supports in `crates/hypercurve/src/polynomial_curve_chord.rs`.
 Check native authority and parameter allocations in
 `crates/hypercurve/src/bezier_offset/selected_fiber.rs`, including
 shared representations and affine forms.

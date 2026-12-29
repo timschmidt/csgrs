@@ -1,5 +1,6 @@
 //! Circle charts retain their exact center as coefficient queries.
 
+use super::selected_chord::{form, x_term};
 use super::*;
 use crate::{CurvePointDefinition2, CurvePointRationalForm2};
 use hypersolve::BivariatePolynomial;
@@ -12,30 +13,31 @@ fn available<T>(value: Option<T>) -> ExactCurveResult<T> {
     decided(crate::policy::decided_after_work(value))?
         .ok_or_else(|| blocked(UncertaintyReason::Unsupported))
 }
-/// Build a bivariate polynomial from ascending integer coefficient rows.
-fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
-    BivariatePolynomial::new(
-        rows.iter()
-            .map(|r| r.iter().copied().map(Real::from).collect())
-            .collect(),
-    )
+
+/// Every chart tensor has axes (center x, center y, t). Inputs have valid
+/// nonempty rows, all arithmetic has matching rank and no operation divides.
+/// After the work check, a missing tensor therefore means its shape or
+/// coefficient storage could not be represented or allocated.
+fn tensor(result: Option<Tensor>) -> ExactCurveResult<Tensor> {
+    decided(crate::policy::decided_after_work(result))?
+        .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))
 }
-/// Retain a polynomial in the selected point coordinates as a rational query with unit denominator.
-fn form(
-    point: &CurvePoint2,
-    numerator: BivariatePolynomial,
-) -> ExactCurveResult<CurvePointRationalForm2> {
-    point.rational_form(numerator, polynomial(&[&[1]]))
-}
-/// Tabulate the identity and each successive power through the requested exponent.
-/// Return absence on failed tensor construction or multiplication.
-fn powers(value: &Tensor, degree: usize) -> Option<Vec<Tensor>> {
-    let mut powers = vec![Tensor::try_new(vec![1; 3], vec![Real::one()])?];
-    for _ in 0..degree {
-        powers.push(powers.last()?.multiply(value)?);
+
+/// Reserve the identity and every power through the active total degree.
+/// A failed product discards the prefix and preserves a coefficient or work
+/// limit separately from refusal of the table or its tensor storage.
+fn powers(value: &Tensor, degree: usize) -> ExactCurveResult<Vec<Tensor>> {
+    let length = degree
+        .checked_add(1)
+        .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))?;
+    let mut powers = section_storage(storage::workspace(length))?;
+    powers.push(tensor(Tensor::from_axis_polynomial(3, 0, &[Real::one()]))?);
+    for index in 0..degree {
+        powers.push(tensor(powers[index].multiply(value))?);
     }
-    Some(powers)
+    Ok(powers)
 }
+
 /// Substitute the circle chart into the branch equation and clear (1 + t²) to its
 /// active total degree. Retain the resulting ascending coefficients in t as
 /// polynomial queries of the same selected center. The left chart negates the
@@ -47,59 +49,59 @@ fn coefficients(
     left: bool,
 ) -> ExactCurveResult<Vec<CurvePointRationalForm2>> {
     let degree = available(bivariate_active_total_degree(equation))?;
-    let cx = available(Tensor::from_axis_polynomial(3, 0, &[0.into(), 1.into()]))?;
-    let cy = available(Tensor::from_axis_polynomial(3, 1, &[0.into(), 1.into()]))?;
-    let w = available(Tensor::from_axis_polynomial(
+    let cx = tensor(Tensor::from_axis_polynomial(3, 0, &[0.into(), 1.into()]))?;
+    let cy = tensor(Tensor::from_axis_polynomial(3, 1, &[0.into(), 1.into()]))?;
+    let w = tensor(Tensor::from_axis_polynomial(
         3,
         2,
         &[1.into(), 0.into(), 1.into()],
     ))?;
-    let dx = available(Tensor::from_axis_polynomial(
+    let dx = tensor(Tensor::from_axis_polynomial(
         3,
         2,
         &[1.into(), 0.into(), (-1).into()],
     ))?;
-    let dy = available(Tensor::from_axis_polynomial(3, 2, &[0.into(), 2.into()]))?;
+    let dy = tensor(Tensor::from_axis_polynomial(3, 2, &[0.into(), 2.into()]))?;
     let radial_x = if left {
         -radius.clone()
     } else {
         radius.clone()
     };
-    let x = available(available(cx.multiply(&w))?.add(&available(dx.scale(&radial_x))?))?;
-    let y = available(available(cy.multiply(&w))?.add(&available(dy.scale(radius))?))?;
-    let xp = available(powers(&x, degree))?;
-    let yp = available(powers(&y, degree))?;
-    let wp = available(powers(&w, degree))?;
-    let mut result = available(Tensor::zero(vec![1; 3]))?;
+    let x = tensor(tensor(cx.multiply(&w))?.add(&tensor(dx.scale(&radial_x))?))?;
+    let y = tensor(tensor(cy.multiply(&w))?.add(&tensor(dy.scale(radius))?))?;
+    let xp = powers(&x, degree)?;
+    let yp = powers(&y, degree)?;
+    let wp = powers(&w, degree)?;
+    let mut result = tensor(Tensor::from_axis_polynomial(3, 0, &[Real::zero()]))?;
     for (i, row) in equation.coefficients.iter().enumerate() {
         for (j, coefficient) in row.iter().enumerate() {
             if coefficient.zero_status() == hyperreal::ZeroKnowledge::Zero {
                 continue;
             }
             let remaining = available(degree.checked_sub(i).and_then(|d| d.checked_sub(j)))?;
-            let term = available(available(xp[i].multiply(&yp[j]))?.multiply(&wp[remaining]))?;
-            result = available(result.add(&available(term.scale(coefficient))?))?;
+            let term = tensor(tensor(xp[i].multiply(&yp[j]))?.multiply(&wp[remaining]))?;
+            result = tensor(result.add(&tensor(term.scale(coefficient))?))?;
         }
     }
     let shape = result.dimensions();
-    (0..shape[2])
-        .map(|power| {
-            let rows = (0..shape[0])
-                .map(|i| {
-                    (0..shape[1])
-                        .map(|j| {
-                            result
-                                .coefficient(&[i, j, power])
-                                .expect("validated tensor shape")
-                                .clone()
-                        })
-                        .collect()
-                })
-                .collect();
-            form(center, BivariatePolynomial::new(rows))
-        })
-        .collect()
+    let mut coefficients = section_storage(storage::workspace(shape[2]))?;
+    for power in 0..shape[2] {
+        let mut rows = section_storage(storage::workspace(shape[0]))?;
+        for i in 0..shape[0] {
+            let mut row = section_storage(storage::workspace(shape[1]))?;
+            row.extend((0..shape[1]).map(|j| {
+                result
+                    .coefficient(&[i, j, power])
+                    .expect("validated tensor shape")
+                    .clone()
+            }));
+            rows.push(row);
+        }
+        coefficients.push(form(center, BivariatePolynomial::new(rows))?);
+    }
+    Ok(coefficients)
 }
+
 /// Recover the selected point at chart parameter t with horizontal displacement
 /// ±r(1 − t²)/(1 + t²) and vertical displacement 2rt/(1 + t²). The joint
 /// construction retains the chart root, center and denominator dependencies.
@@ -110,19 +112,31 @@ fn point_on_circle(
     left: bool,
     policy: &CurveContext,
 ) -> ExactCurveResult<CurvePoint2> {
-    let denominator = polynomial(&[&[1], &[], &[1]]);
+    let quadratic = |leading| {
+        section_storage(storage::bivariate_rows(
+            [[Real::one()].as_slice(), &[], &[leading]].into_iter(),
+        ))
+    };
+    let denominator = quadratic(Real::one())?;
     let dx = parameter
-        .rational_form(polynomial(&[&[1], &[], &[-1]]), denominator.clone())?
+        .rational_form(
+            quadratic((-1).into())?,
+            section_storage(storage::copy_bivariate(&denominator))?,
+        )?
         .scaled(&if left {
             -radius.clone()
         } else {
             radius.clone()
         })?;
     let dy = parameter
-        .rational_form(polynomial(&[&[], &[2]]), denominator)?
+        .rational_form(x_term(2.into())?, denominator)?
         .scaled(radius)?;
-    let x = form(center, polynomial(&[&[], &[1]]))?.add(&dx)?;
-    let y = form(center, polynomial(&[&[0, 1]]))?.add(&dy)?;
+    let x = form(center, x_term(Real::one())?)?.add(&dx)?;
+    let y = form(
+        center,
+        section_storage(storage::coordinate_grid(crate::Axis2::Y))?,
+    )?
+    .add(&dy)?;
     // These live queries already retain their admitted source selections.
     // The joint constructor checks both original denominators and preserves
     // their common field. Replaying each source here would duplicate that
@@ -140,6 +154,8 @@ impl PolynomialCurveBranch2 {
     /// seam endpoints. Map candidates back and check branch membership before
     /// returning source parameters and world points. A whole chart component
     /// requires an overlap solver and yields an unsupported blocker.
+    /// Refused chart rows or contact storage discard both charts, even
+    /// after some contacts have already been selected.
     pub(crate) fn selected_circle_sections(
         &self,
         center: &CurvePoint2,
@@ -184,7 +200,7 @@ impl PolynomialCurveBranch2 {
             .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
             for root in roots {
                 if left {
-                    let t = form(&root, polynomial(&[&[], &[1]]))?;
+                    let t = form(&root, x_term(Real::one())?)?;
                     if t.compare_to_real(&Real::from(-1))? == Ordering::Equal
                         || t.compare_to_real(&Real::one())? == Ordering::Equal
                     {
@@ -194,7 +210,7 @@ impl PolynomialCurveBranch2 {
                 let local = point_on_circle(&local_center, &local_radius, &root, left, policy)?;
                 let point = self.map_point(local, policy)?;
                 if let Some(parameter) = self.point_parameter(&point, policy)? {
-                    contacts.push((parameter, point));
+                    section_storage(storage::push(&mut contacts, (parameter, point)))?;
                 }
             }
         }
@@ -206,6 +222,7 @@ impl PolynomialCurveBranch2 {
 /// Check circle cuts, tangent seam ownership and reuse of the selected center field.
 mod tests {
     use super::*;
+    use crate::test_support::bivariate as polynomial;
     use hypersolve::IsolatedRootInterval;
     use hypersolve::bivariate_topology::{
         BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
@@ -609,6 +626,121 @@ mod tests {
                         .unwrap()
                 );
             }
+        }
+    }
+
+    /// A constant chart still needs a power table and a rank-three
+    /// identity. Neither refusal is an unsupported circle.
+    #[test]
+    fn circle_power_rows() {
+        use crate::bezier_offset::refuse_matching_row;
+        use crate::test_support::assert_storage_blocker;
+        let t = Tensor::from_axis_polynomial(3, 2, &[Real::zero(), Real::one()]).unwrap();
+        let build = || powers(&t, 0);
+        assert_storage_blocker(
+            refuse_matching_row::<Tensor, _>(1, 0, build),
+            CurveOperation2::Evaluation,
+        );
+        assert_storage_blocker(
+            refuse_matching_row::<usize, _>(3, 0, build),
+            CurveOperation2::Evaluation,
+        );
+        assert_storage_blocker(powers(&t, usize::MAX), CurveOperation2::Evaluation);
+        let values = powers(&t, 2).unwrap();
+        assert_eq!(values.len(), 3);
+        for (i, v) in values.iter().enumerate() {
+            assert_eq!(v.dimensions(), &[1, 1, i + 1]);
+            assert_eq!(v.coefficient(&[0, 0, i]), Some(&Real::one()));
+            assert!(v.coefficients()[..i].iter().all(Real::definitely_zero));
+        }
+    }
+
+    /// The cleared chart equation of 2y−1 around (0,0) at radius
+    /// 1/2 is −1+2t−t². Refuse each power table, coefficient output,
+    /// grid and inner row before checking the double root.
+    #[test]
+    fn circle_coefficient_rows() {
+        use crate::storage::interrupt_workspace_for as interrupt;
+        use crate::test_support::{assert_storage_blocker, check_rational_dispatch, point};
+        let equation = polynomial(&[&[-1, 2]]);
+        let center = point(0, 0).into();
+        let radius = q(1, 2);
+        let build = || coefficients(&equation, &center, &radius, false);
+        for skip in 0..3 {
+            assert_storage_blocker(
+                interrupt::<Tensor, _>(2, skip, None, build),
+                CurveOperation2::Evaluation,
+            );
+        }
+        for denial in [
+            interrupt::<CurvePointRationalForm2, _>(3, 0, None, build),
+            interrupt::<Vec<Real>, _>(1, 0, None, build),
+            interrupt::<Real, _>(2, 0, None, build),
+        ] {
+            assert_storage_blocker(denial, CurveOperation2::Evaluation);
+        }
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let values = check_rational_dispatch((0, 15), || {
+                crate::evaluate_under(policy.predicate_policy(), build)
+            })
+            .certified()
+            .unwrap()
+            .unwrap();
+            assert_eq!(values.len(), 3);
+            for (v, n) in values.iter().zip([-1, 2, -1]) {
+                assert_eq!(v.compare_to_real(&n.into()).unwrap(), Ordering::Equal);
+            }
+        }
+    }
+
+    /// Refusing or cancelling publication of a seam contact cannot
+    /// turn the tangent into an empty section. The retry owns it once.
+    #[test]
+    fn circle_section_contacts() {
+        use crate::storage::interrupt_growth;
+        use crate::test_support::{
+            assert_same_point, assert_storage_blocker, check_rational_dispatch, point,
+        };
+        use hypersolve::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        };
+        let source = set(polynomial(&[&[-1, 2]]), [(-1).into(), 1.into()]);
+        let branch = source.curves()[0].polynomial_branch().unwrap();
+        let center = point(0, 0).into();
+        let radius = q(1, 2);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let cut = || branch.selected_circle_sections(&center, &radius, &policy);
+            let interrupt =
+                |token| interrupt_growth::<(CurveParameter2, CurvePoint2), _>(0, token, cut);
+            assert_storage_blocker(interrupt(None), CurveOperation2::Evaluation);
+            let token = CancellationToken::new();
+            let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                assert!(
+                    matches!(interrupt(Some(token.clone())),Err(ExactCurveError::Blocked(b))
+                  if b.operation()==CurveOperation2::Evaluation && b.reason()==UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let cuts = check_rational_dispatch((2, 68), || {
+                crate::evaluate_under(policy.predicate_policy(), cut)
+            })
+            .certified()
+            .unwrap()
+            .unwrap();
+            let [(parameter, contact)] = cuts.as_slice() else {
+                panic!("one tangency")
+            };
+            assert_eq!(
+                parameter.compare(&Real::zero().into()).unwrap(),
+                Ordering::Equal
+            );
+            let expected = crate::Point2::new(Real::zero(), radius.clone()).into();
+            assert_same_point(contact, &expected, &policy);
+            assert_same_point(
+                &contact.definition().unwrap().into_point().unwrap(),
+                &expected,
+                &policy,
+            );
         }
     }
 }

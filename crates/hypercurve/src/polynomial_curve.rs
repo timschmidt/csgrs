@@ -276,6 +276,13 @@ fn decided<T>(value: Classification<T>) -> ExactCurveResult<T> {
     }
 }
 
+/// A section owns its coefficient rows and unpublished contacts. A refused
+/// reservation blocks the polynomial evaluation. Poll for cancellation after
+/// allocation, including when the caller could otherwise return immediately.
+fn section_storage<T>(value: Classification<T>) -> ExactCurveResult<T> {
+    decided(crate::policy::classification_after_work(value))
+}
+
 /// A substituted constant can vanish through an algebraic relation that is
 /// not a structural zero. Certify a nonzero coefficient or every zero before
 /// distinguishing a finite section from a common supporting component.
