@@ -42676,7 +42676,7 @@ fn selected_structural_parallel_overlap_replays_off_diagonal_contacts() {
             .expect("identical parallels have a structural overlap");
         let selected = Classification::Decided(CertifiedParallelSourceOverlap2 {
             kind: CertifiedParallelSourceOverlapKind2::Selected(overlap),
-            contacts: Arc::from([]),
+            contacts: Vec::new(),
         });
         let unit = CurveParameterRange2::unit();
         let Some(BezierParallelPairDomainProjection2::Enumerated {
@@ -56338,7 +56338,9 @@ fn rational_component_common_denominator_root_keeps_the_exceptional_fiber() {
                         panic!("a common factor outside the square cannot obstruct clipping");
                     };
                     assert!(evidence.overlaps.is_empty());
-                    assert!(evidence.component_pairs.is_empty());
+                    assert!(
+                        evidence.selected_pairs.is_empty() && evidence.excluded_pairs.is_empty()
+                    );
                     continue;
                 }
                 assert!(
@@ -56413,8 +56415,8 @@ fn rational_component_certificate_replays_equations_branch_and_poles() {
         .unwrap() else {
             panic!("selected identity component was not certified");
         };
-        assert!(evidence.selected_pairs().is_empty());
-        let [overlap] = evidence.overlaps.as_ref() else {
+        assert!(evidence.selected_pairs.is_empty());
+        let [overlap] = evidence.overlaps.as_slice() else {
             panic!("identity component did not produce exactly one overlap");
         };
         assert_eq!(
@@ -56438,7 +56440,7 @@ fn rational_component_certificate_replays_equations_branch_and_poles() {
             panic!("opposite component was not decided");
         };
         assert!(opposite.overlaps.is_empty());
-        assert!(opposite.selected_pairs().is_empty());
+        assert!(opposite.selected_pairs.is_empty());
         let Classification::Decided(Some(vanishing)) = certify_rational_parameter_component_map(
             &equations,
             &vanishing_branch,
@@ -56449,9 +56451,9 @@ fn rational_component_certificate_replays_equations_branch_and_poles() {
         .unwrap() else {
             panic!("an isolated branch zero did not partition the rational component");
         };
-        assert!(vanishing.selected_pairs().is_empty());
-        assert_eq!(vanishing.excluded_pairs().len(), 1);
-        let [overlap] = vanishing.overlaps.as_ref() else {
+        assert!(vanishing.selected_pairs.is_empty());
+        assert_eq!(vanishing.excluded_pairs.len(), 1);
+        let [overlap] = vanishing.overlaps.as_slice() else {
             panic!("the positive half of the rational component was not retained");
         };
         let half = r!(1 / 2);
@@ -56476,8 +56478,8 @@ fn rational_component_certificate_replays_equations_branch_and_poles() {
             panic!("an identically zero selected branch was not decided");
         };
         assert!(zero_branch.overlaps.is_empty());
-        assert!(zero_branch.selected_pairs().is_empty());
-        assert!(zero_branch.excluded_pairs().is_empty());
+        assert!(zero_branch.selected_pairs.is_empty());
+        assert!(zero_branch.excluded_pairs.is_empty());
 
         let pole_equations = [pole_equation.clone(), pole_equation.clone()];
         let Classification::Decided(Some(evidence)) = certify_rational_parameter_component_map(
@@ -56490,8 +56492,8 @@ fn rational_component_certificate_replays_equations_branch_and_poles() {
         .unwrap() else {
             panic!("finite component domain before a pole was not retained");
         };
-        assert!(evidence.selected_pairs().is_empty());
-        let [overlap] = evidence.overlaps.as_ref() else {
+        assert!(evidence.selected_pairs.is_empty());
+        let [overlap] = evidence.overlaps.as_slice() else {
             panic!("pole-split map did not produce one finite overlap");
         };
         assert_eq!(
@@ -56539,7 +56541,7 @@ fn parallel_pair_component_selector_owns_a_selected_tangent_event() {
             };
             let Classification::Decided(Some(component)) =
                 parameter_component_system_with_selector(
-                    &[identity.clone(), identity.clone()],
+                    [&identity; 2],
                     &ParameterComponentSelector2::ParallelPair {
                         normal_constraints: None,
                         system: &system,
@@ -56552,23 +56554,32 @@ fn parallel_pair_component_selector_owns_a_selected_tangent_event() {
             else {
                 panic!("the selected pair component was not partitioned");
             };
-            assert_eq!(component.overlaps.len(), 2);
+            assert_eq!(component.evidence.overlaps.len(), 2);
             assert_eq!(
-                component.selected_pairs().len(),
+                component.evidence.selected_pairs.len(),
                 usize::from(event_is_selected),
             );
             assert_eq!(
-                component.excluded_pairs().len(),
+                component.evidence.excluded_pairs.len(),
                 usize::from(!event_is_selected),
             );
-            assert_eq!(component.overlaps[0].includes_end(), event_is_selected);
-            assert_eq!(component.overlaps[1].includes_start(), event_is_selected);
             assert_eq!(
-                component.overlaps[0].first_range().end().scalar(),
+                component.evidence.overlaps[0].includes_end(),
+                event_is_selected
+            );
+            assert_eq!(
+                component.evidence.overlaps[1].includes_start(),
+                event_is_selected
+            );
+            assert_eq!(
+                component.evidence.overlaps[0].first_range().end().scalar(),
                 Some(&half),
             );
             assert_eq!(
-                component.overlaps[1].first_range().start().scalar(),
+                component.evidence.overlaps[1]
+                    .first_range()
+                    .start()
+                    .scalar(),
                 Some(&half),
             );
         }
@@ -56607,7 +56618,7 @@ fn parallel_self_component_selector_keeps_one_ordered_half() {
             max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
         };
         let Classification::Decided(Some(component)) = parameter_component_system_with_selector(
-            &[complement.clone(), complement.clone()],
+            [&complement; 2],
             &ParameterComponentSelector2::ParallelPair {
                 normal_constraints: None,
                 system: &system,
@@ -56622,7 +56633,7 @@ fn parallel_self_component_selector_keeps_one_ordered_half() {
         .unwrap() else {
             panic!("the symmetric self component was not ordered");
         };
-        let [overlap] = component.overlaps.as_ref() else {
+        let [overlap] = component.evidence.overlaps.as_slice() else {
             panic!("one strict half of the self component must remain");
         };
         assert_eq!(
@@ -56636,8 +56647,8 @@ fn parallel_self_component_selector_keeps_one_ordered_half() {
         assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Reversed,);
         assert!(overlap.includes_start());
         assert!(!overlap.includes_end());
-        assert!(component.selected_pairs().is_empty());
-        assert_eq!(component.excluded_pairs().len(), 1);
+        assert!(component.evidence.selected_pairs.is_empty());
+        assert_eq!(component.evidence.excluded_pairs.len(), 1);
     }
 }
 
@@ -58103,7 +58114,7 @@ fn incident_pair_projection_accepts_a_non_source_radical_component() {
         let Some(component_projection) = projection.radical_component_projection else {
             panic!("the isolated component event lost its projection")
         };
-        let [pair] = component_projection.component_pairs.as_ref() else {
+        let [pair] = component_projection.selected_pairs.as_slice() else {
             panic!("the isolated component event was not retained once")
         };
         assert_eq!(
@@ -58573,7 +58584,7 @@ fn finite_component_transport_composes_maps_without_rebasing_its_proof() {
             CurveOverlapOrientation2::Same,
             [true, true],
         ),
-        support: Arc::new(BivariatePolynomial::new(vec![
+        support: triomphe::Arc::new(BivariatePolynomial::new(vec![
             vec![Real::zero(), -Real::one(), Real::one()],
             vec![Real::one()],
             vec![-Real::one()],
@@ -58617,7 +58628,10 @@ fn finite_component_transport_composes_maps_without_rebasing_its_proof() {
             panic!("translations must compose")
         };
         transported = next;
-        assert!(Arc::ptr_eq(&original.support, &transported.support));
+        assert!(triomphe::Arc::ptr_eq(
+            &original.support,
+            &transported.support
+        ));
         assert_eq!(original.fiber_root_ranks, transported.fiber_root_ranks);
         assert_eq!(original.witness, transported.witness);
         assert_eq!(original.overlap, transported.overlap);
@@ -58704,7 +58718,7 @@ fn nonlinear_parameter_component_maps_recursive_projective_scalars_locally() {
         ),
         // 2v-u=0 maps alpha to alpha/2 without leaving its recursive
         // coefficient tower.
-        support: Arc::new(BivariatePolynomial::new(vec![
+        support: triomphe::Arc::new(BivariatePolynomial::new(vec![
             vec![Real::zero(), Real::from(2_i8)],
             vec![Real::from(-1_i8)],
         ])),
@@ -58724,7 +58738,7 @@ fn nonlinear_parameter_component_maps_recursive_projective_scalars_locally() {
         // v-u^3=0 forces the reverse map through the complete projected
         // enumerator while authored-sheet replay selects u=alpha from
         // v=alpha/2=alpha^3.
-        support: Arc::new(BivariatePolynomial::new(vec![
+        support: triomphe::Arc::new(BivariatePolynomial::new(vec![
             vec![Real::zero(), Real::one()],
             vec![Real::zero()],
             vec![Real::zero()],
@@ -58745,7 +58759,7 @@ fn nonlinear_parameter_component_maps_recursive_projective_scalars_locally() {
         ),
         // (v-u)(v-(1-u))=0 has two ordered unit roots. The authored
         // upper branch is rank one in both directions on [1/2,1].
-        support: Arc::new(BivariatePolynomial::new(vec![
+        support: triomphe::Arc::new(BivariatePolynomial::new(vec![
             vec![Real::zero(), Real::from(-1_i8), Real::one()],
             vec![Real::one()],
             vec![Real::from(-1_i8)],
@@ -58766,7 +58780,7 @@ fn nonlinear_parameter_component_maps_recursive_projective_scalars_locally() {
         // v-u+(u^2-1/2)v^3=0 specializes to v=u at the selected
         // alpha^2=1/2 source. The global cubic leading coefficient drops
         // only on the authored retained tuple.
-        support: Arc::new(BivariatePolynomial::new(vec![
+        support: triomphe::Arc::new(BivariatePolynomial::new(vec![
             vec![Real::zero(), Real::one(), Real::zero(), -half.clone()],
             vec![Real::from(-1_i8)],
             vec![Real::zero(), Real::zero(), Real::zero(), Real::one()],
@@ -58993,9 +59007,9 @@ fn rational_component_partitions_odd_even_and_endpoint_branch_zeros() {
         .unwrap() else {
             panic!("an even branch zero did not partition the rational component");
         };
-        assert!(punctured.selected_pairs().is_empty());
-        assert_eq!(punctured.excluded_pairs().len(), 1);
-        let [before, after] = punctured.overlaps.as_ref() else {
+        assert!(punctured.selected_pairs.is_empty());
+        assert_eq!(punctured.excluded_pairs.len(), 1);
+        let [before, after] = punctured.overlaps.as_slice() else {
             panic!("an interior puncture must produce two open-sided overlaps");
         };
         assert_eq!(
@@ -59021,8 +59035,8 @@ fn rational_component_partitions_odd_even_and_endpoint_branch_zeros() {
             .unwrap() else {
                 panic!("an endpoint branch zero was not retained as an open boundary");
             };
-            assert_eq!(endpoint.excluded_pairs().len(), 1);
-            let [overlap] = endpoint.overlaps.as_ref() else {
+            assert_eq!(endpoint.excluded_pairs.len(), 1);
+            let [overlap] = endpoint.overlaps.as_slice() else {
                 panic!("an endpoint branch zero must retain one positive-length overlap");
             };
             assert_eq!(
@@ -59042,8 +59056,8 @@ fn rational_component_partitions_odd_even_and_endpoint_branch_zeros() {
             panic!("the negative punctured branch was not decided");
         };
         assert!(negative.overlaps.is_empty());
-        assert!(negative.selected_pairs().is_empty());
-        assert_eq!(negative.excluded_pairs().len(), 1);
+        assert!(negative.selected_pairs.is_empty());
+        assert_eq!(negative.excluded_pairs.len(), 1);
 
         let reversed_equations = [reversed_equation.clone(), reversed_equation.clone()];
         let Classification::Decided(Some(reversed_evidence)) =
@@ -59058,8 +59072,8 @@ fn rational_component_partitions_odd_even_and_endpoint_branch_zeros() {
         else {
             panic!("the reversed branch-zero domain was not certified");
         };
-        assert_eq!(reversed_evidence.excluded_pairs().len(), 1);
-        let [overlap] = reversed_evidence.overlaps.as_ref() else {
+        assert_eq!(reversed_evidence.excluded_pairs.len(), 1);
+        let [overlap] = reversed_evidence.overlaps.as_slice() else {
             panic!("the reversed branch-zero domain must produce one overlap");
         };
         assert_eq!(
@@ -59153,7 +59167,7 @@ fn bounded_component_extraction_rejoins_the_uncapped_authority() {
             panic!("the bounded schedule did not transport the complete component");
         };
         assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
-        let [overlap] = system.overlaps.as_ref() else {
+        let [overlap] = system.evidence.overlaps.as_slice() else {
             panic!("the identity component must produce one complete overlap");
         };
         assert_eq!(
@@ -59165,8 +59179,8 @@ fn bounded_component_extraction_rejoins_the_uncapped_authority() {
             Some((&Real::zero(), &Real::one()))
         );
         assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Same);
-        assert!(system.selected_pairs().is_empty());
-        assert!(system.excluded_pairs().is_empty());
+        assert!(system.evidence.selected_pairs.is_empty());
+        assert!(system.evidence.excluded_pairs.is_empty());
         #[cfg(feature = "dispatch-trace")]
         assert!(
             trace.path_count(
@@ -59215,8 +59229,8 @@ fn rational_component_system_discards_only_the_identically_zero_branch() {
         else {
             panic!("the residual selected component was not transported");
         };
-        assert!(system.selected_pairs().is_empty());
-        let [overlap] = system.overlaps.as_ref() else {
+        assert!(system.evidence.selected_pairs.is_empty());
+        let [overlap] = system.evidence.overlaps.as_slice() else {
             panic!("only the positive shifted component may survive");
         };
         assert_eq!(
@@ -59260,7 +59274,7 @@ fn rational_component_system_retains_residual_isolated_candidates() {
         else {
             panic!("shared component plus residual point was not decomposed");
         };
-        assert_eq!(system.overlaps.len(), 1);
+        assert_eq!(system.evidence.overlaps.len(), 1);
         let Classification::Decided(CurveIntersectionCandidates2::Candidates {
             first_parameters: parallel_parameters,
             second_parameters: other_parameters,
@@ -59316,9 +59330,9 @@ fn branch_zero_component_pair_suppresses_the_same_residual_candidate() {
         else {
             panic!("the branch-zero residual coincidence was not decomposed");
         };
-        assert!(system.overlaps.is_empty());
-        assert!(system.selected_pairs().is_empty());
-        let [excluded] = system.excluded_pairs() else {
+        assert!(system.evidence.overlaps.is_empty());
+        assert!(system.evidence.selected_pairs.is_empty());
+        let [excluded] = system.evidence.excluded_pairs.as_slice() else {
             panic!("the strict branch zero was not retained as exclusion evidence");
         };
         assert!(
@@ -59349,7 +59363,7 @@ fn branch_zero_component_pair_suppresses_the_same_residual_candidate() {
         assert_eq!(other_parameters, &[BezierParameter2::Exact(half.clone())]);
         assert!(matches!(
             parallel_parameter_pair_is_excluded(
-                &candidate_system.component_pairs[candidate_system.selected_component_pair_count..],
+                &candidate_system.excluded_pairs,
                 &parallel_parameters[0],
                 &other_parameters[0],
                 &policy,
@@ -59389,7 +59403,7 @@ fn nonrational_rational_parameter_component_uses_exact_real_coefficients() {
         else {
             panic!("the non-rational rational component was not transported");
         };
-        let [overlap] = system.overlaps.as_ref() else {
+        let [overlap] = system.evidence.overlaps.as_slice() else {
             panic!("the non-rational rational component must publish once");
         };
         assert_eq!(
@@ -59442,7 +59456,7 @@ fn nonrational_implicit_parameter_component_uses_exact_real_coefficients() {
         else {
             panic!("the non-rational implicit component was not transported");
         };
-        let [overlap] = system.overlaps.as_ref() else {
+        let [overlap] = system.evidence.overlaps.as_slice() else {
             panic!("the non-rational implicit graph must publish once");
         };
         assert_eq!(
@@ -59466,9 +59480,9 @@ fn nonrational_implicit_parameter_component_uses_exact_real_coefficients() {
         else {
             panic!("the exact non-rational branch zero was not partitioned");
         };
-        assert!(partitioned.selected_pairs().is_empty());
-        assert_eq!(partitioned.excluded_pairs().len(), 1);
-        let [overlap] = partitioned.overlaps.as_ref() else {
+        assert!(partitioned.evidence.selected_pairs.is_empty());
+        assert_eq!(partitioned.evidence.excluded_pairs.len(), 1);
+        let [overlap] = partitioned.evidence.overlaps.as_slice() else {
             panic!("the positive non-rational tail was not retained");
         };
         assert!(matches!(
@@ -59527,16 +59541,18 @@ fn rational_component_system_enumerates_split_quadratic_components() {
         else {
             panic!("two rational components were not enumerated");
         };
-        assert_eq!(system.overlaps.len(), 2);
-        assert!(system.selected_pairs().is_empty());
+        assert_eq!(system.evidence.overlaps.len(), 2);
+        assert!(system.evidence.selected_pairs.is_empty());
         assert!(
             system
+                .evidence
                 .overlaps
                 .iter()
                 .any(|overlap| { overlap.orientation() == CurveOverlapOrientation2::Same })
         );
         assert!(
             system
+                .evidence
                 .overlaps
                 .iter()
                 .any(|overlap| { overlap.orientation() == CurveOverlapOrientation2::Reversed })
@@ -59546,7 +59562,7 @@ fn rational_component_system_enumerates_split_quadratic_components() {
         else {
             panic!("multiple component residual projection was uncertain");
         };
-        assert_eq!(candidate_system.overlaps.len(), 2);
+        assert_eq!(candidate_system.overlaps.as_deref().unwrap().len(), 2);
         let CurveIntersectionCandidates2::Candidates {
             first_parameters: parallel_parameters,
             second_parameters: other_parameters,
@@ -59595,8 +59611,8 @@ fn rational_component_system_deduplicates_repeated_components() {
         else {
             panic!("repeated rational component was not extracted");
         };
-        assert_eq!(system.overlaps.len(), 1);
-        assert!(system.selected_pairs().is_empty());
+        assert_eq!(system.evidence.overlaps.len(), 1);
+        assert!(system.evidence.selected_pairs.is_empty());
     }
 }
 
@@ -59635,16 +59651,18 @@ fn rational_component_system_enumerates_repeated_cubic_fibers() {
         else {
             panic!("repeated cubic common fiber was not enumerated");
         };
-        assert_eq!(system.overlaps.len(), 2);
-        assert!(system.selected_pairs().is_empty());
+        assert_eq!(system.evidence.overlaps.len(), 2);
+        assert!(system.evidence.selected_pairs.is_empty());
         assert!(
             system
+                .evidence
                 .overlaps
                 .iter()
                 .any(|overlap| { overlap.orientation() == CurveOverlapOrientation2::Same })
         );
         assert!(
             system
+                .evidence
                 .overlaps
                 .iter()
                 .any(|overlap| { overlap.orientation() == CurveOverlapOrientation2::Reversed })
@@ -59682,10 +59700,10 @@ fn rational_component_system_deduplicates_triple_cubic_fibers() {
         else {
             panic!("triple cubic common fiber was not enumerated");
         };
-        assert_eq!(system.overlaps.len(), 1);
-        assert!(system.selected_pairs().is_empty());
+        assert_eq!(system.evidence.overlaps.len(), 1);
+        assert!(system.evidence.selected_pairs.is_empty());
         assert_eq!(
-            system.overlaps[0].orientation(),
+            system.evidence.overlaps[0].orientation(),
             CurveOverlapOrientation2::Same
         );
     }
@@ -59722,8 +59740,8 @@ fn implicit_parameter_component_transports_a_boundary_fold() {
         else {
             panic!("the regular quarter-circle component was not transported");
         };
-        assert!(system.selected_pairs().is_empty());
-        let [overlap] = system.overlaps.as_ref() else {
+        assert!(system.evidence.selected_pairs.is_empty());
+        let [overlap] = system.evidence.overlaps.as_slice() else {
             panic!("the quarter-circle correspondence must have one exact cell");
         };
         assert_eq!(
@@ -59800,7 +59818,7 @@ fn regular_implicit_parameter_components_transport_monotone_graphs() {
             else {
                 panic!("regular implicit graph was not transported");
             };
-            let [overlap] = system.overlaps.as_ref() else {
+            let [overlap] = system.evidence.overlaps.as_slice() else {
                 panic!("one regular implicit graph must produce one overlap");
             };
             assert_eq!(overlap.orientation(), *expected_orientation);
@@ -59851,7 +59869,7 @@ fn regular_implicit_parameter_component_partitions_turning_events() {
         else {
             panic!("regular implicit turning graph was not partitioned");
         };
-        let [descending, ascending] = system.overlaps.as_ref() else {
+        let [descending, ascending] = system.evidence.overlaps.as_slice() else {
             panic!("one turning event must produce two overlap cells");
         };
         assert_eq!(
@@ -59908,7 +59926,7 @@ fn regular_implicit_parameter_component_sorts_multiple_turning_events() {
         else {
             panic!("multiple implicit turning events were not partitioned");
         };
-        let [first, middle, last] = system.overlaps.as_ref() else {
+        let [first, middle, last] = system.evidence.overlaps.as_slice() else {
             panic!("two turning events must produce three cells");
         };
         assert_eq!(
@@ -59970,7 +59988,7 @@ fn regular_implicit_parameter_component_retains_a_lifted_boundary_tangency() {
         else {
             panic!("regular lifted-boundary tangency was not retained");
         };
-        let [descending, ascending] = system.overlaps.as_ref() else {
+        let [descending, ascending] = system.evidence.overlaps.as_slice() else {
             panic!("one lifted-boundary tangency must produce two cells");
         };
         assert_eq!(
@@ -60025,7 +60043,7 @@ fn regular_implicit_parameter_component_transports_multiple_monotone_graphs() {
         else {
             panic!("two regular implicit graphs were not transported");
         };
-        let [lower, upper] = system.overlaps.as_ref() else {
+        let [lower, upper] = system.evidence.overlaps.as_slice() else {
             panic!("two regular graphs must produce two overlaps");
         };
         for overlap in [lower, upper] {
@@ -60046,7 +60064,7 @@ fn regular_implicit_parameter_component_transports_multiple_monotone_graphs() {
         else {
             panic!("disconnected implicit branches were not signed independently");
         };
-        let [selected_upper] = selected.overlaps.as_ref() else {
+        let [selected_upper] = selected.evidence.overlaps.as_slice() else {
             panic!("2u-1 must select only the upper implicit graph");
         };
         assert_eq!(
@@ -60090,7 +60108,9 @@ fn regular_implicit_parameter_component_partitions_multiple_turning_graphs() {
         else {
             panic!("two turning implicit graphs were not partitioned");
         };
-        let [lower_left, lower_right, upper_left, upper_right] = system.overlaps.as_ref() else {
+        let [lower_left, lower_right, upper_left, upper_right] =
+            system.evidence.overlaps.as_slice()
+        else {
             panic!("two one-turn graphs must produce four overlap cells");
         };
         for (left, right) in [(lower_left, lower_right), (upper_left, upper_right)] {
@@ -60125,7 +60145,7 @@ fn regular_implicit_parameter_component_partitions_multiple_turning_graphs() {
         else {
             panic!("the upper turning graph was not selected independently");
         };
-        let [upper_left, upper_right] = selected.overlaps.as_ref() else {
+        let [upper_left, upper_right] = selected.evidence.overlaps.as_slice() else {
             panic!("the selected upper turning graph must retain both cells");
         };
         assert_eq!(
@@ -60170,8 +60190,9 @@ fn regular_implicit_parameter_cells_partition_a_closed_oval() {
         .unwrap() else {
             panic!("the smooth oval was not decomposed into exact cells");
         };
-        assert!(evidence.selected_pairs().is_empty());
-        let [lower_left, upper_left, lower_right, upper_right] = evidence.overlaps.as_ref() else {
+        assert!(evidence.selected_pairs.is_empty());
+        let [lower_left, upper_left, lower_right, upper_right] = evidence.overlaps.as_slice()
+        else {
             panic!("the oval must have four doubly monotone cells");
         };
         assert_eq!(
@@ -60233,8 +60254,9 @@ fn regular_implicit_parameter_cells_partition_an_algebraic_oval() {
         .unwrap() else {
             panic!("the algebraic oval was not decomposed into exact cells");
         };
-        assert!(evidence.selected_pairs().is_empty());
-        let [lower_left, upper_left, lower_right, upper_right] = evidence.overlaps.as_ref() else {
+        assert!(evidence.selected_pairs.is_empty());
+        let [lower_left, upper_left, lower_right, upper_right] = evidence.overlaps.as_slice()
+        else {
             panic!("the algebraic oval must have four exact cells");
         };
         assert_eq!(
@@ -60358,7 +60380,7 @@ fn regular_implicit_parameter_cells_partition_a_nonrational_coefficient_oval() {
                 Classification::Decided(Some(_)) => unreachable!(),
             }
         };
-        assert!(evidence.selected_pairs().is_empty());
+        assert!(evidence.selected_pairs.is_empty());
         assert_eq!(evidence.overlaps.len(), 4);
     }
 }
@@ -60401,7 +60423,7 @@ fn regular_implicit_parameter_cells_connect_multiple_disjoint_ovals() {
         .unwrap() else {
             panic!("the two disjoint ovals were not connected independently");
         };
-        assert!(evidence.selected_pairs().is_empty());
+        assert!(evidence.selected_pairs.is_empty());
         assert_eq!(evidence.overlaps.len(), 8);
         assert_eq!(
             evidence
@@ -60496,7 +60518,7 @@ fn implicit_component_discards_zero_branch_factors_and_keeps_the_quotient() {
             panic!("the entirely zero selected branch was not removed");
         };
         assert!(empty.overlaps.is_empty());
-        assert!(empty.selected_pairs().is_empty());
+        assert!(empty.selected_pairs.is_empty());
 
         let Classification::Decided(Some(selected)) = certify_regular_implicit_parameter_component(
             &component,
@@ -60508,7 +60530,7 @@ fn implicit_component_discards_zero_branch_factors_and_keeps_the_quotient() {
         .unwrap() else {
             panic!("the nonzero quotient component was not retained");
         };
-        assert!(selected.selected_pairs().is_empty());
+        assert!(selected.selected_pairs.is_empty());
         assert_eq!(selected.overlaps.len(), 4);
         for overlap in selected.overlaps.iter() {
             for endpoint in [overlap.second_range().start(), overlap.second_range().end()] {
@@ -60550,8 +60572,8 @@ fn regular_implicit_parameter_cells_clip_transverse_domain_crossings() {
         .unwrap() else {
             panic!("the transverse square crossing was not clipped");
         };
-        assert!(evidence.selected_pairs().is_empty());
-        let [overlap] = evidence.overlaps.as_ref() else {
+        assert!(evidence.selected_pairs.is_empty());
+        let [overlap] = evidence.overlaps.as_slice() else {
             panic!("the clipped line must produce one component cell");
         };
         assert_eq!(
@@ -60596,7 +60618,7 @@ fn regular_implicit_parameter_cells_retain_an_isolated_boundary_point() {
             panic!("the isolated square-boundary point was not retained");
         };
         assert!(evidence.overlaps.is_empty());
-        let [pair] = evidence.selected_pairs() else {
+        let [pair] = evidence.selected_pairs.as_slice() else {
             panic!("the boundary touch must produce one isolated pair");
         };
         assert_eq!(pair.parallel_parameter.scalar(), Some(&half));
@@ -60635,8 +60657,8 @@ fn implicit_parameter_cells_partition_an_interior_cusp() {
         .unwrap() else {
             panic!("the interior cusp was not partitioned");
         };
-        assert!(evidence.selected_pairs().is_empty());
-        let [descending, ascending] = evidence.overlaps.as_ref() else {
+        assert!(evidence.selected_pairs.is_empty());
+        let [descending, ascending] = evidence.overlaps.as_slice() else {
             panic!("the cusp must produce two monotone branches");
         };
         for overlap in [descending, ascending] {
@@ -60703,8 +60725,8 @@ fn repeated_implicit_cusp_retains_one_square_free_branch_set() {
         .unwrap() else {
             panic!("the repeated cusp was not reduced to geometric support");
         };
-        assert!(evidence.selected_pairs().is_empty());
-        let [descending, ascending] = evidence.overlaps.as_ref() else {
+        assert!(evidence.selected_pairs.is_empty());
+        let [descending, ascending] = evidence.overlaps.as_slice() else {
             panic!("cusp multiplicity must not duplicate either branch");
         };
         for overlap in [descending, ascending] {
@@ -60746,8 +60768,8 @@ fn implicit_parameter_cells_clip_a_cusp_on_the_domain_corner() {
         .unwrap() else {
             panic!("the corner cusp was not clipped");
         };
-        assert!(evidence.selected_pairs().is_empty());
-        let [overlap] = evidence.overlaps.as_ref() else {
+        assert!(evidence.selected_pairs.is_empty());
+        let [overlap] = evidence.overlaps.as_slice() else {
             panic!("the clipped corner cusp must have one cell");
         };
         assert_eq!(
@@ -60792,7 +60814,7 @@ fn implicit_parameter_cells_split_every_branch_at_an_interior_node() {
         .unwrap() else {
             panic!("the interior node was not split into exact cells");
         };
-        assert!(evidence.selected_pairs().is_empty());
+        assert!(evidence.selected_pairs.is_empty());
         assert_eq!(evidence.overlaps.len(), 4);
         assert_eq!(
             evidence
@@ -60847,7 +60869,7 @@ fn implicit_parameter_cells_retain_an_isolated_singular_point() {
             panic!("the isolated singular point was not retained");
         };
         assert!(evidence.overlaps.is_empty());
-        let [point] = evidence.selected_pairs() else {
+        let [point] = evidence.selected_pairs.as_slice() else {
             panic!("the singular real locus must contain one point");
         };
         assert_eq!(point.parallel_parameter.scalar(), Some(&half));
@@ -60915,7 +60937,9 @@ fn regular_implicit_parameter_component_ranks_algebraic_multi_graph_turns() {
         else {
             panic!("coupled algebraic turns were not assigned to both graphs");
         };
-        let [lower_left, lower_right, upper_left, upper_right] = system.overlaps.as_ref() else {
+        let [lower_left, lower_right, upper_left, upper_right] =
+            system.evidence.overlaps.as_slice()
+        else {
             panic!("two algebraic one-turn graphs must produce four cells");
         };
         assert_eq!(
@@ -60982,7 +61006,7 @@ fn regular_implicit_parameter_component_pairs_coupled_algebraic_turning_event() 
                 panic!("coupled algebraic turning event was uncertain under {policy:?}: {reason:?}")
             }
         };
-        let [descending, ascending] = system.overlaps.as_ref() else {
+        let [descending, ascending] = system.evidence.overlaps.as_slice() else {
             panic!("one algebraic turning event must produce two cells");
         };
         assert_eq!(descending.orientation(), CurveOverlapOrientation2::Reversed);
@@ -61035,9 +61059,9 @@ fn regular_implicit_parameter_component_partitions_at_an_isolated_branch_zero() 
         else {
             panic!("the implicit selected set was not partitioned at its branch zero");
         };
-        assert!(system.selected_pairs().is_empty());
-        assert_eq!(system.excluded_pairs().len(), 1);
-        let [overlap] = system.overlaps.as_ref() else {
+        assert!(system.evidence.selected_pairs.is_empty());
+        assert_eq!(system.evidence.excluded_pairs.len(), 1);
+        let [overlap] = system.evidence.overlaps.as_slice() else {
             panic!("the positive implicit branch did not produce one overlap");
         };
         assert_eq!(overlap.first_range().end().scalar(), Some(&Real::one()));
@@ -61101,8 +61125,8 @@ fn implicit_component_partitions_even_endpoint_and_singular_branch_zeros() {
                 panic!("an even branch zero was uncertain under {policy:?}: {reason:?}")
             }
         };
-        assert_eq!(punctured.excluded_pairs().len(), 1);
-        let [before, after] = punctured.overlaps.as_ref() else {
+        assert_eq!(punctured.excluded_pairs.len(), 1);
+        let [before, after] = punctured.overlaps.as_slice() else {
             panic!("an implicit puncture must produce two open-sided overlaps");
         };
         assert_eq!(
@@ -61125,8 +61149,8 @@ fn implicit_component_partitions_even_endpoint_and_singular_branch_zeros() {
         .unwrap() else {
             panic!("the boundary branch zero was not certified");
         };
-        assert_eq!(endpoint.excluded_pairs().len(), 1);
-        let [overlap] = endpoint.overlaps.as_ref() else {
+        assert_eq!(endpoint.excluded_pairs.len(), 1);
+        let [overlap] = endpoint.overlaps.as_slice() else {
             panic!("the boundary branch zero must retain one overlap");
         };
         assert!(!overlap.includes_start());
@@ -61143,8 +61167,8 @@ fn implicit_component_partitions_even_endpoint_and_singular_branch_zeros() {
             panic!("the negative punctured implicit branch was not decided");
         };
         assert!(negative.overlaps.is_empty());
-        assert!(negative.selected_pairs().is_empty());
-        assert_eq!(negative.excluded_pairs().len(), 1);
+        assert!(negative.selected_pairs.is_empty());
+        assert_eq!(negative.excluded_pairs.len(), 1);
 
         let Classification::Decided(Some(cusp_evidence)) =
             certify_regular_implicit_parameter_component(
@@ -61158,8 +61182,8 @@ fn implicit_component_partitions_even_endpoint_and_singular_branch_zeros() {
         else {
             panic!("a branch zero coincident with a singular event was not certified");
         };
-        assert_eq!(cusp_evidence.excluded_pairs().len(), 1);
-        let [descending, ascending] = cusp_evidence.overlaps.as_ref() else {
+        assert_eq!(cusp_evidence.excluded_pairs.len(), 1);
+        let [descending, ascending] = cusp_evidence.overlaps.as_slice() else {
             panic!("the selected cusp must retain both right half-branches");
         };
         for overlap in [descending, ascending] {
@@ -61198,8 +61222,8 @@ fn regular_implicit_parameter_component_discards_the_opposite_branch() {
         else {
             panic!("opposite regular implicit graph was not decided");
         };
-        assert!(system.overlaps.is_empty());
-        assert!(system.selected_pairs().is_empty());
+        assert!(system.evidence.overlaps.is_empty());
+        assert!(system.evidence.selected_pairs.is_empty());
     }
 }
 
@@ -61232,7 +61256,7 @@ fn regular_implicit_component_excludes_off_component_critical_points() {
         else {
             panic!("off-component derivative zero blocked a regular graph");
         };
-        let [overlap] = system.overlaps.as_ref() else {
+        let [overlap] = system.evidence.overlaps.as_slice() else {
             panic!("one regular implicit graph must produce one overlap");
         };
         assert_eq!(
@@ -61285,7 +61309,7 @@ fn repeated_implicit_component_multiplicity_is_not_topology() {
         else {
             panic!("the repeated implicit component was not square-freed");
         };
-        let [overlap] = system.overlaps.as_ref() else {
+        let [overlap] = system.evidence.overlaps.as_slice() else {
             panic!("geometric multiplicity must not duplicate the overlap");
         };
         assert_eq!(
@@ -61409,7 +61433,7 @@ fn regular_implicit_component_retains_residual_isolated_candidates() {
         else {
             panic!("implicit component plus isolated residual was not decomposed");
         };
-        assert_eq!(system.overlaps.len(), 1);
+        assert_eq!(system.evidence.overlaps.len(), 1);
         let Classification::Decided(CurveIntersectionCandidates2::Candidates {
             first_parameters: parallel_parameters,
             second_parameters: other_parameters,
@@ -61471,7 +61495,7 @@ fn rational_component_system_filters_split_components_independently() {
         else {
             panic!("split selected and opposite components were not decided");
         };
-        let [overlap] = system.overlaps.as_ref() else {
+        let [overlap] = system.evidence.overlaps.as_slice() else {
             panic!("only the selected component should survive branch replay");
         };
         assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Reversed);
@@ -61746,7 +61770,7 @@ fn rational_component_probe_is_not_an_authoritative_negative() {
         else {
             panic!("exact component extraction trusted a speculative negative probe");
         };
-        let [overlap] = system.overlaps.as_ref() else {
+        let [overlap] = system.evidence.overlaps.as_slice() else {
             panic!("finite component hidden from the fixed probe was not retained");
         };
         assert_eq!(

@@ -5420,6 +5420,37 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Parameter component ownership (28 December 2026)
+
+Keep the [component changes](rustdoc-audit.md#parameter-component-ownership-28-december-2026).
+An oriented overlap now has one fallible owner from mixed discovery
+through replay. Splitting visits by branch at construction removes the
+concatenation and split index. Extraction borrows the original equations
+until it has a quotient. The dispatch counts matched `7d555132c` for
+all five cases under both policies. The table shows the reduction in
+requested allocations per completed debug query, repeated eight times
+per case and policy.
+
+| Certified output | Fewer calls | Fewer requested bytes |
+| --- | ---: | ---: |
+| Transverse crossing | 3 | 48 |
+| Free parameter at an endpoint | 3 | 48 |
+| Coincident unit ranges | 3 | 248 |
+| Single turn seam | 0 | 0 |
+| Extract, evaluate and transpose `u = t²`, then recover `t` | 15 | 1,712 |
+
+The overlap trace lost one 216-byte request and two 16-byte requests.
+The 208-byte final owner remains. This resolves the extra range copy in
+[parallel intersection evidence](#parallel-intersection-evidence-28-december-2026).
+The probe measures calling-thread traffic through materialization.
+
+The development `successive_operations` binary shrank by 7,608 text,
+232 data and 384 BSS bytes. All six steps retained their certified
+output and memory counters including 19,426 calls and 3,382,267 requested
+bytes. Parent and revised medians were 19.88 and 19.70 ms over 20
+alternating pairs and 19.89 and 19.69 ms over 40 more under concurrent
+load. Shipped size, per-query peak memory and speed remain unqualified.
+
 ### Parallel intersection evidence (28 December 2026)
 
 Keep [parallel intersection evidence](rustdoc-audit.md#parallel-intersection-evidence-28-december-2026)

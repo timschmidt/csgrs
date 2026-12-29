@@ -153,7 +153,7 @@ pub(crate) struct ParallelIntersectionSet2<C, P> {
 
 /// Move a nonempty list into its final shared owner. An interrupted
 /// operation cannot publish an empty answer or a partially filled slice.
-fn shared_events<T>(
+pub(super) fn shared_events<T>(
     values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
 ) -> Classification<Option<triomphe::Arc<[T]>>> {
     decided!(crate::policy::decided_after_work(()));
@@ -367,6 +367,23 @@ impl<C, P> ParallelIntersectionSet2<C, P> {
         })
     }
 
+    /// Publish replayed visits against the exact ranges already owned by
+    /// discovery. Move the maps intact even if a residual remains undecided.
+    pub(super) fn replayed(
+        contacts: Vec<C>,
+        overlaps: Option<triomphe::Arc<[RationalBezierIntersectionOverlap2]>>,
+        maps: Vec<BezierParameterComponentOverlap2>,
+        residual: Option<ResidualProjection>,
+    ) -> Classification<Self> {
+        Self::from_shared(
+            decided!(shared_events(contacts)),
+            overlaps,
+            Vec::new(),
+            maps,
+            decided!(PendingReplay::from_projection(residual)),
+        )
+    }
+
     /// Complete finite replay with no point families or additional chart maps.
     pub(super) fn complete(
         contacts: impl IntoIterator<Item = C, IntoIter: ExactSizeIterator>,
@@ -455,14 +472,14 @@ pub(super) struct BezierParallelIntersectionCandidateSystem2 {
     pub(in crate::bezier_offset) candidates: CurveIntersectionCandidates2,
     /// Reduced bivariate equations when component removal supplies a residual system for replay.
     pub(in crate::bezier_offset) replay_equations: Option<[BivariatePolynomial; 2]>,
-    /// Oriented overlap ranges already certified by component analysis.
-    pub(in crate::bezier_offset) overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-    /// Selected component equations and witnesses accompanying the overlap ranges.
-    pub(in crate::bezier_offset) component_overlaps: Arc<[BezierParameterComponentOverlap2]>,
-    /// Parameter pairs on the selected components followed by pairs on excluded branches.
-    pub(in crate::bezier_offset) component_pairs: Arc<[BezierParallelIntersectionParameterPair2]>,
-    /// Length of the selected prefix of the component pair slice.
-    pub(in crate::bezier_offset) selected_component_pair_count: usize,
+    /// Nonempty oriented ranges ready for direct publication after replay.
+    pub(super) overlaps: Option<triomphe::Arc<[RationalBezierIntersectionOverlap2]>>,
+    /// Selected component equations and witnesses accompanying the ranges.
+    pub(super) component_overlaps: Vec<BezierParameterComponentOverlap2>,
+    /// Pairs on selected components that require point and tangent replay.
+    pub(super) selected_pairs: Vec<BezierParallelIntersectionParameterPair2>,
+    /// Rejected branch events to exclude from the residual projections.
+    pub(super) excluded_pairs: Vec<BezierParallelIntersectionParameterPair2>,
 }
 
 /// Paired source coordinates of a candidate event, before selected-branch replay.
@@ -480,17 +497,14 @@ impl BezierParallelIntersectionParameterPair2 {
     /// before copying the parameters. The caller checks replay completeness.
     fn from_rational_contacts(
         contacts: &RationalBezierIntersectionContacts2,
-    ) -> Classification<Arc<[Self]>> {
+    ) -> Classification<Vec<Self>> {
         let isolated = contacts.isolated_contacts();
-        if isolated.is_empty() {
-            return Classification::Decided(Arc::from([]));
-        }
         let mut pairs = decided!(crate::storage::workspace(isolated.len()));
         pairs.extend(isolated.iter().map(|contact| Self {
             parallel_parameter: contact.first_parameter().clone(),
             other_parameter: contact.second_parameter().clone(),
         }));
-        Classification::Decided(pairs.into())
+        crate::policy::decided_after_work(pairs)
     }
 }
 
@@ -503,17 +517,18 @@ impl BezierParallelIntersectionCandidateSystem2 {
         Self {
             candidates,
             replay_equations,
-            overlaps: Arc::from([]),
-            component_overlaps: Arc::from([]),
-            component_pairs: Arc::from([]),
-            selected_component_pair_count: 0,
+            overlaps: None,
+            component_overlaps: Vec::new(),
+            selected_pairs: Vec::new(),
+            excluded_pairs: Vec::new(),
         }
     }
 
     /// A rational image in the parallel's own parameter chart certifies
     /// both the overlap and any isolated pairs outside its correspondence.
     /// Replay those pairs on the selected branch without further elimination.
-    /// Decline when no overlap is proved. Propagate work and storage failures.
+    /// Decline when no overlap is proved. Reserve the shared range once
+    /// before returning the system. Work or storage refusal stops discovery.
     pub(super) fn rational_overlap(
         image: &RationalBezier2,
         other: &RationalBezier2,
@@ -537,10 +552,10 @@ impl BezierParallelIntersectionCandidateSystem2 {
         Ok(Classification::Decided(Some(Self {
             candidates: CurveIntersectionCandidates2::NoIntersection,
             replay_equations: None,
-            overlaps: Arc::from([overlap.clone()]),
-            component_overlaps: Arc::from([]),
-            selected_component_pair_count: component_pairs.len(),
-            component_pairs,
+            overlaps: decided!(shared_events([overlap.clone()]), Ok),
+            component_overlaps: Vec::new(),
+            selected_pairs: component_pairs,
+            excluded_pairs: Vec::new(),
         })))
     }
 }
@@ -875,16 +890,25 @@ pub(super) fn extend_parallel_pair_contacts(
     }
 }
 
-/// Copy the first list and append only structurally new records from the
-/// second. Preserve order and repetitions already present on the first side.
-/// A refused copy or growth request discards the private buffer.
-fn merge_evidence<T: Clone + PartialEq>(first: &[T], second: &[T]) -> Classification<Vec<T>> {
-    let mut merged = decided!(crate::storage::copy(first));
+/// Append structurally new records in discovery order. Keep existing
+/// repetitions on the first side. Callers discard the private buffer if
+/// growth fails, before publishing any of the accumulated evidence.
+pub(super) fn append_evidence<T: PartialEq>(
+    first: &mut Vec<T>,
+    second: impl IntoIterator<Item = T>,
+) -> Classification<()> {
     for item in second {
-        if !merged.contains(item) {
-            decided!(crate::storage::push(&mut merged, item.clone()));
+        if !first.contains(&item) {
+            decided!(crate::storage::push(first, item));
         }
     }
+    crate::policy::decided_after_work(())
+}
+
+/// Merge borrowed result slices without mutating another replay's snapshot.
+fn merge_evidence<T: Clone + PartialEq>(first: &[T], second: &[T]) -> Classification<Vec<T>> {
+    let mut merged = decided!(crate::storage::copy(first));
+    decided!(append_evidence(&mut merged, second.iter().cloned()));
     Classification::Decided(merged)
 }
 
@@ -1066,8 +1090,8 @@ pub(super) fn swapped_parallel_overlap(
 }
 
 /// Transposes a selected component together with its support variables, chart maps, witness
-/// coordinates and fiber-root ranks. A refused support table or row
-/// drops the partial proof before it can be attached to a new pair.
+/// coordinates and fiber-root ranks. A refused support table, coefficient
+/// row, chart or shared owner drops the entire transposed proof.
 pub(super) fn swapped_parameter_component_overlap(
     overlap: &BezierParameterComponentOverlap2,
 ) -> CurveResult<BezierParameterComponentOverlap2> {
@@ -1075,14 +1099,18 @@ pub(super) fn swapped_parameter_component_overlap(
         bivariate_swap_parameters(&overlap.support).map_err(|_| CurveError::StorageUnavailable)?;
     Ok(BezierParameterComponentOverlap2 {
         overlap: swapped_parallel_overlap(&overlap.overlap),
-        parameter_charts: overlap.parameter_charts.as_ref().map(|charts| {
-            Arc::new(ParameterComponentAffineCharts2 {
-                to_source: [charts.to_source[1].clone(), charts.to_source[0].clone()],
-                to_local: [charts.to_local[1].clone(), charts.to_local[0].clone()],
-                overlap: swapped_parallel_overlap(&charts.overlap),
+        parameter_charts: overlap
+            .parameter_charts
+            .as_ref()
+            .map(|charts| {
+                crate::storage::share(ParameterComponentAffineCharts2 {
+                    to_source: [charts.to_source[1].clone(), charts.to_source[0].clone()],
+                    to_local: [charts.to_local[1].clone(), charts.to_local[0].clone()],
+                    overlap: swapped_parallel_overlap(&charts.overlap),
+                })
             })
-        }),
-        support: Arc::new(support),
+            .transpose()?,
+        support: crate::storage::share(support)?,
         fiber_root_ranks: [overlap.fiber_root_ranks[1], overlap.fiber_root_ranks[0]],
         witness: BezierParallelIntersectionParameterPair2 {
             parallel_parameter: overlap.witness.other_parameter.clone(),
@@ -1155,7 +1183,7 @@ pub(super) struct CertifiedParallelSourceOverlap2 {
     /// Disposition of the positive-length source correspondence under signed normal selection.
     pub(in crate::bezier_offset) kind: CertifiedParallelSourceOverlapKind2,
     /// Paired isolated source contacts retained for separate selected-branch replay.
-    pub(in crate::bezier_offset) contacts: Arc<[BezierParallelIntersectionParameterPair2]>,
+    pub(in crate::bezier_offset) contacts: Vec<BezierParallelIntersectionParameterPair2>,
 }
 
 impl CertifiedParallelSourceOverlap2 {
@@ -1163,7 +1191,7 @@ impl CertifiedParallelSourceOverlap2 {
     pub(super) fn without_contacts(kind: CertifiedParallelSourceOverlapKind2) -> Self {
         Self {
             kind,
-            contacts: Arc::from([]),
+            contacts: Vec::new(),
         }
     }
 

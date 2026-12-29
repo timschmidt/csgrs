@@ -366,8 +366,8 @@ fn implicit_component_fallback_preserves_storage_denial() {
             };
             assert!(evidence.overlaps.is_empty());
             assert!(evidence.component_overlaps.is_empty());
-            assert!(evidence.component_pairs.is_empty());
-            assert_eq!(evidence.selected_component_pair_count, 0);
+            assert!(evidence.selected_pairs.is_empty() && evidence.excluded_pairs.is_empty());
+            assert_eq!(evidence.selected_pairs.len(), 0);
         }
     }
 }
@@ -405,7 +405,7 @@ fn implicit_chart_preserves_denial_before_graph_or_cell_shortcuts() {
         let Classification::Decided(Some(evidence)) = certify(&graph) else {
             panic!("regular graph was not certified");
         };
-        let [overlap] = evidence.overlaps.as_ref() else {
+        let [overlap] = evidence.overlaps.as_slice() else {
             panic!("expected one closed overlap");
         };
         assert!(overlap.includes_start() && overlap.includes_end());
@@ -659,7 +659,7 @@ fn overlap_rank_evidence_preserves_work_denial_and_both_ranks_on_retry() {
             let Classification::Decided(evidence) = replay(witness) else {
                 panic!("fresh scope must publish the selected parabola");
             };
-            let [overlap] = evidence.component_overlaps.as_ref() else {
+            let [overlap] = evidence.component_overlaps.as_slice() else {
                 panic!("expected one branch");
             };
             assert_eq!(overlap.fiber_root_ranks, expected_ranks);
@@ -976,9 +976,14 @@ fn rational_component_certification_preserves_denial_and_the_isolated_event() {
                     panic!("the isolated graph touch must be classified");
                 };
                 assert!(evidence.overlaps.is_empty());
-                assert_eq!(evidence.selected_pairs().len(), usize::from(selected));
-                assert_eq!(evidence.excluded_pairs().len(), usize::from(!selected));
-                let [pair] = evidence.component_pairs.as_ref() else {
+                assert_eq!(evidence.selected_pairs.len(), usize::from(selected));
+                assert_eq!(evidence.excluded_pairs.len(), usize::from(!selected));
+                let [pair] = (if selected {
+                    &evidence.selected_pairs
+                } else {
+                    &evidence.excluded_pairs
+                })
+                .as_slice() else {
                     panic!("expected one event");
                 };
                 let (t, u) = if axis == CurveResultantParameter::First {
@@ -1217,12 +1222,10 @@ fn mixed_contact_replay_preserves_point_resource_failure_and_retries() {
                 let mut system =
                     BezierParallelIntersectionCandidateSystem2::projected(candidates, None);
                 if selected {
-                    system.component_pairs =
-                        Arc::from([BezierParallelIntersectionParameterPair2 {
-                            parallel_parameter: half.clone(),
-                            other_parameter: half.clone(),
-                        }]);
-                    system.selected_component_pair_count = 1;
+                    system.selected_pairs = vec![BezierParallelIntersectionParameterPair2 {
+                        parallel_parameter: half.clone(),
+                        other_parameter: half.clone(),
+                    }];
                 }
                 let mut calls = 0;
                 let result = parallel
@@ -1467,7 +1470,7 @@ fn selector_division_storage() {
                 panic!("the positive selector vanishes")
             };
             assert!(evidence.overlaps.is_empty());
-            assert!(evidence.component_pairs.is_empty());
+            assert!(evidence.selected_pairs.is_empty() && evidence.excluded_pairs.is_empty());
         }
     }
 }
@@ -1668,4 +1671,263 @@ fn square_bernstein_storage_and_retry() {
         );
         assert_eq!(run(), Ok(Some(RealSign::Positive)));
     }
+}
+
+/// The unit segment overlaps itself including both endpoints. Refusal of
+/// the shared interval must reach discovery, before any replay can run.
+/// A successful replay must reuse the same nonempty range allocation.
+#[test]
+fn candidate_overlap_owner() {
+    let line = RationalBezier2::try_new(vec![pt!(0, 1), pt!(2, 1)], vec![Real::one(); 2]).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || {
+            BezierParallelIntersectionCandidateSystem2::rational_overlap(&line, &line, &policy)
+                .unwrap()
+        };
+        let denied = crate::storage::interrupt_owner::<[RationalBezierIntersectionOverlap2], _>(
+            0, None, run,
+        );
+        assert!(matches!(
+            denied,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        let system = crate::test_support::decided(run()).unwrap();
+        let ranges = system.overlaps.clone().unwrap();
+        let parallel = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0))
+            .parallel_left(Real::one())
+            .unwrap();
+        let result =
+            crate::test_support::decided_ok(parallel.replay_parallel_rational_candidate_system(
+                &line,
+                system,
+                false,
+                None,
+                None,
+                |_| panic!("no isolated pairs"),
+                &policy,
+            ));
+        assert!(result.is_complete() && result.contacts().is_empty());
+        assert!(std::ptr::eq(result.overlaps(), &*ranges));
+        let [span] = result.overlaps() else {
+            panic!("one full span")
+        };
+        assert_eq!(span.orientation(), crate::CurveOverlapOrientation2::Same);
+        assert!(span.includes_start() && span.includes_end());
+        for axis in [span.first_range(), span.second_range()] {
+            assert_eq!(axis.start(), &BezierParameter2::Exact(Real::zero()));
+            assert_eq!(axis.end(), &BezierParameter2::Exact(Real::one()));
+        }
+    }
+}
+
+/// A failed support owner for u=t² must withhold both the oriented
+/// interval and its map. Refuse the coefficient grid and each output list
+/// separately, then check the original support, witness and ranks on retry.
+#[test]
+fn candidate_support_owner() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let graph = nonlinear_parameter_component_overlap_for_test(&policy);
+        let run = || {
+            parameter_component_evidence_from_drafts(
+                vec![ParameterComponentOverlapDraft2 {
+                    overlap: graph.overlap.clone(),
+                    witness: graph.witness.clone(),
+                }],
+                &graph.support,
+                vec![],
+                vec![],
+                &policy,
+            )
+            .unwrap()
+        };
+        let denied = crate::storage::interrupt_owner::<BivariatePolynomial, _>(0, None, run);
+        assert!(matches!(
+            denied,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        for denied in [
+            crate::storage::refuse_workspace_for::<RationalBezierIntersectionOverlap2, _>(1, run),
+            crate::storage::refuse_workspace_for::<BezierParameterComponentOverlap2, _>(1, run),
+            crate::storage::refuse_workspace_for::<Vec<Real>, _>(
+                graph.support.coefficients.len(),
+                run,
+            ),
+        ] {
+            assert!(matches!(
+                denied,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        }
+        let evidence = crate::test_support::decided(run());
+        assert_eq!(&*evidence.component_overlaps, std::slice::from_ref(&graph));
+    }
+}
+
+/// Transposing u=t² must retain its support even with no affine chart.
+/// Retry the failed allocation and verify both axis changes together.
+#[test]
+fn candidate_transposed_owner() {
+    let graph = nonlinear_parameter_component_overlap_for_test(&CurveContext::STRICT);
+    let run = || swapped_parameter_component_overlap(&graph);
+    let denied = crate::storage::interrupt_owner::<BivariatePolynomial, _>(0, None, run);
+    assert!(matches!(denied, Err(CurveError::StorageUnavailable)));
+    let reversed = run().unwrap();
+    assert_eq!(
+        reversed.witness.parallel_parameter,
+        graph.witness.other_parameter
+    );
+    assert_eq!(
+        reversed.witness.other_parameter,
+        graph.witness.parallel_parameter
+    );
+    assert_eq!(
+        swapped_parameter_component_overlap(&reversed).unwrap(),
+        graph
+    );
+}
+
+/// Reject a missing affine chart owner for u=t². The next transport
+/// keeps the witness in local coordinates while shifting both ranges.
+/// Swapping the axes must also report refusal of the exchanged chart.
+#[test]
+fn candidate_chart_owner() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let graph = nonlinear_parameter_component_overlap_for_test(&policy);
+        let run = || {
+            graph
+                .clone()
+                .in_parameter_charts(
+                    std::array::from_fn(|_| ParameterComponentAffineMap2 {
+                        scale: Real::one(),
+                        offset: Real::one(),
+                    }),
+                    &policy,
+                )
+                .unwrap()
+        };
+        let denied =
+            crate::storage::interrupt_owner::<ParameterComponentAffineCharts2, _>(0, None, run);
+        assert!(matches!(
+            denied,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        let mapped = crate::test_support::decided(run());
+        assert_eq!(mapped.witness, graph.witness);
+        let transpose = || swapped_parameter_component_overlap(&mapped);
+        let denied = crate::storage::interrupt_owner::<ParameterComponentAffineCharts2, _>(
+            0, None, transpose,
+        );
+        assert!(matches!(denied, Err(CurveError::StorageUnavailable)));
+        let reversed = transpose().unwrap();
+        assert_eq!(
+            swapped_parameter_component_overlap(&reversed).unwrap(),
+            mapped
+        );
+        let charts = mapped.parameter_charts.unwrap();
+        for axis in [charts.overlap.first_range(), charts.overlap.second_range()] {
+            assert_eq!(axis.start(), &BezierParameter2::Exact(Real::one()));
+            assert_eq!(axis.end(), &BezierParameter2::Exact(Real::from(2)));
+        }
+    }
+}
+
+/// Identical visits can arise on different branches. Deduplicate inside
+/// each partition while retaining the exclusion needed by residual replay.
+#[test]
+fn candidate_merge_partitions() {
+    let pair = |x: i32| BezierParallelIntersectionParameterPair2 {
+        parallel_parameter: BezierParameter2::Exact(Real::from(x)),
+        other_parameter: BezierParameter2::Exact(Real::one()),
+    };
+    let combine = || {
+        let first = ParameterComponentEvidence2 {
+            selected_pairs: vec![pair(0)],
+            excluded_pairs: vec![pair(1)],
+            ..Default::default()
+        };
+        first.merge(ParameterComponentEvidence2 {
+            selected_pairs: vec![pair(0), pair(1)],
+            excluded_pairs: vec![pair(0), pair(1)],
+            ..Default::default()
+        })
+    };
+    for skip in [0, 1] {
+        let denied = crate::storage::interrupt_growth::<BezierParallelIntersectionParameterPair2, _>(
+            skip, None, combine,
+        );
+        assert!(matches!(
+            denied,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+    }
+    let result = crate::test_support::decided(combine());
+    assert_eq!(result.selected_pairs, [pair(0), pair(1)]);
+    assert_eq!(result.excluded_pairs, [pair(1), pair(0)]);
+}
+
+/// Failure to insert the isolated projection leaves the old residual
+/// reachable. Retry preserves the order of both inserted and prior nodes.
+#[test]
+fn candidate_projection_chain() {
+    let node = |tag| BezierParallelPairProjection2 {
+        candidates: CurveIntersectionCandidates2::Candidates {
+            first_parameters: vec![BezierParameter2::Exact(Real::from(tag))],
+            second_parameters: vec![BezierParameter2::Exact(Real::zero())],
+        },
+        basis: BezierParallelPairProjectionBasis2::ProjectionEquations,
+        overlap: None,
+        component_overlap_evidence: Vec::new(),
+        selected_pairs: Vec::new(),
+        residual_equations: None,
+        radical_component_projection: None,
+    };
+    let mut root = node(0);
+    root.radical_component_projection = Some(Box::new(node(3)));
+    let branch = || {
+        let mut start = node(1);
+        start.radical_component_projection = Some(Box::new(node(2)));
+        start
+    };
+    let denied = crate::storage::refuse_box_for::<BezierParallelPairProjection2, _>(|| {
+        prepend_parallel_pair_projection(&mut root, branch())
+    });
+    assert!(matches!(
+        denied,
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
+    assert_eq!(
+        root.radical_component_projection
+            .as_ref()
+            .unwrap()
+            .candidates,
+        node(3).candidates
+    );
+    crate::test_support::decided(prepend_parallel_pair_projection(&mut root, branch()));
+    let mut cursor = Some(&root);
+    for tag in 0..4 {
+        let here = cursor.unwrap();
+        assert_eq!(here.candidates, node(tag).candidates);
+        cursor = here.radical_component_projection.as_deref();
+    }
+    assert!(cursor.is_none());
+}
+
+/// When merging two certified branches, a refused append must leave
+/// the original maps intact and release the incoming batch.
+#[test]
+fn candidate_map_append() {
+    let graph = nonlinear_parameter_component_overlap_for_test(&CurveContext::STRICT);
+    let reverse = swapped_parameter_component_overlap(&graph).unwrap();
+    let mut maps = vec![graph.clone()];
+    let denied =
+        crate::storage::interrupt_growth::<BezierParameterComponentOverlap2, _>(0, None, || {
+            crate::storage::append(&mut maps, vec![reverse.clone()])
+        });
+    assert_eq!(
+        denied,
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(maps, std::slice::from_ref(&graph));
+    crate::test_support::decided(crate::storage::append(&mut maps, vec![reverse.clone()]));
+    assert_eq!(maps, [graph, reverse]);
 }

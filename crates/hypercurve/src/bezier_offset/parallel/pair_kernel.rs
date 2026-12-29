@@ -939,9 +939,8 @@ impl BezierParallel2 {
             candidates,
             basis: BezierParallelPairProjectionBasis2::ProjectionEquations,
             overlap: None,
-            component_overlap_evidence: Arc::from([]),
-            component_pairs: Arc::from([]),
-            selected_component_pair_count: 0,
+            component_overlap_evidence: Vec::new(),
+            selected_pairs: Vec::new(),
             residual_equations: None,
             radical_component_projection: None,
         };
@@ -1023,15 +1022,24 @@ impl BezierParallel2 {
                             ),
                         ));
                     }
-                    domain_components.extend(selection.components);
+                    decided!(
+                        crate::storage::append(&mut domain_components, selection.components),
+                        Ok
+                    );
                     selected_pairs = selection.selected_pairs;
                     component_overlaps = selection.component_overlaps;
-                    retained_contacts.extend(selection.retained_contacts);
+                    decided!(
+                        crate::storage::append(&mut retained_contacts, selection.retained_contacts),
+                        Ok
+                    );
                 }
-                source_isolated_projection = retain_parameter_component_pairs(
-                    source_constraint.isolated_projection,
-                    selected_pairs,
-                    component_overlaps,
+                source_isolated_projection = decided!(
+                    retain_parameter_component_pairs(
+                        source_constraint.isolated_projection,
+                        selected_pairs,
+                        component_overlaps,
+                    ),
+                    Ok
                 );
             }
             let excluded =
@@ -1051,8 +1059,14 @@ impl BezierParallel2 {
                         components: residual_components,
                     } => {
                         projection = residual_projection;
-                        retained_contacts.extend(residual_contacts);
-                        domain_components.extend(residual_components);
+                        decided!(
+                            crate::storage::append(&mut retained_contacts, residual_contacts),
+                            Ok
+                        );
+                        decided!(
+                            crate::storage::append(&mut domain_components, residual_components),
+                            Ok
+                        );
                     }
                     BezierParallelPairDomainProjection2::Components(components) => {
                         return Ok(Classification::Decided(
@@ -1062,7 +1076,10 @@ impl BezierParallel2 {
                 }
             }
             if let Some(source_projection) = source_isolated_projection.take() {
-                prepend_parallel_pair_projection(&mut projection, source_projection);
+                decided!(
+                    prepend_parallel_pair_projection(&mut projection, source_projection),
+                    Ok
+                );
             }
         }
         let result = self.replay_parallel_pair_projection_with_ranges(
@@ -1265,7 +1282,10 @@ impl BezierParallel2 {
                     }),
                 ));
             }
-            domain_components.extend(selection.components);
+            decided!(
+                crate::storage::append(&mut domain_components, selection.components),
+                Ok
+            );
             selected_pairs = selection.selected_pairs;
             retained_contacts = selection.retained_contacts;
             component_overlaps = selection.component_overlaps;
@@ -1280,13 +1300,16 @@ impl BezierParallel2 {
                 None,
             ),
         };
-        candidate_system.selected_component_pair_count = selected_pairs.len();
-        candidate_system.component_pairs = selected_pairs.into();
-        candidate_system.overlaps = component_overlaps
-            .iter()
-            .map(|overlap| overlap.overlap().clone())
-            .collect();
-        candidate_system.component_overlaps = component_overlaps.into();
+        candidate_system.selected_pairs = selected_pairs;
+        candidate_system.overlaps = decided!(
+            shared_events(
+                component_overlaps
+                    .iter()
+                    .map(|overlap| overlap.overlap().clone())
+            ),
+            Ok
+        );
+        candidate_system.component_overlaps = component_overlaps;
         let intersections = decided!(
             self.replay_parallel_rational_candidate_system(
                 &other,
@@ -1494,15 +1517,24 @@ impl BezierParallel2 {
                         ),
                     ));
                 }
-                domain_components.extend(selection.components);
+                decided!(
+                    crate::storage::append(&mut domain_components, selection.components),
+                    Ok
+                );
                 selected_pairs = selection.selected_pairs;
                 component_overlaps = selection.component_overlaps;
-                retained_contacts.extend(selection.retained_contacts);
+                decided!(
+                    crate::storage::append(&mut retained_contacts, selection.retained_contacts),
+                    Ok
+                );
             }
-            source_isolated_projection = retain_parameter_component_pairs(
-                source_constraint.isolated_projection,
-                selected_pairs,
-                component_overlaps,
+            source_isolated_projection = decided!(
+                retain_parameter_component_pairs(
+                    source_constraint.isolated_projection,
+                    selected_pairs,
+                    component_overlaps,
+                ),
+                Ok
             );
         }
         let Some(projection) = (decided!(
@@ -1540,8 +1572,14 @@ impl BezierParallel2 {
                 retained_contacts: residual_contacts,
                 components: residual_components,
             } => {
-                retained_contacts.extend(residual_contacts);
-                domain_components.extend(residual_components);
+                decided!(
+                    crate::storage::append(&mut retained_contacts, residual_contacts),
+                    Ok
+                );
+                decided!(
+                    crate::storage::append(&mut domain_components, residual_components),
+                    Ok
+                );
                 projection
             }
             BezierParallelPairDomainProjection2::Components(components) => {
@@ -1551,7 +1589,10 @@ impl BezierParallel2 {
             }
         };
         if let Some(source_projection) = source_isolated_projection {
-            prepend_parallel_pair_projection(&mut projection, source_projection);
+            decided!(
+                prepend_parallel_pair_projection(&mut projection, source_projection),
+                Ok
+            );
         }
         let result = self.replay_parallel_pair_projection_with_ranges(
             self,
@@ -1897,14 +1938,13 @@ impl BezierParallel2 {
             basis: projection_basis,
             overlap,
             component_overlap_evidence,
-            component_pairs,
-            selected_component_pair_count,
+            selected_pairs,
             residual_equations,
             radical_component_projection: _,
         } = projection;
         if let Some(overlap) = overlap.as_ref()
             && component_overlap_evidence.is_empty()
-            && component_pairs.is_empty()
+            && selected_pairs.is_empty()
             && residual_equations.is_none()
         {
             return Ok(BezierParallelPairIntersectionSet2::complete(
@@ -2243,8 +2283,7 @@ impl BezierParallel2 {
                 }
             }
         }
-        let (selected_component_pairs, _) = component_pairs.split_at(selected_component_pair_count);
-        for pair in selected_component_pairs {
+        for pair in &selected_pairs {
             let first_parameter = &pair.parallel_parameter;
             let second_parameter = &pair.other_parameter;
             match parallel_parameter_pair_is_overlap_boundary(
@@ -2407,7 +2446,7 @@ impl BezierParallel2 {
             contacts,
             overlaps,
             Vec::new(),
-            decided!(crate::storage::copy(&component_overlap_evidence), Ok),
+            component_overlap_evidence,
             residual,
         ))
     }

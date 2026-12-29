@@ -109,6 +109,19 @@ pub(crate) fn reserve_for_append<T>(values: &mut Vec<T>, count: usize) -> Classi
     reserve(count, |additional| values.try_reserve(additional))
 }
 
+/// Transfer a completed batch in order. An empty destination can take
+/// the entire buffer. Otherwise reserve before moving any items so a
+/// refused allocation leaves the destination intact.
+pub(crate) fn append<T>(values: &mut Vec<T>, incoming: Vec<T>) -> Classification<()> {
+    if values.is_empty() && incoming.len() > values.capacity() {
+        *values = incoming;
+    } else {
+        decided!(reserve_for_append(values, incoming.len()));
+        values.extend(incoming);
+    }
+    Classification::Decided(())
+}
+
 /// Append a value, requesting amortized growth only when the vector is full.
 pub(crate) fn push<T>(values: &mut Vec<T>, value: T) -> Classification<()> {
     decided!(reserve_for_append(values, 1));

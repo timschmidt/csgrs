@@ -66484,6 +66484,67 @@ Local evidence branch `rustdoc-parallel-pairs-20261228` at
 `156be8661b532aeb79c21be87dd501837fabd8ce` retains `docs/evidence/2026-12-28-parallel-pairs`
 (116 files, 503,243 bytes, digest `88c298567c73f8d02ec774df41b1723ec422417ee7d50e1fa8ff16b7a9f2b1da`).
 
+## Parameter component ownership (28 December 2026)
+
+Reviewed Hypercurve at `7d555132c` under P6, P8–9, P14–20 and P35–37.
+The mixed rational/parallel and two-parallel kernels own publication
+of certified parameter components, their chart transport and residual
+replay. Four parent regressions missed their targeted reservation.
+The overlap slice, bivariate support, swapped support and affine chart
+used infallible owners. Replay allocated a second slice even when the
+ranges and traversal were unchanged.
+
+Mixed discovery and replay now share the same nonempty range owner.
+Copy the support rows only when there are maps to publish. The
+coefficient grid, both output buffers, shared owners and transposed
+charts can each fail before publication. Keep selected and excluded
+pairs separate through extraction and residual projection. Compare
+stored pairs within each partition in discovery order. The two-parallel
+projection takes selected pairs only and still verifies signed incidence.
+Borrow input equations until division supplies the first residual pair.
+Reserve a new projection node before touching the existing chain.
+
+The seven regressions check interval allocation identity on a closed
+unit segment, rank and witness preservation on `u = t²`, a translated
+chart and double transposition, refused growth on both partitions,
+an unchanged map list after refusal, and retry with both projection
+tails intact. A matching probe extracts the nonlinear graph, maps
+1/2 to 1/4 and recovers 1/2 through its transposed branch. See the
+[tradeoffs](feature-tradeoffs.md#parameter-component-ownership-28-december-2026)
+for allocations, dispatch and development benchmark controls.
+
+All 205 distinct parent controls and seven added tests passed with
+default features, all features and optimized all features. A direct
+caller scan added 14 filter names, covering 22 tests with one repeat.
+All three builds passed the same 233 distinct tests. Hyperbrep
+passed 26 profile, extrusion and native archive checks. Hypercurve
+passed 21 doctests, all-target all-feature Clippy and formatting.
+Rechecked `crates/hypercurve/src/storage.rs` in full, including
+allocation layouts, batch transfer, coefficient copying, and the
+test fault scope. Ran the unwind control alongside the three new
+list and chain tests. Other source review covers changed methods and
+callers. Scalar allocations, event construction and total memory
+bounds remain separate. The owner waived full CI.
+
+Default and all-feature library JSON checked 3,321 and 3,455 fields.
+Test JSON checked 3,477. All 3,565 expanded harness tests had docs.
+The four public/private HTML trees passed derived method and link
+checks. Verified the rendered candidate, replay, support, chain and
+batch contracts. Repository scans accounted for 102,486 literal docs
+in 104,307 declarations, 1,818 inner module docs, three README
+inclusions and 1,266 documented local declarations. Verified 115
+integration digests and refreshed 13 local interval candidates out
+of 4,928. These counts do not establish whole-repository review.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived source, build, serial results and separate probes at
+`e9b4e4af`. The serial counts remain 40 failed checks across 20 IDs and
+four passing controls. No new upstream run or finding.
+
+Local evidence branch `rustdoc-parallel-candidates-20261228` at
+`e656f1e5ddaef6ad83c6de879a52fc87becec5e2` retains `docs/evidence/2026-12-28-parallel-candidates`
+(116 files, 575,655 bytes, digest `ffa5befb37ae1b71f7e7a9ae460612839ac1599a2614385538d2e9d189df8228`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67227,12 +67288,14 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [parallel intersection evidence](#parallel-intersection-evidence-28-december-2026),
-follow overlap ownership back into the mixed and pair candidate
-systems and source-overlap certificates in
-`bezier_offset/parallel_pair_sets.rs`. Check the temporary polynomial
-arithmetic before the monotone lift in `bezier_offset/recursive_field.rs`
-and nested projections.
+After [parameter component ownership](#parameter-component-ownership-28-december-2026),
+check selector-event insertion, draft capacity, isolated pair growth
+and rational image coefficient copies in
+`crates/hypercurve/src/bezier_offset/parallel_components.rs`. Follow
+`push_unique_parameter_component_pair` into implicit event selection
+and `insert_ordered_parameter_component_boundary` into axis events.
+Check the temporary polynomial arithmetic before the monotone lift
+in `bezier_offset/recursive_field.rs` and nested projections.
 Preserve the actual reduction error from Hypersolve products over
 symbolic leading coefficients through optional side predicates and
 projective Horner products. Check repeated speed reduction in joint bases.

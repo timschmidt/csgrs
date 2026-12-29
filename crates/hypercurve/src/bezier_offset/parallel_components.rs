@@ -195,14 +195,8 @@ pub(super) fn sampled_fibers_suggest_component(
 
 /// Collected component evidence and the equations left for isolated-intersection replay.
 pub(super) struct ParameterComponentSystem2 {
-    /// Parameter ranges, traversal and endpoint ownership of the certified overlap cells.
-    pub(super) overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-    /// Correspondences with support and branch witnesses for mapping parameters across cells.
-    pub(super) component_overlaps: Arc<[BezierParameterComponentOverlap2]>,
-    /// Isolated parameter pairs from extracted components, selected pairs followed by exclusions.
-    pub(super) component_pairs: Arc<[BezierParallelIntersectionParameterPair2]>,
-    /// Index where the excluded pairs begin in the shared array.
-    pub(super) selected_component_pair_count: usize,
+    /// All extracted cells and isolated events in their original axis order.
+    pub(super) evidence: ParameterComponentEvidence2,
     /// The two equations after removing certified components, in the original axis order.
     pub(super) residual_equations: [BivariatePolynomial; 2],
 }
@@ -341,44 +335,6 @@ impl ParameterComponentSelector2<'_> {
     }
 }
 
-impl ParameterComponentSystem2 {
-    /// Freeze the supplied overlaps and pair lists with the selected prefix length. The caller
-    /// has already certified each pair and assigned it to its partition.
-    pub(super) fn from_partitioned_pairs(
-        overlaps: Vec<RationalBezierIntersectionOverlap2>,
-        component_overlaps: Vec<BezierParameterComponentOverlap2>,
-        mut selected_pairs: Vec<BezierParallelIntersectionParameterPair2>,
-        excluded_pairs: Vec<BezierParallelIntersectionParameterPair2>,
-        residual_equations: [BivariatePolynomial; 2],
-    ) -> Self {
-        let selected_component_pair_count = selected_pairs.len();
-        if selected_pairs.is_empty() {
-            selected_pairs = excluded_pairs;
-        } else {
-            selected_pairs.extend(excluded_pairs);
-        }
-        Self {
-            overlaps: overlaps.into(),
-            component_overlaps: component_overlaps.into(),
-            component_pairs: selected_pairs.into(),
-            selected_component_pair_count,
-            residual_equations,
-        }
-    }
-
-    /// Expose the certified selected prefix for component replay fixtures.
-    #[cfg(test)]
-    pub(super) fn selected_pairs(&self) -> &[BezierParallelIntersectionParameterPair2] {
-        &self.component_pairs[..self.selected_component_pair_count]
-    }
-
-    /// Expose the excluded suffix for checking branch rejection at component boundaries.
-    #[cfg(test)]
-    pub(super) fn excluded_pairs(&self) -> &[BezierParallelIntersectionParameterPair2] {
-        &self.component_pairs[self.selected_component_pair_count..]
-    }
-}
-
 /// A monotone parameter correspondence with the support and branch selection needed
 /// to recover one curve parameter from the other.
 #[derive(Clone, Debug)]
@@ -386,13 +342,14 @@ pub(crate) struct BezierParameterComponentOverlap2 {
     /// Ranges and endpoint ownership in the chart where the cell was certified.
     pub(in crate::bezier_offset) overlap: RationalBezierIntersectionOverlap2,
     /// Shared bivariate equation relating both parameters in the certification chart.
-    pub(in crate::bezier_offset) support: Arc<BivariatePolynomial>,
+    pub(in crate::bezier_offset) support: triomphe::Arc<BivariatePolynomial>,
     /// Lifted root index for each choice of retained axis, or the deferred-rank sentinel.
     pub(in crate::bezier_offset) fiber_root_ranks: [usize; 2],
     /// A pair on the selected branch used to replay a deferred fiber rank.
     pub(in crate::bezier_offset) witness: BezierParallelIntersectionParameterPair2,
     /// Affine transport to the published source ranges when the component was proved locally.
-    pub(in crate::bezier_offset) parameter_charts: Option<Arc<ParameterComponentAffineCharts2>>,
+    pub(in crate::bezier_offset) parameter_charts:
+        Option<triomphe::Arc<ParameterComponentAffineCharts2>>,
 }
 
 /// Bidirectional orientation-preserving affine maps between local and source parameters.
@@ -430,8 +387,10 @@ impl BezierParameterComponentOverlap2 {
 
     /// Publishes the original parameters of a component certified in a finite
     /// affine chart. Its support, fiber ranks and witness remain in the chart
-    /// where they were proved. Repeated transport composes two affine maps;
-    /// it never nests correspondences or reconstructs the source curves.
+    /// where they were proved. Repeated transport composes two affine maps.
+    /// Identity reuses the existing chart. Each composed scale must be
+    /// strictly positive. A failed sign proof, endpoint transport or chart
+    /// allocation leaves the caller without a transported correspondence.
     pub(super) fn in_parameter_charts(
         mut self,
         mut maps: [ParameterComponentAffineMap2; 2],
@@ -483,19 +442,24 @@ impl BezierParameterComponentOverlap2 {
         let [[first_start, first_end], [second_start, second_end]] = endpoints.map(|pair| {
             pair.map(|parameter| parameter.expect("every component endpoint was transported"))
         });
-        self.parameter_charts = Some(Arc::new(ParameterComponentAffineCharts2 {
-            to_source: maps,
-            to_local,
-            overlap: RationalBezierIntersectionOverlap2::from_certified_parameters(
-                first_start,
-                first_end,
-                second_start,
-                second_end,
-                self.overlap.orientation(),
-                [self.overlap.includes_start(), self.overlap.includes_end()],
-            ),
-        }));
-        Ok(Classification::Decided(self))
+        self.parameter_charts = Some(
+            match crate::storage::share(ParameterComponentAffineCharts2 {
+                to_source: maps,
+                to_local,
+                overlap: RationalBezierIntersectionOverlap2::from_certified_parameters(
+                    first_start,
+                    first_end,
+                    second_start,
+                    second_end,
+                    self.overlap.orientation(),
+                    [self.overlap.includes_start(), self.overlap.includes_end()],
+                ),
+            }) {
+                Ok(charts) => charts,
+                Err(error) => return Ok(crate::policy::projection_failure(error)),
+            },
+        );
+        Ok(crate::policy::decided_after_work(self))
     }
 
     /// Retains closed rectangle-boundary contacts when the selected component
@@ -1206,7 +1170,7 @@ pub(crate) fn nonlinear_parameter_component_overlap_for_test(
     else {
         panic!("the nonlinear parameter component was not certified");
     };
-    let [overlap] = component.component_overlaps.as_ref() else {
+    let [overlap] = component.evidence.component_overlaps.as_slice() else {
         panic!("the nonlinear component omitted its exact support evidence");
     };
     overlap.clone()
@@ -1223,45 +1187,44 @@ pub(super) struct ParameterComponentOverlapDraft2 {
 /// Carry extracted overlaps and isolated pairs into the residual projection. A
 /// strict Bernstein sign on either residual proves there are no further pairs on
 /// the unit square. Otherwise project and retain the equations for replay.
+/// Reserve the final range owner once and transfer both pair partitions
+/// without concatenating them. A refusal withholds the whole projection.
 pub(super) fn parallel_candidate_system_from_parameter_components(
     component: ParameterComponentSystem2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierParallelIntersectionCandidateSystem2>> {
-    for equation in &component.residual_equations {
-        if bivariate_unit_square_has_strict_bernstein_sign(equation, policy)? {
-            let mut candidate_system = BezierParallelIntersectionCandidateSystem2::projected(
-                CurveIntersectionCandidates2::NoIntersection,
-                None,
-            );
-            candidate_system.overlaps = component.overlaps;
-            candidate_system.component_overlaps = component.component_overlaps;
-            candidate_system.component_pairs = component.component_pairs;
-            candidate_system.selected_component_pair_count =
-                component.selected_component_pair_count;
-            return Ok(Classification::Decided(candidate_system));
+    let ParameterComponentSystem2 {
+        evidence,
+        residual_equations,
+    } = component;
+    let mut projected = 'projection: {
+        for equation in &residual_equations {
+            if bivariate_unit_square_has_strict_bernstein_sign(equation, policy)? {
+                break 'projection BezierParallelIntersectionCandidateSystem2::projected(
+                    CurveIntersectionCandidates2::NoIntersection,
+                    None,
+                );
+            }
         }
-    }
-    let candidates = decided!(
-        project_parallel_intersection_system(
-            &component.residual_equations[0],
-            &component.residual_equations[1],
-            [CurveParameterDomain2::new(&CurveParameterRange2::unit(), None); 2],
-            policy,
-        )?,
-        Ok
-    );
-    match parallel_intersection_candidate_system(component.residual_equations, candidates, policy)?
-    {
-        Classification::Decided(mut candidate_system) => {
-            candidate_system.overlaps = component.overlaps;
-            candidate_system.component_overlaps = component.component_overlaps;
-            candidate_system.component_pairs = component.component_pairs;
-            candidate_system.selected_component_pair_count =
-                component.selected_component_pair_count;
-            Ok(Classification::Decided(candidate_system))
-        }
-        Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-    }
+        let candidates = decided!(
+            project_parallel_intersection_system(
+                &residual_equations[0],
+                &residual_equations[1],
+                [CurveParameterDomain2::new(&CurveParameterRange2::unit(), None); 2],
+                policy,
+            )?,
+            Ok
+        );
+        decided!(
+            parallel_intersection_candidate_system(residual_equations, candidates, policy)?,
+            Ok
+        )
+    };
+    projected.overlaps = decided!(shared_events(evidence.overlaps), Ok);
+    projected.component_overlaps = evidence.component_overlaps;
+    projected.selected_pairs = evidence.selected_pairs;
+    projected.excluded_pairs = evidence.excluded_pairs;
+    Ok(crate::policy::decided_after_work(projected))
 }
 
 /// Proves one bivariate polynomial nonzero throughout the authored parameter square.
@@ -1833,7 +1796,7 @@ pub(super) fn parameter_component_system(
     config: CurveIntersectionResultantConfig,
 ) -> CurveResult<Classification<Option<ParameterComponentSystem2>>> {
     parameter_component_system_with_selector(
-        equations,
+        equations.each_ref(),
         &ParameterComponentSelector2::Positive(branch, None),
         policy,
         config,
@@ -1846,18 +1809,17 @@ pub(super) fn parameter_component_system(
 /// Before any certified extraction, a declined search returns no system or the
 /// retained blocker. A reported work or storage denial ends the extraction.
 pub(super) fn parameter_component_system_with_selector(
-    equations: &[BivariatePolynomial; 2],
+    equations: [&BivariatePolynomial; 2],
     selector: &ParameterComponentSelector2<'_>,
     policy: &CurveContext,
     config: CurveIntersectionResultantConfig,
 ) -> CurveResult<Classification<Option<ParameterComponentSystem2>>> {
-    let mut residual_equations = equations.clone();
-    let mut overlaps = Vec::new();
-    let mut component_overlaps = Vec::new();
-    let mut isolated_pairs = Vec::new();
-    let mut excluded_pairs = Vec::new();
-    let mut extracted_component = false;
+    // Borrow the input until a certified division gives us an owned
+    // quotient pair. A repeated equation can use the same source twice.
+    let mut residual: Option<[BivariatePolynomial; 2]> = None;
+    let mut collected = ParameterComponentEvidence2::default();
     loop {
+        let current = residual.as_ref().map_or(equations, |pair| pair.each_ref());
         let mut blocker = None;
         let mut next_component = None;
         for retained_parameter in [
@@ -1865,8 +1827,8 @@ pub(super) fn parameter_component_system_with_selector(
             CurveResultantParameter::First,
         ] {
             let report = parameter_component_bivariate_polynomial_system_complete(
-                &residual_equations[0],
-                &residual_equations[1],
+                current[0],
+                current[1],
                 retained_parameter,
                 config,
             );
@@ -1891,7 +1853,7 @@ pub(super) fn parameter_component_system_with_selector(
                         denominator_coefficients: report.denominator_coefficients,
                     };
                     match certify_rational_parameter_component_map_with_selector(
-                        &residual_equations,
+                        current,
                         selector,
                         retained_parameter,
                         &map,
@@ -1948,55 +1910,25 @@ pub(super) fn parameter_component_system_with_selector(
             }
         }
         let Some((evidence, reduced_equations)) = next_component else {
-            if !extracted_component {
+            let Some(residual_equations) = residual else {
                 return Ok(blocker
                     .map_or_else(|| Classification::Decided(None), Classification::Uncertain));
-            }
-            return Ok(Classification::Decided(Some(
-                ParameterComponentSystem2::from_partitioned_pairs(
-                    overlaps,
-                    component_overlaps,
-                    isolated_pairs,
-                    excluded_pairs,
-                    residual_equations,
-                ),
-            )));
+            };
+            return Ok(Classification::Decided(Some(ParameterComponentSystem2 {
+                evidence: collected,
+                residual_equations,
+            })));
         };
-        for overlap in evidence.overlaps.iter() {
-            if !overlaps.contains(overlap) {
-                overlaps.push(overlap.clone());
-            }
-        }
-        for overlap in evidence.component_overlaps.iter() {
-            if !component_overlaps.contains(overlap) {
-                component_overlaps.push(overlap.clone());
-            }
-        }
-        for pair in evidence.selected_pairs() {
-            if !isolated_pairs.contains(pair) {
-                isolated_pairs.push(pair.clone());
-            }
-        }
-        for pair in evidence.excluded_pairs() {
-            if !excluded_pairs.contains(pair) {
-                excluded_pairs.push(pair.clone());
-            }
-        }
-        residual_equations = reduced_equations;
-        extracted_component = true;
-        for equation in &residual_equations {
+        collected = decided!(collected.merge(evidence), Ok);
+        for equation in &reduced_equations {
             if bivariate_unit_square_has_strict_bernstein_sign(equation, policy)? {
-                return Ok(Classification::Decided(Some(
-                    ParameterComponentSystem2::from_partitioned_pairs(
-                        overlaps,
-                        component_overlaps,
-                        isolated_pairs,
-                        excluded_pairs,
-                        residual_equations,
-                    ),
-                )));
+                return Ok(Classification::Decided(Some(ParameterComponentSystem2 {
+                    evidence: collected,
+                    residual_equations: reduced_equations,
+                })));
             }
         }
+        residual = Some(reduced_equations);
     }
 }
 
@@ -2105,9 +2037,7 @@ pub(super) fn certify_parallel_pair_implicit_parameter_component(
         Classification::Decided(None) => return Ok(Classification::Decided(None)),
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
-    Ok(Classification::Decided(Some(
-        merge_parameter_component_evidence(first, second),
-    )))
+    Ok(first.merge(second).map(Some))
 }
 
 /// Finds one proper exact factor shared by a component and selector boundary.
@@ -4468,7 +4398,7 @@ pub(super) fn certify_rational_parameter_component_map(
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<ParameterComponentEvidence2>>> {
     certify_rational_parameter_component_map_with_selector(
-        equations,
+        equations.each_ref(),
         &ParameterComponentSelector2::Positive(branch, None),
         retained_parameter,
         map,
@@ -4482,7 +4412,7 @@ pub(super) fn certify_rational_parameter_component_map(
 /// method. A certified empty partition permits removal of this component.
 /// An unavailable support or boundary grid blocks the partition.
 pub(super) fn certify_rational_parameter_component_map_with_selector(
-    equations: &[BivariatePolynomial; 2],
+    equations: [&BivariatePolynomial; 2],
     selector: &ParameterComponentSelector2<'_>,
     retained_parameter: CurveResultantParameter,
     map: &CurveIntersectionParameterLiftMap,
@@ -4855,92 +4785,44 @@ pub(super) fn partition_parameter_component_selector_point(
 /// excluded point pairs from component certification.
 #[derive(Default)]
 pub(super) struct ParameterComponentEvidence2 {
-    /// Oriented parameter ranges and endpoint inclusion for selected one-dimensional pieces.
-    pub(super) overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
-    /// Overlap records carrying their common equation and interior branch witness when available.
-    pub(super) component_overlaps: Arc<[BezierParameterComponentOverlap2]>,
-    /// Parameter pairs in authored axis order, with selected pairs preceding excluded pairs.
-    pub(super) component_pairs: Arc<[BezierParallelIntersectionParameterPair2]>,
-    /// Exclusive end of the selected prefix in `component_pairs`.
-    pub(super) selected_component_pair_count: usize,
+    /// Oriented ranges and endpoint inclusion for selected one-dimensional pieces.
+    pub(super) overlaps: Vec<RationalBezierIntersectionOverlap2>,
+    /// Common equation and interior branch witness for each certified map.
+    pub(super) component_overlaps: Vec<BezierParameterComponentOverlap2>,
+    /// Isolated pairs admitted by the selector in authored axis order.
+    pub(super) selected_pairs: Vec<BezierParallelIntersectionParameterPair2>,
+    /// Rejected pairs that must also be excluded from residual replay.
+    pub(super) excluded_pairs: Vec<BezierParallelIntersectionParameterPair2>,
 }
 
 impl ParameterComponentEvidence2 {
-    /// Store overlaps and concatenate the two pair lists, retaining their split
-    /// position even if either is empty. Support records can be attached later.
-    pub(super) fn from_partitioned_pairs(
-        overlaps: Vec<RationalBezierIntersectionOverlap2>,
-        mut selected_pairs: Vec<BezierParallelIntersectionParameterPair2>,
-        excluded_pairs: Vec<BezierParallelIntersectionParameterPair2>,
-    ) -> Self {
-        let selected_component_pair_count = selected_pairs.len();
-        if selected_pairs.is_empty() {
-            selected_pairs = excluded_pairs;
-        } else {
-            selected_pairs.extend(excluded_pairs);
-        }
-        Self {
-            overlaps: overlaps.into(),
-            component_overlaps: Arc::from([]),
-            component_pairs: selected_pairs.into(),
-            selected_component_pair_count,
-        }
+    /// Merge each partition independently in discovery order. A pair on
+    /// distinct branches can be selected on one and excluded on another.
+    /// Refused growth drops the entire provisional merge.
+    fn merge(mut self, other: Self) -> Classification<Self> {
+        decided!(append_evidence(&mut self.overlaps, other.overlaps));
+        decided!(append_evidence(
+            &mut self.component_overlaps,
+            other.component_overlaps
+        ));
+        decided!(append_evidence(
+            &mut self.selected_pairs,
+            other.selected_pairs
+        ));
+        decided!(append_evidence(
+            &mut self.excluded_pairs,
+            other.excluded_pairs
+        ));
+        crate::policy::decided_after_work(self)
     }
-
-    /// Borrow pairs admitted by the selector.
-    pub(super) fn selected_pairs(&self) -> &[BezierParallelIntersectionParameterPair2] {
-        &self.component_pairs[..self.selected_component_pair_count]
-    }
-
-    /// Borrow the excluded suffix used to replay selector boundaries.
-    pub(super) fn excluded_pairs(&self) -> &[BezierParallelIntersectionParameterPair2] {
-        &self.component_pairs[self.selected_component_pair_count..]
-    }
-}
-
-/// Append new overlap and support records in discovery order. Check pair
-/// membership separately within the selected and excluded partitions.
-pub(super) fn merge_parameter_component_evidence(
-    first: ParameterComponentEvidence2,
-    second: ParameterComponentEvidence2,
-) -> ParameterComponentEvidence2 {
-    let mut overlaps = first.overlaps.to_vec();
-    for overlap in second.overlaps.iter() {
-        if !overlaps.contains(overlap) {
-            overlaps.push(overlap.clone());
-        }
-    }
-    let mut component_overlaps = first.component_overlaps.to_vec();
-    for overlap in second.component_overlaps.iter() {
-        if !component_overlaps.contains(overlap) {
-            component_overlaps.push(overlap.clone());
-        }
-    }
-    let mut selected_pairs = first.selected_pairs().to_vec();
-    for pair in second.selected_pairs() {
-        if !selected_pairs.contains(pair) {
-            selected_pairs.push(pair.clone());
-        }
-    }
-    let mut excluded_pairs = first.excluded_pairs().to_vec();
-    for pair in second.excluded_pairs() {
-        if !excluded_pairs.contains(pair) {
-            excluded_pairs.push(pair.clone());
-        }
-    }
-    let mut evidence = ParameterComponentEvidence2::from_partitioned_pairs(
-        overlaps,
-        selected_pairs,
-        excluded_pairs,
-    );
-    evidence.component_overlaps = component_overlaps.into();
-    evidence
 }
 
 /// Attach the common support and interior witness to each overlap. In each axis
 /// record the witness root's rank when its scalar view permits recovery. An
 /// unresolved geometric rank can be replayed later from the support and witness.
-/// A resource refusal ends publication of the entire evidence set.
+/// Only nonempty drafts need a shared support. Copy its coefficient rows
+/// once and reserve both output lists before evaluating any rank. A resource
+/// refusal withholds all maps, ranges and isolated pairs.
 pub(super) fn parameter_component_evidence_from_drafts(
     drafts: Vec<ParameterComponentOverlapDraft2>,
     support: &BivariatePolynomial,
@@ -4948,9 +4830,22 @@ pub(super) fn parameter_component_evidence_from_drafts(
     excluded_pairs: Vec<BezierParallelIntersectionParameterPair2>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<ParameterComponentEvidence2>> {
-    let support = Arc::new(support.clone());
-    let mut overlaps = Vec::with_capacity(drafts.len());
-    let mut component_overlaps = Vec::with_capacity(drafts.len());
+    if drafts.is_empty() {
+        return Ok(crate::policy::decided_after_work(
+            ParameterComponentEvidence2 {
+                selected_pairs,
+                excluded_pairs,
+                ..Default::default()
+            },
+        ));
+    }
+    let support = match crate::storage::share(decided!(crate::storage::copy_bivariate(support), Ok))
+    {
+        Ok(support) => support,
+        Err(error) => return Ok(crate::policy::projection_failure(error)),
+    };
+    let mut overlaps = decided!(crate::storage::workspace(drafts.len()), Ok);
+    let mut component_overlaps = decided!(crate::storage::workspace(drafts.len()), Ok);
     for draft in drafts {
         let mut ranks = [UNKNOWN_PARAMETER_COMPONENT_FIBER_ROOT_RANK; 2];
         for ((axis, parameter), rank) in [
@@ -4987,14 +4882,13 @@ pub(super) fn parameter_component_evidence_from_drafts(
             parameter_charts: None,
         });
     }
-    let mut evidence = ParameterComponentEvidence2::from_partitioned_pairs(
-        overlaps,
-        selected_pairs,
-        excluded_pairs,
-    );
-    evidence.component_overlaps = component_overlaps.into();
-    Ok(crate::policy::classification_after_work(
-        Classification::Decided(evidence),
+    Ok(crate::policy::decided_after_work(
+        ParameterComponentEvidence2 {
+            overlaps,
+            component_overlaps,
+            selected_pairs,
+            excluded_pairs,
+        },
     ))
 }
 
@@ -5903,11 +5797,10 @@ pub(super) struct BezierParallelPairProjection2 {
     /// A certified overlap retained alongside isolated candidates, when available.
     pub(super) overlap: Option<RationalBezierIntersectionOverlap2>,
     /// Selected overlaps with their common supports and branch witnesses.
-    pub(super) component_overlap_evidence: Arc<[BezierParameterComponentOverlap2]>,
-    /// Component events in operand order, partitioned into selected and excluded pairs.
-    pub(super) component_pairs: Arc<[BezierParallelIntersectionParameterPair2]>,
-    /// Length of the selected prefix in the component event list.
-    pub(super) selected_component_pair_count: usize,
+    pub(super) component_overlap_evidence: Vec<BezierParameterComponentOverlap2>,
+    /// Source and component pairs to replay on both signed parallels.
+    /// Source coincidence alone does not establish offset incidence.
+    pub(super) selected_pairs: Vec<BezierParallelIntersectionParameterPair2>,
     /// Equation pair after component removal, when replay uses the reduced system.
     pub(super) residual_equations: Option<Box<[BivariatePolynomial; 2]>>,
     /// Additional projection to replay along with this one, including isolated residual intersections.
@@ -6171,10 +6064,9 @@ pub(super) fn parameter_domain_constraint(
                 candidates,
                 basis: BezierParallelPairProjectionBasis2::ProjectionEquations,
                 overlap: None,
-                component_overlap_evidence: Arc::from([]),
-                component_pairs: Arc::from([]),
-                selected_component_pair_count: 0,
-                residual_equations: Some(Box::new(residual_equations)),
+                component_overlap_evidence: Vec::new(),
+                selected_pairs: Vec::new(),
+                residual_equations: Some(decided!(crate::storage::boxed(residual_equations), Ok)),
                 radical_component_projection: None,
             })
         }
@@ -6185,58 +6077,49 @@ pub(super) fn parameter_domain_constraint(
     }))
 }
 
-/// Insert the isolated source projection immediately after the main projection, before
-/// its other residuals. The source projection supplied by parameter-domain selection is a single node.
+/// Insert the isolated source projection after the main projection and
+/// before its other residuals. Reserve the node before touching the
+/// existing chain so an allocation failure leaves it unchanged.
 pub(super) fn prepend_parallel_pair_projection(
     projection: &mut BezierParallelPairProjection2,
-    mut preceding: BezierParallelPairProjection2,
-) {
-    preceding.radical_component_projection = projection.radical_component_projection.take();
-    projection.radical_component_projection = Some(Box::new(preceding));
+    preceding: BezierParallelPairProjection2,
+) -> Classification<()> {
+    let mut node = decided!(crate::storage::boxed(preceding));
+    let mut tail = &mut node.radical_component_projection;
+    while let Some(next) = tail {
+        tail = &mut next.radical_component_projection;
+    }
+    *tail = projection.radical_component_projection.take();
+    projection.radical_component_projection = Some(node);
+    Classification::Decided(())
 }
 
-/// Append overlap evidence and merge selected pairs into the selected prefix.
-/// A previously excluded pair becomes selected if supplied here. Keep other excluded pairs
-/// after the prefix and preserve the existing projection when no evidence is added.
+/// Append every branch map and retain each structurally distinct
+/// selected pair once. A refused reservation invalidates the combined
+/// projection. No new evidence leaves the original projection intact.
 pub(super) fn retain_parameter_component_pairs(
     projection: Option<BezierParallelPairProjection2>,
     pairs: Vec<BezierParallelIntersectionParameterPair2>,
     overlaps: Vec<BezierParameterComponentOverlap2>,
-) -> Option<BezierParallelPairProjection2> {
+) -> Classification<Option<BezierParallelPairProjection2>> {
     if pairs.is_empty() && overlaps.is_empty() {
-        return projection;
+        return crate::policy::decided_after_work(projection);
     }
     let mut projection = projection.unwrap_or(BezierParallelPairProjection2 {
         candidates: CurveIntersectionCandidates2::NoIntersection,
         basis: BezierParallelPairProjectionBasis2::ProjectionEquations,
         overlap: None,
-        component_overlap_evidence: Arc::from([]),
-        component_pairs: Arc::from([]),
-        selected_component_pair_count: 0,
+        component_overlap_evidence: Vec::new(),
+        selected_pairs: Vec::new(),
         residual_equations: None,
         radical_component_projection: None,
     });
-    if !overlaps.is_empty() {
-        let mut evidence = projection.component_overlap_evidence.to_vec();
-        evidence.extend(overlaps);
-        projection.component_overlap_evidence = evidence.into();
-    }
-    let mut retained =
-        projection.component_pairs[..projection.selected_component_pair_count].to_vec();
-    for pair in pairs {
-        if !retained.contains(&pair) {
-            retained.push(pair);
-        }
-    }
-    let selected_count = retained.len();
-    for pair in &projection.component_pairs[projection.selected_component_pair_count..] {
-        if !retained.contains(pair) {
-            retained.push(pair.clone());
-        }
-    }
-    projection.component_pairs = retained.into();
-    projection.selected_component_pair_count = selected_count;
-    Some(projection)
+    decided!(crate::storage::append(
+        &mut projection.component_overlap_evidence,
+        overlaps
+    ));
+    decided!(append_evidence(&mut projection.selected_pairs, pairs));
+    crate::policy::decided_after_work(Some(projection))
 }
 
 /// Remove the structural identity or reversal correspondence when present, then extract
@@ -7464,9 +7347,8 @@ pub(super) fn select_parameter_component_in_domain(
             if bivariate_unit_square_has_strict_bernstein_sign(&chart_support, policy)? {
                 continue;
             }
-            let chart_support = chart_support.into_owned();
             let component = match parameter_component_system_with_selector(
-                &[chart_support.clone(), chart_support],
+                [chart_support.as_ref(); 2],
                 &selector,
                 policy,
                 config,
@@ -7479,6 +7361,7 @@ pub(super) fn select_parameter_component_in_domain(
                     return Ok(Classification::Uncertain(reason));
                 }
             };
+            let component = component.evidence;
             if component.overlaps.iter().any(|overlap| {
                 !component
                     .component_overlaps
@@ -7514,11 +7397,17 @@ pub(super) fn select_parameter_component_in_domain(
                                             return Ok(Classification::Uncertain(reason));
                                         }
                                     }
-                                    components.push(CurveParameterComponent2::implicit(
-                                        overlap.clone(),
-                                        Arc::clone(charts),
-                                        [first.clone(), second.clone()],
-                                    ));
+                                    decided!(
+                                        crate::storage::push(
+                                            &mut components,
+                                            CurveParameterComponent2::implicit(
+                                                overlap.clone(),
+                                                Arc::clone(charts),
+                                                [first.clone(), second.clone()],
+                                            )
+                                        ),
+                                        Ok
+                                    );
                                     if matches!(query, ParameterComponentQuery2::FirstComponent(_))
                                     {
                                         return Ok(Classification::Decided(
@@ -7545,7 +7434,9 @@ pub(super) fn select_parameter_component_in_domain(
                             }
                         });
                         match overlap.clone().in_parameter_charts(maps, policy)? {
-                            Classification::Decided(overlap) => component_overlaps.push(overlap),
+                            Classification::Decided(overlap) => {
+                                decided!(crate::storage::push(&mut component_overlaps, overlap), Ok)
+                            }
                             Classification::Uncertain(reason) => {
                                 return Ok(Classification::Uncertain(reason));
                             }
@@ -7590,14 +7481,16 @@ pub(super) fn select_parameter_component_in_domain(
                         policy,
                     )? {
                         Classification::Decided(true) => continue,
-                        Classification::Decided(false) => retained_contacts.push(contact),
+                        Classification::Decided(false) => {
+                            decided!(crate::storage::push(&mut retained_contacts, contact), Ok)
+                        }
                         Classification::Uncertain(reason) => {
                             return Ok(Classification::Uncertain(reason));
                         }
                     }
                 }
             }
-            for pair in &component.component_pairs[..component.selected_component_pair_count] {
+            for pair in &component.selected_pairs {
                 let pair = match owned_parameter_component_pair_from_chart(
                     pair,
                     first_chart,
@@ -7611,7 +7504,7 @@ pub(super) fn select_parameter_component_in_domain(
                     }
                 };
                 if !selected_pairs.contains(&pair) {
-                    selected_pairs.push(pair);
+                    decided!(crate::storage::push(&mut selected_pairs, pair), Ok);
                 }
             }
         }
@@ -7652,8 +7545,8 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
         Classification::Uncertain(reason) => return Ok(optional_projection_blocker(*reason)),
     };
     let original_equations = [
-        system.first_equation.clone(),
-        system.second_equation.clone(),
+        decided!(crate::storage::copy_bivariate(&system.first_equation), Ok),
+        decided!(crate::storage::copy_bivariate(&system.second_equation), Ok),
     ];
     let source_residual = decided!(
         parallel_pair_equations_without_source_components(&original_equations, first, second)?,
@@ -7761,27 +7654,44 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
                     BezierParallelPairDomainProjection2::Components(selection.components),
                 )));
             }
-            components.extend(selection.components);
+            decided!(
+                crate::storage::append(&mut components, selection.components),
+                Ok
+            );
             selected_pairs = selection.selected_pairs;
             component_overlaps = selection.component_overlaps;
-            retained_contacts.extend(selection.retained_contacts);
+            decided!(
+                crate::storage::append(&mut retained_contacts, selection.retained_contacts),
+                Ok
+            );
         }
-        retain_parameter_component_pairs(constraint.isolated_projection, selected_pairs, Vec::new())
-            .map(Box::new)
+        match decided!(
+            retain_parameter_component_pairs(
+                constraint.isolated_projection,
+                selected_pairs,
+                Vec::new()
+            ),
+            Ok
+        ) {
+            Some(projection) => Some(decided!(crate::storage::boxed(projection), Ok)),
+            None => None,
+        }
     } else {
         None
     };
-    let residual_equations =
-        (source_component_removed || residual_was_saturated).then(|| Box::new(residual_equations));
+    let residual_equations = if source_component_removed || residual_was_saturated {
+        Some(decided!(crate::storage::boxed(residual_equations), Ok))
+    } else {
+        None
+    };
     Ok(Classification::Decided(Some(
         BezierParallelPairDomainProjection2::Enumerated {
             projection: BezierParallelPairProjection2 {
                 candidates,
                 basis: BezierParallelPairProjectionBasis2::ProjectionEquations,
                 overlap: source.selected_overlap().cloned(),
-                component_overlap_evidence: component_overlaps.into(),
-                component_pairs: source.contacts.clone(),
-                selected_component_pair_count: source.contacts.len(),
+                component_overlap_evidence: component_overlaps,
+                selected_pairs: decided!(crate::storage::copy(&source.contacts), Ok),
                 residual_equations,
                 radical_component_projection,
             },
@@ -7864,9 +7774,8 @@ pub(super) fn project_unit_parallel_pair_intersection_system(
                 candidates: projected,
                 basis: BezierParallelPairProjectionBasis2::ProjectionEquations,
                 overlap: None,
-                component_overlap_evidence: Arc::from([]),
-                component_pairs: Arc::from([]),
-                selected_component_pair_count: 0,
+                component_overlap_evidence: Vec::new(),
+                selected_pairs: Vec::new(),
                 residual_equations: None,
                 radical_component_projection: None,
             },
@@ -7898,14 +7807,10 @@ pub(super) fn project_unit_parallel_pair_intersection_system(
             candidates: fallback,
             basis: BezierParallelPairProjectionBasis2::FirstAndNorm,
             overlap: None,
-            component_overlap_evidence: Arc::from([]),
-            component_pairs: match &source_overlap {
-                Classification::Decided(source) => source.contacts.clone(),
-                Classification::Uncertain(_) => Arc::from([]),
-            },
-            selected_component_pair_count: match &source_overlap {
-                Classification::Decided(source) => source.contacts.len(),
-                Classification::Uncertain(_) => 0,
+            component_overlap_evidence: Vec::new(),
+            selected_pairs: match source_overlap {
+                Classification::Decided(source) => source.contacts,
+                Classification::Uncertain(_) => Vec::new(),
             },
             residual_equations: None,
             radical_component_projection: None,

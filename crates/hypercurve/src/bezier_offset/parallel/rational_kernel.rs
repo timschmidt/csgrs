@@ -29,7 +29,7 @@ impl BezierParallel2 {
         Ok(self
             .intersection_candidate_system(other, policy)?
             .map(|system| {
-                if system.overlaps.is_empty() {
+                if system.overlaps.is_none() {
                     system.candidates
                 } else {
                     CurveIntersectionCandidates2::DegenerateResultant
@@ -817,6 +817,8 @@ impl BezierParallel2 {
     /// The point constructor takes the second operand's parameter and may retain
     /// a source or fiber handle. Its resource failures stop replay immediately.
     /// Other unresolved point constructions leave an incomplete contact set.
+    /// Reuse the oriented ranges from discovery. Check excluded pairs only
+    /// against residual candidates, before admitting boundary contacts.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::bezier_offset) fn replay_parallel_rational_candidate_system(
         &self,
@@ -833,19 +835,11 @@ impl BezierParallel2 {
             replay_equations,
             overlaps,
             component_overlaps,
-            component_pairs,
-            selected_component_pair_count,
+            selected_pairs,
+            excluded_pairs,
         } = candidate_system;
-        let (component_pairs, excluded_component_pairs) =
-            component_pairs.split_at(selected_component_pair_count);
-        let publish = |contacts, residual| {
-            BezierParallelIntersectionSet2::publish(
-                contacts,
-                overlaps.iter().cloned(),
-                Vec::new(),
-                decided!(crate::storage::copy(&component_overlaps)),
-                residual,
-            )
+        let publish = |contacts, residual, ranges| {
+            BezierParallelIntersectionSet2::replayed(contacts, ranges, component_overlaps, residual)
         };
         let residual_degenerate = matches!(
             candidates,
@@ -854,24 +848,19 @@ impl BezierParallel2 {
         let empty_parameters: &[BezierParameter2] = &[];
         let (parallel_parameters, other_parameters) = match &candidates {
             CurveIntersectionCandidates2::NoIntersection => {
-                if component_pairs.is_empty() {
-                    return Ok(publish(Vec::new(), None));
+                if selected_pairs.is_empty() {
+                    return Ok(publish(Vec::new(), None, overlaps));
                 }
                 (empty_parameters, empty_parameters)
             }
             CurveIntersectionCandidates2::DegenerateResultant => {
-                if component_pairs.is_empty() {
+                if selected_pairs.is_empty() {
                     // Replaying the original system would lose strict-zero exclusions.
-                    if !overlaps.is_empty() || !excluded_component_pairs.is_empty() {
+                    if overlaps.is_some() || !excluded_pairs.is_empty() || tangent_field.is_some() {
                         return Ok(publish(
                             Vec::new(),
                             Some(CurveIntersectionCandidates2::DegenerateResultant),
-                        ));
-                    }
-                    if tangent_field.is_some() {
-                        return Ok(publish(
-                            Vec::new(),
-                            Some(CurveIntersectionCandidates2::DegenerateResultant),
+                            overlaps,
                         ));
                     }
                     return self.replay_degenerate_component(other, policy);
@@ -949,7 +938,7 @@ impl BezierParallel2 {
             }
             for other_parameter in other_parameters {
                 match parallel_parameter_pair_is_excluded(
-                    excluded_component_pairs,
+                    &excluded_pairs,
                     parallel_parameter,
                     other_parameter,
                     policy,
@@ -965,7 +954,7 @@ impl BezierParallel2 {
                     }
                 }
                 match parallel_parameter_pair_is_overlap_boundary(
-                    &overlaps,
+                    overlaps.as_deref().unwrap_or_default(),
                     parallel_parameter,
                     other_parameter,
                     policy,
@@ -1105,7 +1094,7 @@ impl BezierParallel2 {
                 );
             }
         }
-        for pair in component_pairs.iter() {
+        for pair in &selected_pairs {
             if let Some(range) = retained_parallel_range {
                 match CurveParameterDomain2::new(range, None)
                     .contains_finite_parameter(&pair.parallel_parameter.clone().into(), policy)?
@@ -1213,7 +1202,7 @@ impl BezierParallel2 {
         } else {
             None
         };
-        Ok(publish(contacts, residual))
+        Ok(publish(contacts, residual, overlaps))
     }
 
     /// Resolves a shared component on the two unit domains. Constant operands
