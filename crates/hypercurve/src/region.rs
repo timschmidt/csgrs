@@ -48,6 +48,12 @@ impl LineArcRegion2 {
         }
     }
 
+    /// Transfer the material and hole buffers into region admission.
+    /// Moving both preserves contour order, fill rules and segment storage.
+    pub(crate) fn into_contours(self) -> (Vec<Contour2>, Vec<Contour2>) {
+        (self.material_contours, self.hole_contours)
+    }
+
     /// Returns material contours.
     pub fn material_contours(&self) -> &[Contour2] {
         &self.material_contours

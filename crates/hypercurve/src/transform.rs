@@ -416,12 +416,15 @@ impl CircularArc2 {
 impl CurveString2 {
     /// Verify the source junctions before sharing transformed endpoints.
     /// Empty, disconnected or undecidable strings retain their diagnostics.
+    /// A refused output segment buffer returns [`CurveError::StorageUnavailable`]
+    /// before any transformed segment can be published.
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         let source_start = self.start().ok_or(CurveError::EmptyCurveString)?;
         crate::curve_string::validate_segment_connections(self.segments())?;
         let transformed_start = transform.transform_point(source_start);
         let mut transformed_segment_start = transformed_start.clone();
-        let mut segments = Vec::with_capacity(self.segments().len());
+        let mut segments =
+            crate::storage::require_slots(crate::storage::workspace(self.segments().len()))?;
         for segment in self.segments() {
             let transformed_end = if segment.end() == source_start {
                 transformed_start.clone()
@@ -452,7 +455,8 @@ impl CurveString2 {
 }
 
 impl Contour2 {
-    /// Applies a certified planar similarity transform while preserving the fill rule.
+    /// Transform the connected string and recheck closure with its original fill rule.
+    /// A refused segment buffer returns [`CurveError::StorageUnavailable`].
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         let curve = self.curve_string().transform_similarity(transform)?;
         Self::try_new_with_fill_rule(curve.into_segments(), self.fill_rule())
@@ -460,18 +464,19 @@ impl Contour2 {
 }
 
 impl LineArcRegion2 {
-    /// Applies a certified planar similarity transform to every material and hole contour.
+    /// Preserve material and hole roles under a common similarity, even on reflection.
+    /// A refused contour or segment buffer discards the entire image and
+    /// returns [`CurveError::StorageUnavailable`].
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
-        let material = self
-            .material_contours()
-            .iter()
-            .map(|contour| contour.transform_similarity(transform))
-            .collect::<CurveResult<Vec<_>>>()?;
-        let holes = self
-            .hole_contours()
-            .iter()
-            .map(|contour| contour.transform_similarity(transform))
-            .collect::<CurveResult<Vec<_>>>()?;
+        let transform_contours = |contours: &[Contour2]| {
+            crate::storage::require_slots(crate::storage::collect_exact(
+                contours
+                    .iter()
+                    .map(|contour| contour.transform_similarity(transform)),
+            )?)
+        };
+        let material = transform_contours(self.material_contours())?;
+        let holes = transform_contours(self.hole_contours())?;
         Ok(Self::new(material, holes))
     }
 }
@@ -481,7 +486,8 @@ impl CurveRegion2 {
     ///
     /// This is the region-level counterpart to [`CurveString2::transform_similarity`].
     /// Native line/arc regions with no algebraic fragments transform their
-    /// contours and re-enter region admission. Other carriers use their
+    /// contours and re-enter region admission. Refused storage for the
+    /// native view or its image blocks the operation. Other carriers use their
     /// retained affine definitions, preserving selected endpoints and roles.
     /// If the source boundary depends on approximate normalization, strict
     /// transformation can return a predicate blocker. An authorized approximate
@@ -511,22 +517,23 @@ impl CurveRegion2 {
         transform: &Similarity2,
         policy: &crate::CurveContext,
     ) -> ExactCurveResult<Self> {
-        // A native view does not replace retained endpoint and carrier evidence.
-        // Transform those carriers directly so later operations keep their fields.
+        let operation = CurveOperation2::Transformation;
+        let invalid = |cause| ExactCurveError::invalid(operation, CurveFamily2::Line, cause);
+        // Transport algebraic fragments directly to preserve their fields.
+        // A geometric decline permits affine transport. A resource refusal stops here.
         if !self.has_algebraic_fragments()
-            && let Classification::Decided(native) =
-                self.native_line_arc_region(policy).map_err(|cause| {
-                    ExactCurveError::invalid(
-                        CurveOperation2::Transformation,
-                        CurveFamily2::Line,
-                        cause,
-                    )
-                })?
+            && let Some(native) = ExactCurveError::decided(
+                operation,
+                crate::policy::optional_predicate(
+                    self.native_line_arc_region(policy).map_err(invalid)?,
+                ),
+            )?
         {
-            let transformed = native.transform_similarity(transform).map_err(|cause| {
-                ExactCurveError::invalid(CurveOperation2::Transformation, CurveFamily2::Line, cause)
-            })?;
-            return Self::try_from_line_arc_region_raw(&transformed, policy)
+            let (material, holes) = native
+                .transform_similarity(transform)
+                .map_err(invalid)?
+                .into_contours();
+            return Self::try_from_native_contours_raw(material, holes, policy)
                 .and_then(|region| {
                     region
                         .with_consumed_topology_policy(policy)
@@ -664,6 +671,105 @@ mod tests {
             map.transform_point(&Point2::from_values(1, 2)),
             Point2::from_values(7, 6)
         );
+    }
+
+    /// Refusal while caching the affine image of retained lines is terminal.
+    /// The next attempt may publish both boundary loops.
+    #[test]
+    fn similarity_retries_affine_line_cache() {
+        use crate::{Contour2, CurveOperation2, ExactCurveError, UncertaintyReason};
+        let region = crate::test_support::perforated_triangle();
+        let map = Similarity2::try_from_real_affine(
+            1.into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            3.into(),
+            4.into(),
+        )
+        .unwrap();
+        let result = crate::storage::refuse_workspace_for::<Contour2, _>(2, || {
+            region.transform_similarity(&map)
+        });
+        assert!(
+            matches!(&result, Err(ExactCurveError::Blocked(b))
+            if b.operation() == CurveOperation2::Transformation
+                && b.reason() == UncertaintyReason::StorageUnavailable),
+            "{:?}",
+            result.as_ref().map(|r| r.len())
+        );
+        let image = region.transform_similarity(&map).unwrap();
+        assert_eq!(image.len(), 2);
+    }
+
+    /// A refused segment, material or hole row must discard the whole image.
+    /// A fresh reflection still transports the original material and hole.
+    #[test]
+    fn similarity_retries_after_native_storage_refusal() {
+        use crate::{
+            Classification, Contour2, CurveContext, CurveError, CurveOperation2, ExactCurveError,
+            RegionPointLocation, Segment2, UncertaintyReason,
+            storage::{interrupt_workspace_for, refuse_workspace_for},
+        };
+        let map = Similarity2::try_from_real_affine(
+            0.into(),
+            1.into(),
+            1.into(),
+            0.into(),
+            3.into(),
+            4.into(),
+        )
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let region = crate::test_support::perforated_triangle();
+            let Classification::Decided(native) = region.native_line_arc_region(&policy).unwrap()
+            else {
+                panic!("the two triangles have a line-only view");
+            };
+            assert_eq!(native.material_contours().len(), 1);
+            assert_eq!(native.hole_contours().len(), 1);
+            let contour = &native.material_contours()[0];
+            assert_eq!(
+                refuse_workspace_for::<Segment2, _>(3, || contour.transform_similarity(&map)),
+                Err(CurveError::StorageUnavailable)
+            );
+            for skip in 0..=1 {
+                assert_eq!(
+                    interrupt_workspace_for::<Contour2, _>(1, skip, None, || native
+                        .transform_similarity(&map)),
+                    Err(CurveError::StorageUnavailable)
+                );
+                let failure = interrupt_workspace_for::<Contour2, _>(1, skip, None, || {
+                    region.transform_similarity_with_policy(&map, &policy)
+                })
+                .unwrap_err();
+                assert!(matches!(failure, ExactCurveError::Blocked(b)
+                    if b.operation() == CurveOperation2::Transformation
+                        && b.reason() == UncertaintyReason::StorageUnavailable));
+            }
+            let image = region
+                .transform_similarity_with_policy(&map, &policy)
+                .unwrap()
+                .into_value();
+            for (x, y, expected) in [
+                (4, 9, RegionPointLocation::Inside),
+                (4, 5, RegionPointLocation::Boundary),
+                (3, 4, RegionPointLocation::Boundary),
+            ] {
+                assert_eq!(
+                    image
+                        .classify_point(&Point2::from_values(x, y).into())
+                        .unwrap(),
+                    expected
+                );
+            }
+            let interior = (Real::from(3) / Real::from(2)).unwrap();
+            let hole = Point2::new(&interior + Real::from(3), interior + Real::from(4));
+            assert_eq!(
+                image.classify_point(&hole.into()).unwrap(),
+                RegionPointLocation::Outside
+            );
+        }
     }
 
     /// Compare rational and radical point images with the two defining affine rows.

@@ -66279,6 +66279,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Strict signs, work denial and native replay](rustdoc-audit.part-6.md#strict-similarity-admission-29-december-2026)
 
+## Native transform storage (29 December 2026)
+
+[Segment allocation, contour roles and affine retry](rustdoc-audit.part-6.md#native-transform-storage-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66289,8 +66293,8 @@ into five scalar aborts in cold dyadic and integer initialization
 and inverse subtraction. Continue [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
 through degree elevation, clamping,
 denied full-domain trim, weight materialization, transformations
-and derivative rows. Follow [strict similarity admission](#strict-similarity-admission-29-december-2026)
-into curve-string and contour storage during transformation.
+and derivative rows. Follow [native transform storage](#native-transform-storage-29-december-2026)
+into curve-string connection and intersection buffers.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.

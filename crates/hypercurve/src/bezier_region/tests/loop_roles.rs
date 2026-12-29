@@ -358,3 +358,64 @@ fn native_role_tables_retry() {
     assert_eq!(material.segments(), rectangle(0, 0, 8, 8).segments());
     assert_eq!(hole.segments(), rectangle(2, 2, 6, 6).segments());
 }
+
+/// Failure to build a square's first native view cannot be hidden by affine
+/// transport. A retry must re-admit the translated square with its fill intact.
+#[test]
+fn similarity_retries_native_square() {
+    let map = crate::Similarity2::try_from_real_affine(
+        1.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+        3.into(),
+        4.into(),
+    )
+    .unwrap();
+    let region = single_quadratic_loop_region(false)
+        .with_certified_all_material_loop_roles(1)
+        .unwrap();
+    assert!(!region.has_algebraic_fragments());
+    let run = || region.transform_similarity(&map);
+    let error = crate::storage::refuse_workspace_for::<Contour2, _>(1, run).unwrap_err();
+    assert!(matches!(error, ExactCurveError::Blocked(b)
+        if b.operation() == CurveOperation2::Transformation
+            && b.reason() == UncertaintyReason::StorageUnavailable));
+    let image = run().unwrap();
+    let view = image.native_contours_fast_path().unwrap().unwrap();
+    assert!(view.hole_contours().is_empty());
+    let [outer] = view.material_contours() else {
+        panic!("one translated square")
+    };
+    assert!(outer.has_same_exact_boundary(&crate::events::tests::rectangle(3, 4, 5, 6)));
+}
+
+/// Refuse the path segment array or either role table while rebuilding
+/// a native view. A second path still contributes a hole on retry.
+#[test]
+fn native_path_storage_retry() {
+    let paths = [
+        crate::test_support::triangle_path(0, 10),
+        crate::test_support::triangle_path(1, 2),
+    ];
+    let run = || {
+        native_region_from_curve_paths(
+            &paths,
+            &[Material, Hole],
+            &[FillRule::NonZero, FillRule::EvenOdd],
+        )
+    };
+    for skip in 0..2 {
+        assert_eq!(
+            crate::storage::interrupt_workspace_for::<Segment2, _>(3, skip, None, run),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(
+            crate::storage::interrupt_growth::<Contour2, _>(skip, None, run),
+            Err(CurveError::StorageUnavailable)
+        );
+    }
+    let region = run().unwrap().unwrap();
+    assert_eq!(region.material_contours()[0].fill_rule(), FillRule::NonZero);
+    assert_eq!(region.hole_contours()[0].fill_rule(), FillRule::EvenOdd);
+}

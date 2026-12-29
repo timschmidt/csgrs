@@ -2923,3 +2923,28 @@ fn nurbs_edits_recover_from_storage_refusal() {
         }
     }
 }
+
+/// A translated chain needs one output segment per input. Refusing that
+/// exact buffer leaves all original endpoints available for another attempt.
+#[test]
+fn similarity_segment_buffer_is_fallible() {
+    use hypercurve::{CurveString2, LineSeg2, Point2, Real, Segment2, Similarity2};
+    let r = Real::from;
+    let map = Similarity2::try_from_real_affine(r(1), r(0), r(0), r(1), r(3), r(4)).unwrap();
+    let p = |x| Point2::from_values(x, 0);
+    let segments = (0..7)
+        .map(|i| Segment2::Line(LineSeg2::try_new(p(i), p(i + 1)).unwrap()))
+        .collect();
+    let source = CurveString2::try_new(segments).unwrap();
+    let layout = std::alloc::Layout::array::<Segment2>(source.segments().len()).unwrap();
+    assert_eq!(
+        refuse(Some(layout), 0, || source.transform_similarity(&map)),
+        Err(CurveError::StorageUnavailable)
+    );
+    let image = source.transform_similarity(&map).unwrap();
+    assert_eq!(image.segments().len(), 7);
+    for (i, segment) in (0..7).zip(image.segments()) {
+        assert_eq!(segment.start(), &Point2::from_values(i + 3, 4));
+        assert_eq!(segment.end(), &Point2::from_values(i + 4, 4));
+    }
+}

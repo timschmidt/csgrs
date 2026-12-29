@@ -2426,6 +2426,8 @@ fn promote_closed_segments(
 
 /// Group paths by role when each has a native line or arc view. A full-circle segment or
 /// higher-order carrier declines the view. Mismatched metadata or invalid contours fail.
+/// A denied segment or role buffer discards all unpublished contours and
+/// returns [`CurveError::StorageUnavailable`].
 fn native_region_from_curve_paths(
     paths: &[CurvePath2],
     roles: &[CurveRegionLoopRole],
@@ -2440,18 +2442,14 @@ fn native_region_from_curve_paths(
     let mut material = Vec::new();
     let mut holes = Vec::new();
     for ((path, role), fill_rule) in paths.iter().zip(roles).zip(fill_rules) {
-        let Some(segments) = path
-            .curves()
-            .iter()
-            .map(|curve| match curve.geometry() {
-                Some(CurveGeometry2::Line(line)) => Some(Segment2::Line(line.clone())),
-                Some(CurveGeometry2::CircularArc(arc)) => Some(Segment2::Arc(arc.clone())),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
-            return Ok(None);
-        };
+        let mut segments = require_slots(storage::workspace(path.curves().len()))?;
+        for curve in path.curves() {
+            segments.push(match curve.geometry() {
+                Some(CurveGeometry2::Line(line)) => Segment2::Line(line.clone()),
+                Some(CurveGeometry2::CircularArc(arc)) => Segment2::Arc(arc.clone()),
+                _ => return Ok(None),
+            });
+        }
         // `Contour2` intentionally rejects a segment whose endpoints are the
         // same, while `CircularArc2` uses that exact endpoint topology for a
         // full circle. Such a circle is already represented losslessly by the
@@ -2465,8 +2463,8 @@ fn native_region_from_curve_paths(
         }
         let contour = Contour2::try_new_with_fill_rule(segments, *fill_rule)?;
         match role {
-            CurveRegionLoopRole::Material => material.push(contour),
-            CurveRegionLoopRole::Hole => holes.push(contour),
+            CurveRegionLoopRole::Material => require_slots(storage::push(&mut material, contour))?,
+            CurveRegionLoopRole::Hole => require_slots(storage::push(&mut holes, contour))?,
         }
     }
     Ok(Some(LineArcRegion2::new(material, holes)))
@@ -2835,19 +2833,6 @@ impl CurveRegion2 {
             .map_err(curve_region_promotion_error)
     }
 
-    /// Copy an existing native region's material and hole bins into the authored
-    /// boundary representation before regularization.
-    pub(crate) fn try_from_line_arc_region_raw(
-        region: &LineArcRegion2,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<Self> {
-        Self::try_from_native_contours_raw(
-            region.material_contours().to_vec(),
-            region.hole_contours().to_vec(),
-            policy,
-        )
-    }
-
     /// Constructs a curved region with explicit material/hole and fill semantics.
     ///
     /// This is the canonical authored-loop constructor when nesting parity is
@@ -3071,7 +3056,9 @@ impl CurveRegion2 {
 
     /// Validate replay policy and reuse a structural identity. Otherwise require a
     /// decided nonzero determinant, transport each carrier and reverse reflected
-    /// canonical loops to keep material on the left.
+    /// canonical loops to keep material on the left. A geometric decline
+    /// when preparing a line view leaves the retained image usable. A
+    /// resource refusal blocks publication of the image.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn transform_affine_raw(
         &self,
@@ -3212,9 +3199,14 @@ impl CurveRegion2 {
         // A qualified transform keeps its retained boundary evidence instead
         // of requiring a stricter native view or certifying that view's cache.
         if policy.retained_object_policy() == policy.strict_counterpart()
-            && let Classification::Decided(region) = transformed
-                .certified_line_image_region(policy)
-                .map_err(affine_region_error)?
+            && let Some(region) = ExactCurveError::decided(
+                CurveOperation2::Transformation,
+                optional_query_evidence(
+                    transformed
+                        .certified_line_image_region(policy)
+                        .map_err(affine_region_error)?,
+                ),
+            )?
         {
             transformed.data.line_image_region.certify(Some(region));
         }

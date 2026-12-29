@@ -3314,3 +3314,66 @@ before claiming storage closure.
 Local evidence branch `rustdoc-similarity-20261229` at
 `7644c45757af3890910d86988554dfb5b746e95c` retains `docs/evidence/2026-12-29-similarity`
 (112 files, 434,259 bytes, digest `43fe044b531c18a4869468d5290bce05deb53d193d48e62ce7a771cff086a634`).
+
+## Native transform storage (29 December 2026)
+
+On `cab120c6c`, refusing the 336-byte output buffer for seven
+translated lines aborted a process on this host. A separate
+refusal while building a contour table for a transformed region
+returned a two-loop success. The backtrace passed through
+`certified_line_image_region` and `transform_affine_raw`.
+The two storage errors have different owners.
+
+Reviewed changed functions and immediate callers for P6, P8–10,
+P12–20, P30 and P35–37.
+
+- In Hypercurve `transform.rs`, validate the original string before
+  reserving its segment array. Reserve material and hole contour
+  arrays separately, dropping unpublished results on failure.
+  `region.rs` transfers the owned arrays to admission, removing
+  the sole caller's two deep copies and the borrowing helper.
+- In `bezier_region.rs`, native path reconstruction now uses
+  fallible segment and contour buffers. A geometric decline may
+  still leave the exact retained representation usable. The
+  native similarity check and the affine image's line cache now
+  propagate resource refusals before publication.
+- Regressions in `transform.rs` and
+  `bezier_region/tests/loop_roles.rs` exercise the initial square
+  view, failed caches, both contour roles, per-path segments,
+  reflection and retry. Checked a material interior, hole interior
+  and both boundaries. `tests/storage_failures.rs` denies the real
+  output layout once and checks every endpoint on retry.
+
+Results on this cut follow.
+
+- Fresh builds of parent and revision reproduced the abort and
+  then returned `StorageUnavailable` with successful retry.
+  Under STRICT and APPROXIMATE_512 a reflected square with a
+  square hole retained identical dispatch records, certification
+  and native SVG bytes across revisions. Checked exact locations
+  after replay and a second reflection. These checks cover the
+  named buffers and fixtures only.
+- Hypercurve passed 51 selected units, 234 distinct integration
+  cases and 21 doctests. The two longer SVG suites ran in release.
+  The 68 additional contour, stroke, affine, admission and SVG
+  cases ran in both profiles. HyperBRep passed 46 focused tests. csgrs passed
+  61 per profile and 22 debug SVG adapter tests. All 18 selected
+  WASI cases passed. Workspace formatting and scoped warning-denied
+  Clippy passed.
+- Hypercurve default and all-feature public and private docs,
+  links and fields passed. The raw all-feature private check
+  identified 45 compiler `Eq::assert_fields_are_eq` entries among
+  1,707 derived methods. Verified generated pages and index.
+  Expanded registration matched 3,711 Hypercurve and 52 root
+  storage tests. Test JSON had no missing authored items.
+- All 1,275 block-local declarations had literal docs. Of 104,711
+  parsed declarations, 102,882 had literal docs, 1,826 used inner
+  module docs and three included a README. All 115 integration
+  digests matched. Six interval locations moved. The inventory
+  leaves the manual review of other scopes open.
+- Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived evidence. No new CORE execution or full CI.
+
+Local evidence branch `rustdoc-transform-storage-20261229` at
+`1b6f236f4209bccdc2f0a3cb07a4f774bf307d8a` retains `docs/evidence/2026-12-29-transform-storage`
+(109 files, 319,417 bytes, digest `3cfc5e038a58eba8f090a89e2e3b2ee4d9277655ba626ab228faf97c39aeb952`).
