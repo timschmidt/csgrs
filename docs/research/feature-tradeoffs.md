@@ -10114,7 +10114,7 @@ profile rows, wall triangles or cap assembly.
 
 ### Hyperpack exact search placements (20 December 2026)
 
-Keep the [complete layout](rustdoc-audit.md#hyperpack-exact-search-placements-and-replay-20-december-2026)
+Keep the [complete layout](rustdoc-audit.part-5.md#hyperpack-exact-search-placements-and-replay-20-december-2026)
 for subsequent verification and snapshot export. On x86-64 Linux
 with Rust 1.100.0, the report occupies 312 bytes, up from 288 at
 `b3c742c2c`. The solver transfers the existing placement vector to
@@ -10143,7 +10143,7 @@ next release if consumers hold many successful reports concurrently.
 
 ### Hypercircuit Shockley current replay (20 December 2026)
 
-Keep the [stable current calculation](rustdoc-audit.md#hypercircuit-shockley-current-replay-20-december-2026).
+Keep the [stable current calculation](rustdoc-audit.part-5.md#hypercircuit-shockley-current-replay-20-december-2026).
 A single grounded diode with unit scales and half damping reaches
 ±2⁻ⁿ after one Newton proposal. Each row covers ten solves per sign
 including AC promotion of the converged reports. Two fresh processes
@@ -10167,7 +10167,7 @@ exponential sources.
 
 ### Hypercircuit pulse timing and exponential ramps (20 December 2026)
 
-Keep the [timing checks and stable ramp](rustdoc-audit.md#hypercircuit-pulse-timing-and-exponential-ramps-20-december-2026).
+Keep the [timing checks and stable ramp](rustdoc-audit.part-5.md#hypercircuit-pulse-timing-and-exponential-ramps-20-december-2026).
 A simplified cycle index can lose a clock's stop signal. A rise of
 1 − exp(−2⁻¹⁰²⁴) previously lost its positive sign at precision −16.
 At the next phase close, review whether Hyperreal can retain the sign
@@ -10193,7 +10193,7 @@ peak memory, runtime and shipped binary size open.
 
 ### HyperBREP independent polar charts (20 December 2026)
 
-Keep the [polar coverage proof](rustdoc-audit.md#hyperbrep-independent-polar-charts-20-december-2026).
+Keep the [polar coverage proof](rustdoc-audit.part-5.md#hyperbrep-independent-polar-charts-20-december-2026).
 It admits complete spherical caps and latitude bands across changes of
 frame without replacing their authored trims. The three production files
 grew by 53 lines and 1,816 bytes including Rustdoc. Different surface IDs
@@ -10213,7 +10213,7 @@ a performance trend nor a bound on shipped code or memory.
 
 ### HyperBREP coaxial walls and torus multiplicity (20 December 2026)
 
-Keep the [periodic shell changes](rustdoc-audit.md#hyperbrep-periodic-wall-frames-and-repeated-torus-sheets-20-december-2026).
+Keep the [periodic shell changes](rustdoc-audit.part-5.md#hyperbrep-periodic-wall-frames-and-repeated-torus-sheets-20-december-2026).
 They recover valid coaxial shells whose walls use different frames
 and diagnose overlapping torus sheets at the first repeated open cell.
 The six production files grew by 71 lines and 3,183 bytes including

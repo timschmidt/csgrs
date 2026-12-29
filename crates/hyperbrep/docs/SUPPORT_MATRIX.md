@@ -44,9 +44,9 @@ cannot establish coverage. See the [mixed span tests](../../../docs/research/rus
 The [coverage proof](ARCHITECTURE.md#coverage-in-periodic-charts) preserves
 the stored charts and shared edges. See the [regressions and limits](../../../docs/research/rustdoc-audit.md#hyperbrep-periodic-shell-validation-16-december-2026)
 for the tested partitions, replay and downstream operations. The
-[wall and torus tests](../../../docs/research/rustdoc-audit.md#hyperbrep-periodic-wall-frames-and-repeated-torus-sheets-20-december-2026)
+[wall and torus tests](../../../docs/research/rustdoc-audit.part-5.md#hyperbrep-periodic-wall-frames-and-repeated-torus-sheets-20-december-2026)
 cover changes of reference chart and repeated sheets. The
-[polar chart tests](../../../docs/research/rustdoc-audit.md#hyperbrep-independent-polar-charts-20-december-2026)
+[polar chart tests](../../../docs/research/rustdoc-audit.part-5.md#hyperbrep-independent-polar-charts-20-december-2026)
 also cover a shared rim on distinct spheres, reflection and subtraction.
 
 ## Circular revolution patch area
