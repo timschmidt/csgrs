@@ -137,7 +137,7 @@ fn reversed(contour: &Contour2) -> Contour2 {
             .segments()
             .iter()
             .rev()
-            .map(Segment2::reversed)
+            .map(|segment| segment.reversed().unwrap())
             .collect(),
         contour.fill_rule(),
     )

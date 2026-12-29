@@ -342,7 +342,7 @@ fn curve_string_remove_adjacent_reversed_duplicates_handles_mixed_segment_kinds(
     let curve = CurveString2::try_new(vec![
         line_segment(0, 0, 1, 0),
         arc.clone(),
-        arc.reversed(),
+        arc.reversed().unwrap(),
         line_segment(1, 0, 0, 0),
         line_segment(0, 0, -1, 0),
     ])

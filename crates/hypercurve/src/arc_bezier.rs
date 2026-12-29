@@ -494,7 +494,7 @@ pub(crate) fn rational_bezier_circular_arc(
                 circle.radius_squared.clone(),
                 clockwise,
                 None,
-            )
+            )?
             .with_retained_circular_conic(Some(Shared::clone(circle))),
         )));
     }
@@ -624,7 +624,7 @@ fn homogeneous_quadratic_circular_arc(
                 circle.radius_squared.clone(),
                 clockwise,
                 None,
-            )
+            )?
             .with_retained_circular_conic(Some(Shared::clone(circle))),
         )));
     }
@@ -753,7 +753,7 @@ fn arc_error(operation: CurveOperation2, cause: CurveError) -> ExactCurveError {
 /// certificates.
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use triomphe::Arc;
 
     use super::{CircularArc2, rational_quadratic_circular_arc};
     use crate::{Classification, CurveContext, Point2, RationalQuadraticBezier2, Real};

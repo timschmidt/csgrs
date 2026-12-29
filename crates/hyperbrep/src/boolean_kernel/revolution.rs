@@ -160,7 +160,7 @@ fn remap_revolution_profile(
     if opposite {
         segments.reverse();
         for segment in &mut segments {
-            *segment = segment.reversed();
+            *segment = segment.reversed().map_err(GeometryError::from)?;
         }
     }
     Contour2::try_new(segments)

@@ -59,7 +59,8 @@ impl LineSeg2 {
     ///
     /// The offset direction is the normalized left normal `(-dy, dx) / length`.
     /// A negative distance translates right. The result retains directed offset
-    /// provenance for subsequent parallel operations. Normalization and segment
+    /// provenance for subsequent parallel operations. Refused chord or
+    /// history storage returns [`CurveError::StorageUnavailable`]. Normalization and segment
     /// construction can fail. A proved zero distance preserves the source
     /// endpoints and trim support once endpoint distinctness is known.
     /// Region operations handle joins and trimming.
@@ -78,7 +79,7 @@ impl LineSeg2 {
                     }
                 }
             }
-            return Ok(self.zero_offset_after_distinct_endpoints());
+            return self.zero_offset_after_distinct_endpoints();
         }
         let (dx, dy) = self.delta();
         let (unit_x, unit_y) = unit_direction_for_delta(&dx, &dy)?;

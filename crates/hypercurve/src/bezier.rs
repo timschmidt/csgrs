@@ -8,8 +8,9 @@
 
 use hyperreal::{Real, RealSign, ZeroKnowledge};
 
+use crate::storage;
 use std::cmp::Ordering;
-use std::sync::Arc;
+use triomphe::Arc;
 
 use crate::classify::{compare_reals, is_zero};
 use crate::{
@@ -249,14 +250,14 @@ impl QuadraticBezier2 {
             .exact_line_image
             .as_ref()
             .map(|evidence| {
-                Ok::<_, crate::CurveError>(Arc::new(ExactQuadraticLineImage2 {
+                storage::share(ExactQuadraticLineImage2 {
                     line: evidence.line.fragment_between_with_certified_direction(
                         start.clone(),
                         end.clone(),
                         false,
                     )?,
                     parallel_tangent_contacts: evidence.parallel_tangent_contacts.clone(),
-                }))
+                })
             })
             .transpose()?;
         Ok(Self {
@@ -312,11 +313,14 @@ impl QuadraticBezier2 {
             start,
             control,
             end,
-            exact_line_image: Some(Arc::new(ExactQuadraticLineImage2 {
+            exact_line_image: Some(storage::share(ExactQuadraticLineImage2 {
                 line,
                 parallel_tangent_contacts: (!parallel_tangent_contacts.is_empty())
-                    .then(|| Arc::from(parallel_tangent_contacts)),
-            })),
+                    .then(|| {
+                        storage::require_slots(storage::share_slice(parallel_tangent_contacts))
+                    })
+                    .transpose()?,
+            })?),
         })
     }
 
@@ -330,7 +334,8 @@ impl QuadraticBezier2 {
             .unwrap_or_default()
     }
 
-    /// Reverse controls, directed support and endpoint incidences. This operation currently always succeeds.
+    /// Reverse controls, directed support and endpoint incidences. A
+    /// refused contact slice or line image leaves the source unchanged.
     pub(crate) fn reversed_with_retained_provenance(&self) -> CurveResult<Self> {
         let Some(evidence) = self.exact_line_image.as_deref() else {
             return Ok(Self::new(
@@ -341,11 +346,15 @@ impl QuadraticBezier2 {
         };
         let contacts = evidence
             .parallel_tangent_contacts
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(BezierParallelLineTangentContact2::reversed)
-            .collect::<Vec<_>>();
+            .as_ref()
+            .map(|contacts| {
+                storage::require_slots(storage::share_slice(
+                    contacts
+                        .iter()
+                        .map(BezierParallelLineTangentContact2::reversed),
+                ))
+            })
+            .transpose()?;
         // Reverse the retained image itself: rebuilding it from the swapped
         // endpoints would drop its exact support and offset provenance, and a
         // fragment cut at algebraic points would then test parallelism
@@ -354,10 +363,10 @@ impl QuadraticBezier2 {
             start: self.end.clone(),
             control: self.control.clone(),
             end: self.start.clone(),
-            exact_line_image: Some(Arc::new(ExactQuadraticLineImage2 {
+            exact_line_image: Some(storage::share(ExactQuadraticLineImage2 {
                 line: evidence.line.reversed(),
-                parallel_tangent_contacts: (!contacts.is_empty()).then(|| Arc::from(contacts)),
-            })),
+                parallel_tangent_contacts: contacts,
+            })?),
         })
     }
 
@@ -377,13 +386,14 @@ impl QuadraticBezier2 {
                 points[2].clone(),
             ));
         };
-        let contacts = evidence
-            .parallel_tangent_contacts
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(|contact| contact.transform_similarity(transform))
-            .collect::<CurveResult<Vec<_>>>()?;
+        let contacts = storage::require_slots(storage::collect_exact(
+            evidence
+                .parallel_tangent_contacts
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|contact| contact.transform_similarity(transform)),
+        )?)?;
         // Map the retained line itself. Reconstructing it from the trimmed
         // endpoints discards the source support and its exact direction.
         let line =
@@ -396,16 +406,19 @@ impl QuadraticBezier2 {
             start: points[0].clone(),
             control: points[1].clone(),
             end: points[2].clone(),
-            exact_line_image: Some(Arc::new(ExactQuadraticLineImage2 {
+            exact_line_image: Some(storage::share(ExactQuadraticLineImage2 {
                 line,
-                parallel_tangent_contacts: (!contacts.is_empty()).then(|| Arc::from(contacts)),
-            })),
+                parallel_tangent_contacts: (!contacts.is_empty())
+                    .then(|| storage::require_slots(storage::share_slice(contacts)))
+                    .transpose()?,
+            })?),
         })
     }
 
     /// Apply the supplied two matrix rows and translation to all controls.
     /// A singular map can collapse the image to a point. Keep any promoted
-    /// line only if its mapped segment can be constructed. Drop parallel
+    /// line unless it provably collapses. A refused mapped support or
+    /// line-image owner returns [`crate::CurveError::StorageUnavailable`]. Drop parallel
     /// tangency records because a general affine map changes normal distances.
     #[allow(clippy::too_many_arguments)]
     pub fn transform_affine(
@@ -416,7 +429,7 @@ impl QuadraticBezier2 {
         m11: &Real,
         tx: &Real,
         ty: &Real,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         let point = |point: &Point2| {
             Point2::new(
                 m00 * point.x() + m01 * point.y() + tx,
@@ -426,29 +439,27 @@ impl QuadraticBezier2 {
         let start = point(&self.start);
         let control = point(&self.control);
         let end = point(&self.end);
-        let exact_line_image = self
-            .exact_line_image
-            .as_ref()
-            .and_then(|evidence| {
-                evidence
-                    .line
-                    .map_points_between(start.clone(), end.clone(), point)
-                    .ok()
-            })
-            .map(|line| {
-                Arc::new(ExactQuadraticLineImage2 {
+        let exact_line_image = if let Some(evidence) = &self.exact_line_image {
+            match evidence
+                .line
+                .map_points_between(start.clone(), end.clone(), point)
+            {
+                Ok(line) => Some(storage::share(ExactQuadraticLineImage2 {
                     line,
-                    // A general affine transform does not preserve analytic
-                    // parallel distance, so only the line image survives.
                     parallel_tangent_contacts: None,
-                })
-            });
-        Self {
+                })?),
+                Err(crate::CurveError::ZeroLengthLine) => None,
+                Err(cause) => return Err(cause),
+            }
+        } else {
+            None
+        };
+        Ok(Self {
             start,
             control,
             end,
             exact_line_image,
-        }
+        })
     }
 
     /// Solve the quadratic Bernstein equation through `point` at `t`.
@@ -887,6 +898,46 @@ fn quadratic_interpolation_parameter_blocker(
 mod reversal_tests {
     use super::*;
 
+    /// A singular image can become a point. A refused line proof for
+    /// an invertible image must instead interrupt construction and retry.
+    #[test]
+    fn affine_line_owner_retry() {
+        let p = Point2::from_values;
+        let line = LineSeg2::try_new(p(0, 0), p(8, 0)).unwrap();
+        let cut = line.fragment_between_after_distinct_endpoints(
+            p(2, 0),
+            p(6, 0),
+            line.fragment_support().unwrap(),
+        );
+        let curve = QuadraticBezier2::from_line_segment(cut);
+        let [zero, one, two] = [0, 1, 2].map(Real::from);
+        let run = || curve.transform_affine(&two, &one, &zero, &one, &zero, &one);
+        for result in [
+            storage::interrupt_owner::<crate::segment::LineSupport2, _>(0, None, run),
+            storage::interrupt_owner::<ExactQuadraticLineImage2, _>(0, None, run),
+            storage::interrupt_owner::<ExactQuadraticLineImage2, _>(0, None, || {
+                curve.reversed_with_retained_provenance()
+            }),
+        ] {
+            assert!(matches!(result, Err(crate::CurveError::StorageUnavailable)));
+        }
+        let image = run().unwrap().reversed_with_retained_provenance().unwrap();
+        let retained = image.retained_exact_line_image().unwrap();
+        assert_eq!(retained.start(), &p(12, 1));
+        assert_eq!(retained.end(), &p(4, 1));
+        assert_eq!(
+            retained.directed_support_delta(),
+            (Real::from(-16), zero.clone())
+        );
+        let collapsed = curve
+            .transform_affine(&zero, &zero, &zero, &one, &two, &one)
+            .unwrap();
+        assert!(collapsed.retained_exact_line_image().is_none());
+        for point in collapsed.control_points() {
+            assert_eq!(point, &p(2, 1));
+        }
+    }
+
     /// A zero-distance parallel must hand its next rational consumer the
     /// original directed line support, even for a trimmed algebraic fragment.
     #[test]
@@ -903,7 +954,7 @@ mod reversal_tests {
         let fragment = diagonal.fragment_between_after_distinct_endpoints(
             start.clone(),
             end.clone(),
-            diagonal.fragment_support(),
+            diagonal.fragment_support().unwrap(),
         );
         let parallel = QuadraticBezier2::from_line_segment(fragment)
             .parallel_left(Real::zero())
@@ -940,7 +991,7 @@ mod reversal_tests {
         let fragment = source.fragment_between_after_distinct_endpoints(
             Point2::new(a.clone(), a),
             Point2::new(b.clone(), b),
-            source.fragment_support(),
+            source.fragment_support().unwrap(),
         );
         let curve = QuadraticBezier2::from_line_segment(fragment);
         for entries in [
@@ -955,7 +1006,7 @@ mod reversal_tests {
                 } else {
                     curve.clone()
                 };
-                let mut images = vec![curve.transform_affine(&a, &b, &c, &d, &x, &y)];
+                let mut images = vec![curve.transform_affine(&a, &b, &c, &d, &x, &y).unwrap()];
                 let rational = crate::RationalBezier2::try_from_subcurve(
                     &crate::BezierSubcurve2::Quadratic(curve.clone()),
                 )
@@ -1011,7 +1062,7 @@ mod reversal_tests {
         let fragment = source.fragment_between_after_distinct_endpoints(
             point(2, 2),
             point(4, 4),
-            source.fragment_support(),
+            source.fragment_support().unwrap(),
         );
         let reversed = QuadraticBezier2::from_line_segment(fragment)
             .reversed_with_retained_provenance()

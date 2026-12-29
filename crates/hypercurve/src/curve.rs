@@ -1380,7 +1380,9 @@ impl Curve2 {
         let geometry = match self.geometry() {
             Some(CurveGeometry2::Line(curve)) => CurveGeometry2::Line(curve.reversed()),
             Some(CurveGeometry2::CircularArc(curve)) => {
-                CurveGeometry2::CircularArc(curve.reversed())
+                CurveGeometry2::CircularArc(curve.reversed().map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Reversal, self.family(), cause)
+                })?)
             }
             Some(CurveGeometry2::QuadraticBezier(curve)) => CurveGeometry2::QuadraticBezier(
                 curve.reversed_with_retained_provenance().map_err(|cause| {
@@ -1733,6 +1735,7 @@ impl Curve2 {
                         curve.is_clockwise(),
                         None,
                     )
+                    .map_err(|cause| self.subdivision_error(cause))?
                     .with_retained_circular_conic(curve.retained_circular_conic().cloned()),
                 )
             }
@@ -5469,7 +5472,9 @@ impl RetainedRationalCornerArc2 {
         );
         let support = if fragment.is_reversed() {
             retained = retained.reversed();
-            support.reversed()
+            support
+                .reversed()
+                .map_err(|cause| crate::ExactCurveError::invalid(operation, family, cause))?
         } else {
             support
         };
@@ -5666,7 +5671,8 @@ pub(crate) fn retained_arc_complement_projective_spans(
             support.radius_squared(),
             support.is_clockwise(),
             None,
-        );
+        )
+        .map_err(|cause| crate::ExactCurveError::invalid(operation, family, cause))?;
         let reaches_target = match quarter.strict_sweep_point_location(target, policy) {
             Classification::Decided(
                 ArcSweepPointLocation2::Interior | ArcSweepPointLocation2::Endpoint,
@@ -5685,6 +5691,7 @@ pub(crate) fn retained_arc_complement_projective_spans(
                 support.is_clockwise(),
                 None,
             )
+            .map_err(|cause| crate::ExactCurveError::invalid(operation, family, cause))?
         } else {
             quarter
         };
@@ -5954,14 +5961,15 @@ impl ExactCornerArc2 {
             let radial = point.delta_from(center);
             center.translated(&radial.0 * &scale, &radial.1 * &scale)
         };
-        Ok(CircularArc2::new_with_certified_radius(
+        CircularArc2::new_with_certified_radius(
             transform(self.support().start()),
             transform(self.support().end()),
             center.clone(),
             signed_radius * signed_radius,
             self.support().is_clockwise(),
             None,
-        ))
+        )
+        .map_err(|cause| ExactCurveError::invalid(operation, family, cause))
     }
 }
 
@@ -8005,7 +8013,7 @@ mod tests {
 
             for reversed in [false, true] {
                 let constraint_reversed_closing = closing.reversed();
-                let constraint_reversed_arc = arc.reversed();
+                let constraint_reversed_arc = arc.reversed().unwrap();
                 let solve = |mode| {
                     if reversed {
                         solve_exact_fillet_corner(

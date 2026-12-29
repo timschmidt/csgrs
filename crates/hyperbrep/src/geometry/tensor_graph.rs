@@ -557,7 +557,24 @@ pub(crate) fn circular_arc_of(curve: &Curve2) -> GeometryResult<Option<hypercurv
         Ordering::Less => true,
         Ordering::Equal => return Ok(None),
     };
-    Ok(hypercurve::CircularArc2::try_from_center(start, end, center, clockwise).ok())
+    measurement_arc(start, end, center, clockwise)
+}
+
+/// A degenerate or inconsistent circle cannot supply a measurement chart.
+/// Preserve allocation failures so integration cannot silently change paths.
+fn measurement_arc(
+    start: CurvePoint2,
+    end: CurvePoint2,
+    center: CurvePoint2,
+    clockwise: bool,
+) -> GeometryResult<Option<hypercurve::CircularArc2>> {
+    match hypercurve::CircularArc2::try_from_center(start, end, center, clockwise) {
+        Ok(arc) => Ok(Some(arc)),
+        Err(hypercurve::CurveError::ZeroRadiusArc | hypercurve::CurveError::RadiusMismatch) => {
+            Ok(None)
+        }
+        Err(cause) => Err(cause.into()),
+    }
 }
 
 /// Recover the preimage used to integrate an affine circle or polynomial
@@ -622,14 +639,10 @@ pub(crate) fn source_circular_arc(
         Ordering::Less => true,
         Ordering::Equal => return Ok(None),
     };
-    Ok(hypercurve::CircularArc2::try_from_center(
-        start,
-        end,
-        CurvePoint2::new(center_x, center_y),
-        clockwise,
+    Ok(
+        measurement_arc(start, end, CurvePoint2::new(center_x, center_y), clockwise)?
+            .map(|arc| (arc, view)),
     )
-    .ok()
-    .map(|arc| (arc, view)))
 }
 
 /// The center of `A(x² + y²) + Dx + Ey + F = 0`, or `None` for other curves.
@@ -1016,6 +1029,38 @@ mod tests {
     }
 
     use crate::reservation::{with_refused_layout, with_refused_reservation};
+
+    /// An invalid circle declines the chart. A refused owner interrupts
+    /// measurement and a second attempt must recover the same quadrant.
+    #[test]
+    fn measurement_arc_storage() {
+        let p = CurvePoint2::from_values;
+        let arc = quadrant(false);
+        let (failure, layout) = crate::test_allocation::try_refuse(None, 0, || arc.reversed());
+        assert!(matches!(
+            failure,
+            Err(hypercurve::CurveError::StorageUnavailable)
+        ));
+        assert!(layout.is_some());
+        let run = || measurement_arc(p(1, 0), p(0, 1), p(0, 0), false);
+        assert!(matches!(
+            crate::test_allocation::refuse(layout, 0, run),
+            Err(GeometryError::PlanarCurveConstruction(
+                hypercurve::CurveError::StorageUnavailable
+            ))
+        ));
+        assert_eq!(run().unwrap().unwrap(), arc);
+        assert!(
+            measurement_arc(p(0, 0), p(0, 1), p(0, 0), false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            measurement_arc(p(1, 0), p(0, 2), p(0, 0), false)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     /// Positive unit quadrant sweep. Reversing both traversal and endpoints
     /// changes the sign of every moment on the same selected quarter.

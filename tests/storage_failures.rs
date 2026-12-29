@@ -3086,3 +3086,65 @@ fn curve_string_contact_dispatch() {
         }
     }
 }
+
+/// A first offset needs a supporting chord and a signed displacement.
+/// Refuse each independently. A subsequent reversal must share both
+/// owners, even for a nonunit distance whose negation can allocate.
+#[test]
+fn line_offset_owners_and_reversal() {
+    use hypercurve::{LineSeg2, Point2, Real};
+    let p = Point2::from_values;
+    for skip in [0, 1] {
+        let line = LineSeg2::try_new(p(0, 0), p(6, 0)).unwrap();
+        let zero = Real::zero();
+        assert!(matches!(
+            refuse(None, skip, || line.offset_left(zero)),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert_eq!(line.offset_left(Real::zero()).unwrap(), line);
+        let offset = line.offset_left(Real::from(3)).unwrap();
+        let (rev, request) = test_allocation::try_refuse(None, 0, || offset.reversed());
+        assert_eq!(request, None);
+        assert_eq!(rev.start(), &p(6, 3));
+        assert_eq!(rev.end(), &p(0, 3));
+        assert_eq!(rev.reversed(), offset);
+        let moved = rev.offset_left(Real::from(2)).unwrap();
+        assert_eq!(moved.start(), &p(6, 1));
+        assert_eq!(moved.end(), &p(0, 1));
+        assert_eq!(moved.reversed().offset_left(Real::from(-1)).unwrap(), line);
+    }
+}
+
+/// A reversed quarter circle needs a fresh directed facts owner. Refuse
+/// that allocation before any cache is seeded, then consume both directions.
+#[test]
+fn arc_reversal_storage_is_retryable() {
+    use hypercurve::{
+        CircularArc2, Curve2, CurveFamily2, CurveOperation2, ExactCurveError, Point2, Segment2,
+    };
+    let p = Point2::from_values;
+    let arc = CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap();
+    let (failure, layout) = test_allocation::try_refuse(None, 0, || arc.reversed());
+    assert!(matches!(failure, Err(CurveError::StorageUnavailable)));
+    assert!(layout.is_some());
+    let edge = Segment2::Arc(arc.clone());
+    assert!(matches!(
+        refuse(layout, 0, || edge.reversed()),
+        Err(CurveError::StorageUnavailable)
+    ));
+    let curve = Curve2::from(arc.clone());
+    assert!(
+        matches!(refuse(layout,0,||curve.reversed()),Err(ExactCurveError::Blocked(b))
+        if b.reason()==UncertaintyReason::StorageUnavailable && b.operation()==CurveOperation2::Reversal
+        && b.family()==Some(CurveFamily2::CircularArc))
+    );
+    let rev = arc.reversed().unwrap();
+    assert!(rev.is_clockwise());
+    assert_eq!(rev.start(), arc.end());
+    assert_eq!(rev.end(), arc.start());
+    assert_eq!(rev.reversed().unwrap(), arc);
+    assert_eq!(edge.reversed().unwrap(), Segment2::Arc(rev));
+    let retry = curve.reversed().unwrap();
+    assert_eq!(retry.start(), curve.end());
+    assert_eq!(retry.end(), curve.start());
+}

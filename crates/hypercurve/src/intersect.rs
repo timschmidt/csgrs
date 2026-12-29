@@ -2947,7 +2947,8 @@ mod tests {
                     Real::one(),
                     clockwise,
                     None,
-                );
+                )
+                .unwrap();
                 for reversed in [false, true] {
                     let line = LineSeg2::try_new(outside.clone(), endpoint_first.clone()).unwrap();
                     let line = if reversed { line.reversed() } else { line };

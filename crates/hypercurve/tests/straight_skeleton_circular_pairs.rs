@@ -54,7 +54,7 @@ fn chord_and_arc_predict_the_contact_of_both_junctions() {
         let chord = Segment2::Line(LineSeg2::try_new(b.clone(), a.clone()).unwrap());
         for edges in [
             vec![arc.clone(), chord.clone()],
-            vec![chord.reversed(), arc.reversed()],
+            vec![chord.reversed().unwrap(), arc.reversed().unwrap()],
         ] {
             let contour = Contour2::try_new(edges).unwrap();
             let query = || {
@@ -130,7 +130,10 @@ fn two_arc_skeleton_selects_the_terminal_side_of_each_circle() {
         ];
         for segments in [
             arcs.to_vec(),
-            arcs.iter().rev().map(Segment2::reversed).collect(),
+            arcs.iter()
+                .rev()
+                .map(|segment| segment.reversed().unwrap())
+                .collect(),
         ] {
             let contour = Contour2::try_new(segments).unwrap();
             let evidence = contour.straight_skeleton().unwrap();
@@ -326,7 +329,11 @@ fn shrinking_caps_finish_at_the_certified_terminal_ridge() {
         ];
         for segments in [
             edges.to_vec(),
-            edges.iter().rev().map(Segment2::reversed).collect(),
+            edges
+                .iter()
+                .rev()
+                .map(|segment| segment.reversed().unwrap())
+                .collect(),
         ] {
             let contour = Contour2::try_new(segments).unwrap();
             let evidence = contour.straight_skeleton().unwrap();
@@ -449,7 +456,11 @@ fn smooth_circle_cover_is_independent_of_arc_subdivision() {
         let segments: Vec<_> = arcs.into_iter().map(Segment2::Arc).collect();
         for ring in [
             segments.clone(),
-            segments.iter().rev().map(Segment2::reversed).collect(),
+            segments
+                .iter()
+                .rev()
+                .map(|segment| segment.reversed().unwrap())
+                .collect(),
         ] {
             let contour = Contour2::try_new(ring).unwrap();
             let evidence = contour.straight_skeleton().unwrap();

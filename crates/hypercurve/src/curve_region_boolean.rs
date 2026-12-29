@@ -6479,7 +6479,7 @@ fn compact_retained_line_fragment(
     let line = image.fragment_between_after_distinct_endpoints(
         start_point,
         end_point,
-        image.fragment_support(),
+        image.fragment_support()?,
     );
     Ok(Some(BezierSplitFragment2::Materialized {
         start: start.clone(),
@@ -6605,7 +6605,7 @@ fn compact_retained_circular_fragment(
             circular_conic.radius_squared.clone(),
             source_arc.is_clockwise(),
             None,
-        );
+        )?;
         if !matches!(
             crate::arc_bezier::classify_sweep_with_policy(&selected, strict),
             Ok(Classification::Decided(

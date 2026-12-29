@@ -1,15 +1,15 @@
 //! Line and circular-arc segment primitives.
 
 use hyperreal::{Real, RealSign, ZeroKnowledge};
-use std::{
-    sync::Arc,
-    sync::{Mutex, OnceLock},
-};
+use once_cell::sync::OnceCell;
+use std::sync::{Mutex, OnceLock};
+use triomphe::Arc;
 
 use crate::classify::{
     LineSide, classify_oriented_line, compare_reals, in_closed_unit_interval, is_zero,
 };
 use crate::policy::resolve_certified_operation;
+use crate::storage;
 use crate::{
     Classification, CurveContext, CurveError, CurveOutcome, CurveResult, ParamRange, Point2,
 };
@@ -31,12 +31,15 @@ pub struct LineSeg2 {
     /// A construction or scalar proof established positive length. An unset flag leaves the question open.
     endpoints_decided_distinct: bool,
     /// Original supporting endpoints, initialized on the first request for fragment support.
-    support: OnceLock<Arc<LineSupport2>>,
+    support: OnceCell<Arc<LineSupport2>>,
     /// The segment inherited a supporting line through restriction or proof transport.
     has_retained_support: bool,
     /// The fragment runs against the orientation of its retained support.
     support_direction_reversed: bool,
-    /// Directed source and cumulative left displacement used to compare parallel supports.
+    /// Whether traversal opposes the chord used to measure the offset.
+    /// A new trim support may already face the current direction.
+    offset_direction_reversed: bool,
+    /// Source chord and displacement in its fixed left-normal frame.
     offset_provenance: Option<Arc<LineOffsetProvenance2>>,
 }
 
@@ -70,8 +73,8 @@ struct LineOffsetProvenance2 {
 
 /// Create a support slot for a new segment, optionally seeded with the supplied source
 /// chord.
-fn line_support_cell(support: Option<Arc<LineSupport2>>) -> OnceLock<Arc<LineSupport2>> {
-    let cell = OnceLock::new();
+fn line_support_cell(support: Option<Arc<LineSupport2>>) -> OnceCell<Arc<LineSupport2>> {
+    let cell = OnceCell::new();
     if let Some(support) = support {
         let _ = cell.set(support);
     }
@@ -134,9 +137,10 @@ impl LineSeg2 {
             start,
             end,
             endpoints_decided_distinct,
-            support: OnceLock::new(),
+            support: OnceCell::new(),
             has_retained_support: false,
             support_direction_reversed: false,
+            offset_direction_reversed: false,
             offset_provenance: None,
         })
     }
@@ -147,9 +151,10 @@ impl LineSeg2 {
             start,
             end,
             endpoints_decided_distinct: false,
-            support: OnceLock::new(),
+            support: OnceCell::new(),
             has_retained_support: false,
             support_direction_reversed: false,
+            offset_direction_reversed: false,
             offset_provenance: None,
         }
     }
@@ -225,6 +230,7 @@ impl LineSeg2 {
             support: line_support_cell(self.support.get().cloned()),
             has_retained_support: self.has_retained_support,
             support_direction_reversed: self.support_direction_reversed,
+            offset_direction_reversed: self.offset_direction_reversed,
             offset_provenance: self.offset_provenance.clone(),
             ..validated
         })
@@ -297,6 +303,7 @@ impl LineSeg2 {
             support: line_support_cell(Some(support)),
             has_retained_support: true,
             support_direction_reversed: self.support_direction_reversed,
+            offset_direction_reversed: self.offset_direction_reversed,
             offset_provenance: self.offset_provenance.clone(),
         }
     }
@@ -319,25 +326,26 @@ impl LineSeg2 {
         Ok(Self {
             endpoints_decided_distinct: source.endpoints_decided_distinct
                 || validated.endpoints_decided_distinct,
-            support: line_support_cell(Some(source.fragment_support())),
+            support: line_support_cell(Some(source.fragment_support()?)),
             has_retained_support: true,
             support_direction_reversed: source.support_direction_reversed,
+            offset_direction_reversed: source.offset_direction_reversed,
             offset_provenance: source.offset_provenance.clone(),
             ..validated
         })
     }
 
-    /// Share the supporting chord across restrictions, initializing it from the current
-    /// endpoints on first use.
-    pub(crate) fn fragment_support(&self) -> Arc<LineSupport2> {
+    /// Share a chord across restrictions. A failed first allocation returns
+    /// storage failure and leaves the slot empty for the next attempt.
+    pub(crate) fn fragment_support(&self) -> CurveResult<Arc<LineSupport2>> {
         self.support
-            .get_or_init(|| {
-                Arc::new(LineSupport2 {
+            .get_or_try_init(|| {
+                storage::share(LineSupport2 {
                     start: self.start.clone(),
                     end: self.end.clone(),
                 })
             })
-            .clone()
+            .cloned()
     }
 
     /// Try to prove strict separation by projecting two trims of the same retained support
@@ -373,19 +381,21 @@ impl LineSeg2 {
 
     /// Keep the original endpoints, traversal and trim support. A first offset
     /// also establishes the zero baseline for comparing later parallel supports.
-    pub(crate) fn zero_offset_after_distinct_endpoints(&self) -> Self {
-        let provenance = self
-            .offset_provenance
-            .clone()
-            .unwrap_or_else(|| Arc::new(self.parallel_provenance(Real::zero())));
-        Self {
+    pub(crate) fn zero_offset_after_distinct_endpoints(&self) -> CurveResult<Self> {
+        // On a cold source the first parallel initializes the trim chord.
+        // Clone afterwards so both lines can reuse that same owner.
+        let history = match &self.offset_provenance {
+            Some(history) => history.clone(),
+            None => self.parallel_provenance(Real::zero())?,
+        };
+        Ok(Self {
             endpoints_decided_distinct: true,
-            offset_provenance: Some(provenance),
+            offset_provenance: Some(history),
             ..self.clone()
-        }
+        })
     }
 
-    /// Attach the directed parallel construction to its translated finite endpoints.
+    /// Validate the translated endpoints before retaining their offset history.
     pub(crate) fn offset_between(
         &self,
         start: Point2,
@@ -393,36 +403,43 @@ impl LineSeg2 {
         distance: Real,
     ) -> CurveResult<Self> {
         let mut offset = Self::try_new(start, end)?;
-        offset.offset_provenance = Some(Arc::new(self.parallel_provenance(distance)));
+        offset.offset_provenance = Some(self.parallel_provenance(distance)?);
+        offset.offset_direction_reversed = self.offset_direction_reversed;
         Ok(offset)
     }
 
-    /// Express the new distance in the orientation of the first parallel construction.
-    fn parallel_provenance(&self, distance: Real) -> LineOffsetProvenance2 {
-        match self.offset_provenance.as_ref() {
+    /// Keep the original chord even across traversal changes. A positive
+    /// step moves left of traversal, hence right of a reversed source.
+    /// Publish the frame and displacement only after both owners exist.
+    fn parallel_provenance(&self, distance: Real) -> CurveResult<Arc<LineOffsetProvenance2>> {
+        let (source, left_distance) = match &self.offset_provenance {
             None => {
-                let source = self.fragment_support();
-                // A retained support may oppose this fragment's traversal.
-                // Orient the first offset's source with the fragment, so each
-                // later left-distance addition keeps that same convention.
-                let source = if self.has_retained_support && self.support_direction_reversed {
-                    Arc::new(LineSupport2 {
+                let source = self.fragment_support()?;
+                // Orient the first frame with traversal, including a first
+                // offset of a reversed trim. All later steps reuse this frame.
+                let source = if self.support_direction_reversed {
+                    storage::share(LineSupport2 {
                         start: source.end.clone(),
                         end: source.start.clone(),
-                    })
+                    })?
                 } else {
                     source
                 };
-                LineOffsetProvenance2 {
-                    source,
-                    left_distance: distance,
-                }
+                (source, distance)
             }
-            Some(provenance) => LineOffsetProvenance2 {
-                source: provenance.source.clone(),
-                left_distance: &provenance.left_distance + &distance,
-            },
-        }
+            Some(previous) => {
+                let total = if self.offset_direction_reversed {
+                    &previous.left_distance - &distance
+                } else {
+                    &previous.left_distance + &distance
+                };
+                (previous.source.clone(), total)
+            }
+        };
+        storage::share(LineOffsetProvenance2 {
+            source,
+            left_distance,
+        })
     }
 
     /// Compare accumulated displacements on a common source, correcting for opposite
@@ -488,11 +505,12 @@ impl LineSeg2 {
             .then(|| self.support.get())
             .flatten()
             .map(|support| {
-                Arc::new(LineSupport2 {
+                storage::share(LineSupport2 {
                     start: map(&support.start),
                     end: map(&support.end),
                 })
-            });
+            })
+            .transpose()?;
         Ok(Self {
             start,
             end,
@@ -501,6 +519,7 @@ impl LineSeg2 {
             has_retained_support: self.has_retained_support,
             support_direction_reversed: self.support_direction_reversed,
             // An arbitrary point map need not preserve signed offset distance.
+            offset_direction_reversed: false,
             offset_provenance: None,
         })
     }
@@ -527,39 +546,19 @@ impl LineSeg2 {
         )
     }
 
-    /// Returns this segment with traversal direction reversed.
+    /// Swap endpoints without allocating or recomputing a normal. Keep
+    /// inherited trim support and the original signed offset history.
+    /// A lazy support built from the old endpoints has the wrong order
+    /// for the new traversal and is discarded.
     pub fn reversed(&self) -> Self {
-        let offset_provenance = self.offset_provenance.as_ref().map(|provenance| {
-            Arc::new(LineOffsetProvenance2 {
-                source: Arc::new(LineSupport2 {
-                    start: provenance.source.end.clone(),
-                    end: provenance.source.start.clone(),
-                }),
-                left_distance: -provenance.left_distance.clone(),
-            })
-        });
-        Self {
-            start: self.end.clone(),
-            end: self.start.clone(),
-            endpoints_decided_distinct: self.endpoints_decided_distinct,
-            support: line_support_cell(
-                self.has_retained_support
-                    .then(|| self.support.get().cloned())
-                    .flatten(),
-            ),
-            has_retained_support: self.has_retained_support,
-            support_direction_reversed: self.has_retained_support
-                && !self.support_direction_reversed,
-            offset_provenance,
-        }
+        self.clone().into_reversed()
     }
 
-    /// Reverse owned test geometry in place when possible and transport any directed
-    /// offset relation.
-    #[cfg(test)]
+    /// Reverse traversal relative to both the trim chord and the offset
+    /// source, which need not have the same orientation.
     pub(crate) fn into_reversed(mut self) -> Self {
         if self.offset_provenance.is_some() {
-            return self.reversed();
+            self.offset_direction_reversed = !self.offset_direction_reversed;
         }
         std::mem::swap(&mut self.start, &mut self.end);
         if self.has_retained_support {
@@ -808,7 +807,8 @@ impl CircularArc2 {
     }
 
     /// Allocate shared storage from the supplied geometry, orientation and incidence
-    /// status. The caller owns validation.
+    /// status. The caller owns validation. A refused owner leaves no
+    /// directed arc or seeded cache.
     fn from_geometry(
         start: Point2,
         end: Point2,
@@ -817,9 +817,9 @@ impl CircularArc2 {
         endpoints_on_stored_circle: bool,
         clockwise: bool,
         source_bulge: Option<Real>,
-    ) -> Self {
-        Self {
-            retained_facts: Arc::new(CircularArcRetainedFacts2::new(
+    ) -> CurveResult<Self> {
+        Ok(Self {
+            retained_facts: storage::share(CircularArcRetainedFacts2::new(
                 start,
                 end,
                 center,
@@ -827,14 +827,15 @@ impl CircularArc2 {
                 endpoints_on_stored_circle,
                 clockwise,
                 source_bulge,
-            )),
-        }
+            ))?,
+        })
     }
 
     /// Construct a directed arc with the start radius as its supporting radius.
     /// A known zero start radius or a known mismatch with the end radius is an
     /// error. An undecided radial equality leaves endpoint incidence unverified.
     /// Coincident endpoints on a nonzero circle select a full turn.
+    /// Refused storage for the directed facts returns [`CurveError::StorageUnavailable`].
     pub fn try_from_center(
         start: Point2,
         end: Point2,
@@ -854,7 +855,7 @@ impl CircularArc2 {
             ZeroKnowledge::Unknown => false,
         };
 
-        Ok(Self::from_geometry(
+        Self::from_geometry(
             start,
             end,
             center,
@@ -862,7 +863,7 @@ impl CircularArc2 {
             endpoints_on_stored_circle,
             clockwise,
             None,
-        ))
+        )
     }
 
     /// Store an explicit squared radius without checking positivity or endpoint incidence.
@@ -873,7 +874,7 @@ impl CircularArc2 {
         radius_squared: Real,
         clockwise: bool,
         bulge: Option<Real>,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         Self::from_geometry(start, end, center, radius_squared, false, clockwise, bulge)
     }
 
@@ -886,7 +887,7 @@ impl CircularArc2 {
         radius_squared: Real,
         clockwise: bool,
         bulge: Option<Real>,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         Self::from_geometry(start, end, center, radius_squared, true, clockwise, bulge)
     }
 
@@ -899,11 +900,11 @@ impl CircularArc2 {
         radius_squared: Real,
         clockwise: bool,
         sweep_kind: crate::arc_bezier::ArcSweepKind,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         let arc =
-            Self::new_with_certified_radius(start, end, center, radius_squared, clockwise, None);
+            Self::new_with_certified_radius(start, end, center, radius_squared, clockwise, None)?;
         arc.retained_facts.sweep_kind.seed_certified(sweep_kind);
-        arc
+        Ok(arc)
     }
 
     /// Apply the center constructor’s radius checks and attach the supplied
@@ -925,8 +926,8 @@ impl CircularArc2 {
 
     /// Construct a directed arc from CAD bulge geometry. A positive bulge selects
     /// counterclockwise traversal. A negative bulge selects clockwise traversal.
-    /// A known zero chord, zero or undecided bulge sign, or failed center
-    /// construction returns a typed error.
+    /// A known zero chord, zero or undecided bulge sign, failed center
+    /// construction or refused arc owner returns a typed error.
     ///
     /// The formula keeps the center computation in rational operations:
     /// `center = midpoint + left_perp(chord) * ((1 - b^2) / (4b))`.
@@ -1900,7 +1901,7 @@ impl CircularArc2 {
             self.radius_squared(),
             self.is_clockwise(),
             None,
-        )
+        )?
         .with_retained_circular_conic(self.retained_circular_conic().cloned());
         let _ =
             fragment
@@ -2013,7 +2014,10 @@ impl CircularArc2 {
     /// Exchange the endpoints and toggle clockwise traversal along the same arc.
     /// A certified sweep class or positive angular magnitude applies in either
     /// direction. Rational charts and local parameters follow the new traversal.
-    pub fn reversed(&self) -> Self {
+    /// A refused facts owner returns [`CurveError::StorageUnavailable`]
+    /// without changing the source. Scalar negation of a retained CAD bulge
+    /// has its own allocation requirements.
+    pub fn reversed(&self) -> CurveResult<Self> {
         let reversed = Self::from_geometry(
             self.end().clone(),
             self.start().clone(),
@@ -2022,7 +2026,7 @@ impl CircularArc2 {
             self.endpoints_on_stored_circle_are_certified(),
             !self.is_clockwise(),
             self.bulge().map(|bulge| -bulge.clone()),
-        )
+        )?
         .with_retained_circular_conic(self.retained_circular_conic().cloned());
         if let Some(&kind) = self.retained_facts.sweep_kind.certified() {
             reversed.retained_facts.sweep_kind.seed_certified(kind);
@@ -2033,7 +2037,7 @@ impl CircularArc2 {
                 .directed_sweep_angle
                 .seed_certified(angle.clone());
         }
-        reversed
+        Ok(reversed)
     }
 }
 
@@ -2189,11 +2193,30 @@ impl Segment2 {
         }
     }
 
-    /// Returns this segment with traversal direction reversed.
-    pub fn reversed(&self) -> Self {
+    /// Structural equality against the opposite traversal, without creating
+    /// a fresh arc cache for a comparison. Include the signed source bulge
+    /// just as in [`CircularArc2`] equality.
+    pub(crate) fn is_reverse_of(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Line(a), Self::Line(b)) => a == &b.reversed(),
+            (Self::Arc(a), Self::Arc(b)) => {
+                a.start() == b.end()
+                    && a.end() == b.start()
+                    && a.center() == b.center()
+                    && a.radius_squared_ref() == b.radius_squared_ref()
+                    && a.is_clockwise() != b.is_clockwise()
+                    && a.bulge() == b.bulge().map(|value| -value.clone()).as_ref()
+            }
+            _ => false,
+        }
+    }
+
+    /// Reverse a line by sharing its evidence or an arc by building
+    /// directed facts. Propagate a refused arc allocation.
+    pub fn reversed(&self) -> CurveResult<Self> {
         match self {
-            Self::Line(line) => Self::Line(line.reversed()),
-            Self::Arc(arc) => Self::Arc(arc.reversed()),
+            Self::Line(line) => Ok(Self::Line(line.reversed())),
+            Self::Arc(arc) => arc.reversed().map(Self::Arc),
         }
     }
 }
@@ -2358,6 +2381,169 @@ mod policy_cache_tests {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Three translations, including a reversal and a zero step,
+    /// accumulate two distances in the source frame. Check dispatch
+    /// independently of rational cache hits on the individual operands.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn line_offset_frame_dispatch() {
+        use hyperreal::dispatch_trace;
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            for _ in 0..2 {
+                let source = LineSeg2::try_new(point(0, 0), point(6, 0)).unwrap();
+                let result = crate::evaluate_under(policy, || {
+                    dispatch_trace::reset();
+                    let chain = dispatch_trace::with_recording(|| {
+                        let start = source.offset_left(3.into()).unwrap();
+                        let back = start.reversed().offset_left(Real::zero()).unwrap();
+                        let next = back.offset_left(2.into()).unwrap();
+                        let last = next.reversed().offset_left((-1).into()).unwrap();
+                        (next, last)
+                    });
+                    let trace = dispatch_trace::take_trace();
+                    assert_eq!(trace.path_count("real", "add", "same-symbolic-basis"), 13);
+                    assert_eq!(trace.path_count("real", "sub", "same-symbolic-basis"), 13);
+                    assert_eq!(
+                        trace.path_count(
+                            "hyperlimit",
+                            "resolve_real_sign_direct",
+                            "structural-real-facts"
+                        ),
+                        3
+                    );
+                    chain
+                })
+                .certified()
+                .unwrap();
+                assert_eq!(result.0.start(), &point(6, 1));
+                assert_eq!(result.1, source);
+            }
+        }
+    }
+
+    /// A zero step on a cold source creates its supporting chord exactly
+    /// once. Restrictions of the result can reuse the source allocation.
+    #[test]
+    fn cold_zero_offset_shares_chord() {
+        let line = LineSeg2::try_new(point(0, 0), point(8, 0)).unwrap();
+        assert!(line.support.get().is_none());
+        let zero = line.offset_left(Real::zero()).unwrap();
+        assert!(Arc::ptr_eq(
+            line.support.get().unwrap(),
+            zero.support
+                .get()
+                .expect("a zero offset preserves the source chord")
+        ));
+    }
+
+    /// The first displacement fixes a left normal. A reversed trim can
+    /// later acquire its own chord in the opposite direction. Its trim
+    /// direction and displacement direction must then evolve independently.
+    #[test]
+    fn offset_history_after_reversed_restriction() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let line = LineSeg2::try_new(point(0, 0), point(8, 0)).unwrap();
+            let parallel = line.offset_left(3.into()).unwrap();
+            let cut = parallel
+                .fragment_between_with_certified_direction(point(6, 3), point(2, 3), true)
+                .unwrap();
+            let other = cut.reversed();
+            assert!(Arc::ptr_eq(
+                cut.offset_provenance.as_ref().unwrap(),
+                other.offset_provenance.as_ref().unwrap()
+            ));
+            for (edge, y, dx) in [(&cut, 1, -4), (&other, 5, 4)] {
+                let step = || edge.offset_left(2.into());
+                assert!(matches!(
+                    storage::interrupt_owner::<LineOffsetProvenance2, _>(0, None, step),
+                    Err(CurveError::StorageUnavailable)
+                ));
+                let moved = step().unwrap();
+                assert_eq!(moved.start().y(), &Real::from(y));
+                assert_eq!(moved.end().y(), &Real::from(y));
+                assert_eq!(moved.delta(), (Real::from(dx), Real::zero()));
+                let expected = line.offset_left(y.into()).unwrap();
+                assert_eq!(
+                    moved.retained_offset_relation(&expected, &policy),
+                    Some(RetainedLineRelation2::Coincident)
+                );
+                assert_eq!(
+                    moved.retained_offset_relation(&parallel, &policy),
+                    Some(RetainedLineRelation2::ParallelDistinct)
+                );
+                let back = moved.reversed().offset_left(2.into()).unwrap();
+                assert_eq!(
+                    back.retained_offset_relation(&parallel, &policy),
+                    Some(RetainedLineRelation2::Coincident)
+                );
+                assert_eq!(back.start(), edge.end());
+                assert_eq!(back.end(), edge.start());
+            }
+        }
+    }
+
+    /// Refusal before the first trim must leave the source cache retryable.
+    /// Neither a changed orientation nor a mapped support may lose its owner.
+    #[test]
+    fn line_chord_owner_retry() {
+        let line = LineSeg2::try_new(point(0, 0), point(8, 0)).unwrap();
+        let trim = || line.fragment_support();
+        assert!(matches!(
+            storage::interrupt_owner::<LineSupport2, _>(0, None, trim),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert!(line.support.get().is_none());
+        let cut = line
+            .fragment_between_after_distinct_endpoints(point(2, 0), point(6, 0), trim().unwrap())
+            .reversed();
+        let step = || cut.offset_left(3.into());
+        assert!(matches!(
+            storage::interrupt_owner::<LineSupport2, _>(0, None, step),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert_eq!(step().unwrap().start(), &point(6, -3));
+        let transform = || cut.map_points(|p| p.translated(Real::zero(), Real::one()));
+        assert!(matches!(
+            storage::interrupt_owner::<LineSupport2, _>(0, None, transform),
+            Err(CurveError::StorageUnavailable)
+        ));
+        let mapped = transform().unwrap();
+        assert_eq!(mapped.start(), &point(6, 1));
+        assert_eq!(
+            mapped.directed_support_delta(),
+            (Real::from(-8), Real::zero())
+        );
+    }
+
+    /// A cold construction and a reversal of a certified sweep both need
+    /// a facts owner. A refused later reversal cannot publish a partial link.
+    #[test]
+    fn arc_owner_link_retry() {
+        let build = || CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), false);
+        assert!(matches!(
+            storage::interrupt_owner::<CircularArcRetainedFacts2, _>(0, None, build),
+            Err(CurveError::StorageUnavailable)
+        ));
+        let arc = build().unwrap();
+        let chain = crate::CurveString2::try_new(vec![Segment2::Arc(arc.clone())]).unwrap();
+        let lead = crate::CurveString2::try_new(vec![Segment2::Line(
+            LineSeg2::try_new(point(-1, 1), point(0, 1)).unwrap(),
+        )])
+        .unwrap();
+        let link = || lead.link_connected_endpoints(&chain);
+        assert!(
+            matches!(storage::interrupt_owner::<CircularArcRetainedFacts2,_>(0,None,link),Err(crate::ExactCurveError::Blocked(b))
+            if b.operation()==crate::CurveOperation2::Construction && b.reason()==crate::UncertaintyReason::StorageUnavailable)
+        );
+        let retry = link().unwrap().unwrap();
+        assert_eq!(retry.start(), lead.start());
+        assert_eq!(retry.end(), chain.start());
+        assert_eq!(retry.segments()[1], Segment2::Arc(arc.reversed().unwrap()));
+    }
+
     /// Computing a parallel initializes the source's support cache. A
     /// cold copy still has the same defining chord, while a trim can
     /// have identical endpoints and a different retained chord.
@@ -2376,7 +2562,7 @@ mod policy_cache_tests {
         let full = source.fragment_between_after_distinct_endpoints(
             point(1, 0),
             point(3, 0),
-            source.fragment_support(),
+            source.fragment_support().unwrap(),
         );
         assert_eq!(source, full);
         assert_eq!(full, cold);
@@ -2386,7 +2572,7 @@ mod policy_cache_tests {
         let trim = parent.fragment_between_after_distinct_endpoints(
             point(1, 0),
             point(3, 0),
-            parent.fragment_support(),
+            parent.fragment_support().unwrap(),
         );
         assert_ne!(source, trim);
         assert_ne!(cold, trim);
@@ -2402,7 +2588,7 @@ mod policy_cache_tests {
         let fragment = source.fragment_between_after_distinct_endpoints(
             point(1, 0),
             point(3, 0),
-            source.fragment_support(),
+            source.fragment_support().unwrap(),
         );
         for line in [fragment.clone(), fragment.reversed()] {
             let Segment2::Line(identity) = Segment2::Line(line.clone()).offset_left(r!(0)).unwrap()
@@ -2435,7 +2621,7 @@ mod policy_cache_tests {
     fn zero_offset_retains_directed_arc_facts() {
         let arc =
             CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), false).unwrap();
-        for source in [arc.clone(), arc.reversed()] {
+        for source in [arc.clone(), arc.reversed().unwrap()] {
             let Segment2::Arc(identity) = Segment2::Arc(source.clone()).offset_left(r!(0)).unwrap()
             else {
                 panic!("expected a circular arc");
@@ -2473,7 +2659,8 @@ mod policy_cache_tests {
                 radius_squared,
                 false,
                 None,
-            );
+            )
+            .unwrap();
             assert_eq!(
                 arc.offset_left_with_policy(r!(0), &CurveContext::STRICT),
                 Err(error)
@@ -2491,7 +2678,8 @@ mod policy_cache_tests {
             r!(1) + crate::test_support::terminally_unresolved_zero(),
             false,
             None,
-        );
+        )
+        .unwrap();
         assert_eq!(
             arc.offset_left_with_policy(r!(0), &CurveContext::STRICT)
                 .unwrap(),
@@ -2518,7 +2706,8 @@ mod policy_cache_tests {
             r!(1) + crate::test_support::terminally_unresolved_zero(),
             false,
             None,
-        );
+        )
+        .unwrap();
         let unchecked = CircularArc2::new_unchecked_with_radius(
             point(1, 0),
             end.clone(),
@@ -2526,7 +2715,8 @@ mod policy_cache_tests {
             r!(4),
             false,
             None,
-        );
+        )
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for (arc, expected) in [(&certified, true), (&unchecked, false)] {
                 let prepared = crate::prepared::PreparedCircularArc2::from_circular_arc(arc);
@@ -2558,7 +2748,8 @@ mod policy_cache_tests {
             r!(4),
             false,
             None,
-        );
+        )
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             assert!(matches!(
                 arc.rational_bezier_decomposition_raw(&policy),
@@ -2589,7 +2780,8 @@ mod policy_cache_tests {
             r!(1),
             false,
             None,
-        );
+        )
+        .unwrap();
         let delta = r!(1 / 1000000);
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let identity =
@@ -2620,7 +2812,7 @@ mod policy_cache_tests {
             let fragment = source.fragment_between_after_distinct_endpoints(
                 origin.translated(Real::one(), Real::zero()),
                 origin.translated(Real::from(3), Real::zero()),
-                source.fragment_support(),
+                source.fragment_support().unwrap(),
             );
             for reversed in [false, true] {
                 let fragment = if reversed {
@@ -2693,7 +2885,7 @@ mod policy_cache_tests {
                 offset.fragment_between_after_distinct_endpoints(
                     offset.point_at(quarter.clone()),
                     offset.point_at(&half + &quarter),
-                    offset.fragment_support(),
+                    offset.fragment_support().unwrap(),
                 )
             } else {
                 offset
@@ -2731,7 +2923,7 @@ mod policy_cache_tests {
         let cut = source.fragment_between_after_distinct_endpoints(
             point(1, 0),
             point(2, 0),
-            source.fragment_support(),
+            source.fragment_support().unwrap(),
         );
         let map = |p: &Point2| {
             Point2::new(
@@ -2742,8 +2934,8 @@ mod policy_cache_tests {
         let image = source.map_points(map).unwrap();
         let cut_image = cut.map_points(map).unwrap();
         assert!(!Arc::ptr_eq(
-            &image.fragment_support(),
-            &cut_image.fragment_support()
+            &image.fragment_support().unwrap(),
+            &cut_image.fragment_support().unwrap()
         ));
         for first in [&image, &image.reversed()] {
             for second in [&cut_image, &cut_image.reversed()] {
@@ -2790,7 +2982,7 @@ mod policy_cache_tests {
         for major in [false, true] {
             let arc = CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), major)
                 .unwrap();
-            for arc in [arc.clone(), arc.reversed()] {
+            for arc in [arc.clone(), arc.reversed().unwrap()] {
                 let prepared = crate::prepared::PreparedCircularArc2::from_circular_arc(&arc);
                 for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
                     policy.strict_predicate_pass(|| {
@@ -2840,11 +3032,16 @@ mod policy_cache_tests {
             radius.clone(),
             false,
             ArcSweepKind::Semicircle,
-        );
+        )
+        .unwrap();
         let unseeded =
-            CircularArc2::new_with_certified_radius(start, end, center, radius, false, None);
+            CircularArc2::new_with_certified_radius(start, end, center, radius, false, None)
+                .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            for arc in [source.reversed(), source.reversed().reversed()] {
+            for arc in [
+                source.reversed().unwrap(),
+                source.reversed().unwrap().reversed().unwrap(),
+            ] {
                 let charts = arc
                     .rational_bezier_decomposition_with_policy(&policy)
                     .unwrap();
@@ -2866,7 +3063,7 @@ mod policy_cache_tests {
             approximate.certainty,
             crate::CurveCertainty::Approximate512Consumed
         );
-        let reversed = unseeded.reversed();
+        let reversed = unseeded.reversed().unwrap();
         assert!(
             reversed
                 .directed_sweep_angle_with_policy(&CurveContext::STRICT)
@@ -2898,7 +3095,7 @@ mod policy_cache_tests {
                 .rational_bezier_decomposition_with_policy(&policy)
                 .unwrap();
             assert_eq!(charts.value.spans()[0].curve().end(), &point(0, -5));
-            let reversed = arc.reversed();
+            let reversed = arc.reversed().unwrap();
             assert_eq!(
                 reversed.retained_facts.directed_sweep_angle.certified(),
                 Some(angle)
@@ -2950,7 +3147,8 @@ mod policy_cache_tests {
             start.distance_squared(&center),
             false,
             None,
-        );
+        )
+        .unwrap();
         let half = r!(1 / 2);
 
         let Classification::Decided((first, _)) = arc

@@ -3443,3 +3443,113 @@ Results on this cut follow.
 Local evidence branch `rustdoc-string-storage-20261229` at
 `5237e4b877240e60cdadc78b4d90bb01435e7237` retains `docs/evidence/2026-12-29-string-storage`
 (82 files, 345,243 bytes, digest `d376a017bb53201ce07062eb728a9db9d5627b59710ee7843d307a9fbea40eca`).
+
+## Native reversal and offset history (29 December 2026)
+
+On `712a1ebda`, Linux aborted in six isolated allocation refusals.
+The first zero offset needed a 32-byte chord and 72-byte history.
+Reversing a line offset by three needed a 32-byte reversed chord,
+104-byte scalar negation and 72-byte replacement history. Reversing
+a unit quarter circle needed 352 bytes for directed facts. The
+probe refused one request per process. All six exited 134 on the
+parent and zero on the revision. The revised line reversal made
+no requests. The other three cases reported storage failure and
+succeeded on retry.
+
+Reviewed line restrictions, parallel supports, arc construction
+and reversal in `crates/hypercurve/src/segment.rs`, their quadratic
+images in `bezier.rs` and the affected consumers in Hypercurve,
+Hyperbrep and csgrs (P4, P6, P8–P10, P12–P20, P30, P35–P37).
+A line now retains the first directed offset chord and signed
+distance. Reversing toggles traversal relative to this chord.
+A later trim can acquire a different chord, so its direction
+is tracked separately. The first offset of a reversed restriction
+still orients the source to traversal. On a cold zero offset,
+copying the line too early lost the newly initialized shared
+chord. The new test failed on the intermediate implementation
+and passed after delaying the copy.
+
+A reversed arc needs new directed facts. Reserve those fallibly,
+carry certified sweep information and preserve the incident conic.
+Corner extensions retain the circle but change the sweep. Ring
+assembly now stops on a refused buffer or edge. The evolving
+skeleton and tensor measurement paths distinguish storage errors
+from invalid radii. A quadratic transports its line evidence or
+reports the failure. A proved point collapse under a singular
+affine map can still return the three transformed controls.
+The [migration](../MIGRATIONS.md#native-reversal-and-affine-line-evidence-2026-12-29)
+covers all three public return changes. Callers migrated directly.
+
+- The two policies gave the same certified endpoints as the
+  parent. On the segment from (0,0) to (6,0), offset left by
+  three, reverse, offset by zero then two, reverse and offset
+  by minus one. The reversed intermediate lies at y = 1 and
+  the final segment equals the input. The quarter circle
+  survives double reversal. Keeping the first frame changes
+  arithmetic dispatch. Same-basis additions fell from 14 to
+  13 and subtractions rose from 12 to 13. Three direct
+  structural sign resolutions remain. The regression checks
+  these counts. The archive includes rational counters.
+- For 128 warm debug iterations under each policy through
+  drop, line reversal fell from 256 allocations requesting
+  13,312 bytes to zero. Reversal followed by an offset fell
+  from 640 to 384 allocations and 49,152 to 34,816 bytes.
+  Arc reversal kept 128 allocations, each 344 bytes instead
+  of 352. All final live deltas were zero. These fixtures
+  establish neither throughput nor a general allocation bound.
+- A wider fillet selection passed 131 of 132 tests. Both
+  the parent and the native patch reported a false Boolean
+  `StorageUnavailable` when comparing a reversed spline fillet
+  with its reference region. Traced overlap ordering to the
+  parallel normal frame in
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/frames.rs`.
+  On this unit-weight line, the constant coordinate has an
+  empty derivative row.
+  The frame now embeds this zero directly in its selected
+  field. The dense constructor requires a nonempty axis.
+  Speed is already proved positive, so failure to store its
+  nonempty tensor must propagate. The new test in
+  `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+  failed before the repair. Under both policies it now refuses
+  the root row, retries, proves the denominators positive and
+  checks C = P + 2N and C − N for horizontal and vertical
+  lines. The original nonlinear fillet case passes including
+  the certified empty XOR.
+- Formatting and warning-denied Clippy passed for Hypercurve
+  and Hyperbrep with all features and targets and for the
+  selected csgrs library and tests. Before the frame repair,
+  82 focused debug and 194 optimized integration tests passed.
+  Two duplicate debug processes were interrupted after the
+  outstanding tests passed in release. Those runs had 99 of
+  101 unit and 21 of 22 fragment passes. Neither counted as
+  a completed debug suite.
+- After the frame repair, 27 selected debug tests and a
+  three-test debug run including the original failure passed,
+  as did 159 optimized units, 224 optimized integration tests,
+  61 WASI tests, 21 doctests, 74 Hyperbrep tests, 74 csgrs
+  tests in both debug and release and 22 SVG tests. Selections
+  overlap. Clean patch replay reproduced the allocation probes,
+  traces and counts.
+- Warning-denied default and all-feature public and private docs
+  passed for Hypercurve and Hyperbrep. Checked fields, links,
+  generated members and test JSON. The raw paired Hypercurve
+  inventory had 45 compiler `Eq::assert_fields_are_eq` entries.
+  The generated index passed. Expansion matched registration
+  across 12 binaries including 3,723 Hypercurve and 798 Hyperbrep
+  unit tests. All 1,275 block-local declarations had literal
+  docs. Of 104,732 parsed declarations, 102,903 had literal
+  docs, 1,826 used inner module docs and three included a README.
+  All 115 integration digests matched. Refreshed 66 interval
+  locations. Repository-wide manual review remains open.
+- A separate arc from (1,0) to (4,0) with bulge 7/11 reverses
+  twice correctly. Refusing the first allocation during reversal
+  still aborts at 104 bytes. Negating just the cloned bulge
+  independently reproduces the abort. Track this in Hyperreal
+  alongside the earlier scalar failures. Signed bulge comparison,
+  initial quadratic line promotion and tangent contact storage
+  also need follow-up. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived logs. No new CORE run or full CI.
+
+Local evidence branch `rustdoc-reversal-20261229` at
+`93ddbb8c2df1a9e22073062f4534e425b6b2ff8b` retains `docs/evidence/2026-12-29-reversal`
+(218 files, 819,738 bytes, digest `c93cab069277162077fdc399c804eb57c7a6083e4a5e9933be5a7fd8b1263e40`).

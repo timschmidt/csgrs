@@ -664,14 +664,17 @@ fn skeleton_queries_validate_stored_circle_incidence() {
         r(1) + crate::test_support::terminally_unresolved_zero(),
     ] {
         let arc = |a, b| {
-            Segment2::Arc(CircularArc2::new_unchecked_with_radius(
-                Point2::new(r(a), r(0)),
-                Point2::new(r(b), r(0)),
-                Point2::new(r(0), r(0)),
-                radius_squared.clone(),
-                false,
-                None,
-            ))
+            Segment2::Arc(
+                CircularArc2::new_unchecked_with_radius(
+                    Point2::new(r(a), r(0)),
+                    Point2::new(r(b), r(0)),
+                    Point2::new(r(0), r(0)),
+                    radius_squared.clone(),
+                    false,
+                    None,
+                )
+                .unwrap(),
+            )
         };
         let source = Contour2::try_new(vec![arc(1, -1), arc(-1, 1)]).unwrap();
         let errors = [
@@ -946,7 +949,11 @@ fn detached_disk_collapse_counts_each_wavefront_time_once() {
             ));
             start = end;
         }
-        let reversed = segments.iter().rev().map(Segment2::reversed).collect();
+        let reversed = segments
+            .iter()
+            .rev()
+            .map(|segment| segment.reversed().unwrap())
+            .collect();
         for edges in [segments, reversed] {
             let contour = Contour2::try_new(edges).unwrap();
             for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2200,9 +2207,10 @@ fn smooth_disk_recognition_reuses_proved_endpoint_incidence() {
             CircularArc2::try_from_center(right.clone(), left.clone(), center.clone(), false)
                 .unwrap(),
         ),
-        Segment2::Arc(CircularArc2::new_unchecked_with_radius(
-            left, right, center, squared, false, None,
-        )),
+        Segment2::Arc(
+            CircularArc2::new_unchecked_with_radius(left, right, center, squared, false, None)
+                .unwrap(),
+        ),
     ])
     .unwrap();
     let evidence = contour.straight_skeleton().unwrap();
@@ -2630,20 +2638,26 @@ fn active_circular_edge_validation_uses_its_finite_evolved_sweep() {
     };
     let time = (r(1) / r(4)).unwrap();
     let radial = ((r(3) * r(2).sqrt().unwrap()) / r(8)).unwrap();
-    assert!(
+    let inside = Point2::new(radial.clone(), radial);
+    let query = || {
         active_shape_preserving_edge_contains_point_at_time(
             &active,
             &records,
             &nodes,
             0,
-            &Point2::new(radial.clone(), radial),
+            &inside,
             &time,
             RealSign::Positive,
             &CurveContext::STRICT,
         )
-        .unwrap()
-        .unwrap()
-    );
+    };
+    assert!(matches!(
+        crate::storage::interrupt_owner::<crate::segment::CircularArcRetainedFacts2, _>(
+            0, None, query
+        ),
+        Err(crate::CurveError::StorageUnavailable)
+    ));
+    assert!(query().unwrap().unwrap());
     assert!(
         !active_shape_preserving_edge_contains_point_at_time(
             &active,

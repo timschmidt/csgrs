@@ -233,7 +233,7 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
         .unwrap();
     for (arc, contains_contact) in [
         (native.clone(), true),
-        (native.reversed(), true),
+        (native.reversed().unwrap(), true),
         (quadratic_arc, true),
         (elevated_arc, true),
         (first, true),
@@ -300,7 +300,7 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
     let line = support.fragment_between_after_distinct_endpoints(
         center.translated(Real::one(), Real::from(-1)),
         center.translated(Real::one(), Real::one()),
-        support.fragment_support(),
+        support.fragment_support().unwrap(),
     );
     let source = crate::QuadraticBezier2::from_line_segment(
         LineSeg2::try_new(

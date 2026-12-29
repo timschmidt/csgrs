@@ -1343,6 +1343,33 @@ pub(super) fn exact_corner_arc_radius(
         .map_err(|cause| ExactCurveError::invalid(operation, family, cause.into()))
 }
 
+/// Continue the previous arc to a certified contact or start the next
+/// arc there. Preserve the directed circle and its incident conic. The
+/// new sweep cannot inherit the original bulge or angular caches.
+fn extended_corner_arc(
+    arc: &CircularArc2,
+    point: &Point2,
+    previous: bool,
+    operation: CurveOperation2,
+    family: CurveFamily2,
+) -> ExactCurveResult<CircularArc2> {
+    let (start, end) = if previous {
+        (arc.start(), point)
+    } else {
+        (point, arc.end())
+    };
+    let extended = CircularArc2::new_with_certified_radius(
+        start.clone(),
+        end.clone(),
+        arc.center().clone(),
+        arc.radius_squared(),
+        arc.is_clockwise(),
+        None,
+    )
+    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?;
+    Ok(extended.with_retained_circular_conic(arc.retained_circular_conic().cloned()))
+}
+
 /// Check that extending to the proposed on-circle point in the existing sweep direction
 /// passes through the old junction.
 pub(super) fn arc_extension_contains_corner(
@@ -1353,26 +1380,7 @@ pub(super) fn arc_extension_contains_corner(
     family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<bool> {
-    let extended = if previous {
-        CircularArc2::new_with_certified_radius(
-            arc.start().clone(),
-            point.clone(),
-            arc.center().clone(),
-            arc.radius_squared(),
-            arc.is_clockwise(),
-            None,
-        )
-    } else {
-        CircularArc2::new_with_certified_radius(
-            point.clone(),
-            arc.end().clone(),
-            arc.center().clone(),
-            arc.radius_squared(),
-            arc.is_clockwise(),
-            None,
-        )
-    };
-    let extended = extended.with_retained_circular_conic(arc.retained_circular_conic().cloned());
+    let extended = extended_corner_arc(arc, point, previous, operation, family)?;
     let retained_corner = if previous { arc.end() } else { arc.start() };
     match extended.contains_sweep_point_with_policy(retained_corner, policy) {
         Classification::Decided(contains) => Ok(contains),
@@ -1862,8 +1870,11 @@ pub(super) fn materialize_corner_cut(
                         None,
                     )
                 };
-                let trimmed =
-                    trimmed.with_retained_circular_conic(arc.retained_circular_conic().cloned());
+                let trimmed = trimmed
+                    .map_err(|cause| {
+                        crate::ExactCurveError::invalid(operation, curve.family(), cause)
+                    })?
+                    .with_retained_circular_conic(arc.retained_circular_conic().cloned());
                 Ok(Curve2::from_geometry_with_lineage(
                     CurveGeometry2::CircularArc(trimmed),
                     lineage,
@@ -1933,49 +1944,11 @@ pub(super) fn materialize_corner_cut(
                     )
                 }))
             } else if let Some(CurveGeometry2::CircularArc(arc)) = curve.geometry() {
-                Ok(Curve2::from(if previous {
-                    CircularArc2::new_with_certified_radius(
-                        arc.start().clone(),
-                        point.clone(),
-                        arc.center().clone(),
-                        arc.radius_squared(),
-                        arc.is_clockwise(),
-                        None,
-                    )
-                    .with_retained_circular_conic(arc.retained_circular_conic().cloned())
-                } else {
-                    CircularArc2::new_with_certified_radius(
-                        point.clone(),
-                        arc.end().clone(),
-                        arc.center().clone(),
-                        arc.radius_squared(),
-                        arc.is_clockwise(),
-                        None,
-                    )
-                    .with_retained_circular_conic(arc.retained_circular_conic().cloned())
-                }))
+                extended_corner_arc(arc, point, previous, operation, curve.family())
+                    .map(Curve2::from)
             } else if let Some(arc) = retained_rational_arc_support(curve, operation, policy)? {
-                Ok(Curve2::from(if previous {
-                    CircularArc2::new_with_certified_radius(
-                        arc.start().clone(),
-                        point.clone(),
-                        arc.center().clone(),
-                        arc.radius_squared(),
-                        arc.is_clockwise(),
-                        None,
-                    )
-                    .with_retained_circular_conic(arc.retained_circular_conic().cloned())
-                } else {
-                    CircularArc2::new_with_certified_radius(
-                        point.clone(),
-                        arc.end().clone(),
-                        arc.center().clone(),
-                        arc.radius_squared(),
-                        arc.is_clockwise(),
-                        None,
-                    )
-                    .with_retained_circular_conic(arc.retained_circular_conic().cloned())
-                }))
+                extended_corner_arc(&arc, point, previous, operation, curve.family())
+                    .map(Curve2::from)
             } else if let Some(parameter) = cut.exact_parameter() {
                 let domain = curve.native_parameter_domain()?;
                 let (start, end) = if previous {
@@ -2083,6 +2056,33 @@ mod tests {
         after_denial, assert_same_point, point as p, sqrt_half_parameter,
         terminally_unresolved_zero,
     };
+
+    /// Require both directions of a quarter-circle extension to retain
+    /// the old junction inside the semicircle after an interrupted attempt.
+    #[test]
+    fn corner_arc_owner_retry() {
+        let arc = CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap();
+        for (previous, point) in [(true, p(-1, 0)), (false, p(0, -1))] {
+            let op = CurveOperation2::Chamfer;
+            let family = CurveFamily2::CircularArc;
+            let query = || {
+                arc_extension_contains_corner(
+                    &arc,
+                    &point,
+                    previous,
+                    op,
+                    family,
+                    &CurveContext::STRICT,
+                )
+            };
+            assert!(
+                matches!(crate::storage::interrupt_owner::<crate::segment::CircularArcRetainedFacts2,_>(0,None,query),
+                Err(ExactCurveError::Blocked(b)) if b.operation()==op && b.family()==Some(family)
+                    && b.reason()==UncertaintyReason::StorageUnavailable)
+            );
+            assert!(query().unwrap());
+        }
+    }
 
     /// The source is (2t, 2t²). Even a warm root image cannot satisfy a
     /// refused operation. The retry must give (√2, 1) on the source.

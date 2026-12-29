@@ -66,7 +66,7 @@ fn forty_analytic_capsules_keep_exact_contour_and_rebuilt_region_area() {
                         .segments()
                         .iter()
                         .rev()
-                        .map(Segment2::reversed)
+                        .map(|segment| segment.reversed().unwrap())
                         .collect(),
                 )
                 .unwrap();

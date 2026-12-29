@@ -514,7 +514,8 @@ mod tests {
             Real::from(4_i8),
             false,
             None,
-        );
+        )
+        .unwrap();
         let ring = Contour2::try_new(vec![
             Segment2::Arc(arc),
             Segment2::Line(crate::LineSeg2::try_new(b, a).unwrap()),

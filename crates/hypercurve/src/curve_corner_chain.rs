@@ -795,6 +795,7 @@ impl<'a> CurveCornerChain2<'a> {
                 support.is_clockwise(),
                 None,
             )
+            .map_err(|cause| crate::ExactCurveError::invalid(operation, family, cause))?
             .with_retained_circular_conic(support.retained_circular_conic().cloned());
             return Self::materialized_corner_arc_fragments(&arc, operation, policy);
         }
@@ -806,6 +807,7 @@ impl<'a> CurveCornerChain2<'a> {
             support.is_clockwise(),
             None,
         )
+        .map_err(|cause| crate::ExactCurveError::invalid(operation, family, cause))?
         .with_retained_circular_conic(support.retained_circular_conic().cloned());
         let decomposition = retained_corner_decision(
             circle
@@ -3296,7 +3298,10 @@ impl<'a> CurveCornerChain2<'a> {
                 radius * radius,
                 clockwise,
                 None,
-            );
+            )
+            .map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Fillet, CurveFamily2::CircularArc, cause)
+            })?;
             if let Some(arc) = deferred.source.retained_rational_arc() {
                 let (cut, source, replacement) = if deferred.arc_is_previous {
                     (
@@ -3363,6 +3368,9 @@ impl<'a> CurveCornerChain2<'a> {
                 deferred.source.support().is_clockwise(),
                 None,
             )
+            .map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Fillet, CurveFamily2::CircularArc, cause)
+            })?
             .with_retained_circular_conic(
                 deferred.source.support().retained_circular_conic().cloned(),
             );
@@ -3419,6 +3427,9 @@ impl<'a> CurveCornerChain2<'a> {
                 clockwise,
                 None,
             )
+            .map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Fillet, CurveFamily2::CircularArc, cause)
+            })?
             .with_retained_circular_conic(Some(circle));
             return Self::materialized_corner_arc_fragments(&arc, CurveOperation2::Fillet, policy);
         }
@@ -3466,7 +3477,10 @@ impl<'a> CurveCornerChain2<'a> {
                 radius * radius,
                 clockwise,
                 None,
-            );
+            )
+            .map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Fillet, CurveFamily2::CircularArc, cause)
+            })?;
             return Self::incident_circle_arc_fragments(
                 &support,
                 previous_cut.point.clone(),

@@ -99,7 +99,8 @@ impl Side {
     /// crossings, reject tied coordinates, and retain each intervening span
     /// whose midpoint is inside the outer contour and outside every hole.
     /// Emit oriented lines or circular arcs with the model edge IDs at their
-    /// endpoints. An empty slice contributes no section edges.
+    /// endpoints. An empty slice contributes no section edges. Propagate
+    /// failure to retain a reversed circular section before publishing the slice.
     pub(super) fn section(
         &self,
         frame: &Frame,
@@ -191,7 +192,7 @@ impl Side {
             };
             result.push(if self.reversed {
                 SectionEdge {
-                    segment: segment.reversed(),
+                    segment: segment.reversed().map_err(GeometryError::from)?,
                     start: *second,
                     end: *first,
                 }

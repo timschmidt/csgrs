@@ -588,7 +588,7 @@ fn shared_full_turn_seam_survives_raw_overlap_replay() {
     };
     let arc = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap();
     let a = Contour2::try_new(vec![Segment2::Arc(arc.clone())]).unwrap();
-    for other in [arc.clone(), arc.reversed()] {
+    for other in [arc.clone(), arc.reversed().unwrap()] {
         let b = Contour2::try_new(vec![Segment2::Arc(other)]).unwrap();
         let events = a.intersect_contour(&b).unwrap();
         assert!(matches!(events.events(), [ContourIntersection::Overlap(_)]));

@@ -548,13 +548,13 @@ impl CurveString2 {
     /// Removes adjacent exact reversed duplicate segment pairs.
     ///
     /// This is a structural de-duplication utility for authored backtracking,
-    /// not an overlap resolver: only `segment == next.reversed()` is removed.
+    /// not an overlap resolver: only a structural match to the reversed segment is removed.
     /// Same-support partial overlaps, same-direction repeats, and geometric
     /// coincidences with different segmentation remain intact for the
     /// arrangement pipeline. If every segment cancels, no empty `CurveString2`
     /// is materialized and the evidence carries an explicit boundary blocker.
     /// A refused segment stack returns [`UncertaintyReason::StorageUnavailable`]
-    /// before examining the first pair.
+    /// before examining the first pair. Comparison does not build a reversed arc.
     pub fn remove_adjacent_reversed_duplicates(&self) -> CurveResult<Classification<CurveString2>> {
         crate::policy::classify_result_with_work(|| {
             let mut retained = decided!(crate::storage::workspace(self.len()), Ok);
@@ -562,7 +562,7 @@ impl CurveString2 {
             for segment in self.segments.iter().cloned() {
                 if retained
                     .last()
-                    .is_some_and(|previous| previous == &segment.reversed())
+                    .is_some_and(|previous: &Segment2| previous.is_reverse_of(&segment))
                 {
                     retained.pop();
                 } else {
@@ -896,7 +896,7 @@ impl CurveString2 {
                 arc.radius_squared(),
                 arc.is_clockwise(),
                 None,
-            ),
+            )?,
             CurveStringEndpoint2::End => CircularArc2::new_unchecked_with_radius(
                 arc.start().clone(),
                 target_point,
@@ -904,7 +904,7 @@ impl CurveString2 {
                 arc.radius_squared(),
                 arc.is_clockwise(),
                 None,
-            ),
+            )?,
         };
 
         let retained_endpoint = match endpoint {
@@ -1716,10 +1716,10 @@ fn linked_curve_string(
         }
         CurveStringLinkKind2::FirstEndToSecondEnd => {
             segments.extend(first.segments().iter().cloned());
-            segments.extend(reversed_segments(second.segments()));
+            append_reversed(&mut segments, second.segments())?;
         }
         CurveStringLinkKind2::FirstStartToSecondStart => {
-            segments.extend(reversed_segments(first.segments()));
+            append_reversed(&mut segments, first.segments())?;
             segments.extend(second.segments().iter().cloned());
         }
         CurveStringLinkKind2::FirstStartToSecondEnd => {
@@ -1754,7 +1754,7 @@ fn connected_curve_string(
             (connector_start, connector_end)
         }
         CurveStringLinkKind2::FirstStartToSecondStart => {
-            segments.extend(reversed_segments(first.segments()));
+            append_reversed(&mut segments, first.segments())?;
             let connector_start = first.start().ok_or(CurveError::EmptyCurveString)?.clone();
             let connector_end = second.start().ok_or(CurveError::EmptyCurveString)?.clone();
             (connector_start, connector_end)
@@ -1776,7 +1776,7 @@ fn connected_curve_string(
             segments.extend(second.segments().iter().cloned());
         }
         CurveStringLinkKind2::FirstEndToSecondEnd => {
-            segments.extend(reversed_segments(second.segments()));
+            append_reversed(&mut segments, second.segments())?;
         }
         CurveStringLinkKind2::FirstStartToSecondStart => {
             segments.extend(second.segments().iter().cloned());
@@ -1789,12 +1789,17 @@ fn connected_curve_string(
     CurveString2::try_new(segments)
 }
 
-/// Reverse both segment order and each individual traversal so adjacent pieces still
-/// meet. The caller owns the destination, so reversing needs no staging vector.
-pub(crate) fn reversed_segments(
+/// Append the opposite traversal to a reserved output. Callers drop the
+/// unpublished destination if any arc cannot retain its directed facts.
+pub(crate) fn append_reversed(
+    output: &mut Vec<Segment2>,
     segments: &[Segment2],
-) -> impl ExactSizeIterator<Item = Segment2> + '_ {
-    segments.iter().rev().map(Segment2::reversed)
+) -> CurveResult<()> {
+    debug_assert!(output.capacity() - output.len() >= segments.len());
+    for segment in segments.iter().rev() {
+        output.push(segment.reversed()?);
+    }
+    Ok(())
 }
 
 /// Reuse per-segment bounds in the original traversal order. Scan scheduled or all

@@ -236,7 +236,7 @@ pub(crate) fn retained_native_fragment_segment(
                         arc.radius_squared_ref().clone(),
                         arc.is_clockwise() ^ *reversed,
                         None,
-                    )
+                    )?
                     .with_retained_circular_conic(arc.retained_circular_conic().cloned()),
                 ),
             }))

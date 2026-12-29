@@ -1999,7 +1999,7 @@ fn curve_path_from_contour(contour: &Contour2) -> Result<CurvePath2, Constructio
 /// traversal. A single circular arc can close around a disk. Reject empty
 /// input and a lone line. When reversing, reverse both the segment order
 /// and each traversal. Keep the input fill rule in either orientation.
-/// An undecided area or refused segment array stops the lift.
+/// An undecided area, refused segment array or failed arc reversal stops the lift.
 fn normalize_contour(
     contour: &Contour2,
     counterclockwise: bool,
@@ -2036,7 +2036,9 @@ fn normalize_contour(
     };
     if reverse {
         let mut segments = reserved_geometry_buffer(contour.segments().len())?;
-        segments.extend(contour.segments().iter().rev().map(Segment2::reversed));
+        for segment in contour.segments().iter().rev() {
+            segments.push(segment.reversed().map_err(GeometryError::from)?);
+        }
         Ok(
             Contour2::try_new_with_fill_rule(segments, contour.fill_rule())
                 .map_err(GeometryError::from)?,
@@ -9053,6 +9055,37 @@ mod tests {
                 builder.certify_void_shell_nesting(outer, &[inner]),
                 expected
             );
+        }
+    }
+
+    /// Fail each of two directed arc allocations while reorienting the
+    /// same half disk. Keep the planar cause and retry both directions.
+    #[test]
+    fn normalize_contour_reversal_storage() {
+        let contour = upper_half_disk(2);
+        let (failed, layout) =
+            crate::test_allocation::try_refuse(None, 0, || contour.segments()[0].reversed());
+        assert!(matches!(
+            failed,
+            Err(hypercurve::CurveError::StorageUnavailable)
+        ));
+        assert!(layout.is_some());
+        let clockwise = || normalize_contour(&contour, false);
+        let expected = clockwise().unwrap();
+        for skip in [0, 1] {
+            let result = crate::test_allocation::refuse(layout, skip, clockwise);
+            assert!(matches!(
+                result,
+                Err(ConstructionError::Build(BuildError::Geometry(
+                    GeometryError::PlanarCurveConstruction(
+                        hypercurve::CurveError::StorageUnavailable
+                    )
+                )))
+            ));
+            let retry = clockwise().unwrap();
+            assert_eq!(retry.segments(), expected.segments());
+            let restored = normalize_contour(&retry, true).unwrap();
+            assert_eq!(restored.segments(), contour.segments());
         }
     }
 

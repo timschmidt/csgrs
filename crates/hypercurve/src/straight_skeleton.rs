@@ -5907,7 +5907,8 @@ fn active_shape_preserving_edge_contains_point_at_time(
 }
 
 /// Test the finite line interval or directed circular sweep at the query time. A caller with
-/// established carrier incidence may omit the support residual.
+/// established carrier incidence may omit the support residual. A refused
+/// temporary arc owner stops the query with a storage error.
 #[allow(clippy::too_many_arguments)]
 fn active_shape_preserving_edge_contains_point_at_time_impl(
     active: &ActiveShapePreservingCycle2,
@@ -6005,9 +6006,10 @@ fn active_shape_preserving_edge_contains_point_at_time_impl(
             let arc =
                 match crate::CircularArc2::try_from_center(start, end, center.clone(), clockwise) {
                     Ok(arc) => arc,
-                    Err(_) => {
+                    Err(crate::CurveError::ZeroRadiusArc | crate::CurveError::RadiusMismatch) => {
                         return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
                     }
+                    Err(cause) => return Err(cause),
                 };
             Ok(match arc.contains_sweep_point_with_policy(point, policy) {
                 Classification::Decided(contains) => Ok(contains),

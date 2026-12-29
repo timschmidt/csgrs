@@ -145,7 +145,11 @@ fn notch(expanded: bool, reversed: bool) -> Contour2 {
         ]
     };
     if reversed {
-        segments = segments.iter().rev().map(Segment2::reversed).collect();
+        segments = segments
+            .iter()
+            .rev()
+            .map(|segment| segment.reversed().unwrap())
+            .collect();
     }
     Contour2::try_new(segments).unwrap()
 }

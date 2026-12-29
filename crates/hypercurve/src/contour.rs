@@ -1332,7 +1332,7 @@ fn same_reversed_segment_cycle(first: &[Segment2], second: &[Segment2]) -> bool 
     (0..len).any(|offset| {
         first.iter().enumerate().all(|(index, segment)| {
             let reversed_index = (offset + len - 1 - index) % len;
-            segment == &second[reversed_index].reversed()
+            segment.is_reverse_of(&second[reversed_index])
         })
     })
 }
@@ -1907,7 +1907,7 @@ mod tests {
                 .segments()
                 .iter()
                 .rev()
-                .map(Segment2::reversed)
+                .map(|segment| segment.reversed().unwrap())
                 .collect(),
         )
         .unwrap();

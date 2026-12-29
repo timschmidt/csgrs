@@ -131,7 +131,7 @@ impl Curve2 {
             arc.radius_squared(),
             arc.is_clockwise() ^ reversed,
             None,
-        )
+        )?
         .with_retained_circular_conic(arc.retained_circular_conic().cloned());
         Ok(Classification::Decided(Segment2::Arc(image)))
     }

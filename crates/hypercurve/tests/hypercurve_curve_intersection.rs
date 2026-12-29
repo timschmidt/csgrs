@@ -3196,7 +3196,7 @@ fn same_circle_overlap_preserves_the_separate_endpoint() {
 #[test]
 fn native_full_turn_shared_seam() {
     let circle = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap();
-    for other in [circle.clone(), circle.reversed()] {
+    for other in [circle.clone(), circle.reversed().unwrap()] {
         let hypercurve::ArcArcIntersection::Overlap {
             segment,
             a_range,

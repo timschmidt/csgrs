@@ -6,7 +6,8 @@
 //! split-then-classify structure, with explicit uncertainty for ordering or
 //! finite-preview cases that would otherwise create invalid graph topology.
 
-use std::{cmp::Ordering, sync::Arc};
+use std::cmp::Ordering;
+use triomphe::Arc;
 
 use hyperreal::Real;
 
@@ -450,7 +451,7 @@ fn append_segment_fragments(
     let unsplit_source_segment = markers.len() == 2;
     let line_support = match source_segment {
         Segment2::Line(line) if !unsplit_source_segment && !policy.is_edge_preview() => {
-            Some(line.fragment_support())
+            Some(line.fragment_support()?)
         }
         _ => None,
     };
@@ -589,7 +590,7 @@ fn radius_delta_is_zero(
 /// Check the storage and directed support proofs retained across line subdivision.
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use triomphe::Arc;
 
     use super::*;
     use crate::LineSeg2;
@@ -650,13 +651,13 @@ mod tests {
         let source = LineSeg2::try_new(point(0), point(6)).unwrap();
         let original_start = source.start().clone();
         let original_end = source.end().clone();
-        let first = source.fragment_support();
-        let second = source.fragment_support();
+        let first = source.fragment_support().unwrap();
+        let second = source.fragment_support().unwrap();
 
         assert!(Arc::ptr_eq(&first, &second));
 
         let reversed = source.into_reversed();
-        let reversed_support = reversed.fragment_support();
+        let reversed_support = reversed.fragment_support().unwrap();
         assert!(!Arc::ptr_eq(&first, &reversed_support));
         let fragment = reversed.fragment_between_after_distinct_endpoints(
             original_end.clone(),
@@ -675,7 +676,7 @@ mod tests {
     fn retained_support_interval_orders_vertical_reversed_fragments_from_endpoints() {
         let vertical_point = |y| Point2::new(Real::zero(), Real::from(y));
         let source = LineSeg2::try_new(vertical_point(0), vertical_point(6)).unwrap();
-        let support = source.fragment_support();
+        let support = source.fragment_support().unwrap();
         let first = source
             .fragment_between_after_distinct_endpoints(
                 vertical_point(0),

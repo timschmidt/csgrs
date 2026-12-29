@@ -5,7 +5,10 @@
 //! The `CurveRegion2` unary arrangement handles interior intersections, overlaps,
 //! winding, face selection, and material and hole roles.
 
-use crate::{Classification, CurveContext, Point2, Segment2, UncertaintyReason};
+use crate::{
+    Classification, CurveContext, CurveFamily2, CurveOperation2, ExactCurveError, ExactCurveResult,
+    Point2, Segment2, UncertaintyReason, storage,
+};
 
 /// Orders an unordered native edge soup into closed walks.
 ///
@@ -13,44 +16,59 @@ use crate::{Classification, CurveContext, Point2, Segment2, UncertaintyReason};
 /// only topology imposed by the input adapter: intersections away from source
 /// endpoints deliberately remain in the curves for the general arrangement
 /// kernel to split and regularize. A one-edge full circle is valid because its
-/// start and end incidences match one another.
+/// start and end incidences match one another. A refused walk buffer or
+/// reversed arc owner blocks construction without publishing any ring.
 pub(crate) fn assemble_unordered_segment_rings(
     segments: &[Segment2],
     policy: &CurveContext,
-) -> Result<Vec<Vec<Segment2>>, UncertaintyReason> {
-    validate_endpoint_degree_two(segments, policy)?;
+) -> ExactCurveResult<Vec<Vec<Segment2>>> {
+    let family = if segments.iter().any(|s| matches!(s, Segment2::Arc(_))) {
+        CurveFamily2::CircularArc
+    } else {
+        CurveFamily2::Line
+    };
+    let operation = CurveOperation2::Construction;
+    let blocked = |reason| ExactCurveError::blocked(operation, family, reason);
+    let error = |cause| ExactCurveError::invalid(operation, family, cause);
+    validate_endpoint_degree_two(segments, policy).map_err(blocked)?;
 
-    let mut used = vec![false; segments.len()];
+    let mut used =
+        ExactCurveError::decided_for(operation, family, storage::defaults::<bool>(segments.len()))?;
     let mut rings = Vec::new();
     while let Some(seed_index) = used.iter().position(|used| !*used) {
         let mut current = segments[seed_index].clone();
         let ring_start = current.start().clone();
-        let mut ring = vec![current.clone()];
+        let mut ring = Vec::new();
+        ExactCurveError::decided_for(operation, family, storage::push(&mut ring, current.clone()))?;
         used[seed_index] = true;
 
         loop {
             match exact_points_match(current.end(), &ring_start, policy) {
                 Classification::Decided(true) => break,
                 Classification::Decided(false) => {}
-                Classification::Uncertain(reason) => return Err(reason),
+                Classification::Uncertain(reason) => return Err(blocked(reason)),
             }
 
             let next = match unique_unused_incident_segment(current.end(), segments, &used, policy)
             {
                 Classification::Decided(Some(next)) => next,
-                Classification::Decided(None) => return Err(UncertaintyReason::Boundary),
-                Classification::Uncertain(reason) => return Err(reason),
+                Classification::Decided(None) => return Err(blocked(UncertaintyReason::Boundary)),
+                Classification::Uncertain(reason) => return Err(blocked(reason)),
             };
             used[next.segment_index] = true;
             current = if next.reversed {
-                segments[next.segment_index].reversed()
+                segments[next.segment_index].reversed().map_err(error)?
             } else {
                 segments[next.segment_index].clone()
             };
-            ring.push(current.clone());
+            ExactCurveError::decided_for(
+                operation,
+                family,
+                storage::push(&mut ring, current.clone()),
+            )?;
         }
 
-        rings.push(ring);
+        ExactCurveError::decided_for(operation, family, storage::push(&mut rings, ring))?;
     }
     Ok(rings)
 }
@@ -147,6 +165,36 @@ mod tests {
     use super::*;
     use crate::{CircularArc2, LineSeg2, segment::RetainedLineRelation2};
     use hyperreal::Real;
+
+    /// With two outgoing edges at the same junction the second must
+    /// reverse. Refused reversal and ring buffers must all be retryable.
+    #[test]
+    fn reversed_ring_owner_retry() {
+        let p = Point2::from_values;
+        let segments = [
+            Segment2::Line(LineSeg2::try_new(p(-1, 0), p(1, 0)).unwrap()),
+            Segment2::Arc(CircularArc2::try_from_center(p(-1, 0), p(1, 0), p(0, 0), true).unwrap()),
+        ];
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let run = || assemble_unordered_segment_rings(&segments, &policy);
+            for result in [
+                storage::refuse_workspace_for::<bool, _>(2, run),
+                storage::interrupt_growth::<Segment2, _>(0, None, run),
+                storage::interrupt_growth::<Vec<Segment2>, _>(0, None, run),
+                storage::interrupt_owner::<crate::segment::CircularArcRetainedFacts2, _>(
+                    0, None, run,
+                ),
+            ] {
+                assert!(matches!(result,Err(ExactCurveError::Blocked(b))
+                    if b.operation()==CurveOperation2::Construction && b.family()==Some(CurveFamily2::CircularArc)
+                    && b.reason()==UncertaintyReason::StorageUnavailable));
+            }
+            assert_eq!(
+                run().unwrap(),
+                [vec![segments[0].clone(), segments[1].reversed().unwrap()]]
+            );
+        }
+    }
 
     /// Both input orders of a chord and semicircle retain the signed CAD bulge and
     /// the offset chord's source displacement when a second offset consumes it.

@@ -31,8 +31,8 @@ fn upper_unit_arc() -> Segment2 {
 fn assert_distance(left: &Segment2, right: &Segment2, expected: &Real) {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for (left, right) in [(left, right), (right, left)] {
-            for left in [left.clone(), left.reversed()] {
-                for right in [right.clone(), right.reversed()] {
+            for left in [left.clone(), left.reversed().unwrap()] {
+                for right in [right.clone(), right.reversed().unwrap()] {
                     let measured = evaluate_under(policy, || left.distance_squared(&right));
                     assert_eq!(measured.certainty(), CurveCertainty::Certified);
                     let measured = measured.certified().unwrap().unwrap();
@@ -51,7 +51,7 @@ fn assert_distance(left: &Segment2, right: &Segment2, expected: &Real) {
 /// Check the exact point distance under each policy and both segment orientations.
 fn assert_point_distance(segment: &Segment2, point: &Point2, expected: &Real) {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        for segment in [segment.clone(), segment.reversed()] {
+        for segment in [segment.clone(), segment.reversed().unwrap()] {
             let measured = evaluate_under(policy, || segment.point_distance_squared(point));
             assert_eq!(measured.certainty(), CurveCertainty::Certified);
             assert_eq!(
@@ -452,14 +452,17 @@ fn metrics_reject_invalid_radius_before_geometric_shortcuts() {
         (1, CurveError::RadiusMismatch),
         (-1, CurveError::RadiusMismatch),
     ] {
-        let malformed = Segment2::Arc(CircularArc2::new_unchecked_with_radius(
-            p(1, 0),
-            p(0, 2),
-            center.clone(),
-            radius_squared.into(),
-            false,
-            None,
-        ));
+        let malformed = Segment2::Arc(
+            CircularArc2::new_unchecked_with_radius(
+                p(1, 0),
+                p(0, 2),
+                center.clone(),
+                radius_squared.into(),
+                false,
+                None,
+            )
+            .unwrap(),
+        );
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             evaluate_under(policy, || {
                 for result in [

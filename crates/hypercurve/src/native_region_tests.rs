@@ -412,7 +412,7 @@ fn native_boundary_global_fill_retains_winding_and_recursive_islands() {
                         .segments()
                         .iter()
                         .rev()
-                        .map(Segment2::reversed)
+                        .map(|segment| segment.reversed().unwrap())
                         .collect(),
                 )
                 .unwrap();
@@ -1080,7 +1080,7 @@ proptest! {
         ];
         for (index, segment) in segments.iter_mut().enumerate() {
             if reverse_mask & (1 << index) != 0 {
-                *segment = segment.reversed();
+                *segment = segment.reversed().unwrap();
             }
         }
         if order_variant == 1 {
@@ -1765,7 +1765,11 @@ fn native_arc_junctions_survive_simple_loop_normalization() {
                 .collect::<Vec<_>>();
             for segments in [
                 forward.clone(),
-                crate::curve_string::reversed_segments(&forward).collect(),
+                forward
+                    .iter()
+                    .rev()
+                    .map(|s| s.reversed().unwrap())
+                    .collect(),
             ] {
                 let contour =
                     Contour2::try_new_with_fill_rule(segments, FillRule::EvenOdd).unwrap();

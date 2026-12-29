@@ -1032,7 +1032,8 @@ pub(crate) mod tests {
             Real::one(),
             false,
             None,
-        );
+        )
+        .unwrap();
         let Classification::Decided(bounds) = Aabb2::from_arc(&arc).unwrap() else {
             panic!("the circle and both endpoints admit a finite enclosing box");
         };

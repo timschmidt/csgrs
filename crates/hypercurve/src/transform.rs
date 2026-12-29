@@ -400,7 +400,7 @@ impl CircularArc2 {
                 circle.radius_squared.clone(),
                 clockwise,
                 bulge,
-            )
+            )?
             .with_retained_circular_conic(Some(circle)));
         }
         Self::try_from_center_with_bulge(

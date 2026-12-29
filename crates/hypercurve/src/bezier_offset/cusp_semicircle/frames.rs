@@ -537,7 +537,9 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// keeping the center and unit normal in one field. Reconstructing their
     /// Cartesian coordinates separately loses this correlation and can turn
     /// a tangent contact into a large independent-root elimination.
-    /// A refused base radical row leaves the frame undecided.
+    /// An empty derivative row represents the zero component of a
+    /// horizontal or vertical tangent. A refused tensor or base radical
+    /// row blocks the import with a storage failure.
     fn recursive_parallel_normal_frame_authority(
         &self,
         policy: &CurveContext,
@@ -566,8 +568,12 @@ impl BezierAlgebraicCuspSemicircle2 {
             |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients);
         let root = bezier_parameter_root_representation(&center_parameter)?;
         let roots = decided!(crate::storage::singleton(root), Ok);
+        // Certification above proves positive speed, so the speed row
+        // is nonempty and its axis is valid.
         let Some(speed) = dense(&parallel_speed_squared_polynomial(differential)) else {
-            return Ok(Classification::Decided(None));
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
         };
         let Some(field) = decided!(
             RecursiveQuadraticField::base(roots, speed, decided!(recursive_unit_tensor(1), Ok)),
@@ -582,6 +588,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         let Some((center, support_center)) = decided!(
             optional_recursive_image((|| {
                 let value = |coefficients: &[Real]| {
+                    if coefficients.is_empty() {
+                        return field.constant(Real::zero());
+                    }
                     recursive_quadratic_rational_value(
                         base,
                         dense(coefficients).ok_or(UncertaintyReason::StorageUnavailable)?,

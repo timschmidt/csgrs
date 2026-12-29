@@ -2489,6 +2489,13 @@ fn build_native_coincident_arc_evidence(
                 first_arc.is_clockwise(),
                 None,
             )
+            .map_err(|cause| {
+                crate::ExactCurveError::invalid(
+                    CurveOperation2::Intersection,
+                    first.family(),
+                    cause,
+                )
+            })?
             .with_retained_circular_conic(first_arc.retained_circular_conic().cloned())
         };
         for (second_span_index, second_fragment) in second_fragments.iter().enumerate() {
@@ -2504,6 +2511,13 @@ fn build_native_coincident_arc_evidence(
                     second_arc.is_clockwise(),
                     None,
                 )
+                .map_err(|cause| {
+                    crate::ExactCurveError::invalid(
+                        CurveOperation2::Intersection,
+                        second.family(),
+                        cause,
+                    )
+                })?
                 .with_retained_circular_conic(second_arc.retained_circular_conic().cloned())
             };
             let relation = first_span
@@ -2813,6 +2827,9 @@ fn arc_span_indices_for_point(
             arc.is_clockwise(),
             None,
         )
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid(CurveOperation2::Intersection, curve.family(), cause)
+        })?
         .with_retained_circular_conic(arc.retained_circular_conic().cloned());
         match span.contains_sweep_point_with_policy(point, policy) {
             Classification::Decided(true) => indices.push(span_index),

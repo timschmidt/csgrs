@@ -608,6 +608,7 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
         false,
         None,
     )
+    .unwrap()
     .with_retained_circular_conic(Some(circle));
     let source = BezierSubcurve2::RationalQuadratic(
         arc.rational_bezier_decomposition().unwrap().spans()[0]

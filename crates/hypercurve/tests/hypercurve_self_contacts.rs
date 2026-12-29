@@ -203,7 +203,7 @@ fn two_edge_contacts_depend_on_the_sweep_and_the_cyclic_seam() {
     );
     let chord = line_segment(-1, 0, 1, 0);
     assert!(
-        Contour2::try_new(vec![arc.clone(), arc.reversed()])
+        Contour2::try_new(vec![arc.clone(), arc.reversed().unwrap()])
             .unwrap()
             .has_self_contacts()
             .unwrap()

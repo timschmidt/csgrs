@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native reversal and affine line evidence (2026-12-29)
+
+Handle the `CurveResult` from `CircularArc2::reversed`,
+`Segment2::reversed` and `QuadraticBezier2::transform_affine`.
+Propagate failure before publishing the surrounding chain. For
+example, use `let reversed = arc.reversed()?;` in a function that
+returns `CurveResult`. A reversed arc needs its own directed facts.
+A transformed quadratic with retained line evidence needs storage
+for the transported proof. A refused owner returns
+`CurveError::StorageUnavailable`. A singular affine image that
+provably collapses to a point still has valid Bernstein controls.
+
+`LineSeg2::reversed` returns a line directly. Its traversal changes
+without rebuilding the original parallel construction. The first
+offset, including zero, can fail to store its chord or displacement.
+Retry the same inputs after addressing the storage limit.
+
 ## Exact similarity admission (2026-12-29)
 
 Handle `CurveError::UncertainSimilarityTransform { reason }` in

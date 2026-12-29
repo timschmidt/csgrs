@@ -3508,7 +3508,7 @@ mod tests {
             for (index, (previous, next, overlap, isolated)) in fixtures.iter().enumerate() {
                 for reversed in [false, true] {
                     let arcs = if reversed {
-                        [next.reversed(), previous.reversed()]
+                        [next.reversed().unwrap(), previous.reversed().unwrap()]
                     } else {
                         [previous.clone(), next.clone()]
                     };

@@ -178,6 +178,7 @@ mod tests {
                 false,
                 None,
             )
+            .unwrap()
         };
         let ab = arc(a.clone(), b.clone());
         let ba = arc(b.clone(), a.clone());

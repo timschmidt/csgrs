@@ -2482,17 +2482,7 @@ fn arrange_unordered_native_segments_raw(
     fill_rule: FillRule,
     policy: &CurveContext,
 ) -> ExactCurveResult<CurveRegion2> {
-    let rings = assemble_unordered_segment_rings(source_segments, policy).map_err(|reason| {
-        let family = if source_segments
-            .iter()
-            .any(|segment| matches!(segment, Segment2::Arc(_)))
-        {
-            CurveFamily2::CircularArc
-        } else {
-            CurveFamily2::Line
-        };
-        ExactCurveError::blocked(CurveOperation2::Construction, family, reason)
-    })?;
+    let rings = assemble_unordered_segment_rings(source_segments, policy)?;
     let paths = ExactCurveError::decided(
         CurveOperation2::Construction,
         storage::collect_exact(
@@ -4386,7 +4376,7 @@ impl CurveRegion2 {
             require_slots(storage::copy(segments))?
         } else {
             let mut output = require_slots(storage::workspace(segments.len()))?;
-            output.extend(crate::curve_string::reversed_segments(segments));
+            crate::curve_string::append_reversed(&mut output, segments)?;
             output
         };
         let contour = self.boundary_loops()[0].native_contour_from_segments(
@@ -7209,9 +7199,16 @@ fn transform_region_subcurve(
                     .map(BezierSubcurve2::Quadratic)
                     .map_err(affine_region_error);
             }
-            Ok(BezierSubcurve2::Quadratic(
-                curve.transform_affine(m00, m01, m10, m11, tx, ty),
-            ))
+            curve
+                .transform_affine(m00, m01, m10, m11, tx, ty)
+                .map(BezierSubcurve2::Quadratic)
+                .map_err(|cause| {
+                    ExactCurveError::invalid(
+                        CurveOperation2::Transformation,
+                        CurveFamily2::QuadraticBezier,
+                        cause,
+                    )
+                })
         }
         BezierSubcurve2::Cubic(curve) => Ok(BezierSubcurve2::Cubic(CubicBezier2::new(
             point(curve.start()),

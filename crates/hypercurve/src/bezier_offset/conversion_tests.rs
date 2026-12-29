@@ -46446,6 +46446,53 @@ fn chord_normal_recursive_frame_retains_center_and_oriented_unit_normal() {
     }
 }
 
+/// The derivative of a constant coordinate has no power coefficients.
+/// Import both orientations of an axis-aligned tangent and check C = P + 2N
+/// and the radial anchor C - N after a refused root row.
+#[test]
+fn parallel_normal_recursive_frame_with_empty_derivative() {
+    use crate::test_support::decided_ok;
+    for (end, center, anchor) in [(pt!(2, 0), [1, 2], [1, 1]), (pt!(0, 2), [-2, 1], [-1, 1])] {
+        let line = RationalBezier2::try_new(vec![pt!(0, 0), end], vec![Real::one(); 2]).unwrap();
+        let support = BezierParallel2::from_source(BezierParallelSource2::Rational(line), 2.into());
+        let tangent = support.differential().unwrap();
+        assert_ne!(tangent.tangent_x.is_empty(), tangent.tangent_y.is_empty());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let circle = decided_ok(
+                BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
+                    support.clone(),
+                    r!(1 / 2).into(),
+                    Real::one(),
+                    false,
+                    &policy,
+                ),
+            )
+            .unwrap();
+            let import = || circle.recursive_circle_frame_authority(&policy);
+            assert!(matches!(
+                crate::storage::interrupt_workspace_for::<AlgebraicRootRepresentation, _>(
+                    1, 0, None, import
+                ),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            let frame = decided_ok(import()).unwrap();
+            for (point, [x, y]) in [(&frame.center, center), (&frame.support_center, anchor)] {
+                assert_eq!(
+                    decided_ok(point.denominator.sign(&policy)),
+                    RealSign::Positive
+                );
+                for (numerator, coordinate) in [(&point.x, x), (&point.y, y)] {
+                    let expected = point.denominator.scale(&Real::from(coordinate)).unwrap();
+                    let residual = numerator.subtract(&expected).unwrap();
+                    assert_eq!(decided_ok(residual.sign(&policy)), RealSign::Zero);
+                }
+            }
+        }
+    }
+}
+
 /// Embed polynomial and rational normal frames at scalar and selected parameters.
 /// Preserve the source root and positive speed branch through weight negation.
 #[test]

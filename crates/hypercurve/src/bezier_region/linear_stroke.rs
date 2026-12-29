@@ -32,7 +32,8 @@ pub(super) fn native_line_stroke(
                     half_width * half_width,
                     false,
                     crate::arc_bezier::ArcSweepKind::Semicircle,
-                ),
+                )
+                .map_err(error)?,
             ))
         }
         OffsetCap::Square => unreachable!("single-line square caps use the general stroke path"),
