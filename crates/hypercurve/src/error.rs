@@ -168,7 +168,8 @@ impl ExactCurveError {
             CurveError::StorageUnavailable => {
                 Self::blocked(operation, family, UncertaintyReason::StorageUnavailable)
             }
-            CurveError::UncertainFiniteCurveProjection { reason } => {
+            CurveError::UncertainFiniteCurveProjection { reason }
+            | CurveError::UncertainSimilarityTransform { reason } => {
                 Self::blocked(operation, family, reason)
             }
             CurveError::AmbiguousCurveStringConnection => {
@@ -194,7 +195,8 @@ impl ExactCurveError {
             CurveError::StorageUnavailable => {
                 Self::blocked_unattributed(operation, UncertaintyReason::StorageUnavailable)
             }
-            CurveError::UncertainFiniteCurveProjection { reason } => {
+            CurveError::UncertainFiniteCurveProjection { reason }
+            | CurveError::UncertainSimilarityTransform { reason } => {
                 Self::blocked_unattributed(operation, reason)
             }
             CurveError::AmbiguousCurveStringConnection => {
@@ -478,9 +480,16 @@ pub enum CurveError {
     InvalidPreviewOptions,
     /// Retained import record metadata is inconsistent or non-finite.
     InvalidImportRecord,
-    /// A finite affine transform is not a nonsingular planar similarity.
+    /// A column or determinant test disproved a nonsingular similarity,
+    /// or a finite input failed the adapter's admission conditions.
     InvalidSimilarityTransform,
-    /// A planar affine transform has a singular or undecidable linear part.
+    /// Strict admission could not certify a similarity. The same matrix
+    /// may admit an independent proof or a retry with more work.
+    UncertainSimilarityTransform {
+        /// An undecided scalar sign or a refusal by the shared work scope.
+        reason: UncertaintyReason,
+    },
+    /// The determinant of the planar affine map is certified zero.
     InvalidAffineTransform,
     /// A Bezier parameter is certified outside the closed unit interval.
     InvalidBezierParameter,
@@ -621,7 +630,10 @@ impl fmt::Display for CurveError {
             Self::InvalidPreviewOptions => write!(f, "curve preview options are invalid"),
             Self::InvalidImportRecord => write!(f, "retained import record is invalid"),
             Self::InvalidSimilarityTransform => {
-                write!(f, "affine transform is not a planar similarity")
+                write!(f, "invalid planar similarity transform")
+            }
+            Self::UncertainSimilarityTransform { reason } => {
+                write!(f, "could not certify a planar similarity ({reason:?})")
             }
             Self::InvalidAffineTransform => write!(f, "invalid planar affine transform"),
             Self::InvalidBezierParameter => {

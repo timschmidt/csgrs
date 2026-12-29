@@ -787,8 +787,13 @@ impl ExactAffine2 {
             })
     }
 
-    /// Return a checked similarity when the exact affine coefficients admit one.
-    fn similarity(&self) -> Option<Similarity2> {
+    /// Check the SVG matrix without rounding. A disproved similarity
+    /// leaves affine transport available. Preserve an unresolved proof
+    /// for callers that require a similarity.
+    fn similarity(
+        &self,
+        family: crate::CurveFamily2,
+    ) -> crate::ExactCurveResult<Option<Similarity2>> {
         Similarity2::try_from_real_affine(
             self.m00.clone(),
             self.m01.clone(),
@@ -797,7 +802,15 @@ impl ExactAffine2 {
             self.tx.clone(),
             self.ty.clone(),
         )
-        .ok()
+        .map(Some)
+        .or_else(|cause| match cause {
+            crate::CurveError::InvalidSimilarityTransform => Ok(None),
+            cause => Err(ExactCurveError::invalid(
+                CurveOperation2::Transformation,
+                family,
+                cause,
+            )),
+        })
     }
 }
 
@@ -1215,8 +1228,15 @@ fn transform_native_fidelity_affine(
 /// A nonsimilarity may split circles into rational spans. Selected sources must retain a
 /// supported chart, and other retained families require a checked similarity.
 fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Curve2>> {
+    // A strict affine proof can proceed independently when similarity
+    // admission is undecided. A resource refusal must still stop the import.
+    let optional_similarity = || {
+        crate::error::optional_exact_proof(transform.similarity(curve.family()))
+            .map(Option::flatten)
+            .map_err(SvgError::Exact)
+    };
     if curve.parallel_fidelity().is_some() {
-        if let Some(similarity) = transform.similarity() {
+        if let Some(similarity) = optional_similarity()? {
             return curve
                 .transform_similarity_with_policy(&similarity, &CurveContext::STRICT)
                 .map(|curve| vec![curve.into_value()])
@@ -1260,7 +1280,10 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
     };
     let transformed = match curve.geometry() {
         None => {
-            let Some(similarity) = transform.similarity() else {
+            let Some(similarity) = transform
+                .similarity(curve.family())
+                .map_err(SvgError::Exact)?
+            else {
                 return Err(SvgError::Geometry(
                     "this retained curve requires a similarity transform".into(),
                 ));
@@ -1279,7 +1302,7 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
             .map_err(svg_geometry_error)?,
         )],
         Some(CurveGeometry2::CircularArc(_)) => {
-            if let Some(similarity) = transform.similarity() {
+            if let Some(similarity) = optional_similarity()? {
                 return curve
                     .transform_similarity_with_policy(&similarity, &CurveContext::STRICT)
                     .map(|curve| vec![curve.into_value()])
@@ -2514,4 +2537,37 @@ fn rational_svg_image_storage() {
             shear.transform_point(&source.point_at(&t).unwrap())
         );
     }
+}
+
+/// A selected graph cannot use the general affine fallback. Both
+/// uncertain signs and denied work must reach the SVG caller with
+/// the original support. A certified identity still maps one branch.
+#[test]
+fn svg_similarity_preserves_selected_graph_blockers() {
+    let graph = crate::test_support::polynomial_diagonal();
+    let check = |shear: Real, reason| {
+        let map = ExactAffine2 {
+            m01: shear,
+            ..ExactAffine2::identity()
+        };
+        assert_eq!(
+            transform_curve(&graph, &map).unwrap_err(),
+            SvgError::Exact(ExactCurveError::blocked(
+                CurveOperation2::Transformation,
+                graph.family(),
+                reason
+            ))
+        );
+    };
+    check(
+        crate::test_support::terminally_unresolved_zero(),
+        crate::UncertaintyReason::RealSign,
+    );
+    crate::test_support::after_denial(|| {
+        check(Real::zero(), crate::UncertaintyReason::BudgetExhausted)
+    });
+    let images = transform_curve(&graph, &ExactAffine2::identity()).unwrap();
+    assert_eq!(images.len(), 1);
+    assert!(images[0].start().coincides_with(&graph.start()).unwrap());
+    assert!(images[0].end().coincides_with(&graph.end()).unwrap());
 }

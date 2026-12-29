@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Exact similarity admission (2026-12-29)
+
+Handle `CurveError::UncertainSimilarityTransform { reason }` in
+exhaustive matches. A strict sign test can remain undecided even
+for a valid similarity. Keep the exact coefficients for another
+proof. If the shared work scope stopped, address that limit or
+cancellation before retrying. Neither case authorizes a rounded
+replacement or a conclusion that the matrix changes angles.
+
+`Similarity2::try_from_real_affine` still returns
+`InvalidSimilarityTransform` for a proved unequal column length,
+nonzero column dot product or zero determinant. The finite adapter
+also uses that error for invalid inputs or failed tolerance checks.
+Exact operations carry the new uncertainty as a blocker. The
+modeling layer reports `Undecided` for a missing sign proof and
+`ResourceExhausted` for a shared work denial.
+
 ## Exact control nets and construction receipts (2026-12-29)
 
 Supply a `GeometryContext` as the last argument to each exact

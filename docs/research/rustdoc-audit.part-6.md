@@ -3229,3 +3229,88 @@ for changed counts and measurements.
 Local evidence branch `rustdoc-rational-owners-20261229` at
 `e30a66d48f8c616811a9f1f327d4d06fe014e894` retains `docs/evidence/2026-12-29-rational-owners`
 (255 files, 1,507,987 bytes, digest `ca1357f0299f5f0c081b8d8980b806832ad4a09110387feba941415a23050c94`).
+
+## Strict similarity admission (29 December 2026)
+
+On `e4e202d3a`, let `z = sin(e+1) - sin(e) cos(1) - cos(e) sin(1)`.
+The addition formula makes this zero. The strict scalar oracle
+could not prove the sign, and Hypercurve rejected the identity
+with columns `(1,0), (z,1)` as invalid. A rational identity also
+succeeded after the enclosing work scope had refused a charge.
+Both regression assertions failed on the parent.
+
+Reviewed the following changes and their immediate callers for
+P6, P8–10, P12–20, P30 and P35–37.
+
+- Hypercurve `transform.rs`, `error.rs` and `policy.rs` keep the
+  strict sign order for squared length difference, dot product and
+  determinant. A proved violation suffices even with another sign
+  unknown. Otherwise an unresolved proof carries `RealSign`.
+  Shared work denial blocks publication and a fresh retry can succeed.
+  [Caller changes](../MIGRATIONS.md#exact-similarity-admission-2026-12-29)
+  also cover the finite adapter's exact recertification.
+- `polynomial_curve_pair_charts.rs` propagates failure even for
+  the identity chart. `bezier_region.rs` caches the full decision
+  for the current transform. Required paths retain the family and
+  reason. A disproved similarity still leaves a similarity-only
+  family unsupported under that affine map. In `svg.rs`, independent
+  affine proofs remain available after a geometric decline. Work
+  refusal stops the operation. Reviewed the native point, fidelity
+  and polynomial readers and tested reclassification during replay.
+- HyperBRep `error.rs` and csgrs `src/errors.rs` preserve the
+  distinction between an undecided sign and exhaustion. Regressions
+  include root candidates, storage failures, cached refusals,
+  contradictory signs, reflection and retry.
+- Separately, `tests/exact_path_failures.rs` failed on both revisions
+  with 213 Hyperlimit dispatches in debug. Instrumenting an isolated
+  copy located two five-comparison checks of canonical linear
+  witnesses in Hypersolve. Require exactly 131 rational comparisons
+  with debug assertions and 121 without. Both retain eight orientation
+  filters and 74 structural signs. No production dispatch change
+  was needed for this discrepancy.
+
+Evidence on this cut follows.
+
+- Under STRICT and APPROXIMATE_512, the parent and revision agreed
+  on all 625 integer linear parts with entries from −2 to 2.
+  A signed quarter-turn oracle admitted 48 per policy. Checked
+  orientation, squared scale, point images, all rejection types and
+  exact dispatch records. A reflected, scaled quadratic NURBS after
+  knot insertion survived native SVG replay and a second transform
+  with certified start `(11,10)`. All four documents matched byte
+  for byte. No performance or universal closure claim.
+- Hypercurve passed 92 selected units, 220 integration cases
+  and 21 doctests. After both SVG suites passed in release,
+  stopped duplicate debug runs. Region replay passed all 23
+  in debug separately. Parallel replay completed 12 of 13
+  in debug. The four-source case passed in release only. HyperBRep passed 46 focused tests. csgrs passed
+  60 per profile and 22 additional debug SVG adapter tests. All 13 selected WASI tests passed. Scoped Clippy
+  with warnings denied and workspace formatting passed.
+- Public and private docs, field and link checks covered Hypercurve
+  default and all features, HyperBRep all features and csgrs with
+  curve and dispatch tracing. Of 1,707 derived Hypercurve methods,
+  the raw private check flagged 45 compiler `Eq::assert_fields_are_eq`
+  entries. Verified the annotated output and generated index.
+  Expanded registrations matched 3,707 Hypercurve, 796 HyperBRep
+  and 59 root tests. Test JSON had no missing declarations, re-exports
+  or authored implementation members. Derived members are a
+  separate inventory.
+- All 1,275 local declarations had literal docs. Of 104,706 parsed
+  declarations, 102,877 had literal docs, 1,826 used inner module
+  docs and three included a README. All 115 integration digests matched.
+  Refreshed four interval candidate locations and retained 3,526
+  historical and external rows. Inventories do not establish a
+  line-by-line review of other files or configurations.
+- The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  matched its archived source, 40 failures, four controls and R7's
+  three failures and five passes. No new CORE execution or full CI.
+
+Separate open witness in `followup.rs`. Translating a seven-line
+`CurveString2` succeeded until a one-shot refusal of the 336-byte
+segment buffer on this host. Both revisions aborted (exit 134).
+Check the output vector and material and hole contour buffers
+before claiming storage closure.
+
+Local evidence branch `rustdoc-similarity-20261229` at
+`7644c45757af3890910d86988554dfb5b746e95c` retains `docs/evidence/2026-12-29-similarity`
+(112 files, 434,259 bytes, digest `43fe044b531c18a4869468d5290bce05deb53d193d48e62ce7a771cff086a634`).

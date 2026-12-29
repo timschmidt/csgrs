@@ -62,8 +62,13 @@ pub struct Similarity2 {
 impl Similarity2 {
     /// Constructs a planar similarity from exact affine entries.
     ///
-    /// Equal axis scales, orthogonality, nonsingularity, and orientation are
-    /// certified in `Real`; undecidable classifications are rejected.
+    /// The columns `(a, d)` and `(b, e)` must have equal squared lengths,
+    /// zero dot product and nonzero determinant. Translation is unrestricted.
+    /// All three signs use strict predicates even inside an approximate query.
+    /// Any proved violation gives [`CurveError::InvalidSimilarityTransform`].
+    /// With no contradiction, an undecided sign or interrupted work gives
+    /// [`CurveError::UncertainSimilarityTransform`]. The determinant sign
+    /// fixes orientation. Computing the positive scale can raise a scalar error.
     pub fn try_from_real_affine(
         a: Real,
         b: Real,
@@ -72,6 +77,13 @@ impl Similarity2 {
         xoff: Real,
         yoff: Real,
     ) -> CurveResult<Self> {
+        let check_work = || match crate::policy::poll_work() {
+            Classification::Decided(()) => Ok(()),
+            Classification::Uncertain(reason) => {
+                Err(CurveError::UncertainSimilarityTransform { reason })
+            }
+        };
+        check_work()?;
         let first_len_squared = a.clone() * a.clone() + d.clone() * d.clone();
         let second_len_squared = b.clone() * b.clone() + e.clone() * e.clone();
         let policy = CurveContext::STRICT;
@@ -82,17 +94,22 @@ impl Similarity2 {
         let determinant = a.clone() * e.clone() - b.clone() * d.clone();
         let determinant_sign = crate::classify::real_sign(&determinant, &policy);
 
-        if equal_scale != Some(RealSign::Zero)
-            || orthogonal != Some(RealSign::Zero)
-            || !matches!(
-                determinant_sign,
-                Some(RealSign::Negative | RealSign::Positive)
-            )
-        {
-            return Err(CurveError::InvalidSimilarityTransform);
-        }
+        check_work()?;
+        use RealSign::{Negative, Positive, Zero};
+        let reverses_orientation = match (equal_scale, orthogonal, determinant_sign) {
+            (Some(Zero), Some(Zero), Some(sign @ (Negative | Positive))) => sign == Negative,
+            (Some(Negative | Positive), _, _)
+            | (_, Some(Negative | Positive), _)
+            | (_, _, Some(Zero)) => return Err(CurveError::InvalidSimilarityTransform),
+            _ => {
+                return Err(CurveError::UncertainSimilarityTransform {
+                    reason: crate::UncertaintyReason::RealSign,
+                });
+            }
+        };
 
         let scale = first_len_squared.sqrt()?;
+        check_work()?;
         Ok(Self {
             a,
             b,
@@ -101,7 +118,7 @@ impl Similarity2 {
             xoff,
             yoff,
             scale,
-            reverses_orientation: determinant_sign == Some(RealSign::Negative),
+            reverses_orientation,
         })
     }
 
@@ -120,6 +137,8 @@ impl Similarity2 {
     /// in squared column lengths must each be at most the tolerance.
     /// Project onto the selected orientation component by taking binary64
     /// midpoints, then certify that matrix with the exact constructor.
+    /// Work denial during that certification blocks publication even
+    /// when the binary entries already form a similarity.
     pub fn try_from_f64_affine(
         a: f64,
         b: f64,
@@ -579,6 +598,71 @@ mod tests {
                 Real::zero(),
             )
             .is_err()
+        );
+    }
+
+    /// The sine addition identity gives a mathematical zero outside
+    /// the current strict sign proof. A shear by it is the identity.
+    /// An independent contradiction must still disprove a similarity.
+    #[test]
+    fn similarity_separates_unknown_signs_from_contradictions() {
+        use crate::{CurveError, PredicatePolicy, UncertaintyReason, evaluate_under};
+
+        let z = crate::test_support::terminally_unresolved_zero();
+        let r = Real::from;
+        let build = |a, b, d, e| Similarity2::try_from_real_affine(a, b, d, e, r(0), r(0));
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let refusal = CurveError::UncertainSimilarityTransform {
+                reason: UncertaintyReason::RealSign,
+            };
+            let result = evaluate_under(policy, || build(r(1), z.clone(), r(0), r(1)));
+            assert_eq!(result.certified().unwrap(), Err(refusal.clone()));
+            // Equal lengths and orthogonality alone cannot prove that
+            // a common symbolic scale is nonzero.
+            assert_eq!(build(z.clone(), r(0), r(0), z.clone()), Err(refusal));
+            for invalid in [
+                build(r(2), z.clone(), r(0), r(1)),
+                build(r(1), r(1), z.clone(), r(1)),
+                build(r(1), z.clone(), r(0), r(0)),
+            ] {
+                assert_eq!(invalid, Err(CurveError::InvalidSimilarityTransform));
+            }
+        }
+    }
+
+    /// Even a rational reflection cannot publish a map after work denial.
+    /// A fresh attempt retains the correct determinant sign and scale.
+    #[test]
+    fn similarity_respects_work_denial_and_retries() {
+        use crate::{CurveError, UncertaintyReason};
+        let reflect = || {
+            Similarity2::try_from_real_affine(
+                0.into(),
+                2.into(),
+                2.into(),
+                0.into(),
+                3.into(),
+                4.into(),
+            )
+        };
+        let finite = || Similarity2::try_from_f64_affine(0., 2., 2., 0., 3., 4., 1e-9);
+        crate::test_support::after_denial(|| {
+            for result in [reflect(), finite()] {
+                assert_eq!(
+                    result,
+                    Err(CurveError::UncertainSimilarityTransform {
+                        reason: UncertaintyReason::BudgetExhausted,
+                    })
+                );
+            }
+        });
+        let map = reflect().unwrap();
+        assert_eq!(finite().unwrap(), map);
+        assert!(map.reverses_orientation());
+        assert_eq!(map.scale(), &Real::from(2));
+        assert_eq!(
+            map.transform_point(&Point2::from_values(1, 2)),
+            Point2::from_values(7, 6)
         );
     }
 

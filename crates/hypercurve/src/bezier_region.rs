@@ -6951,7 +6951,7 @@ pub(crate) fn transform_curve_fragment_similarity(
     policy: &CurveContext,
 ) -> ExactCurveResult<BezierSplitFragment2> {
     let (m00, m01, m10, m11, tx, ty) = transform.affine_components();
-    let similarity = std::cell::OnceCell::from(Some(transform.clone()));
+    let similarity = std::cell::OnceCell::from(Ok(transform.clone()));
     transform_retained_region_fragment(
         fragment,
         m00,
@@ -6972,6 +6972,9 @@ pub(crate) fn transform_curve_fragment_similarity(
 /// also admit general affine transport when their endpoint families allow it.
 /// Failure to box a transformed graph blocks the transformation even if
 /// its new map and endpoints have already been computed.
+/// Cache the complete similarity decision. A general affine path may
+/// proceed without that proof, but a required similarity must distinguish
+/// a disproved Gram condition from an undecided one. Work denial is terminal.
 #[allow(clippy::too_many_arguments)]
 fn transform_retained_region_fragment<'a>(
     fragment: &BezierSplitFragment2,
@@ -6981,11 +6984,11 @@ fn transform_retained_region_fragment<'a>(
     m11: &Real,
     tx: &Real,
     ty: &Real,
-    similarity: &'a std::cell::OnceCell<Option<crate::Similarity2>>,
+    similarity: &'a std::cell::OnceCell<CurveResult<crate::Similarity2>>,
     semicircle_similarity_cache: &mut BezierAlgebraicCuspSemicircleSimilarityCache2<'a>,
     policy: &CurveContext,
 ) -> ExactCurveResult<BezierSplitFragment2> {
-    let similarity = similarity.get_or_init(|| {
+    let decision = similarity.get_or_init(|| {
         crate::Similarity2::try_from_real_affine(
             m00.clone(),
             m01.clone(),
@@ -6994,26 +6997,22 @@ fn transform_retained_region_fragment<'a>(
             tx.clone(),
             ty.clone(),
         )
-        .ok()
     });
-    let retained_similarity = || {
-        similarity.as_ref().ok_or_else(|| {
-            ExactCurveError::blocked(
-                CurveOperation2::Transformation,
-                CurveFamily2::RationalBezier,
-                UncertaintyReason::Unsupported,
-            )
-        })
+    let family = match fragment {
+        BezierSplitFragment2::Polynomial(_) => CurveFamily2::ImplicitPolynomial,
+        _ => CurveFamily2::RationalBezier,
     };
+    let similarity = decision.as_ref().map_err(|cause| match cause {
+        CurveError::InvalidSimilarityTransform => ExactCurveError::blocked(
+            CurveOperation2::Transformation,
+            family,
+            UncertaintyReason::Unsupported,
+        ),
+        cause => ExactCurveError::invalid(CurveOperation2::Transformation, family, cause.clone()),
+    });
     match fragment {
         BezierSplitFragment2::Polynomial(branch) => {
-            let similarity = similarity.as_ref().ok_or_else(|| {
-                ExactCurveError::blocked(
-                    CurveOperation2::Transformation,
-                    CurveFamily2::ImplicitPolynomial,
-                    UncertaintyReason::Unsupported,
-                )
-            })?;
+            let similarity = similarity?;
             let transformed = Curve2::from_polynomial_branch(
                 (**branch).clone(),
                 CurveOperation2::Transformation,
@@ -7044,7 +7043,7 @@ fn transform_retained_region_fragment<'a>(
                     m11,
                     tx,
                     ty,
-                    similarity.as_ref(),
+                    crate::error::optional_exact_proof(similarity)?,
                 )?,
             })
         }
@@ -7055,8 +7054,16 @@ fn transform_retained_region_fragment<'a>(
             source_curve: source,
             ..
         } => {
-            let source =
-                transform_region_subcurve(source, m00, m01, m10, m11, tx, ty, similarity.as_ref())?;
+            let source = transform_region_subcurve(
+                source,
+                m00,
+                m01,
+                m10,
+                m11,
+                tx,
+                ty,
+                crate::error::optional_exact_proof(similarity)?,
+            )?;
             Ok(BezierSplitFragment2::RetainedBezier {
                 reversed: *reversed,
                 start: start.clone(),
@@ -7069,7 +7076,7 @@ fn transform_retained_region_fragment<'a>(
         BezierSplitFragment2::AnalyticParallel(fragment) => {
             let parallel = fragment
                 .parallel()
-                .transform_similarity(retained_similarity()?)
+                .transform_similarity(similarity?)
                 .map_err(affine_region_error)?;
             Ok(BezierSplitFragment2::AnalyticParallel(
                 crate::BezierParallelFragment2::from_certified_range(
@@ -7079,43 +7086,43 @@ fn transform_retained_region_fragment<'a>(
                 ),
             ))
         }
-        BezierSplitFragment2::AlgebraicChord(chord) => match if let Some(similarity) = similarity {
-            semicircle_similarity_cache.chord(chord, similarity, policy)
-        } else {
-            chord.transform_affine(m00, m01, m10, m11, tx, ty, policy)
-        }
-        .map_err(affine_region_error)?
-        {
-            Classification::Decided(mut transformed) => {
-                if let Some(similarity) = similarity.as_ref() {
-                    let contacts = chord
-                        .parallel_tangent_contacts()
-                        .iter()
-                        .map(|contact| contact.transform_similarity(similarity))
-                        .collect::<CurveResult<Vec<_>>>()
-                        .map_err(affine_region_error)?;
-                    transformed = transformed.with_parallel_tangent_contacts(contacts);
-                }
-                Ok(BezierSplitFragment2::AlgebraicChord(transformed))
+        BezierSplitFragment2::AlgebraicChord(chord) => {
+            let similarity = crate::error::optional_exact_proof(similarity)?;
+            match if let Some(similarity) = similarity {
+                semicircle_similarity_cache.chord(chord, similarity, policy)
+            } else {
+                chord.transform_affine(m00, m01, m10, m11, tx, ty, policy)
             }
-            Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
-                CurveOperation2::Transformation,
-                CurveFamily2::RationalBezier,
-                reason,
-            )),
-        },
+            .map_err(affine_region_error)?
+            {
+                Classification::Decided(mut transformed) => {
+                    if let Some(similarity) = similarity {
+                        let contacts = chord
+                            .parallel_tangent_contacts()
+                            .iter()
+                            .map(|contact| contact.transform_similarity(similarity))
+                            .collect::<CurveResult<Vec<_>>>()
+                            .map_err(affine_region_error)?;
+                        transformed = transformed.with_parallel_tangent_contacts(contacts);
+                    }
+                    Ok(BezierSplitFragment2::AlgebraicChord(transformed))
+                }
+                Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
+                    CurveOperation2::Transformation,
+                    CurveFamily2::RationalBezier,
+                    reason,
+                )),
+            }
+        }
         BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) => {
             Ok(BezierSplitFragment2::AlgebraicCuspSemicircle(
                 fragment
-                    .transform_similarity_cached(
-                        retained_similarity()?,
-                        semicircle_similarity_cache,
-                    )
+                    .transform_similarity_cached(similarity?, semicircle_similarity_cache)
                     .map_err(affine_region_error)?,
             ))
         }
         BezierSplitFragment2::SelectedFiber(fragment) => {
-            let transform = retained_similarity()?;
+            let transform = similarity?;
             let source = match fragment.source() {
                 BezierSelectedFiberSource2::Rational(curve) => {
                     BezierSelectedFiberSource2::Rational(

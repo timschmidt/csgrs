@@ -299,7 +299,10 @@ fn control_net_dispatch() {
         });
         let counts = trace::take_trace();
         assert_eq!(counts.layer_count("hypercurve"), 4);
-        assert_eq!(counts.layer_count("hyperlimit"), 121 + 8 + 74);
+        // Debug builds validate two canonical linear point witnesses.
+        // Each validation adds exactly five rational comparisons.
+        let comparisons = if cfg!(debug_assertions) { 131 } else { 121 };
+        assert_eq!(counts.layer_count("hyperlimit"), comparisons + 8 + 74);
         for (op, path) in [
             ("boolean-carrier-preparation", "prepared"),
             ("curve-region-parameter-interior", "stored-envelope-separated"),
@@ -310,7 +313,7 @@ fn control_net_dispatch() {
         }
         assert_eq!(
             counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
-            121
+            comparisons
         );
         assert_eq!(
             counts.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),

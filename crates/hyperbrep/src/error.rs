@@ -315,10 +315,13 @@ impl GeometryError {
             ) => true,
             GeometryError::PlanarClassificationUnresolved(reason)
             | GeometryError::PlanarCurveConstruction(
-                hypercurve::CurveError::UncertainFiniteCurveProjection { reason },
+                hypercurve::CurveError::UncertainFiniteCurveProjection { reason }
+                | hypercurve::CurveError::UncertainSimilarityTransform { reason },
             )
             | GeometryError::PlanarCurve(hypercurve::ExactCurveError::Invalid {
-                cause: hypercurve::CurveError::UncertainFiniteCurveProjection { reason },
+                cause:
+                    hypercurve::CurveError::UncertainFiniteCurveProjection { reason }
+                    | hypercurve::CurveError::UncertainSimilarityTransform { reason },
                 ..
             }) => reason.is_resource_failure(),
             GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(cause)) => {
@@ -341,7 +344,8 @@ impl GeometryError {
             Self::PlanarCurve(hypercurve::ExactCurveError::Blocked(blocker)) => blocker.reason(),
             Self::PlanarClassificationUnresolved(reason)
             | Self::PlanarCurveConstruction(
-                hypercurve::CurveError::UncertainFiniteCurveProjection { reason },
+                hypercurve::CurveError::UncertainFiniteCurveProjection { reason }
+                | hypercurve::CurveError::UncertainSimilarityTransform { reason },
             ) => *reason,
             _ => return false,
         };

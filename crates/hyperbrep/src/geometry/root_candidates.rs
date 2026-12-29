@@ -1001,6 +1001,27 @@ mod quartic_tests {
         spline.point_at_wrapped(&t).unwrap();
     }
 
+    /// A different proof can settle an unknown sign. An invalid matrix
+    /// or an exhausted similarity check cannot authorize that fallback.
+    #[test]
+    fn similarity_proof_decline_preserves_the_retry_boundary() {
+        use hypercurve::{CurveError, UncertaintyReason};
+        let unknown = GeometryError::from(CurveError::UncertainSimilarityTransform {
+            reason: UncertaintyReason::RealSign,
+        });
+        assert!(unknown.allows_alternative_proof());
+        assert!(!unknown.is_resource_failure());
+        assert!(
+            !GeometryError::from(CurveError::InvalidSimilarityTransform).allows_alternative_proof()
+        );
+        let exhausted = GeometryError::from(CurveError::UncertainSimilarityTransform {
+            reason: UncertaintyReason::BudgetExhausted,
+        });
+        assert!(exhausted.is_resource_failure());
+        assert!(!exhausted.allows_alternative_proof());
+        check_stopped_candidate(exhausted);
+    }
+
     #[test]
     /// A denied candidate comparison stops the scan and permits a fresh retry.
     fn exhausted_candidate_comparison_must_stop_before_a_later_candidate() {

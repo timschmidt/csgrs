@@ -73,10 +73,11 @@ impl PolynomialPairCorrespondence2 {
 fn branch(curve: &Curve2) -> &PolynomialCurveBranch2 {
     curve.polynomial_branch().expect("selected polynomial pair")
 }
-/// Use the unit similarity for a branch stored in world coordinates.
-fn identity() -> Similarity2 {
+/// Use the unit similarity for a world chart. Its coefficients are exact,
+/// but a denied work scope still prevents constructing the map.
+fn identity() -> ExactCurveResult<Similarity2> {
     Similarity2::try_from_real_affine(1.into(), 0.into(), 0.into(), 1.into(), 0.into(), 0.into())
-        .expect("the exact identity is a nonsingular similarity")
+        .map_err(invalid)
 }
 /// Compose a polynomial with the exact similarity and take the numerator of its unit-denominator form.
 fn pullback(
@@ -112,8 +113,8 @@ pub(super) fn intersect(
     if !a.rational_maps().is_empty() || !b.rational_maps().is_empty() {
         return Ok(None);
     }
-    let a_image = a.image_transform().cloned().unwrap_or_else(identity);
-    let b_image = b.image_transform().cloned().unwrap_or_else(identity);
+    let a_image = a.image_transform().cloned().map_or_else(identity, Ok)?;
+    let b_image = b.image_transform().cloned().map_or_else(identity, Ok)?;
     let relative = a_image.then(&b_image.inverse().map_err(invalid)?);
     let (aa, ab, ac, ad, ax, ay) = relative.affine_components();
     let normalized =
@@ -355,4 +356,16 @@ fn ordered_cut_growth_retry() {
             [CurveParameter2::from(Real::zero()), Real::one().into()]
         );
     }
+}
+
+/// A world-coordinate branch still needs a certified identity.
+#[test]
+fn relative_chart_identity_stops_on_work_denial() {
+    let curve = crate::test_support::polynomial_diagonal();
+    let attempt = || intersect(&curve, &curve, &CurveContext::STRICT);
+    crate::test_support::after_denial(|| {
+        assert!(matches!(attempt(),Err(ExactCurveError::Blocked(b))
+            if b.reason()==UncertaintyReason::BudgetExhausted && b.family()==Some(curve.family())));
+    });
+    assert!(attempt().unwrap().is_some());
 }

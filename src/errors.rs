@@ -450,6 +450,10 @@ const fn exact_curve_error_kind(
     match source {
         ExactCurveError::Blocked(blocker) => uncertainty_reason_kind(blocker.reason()),
         ExactCurveError::Invalid {
+            cause: CurveError::UncertainSimilarityTransform { reason },
+            ..
+        } => uncertainty_reason_kind(*reason),
+        ExactCurveError::Invalid {
             cause: CurveError::StorageUnavailable,
             ..
         } => ValidationErrorKind::ResourceUnavailable,
@@ -470,13 +474,14 @@ const fn exact_curve_error_kind(
 }
 
 /// Classify a lower-level curve diagnostic for the modeling boundary.
-/// Projection blockers keep their reason category; ambiguous connection/bulge and
+/// Projection and similarity blockers keep their reason category. Ambiguous connection/bulge and
 /// policy incompatibility are undecided. Typed scalar causes keep their own
 /// category. Text-only scalar and topology diagnostics use the geometry category.
 const fn curve_error_kind(source: &CurveError) -> ValidationErrorKind {
     match source {
         CurveError::StorageUnavailable => ValidationErrorKind::ResourceUnavailable,
-        CurveError::UncertainFiniteCurveProjection { reason } => {
+        CurveError::UncertainFiniteCurveProjection { reason }
+        | CurveError::UncertainSimilarityTransform { reason } => {
             uncertainty_reason_kind(*reason)
         },
         CurveError::UnsupportedFiniteCurveProjection { .. } => {

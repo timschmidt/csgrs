@@ -669,6 +669,39 @@ fn affine_control_storage_preserves_the_modeling_category() {
     assert_eq!(spline().unwrap().point_at(&Real::from(4)).unwrap(), midpoint);
 }
 
+/// Admission of a symbolic transform can require a stronger proof or
+/// another work budget. Keep that distinction at the modeling boundary.
+#[test]
+fn similarity_admission_preserves_reason_and_source() {
+    for (source, expected) in [
+        (
+            CurveError::InvalidSimilarityTransform,
+            ValidationErrorKind::InvalidInput,
+        ),
+        (
+            CurveError::UncertainSimilarityTransform {
+                reason: UncertaintyReason::RealSign,
+            },
+            ValidationErrorKind::Undecided,
+        ),
+        (
+            CurveError::UncertainSimilarityTransform {
+                reason: UncertaintyReason::BudgetExhausted,
+            },
+            ValidationErrorKind::ResourceExhausted,
+        ),
+    ] {
+        let error = ValidationError::from(source.clone());
+        assert_eq!(error.kind(), expected);
+        assert_eq!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<CurveError>(),
+            Some(&source)
+        );
+    }
+}
+
 #[test]
 /// Distinguishes unavailable storage, exhausted budget, undecided predicate and
 /// unsupported representation, retaining source text and the storage category's stable string.

@@ -1411,16 +1411,15 @@ pub(crate) fn classify_resource_errors<T>(
         Err(crate::CurveError::StorageUnavailable) => Ok(Classification::Uncertain(
             UncertaintyReason::StorageUnavailable,
         )),
-        Err(crate::CurveError::UncertainFiniteCurveProjection { reason })
-            if reason.is_resource_failure() =>
-        {
-            Ok(Classification::Uncertain(reason))
-        }
+        Err(
+            crate::CurveError::UncertainFiniteCurveProjection { reason }
+            | crate::CurveError::UncertainSimilarityTransform { reason },
+        ) if reason.is_resource_failure() => Ok(Classification::Uncertain(reason)),
         result => result,
     }
 }
 
-/// Recover the reason carried by a required projection on a path that
+/// Recover the reason carried by a projection or similarity test on a path that
 /// returns only a classification. Other kernel errors mean the attempted
 /// representation is unsupported. Only geometric declines allow a retry.
 pub(crate) fn projection_failure<T>(error: crate::CurveError) -> Classification<T> {
@@ -1428,7 +1427,8 @@ pub(crate) fn projection_failure<T>(error: crate::CurveError) -> Classification<
         crate::CurveError::StorageUnavailable => {
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         }
-        crate::CurveError::UncertainFiniteCurveProjection { reason } => {
+        crate::CurveError::UncertainFiniteCurveProjection { reason }
+        | crate::CurveError::UncertainSimilarityTransform { reason } => {
             Classification::Uncertain(reason)
         }
         _ => Classification::Uncertain(UncertaintyReason::Unsupported),

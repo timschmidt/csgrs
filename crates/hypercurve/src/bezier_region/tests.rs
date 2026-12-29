@@ -19386,3 +19386,43 @@ fn retained_half_relation_refusal() {
         }
     }
 }
+
+/// A selected graph needs a similarity here. A known shear lacks
+/// support, while an unknown shear needs a sign proof. The cached
+/// decision must preserve the distinction for every fragment.
+#[test]
+fn polynomial_region_similarity_preserves_undecided_shear() {
+    let curve = crate::test_support::polynomial_diagonal();
+    let op = CurveOperation2::Transformation;
+    let z = crate::test_support::terminally_unresolved_zero();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let spans = curve.source_spans(&policy, op).unwrap();
+        let fragment = &spans[0].fragment;
+        let check = |shear: Real, reason| {
+            let decision = std::cell::OnceCell::new();
+            for _ in 0..2 {
+                let result = transform_retained_region_fragment(
+                    fragment,
+                    &Real::one(),
+                    &shear,
+                    &Real::zero(),
+                    &Real::one(),
+                    &Real::zero(),
+                    &Real::zero(),
+                    &decision,
+                    &mut BezierAlgebraicCuspSemicircleSimilarityCache2::default(),
+                    &policy,
+                );
+                assert_eq!(
+                    result.unwrap_err(),
+                    ExactCurveError::blocked(op, curve.family(), reason)
+                );
+            }
+        };
+        crate::test_support::after_denial(|| {
+            check(Real::zero(), UncertaintyReason::BudgetExhausted)
+        });
+        check(z.clone(), UncertaintyReason::RealSign);
+        check(Real::one(), UncertaintyReason::Unsupported);
+    }
+}

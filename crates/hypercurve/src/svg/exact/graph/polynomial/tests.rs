@@ -238,3 +238,51 @@ fn polynomial_replay_owners() {
     assert_eq!(again.curve(restored).unwrap(), index);
     assert_eq!(again.writer.bytes, writer.writer.bytes);
 }
+
+/// Revalidate a supplied similarity instead of trusting an encoded
+/// transform flag. A symbolic identity, a genuine shear and a proved
+/// reflection must yield distinct replay outcomes.
+#[test]
+fn polynomial_similarity_replay_keeps_unresolved_signs() {
+    let mut graph = GraphWriter::new(1_048_576, 256);
+    let reference = graph.curve(&source().curves()[0]).unwrap();
+    assert_eq!(graph.writer.bytes.pop(), Some(0));
+    graph.writer.write_bool(true).unwrap();
+    let header = graph.writer.bytes.len();
+    let mut replay = |shear: Real| {
+        graph.writer.bytes.truncate(header);
+        for value in [
+            Real::one(),
+            shear,
+            Real::zero(),
+            -Real::one(),
+            Real::zero(),
+            Real::one(),
+        ] {
+            graph.writer.write_real(&value).unwrap();
+        }
+        read(&graph.writer.bytes, graph.count)
+    };
+    assert!(
+        matches!(replay(crate::test_support::terminally_unresolved_zero()),
+        Err(SvgError::Exact(ExactCurveError::Blocked(b)))
+            if b.operation()==CurveOperation2::Construction && b.family().is_none()
+                && b.reason()==crate::UncertaintyReason::RealSign)
+    );
+    assert!(matches!(
+        replay(Real::one()),
+        Err(SvgError::Exact(ExactCurveError::Invalid {
+            cause: crate::CurveError::InvalidSimilarityTransform,
+            ..
+        }))
+    ));
+    let decoded = replay(Real::zero()).unwrap();
+    let curve = curve_reference(&decoded, reference as usize).unwrap();
+    let map = curve
+        .polynomial_branch()
+        .unwrap()
+        .image_transform()
+        .unwrap();
+    assert!(map.reverses_orientation());
+    assert_eq!(map.scale(), &Real::one());
+}
