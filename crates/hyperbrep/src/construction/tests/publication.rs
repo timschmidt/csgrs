@@ -1055,3 +1055,84 @@ fn nurbs_lift_rows() {
         }
     }
 }
+
+/// A refused affine row or point owner must remain a planar storage
+/// error. Each lift retries on the same net and preserves weights and
+/// the original knot chart, including when the view is already cached.
+#[test]
+fn lift_refused_affine_projection() {
+    use hypercurve::{
+        CurveFamily2, CurveOperation2, ExactCurveError, HomogeneousControl2, NurbsCurve2,
+        SplinePeriodicity2, UncertaintyReason,
+    };
+    use std::alloc::Layout;
+    let plane = Surface::plane(p(0, 0, 5), Vector3::x(), Vector3::y()).unwrap();
+    for spline in [false, true] {
+        for mode in 0..3 {
+            let controls = [(2, 0, 1), (12, 3, 3), (6, 4, 2)]
+                .map(|(x, y, w)| HomogeneousControl2::new(r(x), r(y), r(w)))
+                .to_vec();
+            let (curve, family) = if spline {
+                (
+                    Curve2::from(
+                        NurbsCurve2::from_homogeneous_controls(
+                            2,
+                            controls,
+                            u(),
+                            SplinePeriodicity2::NonPeriodic,
+                        )
+                        .unwrap(),
+                    ),
+                    CurveFamily2::Nurbs,
+                )
+            } else {
+                (
+                    Curve2::from(
+                        hypercurve::RationalBezier2::from_homogeneous_controls(controls).unwrap(),
+                    ),
+                    CurveFamily2::RationalBezier,
+                )
+            };
+            let lift = || match mode {
+                0 => spatial_extrusion_curve(&curve, &r(5)),
+                1 => lift_planar_pcurve(&curve, &plane),
+                _ => spatial_revolution_curve(&curve, &r(0)).map(|(c, _)| c),
+            };
+            let row = Layout::array::<CurvePoint2>(3).unwrap();
+            let owner = Layout::new::<(usize, [Real; 2])>();
+            for (layout, skip) in [(row, 0), (owner, 0), (owner, 1), (owner, 2)] {
+                let error = crate::test_allocation::refuse(Some(layout), skip, lift).unwrap_err();
+                let ConstructionError::Build(BuildError::Geometry(GeometryError::PlanarCurve(
+                    ExactCurveError::Blocked(blocker),
+                ))) = error
+                else {
+                    panic!("lost projection failure: {error:?}")
+                };
+                assert_eq!(blocker.operation(), CurveOperation2::Classification);
+                assert_eq!(blocker.family(), Some(family));
+                assert_eq!(blocker.reason(), UncertaintyReason::StorageUnavailable);
+            }
+            for complete in [
+                lift().unwrap(),
+                retry_buffer::<Point3, _>(3, 0, lift),
+                retry_buffer::<Real, _>(3, 0, lift),
+            ] {
+                let (points, weights) = if spline {
+                    let net = complete.nurbs_geometry().unwrap();
+                    assert_eq!(net.knots, u());
+                    (net.control_points, net.weights)
+                } else {
+                    let net = complete.rational_bezier_geometry().unwrap();
+                    (net.control_points, net.weights)
+                };
+                let expected = if mode == 2 {
+                    [p(2, 0, 0), p(4, 0, 1), p(3, 0, 2)]
+                } else {
+                    [p(2, 0, 5), p(4, 1, 5), p(3, 2, 5)]
+                };
+                assert_eq!(points, expected);
+                assert_eq!(weights, [1, 3, 2].map(r));
+            }
+        }
+    }
+}

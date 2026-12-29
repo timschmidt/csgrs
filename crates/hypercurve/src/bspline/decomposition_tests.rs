@@ -74,7 +74,7 @@ fn rational_linear_span_preserves_homogeneous_parameterization() {
         panic!("expected the original degree-one rational evaluator");
     };
     assert_eq!(curve.degree(), 1);
-    assert!(curve.weights() == [r(1), r(3)]);
+    assert!(curve.weights().eq(&[r(1), r(3)]));
     assert_point_eq(
         &curve.point_at_with_policy(&q(1, 2), &policy()).unwrap(),
         &p(3, 0),
@@ -426,7 +426,7 @@ fn retained_rational_cubic_bspline_extracts_bezier_span_evidence() {
     assert_eq!(extraction.spans().len(), 2);
     for span in extraction.spans() {
         assert_eq!(span.curve().degree(), 3);
-        assert!(span.curve().affine_control_points().unwrap().len() == 4);
+        assert!(span.curve().affine_control_points().unwrap().unwrap().len() == 4);
         assert!(span.curve().weights().len() == 4);
     }
     assert!(extraction.spans()[0].knot_interval() == (&r(0), &r(1)));
@@ -435,14 +435,17 @@ fn retained_rational_cubic_bspline_extracts_bezier_span_evidence() {
         &extraction.spans()[0]
             .curve()
             .affine_control_points()
+            .unwrap()
             .unwrap()[3],
         &extraction.spans()[1]
             .curve()
             .affine_control_points()
+            .unwrap()
             .unwrap()[0],
     );
     assert!(
-        extraction.spans()[0].curve().weights()[3] == extraction.spans()[1].curve().weights()[0]
+        extraction.spans()[0].curve().homogeneous_controls()[3].weight()
+            == extraction.spans()[1].curve().homogeneous_controls()[0].weight()
     );
 }
 
@@ -475,21 +478,42 @@ fn equal_weight_retained_rational_cubic_matches_polynomial_cubic_spans() {
         assert_eq!(rational_span.curve().degree(), 3);
         assert_point_eq(
             polynomial.start(),
-            &rational_span.curve().affine_control_points().unwrap()[0],
+            &rational_span
+                .curve()
+                .affine_control_points()
+                .unwrap()
+                .unwrap()[0],
         );
         assert_point_eq(
             polynomial.control1(),
-            &rational_span.curve().affine_control_points().unwrap()[1],
+            &rational_span
+                .curve()
+                .affine_control_points()
+                .unwrap()
+                .unwrap()[1],
         );
         assert_point_eq(
             polynomial.control2(),
-            &rational_span.curve().affine_control_points().unwrap()[2],
+            &rational_span
+                .curve()
+                .affine_control_points()
+                .unwrap()
+                .unwrap()[2],
         );
         assert_point_eq(
             polynomial.end(),
-            &rational_span.curve().affine_control_points().unwrap()[3],
+            &rational_span
+                .curve()
+                .affine_control_points()
+                .unwrap()
+                .unwrap()[3],
         );
-        assert!(rational_span.curve().weights() == [r(1), r(1), r(1), r(1)]);
+        assert!(
+            rational_span
+                .curve()
+                .weights()
+                .eq(&[r(1), r(1), r(1), r(1)])
+        );
     }
 }
 

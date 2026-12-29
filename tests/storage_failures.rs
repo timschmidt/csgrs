@@ -3454,3 +3454,36 @@ fn generated_nurbs_weights_need_no_storage() {
     });
     assert!(denied.is_none());
 }
+
+/// W(t) = (1−t)² + t² stays positive despite a zero middle weight.
+/// Distinguish a refused row from a control at infinity, then read the
+/// original weights without allocating or borrowing a projected point.
+#[test]
+fn generated_bernstein_weights_need_no_storage() {
+    use hypercurve::{
+        CurveFamily2, CurveOperation2, ExactCurveError, HomogeneousControl2, RationalBezier2,
+        Real,
+    };
+    let curve = RationalBezier2::from_homogeneous_controls(
+        [(0, 0, 1), (1, 2, 0), (2, 0, 1)]
+            .map(|(x, y, w)| HomogeneousControl2::new(x.into(), y.into(), w.into()))
+            .to_vec(),
+    )
+    .unwrap();
+    let denied = refuse(None, 0, || curve.affine_control_points());
+    assert!(matches!(denied, Err(ExactCurveError::Blocked(b))
+        if b.reason() == UncertaintyReason::StorageUnavailable
+        && b.operation() == CurveOperation2::Classification
+        && b.family() == Some(CurveFamily2::RationalBezier)));
+    assert!(curve.affine_control_points().unwrap().is_none());
+    let expected = [1, 0, 1].map(Real::from);
+    let ((), denied) = test_allocation::try_refuse(None, 0, || {
+        let weights = curve.weights();
+        assert_eq!(weights.len(), expected.len());
+        assert!(weights.clone().eq(&expected));
+        for (weight, control) in weights.rev().zip(curve.homogeneous_controls().iter().rev()) {
+            assert!(std::ptr::eq(weight, control.weight()));
+        }
+    });
+    assert!(denied.is_none());
+}

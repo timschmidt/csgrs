@@ -1130,7 +1130,11 @@ mod reversal_tests {
                 assert_eq!((line.start(), line.end()), (first, last));
                 assert_eq!(line.directed_support_delta(), (delta.into(), delta.into()));
                 assert_eq!(rational.degree(), 2);
-                assert_eq!(rational.weights(), &[Real::one(), Real::one(), Real::one()]);
+                assert!(
+                    rational
+                        .weights()
+                        .eq(&[Real::one(), Real::one(), Real::one()])
+                );
             }
         }
     }

@@ -158,19 +158,17 @@ impl ArenaModelBuilder {
             .map(|(source, _, _)| source)
             .unwrap_or(pcurve.curve());
         let line_points;
-        let line_weights;
         let (points, weights) = match source.geometry() {
             Some(CurveGeometry2::Line(line)) => {
                 line_points = [line.start().clone(), line.end().clone()];
-                let one = Real::one();
-                line_weights = [one.clone(), one];
-                (line_points.as_slice(), line_weights.as_slice())
+                (line_points.as_slice(), None)
             }
             Some(CurveGeometry2::RationalBezier(source)) => (
                 source
                     .affine_control_points()
+                    .map_err(GeometryError::from)?
                     .ok_or(BuildError::EdgeUseSupportMismatch)?,
-                source.weights(),
+                Some(source.weights()),
             ),
             _ => return Err(BuildError::EdgeUseSupportMismatch),
         };
@@ -195,7 +193,11 @@ impl ArenaModelBuilder {
         let direction = &lifted[lifted.len() - 1] - &lifted[0];
         // This also validates positive denominator guards before certifying
         // the finite source's injectivity and endpoint coverage.
-        let lifted = Curve3::rational_bezier(lifted, crate::reservation::copy_slice(weights)?)?;
+        let weights = match weights {
+            Some(row) => crate::reservation::geometry_table(row.cloned())?,
+            None => crate::reservation::geometry_vec([Real::one(), Real::one()])?,
+        };
+        let lifted = Curve3::rational_bezier(lifted, weights)?;
         let net = lifted
             .rational_bezier_geometry()
             .expect("constructed a Bézier curve");

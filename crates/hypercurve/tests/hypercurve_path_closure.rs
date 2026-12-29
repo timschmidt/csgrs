@@ -680,7 +680,7 @@ fn homogeneous_boundary_closes_through_boolean_corners_and_offset() {
         else {
             panic!("the homogeneous semicircle must construct");
         };
-        assert!(curve.affine_control_points().is_none());
+        assert!(curve.affine_control_points().unwrap().is_none());
         // Independently authored elevated controls must recover their small
         // exact source even though that source has no affine control net.
         let Classification::Decided(elevated) =

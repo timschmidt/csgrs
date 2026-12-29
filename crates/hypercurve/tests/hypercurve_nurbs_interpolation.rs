@@ -185,7 +185,10 @@ fn fixed_weight_rational_nurbs_interpolation_recovers_exact_control_net() {
     )
     .unwrap();
 
-    assert_eq!(interpolation.affine_control_points().unwrap(), controls);
+    assert_eq!(
+        interpolation.affine_control_points().unwrap().unwrap(),
+        controls
+    );
     assert!(interpolation.weights().eq(&weights));
     for (parameter, point) in parameters.iter().zip(data_points) {
         assert_eq!(
@@ -251,7 +254,7 @@ proptest! {
         .unwrap()
         .into_value();
 
-        prop_assert_eq!(interpolation.affine_control_points().unwrap(), controls.as_slice());
+        prop_assert_eq!(interpolation.affine_control_points().unwrap().unwrap(), controls.as_slice());
         prop_assert!(interpolation.weights().eq(&[r(1), r(1), r(1), r(1)]));
     }
 }

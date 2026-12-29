@@ -3630,15 +3630,19 @@ impl BezierAlgebraicCuspSemicircle2 {
                         return Ok(Classification::Decided(None));
                     }
                 };
-                let Some(controls) = other.affine_control_points() else {
+                let Some(controls) = decided!(
+                    crate::policy::optional_predicate(other.project_affine_controls()),
+                    Ok
+                ) else {
                     return Ok(Classification::Decided(None));
                 };
-                let source_controls = controls
-                    .iter()
-                    .map(inverse_point)
-                    .collect::<CurveResult<Vec<_>>>()?;
-                let source_other =
-                    RationalBezier2::try_new(source_controls, other.weights().to_vec())?;
+                let source_controls = decided!(
+                    crate::storage::collect_exact(controls.iter().map(inverse_point))?,
+                    Ok
+                );
+                let mut weights = decided!(crate::storage::workspace(controls.len()), Ok);
+                weights.extend(other.weights().cloned());
+                let source_other = RationalBezier2::try_new(source_controls, weights)?;
                 (source_circle, source_chord, source_other, Some(transform))
             } else {
                 (self.clone(), chord.clone(), other.clone(), None)

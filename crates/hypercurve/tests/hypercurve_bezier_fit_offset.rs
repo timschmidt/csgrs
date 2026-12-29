@@ -741,7 +741,6 @@ fn cubic_pythagorean_hodograph_parallel_materializes_exact_rational_bezier() {
         exact
             .curve()
             .weights()
-            .iter()
             .all(|weight| weight.partial_cmp(&r(0)).is_some_and(|order| order.is_gt()))
     );
 
@@ -1020,16 +1019,18 @@ fn symmetric_algebraic_quarter_circle_parallel_is_exact_under_both_policies() {
 
         assert_eq!(exact.rational_degree(), 2);
         assert_eq!(
-            exact.curve().affine_control_points().unwrap(),
+            exact.curve().affine_control_points().unwrap().unwrap(),
             &[
                 Point2::new(q(1, 2), r(0)),
                 Point2::new(q(1, 2), q(1, 2)),
                 Point2::new(r(0), q(1, 2))
             ]
         );
-        assert_eq!(
-            exact.curve().weights(),
-            &[r(1), (r(2).sqrt().unwrap() / r(2)).unwrap(), r(1)]
+        assert!(
+            exact
+                .curve()
+                .weights()
+                .eq(&[r(1), (r(2).sqrt().unwrap() / r(2)).unwrap(), r(1)])
         );
         assert_eq!(
             crate::support::under_value(&policy, || exact.curve().point_at(&r(0))).unwrap(),
@@ -1064,8 +1065,11 @@ fn circular_parallel_materializes_radius_collapse_and_reversal_exactly() {
             }
         };
         assert_eq!(exact.rational_degree(), 2);
-        assert_eq!(exact.curve().affine_control_points().unwrap(), expected);
-        assert_eq!(exact.curve().weights(), &[r(1), r(1), r(2)]);
+        assert_eq!(
+            exact.curve().affine_control_points().unwrap().unwrap(),
+            expected
+        );
+        assert!(exact.curve().weights().eq(&[r(1), r(1), r(2)]));
     }
 }
 

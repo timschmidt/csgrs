@@ -4235,3 +4235,127 @@ open failures.
 Local evidence branch `rustdoc-knot-audit-20261229` at
 `9b9223c2016e26a9372439f878b8872c0a2b4c0e` retains `docs/evidence/2026-12-29-knot-audit`
 (227 files, 1,282,360 bytes, digest `1d77659b349511f27f87f7c97c799f5bd9deaf5f5936d3b9df4ed4341654076a`).
+
+## Affine control views and Bernstein weights (29 December 2026)
+
+On `fcd32187f`, the first `RationalBezier2::weights` read aborted
+in a fresh process when the allocator refused 144 bytes. The net
+((0,0,1), (1,2,0), (2,0,1)) has no complete affine row, yet its
+denominator (1 − t)² + t² is positive and its midpoint is (2,2).
+On ((2,0,1), (12,3,3), (6,4,2)), refusing the projection row or
+one of its three point owners produced
+`ConstructionError::UnsupportedPlanarProfile` in all 24 cases.
+Plane lifting, extrusion and revolution each succeeded on retry
+for both rational Bézier and NURBS inputs.
+
+For P14–P20, P30 and P35–P37, reviewed homogeneous controls,
+strict projection, storage failure and downstream use. The
+[migration](../MIGRATIONS.md#affine-control-points-and-bernstein-weights-2026-12-29)
+changes both affine views to `ExactCurveResult<Option<&[Point2]>>`.
+Authored or projected finite rows yield a borrowed slice.
+A proved zero weight yields `Ok(None)`. An unresolved weight,
+cancellation, budget exhaustion or storage refusal retains the
+family, classification operation and reason in a blocked error.
+The regressions cover retry and cached reads. The rational
+Bézier weight iterator borrows the original Bernstein weights
+in either direction, including zeros. The specialized quadratic
+keeps its fixed array.
+
+Reviewed scalar coordinate matching for the unit-weight
+quadratic midpoint, endpoint comparisons and derivative
+differences in control order. Optional predicate paths can
+decline a geometric specialization while preserving resource
+failures. The monotonicity regression checks a failed projection
+before fallback. The performance example keeps the zero weight
+in the 201-bit case and withholds a blocked NURBS shape.
+
+Hyperbrep reserves owned rows, pairs reversed weights with their
+controls and reuses the revolution denominator row for the
+numerator. Checked the joint normalization of weights (1,3,1)
+and knots (0,0,1,2,2), halfpoints 3/2 and 5/2, analytic
+validation and Boolean consumers. The spatial regressions
+require the blocked planar curve cause through geometry, build
+and construction errors. Updated the callers directly.
+
+Reviewed source, example and regression paths follow.
+
+- `crates/hyperbrep/src/boolean_kernel.rs`
+- `crates/hyperbrep/src/construction.rs`
+- `crates/hyperbrep/src/construction/tests/publication.rs`
+- `crates/hyperbrep/src/geometry.rs`
+- `crates/hyperbrep/src/geometry/bilinear.rs`
+- `crates/hyperbrep/src/geometry/curve_revolution.rs`
+- `crates/hyperbrep/src/geometry/tests/control_storage.rs`
+- `crates/hyperbrep/src/persistence/tests.rs`
+- `crates/hyperbrep/src/topology/validation/analytic_image.rs`
+- `crates/hypercurve/examples/perf_atlas.rs`
+- `crates/hypercurve/src/bezier.rs`
+- `crates/hypercurve/src/bezier_fit/tests.rs`
+- `crates/hypercurve/src/bezier_offset/algebraic_chord/chord_kernel.rs`
+- `crates/hypercurve/src/bezier_offset/algebraic_chord/rational_kernel.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_kernel.rs`
+- `crates/hypercurve/src/bezier_split.rs`
+- `crates/hypercurve/src/bspline/decomposition_tests.rs`
+- `crates/hypercurve/src/curve.rs`
+- `crates/hypercurve/src/nurbs.rs`
+- `crates/hypercurve/src/nurbs/api_tests.rs`
+- `crates/hypercurve/src/point.rs`
+- `crates/hypercurve/src/polynomial_spline/api_tests.rs`
+- `crates/hypercurve/src/rational_bezier_general.rs`
+- `crates/hypercurve/src/rational_bezier_general/intersections.rs`
+- `crates/hypercurve/src/rational_bezier_tests.rs`
+- `crates/hypercurve/src/svg.rs`
+- `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs`
+- `crates/hypercurve/tests/hypercurve_curve_range.rs`
+- `crates/hypercurve/tests/hypercurve_nurbs_interpolation.rs`
+- `crates/hypercurve/tests/hypercurve_path_closure.rs`
+- `crates/hypercurve/tests/hypercurve_rational_bezier.rs`
+- `crates/hypercurve/tests/hypercurve_svg.rs`
+- `crates/hypercurve/tests/support/retained_bezier_images.rs`
+- `tests/storage_failures.rs`
+
+Root cases passed in debug and release (83 each). Default and
+all-feature counts were 163 and 164 for Hypercurve and 53 and 56
+for Hyperbrep. Also passed 120 release integration cases, 25
+debug rational cases, four guide cases, 31 doctests and the
+migration example. Eight example cases passed natively and on
+WASI. WASI also passed 17 unit cases and the dispatch chain.
+Both policies retain 30 exact comparisons, 98 structural signs
+and 45 rational dot products on the pinned chain. Formatting
+and affected Clippy checks passed with warnings denied.
+
+All 26 SVG exports and exact round trips matched the parent byte
+for byte. The elevation, reversal and split probe matched 104
+dispatch rows, ten path records and both rational summaries.
+It saved five allocations and 1,296 requested and peak live
+bytes per chain. Six cuts retained 240 points, 480 triangles,
+six certified outcomes, 720 dispatch rows and 15,482 allocations.
+See [measurements](feature-tradeoffs.md#affine-control-views-and-bernstein-weights-29-december-2026)
+for scope and timing limits.
+
+Public and private documentation and eight link checks passed.
+Field checks covered 3,314 and 3,448 Hypercurve fields and
+1,626 and 1,655 Hyperbrep fields across default and all features.
+Inspected 26 rendered entries and 84 private example pages.
+Tracked compiler-generated hidden `Eq::assert_fields_are_eq`
+markers separately (45 and 38). Repeated expansion and JSON
+collection with all test harnesses after the selected targets
+omitted the unit harness. Verified 4,769 registered tests across
+12 binaries and 1,276 block locals. The inventory classified
+102,984 literal docs, 1,826 inner docs and three README inclusions.
+Checked 115 tracked digests and refreshed 31 interval locations.
+These counts leave the repository-wide manual review open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived runs. The 20 serial IDs account for 40 failures
+and four controls. R7 retains three failures, five controls and
+leak evidence. No fresh CORE run or new upstream finding.
+
+Review the infallible collection and shared allocation in
+`RationalBezier2::reversed` and both point allocations in
+`LineSeg2::point_at` next. These are inspection leads.
+The earlier cold and warm scalar allocation failures remain open.
+
+Local evidence branch `rustdoc-affine-views-20261229` at
+`64efcabc494605aa49b505e908df6739b9d1dded` retains `docs/evidence/2026-12-29-affine-views`
+(207 files, 959,004 bytes, digest `accbc1296e37c01e0bdcaad39e57cbd43be2e701d3969bdacdcc403598b510de`).

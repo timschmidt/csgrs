@@ -859,9 +859,10 @@ fn counted(count: Sample<usize>) -> Shaped<Sample<usize>> {
 }
 
 /// `nodes`: control points; `depth`, `bits`: the largest stored weight, knot
-/// or affine or homogeneous control coordinate.
+/// or affine or homogeneous control coordinate. A blocked projection
+/// withholds the shape. A zero weight leaves the homogeneous row available.
 fn nurbs_shape(n: &NurbsCurve2) -> Option<perf_atlas::Shape> {
-    let affine = n.affine_control_points().unwrap_or(&[]);
+    let affine = n.affine_control_points().ok()?.unwrap_or(&[]);
     Some(perf_atlas::Shape {
         nodes: n.weights().len() as u64,
         ..reals_shape(
@@ -2422,6 +2423,7 @@ mod tests {
         );
     }
     /// A control at infinity still carries measurable homogeneous coordinates.
+    /// A work refusal withholds the whole shape and permits a later retry.
     #[test]
     fn nurbs_shape_includes_nonprojectable_homogeneous_controls() {
         use hypercurve::{HomogeneousControl2, SplinePeriodicity2};
@@ -2436,6 +2438,12 @@ mod tests {
             SplinePeriodicity2::NonPeriodic,
         )
         .unwrap();
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(nurbs_shape(&curve).is_none());
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
         let shape = nurbs_shape(&curve).unwrap();
         assert_eq!(shape.nodes, 3);
         assert!(shape.bits >= 201);

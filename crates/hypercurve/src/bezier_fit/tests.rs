@@ -147,6 +147,7 @@ fn collapsed_circle_provenance_keeps_point_fitting() {
         let points = curve
             .affine_control_points()
             .unwrap()
+            .unwrap()
             .iter()
             .collect::<Vec<_>>();
         let Classification::Decided(BezierPointImageFitRelation::Fit(point)) =
@@ -200,6 +201,7 @@ fn retraced_images_do_not_acquire_a_segment_fit() {
             ));
             let points = curve
                 .affine_control_points()
+                .unwrap()
                 .unwrap()
                 .iter()
                 .collect::<Vec<_>>();

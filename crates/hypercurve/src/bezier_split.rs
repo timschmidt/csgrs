@@ -3202,7 +3202,7 @@ mod finite_conic_split_regression {
                 let (native_left, native_right) =
                     decided_ok(conic.split_at_exact_native(q(2, 3), &policy));
                 assert!(
-                    matches!(&native_left, BezierSubcurve2::Rational(curve) if curve.affine_control_points().is_none())
+                    matches!(&native_left, BezierSubcurve2::Rational(curve) if curve.affine_control_points().unwrap().is_none())
                 );
                 assert!(matches!(
                     native_right,
@@ -3320,7 +3320,7 @@ mod finite_conic_split_regression {
             // a zero middle weight without a pole or a change of support.
             let (left, right) = decided_ok(conic.split_at_exact_native(q(5, 2), &policy));
             assert!(
-                matches!(&left, BezierSubcurve2::Rational(curve) if curve.affine_control_points().is_none())
+                matches!(&left, BezierSubcurve2::Rational(curve) if curve.affine_control_points().unwrap().is_none())
             );
             for part in [
                 left.clone(),

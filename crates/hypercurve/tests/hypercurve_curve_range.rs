@@ -300,7 +300,11 @@ fn quartic_control_hull_survives_restriction_with_either_weight_sign() {
                     let (_, tail) = source.split_at_exact(&q(3, 8))?;
                     // The original 1/2 lies one fifth of the way along the tail.
                     let (piece, _) = tail.split_at_exact(&q(1, 5))?;
-                    Ok(Aabb2::from_points(piece.affine_control_points().unwrap()))
+                    Ok(Aabb2::from_points(
+                        piece
+                            .affine_control_points()?
+                            .expect("strictly signed weights"),
+                    ))
                 })
                 .unwrap(),
             ));

@@ -82,11 +82,17 @@ pub fn selected_quadratic_image_keeps_the_complete_curve_and_original_roots() {
             for weight in native.weights() {
                 equal(weight, &Real::one());
             }
-            for (actual, expected) in native.affine_control_points().unwrap().iter().zip([
-                Point2::new(if reversed { radical.clone() } else { -&radical }, 2.into()),
-                Point2::from_values(0, -2),
-                Point2::new(if reversed { -&radical } else { radical.clone() }, 2.into()),
-            ]) {
+            for (actual, expected) in native
+                .affine_control_points()
+                .unwrap()
+                .unwrap()
+                .iter()
+                .zip([
+                    Point2::new(if reversed { radical.clone() } else { -&radical }, 2.into()),
+                    Point2::from_values(0, -2),
+                    Point2::new(if reversed { -&radical } else { radical.clone() }, 2.into()),
+                ])
+            {
                 equal(actual.x(), expected.x());
                 equal(actual.y(), expected.y());
             }

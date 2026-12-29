@@ -51,14 +51,21 @@ impl fmt::Debug for Point2 {
 impl PartialEq for Point2 {
     /// Accept shared storage or coordinatewise scalar proofs in both axes.
     fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || other.matches_coordinates(self.x(), self.y())
+    }
+}
+
+impl Point2 {
+    /// Compare a pair of exact coordinates to this point without allocating
+    /// another point owner. Use the same scalar proofs as point equality.
+    pub(crate) fn matches_coordinates(&self, x: &Real, y: &Real) -> bool {
         /// Consult immediate equality and then the known zero status of the difference.
         fn coordinate_eq(left: &Real, right: &Real) -> bool {
             left.immediate_equality(right)
                 .unwrap_or_else(|| (left - right).zero_status() == ZeroKnowledge::Zero)
         }
 
-        Arc::ptr_eq(&self.0, &other.0)
-            || (coordinate_eq(self.x(), other.x()) && coordinate_eq(self.y(), other.y()))
+        coordinate_eq(x, self.x()) && coordinate_eq(y, self.y())
     }
 }
 

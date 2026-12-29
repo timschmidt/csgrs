@@ -321,7 +321,7 @@ fn general_rational_contacts_recognize_projective_scale_and_reversal() {
     let curve = weighted_cubic();
     let policy = CurveContext::STRICT;
     let scaled = RationalBezier2::try_new(
-        curve.affine_control_points().unwrap().to_vec(),
+        curve.affine_control_points().unwrap().unwrap().to_vec(),
         vec![r!(2), r!(4), r!(6), r!(8)],
     )
     .unwrap();

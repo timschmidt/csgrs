@@ -2135,7 +2135,10 @@ impl BezierAlgebraicChord2 {
                 Ok
             );
             let mut common_side = None;
-            let Some(controls) = curve.affine_control_points() else {
+            let Some(controls) = decided!(
+                crate::policy::optional_predicate(curve.project_affine_controls()),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(false));
             };
             for point in controls {

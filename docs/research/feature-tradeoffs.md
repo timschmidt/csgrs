@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Affine control views and Bernstein weights (29 December 2026)
+
+Keep [typed affine projection and direct Bernstein weight iteration](rustdoc-audit.md#affine-control-views-and-bernstein-weights-29-december-2026).
+The public views separate a proved zero weight from a failed
+projection. Reading a three-control weight row no longer needs
+a 144-byte allocation. Revisit spatial consumers that still need
+an owned copy when their control storage changes.
+
+On Linux x86-64 the release probe created a weighted quadratic,
+elevated it to degree four, reversed it and split at one half.
+It read both views on all five curves, verified clone sharing,
+tested x monotonicity, located y extrema and evaluated each
+midpoint. Both policies certified the same exact outputs.
+
+| Completed chain | Parent `fcd32187f` | Changed |
+| --- | ---: | ---: |
+| First strict requests | 391 | 386 |
+| First strict requested bytes | 54,460 | 53,164 |
+| First strict peak live bytes | 38,996 | 37,700 |
+| Warm requests under either policy | 231 | 226 |
+| Warm requested bytes | 34,004 | 32,708 |
+
+Peak live storage fell by 1,296 bytes on all 40 observed chains.
+Post-drop live bytes matched. Across 80 alternating pairs of
+20 warm chains per policy, paired median elapsed time changed
+by −1.14% under STRICT and −0.93% under APPROXIMATE_512.
+The six-cut benchmark retained 15,482 requests and 3,263,523
+requested bytes. Two sets of 120 pairs measured −0.36% and
+−0.42%. These timings include concurrent checks on this host.
+Development executable text shrank by 1,608 bytes for the
+timed probe, 1,668 for the live storage probe and 1,900 for
+the six-cut benchmark. Stack, RSS and shipped sizes were
+unmeasured.
+
 ### Spline assembly and weight iteration (29 December 2026)
 
 Keep [checked spline assembly and borrowed weights](rustdoc-audit.md#spline-assembly-and-weight-iteration-29-december-2026).

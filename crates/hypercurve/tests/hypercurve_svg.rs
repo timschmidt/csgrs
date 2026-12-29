@@ -65,7 +65,7 @@ fn exact_extension_round_trips_infinite_homogeneous_controls() {
     else {
         panic!("the homogeneous semicircle must have finite endpoints");
     };
-    assert!(curve.affine_control_points().is_none());
+    assert!(curve.affine_control_points().unwrap().is_none());
     let nurbs = NurbsCurve2::from_homogeneous_controls(
         2,
         controls,

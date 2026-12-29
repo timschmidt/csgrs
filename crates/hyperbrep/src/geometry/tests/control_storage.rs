@@ -369,8 +369,10 @@ fn control_storage_plane_round_trip() {
         }
         let planar = project().unwrap().unwrap();
         let points = match planar.geometry().unwrap() {
-            CurveGeometry2::RationalBezier(b) if !spline => b.affine_control_points().unwrap(),
-            CurveGeometry2::Nurbs(n) if spline => n.affine_control_points().unwrap(),
+            CurveGeometry2::RationalBezier(b) if !spline => {
+                b.affine_control_points().unwrap().unwrap()
+            }
+            CurveGeometry2::Nurbs(n) if spline => n.affine_control_points().unwrap().unwrap(),
             _ => panic!("unexpected projected family"),
         };
         assert_eq!(points, [0, 2, 3].map(|x| CurvePoint2::new(r(0), r(x))));
@@ -487,10 +489,10 @@ fn control_storage_meridian() {
         panic!()
     };
     assert_eq!(
-        net.affine_control_points().unwrap(),
+        net.affine_control_points().unwrap().unwrap(),
         [(2, 1), (3, 3), (4, 4)].map(|(x, y)| CurvePoint2::new(r(x), r(y)))
     );
-    assert_eq!(net.weights(), [1, 2, 3].map(r));
+    assert!(net.weights().eq(&[1, 2, 3].map(r)));
 }
 
 /// The linear net crosses at 2/3. The coplanar quadratic reaches
@@ -1092,5 +1094,38 @@ fn selected_derivative_projection_composition() {
                 );
             }
         }
+    }
+}
+
+/// The common endpoint has weights three and six. Aligning the second
+/// span's scale gives [1, 3, 1] on a single linear spline. A refused
+/// output row must leave both input spans usable for the next attempt.
+#[test]
+fn control_storage_joined_bezier_spans() {
+    let curves = [(0, 1, 3), (2, 6, 2)].map(|(x, a, b)| {
+        Curve2::from(
+            RationalBezier2::try_new(
+                vec![
+                    CurvePoint2::new(r(x), r(0)),
+                    CurvePoint2::new(r(x + 2), r(0)),
+                ],
+                vec![r(a), r(b)],
+            )
+            .unwrap(),
+        )
+    });
+    let boundaries = [0, 1, 2].map(r);
+    let join = || concatenate_rational_bezier_spans_as_nurbs(&curves, &boundaries);
+    exhausted::<CurvePoint2, _>(0, join);
+    exhausted::<Real, _>(0, join);
+    exhausted::<Real, _>(1, join);
+    let joined = join().unwrap();
+    let Some(CurveGeometry2::Nurbs(spline)) = joined.geometry() else {
+        panic!("expected two linear spans");
+    };
+    assert_eq!(spline.knots(), [0, 0, 1, 2, 2].map(r));
+    assert!(spline.weights().eq(&[1, 3, 1].map(r)));
+    for (t, x) in [(q(1, 2), q(3, 2)), (r(1), r(2)), (q(3, 2), q(5, 2))] {
+        assert_eq!(spline.point_at(&t).unwrap(), CurvePoint2::new(x, r(0)));
     }
 }

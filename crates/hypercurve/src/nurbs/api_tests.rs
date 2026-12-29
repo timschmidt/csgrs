@@ -1270,8 +1270,8 @@ fn nurbs_degree_elevation_retains_homogeneous_spans_and_actual_poles() {
     assert_eq!(elevated.spans().len(), 1);
     let span = elevated.spans()[0].curve();
     assert_eq!(span.degree(), 2);
-    assert!(span.affine_control_points().is_none());
-    assert_eq!(span.weights(), &[r(1), r(0), r(-1)]);
+    assert!(span.affine_control_points().unwrap().is_none());
+    assert!(span.weights().eq(&[r(1), r(0), r(-1)]));
     assert!(
         span.point_at_with_policy(&q(1, 2), &CurveContext::STRICT)
             .is_err()
@@ -2226,7 +2226,7 @@ fn homogeneous_nurbs_unclamped_and_discontinuous_edits_preserve_parameterization
         let transform =
             Similarity2::try_from_real_affine(r(0), r(-2), r(2), r(0), r(3), r(4)).unwrap();
         for source in [unclamped, discontinuous] {
-            assert!(source.affine_control_points().is_none());
+            assert!(source.affine_control_points().unwrap().is_none());
             let elevated = source
                 .elevated_to_degree_with_policy(4, &policy)
                 .unwrap()

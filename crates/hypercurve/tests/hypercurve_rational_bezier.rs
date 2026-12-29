@@ -515,9 +515,10 @@ fn rational_bezier_degree_elevation_preserves_exact_parameterized_image_and_line
 
     let elevated = curve.elevated_to_degree(5).unwrap();
     assert_eq!(elevated.degree(), 5);
-    assert_eq!(
-        elevated.weights(),
-        &[r(1), q(8, 5), q(11, 5), q(14, 5), q(17, 5), r(4)]
+    assert!(
+        elevated
+            .weights()
+            .eq(&[r(1), q(8, 5), q(11, 5), q(14, 5), q(17, 5), r(4)])
     );
     for parameter in [r(0), q(1, 4), q(1, 2), q(3, 4), r(1)] {
         assert_eq!(
@@ -543,12 +544,95 @@ fn rational_bezier_degree_elevation_preserves_projective_controls_and_poles() {
     let singular = RationalBezier2::try_new(vec![p(0, 0), p(2, 0)], vec![r(1), r(-1)]).unwrap();
     let first = singular.elevated_to_degree(2).unwrap();
     assert_eq!(first.degree(), 2);
-    assert!(first.affine_control_points().is_none());
-    assert_eq!(first.weights(), &[r(1), r(0), r(-1)]);
+    assert!(first.affine_control_points().unwrap().is_none());
+    assert!(first.weights().eq(&[r(1), r(0), r(-1)]));
     assert_eq!(singular.elevated_to_degree(2).unwrap(), first);
     // Representing a zero intermediate weight does not certify a finite curve.
     assert!(
         crate::support::under_value(&PredicatePolicy::STRICT, || first.point_at(&q(1, 2))).is_err()
     );
     assert!(first.certified_bounds().is_err());
+}
+
+/// W = 1 + 2t(1−t) and Y = 16t(1−t) give one maximum at 1/2.
+/// Reversing before splitting puts 3/4 in the first half and 1/4 in
+/// the second. Every stage must support both affine and projective reads.
+#[test]
+fn projective_views_through_elevation_and_split() {
+    #[cfg(feature = "dispatch-trace")]
+    use hyperreal::dispatch_trace;
+
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let work = || {
+            crate::support::under(&policy, || -> hypercurve::ExactCurveResult<_> {
+                let source = RationalBezier2::from_homogeneous_controls(
+                    [(0, 0, 1), (4, 8, 2), (4, 0, 1)]
+                        .map(|(x, y, w)| hypercurve::HomogeneousControl2::new(r(x), r(y), r(w)))
+                        .to_vec(),
+                )?;
+                let half = q(1, 2);
+                let peak = Point2::new(r(2), q(8, 3));
+                let up = source.elevated_to_degree(4)?;
+                let reverse = up.reversed();
+                let (a, b) = reverse.split_at_exact(&half)?;
+                assert_eq!(a.end(), &peak);
+                assert_eq!(b.start(), &peak);
+                for (i, item) in [&source, &up, &reverse, &a, &b].into_iter().enumerate() {
+                    let points = item.affine_control_points()?.expect("positive weights");
+                    assert!(std::ptr::eq(
+                        points,
+                        item.clone().affine_control_points()?.unwrap()
+                    ));
+                    for (index, w) in item.weights().enumerate() {
+                        assert!(std::ptr::eq(w, item.homogeneous_controls()[index].weight()));
+                    }
+                    assert!(item.axis_is_monotone(Axis2::X)?);
+                    let turns = item.axis_monotone_parameters(Axis2::Y)?;
+                    let midpoint = item.point_at(&half)?;
+                    if i < 3 {
+                        assert_eq!(turns.len(), 1);
+                        assert_eq!(turns[0], half);
+                        assert_eq!(midpoint, peak);
+                    } else {
+                        assert!(turns.is_empty());
+                        assert_eq!(
+                            midpoint,
+                            Point2::new(q(if i == 3 { 30 } else { 14 }, 11), q(24, 11))
+                        );
+                    }
+                }
+                Ok(())
+            })
+        };
+        #[cfg(feature = "dispatch-trace")]
+        dispatch_trace::reset();
+        #[cfg(feature = "dispatch-trace")]
+        let result = dispatch_trace::with_recording(work);
+        #[cfg(not(feature = "dispatch-trace"))]
+        let result = work();
+        assert_eq!(
+            result.unwrap().certainty,
+            hypercurve::CurveCertainty::Certified
+        );
+        #[cfg(feature = "dispatch-trace")]
+        {
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                30
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                98
+            );
+            assert_eq!(
+                trace.path_count("rational", "dot_product", "word-sized"),
+                45
+            );
+        }
+    }
 }

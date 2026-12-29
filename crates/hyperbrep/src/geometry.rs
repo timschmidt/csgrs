@@ -4579,13 +4579,12 @@ impl Surface {
             .iter()
             .map(|control| control.y().clone())
             .collect::<Vec<_>>();
-        let weights = projected.weights();
         let u_numerator = x
             .iter()
             .map(|value| &surface_weights[0][0] * value)
             .collect::<Vec<_>>();
-        let u_denominator = weights
-            .iter()
+        let u_denominator = projected
+            .weights()
             .zip(&x)
             .map(|(weight, value)| {
                 &surface_weights[0][1] * (weight - value) + &surface_weights[0][0] * value
@@ -4595,8 +4594,8 @@ impl Surface {
             .iter()
             .map(|value| &surface_weights[0][0] * value)
             .collect::<Vec<_>>();
-        let v_denominator = weights
-            .iter()
+        let v_denominator = projected
+            .weights()
             .zip(&y)
             .map(|(weight, value)| {
                 &surface_weights[1][0] * (weight - value) + &surface_weights[0][0] * value
@@ -6780,12 +6779,14 @@ fn lift_plane_curve(
         }
         Some(CurveGeometry2::RationalBezier(curve)) => {
             let controls = curve
-                .affine_control_points()
+                .affine_control_points()?
                 .ok_or(GeometryError::UnsupportedIntersection)?;
-            Ok(Some(Curve3::rational_bezier(
-                lift_row(controls)?,
-                copy_ordered(curve.weights())?,
-            )?))
+            let points = lift_row(controls)?;
+            let mut weights = crate::reservation::geometry_table(curve.weights().cloned())?;
+            if reversed {
+                weights.reverse();
+            }
+            Ok(Some(Curve3::rational_bezier(points, weights)?))
         }
         Some(CurveGeometry2::RationalQuadraticBezier(curve)) if chart.is_some() => {
             let mut controls = curve.control_points();
@@ -6801,7 +6802,7 @@ fn lift_plane_curve(
         }
         Some(CurveGeometry2::Nurbs(curve)) => {
             let controls = curve
-                .affine_control_points()
+                .affine_control_points()?
                 .ok_or(GeometryError::UnsupportedIntersection)?;
             let mut knots = copy_ordered(curve.knots())?;
             if let Some((scale, offset)) = chart {
@@ -6918,11 +6919,16 @@ pub(crate) fn concatenate_rational_bezier_spans_as_nurbs(
     if degree == 0 {
         return Err(GeometryError::InvalidDegree);
     }
-    let mut control_points = first
-        .affine_control_points()
-        .ok_or(GeometryError::UnsupportedIntersection)?
-        .to_vec();
-    let mut weights = first.weights().to_vec();
+    let first_points = first
+        .affine_control_points()?
+        .ok_or(GeometryError::UnsupportedIntersection)?;
+    // Each subsequent degree-d span adds d controls after sharing its
+    // initial point. The knot row has d + 1 additional entries.
+    let count = curves.len().saturating_mul(degree).saturating_add(1);
+    let mut control_points = reserved_geometry_buffer(count)?;
+    control_points.extend_from_slice(first_points);
+    let mut weights = reserved_geometry_buffer(count)?;
+    weights.extend(first.weights().cloned());
     for curve in &curves[1..] {
         let Some(CurveGeometry2::RationalBezier(curve)) = curve.geometry() else {
             return Err(GeometryError::UnsupportedIntersection);
@@ -6951,19 +6957,19 @@ pub(crate) fn concatenate_rational_bezier_spans_as_nurbs(
             .last()
             .expect("first rational span has weights")
             .clone()
-            / &curve.weights()[0])
-            .map_err(GeometryError::Numeric)?;
+            / curve.homogeneous_controls()[0].weight())
+        .map_err(GeometryError::Numeric)?;
         control_points.extend(
             curve
-                .affine_control_points()
+                .affine_control_points()?
                 .ok_or(GeometryError::UnsupportedIntersection)?
                 .iter()
                 .skip(1)
                 .cloned(),
         );
-        weights.extend(curve.weights().iter().skip(1).map(|weight| weight * &scale));
+        weights.extend(curve.weights().skip(1).map(|weight| weight * &scale));
     }
-    let mut knots = Vec::with_capacity(control_points.len() + degree + 1);
+    let mut knots = reserved_geometry_buffer(count.saturating_add(degree + 1))?;
     knots.extend(std::iter::repeat_n(boundaries[0].clone(), degree + 1));
     for boundary in &boundaries[1..boundaries.len() - 1] {
         knots.extend(std::iter::repeat_n(boundary.clone(), degree));
@@ -14247,7 +14253,7 @@ mod tests {
         let Some(CurveGeometry2::Nurbs(graph)) = graph_pcurve.curve().geometry() else {
             panic!("cross-span partial graph must retain one NURBS pcurve");
         };
-        let mut forged_controls = graph.affine_control_points().unwrap().to_vec();
+        let mut forged_controls = graph.affine_control_points().unwrap().unwrap().to_vec();
         forged_controls[1] = CurvePoint2::new(
             forged_controls[1].x().clone() + Real::one(),
             forged_controls[1].y().clone(),
@@ -15311,13 +15317,13 @@ mod tests {
         let Some(CurveGeometry2::RationalBezier(graph)) = graph_pcurve.curve().geometry() else {
             panic!("split tensor section must retain one rational graph pcurve");
         };
-        let mut forged_controls = graph.affine_control_points().unwrap().to_vec();
+        let mut forged_controls = graph.affine_control_points().unwrap().unwrap().to_vec();
         forged_controls[1] = CurvePoint2::new(
             forged_controls[1].x().clone() + Real::one(),
             forged_controls[1].y().clone(),
         );
         let forged = Pcurve::new(Curve2::from(
-            RationalBezier2::try_new(forged_controls, graph.weights().to_vec()).unwrap(),
+            RationalBezier2::try_new(forged_controls, graph.weights().cloned().collect()).unwrap(),
         ));
         let mut edit = split.edit();
         edit.replace_pcurve(graph_use.pcurve(), forged).unwrap();
@@ -15634,13 +15640,13 @@ mod tests {
         let Some(CurveGeometry2::RationalBezier(graph)) = graph_pcurve.curve().geometry() else {
             panic!("bilinear split must retain its exact rational graph pcurve");
         };
-        let mut forged_controls = graph.affine_control_points().unwrap().to_vec();
+        let mut forged_controls = graph.affine_control_points().unwrap().unwrap().to_vec();
         forged_controls[1] = CurvePoint2::new(
             forged_controls[1].x().clone() + Real::one(),
             forged_controls[1].y().clone(),
         );
         let forged = Pcurve::new(Curve2::from(
-            RationalBezier2::try_new(forged_controls, graph.weights().to_vec()).unwrap(),
+            RationalBezier2::try_new(forged_controls, graph.weights().cloned().collect()).unwrap(),
         ));
         let mut edit = split.edit();
         edit.replace_pcurve(graph_use.pcurve(), forged).unwrap();
@@ -16003,13 +16009,13 @@ mod tests {
         let Some(CurveGeometry2::RationalBezier(graph)) = graph_pcurve.curve().geometry() else {
             panic!("weighted bilinear split must retain its rational graph pcurve");
         };
-        let mut forged_controls = graph.affine_control_points().unwrap().to_vec();
+        let mut forged_controls = graph.affine_control_points().unwrap().unwrap().to_vec();
         forged_controls[1] = CurvePoint2::new(
             forged_controls[1].x().clone() + Real::one(),
             forged_controls[1].y().clone(),
         );
         let forged = Pcurve::new(Curve2::from(
-            RationalBezier2::try_new(forged_controls, graph.weights().to_vec()).unwrap(),
+            RationalBezier2::try_new(forged_controls, graph.weights().cloned().collect()).unwrap(),
         ));
         let mut edit = split.edit();
         edit.replace_pcurve(graph_use.pcurve(), forged).unwrap();
@@ -16086,14 +16092,21 @@ mod tests {
         else {
             panic!("native NURBS split must retain its rational graph pcurve");
         };
-        let mut forged_controls = native_graph_curve.affine_control_points().unwrap().to_vec();
+        let mut forged_controls = native_graph_curve
+            .affine_control_points()
+            .unwrap()
+            .unwrap()
+            .to_vec();
         forged_controls[1] = CurvePoint2::new(
             forged_controls[1].x().clone() + Real::one(),
             forged_controls[1].y().clone(),
         );
         let forged = Pcurve::new(Curve2::from(
-            RationalBezier2::try_new(forged_controls, native_graph_curve.weights().to_vec())
-                .unwrap(),
+            RationalBezier2::try_new(
+                forged_controls,
+                native_graph_curve.weights().cloned().collect(),
+            )
+            .unwrap(),
         ));
         let mut edit = native_split.edit();
         edit.replace_pcurve(native_graph_use.pcurve(), forged)
@@ -16841,7 +16854,7 @@ mod tests {
         let Some(CurveGeometry2::Nurbs(graph)) = graph_pcurve.curve().geometry() else {
             panic!("multi-span tensor split must retain one NURBS graph pcurve");
         };
-        let mut forged_controls = graph.affine_control_points().unwrap().to_vec();
+        let mut forged_controls = graph.affine_control_points().unwrap().unwrap().to_vec();
         forged_controls[1] = CurvePoint2::new(
             forged_controls[1].x().clone() + Real::one(),
             forged_controls[1].y().clone(),

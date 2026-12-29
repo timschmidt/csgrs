@@ -3773,6 +3773,8 @@ fn persistent_curve_image(
 /// positive-weight rational splines or keep a procedural plane image.
 /// Missing affine controls and unpromoted polynomial families fail
 /// explicitly.
+/// A zero weight rules out the affine lift. A blocked projection
+/// retains the planar family and cause through the geometry error.
 fn spatial_extrusion_curve(curve: &Curve2, z: &Real) -> Result<Curve3, ConstructionError> {
     let lift = |point: &CurvePoint2| Point3::new(point.x().clone(), point.y().clone(), z.clone());
     if curve.analytic_parallel().is_some() || curve.source_restriction().is_some() {
@@ -3790,13 +3792,15 @@ fn spatial_extrusion_curve(curve: &Curve2, z: &Real) -> Result<Curve3, Construct
             spatial_segment_curve(&Segment2::Arc(arc.clone()), z).map(|(curve, _)| curve)
         }
         Some(CurveGeometry2::RationalBezier(curve)) => Ok(Curve3::rational_bezier(
-            curve
-                .affine_control_points()
-                .ok_or(ConstructionError::UnsupportedPlanarProfile)?
-                .iter()
-                .map(lift)
-                .collect(),
-            curve.weights().to_vec(),
+            geometry_table(
+                curve
+                    .affine_control_points()
+                    .map_err(GeometryError::from)?
+                    .ok_or(ConstructionError::UnsupportedPlanarProfile)?
+                    .iter()
+                    .map(lift),
+            )?,
+            geometry_table(curve.weights().cloned())?,
         )?),
         Some(CurveGeometry2::RationalQuadraticBezier(curve)) => Ok(Curve3::rational_bezier(
             curve.control_points().into_iter().map(lift).collect(),
@@ -3807,6 +3811,7 @@ fn spatial_extrusion_curve(curve: &Curve2, z: &Real) -> Result<Curve3, Construct
             geometry_table(
                 curve
                     .affine_control_points()
+                    .map_err(GeometryError::from)?
                     .ok_or(ConstructionError::UnsupportedPlanarProfile)?
                     .iter()
                     .map(lift),
@@ -3874,6 +3879,8 @@ fn planar_curve_correspondence(
 /// Map a prepared line or rational control net through the supplied plane
 /// chart. Retain procedural definitions in the plane frame. Reject missing
 /// affine controls and carriers still requiring promotion.
+/// A zero weight rules out the affine lift. A blocked projection
+/// retains the planar family and cause through the geometry error.
 fn lift_planar_pcurve(curve: &Curve2, surface: &Surface) -> Result<Curve3, ConstructionError> {
     if curve.analytic_parallel().is_some() || curve.source_restriction().is_some() {
         let crate::geometry::SurfaceExactData::Plane { origin, u, v } = surface.exact_data() else {
@@ -3890,13 +3897,15 @@ fn lift_planar_pcurve(curve: &Curve2, surface: &Surface) -> Result<Curve3, Const
             Ok(Curve3::line(lift(line.start())?, lift(line.end())?)?)
         }
         Some(CurveGeometry2::RationalBezier(curve)) => Ok(Curve3::rational_bezier(
-            curve
-                .affine_control_points()
-                .ok_or(ConstructionError::UnsupportedPlanarProfile)?
-                .iter()
-                .map(&lift)
-                .collect::<Result<Vec<_>, _>>()?,
-            curve.weights().to_vec(),
+            collect_geometry(
+                curve
+                    .affine_control_points()
+                    .map_err(GeometryError::from)?
+                    .ok_or(ConstructionError::UnsupportedPlanarProfile)?
+                    .iter()
+                    .map(&lift),
+            )?,
+            geometry_table(curve.weights().cloned())?,
         )?),
         Some(CurveGeometry2::RationalQuadraticBezier(curve)) => Ok(Curve3::rational_bezier(
             curve
@@ -3911,6 +3920,7 @@ fn lift_planar_pcurve(curve: &Curve2, surface: &Surface) -> Result<Curve3, Const
             collect_geometry(
                 curve
                     .affine_control_points()
+                    .map_err(GeometryError::from)?
                     .ok_or(ConstructionError::UnsupportedPlanarProfile)?
                     .iter()
                     .map(lift),
@@ -4142,6 +4152,8 @@ fn positive_projective_weights<'a>(
 /// Lift a native nonperiodic meridian into the radial plane at `angle`.
 /// Preserve circular arcs, represent polynomial weights by ones, and
 /// normalize common negative weight signs before spatial admission.
+/// A zero weight rules out the affine lift. A blocked projection
+/// retains the planar family and cause through the geometry error.
 fn spatial_revolution_curve(
     curve: &Curve2,
     angle: &Real,
@@ -4176,13 +4188,15 @@ fn spatial_revolution_curve(
             positive_projective_weights(curve.weights().into_iter())?,
         )?,
         Some(CurveGeometry2::RationalBezier(curve)) => Curve3::rational_bezier(
-            curve
-                .affine_control_points()
-                .ok_or(ConstructionError::UnsupportedPlanarProfile)?
-                .iter()
-                .map(lift)
-                .collect(),
-            positive_projective_weights(curve.weights().iter())?,
+            geometry_table(
+                curve
+                    .affine_control_points()
+                    .map_err(GeometryError::from)?
+                    .ok_or(ConstructionError::UnsupportedPlanarProfile)?
+                    .iter()
+                    .map(lift),
+            )?,
+            positive_projective_weights(curve.weights())?,
         )?,
         Some(CurveGeometry2::PolynomialBSpline(curve)) => Curve3::nurbs(
             curve.degree(),
@@ -4195,6 +4209,7 @@ fn spatial_revolution_curve(
             geometry_table(
                 curve
                     .affine_control_points()
+                    .map_err(GeometryError::from)?
                     .ok_or(ConstructionError::UnsupportedPlanarProfile)?
                     .iter()
                     .map(lift),

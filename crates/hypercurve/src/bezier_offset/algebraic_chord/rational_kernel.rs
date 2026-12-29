@@ -635,7 +635,7 @@ impl BezierAlgebraicChord2 {
                     return Ok(no_proof);
                 }
                 let mut control_hull_is_disjoint = true;
-                let Some(controls) = source.affine_control_points() else { return Ok(no_proof); };
+                let Some(controls) = decided!(crate::policy::optional_predicate(source.project_affine_controls()), Ok) else { return Ok(no_proof); };
                 let interior_control_count = controls.len().saturating_sub(2);
                 for (_index, control) in controls.iter()
                     .enumerate()

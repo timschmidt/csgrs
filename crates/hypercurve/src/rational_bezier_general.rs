@@ -84,8 +84,6 @@ struct RationalBezierData {
     /// Finite control points when dehomogenization succeeds. A control
     /// at infinity can prevent this view without invalidating the span.
     affine_control_points: OnceLock<Vec<Point2>>,
-    /// Denominator controls in the same order as the weighted coordinates.
-    weights: OnceLock<Vec<Real>>,
     /// Finite affine values at parameters zero and one, in traversal order.
     endpoints: [Point2; 2],
     /// Supplied straight image, when the construction already certified it.
@@ -123,7 +121,6 @@ impl RationalBezierData {
         Self {
             homogeneous_controls,
             affine_control_points: OnceLock::new(),
-            weights: OnceLock::new(),
             endpoints,
             exact_line_image,
             lineage,
@@ -1708,7 +1705,7 @@ impl TryFrom<&RationalQuadraticBezier2> for RationalBezier2 {
     /// )?;
     /// let general = RationalBezier2::try_from(&span)?;
     /// assert_eq!(general.start(), span.start());
-    /// assert_eq!(general.weights()[1], Real::from(2));
+    /// assert_eq!(general.homogeneous_controls()[1].weight(), &Real::from(2));
     /// # Ok(())
     /// # }
     /// ```
@@ -1864,7 +1861,6 @@ impl RationalBezier2 {
         let curve =
             RationalBezierData::new(controls, endpoints, lineage, exact_line_image).share()?;
         let _ = curve.data.affine_control_points.set(control_points);
-        let _ = curve.data.weights.set(weights);
         Ok(curve)
     }
 
@@ -1909,19 +1905,20 @@ impl RationalBezier2 {
         self.homogeneous_controls().len() - 1
     }
 
-    /// Returns a certified finite affine control net when available.
+    /// Borrow the authored controls or strictly project the homogeneous net.
+    /// A proved zero weight gives `Ok(None)` even if the curve itself is
+    /// finite. The homogeneous controls remain authoritative.
     ///
-    /// This optional view is cached independently of the homogeneous geometry.
-    /// A failed projection or storage refusal leaves this view unavailable.
-    /// Its absence does not constrain evaluation, splitting or representation.
-    /// A common strict sign for all weights certifies that the curve stays in
-    /// the convex hull on the unit interval. With mixed weights a pole-free
-    /// curve can leave this hull.
-    pub fn affine_control_points(&self) -> Option<&[Point2]> {
-        match self.project_affine_controls() {
-            Classification::Decided(points) => Some(points),
-            Classification::Uncertain(_) => None,
-        }
+    /// An undecided division, work limit or refused allocation blocks
+    /// classification with its original reason. Only complete views are
+    /// cached, so failed projections can be retried on the same curve.
+    /// With one strict weight sign the convex hull encloses the unit
+    /// chart. A pole-free curve with mixed weights can leave that hull.
+    pub fn affine_control_points(&self) -> ExactCurveResult<Option<&[Point2]>> {
+        affine_control_view(
+            crate::CurveFamily2::RationalBezier,
+            self.project_affine_controls(),
+        )
     }
 
     /// Project the full net under strict predicates before caching it. Keep
@@ -1945,7 +1942,7 @@ impl RationalBezier2 {
         if let Some(line) = self.retained_exact_line_image() {
             return Some(line.clone());
         }
-        if self.weights().iter().any(|weight| weight != &Real::one()) {
+        if self.weights().any(|weight| weight != &Real::one()) {
             return None;
         }
         let line = LineSeg2::try_new(self.start().clone(), self.end().clone()).ok()?;
@@ -1954,20 +1951,23 @@ impl RationalBezier2 {
             2 => {
                 let half =
                     (Real::one() / Real::from(2_i8)).expect("two is a nonzero exact denominator");
-                (self.affine_control_points()?[1] == line.point_at(half)).then_some(line)
+                // All weights are one, so the middle numerators are affine.
+                let middle = &self.homogeneous_controls()[1];
+                line.point_at(half)
+                    .matches_coordinates(middle.x(), middle.y())
+                    .then_some(line)
             }
             _ => None,
         }
     }
 
-    /// Returns exact homogeneous weights in Bernstein order.
-    pub fn weights(&self) -> &[Real] {
-        self.data.weights.get_or_init(|| {
-            self.homogeneous_controls()
-                .iter()
-                .map(|control| control.weight.clone())
-                .collect()
-        })
+    /// Borrow the exact Bernstein weights in control order without allocating
+    /// or projecting the controls. Interior zero and negative weights remain
+    /// visible even on charts whose denominator never vanishes.
+    pub fn weights(&self) -> impl DoubleEndedIterator<Item = &Real> + ExactSizeIterator + Clone {
+        self.homogeneous_controls()
+            .iter()
+            .map(HomogeneousControl2::weight)
     }
 
     /// Returns the exact parameter range in the root curve's source domain.
@@ -2662,7 +2662,10 @@ impl RationalBezier2 {
         {
             return Ok(Classification::Uncertain(reason));
         }
-        if self.control_polygon_certifies_axis_monotone(axis, policy) {
+        if decided!(
+            self.control_polygon_certifies_axis_monotone(axis, policy),
+            Ok
+        ) {
             return Ok(Classification::Decided(true));
         }
         let coefficients = decided!(self.axis_derivative_numerator_bernstein(axis), Ok);
@@ -2757,7 +2760,9 @@ impl RationalBezier2 {
         } else {
             None
         };
-        let control_sides = if let Some(points) = self.affine_control_points() {
+        let control_sides = if let Some(points) = decided!(crate::policy::optional_predicate(
+            self.project_affine_controls()
+        )) {
             let mut sides = decided!(crate::storage::workspace(points.len()));
             sides.extend(
                 points
@@ -3014,9 +3019,9 @@ impl RationalBezier2 {
         if self.degree() != 2 {
             return Classification::Decided(false);
         }
-        let weights = self.weights();
+        let controls = self.homogeneous_controls();
         match crate::rational_bezier::pole_free_quadratic_weight_signs(
-            [&weights[0], &weights[1], &weights[2]],
+            std::array::from_fn(|i| controls[i].weight()),
             policy,
         ) {
             Classification::Decided(signs) => Classification::Decided(signs.is_some()),
@@ -3860,16 +3865,27 @@ impl RationalBezier2 {
                 })
                 .cloned(),
         );
-        let differences = |row: &[Real]| {
-            let mut values = decided!(workspace(degree));
+        /// Multiply successive Bernstein differences by the degree, taking
+        /// weights directly from the net and coordinates from the selected row.
+        fn differences<T>(
+            row: &[T],
+            value: impl Fn(&T) -> &Real,
+            scale: &Real,
+        ) -> Classification<Vec<Real>> {
+            let mut values = decided!(workspace(row.len() - 1));
             values.extend(
                 row.windows(2)
-                    .map(|pair| &degree_scale * (&pair[1] - &pair[0])),
+                    .map(|pair| scale * (value(&pair[1]) - value(&pair[0]))),
             );
             decided_after_work(values)
-        };
-        let coordinate_derivative = decided!(differences(&weighted_coordinates));
-        let weight_derivative = decided!(differences(self.weights()));
+        }
+        let coordinate_derivative =
+            decided!(differences(&weighted_coordinates, |x| x, &degree_scale));
+        let weight_derivative = decided!(differences(
+            controls,
+            HomogeneousControl2::weight,
+            &degree_scale
+        ));
         let mut coefficients = decided!(workspace(count));
         for product_index in 0..=product_degree {
             let mut coefficient = Real::zero();
@@ -3890,7 +3906,8 @@ impl RationalBezier2 {
                 ) else {
                     return Classification::Uncertain(UncertaintyReason::Unsupported);
                 };
-                let product_difference = derivative_coordinate * &self.weights()[coordinate_index]
+                let product_difference = derivative_coordinate
+                    * controls[coordinate_index].weight()
                     - &weighted_coordinates[coordinate_index]
                         * &weight_derivative[derivative_index];
                 coefficient += scale * product_difference;
@@ -4630,20 +4647,19 @@ impl RationalBezier2 {
             return Some(false);
         }
         let degree = self.degree();
-        let other_base = if reversed { degree } else { 0 };
-        for index in 0..=degree {
+        let left = self.homogeneous_controls();
+        let right = other.homogeneous_controls();
+        let left_weight = left[0].weight();
+        let right_weight = right[if reversed { degree } else { 0 }].weight();
+        for (index, first) in left.iter().enumerate() {
             let other_index = if reversed { degree - index } else { index };
-            let first = &self.homogeneous_controls()[index];
-            let second = &other.homogeneous_controls()[other_index];
+            let second = &right[other_index];
             for (a, b) in [
                 (&first.x, &second.x),
                 (&first.y, &second.y),
                 (&first.weight, &second.weight),
             ] {
-                if !is_zero(
-                    &(a * &other.weights()[other_base] - b * &self.weights()[0]),
-                    policy,
-                )? {
+                if !is_zero(&(a * right_weight - b * left_weight), policy)? {
                     return Some(false);
                 }
             }
@@ -4669,13 +4685,21 @@ impl RationalBezier2 {
                     RationalBezierEndpointParameterRelation2::Affine,
                 ));
             }
-            let (Some(first_controls), Some(second_controls)) =
-                (self.affine_control_points(), other.affine_control_points())
-            else {
+            let (Some(first_controls), Some(second_controls)) = (
+                decided!(crate::policy::optional_predicate(
+                    self.project_affine_controls()
+                )),
+                decided!(crate::policy::optional_predicate(
+                    other.project_affine_controls()
+                )),
+            ) else {
                 return Classification::Decided(None);
             };
             let degree = self.degree();
-            let other_base = if reversed { degree } else { 0 };
+            let left = self.homogeneous_controls();
+            let right = other.homogeneous_controls();
+            let left_weight = left[0].weight();
+            let right_weight = right[if reversed { degree } else { 0 }].weight();
             for (index, control) in first_controls.iter().enumerate() {
                 let other_index = if reversed { degree - index } else { index };
                 match is_zero(
@@ -4689,10 +4713,9 @@ impl RationalBezier2 {
             }
             let mut affine_unresolved = false;
             let mut affine = true;
-            for index in 0..=degree {
+            for (index, weight) in self.weights().enumerate() {
                 let other_index = if reversed { degree - index } else { index };
-                let difference = &self.weights()[index] * &other.weights()[other_base]
-                    - &other.weights()[other_index] * &self.weights()[0];
+                let difference = weight * right_weight - right[other_index].weight() * left_weight;
                 match is_zero(&difference, policy) {
                     Some(true) => {}
                     Some(false) => {
@@ -4713,8 +4736,8 @@ impl RationalBezier2 {
             // homogeneous weight identity below certifies the reparameterization;
             // a same-sign control hull is not part of that theorem.
             let other_first = if reversed { degree - 1 } else { 1 };
-            let scale_numerator = &other.weights()[other_first] * &self.weights()[0];
-            let scale_denominator = &self.weights()[1] * &other.weights()[other_base];
+            let scale_numerator = right[other_first].weight() * left_weight;
+            let scale_denominator = left[1].weight() * right_weight;
             let scale = match scale_numerator / scale_denominator {
                 Ok(value) => value,
                 Err(error) => {
@@ -4730,10 +4753,10 @@ impl RationalBezier2 {
                 None => return Classification::Uncertain(UncertaintyReason::RealSign),
             }
             let mut scale_power = Real::one();
-            for index in 0..=degree {
+            for (index, weight) in self.weights().enumerate() {
                 let other_index = if reversed { degree - index } else { index };
-                let difference = &other.weights()[other_index] * &self.weights()[0]
-                    - &scale_power * &self.weights()[index] * &other.weights()[other_base];
+                let difference = right[other_index].weight() * left_weight
+                    - &scale_power * weight * right_weight;
                 match is_zero(&difference, policy) {
                     Some(true) => {}
                     Some(false) if affine_unresolved => {
@@ -5457,12 +5480,23 @@ impl RationalBezier2 {
     /// With a common weight sign and finite controls, check that successive
     /// nonconstant steps agree in direction. A constant coordinate is monotone.
     /// A failed comparison leaves the derivative test available.
-    fn control_polygon_certifies_axis_monotone(&self, axis: Axis2, policy: &CurveContext) -> bool {
-        if !matches!(self.control_weight_sign(), Classification::Decided(_)) {
-            return false;
+    /// Resource refusal stops the proof before derivative fallback.
+    fn control_polygon_certifies_axis_monotone(
+        &self,
+        axis: Axis2,
+        policy: &CurveContext,
+    ) -> Classification<bool> {
+        if decided!(crate::policy::optional_predicate(
+            self.control_weight_sign()
+        ))
+        .is_none()
+        {
+            return decided_after_work(false);
         }
-        let Some(points) = self.affine_control_points() else {
-            return false;
+        let Some(points) = decided!(crate::policy::optional_predicate(
+            self.project_affine_controls()
+        )) else {
+            return decided_after_work(false);
         };
         let mut direction = None;
         for pair in points.windows(2) {
@@ -5475,17 +5509,17 @@ impl RationalBezier2 {
                 Axis2::Y => pair[1].y(),
             };
             let Some(ordering) = compare_reals(first, second, policy) else {
-                return false;
+                return decided_after_work(false);
             };
             if ordering.is_eq() {
                 continue;
             }
             if direction.is_some_and(|direction| direction != ordering) {
-                return false;
+                return decided_after_work(false);
             }
             direction = Some(ordering);
         }
-        true
+        decided_after_work(true)
     }
 
     /// Look for a polynomial graph in either coordinate of either operand. Prove the
@@ -7379,6 +7413,20 @@ fn real_nonnegative_integer_power(base: &Real, mut exponent: usize) -> Real {
     result
 }
 
+/// A zero weight rules out a complete affine net. Every other undecided
+/// projection retains the family and cause, including a denied work scope.
+pub(crate) fn affine_control_view(
+    family: crate::CurveFamily2,
+    projection: Classification<&[Point2]>,
+) -> ExactCurveResult<Option<&[Point2]>> {
+    match crate::policy::classification_after_work(projection) {
+        Classification::Uncertain(UncertaintyReason::Boundary) => Ok(None),
+        result => {
+            ExactCurveError::decided_for(CurveOperation2::Classification, family, result).map(Some)
+        }
+    }
+}
+
 /// Borrow the affine view of one immutable Bernstein or de Boor net.
 /// Use strict projection even inside a provisional query. A pole, unresolved
 /// division, denied work or refused storage leaves a cold cache retryable.
@@ -7755,6 +7803,73 @@ mod tests {
                 )
             });
             assert_eq!(query(), Classification::Decided(true));
+        }
+    }
+
+    /// Strict projection cannot conclude that a symbolic zero lies at
+    /// infinity when its sign remains unresolved. A provisional outer
+    /// policy must not turn it into a decided absence or cache a row.
+    #[test]
+    fn affine_view_preserves_undecided_weight() {
+        let curve = RationalBezier2::from_homogeneous_controls(vec![
+            HomogeneousControl2::new(r!(0), r!(0), r!(1)),
+            HomogeneousControl2::new(
+                r!(1),
+                r!(2),
+                crate::test_support::terminally_unresolved_zero(),
+            ),
+            HomogeneousControl2::new(r!(2), r!(0), r!(1)),
+        ])
+        .unwrap();
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let attempt = crate::evaluate_under(policy, || curve.affine_control_points());
+            assert!(
+                matches!(attempt.certified().unwrap(), Err(ExactCurveError::Blocked(b))
+                if b.family() == Some(crate::CurveFamily2::RationalBezier)
+                    && b.operation() == CurveOperation2::Classification
+                    && b.reason() == UncertaintyReason::RealSign)
+            );
+            assert!(curve.data.affine_control_points.get().is_none());
+        }
+    }
+
+    /// Projection errors stop optional hull proofs. Once the exact row is
+    /// cached it remains shared, but a denied scope still cannot read it.
+    #[test]
+    fn affine_view_retries_before_monotonicity_fallback() {
+        use crate::test_support::after_denial;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let curve = crate::test_support::homogeneous_parabola();
+            let view = || curve.affine_control_points();
+            let denied = || {
+                after_denial(|| {
+                    assert!(matches!(view(), Err(ExactCurveError::Blocked(b))
+                    if b.reason() == UncertaintyReason::BudgetExhausted));
+                })
+            };
+            denied();
+            let monotone = || {
+                curve
+                    .axis_monotonicity_classified(Axis2::X, &policy)
+                    .unwrap()
+            };
+            let count = curve.homogeneous_controls().len();
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<Point2, _>(count, monotone),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert!(curve.data.x_derivative_numerator_bernstein.get().is_none());
+            assert!(curve.data.affine_control_points.get().is_none());
+            assert_eq!(monotone(), Classification::Decided(true));
+            let points = view().unwrap().unwrap();
+            denied();
+            assert!(std::ptr::eq(
+                points,
+                curve.clone().affine_control_points().unwrap().unwrap()
+            ));
         }
     }
 
@@ -9516,7 +9631,7 @@ mod tests {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for common_scale in [Real::one(), Real::from(-2)] {
                 let second = RationalBezier2::try_new(
-                    first.affine_control_points().unwrap().to_vec(),
+                    first.affine_control_points().unwrap().unwrap().to_vec(),
                     [Real::one(), Real::from(-1), Real::from(4)]
                         .into_iter()
                         .map(|weight| weight * &common_scale)
@@ -9572,7 +9687,7 @@ mod tests {
                 }
             }
             let complementary = RationalBezier2::try_new(
-                first.affine_control_points().unwrap().to_vec(),
+                first.affine_control_points().unwrap().unwrap().to_vec(),
                 vec![Real::one(), r!(1 / 2), Real::one()],
             )
             .unwrap();
@@ -9611,7 +9726,7 @@ mod tests {
         let source = finite_mixed_weight_quadratic();
         let elevated = source.elevated_to_degree(3).unwrap();
         assert_eq!(elevated.degree(), 3);
-        assert!(elevated.affine_control_points().is_none());
+        assert!(elevated.affine_control_points().unwrap().is_none());
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let bounds = elevated.certified_bounds().unwrap();
             let line =
@@ -9884,7 +9999,7 @@ mod tests {
                 panic!("the pole-free affine extension must materialize");
             };
             assert_eq!(extended.degree(), 2);
-            assert!(extended.affine_control_points().is_none());
+            assert!(extended.affine_control_points().unwrap().is_none());
             assert_eq!(extended.start(), &Point2::from_values(0, 0));
             assert_eq!(
                 extended.end(),
@@ -10781,7 +10896,7 @@ mod tests {
                 reduced.homogeneous_controls(),
                 source.homogeneous_controls()
             );
-            assert_eq!(reduced.weights(), source.weights());
+            assert!(reduced.weights().eq(source.weights()));
             for parameter in [Real::zero(), r!(1 / 3), Real::one()] {
                 assert_eq!(
                     reduced
@@ -10868,7 +10983,7 @@ mod tests {
                             reduced.homogeneous_controls(),
                             expected.homogeneous_controls()
                         );
-                        assert!(reduced.affine_control_points().is_none());
+                        assert!(reduced.affine_control_points().unwrap().is_none());
                         assert!(Shared::ptr_eq(
                             &reduced.data.lineage.root,
                             &candidate.data.lineage.root
@@ -12817,8 +12932,12 @@ mod tests {
                                 };
                                 for warm_target_frame in [false, true] {
                                     let target = RationalBezier2::try_new(
-                                        root_curve.affine_control_points().unwrap().to_vec(),
-                                        root_curve.weights().to_vec(),
+                                        root_curve
+                                            .affine_control_points()
+                                            .unwrap()
+                                            .unwrap()
+                                            .to_vec(),
+                                        root_curve.weights().cloned().collect(),
                                     )
                                     .unwrap()
                                     .with_implicit_quadratic_conic(

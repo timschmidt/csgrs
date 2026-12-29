@@ -442,7 +442,7 @@ fn higher_degree_polynomial_spline_uses_exact_unit_weight_bezier_spans() {
         panic!("degree-four polynomial span did not use the general exact carrier");
     };
     assert_eq!(span.degree(), 4);
-    assert!(span.weights().iter().all(|weight| *weight == r(1)));
+    assert!(span.weights().all(|weight| *weight == r(1)));
 
     let clone = curve.clone();
     let derivatives = clone

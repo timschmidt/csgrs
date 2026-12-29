@@ -5,6 +5,43 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Affine control points and Bernstein weights (2026-12-29)
+
+`RationalBezier2::affine_control_points()` and
+`NurbsCurve2::affine_control_points()` now return
+`ExactCurveResult<Option<&[Point2]>>`. Propagate the result with
+`?` before matching the optional view. A proved zero weight prevents
+projection of the complete row. It says nothing by itself about
+whether the curve has a pole. An undecided projection, exhausted
+work budget or refused allocation returns an error with the curve
+family and reason. A later query can retry the projection.
+
+`RationalBezier2::weights()` follows the [NURBS iterator contract](#nurbs-weight-iteration-2026-12-29).
+Use `curve.weights()` directly in loops. To index a single weight,
+use `curve.homogeneous_controls()[i].weight()`. The specialized
+`RationalQuadraticBezier2` still returns its fixed array.
+
+This quadratic has denominator `(1 − t)² + t²`, which is positive
+on the unit interval. Its middle control has no affine image.
+
+```rust
+use hypercurve::{ExactCurveResult, HomogeneousControl2, Point2, RationalBezier2, Real};
+
+fn check() -> ExactCurveResult<()> {
+    let curve = RationalBezier2::from_homogeneous_controls(
+        [(0, 0, 1), (1, 2, 0), (2, 0, 1)]
+            .map(|(x, y, w)| HomogeneousControl2::new(x.into(), y.into(), w.into()))
+            .to_vec(),
+    )?;
+    assert!(curve.weights().eq(&[1, 0, 1].map(Real::from)));
+    assert!(curve.affine_control_points()?.is_none());
+    let half = (Real::one() / Real::from(2)).unwrap();
+    assert_eq!(curve.point_at(&half)?, Point2::from_values(2, 2));
+    Ok(())
+}
+check().unwrap();
+```
+
 ## NURBS weight iteration (2026-12-29)
 
 `NurbsCurve2::weights()` now borrows weights directly from the

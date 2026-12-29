@@ -7393,20 +7393,18 @@ fn lift_planar_bezier(surface: &Surface, curve: &CurveGeometry2) -> Result<Curve
             curve.weights().into_iter().cloned().collect(),
         ),
         CurveGeometry2::RationalBezier(curve) => (
-            curve
-                .affine_control_points()
-                .ok_or(GeometryError::UnsupportedIntersection)?
-                .to_vec(),
-            curve.weights().to_vec(),
+            crate::reservation::copy_slice(
+                curve
+                    .affine_control_points()?
+                    .ok_or(GeometryError::UnsupportedIntersection)?,
+            )?,
+            crate::reservation::geometry_table(curve.weights().cloned())?,
         ),
         _ => return Err(GeometryError::UnsupportedIntersection),
     };
-    let points = points
-        .into_iter()
-        .map(|point| {
-            surface.evaluate_real(&crate::Point2::new(point.x().clone(), point.y().clone()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let points = crate::reservation::collect_geometry(points.into_iter().map(|point| {
+        surface.evaluate_real(&crate::Point2::new(point.x().clone(), point.y().clone()))
+    }))?;
     Curve3::rational_bezier(points, weights)
 }
 
@@ -8814,13 +8812,14 @@ mod tests {
             panic!("Möbius inverse retains a rational Bézier pcurve");
         };
         assert_eq!(inverse.degree(), 4);
-        let mut forged_controls = inverse.affine_control_points().unwrap().to_vec();
+        let mut forged_controls = inverse.affine_control_points().unwrap().unwrap().to_vec();
         forged_controls[2] = hypercurve::Point2::new(
             forged_controls[2].x() + (Real::one() / Real::from(100)).unwrap(),
             forged_controls[2].y().clone(),
         );
         let forged = Curve2::from(
-            RationalBezier2::try_new(forged_controls, inverse.weights().to_vec()).unwrap(),
+            RationalBezier2::try_new(forged_controls, inverse.weights().cloned().collect())
+                .unwrap(),
         );
         let forged_trace = SurfaceIntersectionCurve::from_exact_pcurves(
             traces[0].curve().clone(),
@@ -8891,13 +8890,18 @@ mod tests {
             panic!("native-domain Möbius inverse retains a rational Bézier pcurve");
         };
         assert_eq!(native_inverse.degree(), 4);
-        let mut forged_controls = native_inverse.affine_control_points().unwrap().to_vec();
+        let mut forged_controls = native_inverse
+            .affine_control_points()
+            .unwrap()
+            .unwrap()
+            .to_vec();
         forged_controls[2] = hypercurve::Point2::new(
             forged_controls[2].x() + (Real::one() / Real::from(100)).unwrap(),
             forged_controls[2].y().clone(),
         );
         let forged = Curve2::from(
-            RationalBezier2::try_new(forged_controls, native_inverse.weights().to_vec()).unwrap(),
+            RationalBezier2::try_new(forged_controls, native_inverse.weights().cloned().collect())
+                .unwrap(),
         );
         let forged_trace = SurfaceIntersectionCurve::from_exact_pcurves(
             nurbs_traces[0].curve().clone(),

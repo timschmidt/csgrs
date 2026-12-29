@@ -399,15 +399,18 @@ impl NurbsCurve2 {
         self.data.retained.degree()
     }
 
-    /// Borrow authored affine controls or project the homogeneous net on first use.
-    /// A zero weight, unresolved strict projection, denied work or storage
-    /// refusal returns `None`. A later call can retry an incomplete projection.
-    /// The homogeneous controls remain authoritative in all cases.
-    pub fn affine_control_points(&self) -> Option<&[Point2]> {
-        match self.project_affine_controls() {
-            Classification::Decided(points) => Some(points),
-            Classification::Uncertain(_) => None,
-        }
+    /// Borrow the authored controls or strictly project the homogeneous net.
+    /// A proved zero weight gives `Ok(None)` even if the curve itself is
+    /// finite. The homogeneous controls remain authoritative.
+    ///
+    /// An undecided division, work limit or refused allocation blocks
+    /// classification with its original reason. Only complete views are
+    /// cached, so failed projections can be retried on the same curve.
+    pub fn affine_control_points(&self) -> ExactCurveResult<Option<&[Point2]>> {
+        crate::rational_bezier_general::affine_control_view(
+            crate::CurveFamily2::Nurbs,
+            self.project_affine_controls(),
+        )
     }
 
     /// Preserve resource stops when a primitive proof needs the affine net.

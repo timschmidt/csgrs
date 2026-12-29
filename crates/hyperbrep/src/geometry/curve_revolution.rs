@@ -124,10 +124,16 @@ fn recover_radial_turn(
     let mut candidates = Vec::new();
     let mut residual = copy_slice(root.polynomial().coefficients())?;
     if residual.len() > 3 {
-        let numerator =
-            geometry_table(radial.homogeneous_controls().iter().map(|p| p.x().clone()))?;
-        for (factor, axis) in [(radial.weights(), false), (numerator.as_slice(), true)] {
-            let polynomial = bernstein_power_series(factor)?;
+        // Reuse one row for W and then X only if the residual still
+        // needs another factor after removing the denominator.
+        let mut factor = geometry_table(radial.weights().cloned())?;
+        for axis in [false, true] {
+            if axis {
+                for (slot, control) in factor.iter_mut().zip(radial.homogeneous_controls()) {
+                    *slot = control.x().clone();
+                }
+            }
+            let polynomial = bernstein_power_series(&factor)?;
             let Some(gcd) =
                 greatest_common_divisor_univariate_polynomials_exact(&residual, &polynomial)?
             else {

@@ -77,7 +77,7 @@ fn rational_pcurve_persistence_retains_infinite_homogeneous_controls() {
         restored.homogeneous_controls(),
         curve.homogeneous_controls()
     );
-    assert!(restored.affine_control_points().is_none());
+    assert!(restored.affine_control_points().unwrap().is_none());
     assert_eq!(rebuilt.to_json().unwrap(), json);
 }
 
@@ -117,7 +117,7 @@ fn homogeneous_nurbs_pcurve_persistence_retains_controls_and_periodicity() {
         (0..=4).map(r).collect(),
     )
     .unwrap();
-    assert!(finite.affine_control_points().is_none());
+    assert!(finite.affine_control_points().unwrap().is_none());
     for source in [finite, periodic] {
         let mut builder = ArenaModelBuilder::new();
         let id = builder

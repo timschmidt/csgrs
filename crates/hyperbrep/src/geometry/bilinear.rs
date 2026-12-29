@@ -750,7 +750,8 @@ fn compose(surface: &Patch<'_>, pcurve: &Curve2) -> GeometryResult<Option<Curve3
     }
     let u: [Real; 3] = std::array::from_fn(|index| graph.homogeneous_controls()[index].x().clone());
     let v: [Real; 3] = std::array::from_fn(|index| graph.homogeneous_controls()[index].y().clone());
-    let w: [Real; 3] = std::array::from_fn(|index| graph.weights()[index].clone());
+    let w: [Real; 3] =
+        std::array::from_fn(|index| graph.homogeneous_controls()[index].weight().clone());
     let w_minus_u = std::array::from_fn(|index| &w[index] - &u[index]);
     let w_minus_v = std::array::from_fn(|index| &w[index] - &v[index]);
     let coefficients = [

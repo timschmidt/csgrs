@@ -2530,7 +2530,7 @@ fn rational_svg_image_storage() {
         panic!("rational fragment")
     };
     for image in [curve, &piece] {
-        assert_eq!(image.weights(), source.weights());
+        assert!(image.weights().eq(source.weights()));
         let t = crate::test_support::ratio(1, 2);
         assert_eq!(
             image.point_at(&t).unwrap(),

@@ -270,9 +270,9 @@ exact signatures.
   topology/intersection evidence.
 - `RationalBezier2::from_homogeneous_controls` retains exact Bernstein
   `(X, Y, W)` coefficients, including zero-weight intermediate controls.
-  `try_new` accepts affine authoring points and weights; `affine_control_points`
-  returns an optional finite view. Splitting and degree elevation preserve the
-  homogeneous representation without forcing every control into affine space.
+  `try_new` accepts affine authoring points and weights. Splitting and
+  degree elevation preserve the homogeneous representation without forcing
+  every control into affine space.
   Domain finiteness and local convex-hull certificates are separate proofs. Retained
   bounds and rational region point queries use the active finite interval,
   including exterior charts and finite restrictions excluding source poles.
@@ -324,8 +324,11 @@ exact signatures.
   with its exact source parameter interval.
 - NURBS and rational Bézier spans share `HomogeneousControl2` coefficients.
   Extraction, knot insertion/removal, and degree recomposition preserve zero
-  and mixed control weights without affine projection. `homogeneous_controls`
-  is authoritative; `affine_control_points` is an optional finite view.
+  and mixed control weights without affine projection. `weights()` borrows
+  each weight directly from the authoritative `homogeneous_controls()` row.
+  Use `affine_control_points()?` to obtain the finite view. A proved zero
+  weight gives `None`. Unresolved projections and resource failures carry
+  their reasons in the error result.
   Homogeneous NURBS construction takes an expanded knot vector and explicit
   `SplinePeriodicity2`; span evaluators retain their exact source knot intervals.
   Conic and polynomial specializations are optional, and linear rational spans

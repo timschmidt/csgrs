@@ -4579,10 +4579,10 @@ fn retained_native_endpoint(
             (curve.end(), Some(curve.end_weight()))
         }
         (CurveGeometry2::RationalBezier(curve), ClosedUnitIntervalLocation::Start) => {
-            (curve.start(), curve.weights().first())
+            (curve.start(), curve.weights().next())
         }
         (CurveGeometry2::RationalBezier(curve), ClosedUnitIntervalLocation::End) => {
-            (curve.end(), curve.weights().last())
+            (curve.end(), curve.weights().next_back())
         }
         (geometry, ClosedUnitIntervalLocation::Start) => (geometry.start(), None),
         (geometry, ClosedUnitIntervalLocation::End) => (geometry.end(), None),

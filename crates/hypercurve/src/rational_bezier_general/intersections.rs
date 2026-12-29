@@ -126,7 +126,7 @@ impl RationalBezier2 {
             .iter()
             .rev()
             .eq(other.homogeneous_controls().iter())
-            && self.weights().iter().rev().eq(other.weights().iter())
+            && self.weights().rev().eq(other.weights())
         {
             let overlap = RationalBezierIntersectionOverlap2 {
                 first_range: BezierParameterRange2::new_validated(
@@ -461,7 +461,6 @@ impl RationalBezier2 {
         if self.degree() == 2
             && self
                 .weights()
-                .iter()
                 .any(|weight| weight.exact_rational_ref().is_none())
             && let Some(contacts) = decided!(
                 optional_contacts(self.implicit_conic_intersection_contacts(other, policy)?),
@@ -473,7 +472,6 @@ impl RationalBezier2 {
         if other.degree() == 2
             && other
                 .weights()
-                .iter()
                 .any(|weight| weight.exact_rational_ref().is_none())
             && let Some(contacts) = decided!(
                 optional_contacts(other.implicit_conic_intersection_contacts(self, policy)?),
@@ -639,7 +637,7 @@ impl RationalBezier2 {
                 .iter()
                 .rev()
                 .eq(other.homogeneous_controls().iter())
-                && self.weights().iter().rev().eq(other.weights().iter()))
+                && self.weights().rev().eq(other.weights()))
         {
             return Ok(None);
         }
@@ -1115,7 +1113,6 @@ impl RationalBezier2 {
         if self.degree() <= 1
             || self
                 .weights()
-                .iter()
                 .any(|value| value.exact_rational_ref().is_none())
             || self.homogeneous_controls().iter().any(|point| {
                 point.x().exact_rational_ref().is_none() || point.y().exact_rational_ref().is_none()

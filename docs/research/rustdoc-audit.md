@@ -66323,6 +66323,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Spline assembly, borrowed weights and spatial lifts](rustdoc-audit.part-6.md#spline-assembly-and-weight-iteration-29-december-2026)
 
+## Affine control views and Bernstein weights (29 December 2026)
+
+[Affine control views and Bernstein weights](rustdoc-audit.part-6.md#affine-control-views-and-bernstein-weights-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66332,8 +66336,9 @@ paired entry points. Follow [transient unit differences](#transient-unit-differe
 into the four remaining cold scalar aborts during knot insertion
 and subdivision. Follow [spline assembly and weight iteration](#spline-assembly-and-weight-iteration-29-december-2026)
 into the ten rational payload failures during warm edits and
-evaluation. Address the rational Bézier weight read and the 24
-misclassified projection failures in Hyperbrep spatial lifts. Follow [oblique crossing replay](#transient-unit-differences-29-december-2026)
+evaluation. Follow [affine control views and Bernstein weights](#affine-control-views-and-bernstein-weights-29-december-2026)
+through rational Bézier reversal and line midpoint allocations.
+Follow [oblique crossing replay](#transient-unit-differences-29-december-2026)
 into the four Hyperreal square root nodes and eleven cold
 rational allocations. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
 through native `from_geometry_with_lineage` allocations and lazy
