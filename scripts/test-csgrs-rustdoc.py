@@ -8,7 +8,7 @@ import re
 
 from check_rustdoc_html import export_errors
 from check_rustdoc_items import diagnostics, item_coverage
-from document_rustdoc_generated import binding_version, documented_bindings
+from document_rustdoc_generated import binding_version, documented_bindings, field_titles, field_type
 
 
 def curve_exports(report, pages, curve, native):
@@ -18,6 +18,26 @@ def curve_exports(report, pages, curve, native):
         key: index[str(key)]["name"] for key in native["inner"]["module"]["items"]
         if index[str(key)]["visibility"] == "public"
     }
+    # The native modeling surface takes exact inputs and a single explicit
+    # context. A display count here used to reject valid nets without sampling.
+    expected = {
+        "bezier_path": (["&[[Real; 2]]", "GeometryContext"], "CurvePath2"),
+        "bezier_region": (["&[[Real; 2]]", "GeometryContext"], "CurveRegion2"),
+        "bspline_path": (["&[[Real; 2]]", "usize", "GeometryContext"], "CurvePath2"),
+    }
+    titles = field_titles(report)
+    for target, name in definitions.items():
+        if name not in expected:
+            continue
+        inputs, carrier = expected[name]
+        sig = index[str(target)]["inner"]["function"]["sig"]
+        if [field_type(ty, titles, []) for _, ty in sig["inputs"]] != inputs:
+            yield f"{name}: expected {inputs}"
+        output = f"Result<GeometryOutcome<{carrier}>, ValidationError>"
+        if not sig["output"] or field_type(sig["output"], titles, []) != output:
+            yield f"{name}: expected {output}"
+    for name in expected.keys() - set(definitions.values()):
+        yield f"missing control-net constructor {name}"
     seen = set()
     summaries = set()
     for key in curve["inner"]["module"]["items"]:
@@ -25,6 +45,8 @@ def curve_exports(report, pages, curve, native):
         binding = item["inner"].get("use")
         if not binding or item["visibility"] != "public":
             continue
+        if binding["name"].endswith("_with_context") and binding["name"].removesuffix("_with_context") in expected:
+            yield f"{binding['name']}: duplicate control-net constructor"
         target = binding["id"]
         if target not in definitions or binding["name"] != definitions[target]:
             continue

@@ -13,6 +13,57 @@ fn refused(curve: &Curve2, operation: CurveOperation2) -> ExactCurveError {
     )
 }
 
+/// Importing a native line keeps its original affine chart. Stop
+/// before publishing any path if either curve owner, the one-element
+/// list or the path owner is refused. Retry from the same endpoints.
+#[test]
+fn single_native_path_storage_retry() {
+    use crate::storage::{interrupt_owner, refuse_workspace_for};
+    let line = CurveGeometry2::Line(LineSeg2::try_new(p(1, 2), p(5, 4)).unwrap());
+    let build = || CurvePath2::try_from(line.clone());
+    for denied in [
+        interrupt_owner::<CurveParameterLineageRoot2, _>(0, None, build),
+        interrupt_owner::<CurveData2, _>(0, None, build),
+        refuse_workspace_for::<Curve2, _>(1, build),
+    ] {
+        assert_eq!(
+            denied.unwrap_err(),
+            ExactCurveError::blocked(
+                CurveOperation2::Construction,
+                CurveFamily2::Line,
+                crate::UncertaintyReason::StorageUnavailable
+            )
+        );
+    }
+    assert_eq!(
+        interrupt_owner::<CurvePathData2, _>(0, None, build).unwrap_err(),
+        ExactCurveError::blocked_unattributed(
+            CurveOperation2::Construction,
+            crate::UncertaintyReason::StorageUnavailable
+        )
+    );
+    crate::test_support::after_denial(|| {
+        assert_eq!(
+            build().unwrap_err(),
+            ExactCurveError::blocked(
+                CurveOperation2::Construction,
+                CurveFamily2::Line,
+                crate::UncertaintyReason::BudgetExhausted
+            )
+        );
+    });
+    let path = build().unwrap();
+    assert_eq!(path.curves().len(), 1);
+    assert_eq!(path.curves()[0].geometry(), Some(&line));
+    assert_eq!(
+        path.curves()[0]
+            .point_at(&ratio(1, 2).into())
+            .unwrap()
+            .coordinates(),
+        Some(&p(3, 3))
+    );
+}
+
 /// All single-span families must report refusal before publishing native
 /// fragments or evaluators. Check the local chart and midpoint on retry.
 #[test]

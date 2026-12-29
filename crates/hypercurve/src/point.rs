@@ -25,6 +25,18 @@ struct Point2Data {
     coordinates: [Real; 2],
 }
 
+/// Move Cartesian coordinates into one shared point without evaluating
+/// or rounding either scalar. Clones retain the same coordinate storage.
+impl TryFrom<[Real; 2]> for Point2 {
+    /// A refused coordinate owner yields [`crate::CurveError::StorageUnavailable`].
+    type Error = crate::CurveError;
+
+    /// Take the horizontal coordinate first and release both on failure.
+    fn try_from([x, y]: [Real; 2]) -> Result<Self, Self::Error> {
+        Self::try_new(x, y)
+    }
+}
+
 impl fmt::Debug for Point2 {
     /// Display both exact coordinates under their Cartesian axis names.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -55,7 +67,8 @@ mod equality_tests;
 
 impl Point2 {
     /// Store the two coordinates in one shared allocation. This constructor
-    /// uses infallible allocation. Cloning the point shares that storage.
+    /// uses infallible allocation. Use `Point2::try_from([x, y])` to handle
+    /// a refused coordinate allocation.
     pub fn new(x: Real, y: Real) -> Self {
         Self(Arc::new(Point2Data {
             coordinates: [x, y],
@@ -162,6 +175,22 @@ impl Point2 {
 mod tests {
     use super::*;
     use std::mem::size_of;
+
+    /// Refuse the point itself before retrying with the same exact
+    /// coordinates. The array order and irrational selection survive.
+    #[test]
+    fn coordinate_pair_storage_retry() {
+        let row = [r!(-3 / 7), Real::from(2).sqrt().unwrap()];
+        let make = || Point2::try_from(row.clone());
+        assert_eq!(
+            crate::storage::interrupt_owner::<Point2Data, _>(0, None, make),
+            Err(crate::CurveError::StorageUnavailable)
+        );
+        let point = make().unwrap();
+        assert_eq!(point.x(), &row[0]);
+        assert_eq!(point.y(), &row[1]);
+        assert!(point.shares_storage(&point.clone()));
+    }
 
     /// Cloning retains both coordinates and their allocation identity.
     #[test]

@@ -1297,9 +1297,10 @@ fn sampled_nonlinear_profiles_remain_qualified() {
             [int(0), int(3)],
             [int(0), int(0)],
         ],
-        16,
+        GeometryContext::STRICT,
     )
-    .expect("closed cubic Bezier region");
+    .expect("closed cubic Bezier region")
+    .value;
     let path = straight_path(Real::one());
     for outcome in [
         curve::try_extrude(&curved, Real::one(), GeometryContext::STRICT),

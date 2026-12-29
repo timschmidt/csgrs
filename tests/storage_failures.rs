@@ -344,67 +344,73 @@ fn rational_pair_retries_contact_publication() {
     }
 }
 
-/// Each n-quarter sweep needs two vectors, a circle and its equation,
-/// n−1 intermediate endpoints and n controls. Deny all 2n+3 allocations
-/// independently. A retry through a clone must populate the shared cache.
+/// Check the control and weight buffers, clamped knots, shared point
+/// owners and one-curve path list. Retry on the same net under each policy.
+/// The seven collinear controls give x = 6t in the Bézier chart and a
+/// symmetric clamped cubic spline with x = 3 at its central knot.
+#[cfg(feature = "curve")]
 #[test]
-fn circular_chart_storage_retries_through_a_clone() {
-    use hypercurve::{
-        CircularArc2, CurveFamily2, CurveOperation2, ExactCurveError, Point2, PredicatePolicy,
-        Real, evaluate_under,
-    };
-    let points =
-        [(2, 0), (0, 2), (-2, 0), (0, -2), (2, 0)].map(|(x, y)| Point2::from_values(x, y));
-    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        for n in 1..=4 {
-            let arc = || {
-                CircularArc2::try_from_center(
-                    points[0].clone(),
-                    points[n].clone(),
-                    Point2::from_values(0, 0),
-                    false,
-                )
-                .unwrap()
-            };
-            // Warm small exact scalars without warming any arc under test.
-            let seed = arc();
-            evaluate_under(policy, || seed.rational_bezier_decomposition())
-                .certified()
-                .unwrap()
-                .unwrap();
-            for request in 0..2 * n + 3 {
-                let arc = arc();
-                let alias = arc.clone();
-                let run = || {
-                    evaluate_under(policy, || arc.rational_bezier_decomposition())
-                        .certified()
-                        .unwrap()
-                };
-                let denied = refuse(None, request, run)
-                    .expect_err("refusal must block chart construction");
-                assert!(matches!(&denied, ExactCurveError::Blocked(b)
-                if b.operation() == CurveOperation2::BezierDecomposition
-                    && b.family() == Some(CurveFamily2::CircularArc)
-                    && b.reason() == UncertaintyReason::StorageUnavailable));
-                let error = ValidationError::from(denied.clone());
-                assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
-                assert_eq!(
-                    std::error::Error::source(&error)
-                        .unwrap()
-                        .downcast_ref::<ExactCurveError>(),
-                    Some(&denied)
-                );
-                let charts = alias.rational_bezier_decomposition().unwrap();
-                assert_eq!(charts.spans().len(), n);
-                for (i, point) in points[..=n].iter().enumerate() {
-                    let t = (Real::from(i as i32) / Real::from(n as i32)).unwrap();
-                    assert_eq!(&charts.point_at(&t).unwrap(), point);
+fn exact_control_net_storage_retries() {
+    use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
+    use hypercurve::{Curve2, CurveFamily2, CurveOperation2, ExactCurveError, Point2};
+    use std::alloc::Layout;
+
+    let controls = [0, 1, 2, 3, 4, 5, 6].map(|x| [Real::from(x), Real::zero()]);
+    let (denied, point_layout) =
+        test_allocation::try_refuse(None, 0, || Point2::try_from(controls[0].clone()));
+    assert_eq!(denied.unwrap_err(), CurveError::StorageUnavailable);
+    let point = point_layout.expect("one shared coordinate owner");
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        for spline in [false, true] {
+            let make = || {
+                if spline {
+                    curve::bspline_path(&controls, 3, context)
+                } else {
+                    curve::bezier_path(&controls, context)
                 }
-                let (warm, request) = test_allocation::try_refuse(None, 0, run);
-                assert_eq!(request, None);
-                assert!(std::ptr::eq(charts, warm.unwrap()));
+            };
+            let scalars = if spline { 11 } else { 7 };
+            for (layout, elements) in [
+                (Layout::array::<Point2>(7).unwrap(), 7),
+                (Layout::array::<Real>(scalars).unwrap(), scalars),
+            ] {
+                let error = refuse(Some(layout), 0, make).unwrap_err();
+                assert_eq!(error, ValidationError::AllocationFailed { elements });
+                assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
             }
+            for index in 0..controls.len() {
+                let error = refuse(Some(point), index, make).unwrap_err();
+                assert_eq!(error, ValidationError::Curve(CurveError::StorageUnavailable));
+                assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+            }
+            let path = make().unwrap();
+            assert_eq!(path.certainty, GeometryCertainty::Certified);
+            let t = if spline {
+                Real::from(2)
+            } else {
+                (Real::one() / Real::from(2)).unwrap()
+            };
+            assert_eq!(
+                path.value.curves()[0]
+                    .point_at(&t.into())
+                    .unwrap()
+                    .coordinates(),
+                Some(&Point2::from_values(3, 0))
+            );
         }
+        let line = || curve::bezier_path(&controls[..2], context);
+        let error = refuse(Some(Layout::new::<Curve2>()), 0, line).unwrap_err();
+        assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert!(
+            matches!(error,ValidationError::ExactCurve(ExactCurveError::Blocked(b))
+            if b.operation()==CurveOperation2::Construction && b.family()==Some(CurveFamily2::Line) && b.reason()==UncertaintyReason::StorageUnavailable)
+        );
+        let retry = line().unwrap();
+        assert_eq!(retry.certainty, GeometryCertainty::Certified);
+        assert_eq!(
+            retry.value.end().coordinates(),
+            Some(&Point2::from_values(1, 0))
+        );
     }
 }
 

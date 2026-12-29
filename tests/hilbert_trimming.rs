@@ -446,9 +446,12 @@ fn original_benchmark_and_render_grids_remain_complete() {
 /// The scalar line-string view must report unsupported endpoints rather than
 /// discarding the exact path, across strict/approximate/strict requests.
 fn algebraic_trim_endpoints_remain_authoritative_and_reusable() {
-    let boundary =
-        curve::bezier_region(&[[r(0), r(0)], [r(3), r(0)], [r(0), r(3)], [r(0), r(0)]], 16)
-            .unwrap();
+    let boundary = curve::bezier_region(
+        &[[r(0), r(0)], [r(3), r(0)], [r(0), r(3)], [r(0), r(0)]],
+        GeometryContext::STRICT,
+    )
+    .unwrap()
+    .value;
     for context in [
         GeometryContext::STRICT,
         GeometryContext::APPROXIMATE_512,

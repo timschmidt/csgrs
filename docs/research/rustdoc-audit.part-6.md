@@ -2702,3 +2702,138 @@ syntax. No new upstream run or finding.
 Local evidence branch `rustdoc-contact-storage-20261229` at
 `2720ad793836ec75ee52930ddafe239f8a4bdd21` retains `docs/evidence/2026-12-29-contact-storage`
 (123 files, 537,355 bytes, digest `940ea34db1872f5f93e1fcba4132f01c9b5a3309135bafead560dafacd2c6e87`).
+
+## Exact control net inputs (29 December 2026)
+
+On `9aa3a3d30f88541ce6574afbaad57d56f1421bbf` the three exact
+control net constructors validated display counts they never
+used. Their short forms discarded the explicit outcome. The
+[caller migration](../MIGRATIONS.md#exact-control-nets-and-construction-receipts-2026-12-29)
+keeps one function per operation. Choose a context once and
+inspect the geometry and certainty together. Sampling belongs
+to a subsequent finite projection. Reviewed P6, P8–P9, P14–P20
+and P35–P37.
+
+### Contracts and regressions
+
+- `bezier_path` uses the two through four controls directly for
+  a line, quadratic or cubic. Larger nets retain unit weights.
+  `bezier_region` consumes the path receipt before checking
+  coincident endpoints and admitting an even-odd boundary.
+  `bspline_path` keeps its native knot chart. Clamping
+  `index - degree` to the closed span interval gives the two
+  repeated ends and simple interior knots. No normalization to
+  the unit interval occurs.
+- Refusing a seven-point buffer, seven weights, eleven knots,
+  the third point or the one-curve list aborted five separate
+  parent processes. Tests check each control point as well
+  as the arrays. Dynamic buffers use the checked modeling
+  reservation. Native conversion checks coordinate, lineage,
+  curve and path storage. Errors retain their cause and work
+  exhaustion remains distinct. Nested arithmetic, spline
+  validation and region admission have separate storage paths.
+  These probes do not establish a total allocation bound.
+- The chart allocation test failed intermittently on the
+  parent. Three of 100 instrumented parallel runs intercepted
+  an unrelated 176-byte allocation before the semicircle point
+  list. The same test body now has a separate executable. All
+  100 launches passed, including every cold refusal, endpoint
+  check, retry through a clone and allocation-free cache read.
+
+### Whole-file review
+
+- `crates/hypercurve/src/point.rs` and
+  `crates/hypercurve/src/point/equality_tests.rs`. The new array
+  conversion consumes x then y. Coordinate ownership differs
+  from the inexpensive positive equality proof. The symbolic
+  zero case needs the geometric coincidence predicate. Checked
+  radical arithmetic, warmed intervals, cancellation, concurrent
+  readers and the sequential WebAssembly path.
+- `crates/hypercurve/src/native_storage_tests.rs`. Traced
+  single-curve admission, multi-span lift failures, the repeated
+  knot, circular charts and complement cells, quadratic
+  promotion, ring and pair publication. A refused path owner
+  carries no individual family. The native chart and list
+  failures identify the line. The spline derivative fixture
+  accounts for the right chart's width of four.
+- `tests/exact_path_failures.rs` and
+  `tests/circular_chart_storage.rs`. Checked native errors,
+  midpoint identities, the clamped four-span knot vector and
+  reversal, cubic area 27/20, membership, composition and the
+  certified empty retrace. Compared the chart test with its
+  parent body in `tests/storage_failures.rs`.
+- `fuzz/fuzz_targets/fuzz_curve_shape_catalog.rs` and
+  `fuzz/fuzz_targets/support/curve_profiles.rs`. Tag 27 formerly
+  always ended at the open-boundary error. Keep that rejection
+  and close a second net. Its curve is
+  `3t(1-t)((1-t)P + tQ)`, a linear image of a simple loop.
+  The absolute Green integral is `3|det(P,Q)|/20`. A singular
+  image regularizes to empty. Tag 28 checks the admitted spline
+  degree. Both check strict receipts. Finite coordinates and mesh
+  postconditions alone do not establish analytic fidelity.
+- `scripts/test-csgrs-rustdoc.py`. Checked guide references,
+  export names and summaries, conditional bindings and the
+  new signature checks. The old checker passed on the parent.
+  The new one found three obsolete arguments, three missing
+  receipts and three duplicate exports on those same pages.
+
+The constructor, test and export sections in
+`src/curve/native.rs`, `src/curve/mod.rs`,
+`crates/hypercurve/src/curve.rs` and the caller changes in
+`examples/readme_renders.rs`, `benchmarks/rust/feature_pipeline.rs`,
+`benchmarks/rust/profile_primitives.rs`, `tests/storage_failures.rs`,
+`tests/exact_profile_sweeps.rs` and `tests/hilbert_trimming.rs`
+receive partial review here.
+
+### Checks
+
+- All 98 release cases in the five csgrs integration suites
+  passed with dispatch tracing. The 54 applicable cases also
+  passed without tracing. Both selected library tests and six
+  csgrs doctests passed. Hypercurve passed 21 doctests and the
+  same 32 selected tests natively and on wasm32-wasip1.
+- Checked formatting, targeted Clippy with warnings denied,
+  both benchmark callers, the README example and the fuzz
+  binary. Replayed 16 fixed inputs across the two tags. Three
+  sanitizer helpers were unavailable. No sanitizer or fuzz
+  campaign coverage claimed.
+- Verified public and private Rustdoc, links and JSON for
+  csgrs curve and default plus Hypercurve default and all
+  features. Checked 22 selected rendered descriptions.
+  The all-feature hidden build had 45 compiler Eq markers.
+  Matched all 3,688 expanded Hypercurve tests and all 98
+  integration tests to documented registrations.
+- The source inventory found literal comments on 102,845 of
+  104,673 declarations, including all 1,274 block locals.
+  The remainder use 1,825 inner comments and three README
+  inclusions. Updated 13 interval records, checked 115 review
+  digests and ran 15 registration and 14 interval fixtures.
+  The inventories do not establish semantic coverage.
+- The parent and revision matched on both policies for the
+  construction snapshots, dispatch counts and six-cut chain.
+  See [timings and sizes](feature-tradeoffs.md#exact-control-net-inputs-29-december-2026).
+  The clamped cubic constructor took 7.70% longer in the
+  paired comparison. Four alternative loops cost more.
+  No full CI, native serialization or shipped size claim.
+
+### Open native storage failure
+
+A separate direct construction of a clamped cubic with seven
+controls succeeded and then aborted under refusal of the
+first 304-byte request on this target. See `owner.sh`.
+`crates/hypercurve/src/polynomial_spline.rs` still uses
+`Arc::new` for the 288-byte `PolynomialSplineData2` after
+endpoint validation. The observed size fits that owner and
+both reference counts. Confirm the boundary with a typed
+refusal and cover unclamped and periodic retry.
+
+Rechecked the [earlier HyperDRC migration](rustdoc-audit.md#native-drc-check-inputs-27-december-2026)
+against current exports and the Hypercircuit feature calls.
+The seven grid wrappers remain absent and both feature checks
+take six inputs. Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived observations and reproducer. No new
+upstream run or finding.
+
+Local evidence branch `rustdoc-spline-inputs-20261229` at
+`c3bf4750451cd30da4968c2c8cf80d4af78121e9` retains `docs/evidence/2026-12-29-spline-inputs`
+(155 files, 545,189 bytes, digest `f05cfeb55d57d0dd8604e84c37283b615763459781cfadd027832fe07b7cfc97`).

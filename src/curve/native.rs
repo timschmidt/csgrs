@@ -2341,103 +2341,81 @@ fn sampled_cycloidal_gear(
     ring_with(&points, decisions)
 }
 
-/// Constructs a path containing one exact positive-degree polynomial Bezier curve.
+/// Construct a path containing one exact polynomial Bézier curve of positive degree.
 ///
-/// At least two controls and a positive `display_segments` value are required.
-/// Two, three and four controls use native line, quadratic and cubic carriers;
-/// more controls use a rational Bezier carrier with all weights equal to one.
-/// The parameter domain is `[0, 1]`, traversed from the first to last control.
-/// The strict policy governs native construction; a two-control zero-length line
-/// fails with its native cause.
+/// Supply at least two controls. Two, three and four select a line, quadratic
+/// and cubic respectively. Larger nets use a rational Bézier with unit weights.
+/// The curve traverses the original net from first to last on `[0, 1]`.
+/// A closed path has no fill rule. Use [`bezier_region`] for a filled set.
 ///
-/// The display count is otherwise unused: it does not sample, subdivide or change
-/// the control net. A path may have coincident endpoints without acquiring fill
-/// semantics; use [`bezier_region`] to admit a closed boundary as a region.
+/// The outcome records native construction and path admission under `context`.
+/// Coincident line endpoints retain the native zero-length error. Refusal of
+/// a point, control, weight or path allocation propagates as a resource error.
+/// These checks do not bound arithmetic storage or subsequent operations.
+///
+/// ```
+/// use csgrs::{curve, GeometryContext, Real};
+/// let net = [[0, 0], [1, 2], [3, 0]].map(|row| row.map(Real::from));
+/// let path = curve::bezier_path(&net, GeometryContext::STRICT)?;
+/// assert_eq!(path.value.curves().len(), 1);
+/// # Ok::<(), csgrs::errors::ValidationError>(())
+/// ```
 pub fn bezier_path(
     control: &[[Real; 2]],
-    display_segments: usize,
-) -> Result<CurvePath2, ValidationError> {
-    bezier_path_with_context(control, display_segments, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the single-curve path of [`bezier_path`] with explicit policy and local certainty.
-///
-/// Controls are cloned exactly into the chosen native carrier, then wrapped in
-/// a nonempty path. Only the minimum display count is checked, so even
-/// `usize::MAX` does not request a sampling buffer. Native line, curve and path
-/// construction failures preserve their typed causes. This constructor retains
-/// the source definition; it does not establish every subsequent operation's support.
-pub fn bezier_path_with_context(
-    control: &[[Real; 2]],
-    display_segments: usize,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurvePath2>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    if control.len() < 2 || display_segments < 1 {
-        return Err(ValidationError::InvalidArguments);
-    }
-    let points = control
-        .iter()
-        .map(|point| Point2::new(point[0].clone(), point[1].clone()))
-        .collect::<Vec<_>>();
+    let point = |row: &[Real; 2]| Point2::try_from(row.clone());
     let path = decisions.exact_curve(|| -> Result<_, ValidationError> {
-        let curve = match points.as_slice() {
-            [start, end] => Curve2::from(LineSeg2::try_new(start.clone(), end.clone())?),
-            [start, control, end] => Curve2::from(QuadraticBezier2::new(
-                start.clone(),
-                control.clone(),
-                end.clone(),
+        let geometry = match control {
+            [] | [_] => return Err(ValidationError::InvalidArguments),
+            [a, b] => CurveGeometry2::Line(LineSeg2::try_new(point(a)?, point(b)?)?),
+            [a, b, c] => CurveGeometry2::QuadraticBezier(QuadraticBezier2::new(
+                point(a)?,
+                point(b)?,
+                point(c)?,
             )),
-            [start, control1, control2, end] => Curve2::from(CubicBezier2::new(
-                start.clone(),
-                control1.clone(),
-                control2.clone(),
-                end.clone(),
+            [a, b, c, d] => CurveGeometry2::CubicBezier(CubicBezier2::new(
+                point(a)?,
+                point(b)?,
+                point(c)?,
+                point(d)?,
             )),
-            _ => Curve2::from(RationalBezier2::try_new(
-                points,
-                vec![Real::one(); control.len()],
-            )?),
+            _ => {
+                let points = spline_controls(control)?;
+                let mut weights = solid::reserved(control.len())?;
+                weights.resize(control.len(), Real::one());
+                CurveGeometry2::RationalBezier(RationalBezier2::try_new(points, weights)?)
+            },
         };
-        Ok(CurvePath2::try_new(vec![curve])?)
+        Ok(CurvePath2::try_from(geometry)?)
     })?;
     Ok(decisions.finish(path))
 }
 
-/// Admits a closed exact Bezier boundary as an even-odd filled region.
-///
-/// Uses the control and display-count rules of [`bezier_path`] under the strict
-/// policy, then requires the curve's first and last endpoints to coincide.
-/// No closing line is added. Native boundary-path admission determines the
-/// regularized filled set; a successfully admitted retraced boundary can be empty.
-/// Unresolved closure or region admission remains an error, not empty success.
-pub fn bezier_region(
-    control: &[[Real; 2]],
-    display_segments: usize,
-) -> Result<CurveRegion2, ValidationError> {
-    bezier_region_with_context(control, display_segments, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
+/// Copy an ordered control net into checked storage. A refused point
+/// releases the entire prefix and leaves the caller's coordinates intact.
+fn spline_controls(control: &[[Real; 2]]) -> Result<Vec<Point2>, ValidationError> {
+    let mut points = solid::reserved(control.len())?;
+    for row in control {
+        points.push(Point2::try_from(row.clone())?);
+    }
+    Ok(points)
 }
 
-/// Admits [`bezier_region`] with explicit policy and aggregate local certainty.
+/// Admit a closed exact Bézier boundary as an even-odd filled region.
 ///
-/// Consumes the path-construction receipt, checks endpoint coincidence, and uses
-/// native `EvenOdd` boundary-path admission without sampling the curve. A decided
-/// nonclosure is `InvalidArguments`; native uncertainty or unsupported work keeps
-/// its typed diagnostic. The outcome combines construction, closure and region
-/// admission decisions.
-pub fn bezier_region_with_context(
+/// Use the controls of [`bezier_path`]. The first and last endpoints must
+/// coincide. No closing segment is inserted. Decided nonclosure returns
+/// [`ValidationError::InvalidArguments`]. Unresolved closure or admission
+/// propagates its native error. A retraced boundary may regularize to empty.
+/// The outcome combines the certainty of path construction, closure and fill.
+pub fn bezier_region(
     control: &[[Real; 2]],
-    display_segments: usize,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    let path = decisions.consume_geometry(bezier_path_with_context(
-        control,
-        display_segments,
-        context,
-    )?);
+    let path = decisions.consume_geometry(bezier_path(control, context)?);
     if !decisions.exact_curve(|| path.start().coincides_with(&path.end()))? {
         return Err(ValidationError::InvalidArguments);
     }
@@ -2450,75 +2428,43 @@ pub fn bezier_region_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Constructs one retained polynomial B-spline with clamped uniform knots.
+/// Construct a polynomial B-spline with clamped uniform knots.
 ///
-/// Requires positive degree `d`, at least `d + 1` controls and a positive
-/// `display_segments_per_span`. For `C` controls there are `C - d` unit knot spans.
-/// The knots start with `d + 1` zeros, have simple interior integers, and end with
-/// `d + 1` copies of `C - d`. Evaluation uses the knot domain `[0, C - d]`;
-/// traversal runs from the first to last control.
+/// For degree `d > 0` and `C > d` controls, the domain is `[0, C - d]`.
+/// Both ends occur `d + 1` times in the knot vector and each interior
+/// integer occurs once. The path retains one spline from the first to
+/// last control. Its receipt combines spline and path admission.
 ///
-/// The path retains a native polynomial B-spline rather than a sampled or eagerly
-/// expanded Bezier chain. The display count is otherwise unused. Uses strict
-/// native admission; degree-zero and other invalid spline layouts retain typed errors.
+/// Too few controls return [`ValidationError::InvalidArguments`].
+/// Native validation reports degree zero. Count or inline storage
+/// overflow returns [`ValidationError::CapacityOverflow`]. Refused
+/// knot and control buffers report [`ValidationError::AllocationFailed`].
+/// Point and path construction preserve their native causes.
 pub fn bspline_path(
     control: &[[Real; 2]],
     degree: usize,
-    display_segments_per_span: usize,
-) -> Result<CurvePath2, ValidationError> {
-    bspline_path_with_context(
-        control,
-        degree,
-        display_segments_per_span,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs [`bspline_path`] with explicit policy and aggregate local certainty.
-///
-/// Checks control-count and knot-index arithmetic before generating integer knots
-/// and cloning exact controls. Overflow in these index calculations is reported as
-/// `InvalidArguments`; native spline validation rejects degree zero. A positive
-/// display count neither allocates samples nor controls knot spacing. Spline and
-/// path admission share the decision scope and preserve native diagnostic causes.
-pub fn bspline_path_with_context(
-    control: &[[Real; 2]],
-    degree: usize,
-    display_segments_per_span: usize,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurvePath2>, ValidationError> {
-    let decisions = GeometryDecisions::new(context);
-    let minimum_control_count = degree
-        .checked_add(1)
-        .ok_or(ValidationError::InvalidArguments)?;
-    if control.len() < minimum_control_count || display_segments_per_span < 1 {
+    if degree >= control.len() {
         return Err(ValidationError::InvalidArguments);
     }
-    let n = control.len() - 1;
-    let m = n
+    let span_count = control.len() - degree;
+    let knot_count = control
+        .len()
         .checked_add(degree)
-        .and_then(|count| count.checked_add(1))
-        .ok_or(ValidationError::InvalidArguments)?;
-    let span_count = n - degree + 1;
-    let knots = (0..=m)
-        .map(|index| {
-            if index <= degree {
-                Real::zero()
-            } else if index >= m - degree {
-                Real::from(span_count as u64)
-            } else {
-                Real::from((index - degree) as u64)
-            }
-        })
-        .collect();
-    let points = control
-        .iter()
-        .map(|point| Point2::new(point[0].clone(), point[1].clone()))
-        .collect();
+        .and_then(|n| n.checked_add(1))
+        .ok_or(ValidationError::CapacityOverflow)?;
+    let mut knots = solid::reserved(knot_count)?;
+    for index in 0..knot_count {
+        let knot = index.saturating_sub(degree).min(span_count);
+        knots.push(Real::from(knot as u64));
+    }
+    let points = spline_controls(control)?;
+    let decisions = GeometryDecisions::new(context);
     let spline =
         decisions.exact_curve(|| PolynomialSplineCurve2::try_new(degree, points, knots))?;
-    let path = decisions.exact_curve(|| CurvePath2::try_new(vec![Curve2::from(spline)]))?;
+    let path = decisions
+        .exact_curve(|| CurvePath2::try_from(CurveGeometry2::PolynomialBSpline(spline)))?;
     Ok(decisions.finish(path))
 }
 
@@ -5301,7 +5247,7 @@ mod tests {
             )
             .is_err()
         );
-        assert!(bspline_path(&[], usize::MAX, 1).is_err());
+        assert!(bspline_path(&[], usize::MAX, GeometryContext::STRICT).is_err());
     }
 
     /// Sampled egg/heart envelopes have the exact requested width and height.
@@ -5650,7 +5596,7 @@ mod tests {
         }
     }
 
-    /// Path/region constructors distinguish open controls, explicit closure and display counts.
+    /// Path/region constructors distinguish open controls, explicit closure and invalid degrees.
     /// Also checks a square triangulates to four positions and two valid-index faces;
     /// it does not require solid closure from that flat surface.
     #[test]
@@ -5664,12 +5610,12 @@ mod tests {
             [two.clone(), one.clone()],
             [Real::from(3_u8), zero.clone()],
         ];
-        assert!(bezier_path(&controls, 16).is_ok());
-        assert!(bspline_path(&controls, 2, 8).is_ok());
-        assert!(bezier_path(&controls, 0).is_err());
-        assert!(bspline_path(&controls, 2, 0).is_err());
+        assert!(bezier_path(&controls, GeometryContext::STRICT).is_ok());
+        assert!(bspline_path(&controls, 2, GeometryContext::STRICT).is_ok());
+        assert!(bezier_path(&controls[..1], GeometryContext::STRICT).is_err());
+        assert!(bspline_path(&controls, 0, GeometryContext::STRICT).is_err());
         assert!(matches!(
-            bezier_region_with_context(&controls, 16, GeometryContext::STRICT),
+            bezier_region(&controls, GeometryContext::STRICT),
             Err(ValidationError::InvalidArguments)
         ));
 
@@ -5679,7 +5625,12 @@ mod tests {
             [two.clone(), two.clone()],
             [zero.clone(), zero],
         ];
-        assert!(!bezier_region(&closed_controls, 16).unwrap().is_empty());
+        assert!(
+            !bezier_region(&closed_controls, GeometryContext::STRICT)
+                .unwrap()
+                .value
+                .is_empty()
+        );
 
         let mesh = try_triangulate(
             &square(two).expect("valid planar fixture"),

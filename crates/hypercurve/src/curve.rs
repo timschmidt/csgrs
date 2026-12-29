@@ -3935,6 +3935,25 @@ impl PartialEq for CurvePath2 {
     }
 }
 
+/// Build a one-curve path in the original native chart. Preserve
+/// traversal and endpoints without requiring closure or changing families.
+impl TryFrom<CurveGeometry2> for CurvePath2 {
+    /// Construction can be blocked by storage refusal or interrupted work.
+    type Error = ExactCurveError;
+
+    /// Retain the original parameter lineage and pass the single span
+    /// through the same path admission as [`Self::try_new`].
+    fn try_from(geometry: CurveGeometry2) -> Result<Self, Self::Error> {
+        let family = geometry.family();
+        let curves = crate::policy::curve_result_with_work(|| {
+            let curve = Curve2::promote_native(geometry)?;
+            crate::storage::require_slots(crate::storage::singleton(curve))
+        })
+        .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Construction, family, cause))?;
+        Self::try_new(curves)
+    }
+}
+
 impl From<LineSeg2> for Curve2 {
     /// Keep the directed segment in the native affine line chart.
     fn from(value: LineSeg2) -> Self {

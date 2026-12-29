@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Exact control nets and construction receipts (2026-12-29)
+
+Supply a `GeometryContext` as the last argument to each exact
+constructor. Drop the display count and use the same name for
+both policies. Read `.certainty` before consuming `.value`.
+
+| Previous call | Current call |
+| --- | --- |
+| `bezier_path(net, samples)` | `bezier_path(net, GeometryContext::STRICT)` |
+| `bezier_region(net, samples)` | `bezier_region(net, GeometryContext::STRICT)` |
+| `bspline_path(net, degree, samples)` | `bspline_path(net, degree, GeometryContext::STRICT)` |
+
+For the former `_with_context` forms, keep the original context,
+remove the suffix and omit the count. The count only affected input
+validation. If a caller needs a sampled path, pass its own
+`FiniteProjectionOptions` to `CurvePath2::project_to_finite_polyline`
+after construction. No fixed number of display segments is implied.
+
+Control, knot and unit-weight reservations report the requested
+element count on allocation failure. A refused native point or path
+keeps its kernel cause. Use `ValidationErrorKind::ResourceUnavailable`
+for a storage refusal. Invalid controls, unresolved closure and a
+successfully regularized empty region remain distinct.
+
 ## Single-digit storage and dispatch traces (2026-12-29)
 
 Resolve Hyperreal with `num-bigint` 0.4.8 or later in the 0.4 series.

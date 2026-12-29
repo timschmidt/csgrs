@@ -1,14 +1,16 @@
 //! Exercise the curve constructor catalog and its finite and mesh consumers.
 //! The first byte selects one of 31 cases modulo 31 and the downstream
-//! policy by parity. Tags 17–21 also use that policy for the profile
+//! policy by parity. Tags 17–21, 27 and 28 use it for construction
 //! and require a certified receipt in strict mode. Adding 31 switches
 //! policy while preserving the tag.
 //! Cyclic input supplies dimensions, controls and discrete shape parameters.
 //! Some cases deliberately pass invalid parameters through to the constructor.
 //!
-//! A rejected construction ends the case. For a region, try finite profiles,
+//! A rejected profile ends the case. For a region, try finite profiles,
 //! surface triangulation and, for nonempty input, unit extrusion independently.
-//! The B-spline path case checks only a successful finite polyline projection.
+//! Tag 27 checks rejection of an open cubic before closing its control
+//! net and checking any available integral. Tag 28 checks the degree of
+//! an admitted spline and the coordinates of a successful projection.
 //! Check local mesh receipts separately from analytic fidelity.
 #![cfg_attr(doc, doc = include_str!("../driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
@@ -245,19 +247,43 @@ fuzz_target!(|bytes: &[u8]| {
             };
             outcome.into_value()
         },
-        27 => match curve::bezier_region(&curve_control, segments) {
-            Ok(region) => region,
-            Err(_) => return,
+        27 => {
+            // Endpoints (0,0) and (1,0) cannot close for any input.
+            assert!(curve::bezier_region(&curve_control, context).is_err());
+            let mut closed = curve_control;
+            closed[3] = closed[0].clone();
+            let Ok(outcome) = curve::bezier_region(&closed, context) else {
+                return;
+            };
+            if context == GeometryContext::STRICT {
+                assert_eq!(outcome.certainty, csgrs::GeometryCertainty::Certified);
+            }
+            // C(t) = 3t(1-t)((1-t)P + tQ) is a linear image of a simple
+            // loop. Its Green integral is 3 det(P,Q)/20. A rank drop
+            // leaves no regularized material.
+            let determinant = &a * &a - &b * &c;
+            assert_eq!(outcome.value.is_empty(), determinant == Real::zero());
+            if let Ok(Some(area)) = outcome.value.signed_area() {
+                assert_eq!(area.abs() * Real::from(20), determinant.abs() * Real::from(3));
+            }
+            outcome.value
         },
         28 => {
-            if let Ok(path) = curve::bspline_path(
-                &curve_control,
-                bytes[idx % bytes.len()] as usize % 5,
-                segments,
-            ) {
+            let degree = bytes[idx % bytes.len()] as usize % 5;
+            if let Ok(path) = curve::bspline_path(&curve_control, degree, context) {
+                if context == GeometryContext::STRICT {
+                    assert_eq!(path.certainty, csgrs::GeometryCertainty::Certified);
+                }
+                assert!((1..curve_control.len()).contains(&degree));
+                let Some(hypercurve::CurveGeometry2::PolynomialBSpline(spline)) =
+                    path.value.curves()[0].geometry()
+                else {
+                    panic!("expected a retained B-spline");
+                };
+                assert_eq!(spline.degree(), degree);
                 let options =
                     FiniteProjectionOptions::try_new(1.0e-3).expect("positive tolerance");
-                if let Ok(polyline) = path.project_to_finite_polyline(&options) {
+                if let Ok(polyline) = path.value.project_to_finite_polyline(&options) {
                     for point in polyline.points() {
                         assert!(point[0].is_finite());
                         assert!(point[1].is_finite());

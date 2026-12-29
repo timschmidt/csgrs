@@ -14,6 +14,53 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Exact control net inputs (29 December 2026)
+
+Keep the [three context-taking constructors](rustdoc-audit.md#exact-control-net-inputs-29-december-2026).
+They report certainty without a separate entry point and
+propagate five tested allocation failures that aborted
+`9aa3a3d30`. The strict four-control constructor benchmarks
+in `profile_primitives` measured the following on CPU 7.
+
+| Path | Parent ns | Revised ns | Paired change |
+| --- | ---: | ---: | ---: |
+| Cubic Bézier | 757.49 | 763.31 | +0.68% |
+| Clamped cubic B-spline | 1,167.65 | 1,251.62 | +7.70% |
+
+Each process used two warmups and five samples of 1,000
+constructions. Compare process medians across 30 alternating
+pairs. Work units, curve counts and checksums matched.
+Two further series of 40 rotating groups of four processes
+used 1,500 constructions per sample. B-spline time rose
+7.31% and 7.70% over the parent. Duplicating endpoint knots
+by cloning or repeated construction in separate runs cost
+15.45% and 17.86% over the parent. Extending from one
+iterator with clamping or branches cost 13.50% and 8.21%.
+Keep the checked loop. These experiments do not attribute
+the cost to one individual operation. Recheck when changing
+spline validation or native storage.
+
+A separate cycle built degrees one through four, a quadratic
+spline and a closed cubic region. Geometry diagnostics,
+certainty, dispatch counts and rational statistics matched
+the parent for each policy. Median paired time changes over
+40 alternating process pairs on CPU 7 were +0.78% strict and
++0.39% approximate during builds, then +0.61% and +0.40%.
+Each process timed 20 cycles per policy after warmup. The
+most common process-wide counts fell by four requests and
+104 bytes per cycle. Some strict batches included four extra
+requests totaling 900 bytes over all 20 cycles on either
+revision. The counters include test infrastructure.
+
+Six extruded L cuts took 0.13% longer by paired median
+over 120 pairs on CPU 3 during builds and 0.20% longer
+over 180 pairs on CPU 4 afterward. Allocation and retained
+growth records matched at each step. Timings are local to
+this shared host. Development executable growth was 5,560
+bytes for `profile_primitives`, 296 for `successive_operations`,
+6,424 for the probe and 43,808 for the path tests. No
+shipped binary or peak memory measurement.
+
 ### Selected circle contact maps (29 December 2026)
 
 Keep [fallible map construction](rustdoc-audit.md#selected-circle-contact-maps-29-december-2026).

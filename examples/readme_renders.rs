@@ -227,9 +227,10 @@ fn render_readme_curves() {
                 [r(0.1), r(1.5)],
                 [r(0.0), r(0.0)],
             ],
-            96,
+            GeometryContext::STRICT,
         )
-        .expect("valid closed Bezier fixture"),
+        .expect("valid closed Bezier fixture")
+        .value,
     );
     let curve_balls = [(Point2::new(r(0.0), r(0.0)), r(1.0))];
     render_curve(
@@ -248,9 +249,10 @@ fn render_readme_curves() {
                 [r(0.5), r(-1.1)],
                 [r(1.1), r(0.6)],
             ],
-            96,
+            GeometryContext::STRICT,
         )
-        .expect("Bezier path")],
+        .expect("Bezier path")
+        .value],
         &[],
     );
     render_open_curves(
@@ -264,9 +266,10 @@ fn render_readme_curves() {
                 [r(1.2), r(0.4)],
             ],
             3,
-            32,
+            GeometryContext::STRICT,
         )
-        .expect("B-spline path")],
+        .expect("B-spline path")
+        .value],
         &[],
     );
     render_open_curves(

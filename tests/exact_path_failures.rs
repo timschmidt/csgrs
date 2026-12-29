@@ -1,6 +1,6 @@
 //! Exact control nets, native diagnostic causes and closed-boundary composition.
 //!
-//! Display counts remain validation inputs rather than sampling resolutions.
+//! The modeling inputs are exact controls, spline degree where applicable, and policy.
 
 #![cfg(feature = "curve")]
 
@@ -34,33 +34,19 @@ fn invalid<T: std::fmt::Debug>(result: Result<T, ValidationError>) -> Validation
 }
 
 #[test]
-/// Checks insufficient controls, zero display counts, open region endpoints and invalid spline degrees.
-///
-/// Strict convenience calls and both explicit policies must reject these inputs.
-fn malformed_controls_and_display_counts_are_typed_failures() {
+/// Reject malformed controls, open region endpoints and inadmissible degrees
+/// before publishing a path or filled set under either policy.
+fn malformed_controls_and_degrees_are_typed_failures() {
     let closed = cubic_controls();
     let open = [[r(0), r(0)], [r(1), r(0)], [r(1), r(1)], [r(0), r(1)]];
-    for (controls, display) in [(&[][..], 16), (&closed[..1], 16), (&closed[..], 0)] {
-        invalid(curve::bezier_path(controls, display));
-        invalid(curve::bezier_region(controls, display));
-        for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-            invalid(curve::bezier_path_with_context(controls, display, context));
-            invalid(curve::bezier_region_with_context(controls, display, context));
-        }
-    }
-    invalid(curve::bezier_region(&open, 16));
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-        invalid(curve::bezier_region_with_context(&open, 16, context));
-        for (controls, degree, display) in [
-            (&[][..], 2, 8),
-            (&open[..], usize::MAX, 8),
-            (&open[..], 4, 8),
-            (&open[..], 2, 0),
-        ] {
-            invalid(curve::bspline_path(controls, degree, display));
-            invalid(curve::bspline_path_with_context(
-                controls, degree, display, context,
-            ));
+        for controls in [&[][..], &closed[..1]] {
+            invalid(curve::bezier_path(controls, context));
+            invalid(curve::bezier_region(controls, context));
+        }
+        invalid(curve::bezier_region(&open, context));
+        for (controls, degree) in [(&[][..], 2), (&open[..], usize::MAX), (&open[..], 4)] {
+            invalid(curve::bspline_path(controls, degree, context));
         }
     }
 }
@@ -71,13 +57,13 @@ fn native_line_and_spline_errors_retain_their_causes() {
     let repeated = [[r(0), r(0)], [r(0), r(0)]];
     let controls = cubic_controls();
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-        let line = invalid(curve::bezier_path_with_context(&repeated, 1, context));
+        let line = invalid(curve::bezier_path(&repeated, context));
         assert!(matches!(
             line,
             ValidationError::Curve(CurveError::ZeroLengthLine)
         ));
         assert!(line.source().unwrap().downcast_ref::<CurveError>().is_some());
-        let spline = invalid(curve::bspline_path_with_context(&controls, 0, 8, context));
+        let spline = invalid(curve::bspline_path(&controls, 0, context));
         assert!(matches!(spline, ValidationError::ExactCurve(_)));
         assert!(
             spline
@@ -88,11 +74,11 @@ fn native_line_and_spline_errors_retain_their_causes() {
         );
     }
     assert!(matches!(
-        invalid(curve::bezier_path(&repeated, 1)),
+        invalid(curve::bezier_path(&repeated, GeometryContext::STRICT)),
         ValidationError::Curve(CurveError::ZeroLengthLine)
     ));
     assert!(matches!(
-        invalid(curve::bspline_path(&controls, 0, 8)),
+        invalid(curve::bspline_path(&controls, 0, GeometryContext::STRICT)),
         ValidationError::ExactCurve(_)
     ));
 }
@@ -113,7 +99,7 @@ fn unresolved_closure_is_undecided_across_policy_reuse() {
         GeometryContext::APPROXIMATE_512,
         GeometryContext::STRICT,
     ] {
-        let error = curve::bezier_region_with_context(&controls, 16, context)
+        let error = curve::bezier_region(&controls, context)
             .expect_err("unresolved closure must not become empty geometry");
         assert_eq!(error.kind(), ValidationErrorKind::Undecided);
         assert!(matches!(error, ValidationError::ExactCurve(_)));
@@ -126,7 +112,9 @@ fn unresolved_closure_is_undecided_across_policy_reuse() {
         );
     }
     assert_eq!(
-        curve::bezier_region(&controls, 16).unwrap_err().kind(),
+        curve::bezier_region(&controls, GeometryContext::STRICT)
+            .unwrap_err()
+            .kind(),
         ValidationErrorKind::Undecided
     );
 }
@@ -145,10 +133,10 @@ fn assert_midpoint(path: &CurvePath2, x: &Real, y: &Real) {
 #[test]
 /// Checks independent Bernstein midpoint values for control nets of sizes two through five.
 ///
-/// Matching single-span splines retain the same values. Display counts up to
-/// `usize::MAX`, both policies, native family tags, reversal and endpoint
+/// Matching single-span splines retain the same values. Both policies,
+/// native family tags, reversal and endpoint
 /// correspondence are checked without replacing the control nets by samples.
-fn exact_control_nets_survive_display_counts_policies_and_reversal() {
+fn exact_control_nets_survive_policy_changes_and_reversal() {
     let controls = [
         [r(0), r(0)],
         [r(1), r(2)],
@@ -165,33 +153,26 @@ fn exact_control_nets_survive_display_counts_policies_and_reversal() {
         (r(2), r(1), CurveFamily2::RationalBezier),
     ];
     for (count, (x, y, family)) in (2..=5).zip(expected) {
-        for display in [1, 16, usize::MAX] {
-            let control = &controls[..count];
-            assert_midpoint(&curve::bezier_path(control, display).unwrap(), &x, &y);
-            assert_midpoint(
-                &curve::bspline_path(control, count - 1, display).unwrap(),
-                &x,
-                &y,
+        let control = &controls[..count];
+        for context in [
+            GeometryContext::STRICT,
+            GeometryContext::APPROXIMATE_512,
+            GeometryContext::STRICT,
+        ] {
+            let bezier = curve::bezier_path(control, context).unwrap();
+            let spline = curve::bspline_path(control, count - 1, context).unwrap();
+            assert_eq!(bezier.value.curves()[0].family(), family);
+            assert_eq!(
+                spline.value.curves()[0].family(),
+                CurveFamily2::PolynomialBSpline
             );
-            for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-                let bezier =
-                    curve::bezier_path_with_context(control, display, context).unwrap();
-                let spline =
-                    curve::bspline_path_with_context(control, count - 1, display, context)
-                        .unwrap();
-                assert_eq!(bezier.value.curves()[0].family(), family);
-                assert_eq!(
-                    spline.value.curves()[0].family(),
-                    CurveFamily2::PolynomialBSpline
-                );
-                for outcome in [bezier, spline] {
-                    assert_eq!(outcome.certainty, GeometryCertainty::Certified);
-                    assert_midpoint(&outcome.value, &x, &y);
-                    let reversed = outcome.value.reversed().unwrap();
-                    assert_midpoint(&reversed, &x, &y);
-                    assert!(reversed.start().coincides_with(&outcome.value.end()).unwrap());
-                    assert!(reversed.end().coincides_with(&outcome.value.start()).unwrap());
-                }
+            for outcome in [bezier, spline] {
+                assert_eq!(outcome.certainty, GeometryCertainty::Certified);
+                assert_midpoint(&outcome.value, &x, &y);
+                let reversed = outcome.value.reversed().unwrap();
+                assert_midpoint(&reversed, &x, &y);
+                assert!(reversed.start().coincides_with(&outcome.value.end()).unwrap());
+                assert!(reversed.end().coincides_with(&outcome.value.start()).unwrap());
             }
         }
     }
@@ -204,8 +185,7 @@ fn exact_control_nets_survive_display_counts_policies_and_reversal() {
 /// retain expected signed areas and tested memberships.
 fn closed_cubic_preserves_exact_area_membership_and_composition() {
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-        let outcome =
-            curve::bezier_region_with_context(&cubic_controls(), 16, context).unwrap();
+        let outcome = curve::bezier_region(&cubic_controls(), context).unwrap();
         assert_eq!(outcome.certainty, GeometryCertainty::Certified);
         // x=9t(1-t)^2, y=9t^2(1-t); 1/2 integral(x y'-y x') = 27/20.
         let region = outcome.value;
@@ -240,9 +220,14 @@ fn closed_cubic_preserves_exact_area_membership_and_composition() {
 /// Checks a retraced quadratic is certified empty and composes with scaling and square union.
 fn certified_retraced_boundary_is_empty_and_remains_composable() {
     let controls = [[r(0), r(0)], [r(1), r(0)], [r(0), r(0)]];
-    assert!(curve::bezier_region(&controls, 16).unwrap().is_empty());
+    assert!(
+        curve::bezier_region(&controls, GeometryContext::STRICT)
+            .unwrap()
+            .value
+            .is_empty()
+    );
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-        let empty = curve::bezier_region_with_context(&controls, 16, context).unwrap();
+        let empty = curve::bezier_region(&controls, context).unwrap();
         assert_eq!(empty.certainty, GeometryCertainty::Certified);
         assert!(empty.value.is_empty());
         assert!(curve::scaled(&empty.value, r(2), r(3)).unwrap().is_empty());
@@ -253,6 +238,91 @@ fn certified_retraced_boundary_is_empty_and_remains_composable() {
         assert_eq!(
             curve::contains_xy(&restored, r(3), r(1)).unwrap(),
             Some(false)
+        );
+    }
+}
+
+/// The four-span knot chart must survive path admission intact.
+/// Check its interior knot and reversal against the original net.
+#[test]
+fn clamped_spline_retains_its_nonunit_domain() {
+    let net = [0, 1, 2, 3, 4, 5, 6].map(|x| [r(x), r(1)]);
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let path = curve::bspline_path(&net, 3, context).unwrap();
+        assert_eq!(path.certainty, GeometryCertainty::Certified);
+        let curve = &path.value.curves()[0];
+        let Some(hypercurve::CurveGeometry2::PolynomialBSpline(spline)) = curve.geometry()
+        else {
+            panic!("expected the clamped cubic carrier");
+        };
+        assert_eq!(spline.degree(), 3);
+        assert_eq!(spline.knots(), &[0, 0, 0, 0, 1, 2, 3, 4, 4, 4, 4].map(r));
+        assert_eq!(spline.control_points().len(), net.len());
+        for (p, [x, y]) in spline.control_points().iter().zip(&net) {
+            assert_eq!((p.x(), p.y()), (x, y));
+        }
+        for p in [path.value.reversed().unwrap(), path.value] {
+            let mid = p.curves()[0].point_at(&r(2).into()).unwrap();
+            assert_eq!(
+                mid.coordinates(),
+                Some(&hypercurve::Point2::from_values(3, 1))
+            );
+        }
+    }
+}
+
+/// Retain the native predicate dispatch of line, quadratic, cubic,
+/// unit-weight and spline paths followed by closed cubic admission.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn control_net_dispatch() {
+    use hyperreal::dispatch_trace as trace;
+    let a = [(0, 0), (1, 2), (2, 1), (3, 0), (4, 2)].map(|(x, y)| [r(x), r(y)]);
+    let closed = cubic_controls();
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        trace::reset();
+        trace::with_recording(|| {
+            for count in 2..=5 {
+                assert_eq!(
+                    curve::bezier_path(&a[..count], context).unwrap().certainty,
+                    GeometryCertainty::Certified
+                );
+            }
+            assert_eq!(
+                curve::bspline_path(&a, 2, context).unwrap().certainty,
+                GeometryCertainty::Certified
+            );
+            assert_eq!(
+                curve::bezier_region(&closed, context).unwrap().certainty,
+                GeometryCertainty::Certified
+            );
+        });
+        let counts = trace::take_trace();
+        assert_eq!(counts.layer_count("hypercurve"), 4);
+        assert_eq!(counts.layer_count("hyperlimit"), 121 + 8 + 74);
+        for (op, path) in [
+            ("boolean-carrier-preparation", "prepared"),
+            ("curve-region-parameter-interior", "stored-envelope-separated"),
+            ("regularization-successor", "forced-bijection"),
+            ("retained-endpoint-scope", "topology-connectivity-first"),
+        ] {
+            assert_eq!(counts.path_count("hypercurve", op, path), 1);
+        }
+        assert_eq!(
+            counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            121
+        );
+        assert_eq!(
+            counts.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+            8
+        );
+        assert_eq!(
+            counts.path_count(
+                "hyperlimit",
+                "resolve_real_sign_direct",
+                "structural-real-facts"
+            ),
+            74
         );
     }
 }

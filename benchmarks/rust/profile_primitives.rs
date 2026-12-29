@@ -208,10 +208,14 @@ fn main() {
         ))
     });
     run_path(&config, "bezier", 8, || {
-        curve::bezier_path(&bezier_control, 16).expect("open Bezier path")
+        curve::bezier_path(&bezier_control, GeometryContext::STRICT)
+            .expect("open Bezier path")
+            .value
     });
     run_path(&config, "bspline", 8, || {
-        curve::bspline_path(&bezier_control, 3, 8).expect("open B-spline path")
+        curve::bspline_path(&bezier_control, 3, GeometryContext::STRICT)
+            .expect("open B-spline path")
+            .value
     });
     run_profile(&config, "heart", 4, || {
         curve::heart(Real::from(8), Real::from(8), 32).expect("valid sampled profile fixture")
@@ -295,7 +299,9 @@ fn main() {
         },
     );
 
-    let cubic_wire = curve::bezier_path(&bezier_control, 16).expect("open cubic Bezier path");
+    let cubic_wire = curve::bezier_path(&bezier_control, GeometryContext::STRICT)
+        .expect("open cubic Bezier path")
+        .value;
     let projection = FiniteProjectionOptions::try_new(1.0e-3)
         .expect("positive finite projection tolerance");
     config.run(
@@ -317,8 +323,9 @@ fn main() {
         [Real::from(4), Real::from(4)],
         [Real::from(0), Real::from(0)],
     ];
-    let curved_region =
-        curve::bezier_region(&closed_control, 16).expect("closed Bezier region");
+    let curved_region = curve::bezier_region(&closed_control, GeometryContext::STRICT)
+        .expect("closed Bezier region")
+        .value;
     config.run("profile_curves", "extrusion", "cubic_region", 4, || {
         let mesh = curve::try_extrude(
             black_box(&curved_region),

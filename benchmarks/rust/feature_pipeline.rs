@@ -258,9 +258,10 @@ fn main() {
                 [Real::one(), Real::from(2)],
                 [Real::from(3), Real::zero()],
             ],
-            16,
+            GeometryContext::STRICT,
         )
-        .expect("valid exact Bezier fixture");
+        .expect("valid exact Bezier fixture")
+        .value;
         let paths = usize::from(!path.curves().is_empty());
         let contours = regions.iter().map(CurveRegion2::len).sum::<usize>();
         Measurement::new(

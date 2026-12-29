@@ -158,24 +158,15 @@ pub use native::involute_gear;
 pub use native::involute_rack;
 
 // Retained paths, fills and clipping
-/// Keep the Bézier controls as one native curve regardless of display resolution.
+/// Retain one native curve and its construction certainty for the exact control net.
 ///
 pub use native::bezier_path;
-/// Choose a native carrier by control count and return the path with its receipt.
-///
-pub use native::bezier_path_with_context;
-/// Require coincident endpoints before filling a Bézier path without an extra edge.
+/// Require closure and combine the path and even-odd fill receipts.
 ///
 pub use native::bezier_region;
-/// Combine path, closure and even-odd admission decisions in the region receipt.
-///
-pub use native::bezier_region_with_context;
-/// Retain a clamped B-spline over one unit of parameter per knot span.
+/// Retain a clamped B-spline with a unit interval per span and its admission receipt.
 ///
 pub use native::bspline_path;
-/// Build a polynomial spline from exact controls and return its path and certainty.
-///
-pub use native::bspline_path_with_context;
 /// Preserve trim records when clipping a Hilbert traversal of orders 1 through 10.
 ///
 pub use native::hilbert_paths;
