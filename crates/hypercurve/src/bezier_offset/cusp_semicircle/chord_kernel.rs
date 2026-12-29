@@ -8660,6 +8660,7 @@ fn displaced_chord_projection_keeps_endpoint_and_second_contact() {
             ([0, 0, 5], [0, 0, -4], true, vec![r!(0)], (7, 24)),
             ([-1, 0, 6], [0, 0, -2], true, vec![r!(1 / 2)], (0, 54)),
         ] {
+            let secant = p == [0, -4, 9];
             let crossing = p == [-1, 0, 6];
             let direct = finite && (crossing || matches!(p, [0, -4, 6] | [0, -2, 3] | [1, -4, 3]));
             let p = axis(&p);
@@ -8681,6 +8682,24 @@ fn displaced_chord_projection_keeps_endpoint_and_second_contact() {
                 )
             };
             let run = || project().unwrap();
+            if secant {
+                // Include the three visit slots and the equal-sized rows
+                // used to reduce the equation at each projected root.
+                use crate::bezier_offset::k06_selected_field_bench::{
+                    matching_rows, refuse_matching_row,
+                };
+                let count = matching_rows::<Real>(3, || {
+                    let _ = run();
+                });
+                assert!(count > 0);
+                for skip in 0..count {
+                    assert_eq!(
+                        refuse_matching_row::<Real, _>(3, skip, run),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                        "secant row {skip}",
+                    );
+                }
+            }
             if direct {
                 use hypersolve::work_budget::{
                     CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,

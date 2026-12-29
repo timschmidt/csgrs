@@ -9773,3 +9773,139 @@ fn dense_ratio_and_radical_enclosure_refusal() {
     );
     assert_eq!(sign(), Classification::Decided(RealSign::Positive));
 }
+
+/// At x⁷ = 2 each padded input v + x⁷ − 2 reduces to v. The single
+/// radical is 1 − √4. The two radical terms give (1 + √4)(1 − √1),
+/// so the projected-zero premise holds independently of the sign test.
+/// Refuse each input, remainder and product row in turn. Inspect budget
+/// failures inside the work scope before its receipt can mask a lost reason.
+#[test]
+fn radical_sheet_storage() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        with_coefficient_bit_limit,
+    };
+    use hypersolve::{
+        dense_positive_square_root_sum_sign, dense_two_positive_square_root_sum_sign,
+        dense_two_positive_square_root_sum_sign_at_projected_zero,
+        radical_expression::TwoSquareRootExpression,
+    };
+    let sources = [support::root(
+        &[-2, 0, 0, 0, 0, 0, 0, 1],
+        Real::one(),
+        Real::from(2),
+    )];
+    let row = |value: i64| {
+        let mut coefficients = [0; 17];
+        coefficients[0] = value - 2;
+        coefficients[7] = 1;
+        on_axis(1, 0, ints(&coefficients))
+    };
+    let expression = TwoSquareRootExpression {
+        rational: row(1),
+        first: row(1),
+        second: row(-1),
+        product: row(-1),
+    };
+    let (a, b) = (row(4), row(1));
+    for mode in [support::Mode::Strict, support::Mode::Approximate] {
+        let policy = Context::new(mode, support::Authority::Defer, false);
+        let one = || {
+            dense_positive_square_root_sum_sign(
+                &expression.rational,
+                &expression.second,
+                &a,
+                &sources,
+                &policy,
+            )
+            .unwrap()
+        };
+        let both = || {
+            dense_two_positive_square_root_sum_sign(&expression, &a, &b, &sources, &policy).unwrap()
+        };
+        let projected = || {
+            dense_two_positive_square_root_sum_sign_at_projected_zero(
+                &expression,
+                &a,
+                &b,
+                &sources,
+                &policy,
+            )
+            .unwrap()
+        };
+        for (index, run) in [
+            &one as &dyn Fn() -> Classification<RealSign>,
+            &both,
+            &projected,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let expected = Classification::Decided(if index == 0 {
+                RealSign::Negative
+            } else {
+                RealSign::Zero
+            });
+            // Inputs have width 17, reduced components width 7 and their
+            // untrimmed squares width 13. The projected norm defers some
+            // reductions, so its row schedule differs from the full sign.
+            let requests = [[6, 13, 6], [12, 31, 20], [12, 26, 25]][index];
+            for (width, count) in [17, 7, 13].into_iter().zip(requests) {
+                for skip in 0..count {
+                    assert_eq!(
+                        refuse_matching_row::<Real, _>(width, skip, run),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                        "query {index}, width {width}, request {skip}"
+                    );
+                }
+                let token = CancellationToken::new();
+                let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                    WATCH.set(Some(Layout::array::<Real>(width).unwrap()));
+                    CANCEL_ON_WATCH.set(Some(token.clone()));
+                    let result = run();
+                    assert!(WATCH.take().is_none());
+                    assert!(CANCEL_ON_WATCH.take().is_none());
+                    assert_eq!(
+                        result,
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+            }
+            for bits in 1..=3 {
+                let stopped = with_coefficient_bit_limit(bits, || {
+                    assert_eq!(
+                        run(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(
+                    stopped.result.unwrap_err().kind(),
+                    WorkKind::CoefficientGrowth
+                );
+            }
+            assert_eq!(with_coefficient_bit_limit(4, run).result.unwrap(), expected);
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                assert_eq!(trace::with_recording(run), expected);
+                let snapshot = trace::take_trace();
+                let (products, zeros, comparisons) =
+                    [(51, 115, 6), (82, 223, 16), (82, 279, 16)][index];
+                assert_eq!(
+                    snapshot.path_count("real", "mul", "exact-rational"),
+                    products
+                );
+                assert_eq!(snapshot.path_count("real", "constructor", "zero"), zeros);
+                assert_eq!(
+                    snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    comparisons
+                );
+                assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+            }
+            assert_eq!(run(), expected);
+            assert_eq!(policy.policy.observed.get(), 0);
+        }
+    }
+}

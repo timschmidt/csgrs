@@ -3056,10 +3056,80 @@ fn real_radicand_is_zero<C: SelectedAlgebraContext>(
     })
 }
 
+/// Recover a tensor copy or same-rank arithmetic result. Inputs have
+/// validated shapes and the source reductions establish a common rank
+/// before arithmetic. Under those preconditions only unaddressable or
+/// refused storage and work limits can prevent construction. Poll even
+/// on success so cancellation during a reservation stops the proof.
+fn radical_tensor_row(
+    row: Option<DenseTensorPolynomial>,
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    row.ok_or(UncertaintyReason::StorageUnavailable)
+}
+
+/// Reduce a checked copy or intermediate at the selected tuple, without
+/// a free output axis. Rank errors and failed divisor proofs retain the
+/// solver's reason. A declined reduction cannot justify a sign.
+fn reduce_radical_tensor(
+    row: Option<DenseTensorPolynomial>,
+    sources: &[AlgebraicRootRepresentation],
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    reduce_source_axes(radical_tensor_row(row)?, sources, 0)
+}
+
+/// Copy only the next required input. A denied attempt must stop before
+/// allocating its first row or touching the following component.
+fn reduce_radical_input(
+    polynomial: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    reduce_radical_tensor(try_clone_dense_tensor(polynomial), sources)
+}
+
+/// Coefficients and squared speeds reduced on the same ordered tuple.
+/// Their real domains still need to be checked, even for zero multipliers.
+struct ReducedRadicalPair {
+    /// Coefficients of 1, √a, √b and √a√b in that order.
+    expression: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Reduced radicand a of the inner sign test.
+    first_speed_squared: DenseTensorPolynomial,
+    /// Reduced radicand b eliminated by the outer norm.
+    second_speed_squared: DenseTensorPolynomial,
+}
+
+/// Prepare both ordinary and projected-zero sign tests in component
+/// order. Record which input stopped the reduction so the ordinary
+/// dispatch trace can identify it without evaluating any later input.
+fn reduce_radical_pair(
+    expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
+    first_speed_squared: &DenseTensorPolynomial,
+    second_speed_squared: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+) -> Result<ReducedRadicalPair, (UncertaintyReason, &'static str)> {
+    let input = |term, path| reduce_radical_input(term, sources).map_err(|reason| (reason, path));
+    Ok(ReducedRadicalPair {
+        expression: TwoSquareRootExpression {
+            rational: input(&expression.rational, "rational-input-reduction")?,
+            first: input(&expression.first, "first-input-reduction")?,
+            second: input(&expression.second, "second-input-reduction")?,
+            product: input(&expression.product, "product-input-reduction")?,
+        },
+        first_speed_squared: input(first_speed_squared, "first-speed-input-reduction")?,
+        second_speed_squared: input(second_speed_squared, "second-speed-input-reduction")?,
+    })
+}
+
 /// The sign of `rational + radical*sqrt(radicand)` on the positive branch at
 /// a selected root tuple. Zero radicand leaves the rational term. A negative
 /// radicand is outside the real domain and returns `Unsupported`, including
 /// when its coefficient vanishes. An unresolved domain check propagates.
+///
+/// Each tensor needs one axis per supplied, isolated source. Coefficients
+/// are reduced modulo the source equations before comparing signs. Failed
+/// tensor storage returns `StorageUnavailable`. Cancellation and exhausted
+/// work or product bit limits return `BudgetExhausted`.
 #[track_caller]
 pub fn dense_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
     rational: &DenseTensorPolynomial,
@@ -3068,22 +3138,20 @@ pub fn dense_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
     sources: &[AlgebraicRootRepresentation],
     policy: &C,
 ) -> Result<Classification<RealSign>, C::Error> {
-    let reduce = |polynomial| dense_reduce_selected_tuple_relations(polynomial, sources);
-    let Some((rational, radical, radicand)) = (|| {
-        Some((
-            reduce(rational.clone())?,
-            reduce(radical.clone())?,
-            reduce(radicand.clone())?,
-        ))
-    })() else {
-        #[cfg(feature = "dispatch-trace")]
-        hyperreal::dispatch_trace::record(
-            "hypersolve",
-            "dense-positive-root-sign-blocker",
-            "input-reduction",
-        );
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let reduce = |term| reduce_radical_input(term, sources);
+    let (rational, radical, radicand) =
+        match (|| Ok((reduce(rational)?, reduce(radical)?, reduce(radicand)?)))() {
+            Ok(rows) => rows,
+            Err(reason) => {
+                #[cfg(feature = "dispatch-trace")]
+                hyperreal::dispatch_trace::record(
+                    "hypersolve",
+                    "dense-positive-root-sign-blocker",
+                    "input-reduction",
+                );
+                return Ok(Classification::Uncertain(reason));
+            }
+        };
     if crate::decided!(real_radicand_is_zero(&radicand, sources, policy)?, Ok) {
         return dense_polynomial_tuple_sign(&rational, sources, policy);
     }
@@ -3100,7 +3168,7 @@ fn sign_with_positive_radicand<C: SelectedAlgebraContext>(
     sources: &[AlgebraicRootRepresentation],
     policy: &C,
 ) -> Result<Classification<RealSign>, C::Error> {
-    let reduce = |polynomial| dense_reduce_selected_tuple_relations(polynomial, sources);
+    let reduce = |row| reduce_radical_tensor(row, sources);
     let rational_sign = dense_polynomial_tuple_sign(rational, sources, policy)?;
     if rational_sign.is_resource_failure() {
         return Ok(rational_sign);
@@ -3115,25 +3183,22 @@ fn sign_with_positive_radicand<C: SelectedAlgebraContext>(
     {
         return Ok(Classification::Decided(sign));
     }
-    let Some(magnitude) = (|| {
-        let rational_squared = reduce(rational.multiply(rational)?)?;
-        let radical_squared = reduce(radical.multiply(radical)?)?;
-        let radical_squared = reduce(radical_squared.multiply(radicand)?)?;
-        reduce(rational_squared.subtract(&radical_squared)?)
-    })() else {
-        #[cfg(feature = "dispatch-trace")]
-        hyperreal::dispatch_trace::record(
-            "hypersolve",
-            "dense-positive-root-sign-blocker",
-            "magnitude-construction",
-        );
-        return Ok(Classification::Uncertain(
-            if crate::work_budget::exhaustion().is_some() {
-                UncertaintyReason::BudgetExhausted
-            } else {
-                UncertaintyReason::Unsupported
-            },
-        ));
+    let magnitude = match (|| {
+        let rational_squared = reduce(rational.multiply(rational))?;
+        let radical_squared = reduce(radical.multiply(radical))?;
+        let radical_squared = reduce(radical_squared.multiply(radicand))?;
+        reduce(rational_squared.subtract(&radical_squared))
+    })() {
+        Ok(row) => row,
+        Err(reason) => {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypersolve",
+                "dense-positive-root-sign-blocker",
+                "magnitude-construction",
+            );
+            return Ok(Classification::Uncertain(reason));
+        }
     };
     let magnitude_sign = dense_polynomial_tuple_sign(&magnitude, sources, policy)?;
     Ok(positive_root_sum_sign_from_components(
@@ -3179,6 +3244,11 @@ fn collapsed_two_root_sign<C: SelectedAlgebraContext>(
 /// selected root tuple. Both radicands must be real and nonnegative. A zero
 /// radicand removes its own term and the product term. A proved negative
 /// radicand returns `Unsupported` even when its multiplier vanishes.
+///
+/// The caller supplies isolated roots and one axis per root in every
+/// component. Opposing signs can require a second norm. Unavailable
+/// tensor rows stop the query with `StorageUnavailable`, and cancellation
+/// or an observed work or product bit limit with `BudgetExhausted`.
 #[track_caller]
 pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
@@ -3187,34 +3257,24 @@ pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
     sources: &[AlgebraicRootRepresentation],
     policy: &C,
 ) -> Result<Classification<RealSign>, C::Error> {
-    let reduce = |polynomial| dense_reduce_selected_tuple_relations(polynomial, sources);
-    /// Reduce one tensor against the retained root equations, recording the blocked input on failure.
-    macro_rules! reduce_input {
-        ($value:expr, $path:literal) => {
-            match reduce($value) {
-                Some(value) => value,
-                None => {
-                    #[cfg(feature = "dispatch-trace")]
-                    hyperreal::dispatch_trace::record(
-                        "hypersolve",
-                        "dense-two-root-sign-blocker",
-                        $path,
-                    );
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                }
-            }
-        };
-    }
-    let expression = TwoSquareRootExpression {
-        rational: reduce_input!(expression.rational.clone(), "rational-input-reduction"),
-        first: reduce_input!(expression.first.clone(), "first-input-reduction"),
-        second: reduce_input!(expression.second.clone(), "second-input-reduction"),
-        product: reduce_input!(expression.product.clone(), "product-input-reduction"),
+    let reduce = |row| reduce_radical_tensor(row, sources);
+    let ReducedRadicalPair {
+        expression,
+        first_speed_squared,
+        second_speed_squared,
+    } = match reduce_radical_pair(
+        expression,
+        first_speed_squared,
+        second_speed_squared,
+        sources,
+    ) {
+        Ok(inputs) => inputs,
+        Err((reason, _path)) => {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record("hypersolve", "dense-two-root-sign-blocker", _path);
+            return Ok(Classification::Uncertain(reason));
+        }
     };
-    let first_speed_squared =
-        reduce_input!(first_speed_squared.clone(), "first-speed-input-reduction");
-    let second_speed_squared =
-        reduce_input!(second_speed_squared.clone(), "second-speed-input-reduction");
     if let Some(sign) = crate::decided!(
         collapsed_two_root_sign(
             &expression,
@@ -3253,43 +3313,48 @@ pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
     {
         return Ok(Classification::Decided(sign));
     }
-    let Some(norm_rational) = (|| {
-        let rational_squared = reduce(expression.rational.multiply(&expression.rational)?)?;
-        let first_squared = reduce(expression.first.multiply(&expression.first)?)?;
-        let first_squared = reduce(first_squared.multiply(&first_speed_squared)?)?;
-        let retained_squared = reduce(rational_squared.add(&first_squared)?)?;
-        let second_squared = reduce(expression.second.multiply(&expression.second)?)?;
-        let product_squared = reduce(expression.product.multiply(&expression.product)?)?;
-        let product_squared = reduce(product_squared.multiply(&first_speed_squared)?)?;
-        let candidate_squared = reduce(second_squared.add(&product_squared)?)?;
-        let candidate_squared = reduce(candidate_squared.multiply(&second_speed_squared)?)?;
-        reduce(retained_squared.subtract(&candidate_squared)?)
-    })() else {
-        #[cfg(feature = "dispatch-trace")]
-        hyperreal::dispatch_trace::record(
-            "hypersolve",
-            "dense-two-root-sign-blocker",
-            "norm-rational-construction",
-        );
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+    let norm_rational = match (|| {
+        let rational_squared = reduce(expression.rational.multiply(&expression.rational))?;
+        let first_squared = reduce(expression.first.multiply(&expression.first))?;
+        let first_squared = reduce(first_squared.multiply(&first_speed_squared))?;
+        let retained_squared = reduce(rational_squared.add(&first_squared))?;
+        let second_squared = reduce(expression.second.multiply(&expression.second))?;
+        let product_squared = reduce(expression.product.multiply(&expression.product))?;
+        let product_squared = reduce(product_squared.multiply(&first_speed_squared))?;
+        let candidate_squared = reduce(second_squared.add(&product_squared))?;
+        let candidate_squared = reduce(candidate_squared.multiply(&second_speed_squared))?;
+        reduce(retained_squared.subtract(&candidate_squared))
+    })() {
+        Ok(row) => row,
+        Err(reason) => {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypersolve",
+                "dense-two-root-sign-blocker",
+                "norm-rational-construction",
+            );
+            return Ok(Classification::Uncertain(reason));
+        }
     };
-    let Some(norm_radical) = (|| {
-        let retained_product = reduce(expression.rational.multiply(&expression.first)?)?;
-        let candidate_product = reduce(expression.second.multiply(&expression.product)?)?;
-        let candidate_product = reduce(candidate_product.multiply(&second_speed_squared)?)?;
+    let norm_radical = match (|| {
+        let retained_product = reduce(expression.rational.multiply(&expression.first))?;
+        let candidate_product = reduce(expression.second.multiply(&expression.product))?;
+        let candidate_product = reduce(candidate_product.multiply(&second_speed_squared))?;
         reduce(
-            retained_product
-                .subtract(&candidate_product)?
-                .scale(&Real::from(2_i8))?,
+            radical_tensor_row(retained_product.subtract(&candidate_product))?
+                .scale(&Real::from(2_i8)),
         )
-    })() else {
-        #[cfg(feature = "dispatch-trace")]
-        hyperreal::dispatch_trace::record(
-            "hypersolve",
-            "dense-two-root-sign-blocker",
-            "norm-radical-construction",
-        );
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+    })() {
+        Ok(row) => row,
+        Err(reason) => {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypersolve",
+                "dense-two-root-sign-blocker",
+                "norm-radical-construction",
+            );
+            return Ok(Classification::Uncertain(reason));
+        }
     };
     let norm_sign = sign_with_positive_radicand(
         &norm_rational,
@@ -3325,6 +3390,11 @@ pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
 /// certificate makes that magnitude itself a one-root sheet-selection
 /// problem, so its two polynomial component signs decide exact equality
 /// without reconstructing the eliminated tensor coordinate.
+///
+/// Each component has one axis per supplied, isolated root. The norm
+/// premise does not override a failed reduction. Tensor storage refusal
+/// yields `StorageUnavailable`, cancellation or work exhaustion yields
+/// `BudgetExhausted`, and an incompatible rank yields `Unsupported`.
 pub fn dense_two_positive_square_root_sum_sign_at_projected_zero<C: SelectedAlgebraContext>(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
@@ -3332,20 +3402,21 @@ pub fn dense_two_positive_square_root_sum_sign_at_projected_zero<C: SelectedAlge
     sources: &[AlgebraicRootRepresentation],
     policy: &C,
 ) -> Result<Classification<RealSign>, C::Error> {
-    let reduce = |polynomial| dense_reduce_selected_tuple_relations(polynomial, sources);
-    let Some((expression, first_speed_squared, second_speed_squared)) = (|| {
-        Some((
-            TwoSquareRootExpression {
-                rational: reduce(expression.rational.clone())?,
-                first: reduce(expression.first.clone())?,
-                second: reduce(expression.second.clone())?,
-                product: reduce(expression.product.clone())?,
-            },
-            reduce(first_speed_squared.clone())?,
-            reduce(second_speed_squared.clone())?,
-        ))
-    })() else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+    let reduce = |row| reduce_radical_tensor(row, sources);
+    let ReducedRadicalPair {
+        expression,
+        first_speed_squared,
+        second_speed_squared,
+    } = match reduce_radical_pair(
+        expression,
+        first_speed_squared,
+        second_speed_squared,
+        sources,
+    ) {
+        Ok(inputs) => inputs,
+        Err((reason, _path)) => {
+            return Ok(Classification::Uncertain(reason));
+        }
     };
     if let Some(sign) = crate::decided!(
         collapsed_two_root_sign(
@@ -3387,28 +3458,32 @@ pub fn dense_two_positive_square_root_sum_sign_at_projected_zero<C: SelectedAlge
     if let Some(sign) = same_positive_root_sheet_signs(retained, candidate) {
         return Ok(Classification::Decided(sign));
     }
-    let Some((norm_rational, norm_radical)) = (|| {
-        let rational_squared = reduce(expression.rational.multiply(&expression.rational)?)?;
-        let first_squared = reduce(expression.first.multiply(&expression.first)?)?;
-        let retained_squared =
-            reduce(rational_squared.add(&first_squared.multiply(&first_speed_squared)?)?)?;
-        let second_squared = reduce(expression.second.multiply(&expression.second)?)?;
-        let product_squared = reduce(expression.product.multiply(&expression.product)?)?;
-        let candidate_squared =
-            reduce(second_squared.add(&product_squared.multiply(&first_speed_squared)?)?)?;
-        let norm_rational = reduce(
-            retained_squared.subtract(&candidate_squared.multiply(&second_speed_squared)?)?,
-        )?;
-        let retained_product = reduce(expression.rational.multiply(&expression.first)?)?;
-        let candidate_product = reduce(expression.second.multiply(&expression.product)?)?;
-        let norm_radical = reduce(
-            retained_product
-                .subtract(&candidate_product.multiply(&second_speed_squared)?)?
-                .scale(&Real::from(2_i8))?,
-        )?;
-        Some((norm_rational, norm_radical))
-    })() else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+    // Keep this certificate's reduction order. The inner products
+    // are added or subtracted before reducing the resulting component.
+    let (norm_rational, norm_radical) = match (|| {
+        let rational_squared = reduce(expression.rational.multiply(&expression.rational))?;
+        let first_squared = reduce(expression.first.multiply(&expression.first))?;
+        let retained_squared = reduce(rational_squared.add(&radical_tensor_row(
+            first_squared.multiply(&first_speed_squared),
+        )?))?;
+        let second_squared = reduce(expression.second.multiply(&expression.second))?;
+        let product_squared = reduce(expression.product.multiply(&expression.product))?;
+        let candidate_squared = reduce(second_squared.add(&radical_tensor_row(
+            product_squared.multiply(&first_speed_squared),
+        )?))?;
+        let norm_rational = reduce(retained_squared.subtract(&radical_tensor_row(
+            candidate_squared.multiply(&second_speed_squared),
+        )?))?;
+        let retained_product = reduce(expression.rational.multiply(&expression.first))?;
+        let candidate_product = reduce(expression.second.multiply(&expression.product))?;
+        let difference = radical_tensor_row(retained_product.subtract(&radical_tensor_row(
+            candidate_product.multiply(&second_speed_squared),
+        )?))?;
+        let norm_radical = reduce(difference.scale(&Real::from(2_i8)))?;
+        Ok((norm_rational, norm_radical))
+    })() {
+        Ok(rows) => rows,
+        Err(reason) => return Ok(Classification::Uncertain(reason)),
     };
     let norm_rational = crate::decided!(
         dense_polynomial_tuple_sign(&norm_rational, sources, policy)?,

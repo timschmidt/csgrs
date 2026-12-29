@@ -65806,6 +65806,82 @@ Local evidence branch `rustdoc-chord-sheets-20261228` at
 `ffc0d2dd69e9b2ba902df4763aca4eca709bc2f1` retains `docs/evidence/2026-12-28-chord-sheets`
 (120 files, 558,543 bytes, digest `666ed2226fe15624ae4105a8ed63cfa4c70e020d0edbadaaf82020b9d3f65b60`).
 
+## Radical input reductions (28 December 2026)
+
+At `c55ea61f5368f37b470a5f69aa0f33f7fc495865`, followed the
+[secant refusals](#chord-sheet-selection-28-december-2026) through
+Hypersolve under P4, P6, P8–P11, P17–P20 and P35–P37. Covered the
+three positive radical sign queries in
+`crates/hypersolve/src/represented_root.rs`, from real-domain
+checks through the two different norm schedules and the sign of
+the surviving term. Traced the tuple copy and source reduction in
+`crates/hypersolve/src/tensor_support.rs`, the in-place remainder,
+coefficientwise combination, scale and convolution contracts in
+`crates/hypersolve/src/tensor_resultant.rs` and the checked expression
+copy and owned reduction in `crates/hypersolve/src/radical_expression.rs`.
+These are targeted reviews.
+
+Each input has one axis per selected root. Callers supply the
+isolators and defining equations. Remainders preserve values at
+the selected tuple. A nonzero remainder can still vanish there.
+The queries now copy and reduce one component at a time. The first
+failed divisor proof or refused row stops evaluation. All arithmetic
+after input reduction has equal ranks, so failed construction there
+means unrepresentable or unavailable tensor storage unless work was
+denied. The product limit observes stored rational coefficients.
+It does not bound intermediate scalar allocations.
+
+Both radicands need a real domain even if a multiplier vanishes.
+For A + B√S with S positive, opposing signs require comparing A²
+with B²S. The full two-root test reduces intermediate products
+before summing. With an independently certified zero of the norm,
+the other test can defer those reductions and decide the norm
+from its component signs. Neither test may accept a conjugate by
+assuming a zero of the projected equation selects the authored sheet.
+
+In `crates/hypersolve/tests/tensor_sign_storage.rs`, selecting the
+positive root of x⁷ − 2 makes each padded v + x⁷ − 2 equal to v.
+The expected signs are negative for 1 − √4 and zero for
+(1 + √4)(1 − √1). Of 151 isolated row refusals on the parent,
+15 aborted, 110 returned `Unsupported` and 26 already preserved
+storage refusal. All 151 now return `StorageUnavailable` under
+both policies. The two-root tests also lost the reason when the
+coefficient limit stopped multiplication. Limits of one through
+three bits now report `BudgetExhausted` with a growth receipt.
+Four bits suffice here. Verified cancellation during input, remainder
+and product storage and exact retry without an approximation receipt.
+
+In `crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`
+the original secant had six aborts and six lost reasons across
+16 matching allocations. All 16 now propagate storage failure under
+both policies. A fresh query retains 0 and 4/5 and rejects 4/13.
+Compared complete recorded traces for the six solver and 22 chord
+queries. See [costs and controls](feature-tradeoffs.md#radical-input-reductions-28-december-2026).
+
+Passed 3,599 focused Hypersolve unit, integration and documentation
+test executions across default, all-feature and optimized all-feature
+builds. Hypercurve passed 63 and 62 focused tests plus 21 doctests
+per configuration. Matched expanded test registrations for the
+Hypersolve library, represented sign and tensor storage targets and
+the Hypercurve library under both builds. Checked the corresponding
+test fields, both crates' public and private documentation and links,
+and 22 rendered sign pages. Raw hidden builds lacked prose for 136
+generated Eq checks on dispatch and default and 144 on all features.
+Verified the annotated pages and index in all three builds.
+
+Workspace formatting, all-target all-feature Clippy for both crates
+and focused tooling checks passed. The source scan found literal
+documentation on 102,574 of 104,395 declarations. Resolved 1,818
+child modules and three README inclusions. Checked 1,265 local items,
+115 integration digests and 4,931 unchanged local interval candidates.
+Full CI was waived. Complete semantic coverage and other configurations
+remain open. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the saved `e9b4e4af` evidence. No new upstream finding or run.
+
+Local evidence branch `rustdoc-radical-inputs-20261228` at
+`78aad36703a79aa31921465c3689b1332e62b2e8` retains `docs/evidence/2026-12-28-radical-inputs`
+(138 files, 740,134 bytes, digest `ce6acdac27c5b18687ca86c3f1d5b9e785fd600fd205a2fdbbafc31d03559f28`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66549,13 +66625,14 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [chord sheet selection](#chord-sheet-selection-28-december-2026),
-replay the secant allocation sweep through the one- and two-radical
-input reductions, including the projected-zero sign. Check tensor
-copies, source remainders, work denial and cancellation. Preserve
-typed reasons separately from unsupported ranks and negative domains.
-Follow into magnitude products, the norm and the remaining tuple
-reduction callers. Investigate the measured downstream slowdown in
+After [radical input reductions](#radical-input-reductions-28-december-2026),
+check the remaining callers of `dense_reduce_selected_tuple_relations`.
+Trace a failed source remainder through target embedding in
+`crates/hypercurve/src/bezier_offset/recursive_quadratic.rs`, including
+the fallback to the unreduced embedding. Check speed reduction in
+native field joins, recursive rebasing and import of cusp parameters.
+Reconcile the tuple and output-axis interfaces with the typed reduction
+already used in proofs. Investigate the earlier downstream slowdown in
 the six extruded L cuts. Profile the [dense enclosure slowdown](#dense-enclosure-failures-28-december-2026)
 under both policies.
 Separate scalar payload allocation from matrix storage. Check Cramer

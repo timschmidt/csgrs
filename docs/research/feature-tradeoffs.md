@@ -5420,6 +5420,34 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Radical input reductions (28 December 2026)
+
+Keep [typed sign failures](rustdoc-audit.md#radical-input-reductions-28-december-2026).
+Of 151 injected row failures, 15 terminated the parent process and
+110 lost the storage reason. Copying and reducing each tensor before
+the next input preserves the first failure and the original decision
+order. The same 22 debug chord queries requested identical bytes and
+allocation counts on both builds. This does not measure peak memory.
+
+Each optimized CPU 7 sample checked 200 completed signs after 20
+warmups. The positive root of x⁷ − 2 makes the 17-entry inputs reduce
+to constants with seven stored coefficients. With 60 alternating
+pairs after compilation, median paired time changes under STRICT
+were −0.96% for one root, −1.34% for two and −1.56% given a projected
+zero. Under APPROXIMATE_512 they were −1.23%, −0.39% and −1.73%.
+An earlier 60 pairs during builds ranged from −1.47% to −0.29%.
+These small differences on padded inputs establish no general speedup.
+
+All six extruded L cuts retained their certified checks, outcomes,
+3,382,267 allocated bytes and 19,426 calls per chain. Median summed
+step time on CPU 3 moved from 35.72 to 34.84 ms for 120 alternating
+pairs during builds and 21.81 to 21.68 ms for 240 pairs afterwards.
+This comparison uses the immediately preceding revision. It cannot
+resolve the earlier slowdown in the polygon control. GNU text fell
+from 19,114,114 to 19,111,362 bytes for the development benchmark
+and from 7,609,678 to 7,606,454 for the solver probe. Shipped size
+remains unmeasured. Revisit when changing shared reduction interfaces.
+
 ### Chord sheet selection (28 December 2026)
 
 Keep [checked chord selection](rustdoc-audit.md#chord-sheet-selection-28-december-2026).
