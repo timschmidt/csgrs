@@ -14,6 +14,46 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked homogeneous coordinates (29 December 2026)
+
+Keep the [rational conversion change](rustdoc-audit.md#checked-homogeneous-coordinates-29-december-2026).
+It recovers the six-cut slowdown measured below while retaining
+the allocation repair. Borrow each canonical ratio once and check
+the number of base-2⁶⁴ digits before assembling a magnitude.
+The eligibility limits and the order of reductions are unchanged.
+
+Each row summarizes 240 rounds of the six extruded L cuts in
+`successive_operations`, rotating the three release builds each
+round. Times are separate medians of summed step milliseconds.
+Changes are medians of paired ratios. CPU 3 shared the host with
+builds and tests. CPU 4 ran after those jobs ended.
+
+| CPU | Before storage change `24c1e413a` | Parent `de15ca390` | Revised | vs. parent | vs. before storage change |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 20.219 | 20.985 | 20.156 | −4.56% | −0.78% |
+| 4 | 21.578 | 22.444 | 21.318 | −4.87% | −1.11% |
+
+The revised build beat the parent in 228 and 238 rounds respectively.
+Per-step requested bytes, allocation counts, peak growth and retained
+growth matched the parent. Across the six steps both builds requested
+3,266,723 bytes in 15,510 calls. Separate instrumented runs under
+both policies matched all recorded positions, triangles, construction
+evidence, certification, rational statistics and dispatch counts.
+
+In a standalone release probe on CPU 7, preparing the 2D query
+`(−17/4, 7/3)` took 41.21 → 28.57 ns. A prepared line sign took
+54.71 → 43.36 ns and a plane sign took 98.50 → 77.48 ns. Each
+value is the median of 30 processes with 1,024 warmups and 180,000
+timed calls per case. See `micro.rs` and `finaltimes.log` in the archive.
+
+The development benchmark lost 8,656 file bytes and 7,868 text
+bytes. Separate linked copies of the 2D helper fell from seven to
+one. The standalone probe lost 528 file bytes and 324 text bytes.
+The release `hyperreal` CLI with `simple` measured 2,908,248 →
+2,908,208 bytes and had no named copy of either point helper.
+Small binary differences can reflect build paths and layout.
+Recheck other workloads and targets before generalizing these gains.
+
 ### Single-digit storage and wide quotients (29 December 2026)
 
 Keep inline single-digit integers. In the [allocation replay](rustdoc-audit.md#single-digit-storage-and-wide-quotients-29-december-2026)

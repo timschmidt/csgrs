@@ -2098,6 +2098,121 @@ mod tests {
         );
     }
 
+    /// Exercise every word boundary used by the checked homogeneous filters.
+    /// Magnitudes must fit before applying a sign, including for −2¹²⁷.
+    /// A representable numerator can still overflow after scaling.
+    #[test]
+    fn homogeneous_word_boundaries() {
+        let zero = Real::zero();
+        for n in [0, 1, u64::MAX as i128, 1_i128 << 64, i128::MAX] {
+            for signed in [n, -n] {
+                let x = Real::integer(signed.into());
+                assert_eq!(
+                    Real::exact_rational_homogeneous_point2_i128([&x, &zero]),
+                    Some([signed, 0, 1])
+                );
+                assert_eq!(
+                    Real::exact_rational_homogeneous_point3_i128([&zero, &x, &zero]),
+                    Some([0, signed, 0, 1])
+                );
+            }
+        }
+        let half = Real::new(Rational::fraction(1, 2).unwrap());
+        let x = Real::integer(i128::MAX.into());
+        assert_eq!(Real::exact_rational_homogeneous_point2_i128([&x, &half]), None);
+        assert_eq!(Real::exact_rational_homogeneous_point3_i128([&zero, &half, &x]), None);
+
+        let x = Real::integer((-(1_i128 << 126)).into());
+        assert_eq!(
+            Real::exact_rational_homogeneous_point2_i128([&x, &half]),
+            Some([i128::MIN, 1, 2])
+        );
+        assert_eq!(
+            Real::exact_rational_homogeneous_point3_i128([&x, &half, &zero]),
+            Some([i128::MIN, 1, 0, 2])
+        );
+
+        let reciprocal = |d: u128| {
+            Real::new(Rational::from_bigint_fraction(BigInt::from(1), d.into()).unwrap())
+        };
+        let last = reciprocal(i128::MAX as u128);
+        assert_eq!(
+            Real::exact_rational_homogeneous_point2_i128([&last, &zero]),
+            Some([1, 0, i128::MAX])
+        );
+        let (x, y) = (reciprocal(1 << 64), reciprocal(1 << 63));
+        assert_eq!(Real::exact_rational_homogeneous_point2_i128([&x, &y]), None);
+        assert_eq!(Real::exact_rational_homogeneous_point3_i128([&x, &zero, &y]), None);
+
+        for width in [127_usize, 128, 192, 257] {
+            let magnitude = (BigUint::from(1_u8) << width) + u8::from(width > 127);
+            let positive = Real::integer(BigInt::from(magnitude.clone()));
+            let negative = Real::integer(-BigInt::from(magnitude.clone()));
+            let reciprocal = Real::new(
+                Rational::from_bigint_fraction(BigInt::from(1), magnitude).unwrap(),
+            );
+            for wide in [&positive, &negative, &reciprocal] {
+                assert_eq!(Real::exact_rational_homogeneous_point2_i128([&zero, wide]), None);
+                assert_eq!(Real::exact_rational_homogeneous_point3_i128([wide, &zero, &zero]), None);
+            }
+        }
+    }
+
+    /// Check the exact common weights and the order of lazy reductions.
+    /// A symbolic axis rejects the whole point before reduction. A wide
+    /// denominator stops later axes, while a wide numerator is examined
+    /// only after all denominators. Reusing a reduced value costs no GCD.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn homogeneous_word_reduction_order() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        let common = (BigUint::from(1_u8) << 257_usize) + 1_u8;
+        let lazy = |n: u128, d: u128| {
+            Real::new(Rational::from_parts_raw_unreduced(
+                Sign::Plus, &common * n, &common * d,
+            ))
+        };
+        let reductions = || {
+            take_trace().path_count("rational", "canonicalization", "lazy-internal-coordinate")
+        };
+        let point2 = Real::exact_rational_homogeneous_point2_i128;
+        let point3 = Real::exact_rational_homogeneous_point3_i128;
+        let (x, y, z) = (lazy(1, 3), lazy(2, 5), lazy(3, 7));
+        let symbolic = Real::pi();
+        reset();
+        assert_eq!(with_recording(|| point3([&x, &y, &symbolic])), None);
+        assert_eq!(reductions(), 0);
+        assert_eq!(with_recording(|| point2([&x, &y])), Some([5, 6, 15]));
+        assert_eq!(reductions(), 2);
+        assert_eq!(with_recording(|| point3([&x, &y, &z])), Some([35, 42, 45, 105]));
+        assert_eq!(reductions(), 1);
+        assert_eq!(with_recording(|| point3([&z, &x, &y])), Some([45, 35, 42, 105]));
+        assert_eq!(reductions(), 0);
+
+        let zero = Real::zero();
+        let diagonal = |a: &Real| {
+            Real::exact_rational_det3_word_sign(
+                [a, &zero, &zero], [&zero, &y, &zero], [&zero, &zero, &z],
+            )
+        };
+        assert_eq!(with_recording(|| diagonal(&x)), Some(RealSign::Positive));
+        let trace = take_trace();
+        assert_eq!(trace.path_count("real", "det3_sign", "exact-rational-word"), 1);
+        assert_eq!(trace.path_count("rational", "canonicalization", "lazy-internal-coordinate"), 0);
+        let overflow = Real::integer(i128::MAX.into());
+        assert_eq!(with_recording(|| diagonal(&overflow)), None);
+        assert_eq!(take_trace().path_count("real", "det3_sign", "exact-rational-word"), 0);
+
+        let huge = 1_u128 << 127;
+        let (x, y, z) = (lazy(huge, 1), lazy(1, huge), lazy(1, 7));
+        assert_eq!(with_recording(|| point3([&x, &y, &z])), None);
+        assert_eq!(reductions(), 2);
+        assert_eq!(with_recording(|| point2([&y, &z])), None);
+        assert_eq!(reductions(), 0);
+        assert_eq!(with_recording(|| point2([&x, &z])), None);
+        assert_eq!(reductions(), 1);
+    }
+
     /// Check prepared and direct word-sized rational orientations with unrelated
     /// denominators, zero at the endpoints and a symbolic coordinate outside the word
     /// domain.

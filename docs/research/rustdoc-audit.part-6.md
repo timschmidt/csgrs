@@ -2225,3 +2225,96 @@ and five passes. No new C++ run or CORE finding.
 Local evidence branch `rustdoc-word-storage-20261229` at
 `6694c6d97ec0ba808107f48f914537dfd4ea5cfc` retains `docs/evidence/2026-12-29-word-storage`
 (165 files, 874,856 bytes, digest `2f8b888372e3237c1e769ee941637263498931dfc491f5c7722a6c1e9cc92e25`).
+
+## Checked homogeneous coordinates (29 December 2026)
+
+Reviewed P1, P4, P6, P8–P11, P21 and P35–P37 on
+`de15ca390f661bc62a8c7b913ff9c6d2049efb77`. Reproduced the
+[storage change](#single-digit-storage-and-wide-quotients-29-december-2026)
+cost against `24c1e413a`. In 80 preliminary rounds the parent
+took 3.94% longer by median paired change for the six extruded L
+cuts. The 2D conversion accounted for 14,318 of 112,039 sampled
+instruction addresses on the parent. These samples include
+unattributed addresses and asynchronous interruptions. They guided
+the choice of probe and do not apportion the timing difference.
+
+### Rational views and conversion bounds
+
+In `crates/hyperreal/src/real/arithmetic/linear_algebra.rs`, followed
+the homogeneous point conversions into the 2D query, prepared line,
+prepared plane and checked three-row determinant. Traced the
+rational views through `real/arithmetic/representation.rs`,
+`rational/arithmetic/construction.rs` and
+`rational/arithmetic/queries_conversion.rs`. Checked the word
+filters and fallbacks in `crates/hyperlimit/src/predicates/orient.rs`.
+
+The filters accept structurally rational coordinates. Retrieve all
+views before any reduction. On each axis, borrow the reduced parts
+once and check the denominator before moving to the next axis.
+A lazy reduction can allocate and cache its result. Preserve each
+product of positive denominators, the sign of each numerator and
+the existing order of checked products. Overflow declines the
+specialization even when cancellation or a smaller common scale
+could yield a representable result.
+
+The least significant digit has weight one. A second digit has
+weight 2⁶⁴ and must be below 2⁶³. A third significant digit already
+exceeds the allowed magnitude. These cases exhaust the nonnegative
+integers, including zero with no digits. The input magnitude
+bound excludes −2¹²⁷. Applying a valid negative sign before
+checked scaling still allows a product of −2¹²⁷.
+
+Added two regressions in `crates/hyperreal/src/real/arithmetic/tests.rs`.
+Both pass against the parent. They cover magnitude, scale and weight
+boundaries, symbolic rejection, lazy common factors, exact points,
+reuse and early exit. The determinant records one successful word
+dispatch and none on overflow. The WASI probe also checks public
+query eligibility and determinant signs around powers of two through
+bit 126, including the signed minimum as a product and direct input.
+
+### Composition and checks
+
+See the [timing and size comparison](feature-tradeoffs.md#checked-homogeneous-coordinates-29-december-2026)
+for the two final series of 240 rounds. In separate release builds
+with dispatch tracing, replayed the six cuts through
+`tests/support/successive_operations.rs` under `STRICT` and
+`APPROXIMATE_512`. For each build and policy, checked the exact
+volume against the independent box oracle, certification and paired
+edges at each step. Compared the exact rational coordinates of
+240 vertices, 480 oriented triangle index triples, construction
+evidence, coordinate complexity, six rational statistics records and
+720 dispatch rows byte for byte. All four snapshots matched,
+including 26,917 planar and 160 spatial word-filter hits. These
+diagnostic snapshots do not establish general interchange fidelity.
+
+- Hyperreal release all-feature tests passed 1,653 cases. Debug
+  default and all-feature libraries passed 1,109 and 1,234, with
+  39 and 46 doctests. Each library run omitted the four ignored
+  billion-bit stress cases. All-target all-feature Hyperreal Clippy
+  and workspace formatting passed.
+- Native Hypercurve rational forms and root owners passed 12 and 21,
+  Hypersolve tensor storage 311, Hyperinterval 6 and Hyperlimit 297.
+  The 199 WASI curve cases and the native cases include the cold
+  recursive allocation refusal.
+- Nightly public and private Hyperreal pages and inventories passed
+  with default and all features. Checked all-feature test JSON and
+  534 fields. The initial expanded-test check ran before the default
+  binary existed. The rerun matched all 1,113 default and 1,238
+  all-feature test names. Raw hidden pages lacked prose for 21
+  default and 30 each dispatch and all-feature
+  `Eq::assert_fields_are_eq` members. Verified the annotated
+  companions for all three configurations.
+- Of 104,635 parsed declarations, 102,808 have literal documentation,
+  1,824 use module prose and three include READMEs. All 1,274
+  block-local declarations have literal documentation. The interval
+  inventory stayed unchanged. Verified all 115 integration digests.
+  These checks leave the wider semantic audit open.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still matches the archived reproducer, 20 serial IDs, 40 failed
+checks, four controls and the separate R7 results. No new upstream
+run or finding.
+
+Local evidence branch `rustdoc-small-cost-20261229` at
+`8c07d7017cecc822a16f5985ab1cb1cb8a1208d2` retains `docs/evidence/2026-12-29-small-cost`
+(141 files, 1,516,488 bytes, digest `79bdde060c3129d2415fab17dce42ae5a88a2a6a202a02fa308a05cbb93d91b4`).

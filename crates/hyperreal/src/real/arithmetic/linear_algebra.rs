@@ -1351,66 +1351,82 @@ impl Real {
         RationalLine2Filter::from_reals(from, to)?.sign_reals(point)
     }
 
-    /// Encode `(nx/dx, ny/dy)` as `[nx*dy, ny*dx, dx*dy]` with positive weight.
+    /// Encode `(nx/dx, ny/dy)` as `[nx·dy, ny·dx, dx·dy]` with positive weight.
     ///
-    /// Requires structural rational references, positive denominators fitting i128,
-    /// representable signed numerators and checked products. Any decline returns `None`;
-    /// there is no LCM/GCD scale rescue. Public ratio accessors can canonicalize lazy
-    /// parts before these checks, so this is not a constant-work conversion.
-    #[inline]
+    /// Check structural eligibility for the whole point before reducing any
+    /// coordinate. Visit denominators in order and stop at the first one
+    /// outside positive i128, even when a numerator would also be too wide.
+    /// Each lazy coordinate can allocate and cache its reduced parts.
+    /// Decline on an out-of-range magnitude or product without rescaling.
     fn exact_rational_homogeneous_point2_i128(point: [&Real; 2]) -> Option<[i128; 3]> {
         let x = point[0].exact_rational_ref()?;
         let y = point[1].exact_rational_ref()?;
-        let x_denominator = i128::try_from(x.denominator().to_u128()?).ok()?;
-        let y_denominator = i128::try_from(y.denominator().to_u128()?).ok()?;
-        let x_numerator = Self::exact_rational_numerator_i128(x)?;
-        let y_numerator = Self::exact_rational_numerator_i128(y)?;
-        Some([
-            x_numerator.checked_mul(y_denominator)?,
-            y_numerator.checked_mul(x_denominator)?,
-            x_denominator.checked_mul(y_denominator)?,
-        ])
+        let (sx, nx, dx) = x.canonicalized_ref().ratio_parts();
+        let dx = Self::magnitude_i128(dx)?;
+        let (sy, ny, dy) = y.canonicalized_ref().ratio_parts();
+        let dy = Self::magnitude_i128(dy)?;
+        let nx = Self::signed_magnitude_i128(sx, nx)?;
+        let ny = Self::signed_magnitude_i128(sy, ny)?;
+        Some([nx.checked_mul(dy)?, ny.checked_mul(dx)?, dx.checked_mul(dy)?])
     }
 
-    /// Encode a rational 3D point using the product of its three denominators as weight.
+    /// Clear three rational denominators using their product as positive weight.
     ///
-    /// Numerator lanes multiply by the other two denominators. Every component and
-    /// intermediate must fit i128; otherwise returns `None`, without trying a smaller
-    /// common scale. Rational accessors may canonicalize lazy storage. The positive
-    /// weight proves sign preservation for downstream homogeneous determinants.
-    #[inline]
+    /// Check structural eligibility before canonicalizing each axis in order.
+    /// Reduction can allocate and populate caches. Each numerator is scaled by
+    /// the other two denominators. Return `None` if any magnitude or product
+    /// exceeds signed i128, even when a smaller common scale would work.
     fn exact_rational_homogeneous_point3_i128(point: [&Real; 3]) -> Option<[i128; 4]> {
         let x = point[0].exact_rational_ref()?;
         let y = point[1].exact_rational_ref()?;
         let z = point[2].exact_rational_ref()?;
-        let x_denominator = i128::try_from(x.denominator().to_u128()?).ok()?;
-        let y_denominator = i128::try_from(y.denominator().to_u128()?).ok()?;
-        let z_denominator = i128::try_from(z.denominator().to_u128()?).ok()?;
-        let yz_denominator = y_denominator.checked_mul(z_denominator)?;
-        let xz_denominator = x_denominator.checked_mul(z_denominator)?;
-        let xy_denominator = x_denominator.checked_mul(y_denominator)?;
+        let (sx, nx, dx) = x.canonicalized_ref().ratio_parts();
+        let dx = Self::magnitude_i128(dx)?;
+        let (sy, ny, dy) = y.canonicalized_ref().ratio_parts();
+        let dy = Self::magnitude_i128(dy)?;
+        let (sz, nz, dz) = z.canonicalized_ref().ratio_parts();
+        let dz = Self::magnitude_i128(dz)?;
+        let yz = dy.checked_mul(dz)?;
+        let xz = dx.checked_mul(dz)?;
+        let xy = dx.checked_mul(dy)?;
         Some([
-            Self::exact_rational_numerator_i128(x)?.checked_mul(yz_denominator)?,
-            Self::exact_rational_numerator_i128(y)?.checked_mul(xz_denominator)?,
-            Self::exact_rational_numerator_i128(z)?.checked_mul(xy_denominator)?,
-            x_denominator.checked_mul(yz_denominator)?,
+            Self::signed_magnitude_i128(sx, nx)?.checked_mul(yz)?,
+            Self::signed_magnitude_i128(sy, ny)?.checked_mul(xz)?,
+            Self::signed_magnitude_i128(sz, nz)?.checked_mul(xy)?,
+            dx.checked_mul(yz)?,
         ])
     }
 
-    /// Recover the signed canonical numerator through a positive i128 magnitude.
-    ///
-    /// Returns `None` if the unsigned magnitude does not first fit positive i128.
-    /// Consequently the mathematically representable negative value i128::MIN is also
-    /// ineligible. NoSign becomes zero; the denominator and a total conversion budget
-    /// are not examined here. Reading canonical parts may initialize reduction caches.
+    /// Read at most two base-2⁶⁴ digits, least significant first. A single
+    /// digit always fits. With two digits, the upper one must fit `i64`
+    /// so the complete nonnegative magnitude fits `i128`.
     #[inline]
-    fn exact_rational_numerator_i128(value: &Rational) -> Option<i128> {
-        let magnitude = i128::try_from(value.numerator().to_u128()?).ok()?;
-        match value.sign() {
-            Sign::Plus => Some(magnitude),
-            Sign::Minus => magnitude.checked_neg(),
-            Sign::NoSign => Some(0),
+    fn magnitude_i128(value: &BigUint) -> Option<i128> {
+        let mut digits = value.iter_u64_digits();
+        match digits.len() {
+            0 => Some(0),
+            1 => Some(i128::from(digits.next()?)),
+            2 => {
+                let low = digits.next()?;
+                let high = i64::try_from(digits.next()?).ok()?;
+                Some(i128::from(low) | (i128::from(high) << 64))
+            }
+            _ => None,
         }
+    }
+
+    /// Apply a canonical numerator's sign after checking its magnitude.
+    ///
+    /// Even for a negative input the magnitude must fit positive i128,
+    /// so the filter declines −2¹²⁷. Canonical zero has no sign.
+    #[inline]
+    fn signed_magnitude_i128(sign: Sign, magnitude: &BigUint) -> Option<i128> {
+        let magnitude = Self::magnitude_i128(magnitude)?;
+        Some(match sign {
+            Sign::Plus => magnitude,
+            Sign::Minus => -magnitude,
+            Sign::NoSign => 0,
+        })
     }
 
     /// Evaluate the six signed triple products of a 3×3 integer determinant.
