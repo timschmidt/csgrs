@@ -65882,6 +65882,73 @@ Local evidence branch `rustdoc-radical-inputs-20261228` at
 `78aad36703a79aa31921465c3689b1332e62b2e8` retains `docs/evidence/2026-12-28-radical-inputs`
 (138 files, 740,134 bytes, digest `ce6acdac27c5b18687ca86c3f1d5b9e785fd600fd205a2fdbbafc31d03559f28`).
 
+## Squared speeds in joined fields (28 December 2026)
+
+At `6fa61fe96314a1b76341caa9bd6e2940ce921b65`, followed the
+[radical input reductions](#radical-input-reductions-28-december-2026)
+into selected tuples under P4, P6, P8–P11, P18–P20 and P35–P37.
+This review covers the following paths only.
+
+- In `crates/hypersolve/src/recursive_quadratic_field.rs`,
+  `rebase_over_sources` takes the selected union and the original
+  field's axis map. Substitution adds exponents when axes coincide.
+  Extents m and n then require m + n − 1 ≤ mn slots. With the rank
+  and indices checked, a missing dense image means storage refusal.
+  Reduce each squared speed modulo the new source equations in order.
+  The first failure stops construction. The ordinary rebase still
+  verifies selected coordinates and the two speed images before
+  replaying generators. Arbitrary coefficient transport and shared
+  allocations do not have a total resource bound here.
+- In `crates/hypersolve/src/selected_polynomial_field/join.rs`,
+  the native join keeps the existing base when possible. Adding an
+  independent axis previously reported a refused speed row as
+  `Arithmetic(ConstructionUnavailable)`. In
+  `crates/hypersolve/tests/tensor_sign_storage/source_union.rs`,
+  either squared speed x² − 1 at x = √2 needs its remainder.
+  Each refused embedding and division row now gives
+  `StorageUnavailable`. Cancellation during embedding gives
+  `BudgetExhausted` with a cancellation receipt. Retrying with ∛2
+  keeps the positive value squaring to two. Two copies of √2 may
+  share one axis, so their product reduces to two. Wrong labels or
+  selections cannot be inferred from a matching tensor shape.
+- In `crates/hypercurve/src/bezier_offset.rs` and
+  `crates/hypercurve/src/bezier_offset/recursive_quadratic.rs`,
+  the target and projective merge use the same checked construction.
+  In `crates/hypercurve/src/bezier_offset/conversion_tests/independent_sources.rs`,
+  the first speed square 2x² equals one at x² = 1/2. The independent
+  target satisfies y² = 3/4. On the parent, refusing the target
+  remainder returned a field with the original 13 terms. Refusing
+  the merge remainder returned decided absence. Now all four
+  matching rows on each path and the final target variable row
+  propagate storage refusal under each policy. Retry checks source
+  labels, original equations, positive point witnesses, the two
+  reduced coefficients and dispatch counts. The original test draft
+  incorrectly required identical isolators after exact compaction.
+  See [costs and controls](feature-tradeoffs.md#squared-speeds-in-joined-fields-28-december-2026).
+
+Passed 3,983 Hypersolve test executions across default, all-feature
+and optimized all-feature configurations. Hypercurve passed 87 and
+88 focused tests respectively on default and all features plus 21
+doctests each. Matched expanded registrations for both libraries,
+recursive embeddings and tensor storage in both configurations.
+Checked test fields, public and private documentation, derived
+members, sibling links and ten rendered pages. Hidden output lacked
+prose on 136 generated Eq checks each for default and dispatch and 144
+for all features. Verified the annotated pages and index in each case.
+
+Workspace formatting, all-feature all-target Clippy for both crates
+and focused tooling checks passed. Of 104,399 declarations, 102,578
+had literal docs. Resolved 1,818 child modules and three README
+inclusions. Verified 1,265 local items and 115 integration digests.
+Refreshed four source locations among 4,931 local interval candidates.
+Full CI was waived. Other builds and whole-file reviews remain open.
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved `e9b4e4af` results. No new upstream finding or run.
+
+Local evidence branch `rustdoc-tuple-reduction-20261228` at
+`343ade6cbb30163816831d8b1e9309fe9179f3bf` retains `docs/evidence/2026-12-28-tuple-reduction`
+(132 files, 647,201 bytes, digest `a04ed06ddaa2d1572b817c8574631b84a9c583f788afb61d0ff0a1d5e625d49d`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66625,12 +66692,11 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [radical input reductions](#radical-input-reductions-28-december-2026),
-check the remaining callers of `dense_reduce_selected_tuple_relations`.
-Trace a failed source remainder through target embedding in
-`crates/hypercurve/src/bezier_offset/recursive_quadratic.rs`, including
-the fallback to the unreduced embedding. Check speed reduction in
-native field joins, recursive rebasing and import of cusp parameters.
+After [squared speeds in joined fields](#squared-speeds-in-joined-fields-28-december-2026),
+follow the remaining calls to `dense_reduce_selected_tuple_relations`
+through foreign base coefficients, recursive value transport and
+cusp contact frames. Check that a refused row cannot turn an
+available embedding into a declined optional construction.
 Reconcile the tuple and output-axis interfaces with the typed reduction
 already used in proofs. Investigate the earlier downstream slowdown in
 the six extruded L cuts. Profile the [dense enclosure slowdown](#dense-enclosure-failures-28-december-2026)

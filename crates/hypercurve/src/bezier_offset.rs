@@ -145,7 +145,7 @@ use hypersolve::tensor_support::{
 };
 use hypersolve::tensor_support::{
     dense_last_axis_coefficient, dense_last_axis_derivative, dense_reduce_selected_root_relations,
-    dense_specialize_last_axis, dense_tensor_embed_axes,
+    dense_specialize_last_axis,
 };
 use hypersolve::trivariate_arithmetic::{
     MAX_TRIVARIATE_EXACT_FACTOR_COEFFICIENTS, MAX_TRIVARIATE_EXACT_FACTOR_SPLITS,

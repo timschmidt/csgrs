@@ -95,7 +95,7 @@ pub(super) fn recursive_rebase_point_preserving_base(
 
 /// Join the incoming point’s selected field with the field of the existing points. Return all
 /// points lifted into the joined tower. An unavailable embedding gives
-/// decided absence. Refused source maps or point storage stop the merge.
+/// decided absence. Refused source maps, speed reductions or point storage stop the merge.
 pub(super) fn recursive_merge_projective_point_fields(
     field: &RecursiveQuadraticField,
     represented: &[BezierRecursiveQuadraticProjectivePoint2],
@@ -116,26 +116,7 @@ pub(super) fn recursive_merge_projective_point_fields(
         recursive_quadratic_source_union(first_base.sources(), second_base.sources()),
         Ok
     );
-    let embed_first = |polynomial: &DenseTensorPolynomial| {
-        dense_tensor_embed_axes(polynomial, sources.len(), &first_axes)
-            .and_then(|polynomial| dense_reduce_selected_tuple_relations(polynomial, &sources))
-    };
-    let (Some(first_speed_squared), Some(second_speed_squared)) = (
-        embed_first(first_base.first_speed_squared()),
-        embed_first(first_base.second_speed_squared()),
-    ) else {
-        return Ok(Classification::Decided(None));
-    };
-    let Some(target_base_field) = decided!(
-        RecursiveQuadraticField::base(sources, first_speed_squared, second_speed_squared),
-        Ok
-    ) else {
-        return Ok(Classification::Decided(None));
-    };
-    let RecursiveQuadraticField::Base(target_base) = &target_base_field else {
-        unreachable!("a merged recursive field begins at its dense base")
-    };
-    let Some((rebased_field, map)) = decided!(field.rebase(target_base.clone(), first_axes), Ok)
+    let Some((rebased_field, map)) = decided!(field.rebase_over_sources(sources, first_axes), Ok)
     else {
         return Ok(Classification::Decided(None));
     };
@@ -362,8 +343,8 @@ pub(super) fn recursive_quadratic_polynomial_scale_real(
 
 /// Join the selected target root with the existing base axes and rebase each positive
 /// generator. Keep the target value and the coefficient map for Horner replay.
-/// Return a refused union unchanged. A missing arithmetic image gives
-/// decided absence so the consumer can apply its own failure contract.
+/// Propagate source, speed and parameter tensor refusals. A missing
+/// generator image or unavailable lift gives decided absence.
 pub(super) fn recursive_quadratic_target_embedding(
     field: &RecursiveQuadraticField,
     base: &Arc<RecursiveQuadraticBaseField>,
@@ -374,47 +355,30 @@ pub(super) fn recursive_quadratic_target_embedding(
         std::slice::from_ref(target)
     ));
     let rank = sources.len();
-    let embed_base = |polynomial: &DenseTensorPolynomial| {
-        let Some(embedded) = dense_tensor_embed_axes(polynomial, rank, &source_axes) else {
-            return Classification::Decided(None);
-        };
-        let copy = decided!(copy_recursive_tensor(&embedded));
-        Classification::Decided(Some(
-            dense_reduce_selected_tuple_relations(copy, &sources).unwrap_or(embedded),
-        ))
-    };
-    let Some(first) = decided!(embed_base(base.first_speed_squared())) else {
+    let Some((field, rebase)) = decided!(field.rebase_over_sources(sources, source_axes)) else {
         return Classification::Decided(None);
     };
-    let Some(second) = decided!(embed_base(base.second_speed_squared())) else {
-        return Classification::Decided(None);
+    let target_axis = target_axes[0];
+    let Some(expression) = DenseTensorPolynomial::from_axis_polynomial(
+        rank,
+        target_axis,
+        &[Real::zero(), Real::one()],
+    )
+    .and_then(TwoSquareRootExpression::from_rational) else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     };
-    let Some(target_field) = decided!(RecursiveQuadraticField::base(sources, first, second)) else {
-        return Classification::Decided(None);
-    };
-    let RecursiveQuadraticField::Base(target_base) = target_field else {
-        unreachable!("a target-augmented recursive field begins at its dense base")
-    };
-    let Some((field, rebase)) = decided!(field.rebase(target_base.clone(), source_axes)) else {
-        return Classification::Decided(None);
-    };
-    Classification::Decided((|| {
-        let target_axis = *target_axes
-            .first()
-            .expect("one target parameter retains one dense axis");
-        let target_polynomial = DenseTensorPolynomial::from_axis_polynomial(
-            rank,
-            target_axis,
-            &[Real::zero(), Real::one()],
-        )?;
-        let target = recursive_quadratic_rational_value(&target_base, target_polynomial)?;
-        Some(BezierRecursiveQuadraticTargetEmbedding2 {
-            parameter: field.lift(&target)?,
+    let target = decided!(
+        RecursiveQuadraticValue::from_base(rebase.target_base().clone(), expression)
+            .map_or_else(Classification::Uncertain, Classification::Decided)
+    );
+    Classification::Decided(field.lift(&target).map(|parameter| {
+        BezierRecursiveQuadraticTargetEmbedding2 {
+            parameter,
             field,
             rebase,
             target_axis,
-        })
-    })())
+        }
+    }))
 }
 
 /// Certifies identity on the authored coefficient sheet. A formal norm can

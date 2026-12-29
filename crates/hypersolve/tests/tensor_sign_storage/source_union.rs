@@ -603,3 +603,101 @@ fn source_union_import_refusal_after_matching_the_axis() {
         RealSign::Positive
     );
 }
+
+/// At x = √2 the padded squared speed x²−1 reduces to one. Either
+/// speed can require storage for both axis substitution and its remainder.
+/// Joining an independent cube root must keep refusals distinct from a
+/// missing embedding, then preserve the positive root on retry.
+#[test]
+fn source_union_speed_remainders_retry() {
+    use hypersolve::{
+        recursive_quadratic_field::RecursiveQuadraticField,
+        selected_polynomial_field::SelectedPolynomialField,
+        work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
+    };
+    let unit = support::constant(1, Real::one());
+    let other = SelectedPolynomialField::from_recursive(
+        support::decided(RecursiveQuadraticField::base(
+            vec![support::cbrt2()],
+            unit.clone(),
+            unit.clone(),
+        ))
+        .unwrap(),
+    );
+    let mut coefficients = vec![Real::zero(); 13];
+    coefficients[0] = Real::from(-1);
+    coefficients[2] = Real::one();
+    let speed = on_axis(1, 0, coefficients);
+    for (first, second) in [(speed.clone(), unit.clone()), (unit, speed)] {
+        let x = sqrt2();
+        let base = support::decided(RecursiveQuadraticField::base(
+            vec![x.clone()],
+            first,
+            second,
+        ))
+        .unwrap();
+        let root = support::decided(base.retained_root_value(&x)).unwrap();
+        let field = SelectedPolynomialField::from_recursive(base);
+        for mode in [support::Mode::Strict, support::Mode::Approximate] {
+            let policy = Context::new(mode, support::Authority::Defer, false);
+            let join = || field.joined_with(&other, &policy).unwrap();
+            for skip in 0..4 {
+                assert_eq!(
+                    support::uncertain(refuse_matching_row::<Real, _>(13, skip, join)),
+                    UncertaintyReason::StorageUnavailable
+                );
+            }
+            let token = CancellationToken::new();
+            let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                WATCH.set(Some(Layout::array::<Real>(13).unwrap()));
+                CANCEL_ON_WATCH.set(Some(token.clone()));
+                assert_eq!(
+                    support::uncertain(join()),
+                    UncertaintyReason::BudgetExhausted
+                );
+                assert!(WATCH.take().is_none());
+                assert!(CANCEL_ON_WATCH.take().is_none());
+            });
+            assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let joined = support::decided(join());
+            let value = joined.embed_recursive(&root).unwrap();
+            assert_eq!(
+                support::decided(value.sign(&policy).unwrap()),
+                RealSign::Positive
+            );
+            let two = value.field().constant(2.into()).unwrap();
+            let residual = value.square().unwrap().subtract(&two).unwrap();
+            assert_eq!(
+                support::decided(residual.sign(&policy).unwrap()),
+                RealSign::Zero
+            );
+            assert_eq!(policy.policy.observed.get(), 0);
+        }
+    }
+}
+
+/// Two axes selecting √2 can share the second target axis. Their product
+/// becomes x² = 2 there. A missing, out-of-range or differently selected
+/// coordinate cannot supply the same correspondence.
+#[test]
+fn source_union_rebase_identifies_only_equal_selections() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    let square =
+        hypersolve::DenseTensorPolynomial::try_new(vec![2, 2], ints(&[0, 0, 0, 1])).unwrap();
+    let field = support::decided(RecursiveQuadraticField::base(
+        vec![sqrt2(), sqrt2()],
+        square,
+        support::constant(2, Real::one()),
+    ))
+    .unwrap();
+    let rebase =
+        |axes| support::decided(field.rebase_over_sources(vec![support::cbrt2(), sqrt2()], axes));
+    for axes in [vec![1], vec![1, 2], vec![0, 1]] {
+        assert!(rebase(axes).is_none());
+    }
+    let (_, map) = rebase(vec![1, 1]).unwrap();
+    assert_eq!(map.axes(), &[1, 1]);
+    let speed = map.target_base().first_speed_squared();
+    assert_eq!(speed.dimensions(), &[1, 2]);
+    assert_eq!(speed.coefficients(), ints(&[2, 0]));
+}

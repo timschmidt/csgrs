@@ -5420,6 +5420,39 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Squared speeds in joined fields (28 December 2026)
+
+Keep [checked rebasing over selected sources](rustdoc-audit.md#squared-speeds-in-joined-fields-28-december-2026).
+At `6fa61fe96` a refused remainder could publish the unreduced
+field, decline a merge or report unavailable arithmetic. The three
+callers now share one operation. It consumes the mapped speed
+directly. For the 13-term target probe this removed four debug
+allocation requests and 704 bytes under each policy. The merge
+stayed at 837 requests and 41,496 bytes. Both comparisons include
+copying the returned speed for inspection. Successful dispatch
+traces matched. These counts do not measure peak memory.
+
+On CPU 7 each optimized sample completed 200 joins after 20
+warmups, embedded √2 into the field joined with ∛2 and verified
+its sign and square. Across 60 alternating process pairs the
+median paired changes for the padded first and second speeds
+were +0.26% and +0.14% under STRICT and +0.23% and +0.18% under
+APPROXIMATE_512. Retain the small measured cost for typed failure
+and retry. This fixture does not bound a general tower.
+
+All six extruded L cuts retained certified results, 3,382,267
+allocated bytes and 19,426 calls per chain. On CPU 3 the median
+sum of step times rose 0.79% in 120 alternating pairs during
+builds and 0.40% in 240 subsequent pairs (19.59 to 19.67 ms).
+The edited build was slower in 184 of the latter pairs. A separate
+build with all four entry markers present completed the same cuts
+without calling any of the changed operations. The slowdown in
+this polygon control remains unexplained.
+GNU text for the development benchmark fell from 19,111,362 to
+19,106,954 bytes and rose from 7,617,482 to 7,617,602 for the
+solver probe. Shipped sizes remain unmeasured. Revisit with
+value transport and the earlier polygon slowdown.
+
 ### Radical input reductions (28 December 2026)
 
 Keep [typed sign failures](rustdoc-audit.md#radical-input-reductions-28-december-2026).

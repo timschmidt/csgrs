@@ -3737,6 +3737,46 @@ impl RecursiveQuadraticRebase {
 }
 
 impl RecursiveQuadraticField {
+    /// Enlarge or reorder the selected tuple, carrying both squared speeds
+    /// and every positive generator into the new field. Use the source list
+    /// and corresponding axis map from [`recursive_quadratic_source_union`].
+    /// Repeated axes identify equal selections. Each speed is reduced modulo
+    /// the new defining equations before the base is built. The remainder
+    /// preserves its value at the tuple, even for a reducible equation.
+    ///
+    /// Like [`Self::rebase`], return decided absence for a missing axis
+    /// correspondence or generator image. Propagate refused speed storage,
+    /// stopped work and undecided reductions without publishing a partial
+    /// field. This does not bound scalar arithmetic or extension storage.
+    pub fn rebase_over_sources(
+        &self,
+        sources: Vec<AlgebraicRootRepresentation>,
+        axes: Vec<usize>,
+    ) -> Classification<Option<(Self, RecursiveQuadraticRebase)>> {
+        let base = self.retained_base();
+        if axes.len() != base.sources.len() || axes.iter().any(|&axis| axis >= sources.len()) {
+            return Classification::Decided(None);
+        }
+        let embed = |speed| {
+            if crate::work_budget::check_work().is_err() {
+                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+            }
+            // Identifying axes of lengths m and n uses m+n−1 ≤ m·n slots.
+            // With this map checked, only a storage refusal can prevent embedding.
+            let Some(image) = dense_tensor_embed_axes(speed, sources.len(), &axes) else {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            };
+            reduce_source_axes(image, &sources, 0)
+                .map_or_else(Classification::Uncertain, Classification::Decided)
+        };
+        let first = decided!(embed(&base.first_speed_squared));
+        let second = decided!(embed(&base.second_speed_squared));
+        let Some(Self::Base(target)) = decided!(Self::base(sources, first, second)) else {
+            return Classification::Decided(None);
+        };
+        self.rebase(target, axes)
+    }
+
     /// Replay this tower over a base with the same two squared speeds.
     /// Each axis must preserve its source labels and selected root. Repetition
     /// is allowed. Each mapped speed polynomial must match the target as

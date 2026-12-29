@@ -319,3 +319,125 @@ fn source_union_projective_points_retry_after_refusal() {
         }
     }
 }
+
+/// A padded first speed 2x² equals one at x² = 1/2. The independent
+/// parameter y² = 3/4 adds a second axis to the joined coefficient field.
+#[test]
+fn source_union_requires_both_speed_remainders() {
+    use crate::bezier_offset::k06_selected_field_bench::{matching_rows, refuse_matching_row};
+    #[cfg(feature = "dispatch-trace")]
+    use hyperreal::dispatch_trace as trace;
+    let x = selected_square_root_source(r!(1 / 2));
+    let y = selected_square_root_source(r!(3 / 4));
+    let mut coeffs = vec![Real::zero(); 13];
+    coeffs[2] = Real::from(2);
+    let speed = DenseTensorPolynomial::try_new(vec![13], coeffs).unwrap();
+    let unit = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()]).unwrap();
+    let field =
+        crate::test_support::decided(RecursiveQuadraticField::base(vec![x.clone()], speed, unit))
+            .unwrap();
+    let base = field.base_and_extension_path().0;
+    let make = |field: &RecursiveQuadraticField, source: &AlgebraicRootRepresentation| {
+        BezierRecursiveQuadraticProjectivePoint2 {
+            x: doubled_source_value(field, source),
+            y: field.constant(Real::zero()).unwrap(),
+            denominator: field.constant(Real::one()).unwrap(),
+        }
+    };
+    let point = make(&selected_source_field(vec![y.clone()]), &y);
+    let before = [make(&field, &x)];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let target = || {
+            recursive_quadratic_target_embedding(&field, &base, &y).map(|opt| {
+                opt.map(|result| {
+                    assert_eq!(result.target_axis, 1);
+                    result.field
+                })
+            })
+        };
+        // The final two-term row is the independent target variable [0,1].
+        // Its field and map alone are insufficient for Horner evaluation.
+        let rows = matching_rows::<Real>(2, || {
+            assert!(matches!(target(), Classification::Decided(Some(_))));
+        });
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(2, rows - 1, target),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        let merge = || {
+            recursive_merge_projective_point_fields(&field, &before, &point, &policy)
+                .unwrap()
+                .map(|opt| opt.map(|(f, _, _)| f))
+        };
+        let queries: [&dyn Fn() -> Classification<Option<RecursiveQuadraticField>>; 2] =
+            [&target, &merge];
+        for (query, _zeros) in queries.into_iter().zip([76, 258]) {
+            // Both construction and rebase verification embed the speed
+            // and divide its 13-term fiber by the equation for x.
+            for skip in 0..4 {
+                assert!(matches!(
+                    refuse_matching_row::<Real, _>(13, skip, query),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ));
+            }
+            crate::test_support::after_denial(|| {
+                assert!(matches!(
+                    query(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ))
+            });
+            let retry = || {
+                crate::evaluate_under(policy.predicate_policy(), query)
+                    .certified()
+                    .unwrap()
+            };
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                trace::reset();
+                let result = trace::with_recording(retry);
+                let snapshot = trace::take_trace();
+                assert_eq!(snapshot.path_count("real", "mul", "exact-rational"), 4);
+                assert_eq!(snapshot.path_count("real", "constructor", "zero"), _zeros);
+                assert_eq!(
+                    snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    16
+                );
+                assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = retry();
+            let joined = crate::test_support::decided(result).unwrap();
+            let tuple = joined.base_and_extension_path().0;
+            // The union compacts both intervals to exact point witnesses.
+            // Check the original labels and the positive sheet separately.
+            assert_eq!(tuple.sources().len(), 2);
+            for (source, original) in tuple.sources().iter().zip([&x, &y]) {
+                assert_eq!(source.constraint_index, original.constraint_index);
+                assert_eq!(source.symbol, original.symbol);
+                assert_eq!(source.interval_index, original.interval_index);
+                assert_eq!(
+                    source.polynomial_coefficients,
+                    original.polynomial_coefficients
+                );
+                let root = source.exact_point_witness().unwrap();
+                let sign = |value| {
+                    hypersolve::classify_real_sign_predicate(
+                        value,
+                        hypersolve::PredicatePolicy::STRICT,
+                    )
+                    .value()
+                };
+                assert_eq!(sign(root), Some(hypersolve::PredicateSign::Positive));
+                assert_eq!(
+                    sign(&(root * root + &original.polynomial_coefficients[0])),
+                    Some(hypersolve::PredicateSign::Zero)
+                );
+            }
+            let speed = tuple.first_speed_squared();
+            assert_eq!(speed.dimensions(), &[2, 1]);
+            assert_eq!(speed.coefficients(), &[Real::one(), Real::zero()]);
+            assert_eq!(tuple.second_speed_squared().coefficients(), &[Real::one()]);
+        }
+    }
+}

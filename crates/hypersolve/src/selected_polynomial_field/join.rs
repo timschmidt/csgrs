@@ -7,7 +7,6 @@ use crate::recursive_quadratic_field::{
     RecursiveQuadraticExtensionEmbedding, RecursiveQuadraticForeignBaseEmbedding,
     RecursiveQuadraticRebase, recursive_embed_foreign_field, recursive_quadratic_source_union,
 };
-use crate::tensor_support::{dense_reduce_selected_tuple_relations, dense_tensor_embed_axes};
 
 /// A common selected field and validated embeddings of its operand fields.
 ///
@@ -558,21 +557,7 @@ fn join_native<C: SelectedAlgebraContext>(
         maps.push(map);
         return Ok((joined, maps));
     }
-    let embed_speed = |polynomial| {
-        dense_tensor_embed_axes(polynomial, sources.len(), &first_axes)
-            .and_then(|polynomial| dense_reduce_selected_tuple_relations(polynomial, &sources))
-    };
-    let first_speed = unavailable(embed_speed(first_base.first_speed_squared()))?;
-    let second_speed = unavailable(embed_speed(first_base.second_speed_squared()))?;
-    let base = require_native(RecursiveQuadraticField::base(
-        sources,
-        first_speed,
-        second_speed,
-    ))?;
-    let RecursiveQuadraticField::Base(target_base) = &base else {
-        unreachable!()
-    };
-    let (rebased, map) = require_native(first.rebase(target_base.clone(), first_axes))?;
+    let (rebased, map) = require_native(first.rebase_over_sources(sources, first_axes))?;
     let (joined, foreign) = require_native(
         recursive_embed_foreign_field(second, second_axes, rebased, policy)
             .map_err(SelectedPolynomialError::Context)?,
