@@ -3377,3 +3377,69 @@ Results on this cut follow.
 Local evidence branch `rustdoc-transform-storage-20261229` at
 `1b6f236f4209bccdc2f0a3cb07a4f774bf307d8a` retains `docs/evidence/2026-12-29-transform-storage`
 (109 files, 319,417 bytes, digest `3cfc5e038a58eba8f090a89e2e3b2ee4d9277655ba626ab228faf97c39aeb952`).
+
+## Curve string storage and sweep (29 December 2026)
+
+On `01f603e23`, five independent processes aborted when the
+allocator refused one matching request. Linking and extending
+needed seven segment slots, bridging and trimming needed eight,
+and growing the contact list needed eight event slots after a
+partial result. The first trim probe missed the request by
+targeting seven slots. Reproduced all five with the corrected
+probe. On the revision each returned `StorageUnavailable` and
+a retry on the original inputs matched its complete control.
+
+Reviewed changed functions and immediate callers for P6, P8–10,
+P12–20, P30 and P35–37.
+
+- In Hypercurve `curve_string.rs`, reserve segment buffers and
+  write reversed traversal directly into the destination. Drop
+  the unused connector index. Keep visits in source order and
+  borrow the sole usable trim hit. Repeated hits, overlaps and
+  undecided relations still block ambiguous trims. Resource
+  failures stop the query before publishing contacts.
+- In the sparse sweep each interval records the opposite start
+  count at entry. At exit the starts added since entry give all
+  overlaps for which that interval opened first. Starts precede
+  ends on ties. Restore original pair order before dispatch.
+  Compared against inclusive integer inequalities on 64 by 65
+  boxes, including point intervals. Checked dense and missing
+  bounds, allocation refusals, cancellation and retry.
+- In `bezier_region.rs` and `curve_region_boolean.rs`, propagate
+  segment and contour storage failures during native retention.
+  `native_region_tests.rs` covers both traversals of two
+  semicircles. `tests/storage_failures.rs` exercises the five
+  allocator failures and checks 49, 190 and 769 box comparisons
+  for 7, 64 and 257 segments per input under both policies.
+
+Results on this cut follow.
+
+- Across revisions, exact contact records, dispatch and rational
+  counts and certification matched under STRICT and APPROXIMATE_512.
+  In three warm debug iterations with 1,024 segments per input,
+  requested bytes fell from 443,304 to 295,848 for reversed links
+  and from 4,681,608 to 4,385,880 for intersections. Peak live
+  deltas fell from 147,456 to 98,304 for links and stayed at
+  1,028,968 for intersections. Both operations ended at zero
+  live delta. These measurements cover these fixtures only.
+- Hypercurve passed 31 selected units, 157 integration cases and
+  21 doctests. All 22 selected WASI cases passed. csgrs passed
+  64 tests per profile and 22 debug SVG adapter cases. Workspace
+  formatting and scoped warning-denied Clippy passed.
+- Hypercurve default and all-feature public and private docs,
+  links and fields passed. Of 1,707 derived methods, the raw
+  private check flagged 45 compiler `Eq::assert_fields_are_eq`
+  entries. Verified generated pages and index. Expanded
+  registration matched 3,714 Hypercurve and 55 root storage
+  tests. Test JSON showed no missing authored items.
+- All 1,275 block-local declarations had literal docs. Of 104,715
+  parsed declarations, 102,886 had literal docs, 1,826 used inner
+  module docs and three included a README. All 115 integration
+  digests matched. Updated 19 interval locations. Manual review
+  of other scopes and allocation inside segments remains open.
+- Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived evidence. No new CORE execution or full CI.
+
+Local evidence branch `rustdoc-string-storage-20261229` at
+`5237e4b877240e60cdadc78b4d90bb01435e7237` retains `docs/evidence/2026-12-29-string-storage`
+(82 files, 345,243 bytes, digest `d376a017bb53201ce07062eb728a9db9d5627b59710ee7843d307a9fbea40eca`).

@@ -3,10 +3,12 @@
 //! Endpoints remain individually addressable even when a string returns
 //! to its start. A full circle is one segment with a positive sweep extent.
 //! Editing and intersection queries propagate work denial and cancellation
-//! without publishing a partial string or list of contacts.
+//! without publishing a partial string or list of contacts. Refusal of
+//! segment, sweep or contact storage blocks the exact operation with
+//! [`UncertaintyReason::StorageUnavailable`]. Scalar and segment internals
+//! have their own allocation requirements.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
 use std::iter::Copied;
 use std::ops::Range;
 use std::slice;
@@ -15,6 +17,7 @@ use hyperreal::{Rational, Real, RealSign};
 
 use crate::bbox::{Aabb2, aabbs_decided_disjoint, segment_query_bounds};
 use crate::classify::{compare_reals, in_closed_unit_interval, is_zero, real_sign};
+use crate::storage::{self, require_slots};
 use crate::{
     ArcArcIntersection, BulgeVertex2, CircularArc2, Classification, CurveContext, CurveError,
     CurveResult, LineArcIntersection, LineLineIntersection, LineSeg2, LineSide, ParamRange, Point2,
@@ -241,6 +244,7 @@ impl CurveString2 {
     /// Join and orient the strings at their sole matching endpoint pair.
     /// Return `None` when every pair is disjoint. Multiple matches or an
     /// unresolved comparison block the choice. Empty inputs are invalid.
+    /// Reversal writes directly into the fallible output buffer.
     pub fn link_connected_endpoints(
         &self,
         other: &Self,
@@ -292,7 +296,8 @@ impl CurveString2 {
 
     /// Join each input to the accumulated string by its unique matching
     /// endpoint pair, allowing reversals. Empty input is invalid. A missing
-    /// or ambiguous link blocks the chain without returning a prefix.
+    /// or ambiguous link or refused segment buffer blocks the chain
+    /// without returning a prefix.
     pub fn link_ordered_connected_endpoints(
         curve_strings: impl IntoIterator<Item = Self>,
     ) -> crate::ExactCurveResult<CurveString2> {
@@ -339,6 +344,7 @@ impl CurveString2 {
 
     /// Insert a line from this end to the other start in the given order.
     /// Already connected endpoints block construction of a zero-length line.
+    /// The output buffer must hold both strings and the connector.
     pub fn connect_end_to_start_with_line(
         &self,
         other: &Self,
@@ -369,8 +375,8 @@ impl CurveString2 {
     }
 
     /// Orient both strings as specified and bridge the selected endpoints
-    /// with a straight line. Coincident endpoints and unresolved separation
-    /// block the operation.
+    /// with a straight line. Coincident endpoints, unresolved separation
+    /// and a refused segment buffer block the operation.
     pub fn connect_endpoints_with_line(
         &self,
         other: &Self,
@@ -405,7 +411,7 @@ impl CurveString2 {
                     Ok(Classification::Uncertain(UncertaintyReason::Boundary))
                 }
                 Classification::Decided(false) => {
-                    let (curve_string, _) = connected_curve_string(self, other, kind)?;
+                    let curve_string = connected_curve_string(self, other, kind)?;
                     Ok(Classification::Decided(curve_string))
                 }
                 Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
@@ -416,6 +422,7 @@ impl CurveString2 {
     /// Require all four endpoint pairs to be disconnected and bridge the
     /// unique minimum squared distance. A tie at that minimum, an existing
     /// connection or an undecided comparison blocks the selection.
+    /// Refused output storage blocks construction after selection.
     pub fn connect_nearest_endpoints_with_line(
         &self,
         other: &Self,
@@ -477,7 +484,7 @@ impl CurveString2 {
             let Some((kind, _)) = best else {
                 return Err(CurveError::EmptyCurveString);
             };
-            let (curve_string, _) = connected_curve_string(self, other, kind)?;
+            let curve_string = connected_curve_string(self, other, kind)?;
             Ok(Classification::Decided(curve_string))
         })
     }
@@ -574,7 +581,8 @@ impl CurveString2 {
     /// Keep the nonempty forward interval between segment-local cuts.
     /// Missing indices, out-of-domain fractions and reversed or empty
     /// ranges are invalid. Whole segments keep their original definitions.
-    /// An undecidable ordering blocks subdivision.
+    /// An undecidable ordering blocks subdivision. The output reserves
+    /// one slot per covered source segment before skipping empty ends.
     pub fn trim_between_parameters(
         &self,
         start: CurveStringTrimPoint2,
@@ -610,7 +618,10 @@ impl CurveString2 {
                 None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
             }
 
-            let mut trimmed_segments = Vec::new();
+            let mut trimmed_segments = decided!(
+                storage::workspace(end.segment_index - start.segment_index + 1),
+                Ok
+            );
             #[allow(
                 clippy::needless_range_loop,
                 reason = "Clippy 1.100 extended this lint; the index loop is kept so generated code is unchanged"
@@ -653,6 +664,7 @@ impl CurveString2 {
     /// Count an adjacent end and start as a single junction. Missing or
     /// repeated nonadjacent locations block selection. A whole intervening
     /// circle retains its traversal even though its endpoints coincide.
+    /// A refused location or segment buffer blocks the entire trim.
     pub fn trim_between_points(
         &self,
         start_point: &Point2,
@@ -697,8 +709,8 @@ impl CurveString2 {
     /// Require one isolated point record from each cutter and trim between
     /// the located points in cutter order. Overlaps, repeated hits and
     /// uncertain contacts block selection, even at a common vertex.
-    /// Missing geometric bounds permit a full scan. Refused box storage
-    /// for the source or either cutter stops the trim.
+    /// Missing geometric bounds permit a full scan. Refused storage for
+    /// bounds, sweep, contacts, locations or retained segments stops the trim.
     pub fn trim_between_curve_intersections(
         &self,
         start_cutter: &Self,
@@ -749,7 +761,8 @@ impl CurveString2 {
     /// Move one outer vertex along its existing support. A line target
     /// must lie beyond that end. An arc target must lie on the circle
     /// outside the old sweep. Reject an empty string and block off-support,
-    /// ambiguous or nonextending choices.
+    /// ambiguous or nonextending choices. Refusal to copy the source
+    /// segment array leaves the original endpoints available for retry.
     pub fn extend_endpoint_to_point(
         &self,
         endpoint: CurveStringEndpoint2,
@@ -844,7 +857,7 @@ impl CurveString2 {
             CurveStringEndpoint2::Start => LineSeg2::try_new(target_point, line.end().clone())?,
             CurveStringEndpoint2::End => LineSeg2::try_new(line.start().clone(), target_point)?,
         };
-        let mut segments = self.segments.clone();
+        let mut segments = decided!(storage::copy(&self.segments), Ok);
         segments[source_segment_index] = Segment2::Line(output_segment);
         CurveString2::try_new(segments).map(Classification::Decided)
     }
@@ -915,7 +928,7 @@ impl CurveString2 {
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
 
-        let mut segments = self.segments.clone();
+        let mut segments = decided!(storage::copy(&self.segments), Ok);
         segments[source_segment_index] = Segment2::Arc(extended_arc);
         CurveString2::try_new(segments).map(Classification::Decided)
     }
@@ -930,19 +943,16 @@ impl CurveString2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
         crate::policy::classify_result_with_work(|| {
-            let start_extraction = extract_curve_trim_hits(&start_events);
-            let end_extraction = extract_curve_trim_hits(&end_events);
-
-            let start_point = match single_curve_trim_hit(&start_extraction) {
+            let start_point = match single_curve_trim_hit(&start_events) {
                 Ok(point) => point,
                 Err(reason) => return Ok(Classification::Uncertain(reason)),
             };
-            let end_point = match single_curve_trim_hit(&end_extraction) {
+            let end_point = match single_curve_trim_hit(&end_events) {
                 Ok(point) => point,
                 Err(reason) => return Ok(Classification::Uncertain(reason)),
             };
 
-            self.trim_between_points_with_policy(&start_point, &end_point, policy)
+            self.trim_between_points_with_policy(start_point, end_point, policy)
         })
     }
 
@@ -955,7 +965,10 @@ impl CurveString2 {
         end: LocatedTrimPoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
-        let mut trimmed_segments = Vec::new();
+        let mut trimmed_segments = decided!(
+            storage::workspace(end.trim_point.segment_index - start.trim_point.segment_index + 1),
+            Ok
+        );
         #[allow(
             clippy::needless_range_loop,
             reason = "Clippy 1.100 extended this lint; the index loop is kept so generated code is unchanged"
@@ -1007,8 +1020,9 @@ impl CurveString2 {
 
     /// Return point, overlap and uncertain segment relations in lexicographic
     /// source index order. Missing bounds leave the pair eligible. An empty
-    /// list means no contacts survived. Refused box storage, denied work
-    /// or cancellation blocks the operation even for disjoint strings.
+    /// list means no contacts survived. Refused storage for bounds, a
+    /// sweep or contacts blocks the operation. Denied work or cancellation
+    /// also blocks disjoint queries.
     pub fn intersect_curve_string(
         &self,
         other: &Self,
@@ -1187,15 +1201,6 @@ struct LocatedTrimPoint2 {
     point: Point2,
 }
 
-/// Point contacts and any obstacle to selecting a unique cut from one cutter's records.
-struct CurveTrimHitExtraction {
-    /// Isolated contact coordinates in event order, including repeated records.
-    hits: Vec<Point2>,
-    /// The last overlap or uncertain relation encountered. Any such record blocks the
-    /// cut.
-    blocker: Option<UncertaintyReason>,
-}
-
 /// One oriented endpoint choice with the evidence needed for direct linking or a nearest
 /// connector.
 struct CurveStringEndpointPair2 {
@@ -1207,42 +1212,34 @@ struct CurveStringEndpointPair2 {
     connection: Classification<bool>,
 }
 
-/// Collect individual point contacts without merging repeated coordinates. An overlap,
-/// including a mixed overlap and point, or an unresolved relation blocks unique
-/// selection.
-fn extract_curve_trim_hits(events: &[CurveStringIntersection]) -> CurveTrimHitExtraction {
-    let mut hits = Vec::new();
+/// Borrow the only isolated point, counting repeated records separately.
+/// Keep scanning after a second hit so a later overlap or undecided
+/// relation retains its diagnostic. Resource refusals are terminal.
+fn single_curve_trim_hit(events: &[CurveStringIntersection]) -> Result<&Point2, UncertaintyReason> {
+    let mut point = None;
+    let mut multiple = false;
     let mut blocker = None;
     for event in events {
-        match &event.relation {
+        let next = match &event.relation {
             SegmentIntersection::LineLine(LineLineIntersection::None)
             | SegmentIntersection::LineArc {
                 result: LineArcIntersection::None,
                 ..
             }
-            | SegmentIntersection::ArcArc(ArcArcIntersection::None) => {}
-            SegmentIntersection::LineLine(LineLineIntersection::Point { point, .. }) => {
-                hits.push(point.clone());
-            }
+            | SegmentIntersection::ArcArc(ArcArcIntersection::None) => continue,
+            SegmentIntersection::LineLine(LineLineIntersection::Point { point, .. }) => point,
             SegmentIntersection::LineArc {
                 result: LineArcIntersection::Point(hit),
                 ..
-            } => {
-                hits.push(hit.point.clone());
-            }
-            SegmentIntersection::ArcArc(ArcArcIntersection::Point(hit)) => {
-                hits.push(hit.point.clone());
-            }
+            } => &hit.point,
+            SegmentIntersection::ArcArc(ArcArcIntersection::Point(hit)) => &hit.point,
             SegmentIntersection::LineArc {
-                result: LineArcIntersection::TwoPoints { first, second },
+                result: LineArcIntersection::TwoPoints { .. },
                 ..
-            } => {
-                hits.push(first.point.clone());
-                hits.push(second.point.clone());
             }
-            SegmentIntersection::ArcArc(ArcArcIntersection::TwoPoints { first, second }) => {
-                hits.push(first.point.clone());
-                hits.push(second.point.clone());
+            | SegmentIntersection::ArcArc(ArcArcIntersection::TwoPoints { .. }) => {
+                multiple = true;
+                continue;
             }
             SegmentIntersection::LineLine(LineLineIntersection::Overlap { .. })
             | SegmentIntersection::ArcArc(
@@ -1251,6 +1248,7 @@ fn extract_curve_trim_hits(events: &[CurveStringIntersection]) -> CurveTrimHitEx
                 | ArcArcIntersection::TwoOverlaps(_),
             ) => {
                 blocker = Some(UncertaintyReason::Unsupported);
+                continue;
             }
             SegmentIntersection::LineLine(LineLineIntersection::Uncertain { reason })
             | SegmentIntersection::LineArc {
@@ -1258,21 +1256,18 @@ fn extract_curve_trim_hits(events: &[CurveStringIntersection]) -> CurveTrimHitEx
                 ..
             }
             | SegmentIntersection::ArcArc(ArcArcIntersection::Uncertain { reason }) => {
+                if reason.is_resource_failure() {
+                    return Err(*reason);
+                }
                 blocker = Some(*reason);
+                continue;
             }
-        }
+        };
+        multiple |= point.replace(next).is_some();
     }
-    CurveTrimHitExtraction { hits, blocker }
-}
-
-/// Return the sole unblocked hit. Zero or multiple records leave the cutting location
-/// ambiguous.
-fn single_curve_trim_hit(extraction: &CurveTrimHitExtraction) -> Result<Point2, UncertaintyReason> {
-    if let Some(blocker) = extraction.blocker {
-        return Err(blocker);
-    }
-    match extraction.hits.as_slice() {
-        [point] => Ok(point.clone()),
+    match (blocker, multiple, point) {
+        (Some(reason), _, _) => Err(reason),
+        (None, false, Some(point)) => Ok(point),
         _ => Err(UncertaintyReason::Boundary),
     }
 }
@@ -1548,10 +1543,16 @@ fn locate_trim_point(
         match segment.contains_point_with_policy(point, policy) {
             Classification::Decided(true) => {
                 let param = decided!(segment_point_parameter(segment, point, policy)?, Ok);
-                located.push(LocatedTrimPoint2 {
-                    trim_point: CurveStringTrimPoint2::new(segment_index, param),
-                    point: point.clone(),
-                });
+                decided!(
+                    storage::push(
+                        &mut located,
+                        LocatedTrimPoint2 {
+                            trim_point: CurveStringTrimPoint2::new(segment_index, param),
+                            point: point.clone(),
+                        }
+                    ),
+                    Ok
+                );
             }
             Classification::Decided(false) => {}
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -1574,15 +1575,8 @@ fn canonical_located_trim_point(
         0 => None,
         1 => located.pop(),
         _ => {
-            located.sort_by(|left, right| {
-                left.trim_point
-                    .segment_index
-                    .cmp(&right.trim_point.segment_index)
-                    .then_with(|| {
-                        compare_reals(&left.trim_point.param, &right.trim_point.param, policy)
-                            .unwrap_or(Ordering::Equal)
-                    })
-            });
+            // The incidence scan appends at most one visit per segment,
+            // in increasing segment order. No parameter sort is needed.
             if located
                 .windows(2)
                 .all(|window| adjacent_vertex_duplicate(&window[0], &window[1], policy))
@@ -1714,7 +1708,7 @@ fn linked_curve_string(
     second: &CurveString2,
     kind: CurveStringLinkKind2,
 ) -> CurveResult<CurveString2> {
-    let mut segments = Vec::with_capacity(first.len() + second.len());
+    let mut segments = require_slots(storage::workspace(first.len() + second.len()))?;
     match kind {
         CurveStringLinkKind2::FirstEndToSecondStart => {
             segments.extend(first.segments().iter().cloned());
@@ -1737,43 +1731,39 @@ fn linked_curve_string(
     CurveString2::try_new(segments)
 }
 
-/// Orient the strings for the selected endpoints, insert a straight connector and return
-/// its index with the validated result. Reject missing endpoints or invalid line
-/// geometry.
+/// Orient both inputs, insert a line and validate the completed string.
+/// Reserve all slots before copying segments. Missing endpoints and invalid
+/// connector geometry retain their original errors.
 fn connected_curve_string(
     first: &CurveString2,
     second: &CurveString2,
     kind: CurveStringLinkKind2,
-) -> CurveResult<(CurveString2, usize)> {
-    let mut segments = Vec::with_capacity(first.len() + 1 + second.len());
-    let (connector_start, connector_end, connector_segment_index) = match kind {
+) -> CurveResult<CurveString2> {
+    let mut segments = require_slots(storage::workspace(first.len() + 1 + second.len()))?;
+    let (connector_start, connector_end) = match kind {
         CurveStringLinkKind2::FirstEndToSecondStart => {
             segments.extend(first.segments().iter().cloned());
-            let connector_segment_index = segments.len();
             let connector_start = first.end().ok_or(CurveError::EmptyCurveString)?.clone();
             let connector_end = second.start().ok_or(CurveError::EmptyCurveString)?.clone();
-            (connector_start, connector_end, connector_segment_index)
+            (connector_start, connector_end)
         }
         CurveStringLinkKind2::FirstEndToSecondEnd => {
             segments.extend(first.segments().iter().cloned());
-            let connector_segment_index = segments.len();
             let connector_start = first.end().ok_or(CurveError::EmptyCurveString)?.clone();
             let connector_end = second.end().ok_or(CurveError::EmptyCurveString)?.clone();
-            (connector_start, connector_end, connector_segment_index)
+            (connector_start, connector_end)
         }
         CurveStringLinkKind2::FirstStartToSecondStart => {
             segments.extend(reversed_segments(first.segments()));
-            let connector_segment_index = segments.len();
             let connector_start = first.start().ok_or(CurveError::EmptyCurveString)?.clone();
             let connector_end = second.start().ok_or(CurveError::EmptyCurveString)?.clone();
-            (connector_start, connector_end, connector_segment_index)
+            (connector_start, connector_end)
         }
         CurveStringLinkKind2::FirstStartToSecondEnd => {
             segments.extend(second.segments().iter().cloned());
-            let connector_segment_index = segments.len();
             let connector_start = second.end().ok_or(CurveError::EmptyCurveString)?.clone();
             let connector_end = first.start().ok_or(CurveError::EmptyCurveString)?.clone();
-            (connector_start, connector_end, connector_segment_index)
+            (connector_start, connector_end)
         }
     };
 
@@ -1796,17 +1786,15 @@ fn connected_curve_string(
         }
     }
 
-    CurveString2::try_new(segments).map(|curve_string| (curve_string, connector_segment_index))
+    CurveString2::try_new(segments)
 }
 
 /// Reverse both segment order and each individual traversal so adjacent pieces still
-/// meet.
-pub(crate) fn reversed_segments(segments: &[Segment2]) -> Vec<Segment2> {
-    segments
-        .iter()
-        .rev()
-        .map(Segment2::reversed)
-        .collect::<Vec<_>>()
+/// meet. The caller owns the destination, so reversing needs no staging vector.
+pub(crate) fn reversed_segments(
+    segments: &[Segment2],
+) -> impl ExactSizeIterator<Item = Segment2> + '_ {
+    segments.iter().rev().map(Segment2::reversed)
 }
 
 /// Reuse per-segment bounds in the original traversal order. Scan scheduled or all
@@ -1822,7 +1810,7 @@ pub(crate) fn intersect_curve_strings_with_cached_aabbs(
     crate::policy::curve_result_with_work(|| {
         let mut intersections = Vec::new();
         let x_overlap_schedule =
-            curve_string_x_overlap_schedule(first_segment_boxes, second_segment_boxes);
+            curve_string_x_overlap_schedule(first_segment_boxes, second_segment_boxes)?;
 
         for (a_segment_index, a_segment) in first.segments.iter().enumerate() {
             crate::policy::check_curve_work()?;
@@ -1840,18 +1828,32 @@ pub(crate) fn intersect_curve_strings_with_cached_aabbs(
                 }
 
                 let relation = a_segment.intersect_segment_with_policy(b_segment, policy)?;
+                if let SegmentIntersection::LineLine(LineLineIntersection::Uncertain { reason })
+                | SegmentIntersection::LineArc {
+                    result: LineArcIntersection::Uncertain { reason },
+                    ..
+                }
+                | SegmentIntersection::ArcArc(ArcArcIntersection::Uncertain { reason }) =
+                    &relation
+                    && reason.is_resource_failure()
+                {
+                    return Err(storage::proof_error(*reason));
+                }
                 if !relation.is_none() {
-                    intersections.push(CurveStringIntersection {
-                        a_segment_index,
-                        b_segment_index,
-                        a_segment_kind: a_segment.kind(),
-                        b_segment_kind: b_segment.kind(),
-                        a_segment_start_point: a_segment.start().clone(),
-                        a_segment_end_point: a_segment.end().clone(),
-                        b_segment_start_point: b_segment.start().clone(),
-                        b_segment_end_point: b_segment.end().clone(),
-                        relation,
-                    });
+                    require_slots(storage::push(
+                        &mut intersections,
+                        CurveStringIntersection {
+                            a_segment_index,
+                            b_segment_index,
+                            a_segment_kind: a_segment.kind(),
+                            b_segment_kind: b_segment.kind(),
+                            a_segment_start_point: a_segment.start().clone(),
+                            a_segment_end_point: a_segment.end().clone(),
+                            b_segment_start_point: b_segment.start().clone(),
+                            b_segment_end_point: b_segment.end().clone(),
+                            relation,
+                        },
+                    ))?;
                 }
             }
         }
@@ -1937,11 +1939,12 @@ impl Iterator for CurveStringXOverlapCandidates<'_> {
 
 /// Try a closed-interval sweep for at least 4,096 pairs. Missing bounds or enclosures,
 /// sampled density, or a count above half the Cartesian product or 1,048,576 candidates
-/// selects a flat scan.
+/// selects a flat scan. A refused buffer or interrupted sweep stops
+/// the query before any candidate is visited.
 pub(crate) fn curve_string_x_overlap_schedule(
     first_boxes: &[Option<Aabb2>],
     second_boxes: &[Option<Aabb2>],
-) -> Option<CurveStringXOverlapSchedule> {
+) -> CurveResult<Option<CurveStringXOverlapSchedule>> {
     /// Avoid sorting endpoints below this many Cartesian segment pairs.
     const MINIMUM_FLAT_PAIR_COUNT: usize = 4_096;
     /// Cap the retained schedule at 1,048,576 pairs even when the input product is much
@@ -1950,24 +1953,26 @@ pub(crate) fn curve_string_x_overlap_schedule(
 
     let flat_pair_count = first_boxes.len().saturating_mul(second_boxes.len());
     if flat_pair_count < MINIMUM_FLAT_PAIR_COUNT {
-        return None;
+        return Ok(None);
     }
-    let first_boxes = first_boxes
-        .iter()
-        .map(Option::as_ref)
-        .collect::<Option<Vec<_>>>()?;
-    let second_boxes = second_boxes
-        .iter()
-        .map(Option::as_ref)
-        .collect::<Option<Vec<_>>>()?;
-    if sampled_exact_rational_x_overlap_is_dense(&first_boxes, &second_boxes) {
-        return None;
+    if first_boxes.iter().chain(second_boxes).any(Option::is_none)
+        || sampled_exact_rational_x_overlap_is_dense(first_boxes, second_boxes)
+    {
+        return Ok(None);
     }
-    let mut events = Vec::with_capacity(2 * (first_boxes.len() + second_boxes.len()));
-
-    let mut push_events = |boxes: &[&Aabb2], start_kind, end_kind| -> Option<()> {
-        for (segment_index, bbox) in boxes.iter().enumerate() {
-            let [minimum, maximum] = conservative_x_interval(bbox)?;
+    let event_count = (first_boxes.len() + second_boxes.len()).saturating_mul(2);
+    let mut events = require_slots(storage::workspace(event_count))?;
+    use CurveStringXEventKind::{FirstEnd, FirstStart, SecondEnd, SecondStart};
+    for (boxes, start_kind, end_kind) in [
+        (first_boxes, FirstStart, FirstEnd),
+        (second_boxes, SecondStart, SecondEnd),
+    ] {
+        for (segment_index, bbox) in boxes.iter().flatten().enumerate() {
+            crate::policy::check_curve_work()?;
+            let Some([minimum, maximum]) = conservative_x_interval(bbox) else {
+                crate::policy::check_curve_work()?;
+                return Ok(None);
+            };
             events.push(CurveStringXEvent {
                 coordinate: minimum,
                 kind: start_kind,
@@ -1979,22 +1984,11 @@ pub(crate) fn curve_string_x_overlap_schedule(
                 segment_index,
             });
         }
-        Some(())
-    };
-    push_events(
-        &first_boxes,
-        CurveStringXEventKind::FirstStart,
-        CurveStringXEventKind::FirstEnd,
-    )?;
-    push_events(
-        &second_boxes,
-        CurveStringXEventKind::SecondStart,
-        CurveStringXEventKind::SecondEnd,
-    )?;
+    }
 
     // Starts precede ends at an equal coordinate so endpoint contact remains
     // a candidate. Source indices break remaining ties deterministically.
-    events.sort_by(|left, right| {
+    events.sort_unstable_by(|left, right| {
         left.coordinate
             .partial_cmp(&right.coordinate)
             .expect("rational sweep endpoints are totally ordered")
@@ -2008,48 +2002,59 @@ pub(crate) fn curve_string_x_overlap_schedule(
     let mut candidate_pair_count = 0_usize;
     for event in &events {
         match event.kind {
-            CurveStringXEventKind::FirstStart => {
+            FirstStart => {
                 candidate_pair_count += active_second_count;
                 active_first_count += 1;
             }
-            CurveStringXEventKind::SecondStart => {
+            SecondStart => {
                 candidate_pair_count += active_first_count;
                 active_second_count += 1;
             }
-            CurveStringXEventKind::FirstEnd => {
+            FirstEnd => {
                 active_first_count -= 1;
             }
-            CurveStringXEventKind::SecondEnd => {
+            SecondEnd => {
                 active_second_count -= 1;
             }
         }
         if candidate_pair_count > dense_pair_limit
             || candidate_pair_count > MAXIMUM_MATERIALIZED_PAIR_COUNT
         {
-            return None;
+            return Ok(None);
         }
     }
 
-    let mut active_first = BTreeSet::new();
-    let mut active_second = BTreeSet::new();
-    let mut candidates = vec![Vec::new(); first_boxes.len()];
+    // Each overlap has exactly one earlier start in the total event order.
+    // At that start record how many opposite intervals have already opened.
+    // At its end take every opposite start since then, including ties at
+    // the closing coordinate. Each history grows once per source segment.
+    let mut first_starts = require_slots(storage::workspace(first_boxes.len()))?;
+    let mut second_starts = require_slots(storage::workspace(second_boxes.len()))?;
+    let mut first_offsets = require_slots(storage::defaults::<usize>(first_boxes.len()))?;
+    let mut second_offsets = require_slots(storage::defaults::<usize>(second_boxes.len()))?;
+    let mut candidates = require_slots(storage::defaults::<Vec<usize>>(first_boxes.len()))?;
     for event in events {
+        crate::policy::check_curve_work()?;
+        let index = event.segment_index;
         match event.kind {
-            CurveStringXEventKind::FirstStart => {
-                candidates[event.segment_index].extend(active_second.iter().copied());
-                active_first.insert(event.segment_index);
+            FirstStart => {
+                first_offsets[index] = second_starts.len();
+                first_starts.push(index);
             }
-            CurveStringXEventKind::SecondStart => {
-                for &first_index in &active_first {
-                    candidates[first_index].push(event.segment_index);
+            SecondStart => {
+                second_offsets[index] = first_starts.len();
+                second_starts.push(index);
+            }
+            FirstEnd => {
+                let opened = &second_starts[first_offsets[index]..];
+                let row = &mut candidates[index];
+                require_slots(storage::reserve_for_append(row, opened.len()))?;
+                row.extend_from_slice(opened);
+            }
+            SecondEnd => {
+                for &first in &first_starts[second_offsets[index]..] {
+                    require_slots(storage::push(&mut candidates[first], index))?;
                 }
-                active_second.insert(event.segment_index);
-            }
-            CurveStringXEventKind::FirstEnd => {
-                active_first.remove(&event.segment_index);
-            }
-            CurveStringXEventKind::SecondEnd => {
-                active_second.remove(&event.segment_index);
             }
         }
     }
@@ -2061,7 +2066,8 @@ pub(crate) fn curve_string_x_overlap_schedule(
         materialized_candidate_pair_count += row.len();
     }
     debug_assert_eq!(candidate_pair_count, materialized_candidate_pair_count);
-    Some(CurveStringXOverlapSchedule { candidates })
+    crate::policy::check_curve_work()?;
+    Ok(Some(CurveStringXOverlapSchedule { candidates }))
 }
 
 /// Use rational extrema directly when available. Otherwise enclose each extremum outward
@@ -2083,21 +2089,18 @@ fn conservative_x_interval(bbox: &Aabb2) -> Option<[Rational; 2]> {
 
 /// Prefer a flat scan if more than half the sampled exact x intervals overlap across
 /// operands. Missing rational sample data leaves the full sweep eligible.
-fn sampled_exact_rational_x_overlap_is_dense(first: &[&Aabb2], second: &[&Aabb2]) -> bool {
+fn sampled_exact_rational_x_overlap_is_dense(
+    first: &[Option<Aabb2>],
+    second: &[Option<Aabb2>],
+) -> bool {
     /// Maximum sample positions per operand for the density estimate.
     const SAMPLE_COUNT: usize = 8;
 
     /// Space sample indices across the sequence, including both extremes when at least
     /// two entries exist.
-    fn indices(len: usize) -> Vec<usize> {
+    fn indices(len: usize) -> impl ExactSizeIterator<Item = usize> + Clone {
         let count = len.min(SAMPLE_COUNT);
-        match count {
-            0 => Vec::new(),
-            1 => vec![0],
-            _ => (0..count)
-                .map(|index| index * (len - 1) / (count - 1))
-                .collect(),
-        }
+        (0..count).map(move |index| index * (len - 1) / (count - 1).max(1))
     }
 
     let first_indices = indices(first.len());
@@ -2108,16 +2111,22 @@ fn sampled_exact_rational_x_overlap_is_dense(first: &[&Aabb2], second: &[&Aabb2]
     }
     let mut overlap_count = 0_usize;
     for first_index in first_indices {
+        let Some(first_box) = &first[first_index] else {
+            return false;
+        };
         let (Some(first_minimum), Some(first_maximum)) = (
-            first[first_index].min_x().exact_rational_ref(),
-            first[first_index].max_x().exact_rational_ref(),
+            first_box.min_x().exact_rational_ref(),
+            first_box.max_x().exact_rational_ref(),
         ) else {
             return false;
         };
-        for &second_index in &second_indices {
+        for second_index in second_indices.clone() {
+            let Some(second_box) = &second[second_index] else {
+                return false;
+            };
             let (Some(second_minimum), Some(second_maximum)) = (
-                second[second_index].min_x().exact_rational_ref(),
-                second[second_index].max_x().exact_rational_ref(),
+                second_box.min_x().exact_rational_ref(),
+                second_box.max_x().exact_rational_ref(),
             ) else {
                 return false;
             };
@@ -2473,5 +2482,160 @@ mod line_trim_provenance_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    //! Check ordered candidate selection, interrupted edits and retries.
+    use super::*;
+    use crate::storage::{interrupt_growth, interrupt_workspace_for, refuse_workspace_for};
+    use crate::test_support::point as p;
+    use crate::{CurveOperation2, ExactCurveError};
+
+    /// Compare every scheduled pair with independent inclusive integer
+    /// inequalities. Include opposite traversal, zero-width boxes, ties
+    /// at both ends, and segments that open inside a longer interval.
+    #[test]
+    fn sparse_closed_sweep() {
+        let boxes = |intervals: &[(i32, i32)]| {
+            intervals
+                .iter()
+                .map(|&(lo, hi)| Some(Aabb2::new_unchecked(p(lo, 0), p(hi, 1))))
+                .collect::<Vec<_>>()
+        };
+        for width in [0, 1, 7, 19] {
+            let first = (0..64).map(|i| (i, i + width)).collect::<Vec<_>>();
+            let second = (0..65).rev().map(|i| (i, i + i % 5)).collect::<Vec<_>>();
+            let a = boxes(&first);
+            let b = boxes(&second);
+            let schedule = curve_string_x_overlap_schedule(&a, &b).unwrap().unwrap();
+            for (i, &(lo, hi)) in first.iter().enumerate() {
+                let expected = second
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(j, &(l, r))| (lo <= r && l <= hi).then_some(j));
+                assert!(schedule.candidates_for(i).eq(expected));
+            }
+        }
+        let mut a = boxes(&[(1, 2); 64]);
+        let b = boxes(&[(2, 3); 64]);
+        assert_eq!(curve_string_x_overlap_schedule(&a, &b), Ok(None));
+        a[23] = None;
+        assert_eq!(
+            curve_string_x_overlap_schedule(&a, &boxes(&[(5, 6); 64])),
+            Ok(None)
+        );
+    }
+
+    /// Every refusal in the sparse schedule is terminal. A cancelled event
+    /// reservation cannot publish an empty result or suppress a later retry.
+    #[test]
+    fn sweep_storage_and_cancellation() {
+        use crate::{CancellationToken, WorkBudget, WorkKind};
+        let source = CurveString2::try_new(
+            (0..64)
+                .map(|x| Segment2::Line(LineSeg2::try_new(p(x, 0), p(x + 1, 0)).unwrap()))
+                .collect(),
+        )
+        .unwrap();
+        let run = || source.intersect_curve_string(&source);
+        let refusal = ExactCurveError::blocked_unattributed(
+            CurveOperation2::Intersection,
+            UncertaintyReason::StorageUnavailable,
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            crate::evaluate_under(policy.predicate_policy(), || {
+                assert_eq!(
+                    refuse_workspace_for::<CurveStringXEvent, _>(256, run).unwrap_err(),
+                    refusal
+                );
+                for skip in 0..4 {
+                    assert_eq!(
+                        interrupt_workspace_for::<usize, _>(64, skip, None, run).unwrap_err(),
+                        refusal
+                    );
+                }
+                assert_eq!(
+                    refuse_workspace_for::<Vec<usize>, _>(64, run).unwrap_err(),
+                    refusal
+                );
+                for skip in [0, 1, 63] {
+                    assert_eq!(
+                        interrupt_growth::<usize, _>(skip, None, run).unwrap_err(),
+                        refusal
+                    );
+                }
+                assert_eq!(
+                    interrupt_growth::<CurveStringIntersection, _>(1, None, run).unwrap_err(),
+                    refusal
+                );
+            })
+            .certified()
+            .unwrap();
+            let token = CancellationToken::new();
+            let cancelled = crate::evaluate_with_cancellable_budget(
+                policy.predicate_policy(),
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    assert!(
+                        matches!(interrupt_workspace_for::<CurveStringXEvent,_>(256,0,Some(token.clone()),run),
+                    Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::BudgetExhausted)
+                    );
+                },
+            );
+            assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let events = crate::evaluate_under(policy.predicate_policy(), run)
+                .certified()
+                .unwrap()
+                .unwrap();
+            assert_eq!(events.len(), 64 + 2 * 63);
+            let mut pairs = events.iter();
+            for i in 0..64usize {
+                for j in i.saturating_sub(1)..=(i + 1).min(63) {
+                    let event = pairs.next().unwrap();
+                    assert_eq!((event.a_segment_index, event.b_segment_index), (i, j));
+                    if i == j {
+                        assert!(matches!(
+                            event.relation,
+                            SegmentIntersection::LineLine(LineLineIntersection::Overlap { .. })
+                        ));
+                    } else {
+                        assert!(
+                            matches!(&event.relation, SegmentIntersection::LineLine(LineLineIntersection::Point{point,..}) if *point==p(i.max(j) as i32,0))
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Deny the two location queries and the final output row separately.
+    /// The cut at the shared vertex must retain the original outgoing line.
+    #[test]
+    fn located_trim_storage() {
+        let source = CurveString2::try_new(
+            (0..4)
+                .map(|i| Segment2::Line(LineSeg2::try_new(p(i, 0), p(i + 1, 0)).unwrap()))
+                .collect(),
+        )
+        .unwrap();
+        let run = || source.trim_between_points(&p(1, 0), &p(4, 0));
+        let refusal = ExactCurveError::blocked_unattributed(
+            CurveOperation2::Subdivision,
+            UncertaintyReason::StorageUnavailable,
+        );
+        for skip in 0..2 {
+            assert_eq!(
+                interrupt_growth::<LocatedTrimPoint2, _>(skip, None, run).unwrap_err(),
+                refusal
+            );
+        }
+        assert_eq!(
+            refuse_workspace_for::<Segment2, _>(3, run).unwrap_err(),
+            refusal
+        );
+        assert_eq!(run().unwrap().segments(), &source.segments()[1..]);
     }
 }

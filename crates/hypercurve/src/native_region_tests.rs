@@ -1765,10 +1765,30 @@ fn native_arc_junctions_survive_simple_loop_normalization() {
                 .collect::<Vec<_>>();
             for segments in [
                 forward.clone(),
-                crate::curve_string::reversed_segments(&forward),
+                crate::curve_string::reversed_segments(&forward).collect(),
             ] {
                 let contour =
                     Contour2::try_new_with_fill_rule(segments, FillRule::EvenOdd).unwrap();
+                if starts.len() == 2 {
+                    let raw = CurveRegion2::try_from_native_contours_raw(
+                        vec![contour.clone()],
+                        vec![],
+                        &policy,
+                    )
+                    .unwrap();
+                    let run = || raw.regularized_region_raw(&policy);
+                    for result in [
+                        crate::storage::refuse_workspace_for::<Segment2, _>(2, run),
+                        crate::storage::refuse_workspace_for::<Contour2, _>(1, run),
+                    ] {
+                        assert!(matches!(result, Err(ExactCurveError::Blocked(b))
+                            if b.operation()==crate::CurveOperation2::Arrangement
+                                && b.reason()==UncertaintyReason::StorageUnavailable));
+                    }
+                    let retry = run().unwrap();
+                    let view = retry.native_contours_fast_path().unwrap().unwrap();
+                    assert_eq!(view.material_contours()[0].segments().len(), 2);
+                }
                 let disk = certified(
                     CurveRegion2::try_from_native_material_contours_with_policy(
                         vec![contour],

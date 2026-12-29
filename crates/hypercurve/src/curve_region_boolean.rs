@@ -3830,7 +3830,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
             // drops symmetric retracings. Simplicity alone only covers the
             // surviving walk, so require the original count as well.
             if self.data.carriers.len() == self.data.first.boundary_loops()[0].len() {
-                region.retain_simple_native_contour(self.data.first, filled_side_is_left);
+                region
+                    .retain_simple_native_contour(self.data.first, filled_side_is_left)
+                    .map_err(|cause| self.invalid(0, cause))?;
             }
         }
         Ok(region)

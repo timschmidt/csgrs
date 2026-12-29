@@ -2948,3 +2948,141 @@ fn similarity_segment_buffer_is_fallible() {
         assert_eq!(segment.end(), &Point2::from_values(i + 4, 4));
     }
 }
+
+/// Deny the output layout for each public edit, including a link that must
+/// reverse its second operand. Retry with the same borrowed chains.
+#[test]
+fn curve_string_edits_refuse_segment_storage() {
+    use hypercurve::{
+        CurveOperation2, CurveString2, CurveStringEndpoint2::End,
+        CurveStringTrimPoint2 as Cut, ExactCurveError, LineSeg2, Point2, Real, Segment2,
+    };
+    let p = |x| Point2::from_values(x, 0);
+    let chain = |start: i32, end: i32| {
+        let step = (end - start).signum();
+        CurveString2::try_new(
+            (0..(end - start).abs())
+                .map(|i| {
+                    let x = start + i * step;
+                    Segment2::Line(LineSeg2::try_new(p(x), p(x + step)).unwrap())
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    let a = chain(0, 3);
+    let b = chain(7, 3);
+    let c = chain(8, 4);
+    let seven = chain(0, 7);
+    let eight = chain(0, 8);
+    let link = || a.link_connected_endpoints(&b);
+    let bridge = || a.connect_nearest_endpoints_with_line(&c);
+    let extend = || seven.extend_endpoint_to_point(End, p(9));
+    let trim =
+        || eight.trim_between_parameters(Cut::new(0, Real::zero()), Cut::new(7, Real::one()));
+    let slots = |n| Some(std::alloc::Layout::array::<Segment2>(n).unwrap());
+    for (error, operation) in [
+        (
+            refuse(slots(7), 0, link).unwrap_err(),
+            CurveOperation2::Construction,
+        ),
+        (
+            refuse(slots(8), 0, bridge).unwrap_err(),
+            CurveOperation2::Construction,
+        ),
+        (
+            refuse(slots(7), 0, extend).unwrap_err(),
+            CurveOperation2::Construction,
+        ),
+        (
+            refuse(slots(8), 0, trim).unwrap_err(),
+            CurveOperation2::Subdivision,
+        ),
+    ] {
+        assert!(matches!(error, ExactCurveError::Blocked(b)
+                if b.operation() == operation && b.reason() == UncertaintyReason::StorageUnavailable));
+    }
+    assert_eq!(link().unwrap().as_ref(), Some(&seven));
+    assert_eq!(bridge().unwrap(), eight);
+    assert_eq!(trim().unwrap(), eight);
+    let extended = extend().unwrap();
+    assert_eq!(&extended.segments()[..6], &seven.segments()[..6]);
+    assert_eq!(extended.segments()[6].start(), &p(6));
+    assert_eq!(extended.end(), Some(&p(9)));
+}
+
+/// Make an x-monotone path of unit-width spans, either on the x-axis or
+/// alternating between y = 1 and y = −1 for a crossing at each midpoint.
+fn crossing_chain(count: i32, zigzag: bool) -> hypercurve::CurveString2 {
+    use hypercurve::{CurveString2, LineSeg2, Point2, Segment2};
+    let p = |x| Point2::from_values(x, if zigzag { 1 - 2 * (x % 2) } else { 0 });
+    CurveString2::try_new(
+        (0..count)
+            .map(|x| Segment2::Line(LineSeg2::try_new(p(x), p(x + 1)).unwrap()))
+            .collect(),
+    )
+    .unwrap()
+}
+
+/// A zigzag crosses seven consecutive horizontal segments once each.
+/// A refused growth after the initial contacts must never publish a prefix.
+#[test]
+fn curve_string_contact_growth_is_fallible() {
+    use hypercurve::{CurveOperation2, CurveStringIntersection, ExactCurveError};
+    let first = crossing_chain(7, false);
+    let second = crossing_chain(7, true);
+    let run = || first.intersect_curve_string(&second);
+    let layout = std::alloc::Layout::array::<CurveStringIntersection>(8).unwrap();
+    assert!(
+        matches!(refuse(Some(layout), 0, run), Err(ExactCurveError::Blocked(b))
+            if b.operation() == CurveOperation2::Intersection
+                && b.reason() == UncertaintyReason::StorageUnavailable)
+    );
+    let events = run().unwrap();
+    assert_eq!(events.len(), 7);
+    for (i, event) in events.iter().enumerate() {
+        assert_eq!((event.a_segment_index(), event.b_segment_index()), (i, i));
+        assert_eq!(event.a_segment_start_point(), first.segments()[i].start());
+        assert_eq!(event.b_segment_end_point(), second.segments()[i].end());
+    }
+}
+
+/// The flat scan checks all 49 pairs. At the sweep threshold and above,
+/// the box filter sees one diagonal and two adjacent diagonals including
+/// contacts at shared x extrema. Only the central diagonal intersects.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn curve_string_contact_dispatch() {
+    use hyperreal::dispatch_trace;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        for (n, expected) in [(7, 49), (64, 190), (257, 769)] {
+            let first = crossing_chain(n, false);
+            let second = crossing_chain(n, true);
+            for _ in 0..2 {
+                dispatch_trace::reset();
+                let events = dispatch_trace::with_recording(|| {
+                    hypercurve::evaluate_under(policy, || {
+                        first.intersect_curve_string(&second)
+                    })
+                });
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(
+                    trace.path_count(
+                        "hyperlimit",
+                        "ordered_aabb2s_intersect_coordinates",
+                        "exact-rational"
+                    ),
+                    expected
+                );
+                let events = events.certified().unwrap().unwrap();
+                assert_eq!(events.len(), n as usize);
+                for (i, event) in events.iter().enumerate() {
+                    assert_eq!((event.a_segment_index(), event.b_segment_index()), (i, i));
+                }
+            }
+        }
+    }
+}

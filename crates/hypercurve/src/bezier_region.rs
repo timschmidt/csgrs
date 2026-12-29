@@ -4361,35 +4361,44 @@ impl CurveRegion2 {
     /// simple cycle, with the supplied material side. A global reversal then
     /// preserves every junction. Leave qualified results to policy-aware
     /// reconstruction and keep the arrangement charts as boundary authority.
-    pub(crate) fn retain_simple_native_contour(&self, source: &Self, filled_side_is_left: bool) {
+    /// Refused segment or contour storage leaves the cache unpublished.
+    pub(crate) fn retain_simple_native_contour(
+        &self,
+        source: &Self,
+        filled_side_is_left: bool,
+    ) -> CurveResult<()> {
         if self.data.normalized_policy() != Some(CurveContext::STRICT)
             || source.data.authored_fill_rules().is_none()
         {
-            return;
+            return Ok(());
         }
         let Some(Some(native)) = source.data.line_image_region.certified() else {
-            return;
+            return Ok(());
         };
         let [contour] = native.material_contours() else {
-            return;
+            return Ok(());
         };
         let segments = contour.segments();
         if segments.len() >= source.boundary_loops()[0].len() {
-            return;
+            return Ok(());
         }
         let directed = if filled_side_is_left {
-            segments.to_vec()
+            require_slots(storage::copy(segments))?
         } else {
-            crate::curve_string::reversed_segments(segments)
+            let mut output = require_slots(storage::workspace(segments.len()))?;
+            output.extend(crate::curve_string::reversed_segments(segments));
+            output
         };
         let contour = self.boundary_loops()[0].native_contour_from_segments(
             directed,
             FillRule::NonZero,
             &CurveContext::STRICT,
         );
+        let material = require_slots(storage::singleton(contour))?;
         self.data
             .line_image_region
-            .certify(Some(LineArcRegion2::new(vec![contour], Vec::new())));
+            .certify(Some(LineArcRegion2::new(material, Vec::new())));
+        Ok(())
     }
 
     /// Borrow the certified line/arc view, trying mixed native edges before

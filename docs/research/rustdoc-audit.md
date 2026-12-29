@@ -66283,6 +66283,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Segment allocation, contour roles and affine retry](rustdoc-audit.part-6.md#native-transform-storage-29-december-2026)
 
+## Curve string storage and sweep (29 December 2026)
+
+[Connections, cuts and ordered intersections](rustdoc-audit.part-6.md#curve-string-storage-and-sweep-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66293,8 +66297,9 @@ into five scalar aborts in cold dyadic and integer initialization
 and inverse subtraction. Continue [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
 through degree elevation, clamping,
 denied full-domain trim, weight materialization, transformations
-and derivative rows. Follow [native transform storage](#native-transform-storage-29-december-2026)
-into curve-string connection and intersection buffers.
+and derivative rows. Follow [curve string storage](#curve-string-storage-and-sweep-29-december-2026)
+into support and provenance allocation during native line and arc
+reversal in `crates/hypercurve/src/segment.rs`.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.
