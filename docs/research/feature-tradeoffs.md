@@ -5420,6 +5420,34 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Quotient norms and sampled images (28 December 2026)
+
+Keep the [image corrections](rustdoc-audit.md#quotient-norms-and-sampled-images-28-december-2026).
+Restoring one scale across all samples recovers a lost root on a
+nonmonic source. A refused row now stops the image proof. Reuse one
+remainder per multiplication matrix, overwrite the two enclosure
+matrices during localization and reuse a relation row between samples.
+
+Compared with `db1c37ca1`, the debug probe for three cached
+selections of `1−t` at the two roots of `9t²−9t+2` used 157
+calling-thread allocations for 12,713 bytes, down from 166 for
+13,433 bytes. Three unbounded selections stayed at 150 for
+9,720 bytes. Each of eight repeats under both policies agreed.
+All four dispatch traces matched. These probes measure completed
+ordinary selections. The previously incorrect sample has no
+equivalent baseline for timing.
+
+The development `successive_operations` executable grew by 4,104
+bytes across text, data and BSS. All six certified extruded L cuts
+preserved recorded mesh counts, 19,426 allocator calls and 3,382,267
+requested bytes. Median totals rose from 32.71 to 33.10 ms over
+60 alternating pairs and from 33.80 to 34.46 ms over 120 pairs.
+The three-digit output suffix increased live bytes at entry by
+one on both builds. With a fixed suffix width, 120 pairs on each
+of two CPUs gave 33.16 to 33.47 ms and 19.59 to 19.66 ms. Revisit
+these small increases on a quiet host. The probe had concurrent
+work and establishes neither timing parity nor shipped size.
+
 ### Prepared rational maps (28 December 2026)
 
 Keep the [ownership and cache changes](rustdoc-audit.md#prepared-rational-maps-28-december-2026).

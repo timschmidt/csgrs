@@ -5,6 +5,48 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handling rational image workspace failures (2026-12-28)
+
+Match the outer result from `quotient_ring_rational_map_matrices` and
+`determinant_local_bernstein_signs_from_enclosures`. Only `Ok(None)`
+allows another method. Propagate a reservation error or translate it
+with `coefficient_storage`. Integer-node interpolation now returns
+`Classification<Vec<Real>>`. A storage failure stops the attempt.
+Retry with the original inputs and keep the denominator check at
+the selected source root.
+
+Hypercurve also corrects the equation obtained by sampling a nonmonic
+source when a leading coefficient cancels at an interpolation node.
+Recompute affected image equations and their root selections from the
+source and chart. For example, with `2t^13 − 1/4096 = 0` the image
+of `1/2` under `t/(1+t)` is `1/3`.
+
+```rust
+use hyperreal::{Rational, Real, RealSign};
+use hypersolve::classification::{Classification, coefficient_storage};
+use hypersolve::curve_resultant::interpolate_integer_node_samples;
+use hypersolve::quotient_ring::{
+    determinant_local_bernstein_signs_from_enclosures, quotient_ring_rational_map_matrices,
+};
+
+let source = [Real::from(-2), Real::zero(), Real::one()];
+let numerator = [Real::zero(), Real::one()];
+let Classification::Decided(Some(pencil)) = coefficient_storage(
+    quotient_ring_rational_map_matrices(&source, &numerator, &[Real::one()]),
+) else {
+    panic!("the quadratic fixture requires a pencil");
+};
+let signs = determinant_local_bernstein_signs_from_enclosures(
+    &pencil, &Rational::new(1), &Rational::new(2), -16,
+);
+use RealSign::{Negative, Positive, Zero};
+assert_eq!(coefficient_storage(signs),
+    Classification::Decided(Some((vec![Negative, Zero, Positive], Positive))));
+let samples = [Real::from(-2), Real::from(-1), Real::from(2)];
+assert_eq!(interpolate_integer_node_samples(&samples),
+    Classification::Decided(source.to_vec()));
+```
+
 ## Preparing a rational map for selected roots (2026-12-28)
 
 Pass three owned `Vec<Real>` rows to `AlgebraicRootRationalMap::new`

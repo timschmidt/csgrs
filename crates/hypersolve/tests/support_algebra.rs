@@ -999,8 +999,9 @@ fn quotient_ring_matrices_multiply_by_the_map_at_every_root() {
         (vec![r(1), r(0), r(1)], vec![r(3), r(1)]),
         (vec![r(0), r(0), r(0), r(0), r(1)], vec![q(1, 2)]),
     ] {
-        let matrices =
-            quotient_ring_rational_map_matrices(&source, &numerator, &denominator).unwrap();
+        let matrices = quotient_ring_rational_map_matrices(&source, &numerator, &denominator)
+            .unwrap()
+            .unwrap();
         assert_eq!(matrices.degree, 3);
         assert_eq!(matrices.numerator.len(), 9);
         for root in &roots {
@@ -1012,24 +1013,47 @@ fn quotient_ring_matrices_multiply_by_the_map_at_every_root() {
     let root_two = Real::from(2).sqrt().unwrap();
     let scaled = [r(2) * &root_two, r(-3) * &root_two, root_two.clone()];
     let numerator = [r(-1), r(0), r(0), r(1)];
-    let matrices = quotient_ring_rational_map_matrices(&scaled, &numerator, &[r(1)]).unwrap();
+    let matrices = quotient_ring_rational_map_matrices(&scaled, &numerator, &[r(1)])
+        .unwrap()
+        .unwrap();
     for root in [r(1), r(2)] {
         assert_eigen_relation(&matrices.numerator, 2, &root, &eval1(&numerator, &root));
         assert_eigen_relation(&matrices.denominator, 2, &root, &r(1));
     }
 
     let unit = [r(1)];
-    assert!(quotient_ring_rational_map_matrices(&[r(1)], &unit, &unit).is_none());
-    assert!(quotient_ring_rational_map_matrices(&[], &unit, &unit).is_none());
-    assert!(quotient_ring_rational_map_matrices(&source, &[], &unit).is_none());
-    assert!(quotient_ring_rational_map_matrices(&source, &unit, &[]).is_none());
+    assert!(
+        quotient_ring_rational_map_matrices(&[r(1)], &unit, &unit)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        quotient_ring_rational_map_matrices(&[], &unit, &unit)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        quotient_ring_rational_map_matrices(&source, &[], &unit)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        quotient_ring_rational_map_matrices(&source, &unit, &[])
+            .unwrap()
+            .is_none()
+    );
     let mut thirteenth = vec![r(0); 14];
     thirteenth[0] = r(-1);
     thirteenth[13] = r(1);
-    assert!(quotient_ring_rational_map_matrices(&thirteenth, &unit, &unit).is_none());
+    assert!(
+        quotient_ring_rational_map_matrices(&thirteenth, &unit, &unit)
+            .unwrap()
+            .is_none()
+    );
     let twelfth = &thirteenth[1..];
     assert_eq!(
         quotient_ring_rational_map_matrices(twelfth, &unit, &unit)
+            .unwrap()
             .unwrap()
             .degree,
         12
@@ -1037,6 +1061,7 @@ fn quotient_ring_matrices_multiply_by_the_map_at_every_root() {
     // A vanishing leading coefficient defines no quotient ring.
     assert!(
         quotient_ring_rational_map_matrices(&[r(1), r(2), r(0)], &[r(0), r(0), r(1)], &unit)
+            .unwrap()
             .is_none()
     );
 }
@@ -1092,7 +1117,9 @@ fn expected_bernstein_signs(
 fn determinant_bernstein_signs_match_the_eigenvalue_product() {
     // Over x^2 - 2 with y = x: det(N - yD) = (sqrt 2 - y)(-sqrt 2 - y) = y^2 - 2.
     let matrices =
-        quotient_ring_rational_map_matrices(&[r(-2), r(0), r(1)], &[r(0), r(1)], &[r(1)]).unwrap();
+        quotient_ring_rational_map_matrices(&[r(-2), r(0), r(1)], &[r(0), r(1)], &[r(1)])
+            .unwrap()
+            .unwrap();
     let root_two = Real::from(2).sqrt().unwrap();
     let eigenvalues = [(root_two.clone(), r(1)), (-root_two.clone(), r(1))];
     for (lower, upper) in [(1, 2), (-2, 2), (0, 1), (2, 3)] {
@@ -1103,6 +1130,7 @@ fn determinant_bernstein_signs_match_the_eigenvalue_product() {
             &bounds_upper,
             -16,
         )
+        .unwrap()
         .unwrap();
         assert_eq!(
             found,
@@ -1116,13 +1144,16 @@ fn determinant_bernstein_signs_match_the_eigenvalue_product() {
         &Rational::new(2),
         -16,
     )
+    .unwrap()
     .unwrap();
     assert_eq!(signs[1], RealSign::Zero);
 
     // y = (x^2 + 1) / (x + 3) over the roots 1, -2 and 3/2 of the source.
     let source = [r(6), r(-7), r(-1), r(2)];
     let (numerator, denominator) = ([r(1), r(0), r(1)], [r(3), r(1)]);
-    let matrices = quotient_ring_rational_map_matrices(&source, &numerator, &denominator).unwrap();
+    let matrices = quotient_ring_rational_map_matrices(&source, &numerator, &denominator)
+        .unwrap()
+        .unwrap();
     let eigenvalues =
         [r(1), r(-2), q(3, 2)].map(|root| (eval1(&numerator, &root), eval1(&denominator, &root)));
     for (lower, upper) in [((0, 1), (1, 1)), ((1, 3), (3, 4)), ((-5, 1), (6, 1))] {
@@ -1134,6 +1165,7 @@ fn determinant_bernstein_signs_match_the_eigenvalue_product() {
             &bounds_upper,
             -16,
         )
+        .unwrap()
         .unwrap();
         assert_eq!(
             found,
@@ -1154,6 +1186,7 @@ fn determinant_bernstein_signs_match_the_eigenvalue_product() {
     let denominator = [r(1), -(&root_two / r(10)).unwrap()];
     let matrices =
         quotient_ring_rational_map_matrices(&[r(-2), r(0), r(1)], &numerator, &denominator)
+            .unwrap()
             .unwrap();
     let eigenvalues = [root_two.clone(), -root_two.clone()].map(|root| {
         (
@@ -1175,7 +1208,9 @@ fn determinant_bernstein_signs_match_the_eigenvalue_product() {
                 &bounds_lower,
                 &bounds_upper,
                 precision,
-            ) {
+            )
+            .unwrap()
+            {
                 assert_eq!(found, expected);
             }
         }
@@ -1185,7 +1220,8 @@ fn determinant_bernstein_signs_match_the_eigenvalue_product() {
                 &bounds_lower,
                 &bounds_upper,
                 -60
-            ),
+            )
+            .unwrap(),
             Some(expected)
         );
         assert!(
@@ -1195,6 +1231,7 @@ fn determinant_bernstein_signs_match_the_eigenvalue_product() {
                 &bounds_upper,
                 8
             )
+            .unwrap()
             .is_none()
         );
     }
@@ -1206,6 +1243,7 @@ fn determinant_bernstein_signs_match_the_eigenvalue_product() {
         &[r(0), r(1)],
         &[r(-2), r(0), r(1)],
     )
+    .unwrap()
     .unwrap();
     assert!(
         determinant_local_bernstein_signs_from_enclosures(
@@ -1214,6 +1252,7 @@ fn determinant_bernstein_signs_match_the_eigenvalue_product() {
             &Rational::new(1),
             -16
         )
+        .unwrap()
         .is_none()
     );
 }

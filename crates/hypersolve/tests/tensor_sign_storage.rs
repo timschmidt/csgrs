@@ -9045,3 +9045,34 @@ fn prepared_map_transfers_every_row() {
         assert_eq!(copied, [false; 3]);
     }
 }
+
+/// A refused matrix, reduction row, subset table or sign list must
+/// terminate this attempt. Retry on the same pencil for t²−2 over `[1, 2]`.
+#[test]
+fn quotient_norm_storage() {
+    use hypersolve::quotient_ring::{
+        determinant_local_bernstein_signs_from_enclosures, quotient_ring_rational_map_matrices,
+    };
+    let source = ints(&[-2, 0, 1]);
+    let numerator = ints(&[0, 1]);
+    let denominator = ints(&[1]);
+    let build = || quotient_ring_rational_map_matrices(&source, &numerator, &denominator);
+    for skip in 0..2 {
+        assert!(refuse_matching_row::<Real, _>(4, skip, build).is_err());
+    }
+    assert!(refuse_row::<Real, _>(3, build).is_err());
+    let matrices = build().unwrap().unwrap();
+    let lower = hyperreal::Rational::new(1);
+    let upper = hyperreal::Rational::new(2);
+    let signs =
+        || determinant_local_bernstein_signs_from_enclosures(&matrices, &lower, &upper, -16);
+    assert!(refuse_row::<Option<Vec<Real>>, _>(4, signs).is_err());
+    assert!(refuse_row::<RealSign, _>(3, signs).is_err());
+    assert_eq!(
+        signs().unwrap(),
+        Some((
+            vec![RealSign::Negative, RealSign::Zero, RealSign::Positive],
+            RealSign::Positive
+        ))
+    );
+}

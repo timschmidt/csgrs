@@ -66696,6 +66696,85 @@ Local evidence branch `rustdoc-rational-map-20261228` at
 `b75542ea1715a54e747fca373115dc5f3b065514` retains `docs/evidence/2026-12-28-rational-map`
 (140 files, 781,668 bytes, digest `bda8cab3e04a2fc4be888763e39836d989b897fad948e0592a12d248fb9b081c`).
 
+## Quotient norms and sampled images (28 December 2026)
+
+Reviewed rational images on `db1c37ca1` for P6, P8–9, P14–20
+and P35–37. The source is a nonconstant ascending power row.
+A finite selected root requires its defining equation, isolator
+and original denominator guard. The global norm can vanish
+identically if any source root annihilates both map rows.
+
+The sampled fallback in
+`crates/hypercurve/src/rational_bezier_general/parameter_images.rs`
+lost the image of the root 1/2 of `2t^13−1/4096` under `t/(1+t)`.
+The parent equation at 1/3 gave `784205240/387420489`. A sample at
+one reduced the relation to a constant. The trimmed Sylvester
+resultant includes the source lead raised to the actual relation
+degree. Multiply by one more copy of that lead per lost power so
+every sample carries the same scale. Reviewed the constant cases,
+trimmed degrees and input order in `crates/hypersolve/src/resultant.rs`.
+
+In `crates/hypercurve/src/rational_bezier_general.rs` the two maps
+`t^k/(1+t^k)` for k = 1, 2 drop one and two powers. Since squaring
+permutes thirteenth roots of unity, the full degree-13 row must
+represent `(1/4096)^k (1−y)^13 − 2^k y^13`. Compared fourteen
+distinct exact evaluations to that formula, checked the roots and
+selected 1/3 and 1/5 on the original chart after refused storage.
+Both policies passed. The proof uses the stored degree and exact
+values. Integer interpolation nodes alone would miss the defect
+if the oracle also trimmed each sample independently.
+
+The parent aborted on a refused 192-byte multiplication matrix and
+returned ordinary absence on a refused interval subset table.
+Reviewed all of `crates/hypersolve/src/quotient_ring.rs` including
+the interval products, column reductions, sign conversion, mask
+bounds and malformed inputs. Matrix dimensions remain one through
+twelve for the builder. Local Hypercurve certification tries through
+six and requires a finite enclosure, nonzero endpoint signs and
+one control variation. The global power determinant uses up to
+4,096 slots on this route. An unsupported method permits fallback.
+A refused reservation or a recorded work failure stops the chart.
+Only completed powers enter the local cache. Refusal and cancellation
+tests exercise both routes and reuse the original candidate.
+
+Checked `crates/hypersolve/tests/support_algebra.rs` against its
+eigenvector and independent product oracles. Replayed matrix,
+scratch, subset and sign refusals in `tests/tensor_sign_storage.rs`.
+Reviewed the integer-node entry in `src/curve_resultant.rs` through
+`curve_resultant/interpolation.rs` and its refused difference,
+ordinate and output tests in `tests/tensor_sign_storage/components.rs`.
+The [migration](../MIGRATIONS.md#handling-rational-image-workspace-failures-2026-12-28)
+compiled and ran under defaults and all features. See the
+[measurements](feature-tradeoffs.md#quotient-norms-and-sampled-images-28-december-2026)
+for retained savings, slower benchmark medians and development size.
+
+Passed 486 Hypersolve and 400 Hypercurve tests with all features
+in debug and release, 465 and 395 under defaults. Checked the 26
+feature-only cases against the compiled lists. The debug run began
+with the minimal regressions. Rechecked the expanded image and
+retry tests in an eight-case debug run and both other configurations.
+Passed 26 Hyperbrep tests and 60 doctests. Checked formatting and
+all-target Clippy with all features for both crates. Public and
+private rendered pages, links, derived methods and private JSON
+passed in both configurations. Inspected test helpers and fields
+in test JSON and verified expanded harnesses against both library
+and two integration lists. Test functions require the expansions.
+Rechecked the corrected numeric interval comment there.
+
+The source scan found 102,501 literal docs among 104,322 declarations,
+1,818 inner module docs, three README inclusions and 1,266 documented
+local declarations. All 115 integration digests matched. The local
+interval inventory retained 4,931 candidates. These inventories do
+not establish line-by-line completion. Checked the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) against
+the archived reproducer, build and results for `e9b4e4af`. The 40
+failed serial checks span 20 IDs with four passing controls. No new
+upstream run or finding.
+
+Local evidence branch `rustdoc-quotient-storage-20261228` at
+`86fdec2304a789f2f5e1485ca7f1be3de491aa03` retains `docs/evidence/2026-12-28-quotient-storage`
+(130 files, 656,690 bytes, digest `5a304be8e63de9443f7aedf222cafcd93b36d8d5eb4f02cffa0a359e58a22412`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67439,12 +67518,12 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [prepared rational maps](#prepared-rational-maps-28-december-2026),
-follow `quotient_ring_rational_map_matrices` in Hypersolve through
-the local and global norms in Hypercurve. Check coefficient rows,
-the determinant subset tables, pole guards, endpoint subtraction
-and the sampled fallback. Distinguish an inapplicable promotion
-from a refused allocation before caching, including after retry.
+After [quotient norms and sampled images](#quotient-norms-and-sampled-images-28-december-2026),
+follow the global samples into `resultant_univariate_polynomials`
+in Hypersolve. Its trimmed operand copies, Sylvester matrix, Bareiss
+workspace and scalar allocations still need separate resource review.
+Check other fiber sampling paths for degree-dependent scale. Follow
+the original denominator guard into endpoint subtraction.
 Track the initial preimage accumulator, conic coordinate buffers
 and the `polynomial_subtract` square-edge difference.
 Check the temporary polynomial arithmetic before the monotone lift

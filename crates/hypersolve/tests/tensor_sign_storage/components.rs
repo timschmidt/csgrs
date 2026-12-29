@@ -293,8 +293,9 @@ fn integer_nodes() {
     use hypersolve::curve_resultant::interpolate_integer_node_samples;
     let values = ints(&[1, 2, 5, 10, 17, 26, 37]);
     let run = || interpolate_integer_node_samples(&values);
-    assert_eq!(refuse_row::<Real, _>(7, run), None);
-    assert_eq!(refuse_row::<BigInt, _>(7, run), None);
-    assert_eq!(refuse_matching_row::<Real, _>(7, 1, run), None);
-    assert_eq!(run().unwrap(), ints(&[1, 0, 1, 0, 0, 0, 0]));
+    let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    assert_eq!(refuse_row::<Real, _>(7, run), refused);
+    assert_eq!(refuse_row::<BigInt, _>(7, run), refused);
+    assert_eq!(refuse_matching_row::<Real, _>(7, 1, run), refused);
+    assert_eq!(run(), Classification::Decided(ints(&[1, 0, 1, 0, 0, 0, 0])));
 }

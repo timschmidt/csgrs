@@ -5054,10 +5054,11 @@ fn eval_univariate(coefficients: &[Real], value: &Real) -> Real {
 
 /// Interpolates exact values at the nodes `0, 1, ..., n - 1` by divided
 /// differences, keeping all `n` coefficients including trailing zeros.
-/// Returns `None` on an unavailable sample or coefficient row or
-/// unproved division. An empty sequence yields an empty row.
-pub fn interpolate_integer_node_samples(values: &[Real]) -> Option<Vec<Real>> {
-    let samples = collect_row(
+/// An empty sequence yields an empty row. A refused sample, difference
+/// or coefficient row reports storage uncertainty. An unproved divided
+/// difference reports predicate uncertainty and supplies no partial row.
+pub fn interpolate_integer_node_samples(values: &[Real]) -> Classification<Vec<Real>> {
+    let samples = crate::decided!(crate::classification::coefficient_storage(collect_row(
         values
             .iter()
             .enumerate()
@@ -5065,9 +5066,16 @@ pub fn interpolate_integer_node_samples(values: &[Real]) -> Option<Vec<Real>> {
                 parameter_value: Real::from(node as u64),
                 value: value.clone(),
             }),
-    )
-    .ok()?;
-    interpolate_samples_untrimmed(&samples).ok()
+    )));
+    match interpolate_samples_untrimmed(&samples) {
+        Ok(row) => Classification::Decided(row),
+        Err(InterpolationFailure::StorageUnavailable) => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
+        Err(InterpolationFailure::Division | InterpolationFailure::UndecidedCoefficient) => {
+            Classification::Uncertain(UncertaintyReason::Predicate)
+        }
+    }
 }
 
 /// Keeps a bounded resultant as the hot schedule while removing its degree

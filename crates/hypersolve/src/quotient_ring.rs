@@ -10,7 +10,11 @@
 
 use hyperreal::{Rational as HyperRational, Real, RealSign};
 
+use std::collections::TryReserveError;
+
+use crate::bivariate_arithmetic::zero_power_row;
 use crate::exact_factor::checked_binomial;
+use crate::integer_interpolation::{array_row, reserved_row};
 
 /// Largest source degree admitted by the multiplication-matrix constructor.
 const MAX_QUOTIENT_RING_RATIONAL_IMAGE_DEGREE: usize = 12;
@@ -166,132 +170,150 @@ pub struct QuotientRingRationalMapMatrices {
     pub denominator: Vec<Real>,
 }
 
-/// Builds the quotient-ring multiplication matrices of `numerator /
-/// denominator` modulo `source` from ascending power coefficients. Supply a source
-/// of degree 1 through 12 with a nonzero final coefficient and nonempty map
-/// polynomials. Returns `None` on invalid shape or failed scalar division.
-/// The denominator matrix may be singular. The caller checks poles at selected roots.
+/// Construct multiplication by the numerator and denominator modulo
+/// `source` in ascending powers. Column j represents the image of x^j.
+/// Supply a source of degree 1 through 12 with a nonzero final coefficient
+/// and two nonempty map rows. A singular denominator matrix is permitted.
+/// Check the denominator at the selected root before using its image.
+///
+/// `Ok(None)` declines an unsupported shape, a known zero leading
+/// coefficient or a failed division. `Err` means a matrix or reduction
+/// row could not be reserved. Storage for the scalars themselves is separate.
 pub fn quotient_ring_rational_map_matrices(
     source: &[Real],
     numerator: &[Real],
     denominator: &[Real],
-) -> Option<QuotientRingRationalMapMatrices> {
-    let degree = source.len().checked_sub(1)?;
-    if degree == 0
-        || degree > MAX_QUOTIENT_RING_RATIONAL_IMAGE_DEGREE
+) -> Result<Option<QuotientRingRationalMapMatrices>, TryReserveError> {
+    let Some((leading, lower)) = source.split_last() else {
+        return Ok(None);
+    };
+    let degree = lower.len();
+    if !(1..=MAX_QUOTIENT_RING_RATIONAL_IMAGE_DEGREE).contains(&degree)
         || numerator.is_empty()
         || denominator.is_empty()
     {
-        return None;
+        return Ok(None);
     }
-    let leading = source.last()?;
     let facts = leading.structural_facts();
     if facts.sign == Some(RealSign::Zero) {
-        return None;
+        return Ok(None);
     }
-    let inverse_leading = (!facts.exact_rational)
+    let Ok(inverse) = (!facts.exact_rational)
         .then(|| leading.inverse_ref())
         .transpose()
-        .ok()?;
-    let numerator_matrix =
-        quotient_multiplication_matrix(source, numerator, inverse_leading.as_ref())?;
-    let denominator_matrix =
-        quotient_multiplication_matrix(source, denominator, inverse_leading.as_ref())?;
-    Some(QuotientRingRationalMapMatrices {
+    else {
+        return Ok(None);
+    };
+    let Some(numerator) =
+        quotient_multiplication_matrix(lower, leading, numerator, inverse.as_ref())?
+    else {
+        return Ok(None);
+    };
+    let Some(denominator) =
+        quotient_multiplication_matrix(lower, leading, denominator, inverse.as_ref())?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(QuotientRingRationalMapMatrices {
         degree,
-        numerator: numerator_matrix,
-        denominator: denominator_matrix,
-    })
+        numerator,
+        denominator,
+    }))
 }
 
-/// Column `j` contains the ascending coefficients of `x^j relation mod source`.
-/// Reuse a supplied reciprocal or divide each eliminated coefficient by the source lead.
+/// Reduce x^j times the relation for each column of the row-major matrix.
+/// The caller bounds the source degree by twelve. Reserve one scratch row
+/// for the largest shift, then drain it into each column before reuse.
+/// Combine the lower source terms using a shared reciprocal when available.
 fn quotient_multiplication_matrix(
-    source: &[Real],
+    lower: &[Real],
+    leading: &Real,
     relation: &[Real],
     inverse_leading: Option<&Real>,
-) -> Option<Vec<Real>> {
-    let degree = source.len().checked_sub(1)?;
-    let leading = source.last()?;
-    let mut matrix = vec![Real::zero(); degree.checked_mul(degree)?];
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    let degree = lower.len();
+    let mut matrix = zero_power_row(degree * degree)?;
+    let mut remainder = reserved_row(relation.len() + (degree - 1))?;
     for column in 0..degree {
-        let mut remainder = vec![Real::zero(); relation.len().checked_add(column)?];
+        remainder.resize(relation.len() + column, Real::zero());
         remainder[column..].clone_from_slice(relation);
         while remainder.len() > degree {
-            let coefficient = remainder.pop()?;
-            let shift = remainder.len().checked_sub(degree)?;
+            let coefficient = remainder.pop().expect("power above the source degree");
+            let shift = remainder.len() - degree;
             let factor = if let Some(inverse) = inverse_leading {
                 coefficient * inverse
             } else {
-                (coefficient / leading).ok()?
+                let Ok(factor) = coefficient / leading else {
+                    return Ok(None);
+                };
+                factor
             };
-            for (index, source_coefficient) in source[..degree].iter().enumerate() {
+            for (index, source_coefficient) in lower.iter().enumerate() {
                 remainder[shift + index] -= &factor * source_coefficient;
             }
         }
         remainder.resize(degree, Real::zero());
-        for (row, coefficient) in remainder.into_iter().enumerate() {
+        for (row, coefficient) in remainder.drain(..).enumerate() {
             matrix[row * degree + column] = coefficient;
         }
     }
-    Some(matrix)
+    Ok(Some(matrix))
 }
 
-/// Encloses the local Bernstein coefficients of `det(N - y*D)` for `y` in
-/// `[lower, upper]` from rational enclosures of the matrices at `precision`,
-/// returning signs in Bernstein index order and the sign of the highest power of
-/// `t` after substituting `y = lower + (upper - lower) t`. Both arrays must
-/// contain exactly `degree²` entries. Returns `None` for malformed dimensions,
-/// an unrepresentable or refused subset-table allocation, unavailable enclosures,
-/// unresolved signs, or a vanishing highest power.
-/// Subset expansion uses up to `2^degree` states. The precision argument controls
-/// scalar enclosure width and supplies no total work or memory budget.
+/// Certify signs of the Bernstein controls of det(N − yD) on the
+/// oriented segment y = lower + (upper − lower)t. Return the signs
+/// in control order and the sign of the coefficient of t^degree.
+///
+/// `Ok(None)` declines nonsquare data, a dimension too wide for a subset
+/// mask, unavailable enclosures or weights, undecided signs or a zero
+/// leading term. `Err` reports a refused collection, including a subset
+/// table too large to address. The table has 2^degree slots. The precision
+/// controls scalar enclosure width, with no total memory or work guarantee.
 pub fn determinant_local_bernstein_signs_from_enclosures(
     matrices: &QuotientRingRationalMapMatrices,
     lower: &HyperRational,
     upper: &HyperRational,
     precision: i32,
-) -> Option<(Vec<RealSign>, RealSign)> {
-    let entries = matrices.degree.checked_mul(matrices.degree)?;
-    if matrices.numerator.len() != entries || matrices.denominator.len() != entries {
-        return None;
+) -> Result<Option<(Vec<RealSign>, RealSign)>, TryReserveError> {
+    let degree = matrices.degree;
+    if degree >= usize::BITS as usize
+        || matrices.numerator.len() != degree * degree
+        || matrices.denominator.len() != degree * degree
+    {
+        return Ok(None);
     }
-    let enclose = |value: &Real| {
-        value
-            .certified_rational_interval(precision)
-            .map(|interval| CertifiedRationalInterval {
-                lower: interval[0].clone(),
-                upper: interval[1].clone(),
-            })
+    let enclose = |entries: &[Real]| {
+        let mut row = reserved_row(entries.len())?;
+        for value in entries {
+            let Some([lower, upper]) = value.certified_rational_interval(precision) else {
+                return Ok::<_, TryReserveError>(None);
+            };
+            row.push(CertifiedRationalInterval { lower, upper });
+        }
+        Ok(Some(row))
     };
-    let numerator = matrices
-        .numerator
-        .iter()
-        .map(enclose)
-        .collect::<Option<Vec<_>>>()?;
-    let denominator = matrices
-        .denominator
-        .iter()
-        .map(enclose)
-        .collect::<Option<Vec<_>>>()?;
+    let Some(mut constants) = enclose(&matrices.numerator)? else {
+        return Ok(None);
+    };
+    let Some(mut linear) = enclose(&matrices.denominator)? else {
+        return Ok(None);
+    };
     let span = upper - lower;
-    let constants = numerator
-        .iter()
-        .zip(&denominator)
-        .map(|(numerator, denominator)| numerator.subtract(&denominator.multiply_scalar(lower)))
-        .collect::<Vec<_>>();
-    let linear = denominator
-        .iter()
-        .map(|coefficient| coefficient.multiply_scalar(&span))
-        .collect::<Vec<_>>();
+    for (constant, denominator) in constants.iter_mut().zip(&linear) {
+        *constant = constant.subtract(&denominator.multiply_scalar(lower));
+    }
+    for coefficient in &mut linear {
+        *coefficient = coefficient.multiply_scalar(&span);
+    }
 
-    let state_count = 1_usize.checked_shl(u32::try_from(matrices.degree).ok()?)?;
-    let mut partials = Vec::new();
-    partials.try_reserve_exact(state_count).ok()?;
+    let state_count = 1_usize << degree;
+    let mut partials = reserved_row(state_count)?;
     partials.resize_with(state_count, || None);
-    partials[0] = Some(vec![CertifiedRationalInterval::point(HyperRational::one())]);
+    partials[0] = Some(array_row([CertifiedRationalInterval::point(
+        HyperRational::one(),
+    )])?);
     for mask in 0..state_count {
-        let row = usize::try_from(mask.count_ones()).ok()?;
+        let row = mask.count_ones() as usize;
         if row == matrices.degree {
             continue;
         }
@@ -299,14 +321,20 @@ pub fn determinant_local_bernstein_signs_from_enclosures(
             continue;
         };
         for column in 0..matrices.degree {
-            let column_bit = 1_usize.checked_shl(u32::try_from(column).ok()?)?;
+            let column_bit = 1_usize << column;
             if mask & column_bit != 0 {
                 continue;
             }
             let entry_index = row * matrices.degree + column;
             let negative = (mask >> (column + 1)).count_ones() % 2 != 0;
-            let next = partials[mask | column_bit]
-                .get_or_insert_with(|| vec![CertifiedRationalInterval::zero(); partial.len() + 1]);
+            let slot = &mut partials[mask | column_bit];
+            let next = if let Some(next) = slot {
+                next
+            } else {
+                let mut coefficients = reserved_row(partial.len() + 1)?;
+                coefficients.resize(partial.len() + 1, CertifiedRationalInterval::zero());
+                slot.insert(coefficients)
+            };
             for (power, coefficient) in partial.iter().enumerate() {
                 let constant = coefficient.multiply(&constants[entry_index]);
                 let linear = coefficient.multiply(&linear[entry_index]);
@@ -320,25 +348,39 @@ pub fn determinant_local_bernstein_signs_from_enclosures(
             }
         }
     }
-    let power = partials.pop()??;
+    let power = partials
+        .pop()
+        .flatten()
+        .expect("every column subset is reachable");
+    let mut signs = reserved_row(degree + 1)?;
+    Ok(bernstein_signs(&power, degree, &mut signs).map(|leading| (signs, leading)))
+}
+
+/// Convert the complete localized power row to control signs using
+/// C(i,k)/C(n,k). The caller reserves all n+1 slots and discards any
+/// prefix if a binomial, weight, leading term or control is inconclusive.
+fn bernstein_signs(
+    power: &[CertifiedRationalInterval],
+    degree: usize,
+    signs: &mut Vec<RealSign>,
+) -> Option<RealSign> {
     let leading_power_sign = match power.last()?.sign()? {
         RealSign::Positive => RealSign::Positive,
         RealSign::Negative => RealSign::Negative,
         RealSign::Zero => return None,
     };
-    let mut signs = Vec::with_capacity(matrices.degree + 1);
-    for index in 0..=matrices.degree {
+    for index in 0..=degree {
         let mut coefficient = CertifiedRationalInterval::zero();
         for (power_index, power_coefficient) in power.iter().enumerate().take(index + 1) {
             let numerator = checked_binomial(index, power_index)?;
-            let denominator = checked_binomial(matrices.degree, power_index)?;
+            let denominator = checked_binomial(degree, power_index)?;
             let weight =
                 HyperRational::fraction(i64::try_from(numerator).ok()?, denominator).ok()?;
             coefficient.add_assign(&power_coefficient.multiply_scalar(&weight));
         }
         signs.push(coefficient.sign()?);
     }
-    Some((signs, leading_power_sign))
+    Some(leading_power_sign)
 }
 
 /// Independent interval-product oracle and invalid input regressions.
@@ -351,9 +393,14 @@ mod tests {
     fn constant_maps_require_a_nonzero_leading_source_coefficient() {
         let unit = [Real::one()];
         for source in [[Real::one(), Real::zero()], [Real::zero(), Real::zero()]] {
-            assert!(quotient_ring_rational_map_matrices(&source, &unit, &unit).is_none());
+            assert!(
+                quotient_ring_rational_map_matrices(&source, &unit, &unit)
+                    .unwrap()
+                    .is_none()
+            );
         }
-        let valid = quotient_ring_rational_map_matrices(&[Real::zero(), Real::one()], &unit, &unit);
+        let valid = quotient_ring_rational_map_matrices(&[Real::zero(), Real::one()], &unit, &unit)
+            .unwrap();
         assert!(valid.is_some());
     }
 
@@ -372,7 +419,8 @@ mod tests {
                     &HyperRational::zero(),
                     &HyperRational::one(),
                     -16,
-                ),
+                )
+                .unwrap(),
                 None
             );
         }
@@ -381,21 +429,21 @@ mod tests {
     /// The entries of this pencil fit in memory, but the subset table cannot fit
     /// in an address space of this width.
     #[test]
-    fn determinant_declines_unrepresentable_subset_storage() {
+    fn determinant_reports_unrepresentable_subset_storage() {
         let degree = usize::BITS as usize - 1;
         let matrices = QuotientRingRationalMapMatrices {
             degree,
             numerator: vec![Real::one(); degree * degree],
             denominator: vec![Real::one(); degree * degree],
         };
-        assert_eq!(
+        assert!(
             determinant_local_bernstein_signs_from_enclosures(
                 &matrices,
                 &HyperRational::zero(),
                 &HyperRational::one(),
                 -16,
-            ),
-            None
+            )
+            .is_err()
         );
     }
 

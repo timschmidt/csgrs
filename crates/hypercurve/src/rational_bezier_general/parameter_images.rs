@@ -5,6 +5,8 @@
 //! materializing a global projection unless a candidate requires it.
 
 use super::*;
+use crate::policy::{classification_after_work, optional_coordinate_proof, optional_predicate};
+use hypersolve::classification::coefficient_storage;
 
 /// Construct the full unit-to-unit overlap after image equality has been established. Both
 /// endpoints are included and reversal exchanges the second range endpoints.
@@ -488,7 +490,7 @@ pub(super) struct ConicImageCache2 {
     pub(super) quotient_matrices: OnceLock<Option<QuotientRingRationalMapMatrices>>,
     /// Global determinant coefficients materialized when the local Bernstein test certifies a
     /// single root.
-    pub(super) quotient_power: OnceLock<Option<Vec<Real>>>,
+    pub(super) quotient_power: OnceLock<Vec<Real>>,
 }
 
 /// Use the nondegenerate homogeneous control triangle to express the source curve in conic
@@ -732,30 +734,30 @@ pub(super) fn conic_parameter_from_candidates(
     })
 }
 
-/// Build the image equation from a quotient-ring norm or from exact resultant samples at
-/// integer nodes followed by interpolation. The returned equation still needs a selected
-/// image root.
+/// Build an equation for the finite images before selecting any root.
+/// An unavailable quotient norm permits interpolation. A refused row or
+/// interrupted proof must stop before fallback or cache publication.
 pub(super) fn rational_map_image_polynomial(
     source_polynomial: &[Real],
     numerator: &[Real],
     denominator: &[Real],
     policy: &CurveContext,
-) -> Option<BezierParameterPolynomial> {
-    if let Some(coefficients) = quotient_ring_rational_map_image_polynomial(
+) -> Classification<Option<BezierParameterPolynomial>> {
+    if let Some(coefficients) = decided!(quotient_ring_rational_map_image_polynomial(
         source_polynomial,
         numerator,
         denominator,
         policy,
-    ) && let Ok(Classification::Decided(polynomial)) =
+    )) && let Some(polynomial) = decided!(optional_coordinate_proof(
         BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy)
-    {
+    )) {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",
             "conic-rational-image-fallback",
             "quotient-ring-resultant",
         );
-        return Some(polynomial);
+        return Classification::Decided(Some(polynomial));
     }
     #[cfg(feature = "dispatch-trace")]
     hyperreal::dispatch_trace::record(
@@ -763,76 +765,91 @@ pub(super) fn rational_map_image_polynomial(
         "conic-rational-image-fallback",
         "sampled-bareiss-resultant",
     );
-    let source_degree = source_polynomial.len().checked_sub(1)?;
-    let mut samples = Vec::with_capacity(source_degree + 1);
-    for sample in 0..=source_degree {
-        let value = Real::from(i64::try_from(sample).ok()?);
-        let relation =
-            subtract_power_polynomials(numerator, &scale_power_polynomial(denominator, &value));
-        let resultant = resultant_univariate_polynomials(
+    let width = numerator.len().max(denominator.len());
+    if source_polynomial.is_empty() || width == 0 {
+        return Classification::Decided(None);
+    }
+    let mut samples = decided!(crate::storage::workspace(source_polynomial.len()));
+    let mut relation = decided!(crate::storage::workspace(width));
+    for sample in 0..source_polynomial.len() {
+        decided!(decided_after_work(()));
+        let value = Real::from(sample as u64);
+        relation.clear();
+        relation.extend(denominator.iter().map(|coefficient| coefficient * &value));
+        relation.resize_with(width, Real::zero);
+        for (index, coefficient) in relation.iter_mut().enumerate() {
+            *coefficient = numerator.get(index).cloned().unwrap_or_else(Real::zero) - &*coefficient;
+        }
+        let Ok(report) = resultant_univariate_polynomials(
             source_polynomial,
             &relation,
             RATIONAL_INTERSECTION_RESULTANT_PRECISION,
-        )
-        .ok()?
-        .resultant;
+        ) else {
+            return decided_after_work(None);
+        };
+        // For a source with lead a the trimmed Sylvester determinant
+        // scales the product over roots by a^deg(relation). A sample can
+        // cancel several high terms. Restore the same a^(width−1) at
+        // every node before interpolating the polynomial in the image.
+        let lost = width - 1 - report.right_degree;
+        let mut resultant = report.resultant;
+        if lost != 0 {
+            resultant *=
+                real_nonnegative_integer_power(&report.left_coefficients[report.left_degree], lost);
+        }
         samples.push(resultant);
     }
-    let coefficients = hypersolve::curve_resultant::interpolate_integer_node_samples(&samples)?;
-    match BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy).ok()? {
-        Classification::Decided(polynomial) => Some(polynomial),
-        Classification::Uncertain(_) => None,
-    }
+    let coefficients =
+        decided!(hypersolve::curve_resultant::interpolate_integer_node_samples(&samples));
+    optional_coordinate_proof(BezierParameterPolynomial::try_new_power_basis_with_policy(
+        coefficients,
+        policy,
+    ))
 }
 
-/// Return coefficients of det(M_N−y M_D) for the two multiplication operators when the source
-/// admits quotient-ring matrices.
-pub(super) fn quotient_ring_rational_map_image_coefficients(
-    source: &[Real],
-    numerator: &[Real],
-    denominator: &[Real],
-) -> Option<Vec<Real>> {
-    let matrices = quotient_ring_rational_map_matrices(source, numerator, denominator)?;
-    determinant_linear_power_polynomial(&matrices.numerator, &matrices.denominator, matrices.degree)
-}
-
-/// Trim the quotient-ring determinant under the supplied policy. An unresolved degree or
-/// unavailable norm yields no usable equation.
+/// Trim det(M_N−y M_D) under the supplied policy. A missing norm or
+/// unresolved degree permits the sampled route. Preserve resource failures.
 pub(super) fn quotient_ring_rational_map_image_polynomial(
     source: &[Real],
     numerator: &[Real],
     denominator: &[Real],
     policy: &CurveContext,
-) -> Option<Vec<Real>> {
-    match trim_power_polynomial(
-        quotient_ring_rational_map_image_coefficients(source, numerator, denominator)?,
-        policy,
-    ) {
-        Classification::Decided(polynomial) => Some(polynomial),
-        Classification::Uncertain(_) => None,
-    }
+) -> Classification<Option<Vec<Real>>> {
+    let Some(matrices) = decided!(classification_after_work(coefficient_storage(
+        quotient_ring_rational_map_matrices(source, numerator, denominator)
+    ))) else {
+        return Classification::Decided(None);
+    };
+    let Some(power) = decided!(determinant_linear_power_polynomial(&matrices)) else {
+        return Classification::Decided(None);
+    };
+    optional_predicate(trim_power_polynomial(power, policy))
 }
 
-/// Expand det(A−yB) over column subsets using row-major square inputs. Checked dimensions and
-/// mask width precede allocation of 2ⁿ subset slots.
-pub(super) fn determinant_linear_power_polynomial(
-    constants: &[Real],
-    negative_linear_coefficients: &[Real],
-    degree: usize,
-) -> Option<Vec<Real>> {
-    let matrix_entries = degree.checked_mul(degree)?;
-    if constants.len() != matrix_entries || negative_linear_coefficients.len() != matrix_entries {
-        return None;
+/// Expand det(A−yB) over column subsets using row-major square inputs.
+/// A malformed pencil or an unsupported mask width declines the method.
+/// Reserve the 2ⁿ table and each partial polynomial before use.
+fn determinant_linear_power_polynomial(
+    matrices: &QuotientRingRationalMapMatrices,
+) -> Classification<Option<Vec<Real>>> {
+    let degree = matrices.degree;
+    let constants = &matrices.numerator;
+    let negative_linear_coefficients = &matrices.denominator;
+    if degree >= usize::BITS as usize
+        || constants.len() != degree * degree
+        || negative_linear_coefficients.len() != degree * degree
+    {
+        return Classification::Decided(None);
     }
     // The determinant of multiplication by n(x) - y*d(x) in R[x]/(source)
     // is its exact norm, hence the required resultant up to one nonzero scale.
     // Subset expansion visits each partial column set once and keeps the matrix
     // entries as linear polynomials in y.
-    let state_count = 1_usize.checked_shl(u32::try_from(degree).ok()?)?;
-    let mut partials = vec![None; state_count];
-    partials[0] = Some(vec![Real::one()]);
+    let state_count = 1_usize << degree;
+    let mut partials = decided!(crate::storage::defaults(state_count));
+    partials[0] = Some(decided!(crate::storage::singleton(Real::one())));
     for mask in 0..state_count {
-        let row = usize::try_from(mask.count_ones()).ok()?;
+        let row = mask.count_ones() as usize;
         if row == degree {
             continue;
         }
@@ -840,14 +857,20 @@ pub(super) fn determinant_linear_power_polynomial(
             continue;
         };
         for column in 0..degree {
-            let column_bit = 1_usize.checked_shl(u32::try_from(column).ok()?)?;
+            let column_bit = 1_usize << column;
             if mask & column_bit != 0 {
                 continue;
             }
             let entry_index = row * degree + column;
             let negative = (mask >> (column + 1)).count_ones() % 2 != 0;
-            let next = partials[mask | column_bit]
-                .get_or_insert_with(|| vec![Real::zero(); partial.len() + 1]);
+            let slot = &mut partials[mask | column_bit];
+            let next = if let Some(next) = slot {
+                next
+            } else {
+                let mut coefficients = decided!(crate::storage::workspace(partial.len() + 1));
+                coefficients.resize(partial.len() + 1, Real::zero());
+                slot.insert(coefficients)
+            };
             for (power, coefficient) in partial.iter().enumerate() {
                 let constant = coefficient * &constants[entry_index];
                 let linear = coefficient * &negative_linear_coefficients[entry_index];
@@ -861,7 +884,7 @@ pub(super) fn determinant_linear_power_polynomial(
             }
         }
     }
-    partials.pop()?
+    decided_after_work(partials.pop().flatten())
 }
 
 /// For quotient degree at most six, refine the source and test rational enclosures with local
@@ -873,20 +896,27 @@ pub(super) fn locally_certified_rational_image_parameter(
     cache: &ConicImageCache2,
     policy: &CurveContext,
 ) -> CurveResult<Option<Classification<Option<BezierParameter2>>>> {
-    let Some(matrices) = cache
-        .quotient_matrices
-        .get_or_init(|| {
-            let BezierParameter2::Algebraic(source) = source_parameter else {
-                return None;
-            };
+    let matrices = if let Some(matrices) = cache.quotient_matrices.get() {
+        matrices
+    } else {
+        let BezierParameter2::Algebraic(source) = source_parameter else {
+            return Ok(None);
+        };
+        let matrices = match classification_after_work(coefficient_storage(
             quotient_ring_rational_map_matrices(
                 source.polynomial().coefficients(),
                 map.numerator_coefficients(),
                 map.denominator_coefficients(),
-            )
-        })
-        .as_ref()
-    else {
+            ),
+        )) {
+            Classification::Decided(matrices) => matrices,
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+        };
+        cache.quotient_matrices.get_or_init(|| matrices)
+    };
+    let Some(matrices) = matrices else {
         return Ok(None);
     };
     // Interval subset expansion is exponential in the quotient degree and
@@ -978,14 +1008,24 @@ pub(super) fn locally_certified_rational_image_parameter(
         // propagate certified dyadic coefficient intervals through the small
         // determinant. This avoids first materializing a combinatorial `Real`
         // expression merely to ask for the signs of its Bernstein controls.
-        let Some((signs, _leading_power_sign)) = [-16, -32, -64, -128, -256, -512]
-            .into_iter()
-            .find_map(|precision| {
+        let mut certificate = None;
+        for precision in [-16, -32, -64, -128, -256, -512] {
+            match classification_after_work(coefficient_storage(
                 determinant_local_bernstein_signs_from_enclosures(
                     matrices, &lower, &upper, precision,
-                )
-            })
-        else {
+                ),
+            )) {
+                Classification::Decided(Some(signs)) => {
+                    certificate = Some(signs);
+                    break;
+                }
+                Classification::Decided(None) => {}
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(Classification::Uncertain(reason)));
+                }
+            }
+        }
+        let Some((signs, _leading_power_sign)) = certificate else {
             continue;
         };
         let first_sign = signs[0];
@@ -1019,18 +1059,16 @@ pub(super) fn locally_certified_rational_image_parameter(
             }
             Classification::Uncertain(_) => continue,
         };
-        let Some(global_power) = cache
-            .quotient_power
-            .get_or_init(|| {
-                determinant_linear_power_polynomial(
-                    &matrices.numerator,
-                    &matrices.denominator,
-                    matrices.degree,
-                )
-            })
-            .as_ref()
-        else {
-            continue;
+        let global_power = if let Some(power) = cache.quotient_power.get() {
+            power
+        } else {
+            match determinant_linear_power_polynomial(matrices) {
+                Classification::Decided(Some(power)) => cache.quotient_power.get_or_init(|| power),
+                Classification::Decided(None) => continue,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(Classification::Uncertain(reason)));
+                }
+            }
         };
         let Some(parameter) = BezierAlgebraicParameter2::from_certified_simple_power_basis(
             crate::storage::require_slots(crate::storage::copy(global_power))?,
@@ -1108,7 +1146,7 @@ pub(super) fn real_coefficient_rational_image_parameter(
             "construct-image-polynomial",
         );
         let polynomial = decided!(
-            decided_after_work(rational_map_image_polynomial(
+            classification_after_work(rational_map_image_polynomial(
                 equation,
                 map.numerator_coefficients(),
                 map.denominator_coefficients(),

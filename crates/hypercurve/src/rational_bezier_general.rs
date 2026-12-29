@@ -11715,13 +11715,7 @@ mod tests {
                     .get()
                     .is_some_and(Option::is_some)
             );
-            assert!(
-                candidate
-                    .cache
-                    .quotient_power
-                    .get()
-                    .is_some_and(Option::is_some)
-            );
+            assert!(candidate.cache.quotient_power.get().is_some());
         }
     }
 
@@ -12093,12 +12087,12 @@ mod tests {
             "the test candidate quotient cache was empty",
         );
 
-        let image_polynomial = rational_map_image_polynomial(
+        let image_polynomial = crate::test_support::decided(rational_map_image_polynomial(
             source_polynomial.coefficients(),
             &numerator,
             std::slice::from_ref(&one),
             &strict,
-        )
+        ))
         .expect("the exact global image polynomial must exist");
         let Classification::Decided(image_parameters) = image_polynomial
             .isolate_unit_interval_roots_with_policy(&strict)
@@ -12204,19 +12198,147 @@ mod tests {
         }
     }
 
+    /// At the sample y=1 the relation t−y(1+t) becomes constant.
+    /// For 2t^13−1/4096 the selected root 1/2 maps to 1/3.
+    /// A scale change at even one node destroys that exact image.
+    #[test]
+    fn sampled_image_keeps_the_source_scale_through_degree_loss() {
+        let mut source = vec![Real::zero(); 14];
+        source[0] = r!(-1 / 4096);
+        source[13] = Real::from(2);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for exponent in [1, 2] {
+                // Squaring permutes the thirteenth roots of unity. Thus
+                // for k = 1,2 the new roots obey u^13 = ((1-u)/2^k)^13.
+                let mut numerator = vec![Real::zero(); exponent + 1];
+                numerator[exponent] = Real::one();
+                let mut denominator = numerator.clone();
+                denominator[0] = Real::one();
+                let build =
+                    || rational_map_image_polynomial(&source, &numerator, &denominator, &policy);
+                for width in [14, exponent + 1] {
+                    assert_eq!(
+                        crate::storage::refuse_workspace_for::<Real, _>(width, build),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    );
+                }
+                let image = crate::test_support::decided(build()).expect("finite image equation");
+                let expected = if exponent == 1 { r!(1 / 3) } else { r!(1 / 5) };
+                assert_eq!(
+                    Real::eval_poly(image.coefficients(), &expected),
+                    Real::zero()
+                );
+                assert_eq!(image.coefficients().len(), 14);
+                // Fourteen distinct points determine this degree-13 row.
+                let power =
+                    |base: &Real, n: usize| (0..n).fold(Real::one(), |value, _| value * base);
+                for index in -13..=0 {
+                    let y = Real::from(index);
+                    let product = power(&r!(1 / 4096), exponent) * power(&(Real::one() - &y), 13)
+                        - power(&r!(2), exponent) * power(&y, 13);
+                    assert_eq!(Real::eval_poly(image.coefficients(), &y), product);
+                }
+                let root =
+                    crate::test_support::strict_parameter(source.clone(), r!(1 / 4), r!(3 / 4));
+                let candidate = crate::test_support::decided_ok(conic_parameter_candidate(
+                    root.polynomial().coefficients(),
+                    (&numerator, &denominator),
+                    &policy,
+                ));
+                let source_parameter = BezierParameter2::Algebraic(root);
+                let run = || {
+                    real_coefficient_rational_image_parameter(
+                        &source_parameter,
+                        &candidate,
+                        &policy,
+                    )
+                };
+                assert_eq!(
+                    crate::storage::refuse_workspace_for::<Real, _>(14, run).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                assert!(candidate.cache.image_polynomial.get().is_none());
+                let selected = crate::test_support::decided_ok(run()).expect("unique finite image");
+                assert!(crate::test_support::decided_ok(
+                    selected.same_value(&BezierParameter2::Exact(expected), &policy,)
+                ));
+            }
+        }
+    }
+
+    /// A refused subset table must stop both the local and global norm.
+    /// Retry with the same chart and select the positive root of 2t²−1.
+    #[test]
+    fn chart_storage_retries_the_quotient_norm() {
+        use crate::test_support::{decided_ok, sqrt_half_parameter};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for local in [true, false] {
+                let root = sqrt_half_parameter();
+                let candidate = decided_ok(conic_parameter_candidate(
+                    root.polynomial().coefficients(),
+                    (&[Real::zero(), Real::one()], &[Real::one()]),
+                    &policy,
+                ));
+                if !local {
+                    assert!(candidate.cache.quotient_matrices.set(None).is_ok());
+                }
+                let source = BezierParameter2::Algebraic(root);
+                let run =
+                    || real_coefficient_rational_image_parameter(&source, &candidate, &policy);
+                assert_eq!(
+                    crate::storage::refuse_workspace_for::<Option<Vec<Real>>, _>(4, run).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                for slots in [1, 2, 3] {
+                    assert_eq!(
+                        crate::storage::refuse_workspace_for::<Real, _>(slots, run).unwrap(),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    );
+                }
+                let token = crate::CancellationToken::new();
+                let cancelled = hypersolve::work_budget::with_cancellable_budget(
+                    crate::WorkBudget::UNLIMITED,
+                    &token,
+                    || {
+                        assert_eq!(
+                            crate::storage::interrupt_workspace_for::<Option<Vec<Real>>, _>(
+                                4,
+                                0,
+                                Some(token.clone()),
+                                run
+                            )
+                            .unwrap(),
+                            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                        );
+                    },
+                );
+                assert_eq!(
+                    cancelled.result.unwrap_err().kind(),
+                    crate::WorkKind::Cancellation
+                );
+                assert!(candidate.cache.quotient_power.get().is_none());
+                assert!(candidate.cache.image_polynomial.get().is_none());
+                assert!(candidate.cache.image_parameters.get().is_none());
+                let image = decided_ok(run()).unwrap();
+                assert!(decided_ok(image.same_value(&source, &policy)));
+            }
+        }
+    }
+
     /// Check every coefficient of the image equation for `t/(1+t)` subject to `t² =
     /// π`.
     #[test]
     fn quotient_ring_rational_image_retains_nonrational_source_coefficients() {
         let policy = CurveContext::STRICT;
         let pi = Real::pi();
-        let coefficients = quotient_ring_rational_map_image_polynomial(
-            &[-pi.clone(), Real::zero(), Real::one()],
-            &[Real::zero(), Real::one()],
-            &[Real::one(), Real::one()],
-            &policy,
-        )
-        .expect("the quotient-ring image polynomial must be constructed exactly");
+        let coefficients =
+            crate::test_support::decided(quotient_ring_rational_map_image_polynomial(
+                &[-pi.clone(), Real::zero(), Real::one()],
+                &[Real::zero(), Real::one()],
+                &[Real::one(), Real::one()],
+                &policy,
+            ))
+            .expect("the quotient-ring image polynomial must be constructed exactly");
         let expected = [-pi.clone(), Real::from(2_i8) * &pi, Real::one() - pi];
 
         assert_eq!(coefficients.len(), expected.len());
@@ -12236,20 +12358,20 @@ mod tests {
         let pi = Real::pi();
         let numerator = [Real::zero(), Real::one()];
         let denominator = [Real::one(), Real::one()];
-        let monic = quotient_ring_rational_map_image_polynomial(
+        let monic = crate::test_support::decided(quotient_ring_rational_map_image_polynomial(
             &[-pi.clone(), Real::zero(), Real::one()],
             &numerator,
             &denominator,
             &policy,
-        )
+        ))
         .expect("the monic quotient-ring image must remain exact");
         let pi_squared = &pi * &pi;
-        let scaled = quotient_ring_rational_map_image_polynomial(
+        let scaled = crate::test_support::decided(quotient_ring_rational_map_image_polynomial(
             &[-pi_squared, Real::zero(), pi],
             &numerator,
             &denominator,
             &policy,
-        )
+        ))
         .expect("a nonrational source scale must remain exact");
 
         assert_eq!(scaled.len(), monic.len());
@@ -12269,9 +12391,10 @@ mod tests {
         let source = [Real::from(-2_i8), Real::zero(), Real::zero(), Real::one()];
         let numerator = [Real::one(), Real::zero(), Real::one()];
         let denominator = [Real::from(2_i8), Real::one()];
-        let coefficients =
-            quotient_ring_rational_map_image_polynomial(&source, &numerator, &denominator, &policy)
-                .expect("the cubic quotient-ring image polynomial must be exact");
+        let coefficients = crate::test_support::decided(
+            quotient_ring_rational_map_image_polynomial(&source, &numerator, &denominator, &policy),
+        )
+        .expect("the cubic quotient-ring image polynomial must be exact");
 
         for sample in 0..=3 {
             let value = Real::from(sample);
