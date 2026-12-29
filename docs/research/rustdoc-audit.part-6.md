@@ -3889,3 +3889,75 @@ contour checks (P4, P6, P8–P10, P12–P20, P30, P35–P37).
 Local evidence branch `rustdoc-curve-owners-20261229` at
 `c7f832fb5b0d92cd52acae54bb560ac7c72354f8` retains `docs/evidence/2026-12-29-curve-owners`
 (219 files, 854,547 bytes, digest `24c046bcaef2c91707b1a1b7fdc89e1421cdf9ccf58e1921295c08754e0fd106`).
+
+## Chord displacement replay (29 December 2026)
+
+On `bde775e30`, the previous public probe denied allocations while
+replaying a displacement along the left normal of (0,0) to (3,4).
+For distance 5 the normal step is (−4,3). Adding (2,−1) gives
+(−2,2) from the start and (5,13) from the independent origin (7,11).
+Refusal of the replay memo was typed. Denying the displacement
+record with either origin or the separate explicit origin aborted
+the process. Denying one root refinement inside a zero work budget
+made strict definition export report Unsupported. Reproduced the
+latter with the new regression on the parent.
+
+Reviewed `crates/hypercurve/src/curve_point/definition.rs`,
+`crates/hypercurve/src/bezier_offset/algebraic_chord/point_replay.rs`,
+`crates/hypercurve/src/bezier_offset/algebraic_chord/point_replay/tests.rs`,
+`crates/hypercurve/src/bezier_offset/conversion_tests/displacement_replay.rs`
+and `crates/hypercurve/src/bezier_offset/similarity_point.rs`.
+Checked the affected sections of the remaining paths in the archive,
+including construction in `crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`,
+support recognition, normalized frames, graph identity, qualified
+sources and transformed contact origins. The public comparison
+validates both images before taking the shared-storage shortcut
+(P4, P6, P8–P10, P12–P20, P30, P35–P37).
+
+- A single checked displacement record serves both chord endpoints
+  or retains one explicit origin. The selected endpoint stays in
+  the handle. A shared recipe alone cannot identify the
+  selected point. Translation can reuse the origin. A reflection
+  changes the sign of a left-normal distance and preserves the
+  tangent distance. Checked positive and negative steps, failed
+  origin and record reservations, a cached reflection, qualified
+  dependencies and the exact coordinates on retry.
+- Both chord intersection and displacement exports distinguish an
+  exhausted scope from inadmissible evidence. A denied translation
+  also carries its resource failure. A strict export still declines
+  a qualified construction. The public probe returned the expected
+  blockers in all five refusal windows and passed seven controls.
+  The allocator test retries each failed replay. See the
+  [completed allocation windows](feature-tradeoffs.md#chord-displacement-replay-29-december-2026)
+  for the normal and tangent cases through strict export, replay,
+  exact comparison and drop.
+- Formatting, warning-denied Clippy for all Hypercurve targets
+  and selected csgrs targets, five all-feature library checks
+  and 22 doctests passed. The Linux all-feature unit selections
+  passed 250 distinct tests. The same 151 focused tests passed
+  with Linux defaults and on WASI. Both debug and optimized
+  downstream runs passed eight mixed modeling cases and 62
+  storage cases. Seven Hypercurve release suites passed
+  188 tests with 12 existing ignores.
+- Default and all-feature public and private Hypercurve Rustdoc
+  passed. Checked the rendered failure and selector descriptions.
+  The all-feature run checked 3,450 fields, 4,169 private pages
+  and 601 public pages. Raw hidden-item docs flagged 45 generated
+  `Eq::assert_fields_are_eq` methods. The annotated pages and
+  generated index passed separately. Verified 3,812 documented
+  registrations across three binaries. The scan found literal
+  documentation on all 1,275 block locals and 102,961 of 104,790
+  declarations. Another 1,826 used inner docs and three included a
+  README. Verified 115 integration digests and refreshed 35 interval
+  rows. Repository-wide manual review remains in progress.
+- On the revised build, replaying a reflection of (7,11) across
+  the y axis reached a 384-byte abort after the memo. Intersecting
+  (0,0)–(2,0) with (1,−1)–(1,1) survived refusals of the memo
+  and both chord records, then aborted on a 112-byte request.
+  Both probes used x86-64 Linux. Check the similarity and chord
+  pair owners separately. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against the archived probes. No new upstream run or full CI.
+
+Local evidence branch `rustdoc-displacements-20261229` at
+`011c8a51733461b1700dc7709a2ab9eb8761c6d7` retains `docs/evidence/2026-12-29-displacements`
+(97 files, 433,435 bytes, digest `e2efabf5706a1029601bc28539a4a8cb99d4b296063b5546a5ecbb006e4c5f10`).

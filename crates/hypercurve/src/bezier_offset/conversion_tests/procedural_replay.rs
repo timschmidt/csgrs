@@ -25,6 +25,7 @@ fn displaced(
         Real::zero(),
         policy,
     )
+    .unwrap()
 }
 
 /// Translate the eastward segment y=1 to y=3. When requested, retain

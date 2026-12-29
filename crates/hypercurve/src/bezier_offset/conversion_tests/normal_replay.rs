@@ -205,7 +205,8 @@ fn normal_images(
             Real::zero(),
             Real::zero(),
             &CurveContext::APPROXIMATE_512,
-        );
+        )
+        .unwrap();
         if reversed { end } else { start }
     })
     .into_unverified();
@@ -316,7 +317,8 @@ fn independent_reverse_keeps_signed_distance() {
                 Real::zero(),
                 Real::zero(),
                 &policy,
-            );
+            )
+            .unwrap();
             assert_eq!(
                 derived.same_point_evidence(&end.into(), &policy),
                 Classification::Decided(expected)
@@ -349,7 +351,8 @@ fn independent_reverse_keeps_coordinate_order() {
                 Real::zero(),
                 Real::zero(),
                 &policy,
-            );
+            )
+            .unwrap();
             for (axis, expected) in [(Axis2::X, x), (Axis2::Y, y)] {
                 assert_eq!(
                     decided_ok(
@@ -395,6 +398,7 @@ fn concentric_radius_replays_displacement() {
             Real::one(),
             &policy,
         )
+        .unwrap()
     })
     .into_unverified();
     assert_eq!(

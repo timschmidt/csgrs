@@ -269,7 +269,18 @@ fn pair_cache_and_translation_refuse_denied_work() {
                 UncertaintyReason::BudgetExhausted
             ))
         ));
-        assert!(pair.strict_support_endpoints().is_none());
+        assert!(matches!(
+            pair.strict_support_endpoints(),
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted
+            })
+        ));
+        assert!(matches!(
+            CurvePoint2::from(pair.clone()).definition(),
+            Err(crate::ExactCurveError::Blocked(blocker))
+                if blocker.operation() == crate::CurveOperation2::Evaluation
+                && blocker.reason() == UncertaintyReason::BudgetExhausted
+        ));
         assert!(matches!(
             pair.translated(&Real::one(), &Real::zero(), &policy),
             Ok(Classification::Uncertain(

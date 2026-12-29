@@ -14283,7 +14283,8 @@ fn nonrepresented_chord_selected_circle_corner_region(
             Real::zero(),
             Real::zero(),
             policy,
-        );
+        )
+        .unwrap();
     let previous = match crate::BezierAlgebraicChord2::try_new_from_certified_distinct_endpoints(
         CurvePoint2::from(parallel_start),
         CurvePoint2::from(parallel_end),

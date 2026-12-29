@@ -1257,7 +1257,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             structural.translation_x,
             structural.translation_y,
             policy,
-        );
+        )?;
         let mut frame = match point.recursive_projective_frame(policy)? {
             Classification::Decided(Some(frame)) => frame,
             Classification::Decided(None) => {

@@ -841,8 +841,8 @@ impl BezierAlgebraicChord2 {
         else {
             return None;
         };
-        (Arc::ptr_eq(&start.data, &end.data)
-            && Arc::ptr_eq(&start.data, &retained_start.data)
+        (triomphe::Arc::ptr_eq(&start.data, &end.data)
+            && triomphe::Arc::ptr_eq(&start.data, &retained_start.data)
             && start.data.source_point.is_none()
             && start.data.source.data.source.is_none()
             && start.at_end != end.at_end)
@@ -2252,7 +2252,7 @@ impl BezierAlgebraicChord2 {
                 at_end,
                 distance,
                 policy,
-            ),
+            )?,
         )))
     }
 
@@ -5464,7 +5464,7 @@ impl BezierAlgebraicChord2 {
                 point,
                 distance,
                 policy,
-            ),
+            )?,
         ))
     }
 
@@ -5500,7 +5500,7 @@ impl BezierAlgebraicChord2 {
                 point,
                 distance,
                 policy,
-            ),
+            )?,
         ))
     }
 
@@ -5559,7 +5559,7 @@ impl BezierAlgebraicChord2 {
             translation_x,
             translation_y,
             policy,
-        );
+        )?;
         Ok(Self {
             data: storage::share(BezierAlgebraicChordData2 {
                 start: CurvePoint2::from(start),

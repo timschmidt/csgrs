@@ -830,3 +830,81 @@ fn cached_chord_contact_reflection() {
         }
     }
 }
+
+/// Refuse the shared record, then the explicit contact. Transport a
+/// successful displacement through a shift and a reflection. The cached
+/// support alone cannot supply a missing origin or displacement record.
+#[test]
+fn chord_displacement_owner_retry() {
+    use crate::storage::interrupt_owner;
+    use crate::test_support::assert_same_point;
+    use BezierAlgebraicChordParallelData2 as Record;
+    use BezierAlgebraicChordParallelPoint2 as Displacement;
+
+    let source = horizontal(0, 2);
+    let reflection = reflect(0);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let pair =
+            || Displacement::new_pair(source.clone(), 5.into(), 2.into(), (-1).into(), &policy);
+        assert_eq!(
+            interrupt_owner::<Record, _>(0, None, pair),
+            Err(CurveError::StorageUnavailable)
+        );
+        let (a, b) = pair().unwrap();
+        assert_same_point(&a.into(), &pt!(2, 5).into(), &policy);
+        assert_same_point(&b.into(), &pt!(4, 5).into(), &policy);
+
+        let end = || Displacement::tangent_endpoint(source.clone(), true, (-1).into(), &policy);
+        assert_eq!(
+            interrupt_owner::<Record, _>(0, None, end),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_same_point(&end().unwrap().into(), &pt!(1, 1).into(), &policy);
+
+        for (normal, x, y) in [(true, 7, 16), (false, 12, 11)] {
+            let build = if normal {
+                Displacement::normal_displaced_point
+            } else {
+                Displacement::tangent_displaced_point
+            };
+            let contact = || build(source.clone(), pt!(7, 11).into(), 5.into(), &policy);
+            assert_eq!(
+                interrupt_owner::<CurvePoint2, _>(0, None, contact),
+                Err(CurveError::StorageUnavailable)
+            );
+            assert_eq!(
+                interrupt_owner::<Record, _>(0, None, contact),
+                Err(CurveError::StorageUnavailable)
+            );
+            let point = contact().unwrap();
+            let shift = || point.translated(&2.into(), &(-1).into(), &policy);
+            after_denial(|| {
+                assert_eq!(
+                    shift(),
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted,
+                    })
+                )
+            });
+            assert_eq!(
+                interrupt_owner::<Record, _>(0, None, shift),
+                Err(CurveError::StorageUnavailable)
+            );
+            let shifted = shift().unwrap();
+            let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
+            let mut mirror =
+                || shifted.transform_similarity_cached(&reflection, &policy, &mut cache);
+            assert_eq!(
+                interrupt_owner::<CurvePoint2, _>(0, None, &mut mirror),
+                Err(CurveError::StorageUnavailable)
+            );
+            assert_eq!(
+                interrupt_owner::<Record, _>(0, None, &mut mirror),
+                Err(CurveError::StorageUnavailable)
+            );
+            let image = CurvePoint2::from(decided_ok(mirror()));
+            assert_same_point(&image, &Point2::from_values(-x - 2, y - 1).into(), &policy);
+            assert_same_point(&point.into(), &Point2::from_values(x, y).into(), &policy);
+        }
+    }
+}

@@ -5934,7 +5934,7 @@ pub(crate) fn refuse_chord<T>(skip: usize, query: impl FnOnce() -> T) -> T {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordParallelPoint2 {
     /// Both ends share the frame, signed distance and derived caches.
-    data: Arc<BezierAlgebraicChordParallelData2>,
+    data: triomphe::Arc<BezierAlgebraicChordParallelData2>,
     /// Select the second chord endpoint. An explicit origin uses slot zero.
     at_end: bool,
 }
@@ -6083,7 +6083,7 @@ struct BezierAlgebraicChordParallelData2 {
     /// Optional arbitrary origin for a displaced interior/contact point.
     /// Endpoint pairs leave this empty and share one allocation selected by
     /// `at_end`, preserving their compact two-word handles.
-    source_point: Option<Arc<CurvePoint2>>,
+    source_point: Option<triomphe::Arc<CurvePoint2>>,
     /// Signed length along the chosen unit vector.
     distance: Real,
     /// Horizontal translation applied after the metric displacement.
@@ -6682,7 +6682,7 @@ impl PartialEq for BezierAlgebraicChordParallelPoint2 {
     /// optional point, distance, translation, direction and predicate policy.
     fn eq(&self, other: &Self) -> bool {
         self.at_end == other.at_end
-            && (Arc::ptr_eq(&self.data, &other.data)
+            && (triomphe::Arc::ptr_eq(&self.data, &other.data)
                 || (self.data.source == other.data.source
                     && self.data.source_point == other.data.source_point
                     && self.data.distance == other.data.distance
@@ -13054,7 +13054,7 @@ fn chord_parallel_support_source(
     else {
         return Ok(None);
     };
-    if !Arc::ptr_eq(&first.data, &second.data)
+    if !triomphe::Arc::ptr_eq(&first.data, &second.data)
         || first.at_end == second.at_end
         || first.data.source_point.is_some()
         || !admit_optional_projection(first.consume_policy(policy))?

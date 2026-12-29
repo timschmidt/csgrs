@@ -3293,3 +3293,45 @@ fn parallel_endpoint_selection_needs_no_storage() {
     assert!(start.coincides_with(&p(0, 0).into()).unwrap());
     assert!(end.coincides_with(&p(2, 1).into()).unwrap());
 }
+
+/// The (3,4) chord has unit left normal (−4/5,3/5). Deny the replay
+/// memo, the optional explicit origin and the displacement record in
+/// turn. The source and the selected endpoint must survive each failure.
+#[test]
+fn chord_displacement_replay_storage() {
+    use hypercurve::{
+        Curve2, CurveOperation2, CurvePointDefinition2, ExactCurveError, Point2,
+    };
+    let p = Point2::from_values;
+    let line = Curve2::try_line(p(0, 0).into(), p(3, 4).into()).unwrap();
+    for explicit in [false, true] {
+        let expected = if explicit { p(5, 13) } else { p(-2, 2) };
+        let definition = CurvePointDefinition2::ChordDisplacement {
+            source: line.clone(),
+            origin: explicit.then(|| p(7, 11).into()),
+            at_end: false,
+            distance: 5.into(),
+            translation: [2.into(), (-1).into()],
+            left_normal: true,
+        };
+        let warm = definition.clone().into_point().unwrap();
+        assert!(warm.coincides_with(&expected.clone().into()).unwrap());
+        let count = if explicit { 3 } else { 2 };
+        for skip in 0..count {
+            let input = definition.clone();
+            let (result, layout) =
+                test_allocation::try_refuse(None, skip, || input.into_point());
+            assert!(layout.is_some());
+            assert!(matches!(result, Err(ExactCurveError::Blocked(blocker))
+                if blocker.operation() == CurveOperation2::Construction
+                && blocker.reason() == UncertaintyReason::StorageUnavailable));
+            let retry = definition.clone().into_point().unwrap();
+            assert!(retry.coincides_with(&expected.clone().into()).unwrap());
+        }
+        let (result, layout) =
+            test_allocation::try_refuse(None, count, || definition.into_point());
+        assert!(layout.is_none());
+        let restored = result.unwrap().definition().unwrap().into_point().unwrap();
+        assert!(restored.coincides_with(&expected.into()).unwrap());
+    }
+}

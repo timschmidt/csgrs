@@ -2698,6 +2698,34 @@ impl BezierAlgebraicChordPairPoint2 {
     }
 }
 
+impl BezierAlgebraicChordParallelData2 {
+    /// Reserve one displacement and fresh proof caches. Both endpoint
+    /// selectors can share the record. A translation keeps any explicit
+    /// origin alive without copying its point or transporting old proofs.
+    pub(super) fn share(
+        source: BezierAlgebraicChord2,
+        source_point: Option<triomphe::Arc<CurvePoint2>>,
+        distance: Real,
+        [translation_x, translation_y]: [Real; 2],
+        direction: BezierAlgebraicChordUnitDisplacement2,
+        policy: &CurveContext,
+    ) -> CurveResult<triomphe::Arc<Self>> {
+        storage::share(Self {
+            source,
+            source_point,
+            distance,
+            translation_x,
+            translation_y,
+            direction,
+            policy: policy.retained_object_policy(),
+            recursive_points: OnceLock::new(),
+            selected_points: OnceLock::new(),
+            bounds: Mutex::default(),
+            joint_field: OnceLock::new(),
+        })
+    }
+}
+
 impl BezierAlgebraicChordParallelPoint2 {
     /// Admit the construction and its supporting chords in the current predicate pass.
     /// A permitted qualified dependency contributes to the caller's certainty receipt.
@@ -2714,112 +2742,96 @@ impl BezierAlgebraicChordParallelPoint2 {
 
     /// Retain both endpoints translated by the same signed left-normal
     /// distance and Cartesian shift. Share the construction and defer
-    /// normalization until a consumer needs the direction.
+    /// normalization until a consumer needs the direction. Refused storage
+    /// leaves neither endpoint published.
     pub(crate) fn new_pair(
         source: BezierAlgebraicChord2,
         distance: Real,
         translation_x: Real,
         translation_y: Real,
         policy: &CurveContext,
-    ) -> (Self, Self) {
-        let data = Arc::new(BezierAlgebraicChordParallelData2 {
+    ) -> CurveResult<(Self, Self)> {
+        let data = BezierAlgebraicChordParallelData2::share(
             source,
-            source_point: None,
+            None,
             distance,
-            translation_x,
-            translation_y,
-            direction: BezierAlgebraicChordUnitDisplacement2::LeftNormal,
-            policy: policy.retained_object_policy(),
-            recursive_points: OnceLock::new(),
-            selected_points: OnceLock::new(),
-            bounds: Mutex::default(),
-            joint_field: OnceLock::new(),
-        });
-        (
+            [translation_x, translation_y],
+            BezierAlgebraicChordUnitDisplacement2::LeftNormal,
+            policy,
+        )?;
+        Ok((
             Self {
                 data: data.clone(),
                 at_end: false,
             },
             Self { data, at_end: true },
-        )
+        ))
     }
 
     /// Select an endpoint and move along the chord tangent. Positive
     /// distances follow traversal even when the origin is the end.
+    /// A refused displacement owner leaves the source unchanged.
     pub(in crate::bezier_offset) fn tangent_endpoint(
         source: BezierAlgebraicChord2,
         at_end: bool,
         distance: Real,
         policy: &CurveContext,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicChordParallelData2 {
+    ) -> CurveResult<Self> {
+        Ok(Self {
+            data: BezierAlgebraicChordParallelData2::share(
                 source,
-                source_point: None,
+                None,
                 distance,
-                translation_x: Real::zero(),
-                translation_y: Real::zero(),
-                direction: BezierAlgebraicChordUnitDisplacement2::Tangent,
-                policy: policy.retained_object_policy(),
-                recursive_points: OnceLock::new(),
-                selected_points: OnceLock::new(),
-                bounds: Mutex::default(),
-                joint_field: OnceLock::new(),
-            }),
+                [Real::zero(), Real::zero()],
+                BezierAlgebraicChordUnitDisplacement2::Tangent,
+                policy,
+            )?,
             at_end,
-        }
+        })
     }
 
     /// Use the directed chord for its left normal and the supplied
     /// contact as the origin. The contact need not be an endpoint.
+    /// Refusal of either owner prevents publication.
     pub(in crate::bezier_offset) fn normal_displaced_point(
         source: BezierAlgebraicChord2,
         source_point: CurvePoint2,
         distance: Real,
         policy: &CurveContext,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicChordParallelData2 {
+    ) -> CurveResult<Self> {
+        Ok(Self {
+            data: BezierAlgebraicChordParallelData2::share(
                 source,
-                source_point: Some(Arc::new(source_point)),
+                Some(storage::share(source_point)?),
                 distance,
-                translation_x: Real::zero(),
-                translation_y: Real::zero(),
-                direction: BezierAlgebraicChordUnitDisplacement2::LeftNormal,
-                policy: policy.retained_object_policy(),
-                recursive_points: OnceLock::new(),
-                selected_points: OnceLock::new(),
-                bounds: Mutex::default(),
-                joint_field: OnceLock::new(),
-            }),
+                [Real::zero(), Real::zero()],
+                BezierAlgebraicChordUnitDisplacement2::LeftNormal,
+                policy,
+            )?,
             at_end: false,
-        }
+        })
     }
 
     /// Retain a signed tangent setback from an explicit point while
     /// keeping its coordinates independent of the direction field.
+    /// Refusal of either owner prevents publication.
     pub(in crate::bezier_offset) fn tangent_displaced_point(
         source: BezierAlgebraicChord2,
         source_point: CurvePoint2,
         distance: Real,
         policy: &CurveContext,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicChordParallelData2 {
+    ) -> CurveResult<Self> {
+        Ok(Self {
+            data: BezierAlgebraicChordParallelData2::share(
                 source,
-                source_point: Some(Arc::new(source_point)),
+                Some(storage::share(source_point)?),
                 distance,
-                translation_x: Real::zero(),
-                translation_y: Real::zero(),
-                direction: BezierAlgebraicChordUnitDisplacement2::Tangent,
-                policy: policy.retained_object_policy(),
-                recursive_points: OnceLock::new(),
-                selected_points: OnceLock::new(),
-                bounds: Mutex::default(),
-                joint_field: OnceLock::new(),
-            }),
+                [Real::zero(), Real::zero()],
+                BezierAlgebraicChordUnitDisplacement2::Tangent,
+                policy,
+            )?,
             at_end: false,
-        }
+        })
     }
 
     /// Returns the displacement origin when the retained displacement is
@@ -3255,14 +3267,14 @@ impl BezierAlgebraicChordParallelPoint2 {
 
     /// Recognize the same slot in one allocation without a geometric test.
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
-        self.at_end == other.at_end && Arc::ptr_eq(&self.data, &other.data)
+        self.at_end == other.at_end && triomphe::Arc::ptr_eq(&self.data, &other.data)
     }
 
     /// Match shared storage or identical displacement inputs including
     /// policy, ignoring the endpoint selector. Other constructions may
     /// still describe the same point.
     pub(in crate::bezier_offset) fn shares_carrier(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
             || (self.data.source == other.data.source
                 && self.data.source_point == other.data.source_point
                 && self.data.distance == other.data.distance
@@ -4510,36 +4522,35 @@ impl BezierAlgebraicChordParallelPoint2 {
     }
 
     /// Add to the world translation while retaining the origin, frame, and signed
-    /// distance. Incompatible construction evidence makes the translation fail.
+    /// distance. Incompatible evidence, denied work or a refused owner stops the translation.
     pub(in crate::bezier_offset) fn translated(
         &self,
         delta_x: &Real,
         delta_y: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        if !self.consume_policy(policy).is_decided() {
+        if !admit_optional_projection(self.consume_policy(policy))? {
             return Err(CurveError::IncompatiblePredicatePolicy);
         }
         Ok(Self {
-            data: Arc::new(BezierAlgebraicChordParallelData2 {
-                source: self.data.source.clone(),
-                source_point: self.data.source_point.clone(),
-                distance: self.data.distance.clone(),
-                translation_x: &self.data.translation_x + delta_x,
-                translation_y: &self.data.translation_y + delta_y,
-                direction: self.data.direction,
-                policy: policy.retained_object_policy(),
-                recursive_points: OnceLock::new(),
-                selected_points: OnceLock::new(),
-                bounds: Mutex::default(),
-                joint_field: OnceLock::new(),
-            }),
+            data: BezierAlgebraicChordParallelData2::share(
+                self.data.source.clone(),
+                self.data.source_point.clone(),
+                self.data.distance.clone(),
+                [
+                    &self.data.translation_x + delta_x,
+                    &self.data.translation_y + delta_y,
+                ],
+                self.data.direction,
+                policy,
+            )?,
             at_end: self.at_end,
         })
     }
 
     /// Transform the source and origin, scale the signed distance and reverse
-    /// the left-normal sign under reflection. Rebuild caches for the new frame.
+    /// the left-normal sign under reflection. Reserve the transformed origin and fresh
+    /// displacement caches before returning the new point.
     pub(in crate::bezier_offset) fn transform_similarity_cached<'a>(
         &self,
         transform: &'a Similarity2,
@@ -4556,26 +4567,27 @@ impl BezierAlgebraicChordParallelPoint2 {
         }
         let (translation_x, translation_y) = transform
             .transform_vector_coordinates(&self.data.translation_x, &self.data.translation_y);
+        let origin = self
+            .data
+            .source_point
+            .as_deref()
+            .map(|point| {
+                storage::share(CurvePoint2::from(BezierSimilarityPoint2::new(
+                    point.clone(),
+                    transform.clone(),
+                    policy,
+                )))
+            })
+            .transpose()?;
         Ok(Classification::Decided(Self {
-            data: Arc::new(BezierAlgebraicChordParallelData2 {
+            data: BezierAlgebraicChordParallelData2::share(
                 source,
-                source_point: self.data.source_point.as_ref().map(|point| {
-                    Arc::new(CurvePoint2::from(BezierSimilarityPoint2::new(
-                        point.as_ref().clone(),
-                        transform.clone(),
-                        policy,
-                    )))
-                }),
+                origin,
                 distance,
-                translation_x,
-                translation_y,
-                direction: self.data.direction,
-                policy: policy.retained_object_policy(),
-                recursive_points: OnceLock::new(),
-                selected_points: OnceLock::new(),
-                bounds: Mutex::default(),
-                joint_field: OnceLock::new(),
-            }),
+                [translation_x, translation_y],
+                self.data.direction,
+                policy,
+            )?,
             at_end: self.at_end,
         }))
     }

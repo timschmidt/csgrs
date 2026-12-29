@@ -223,12 +223,15 @@ fn strict_radius_filter() {
     let policy = CurveContext::APPROXIMATE_512;
     let (data, chord, _) = normal_replay::normal_cut(false);
     let circle = data.semicircle_carrier();
-    let point = CurvePoint2::from(BezierAlgebraicChordParallelPoint2::normal_displaced_point(
-        chord.clone(),
-        chord.start().clone(),
-        Real::one() + terminally_unresolved_zero(),
-        &CurveContext::STRICT,
-    ));
+    let point = CurvePoint2::from(
+        BezierAlgebraicChordParallelPoint2::normal_displaced_point(
+            chord.clone(),
+            chord.start().clone(),
+            Real::one() + terminally_unresolved_zero(),
+            &CurveContext::STRICT,
+        )
+        .unwrap(),
+    );
     let filter = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         circle.strict_point_incidence_sign(&point, &policy)
     });
@@ -253,12 +256,15 @@ fn qualified_normal_filter() {
     let circle = data.semicircle_carrier();
     let point = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();
-        CurvePoint2::from(BezierAlgebraicChordParallelPoint2::normal_displaced_point(
-            chord.clone(),
-            chord.start().clone(),
-            Real::one(),
-            &policy,
-        ))
+        CurvePoint2::from(
+            BezierAlgebraicChordParallelPoint2::normal_displaced_point(
+                chord.clone(),
+                chord.start().clone(),
+                Real::one(),
+                &policy,
+            )
+            .unwrap(),
+        )
     })
     .into_unverified();
     assert_eq!(

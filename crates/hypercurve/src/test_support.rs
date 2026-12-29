@@ -62,7 +62,8 @@ pub(crate) fn displaced_point(
         Real::zero(),
         Real::zero(),
         policy,
-    );
+    )
+    .unwrap();
     image.into()
 }
 

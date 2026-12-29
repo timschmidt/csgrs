@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Chord displacement replay (29 December 2026)
+
+Keep the [checked displacement and explicit origin](rustdoc-audit.md#chord-displacement-replay-29-december-2026).
+On `bde775e30` refusing either record aborted replay. On x86-64
+Linux the displacement request fell from 320 to 312 bytes and the
+optional origin from 32 to 24. Endpoint pairs still share one record.
+Translation shares the explicit origin. A reflected point needs a
+new origin and a new record.
+
+Each row covers 128 warm debug runs through drop. The input chord
+runs from (0,0) to (3,4). Move five units along the selected direction,
+then add (2,−1). Each run reconstructs the point, exports it, replays
+it and checks both images against the expected coordinates.
+
+| Direction and origin | Expected | Requested bytes | Peak additional live bytes |
+| --- | --- | ---: | ---: |
+| Left normal from start | (−2,2) | 8,973,312 → 8,971,264 | 14,816 → 14,800 |
+| Left normal from (7,11) | (5,13) | 10,243,072 → 10,238,976 | 14,880 → 14,848 |
+| Tangent from start | (5,3) | 8,854,528 → 8,852,480 | 14,352 → 14,336 |
+| Tangent from (7,11) | (12,14) | 10,124,288 → 10,120,192 | 14,416 → 14,384 |
+
+Both policies retained certified results, matching dispatch summaries
+and the same allocation counts. Net live bytes were zero. Recheck
+after changes to the similarity or point owners. These measurements
+establish no timing, stack or binary size bound.
+
 ### Retained curve owners (29 December 2026)
 
 Keep the [shared fragment and endpoint slots](rustdoc-audit.md#retained-curve-owners-29-december-2026).

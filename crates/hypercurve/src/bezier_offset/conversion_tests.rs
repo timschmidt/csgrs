@@ -29661,7 +29661,8 @@ fn recursive_test_point(point: &Point2, policy: &CurveContext) -> CurvePoint2 {
         Real::zero(),
         Real::zero(),
         policy,
-    );
+    )
+    .unwrap();
     let point = CurvePoint2::from(point);
     assert!(point.coordinates().is_none());
     point
@@ -29785,7 +29786,8 @@ fn recursive_incidence_preserves_selected_point_fields() {
                     Real::zero(),
                     Real::zero(),
                     &policy,
-                );
+                )
+                .unwrap();
                 let point = CurvePoint2::from(point);
                 assert!(point.coordinates().is_none());
                 assert_eq!(

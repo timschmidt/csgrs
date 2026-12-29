@@ -259,7 +259,8 @@ fn cardinal_displacements_retain_the_imported_weight_sign() {
                     Real::zero(),
                     Real::zero(),
                     &policy,
-                );
+                )
+                .unwrap();
                 let points = [CurvePoint2::from(start), CurvePoint2::from(end)];
                 let raw = decided(
                     recursive_projective_evidence_points(&[&points[0], &points[1]], &policy)

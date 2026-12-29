@@ -33,6 +33,7 @@ fn horizontal_offset(
             Real::zero(),
             &policy,
         )
+        .unwrap()
     })
     .into_unverified()
 }
@@ -278,7 +279,8 @@ fn displacement_keeps_trimmed_origin() {
                     Real::zero(),
                     Real::zero(),
                     &policy,
-                );
+                )
+                .unwrap();
                 let (trimmed, shared) = if reversed { (b, a) } else { (a, b) };
                 assert_eq!(
                     trimmed.source_direction_endpoints(&policy)[usize::from(reversed)],

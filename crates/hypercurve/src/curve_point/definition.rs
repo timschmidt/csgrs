@@ -181,7 +181,9 @@ impl CurvePoint2 {
     /// source view of a mapped polynomial point or chord displacement. Scalar internals and
     /// other shared owners can allocate separately.
     /// [`CurvePointDefinition2::into_point`] checks
-    /// the guards and selectors when reconstructing the point.
+    /// the guards and selectors when reconstructing the point. Chord
+    /// intersections and displacements propagate exhausted work as
+    /// [`UncertaintyReason::BudgetExhausted`].
     pub fn definition(&self) -> ExactCurveResult<CurvePointDefinition2> {
         let blocked = || {
             let family = match &self.0 {
@@ -280,7 +282,16 @@ impl CurvePoint2 {
                 })
             }
             CurvePointData2::AlgebraicChordPair(point) => {
-                let [first, second] = point.strict_support_endpoints().ok_or_else(blocked)?;
+                let [first, second] = point
+                    .strict_support_endpoints()
+                    .map_err(|cause| {
+                        ExactCurveError::invalid(
+                            CurveOperation2::Evaluation,
+                            CurveFamily2::Line,
+                            cause,
+                        )
+                    })?
+                    .ok_or_else(blocked)?;
                 Ok(CurvePointDefinition2::SupportingLineIntersection { first, second })
             }
             CurvePointData2::AlgebraicChordParallel(point) => point
@@ -310,7 +321,8 @@ impl CurvePointDefinition2 {
     /// for a nonzero normal displacement, and tests uniqueness for a line
     /// intersection. Stored root counts cannot supply those proofs.
     /// Refusing a source table, isolated parameter equation, selected
-    /// coefficient row, polynomial point owner, joint recipe owner
+    /// coefficient row, polynomial point owner, joint recipe owner,
+    /// chord displacement record, explicit displacement origin
     /// or query fiber output list blocks reconstruction
     /// with [`UncertaintyReason::StorageUnavailable`]. Interrupted parameter
     /// transfer reports [`UncertaintyReason::BudgetExhausted`]. Retain a

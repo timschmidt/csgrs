@@ -33,6 +33,7 @@ fn chord_point_queries_consume_retained_construction() {
                     0.into(),
                     policy,
                 )
+                .unwrap()
                 .0,
             ),
         ]
@@ -150,6 +151,13 @@ fn displacement_replay_respects_explicit_origin() {
     };
     for origin in [None, Some(Point2::from_values(7, 11).into())] {
         let first = replay(origin.clone(), false);
+        crate::test_support::after_denial(|| {
+            assert!(matches!(first.definition(),
+                Err(crate::ExactCurveError::Blocked(blocker))
+                    if blocker.operation() == crate::CurveOperation2::Evaluation
+                    && blocker.reason() == crate::UncertaintyReason::BudgetExhausted
+            ));
+        });
         crate::test_support::assert_storage_blocker(
             crate::storage::interrupt_owner::<crate::curve::CurveRestrictedCarrier2, _>(
                 0,
@@ -219,6 +227,7 @@ fn chord_displacement_replay_preserves_policy_barriers() {
                 0.into(),
                 policy,
             )
+            .unwrap()
             .0;
             Ok::<_, CurveError>((chord, point))
         })

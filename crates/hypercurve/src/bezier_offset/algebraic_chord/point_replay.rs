@@ -5,16 +5,18 @@ use super::*;
 impl BezierAlgebraicChordPairPoint2 {
     /// Replay needs only the two nonzero supporting lines. Stored side and
     /// anchor-order certificates must be established again by the consumer.
-    pub(crate) fn strict_support_endpoints(&self) -> Option<[[CurvePoint2; 2]; 2]> {
-        self.consume_policy(&CurveContext::STRICT)
-            .is_decided()
-            .then(|| {
+    /// Work refusal propagates separately from incompatible evidence.
+    pub(crate) fn strict_support_endpoints(&self) -> CurveResult<Option<[[CurvePoint2; 2]; 2]>> {
+        Ok(
+            admit_optional_projection(self.consume_policy(&CurveContext::STRICT))?.then(|| {
                 [&self.data.first, &self.data.second].map(|line| {
                     let support = line.retained_support();
                     [support.start().clone(), support.end().clone()]
                 })
-            })
+            }),
+        )
     }
+
     /// Identify a shared immutable intersection record during graph traversal.
     /// Independently constructed intersections can describe the same point.
     pub(crate) fn replay_storage_key(&self) -> *const () {
@@ -25,12 +27,12 @@ impl BezierAlgebraicChordPairPoint2 {
 impl BezierAlgebraicChordParallelPoint2 {
     /// Export the directed source, origin and signed metric displacement for strict replay.
     /// The selected coordinates and their caches are rebuilt from this definition.
-    /// Incompatible evidence has no strict definition. A refused source
-    /// owner propagates separately so a caller can retry.
+    /// Incompatible evidence has no strict definition. Denied work or a refused
+    /// source owner propagates separately so a caller can retry.
     pub(crate) fn strict_definition(
         &self,
     ) -> crate::CurveResult<Option<crate::CurvePointDefinition2>> {
-        if !self.consume_policy(&CurveContext::STRICT).is_decided() {
+        if !admit_optional_projection(self.consume_policy(&CurveContext::STRICT))? {
             return Ok(None);
         }
         Ok(Some(crate::CurvePointDefinition2::ChordDisplacement {
@@ -49,6 +51,7 @@ impl BezierAlgebraicChordParallelPoint2 {
     /// Accept a directed chord or construct one from a native line. An explicit
     /// origin overrides either endpoint selection. Reject an incompatible source
     /// policy and propagate uncertainty when line nondegeneracy needs a proof.
+    /// A refused explicit origin or displacement record blocks replay.
     pub(crate) fn from_replay_definition(
         source: crate::Curve2,
         origin: Option<CurvePoint2>,
@@ -76,31 +79,26 @@ impl BezierAlgebraicChordParallelPoint2 {
         };
         source.validate_policy(policy)?;
         let at_end = origin.is_none() && at_end;
-        let [translation_x, translation_y] = translation;
+        let direction = if left_normal {
+            BezierAlgebraicChordUnitDisplacement2::LeftNormal
+        } else {
+            BezierAlgebraicChordUnitDisplacement2::Tangent
+        };
         Ok(Classification::Decided(Self {
-            data: Arc::new(BezierAlgebraicChordParallelData2 {
+            data: BezierAlgebraicChordParallelData2::share(
                 source,
-                source_point: origin.map(Arc::new),
+                origin.map(storage::share).transpose()?,
                 distance,
-                translation_x,
-                translation_y,
-                direction: if left_normal {
-                    BezierAlgebraicChordUnitDisplacement2::LeftNormal
-                } else {
-                    BezierAlgebraicChordUnitDisplacement2::Tangent
-                },
-                policy: policy.retained_object_policy(),
-                recursive_points: OnceLock::new(),
-                selected_points: OnceLock::new(),
-                bounds: Mutex::default(),
-                joint_field: OnceLock::new(),
-            }),
+                translation,
+                direction,
+                policy,
+            )?,
             at_end,
         }))
     }
     /// Graph identity includes the selected endpoint of a live shared recipe.
     pub(crate) fn replay_storage_key(&self) -> (bool, *const ()) {
-        (self.at_end, Arc::as_ptr(&self.data).cast())
+        (self.at_end, triomphe::Arc::as_ptr(&self.data).cast())
     }
 
     /// Resolve an endpoint reference from the native graph. A recipe with an
@@ -108,7 +106,7 @@ impl BezierAlgebraicChordParallelPoint2 {
     #[cfg(feature = "svg")]
     pub(crate) fn replay_endpoint(&self, at_end: bool) -> Self {
         Self {
-            data: Arc::clone(&self.data),
+            data: triomphe::Arc::clone(&self.data),
             at_end: self.data.source_point.is_none() && at_end,
         }
     }
