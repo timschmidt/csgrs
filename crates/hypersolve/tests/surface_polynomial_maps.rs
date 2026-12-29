@@ -141,7 +141,11 @@ fn homogeneous_field_evaluation_preserves_degree_and_shared_denominator() {
         value.exact_real_value_with_retained_witnesses(),
         Some(Real::from(61))
     );
-    assert!(evaluate_bivariate_homogeneous_polynomial(&p, &x, &y, &w, 1).is_none());
+    assert!(
+        evaluate_bivariate_homogeneous_polynomial(&p, &x, &y, &w, 1).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
     // Homogeneous evaluation at infinity keeps the leading terms 3XY + 2Y².
     let at_infinity = field.constant(Real::zero()).unwrap();
     let leading = evaluate_bivariate_homogeneous_polynomial(&p, &x, &y, &at_infinity, 2).unwrap();

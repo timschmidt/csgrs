@@ -225,7 +225,10 @@ fn recursive_row_combine() {
     for subtract in [false, true] {
         let combine =
             || recursive_quadratic_polynomial_combine(std::slice::from_ref(&unit), &row, subtract);
-        assert!(refuse_row::<RecursiveQuadraticValue, _>(row.len(), combine).is_none());
+        assert!(
+            refuse_row::<RecursiveQuadraticValue, _>(row.len(), combine)
+                .is_err_and(|reason| reason == UncertaintyReason::StorageUnavailable)
+        );
         let result = combine().unwrap();
         assert_eq!(result.len(), row.len());
         let sign = if subtract { -1 } else { 1 };
@@ -254,7 +257,10 @@ fn recursive_row_product() {
         (6, 6, &[1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1]),
     ] {
         let multiply = || recursive_quadratic_polynomial_multiply(&input[..left], &input[..right]);
-        assert!(refuse_row::<RecursiveQuadraticValue, _>(expected.len(), multiply).is_none());
+        assert!(
+            refuse_row::<RecursiveQuadraticValue, _>(expected.len(), multiply)
+                .is_err_and(|reason| reason == UncertaintyReason::StorageUnavailable)
+        );
         let product = multiply().unwrap();
         assert_eq!(product.len(), expected.len());
         for (coefficient, &expected) in product.iter().zip(expected) {
@@ -276,7 +282,10 @@ fn recursive_row_scale() {
     let unit = field.constant(1.into()).unwrap();
     for row in [&input[..4], &input[..]] {
         let scale = || recursive_quadratic_polynomial_scale(row, &unit);
-        assert!(refuse_row::<RecursiveQuadraticValue, _>(row.len(), scale).is_none());
+        assert!(
+            refuse_row::<RecursiveQuadraticValue, _>(row.len(), scale)
+                .is_err_and(|reason| reason == UncertaintyReason::StorageUnavailable)
+        );
         let scaled = scale().unwrap();
         assert_eq!(scaled.len(), row.len());
         assert!(scaled.iter().zip(row).all(|(a, b)| a.shares_storage(b)));
@@ -295,14 +304,21 @@ fn recursive_row_substitution() {
     let p = hypersolve::BivariatePolynomial::new(vec![vec![], vec![Real::from(3)]]);
     let compose = || compose_bivariate_homogeneous_polynomial(&p, &x, unit, unit, 1);
     for skip in 0..3 {
-        assert!(refuse_matching_row::<Vec<RecursiveQuadraticValue>, _>(2, skip, compose).is_none());
+        assert!(
+            refuse_matching_row::<Vec<RecursiveQuadraticValue>, _>(2, skip, compose)
+                .is_err_and(|reason| reason == UncertaintyReason::StorageUnavailable)
+        );
     }
     for skip in 0..6 {
-        assert!(refuse_matching_row::<RecursiveQuadraticValue, _>(1, skip, compose).is_none());
+        assert!(
+            refuse_matching_row::<RecursiveQuadraticValue, _>(1, skip, compose)
+                .is_err_and(|reason| reason == UncertaintyReason::StorageUnavailable)
+        );
     }
     for skip in 0..4 {
         assert!(
-            refuse_matching_row::<RecursiveQuadraticValue, _>(x.len(), skip, compose).is_none()
+            refuse_matching_row::<RecursiveQuadraticValue, _>(x.len(), skip, compose)
+                .is_err_and(|reason| reason == UncertaintyReason::StorageUnavailable)
         );
     }
     let result = compose().unwrap();
@@ -326,14 +342,244 @@ fn recursive_row_projection() {
     let generator = support::decided(extension.extension_generator()).unwrap();
     let row = vec![generator; 11];
     for skip in 0..4 {
-        let values = row.clone();
         let result = refuse_matching_row::<RecursiveQuadraticValue, _>(row.len(), skip, || {
-            recursive_quadratic_polynomial_projection(values)
+            recursive_quadratic_polynomial_projection(&row)
         });
-        assert!(result.is_none());
+        assert!(result.is_err_and(|reason| reason == UncertaintyReason::StorageUnavailable));
     }
-    let (field, projected) = recursive_quadratic_polynomial_projection(row).unwrap();
+    let (field, projected) = recursive_quadratic_polynomial_projection(&row).unwrap();
     assert!(RecursiveQuadraticField::Base(field).same_field(&base));
     assert_eq!(projected.dimensions(), &[11]);
     assert_eq!(projected.coefficients(), vec![Real::one(); 11]);
+}
+
+/// Packing 3 − 2t + t² over a source-free base must poll work even
+/// though no radical needs eliminating. Cancel both before descent and
+/// during the last coefficient allocation, then reuse the same handles.
+#[test]
+fn recursive_projection_stops_before_publication() {
+    use hypersolve::recursive_quadratic_field::recursive_quadratic_polynomial_projection as project;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let field = native();
+    let row: Vec<_> = ints(&[3, -2, 1])
+        .into_iter()
+        .map(|c| field.constant(c).unwrap())
+        .collect();
+    let check = || {
+        let (base, p) = project(&row).unwrap();
+        assert!(RecursiveQuadraticField::Base(base).same_field(&field));
+        assert_eq!(p.dimensions(), &[3]);
+        assert_eq!(p.coefficients(), ints(&[3, -2, 1]));
+    };
+    check();
+    assert_eq!(
+        refuse_row::<Real, _>(3, || project(&row)).unwrap_err(),
+        UncertaintyReason::StorageUnavailable
+    );
+    for late in [false, true] {
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            if late {
+                WATCH.set(Some(Layout::array::<Real>(3).unwrap()));
+                CANCEL_ON_WATCH.set(Some(token.clone()));
+            } else {
+                token.cancel();
+            }
+            let result = project(&row);
+            assert!(WATCH.take().is_none());
+            assert!(CANCEL_ON_WATCH.take().is_none());
+            assert_eq!(result.unwrap_err(), UncertaintyReason::BudgetExhausted);
+            assert_eq!(
+                row[0].scale(&Real::one()).unwrap_err(),
+                UncertaintyReason::BudgetExhausted
+            );
+            assert_eq!(
+                field.lift(&row[0]).unwrap_err(),
+                UncertaintyReason::BudgetExhausted
+            );
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        check();
+    }
+}
+
+/// The mixed extension row t − √2 descends to t² − 2. Refuse
+/// the two convolution rows and the scaled and subtracted rows
+/// individually. A retry keeps both conjugates for sheet replay.
+#[test]
+fn recursive_mixed_norm_rows() {
+    use hypersolve::recursive_quadratic_field::recursive_quadratic_polynomial_projection as project;
+    let base = native();
+    let field = base.extension(base.constant(2.into()).unwrap()).unwrap();
+    let g = support::decided(field.extension_generator()).unwrap();
+    let row = [
+        g.scale(&Real::from(-1)).unwrap(),
+        field.constant(Real::one()).unwrap(),
+    ];
+    for skip in 0..4 {
+        assert_eq!(
+            refuse_matching_row::<RecursiveQuadraticValue, _>(3, skip, || project(&row))
+                .unwrap_err(),
+            UncertaintyReason::StorageUnavailable
+        );
+    }
+    let (owner, norm) = project(&row).unwrap();
+    assert!(RecursiveQuadraticField::Base(owner).same_field(&base));
+    assert_eq!(norm.dimensions(), &[3]);
+    assert_eq!(norm.coefficients(), ints(&[-2, 0, 1]));
+}
+
+/// The conjugates of 1 + √2 + √3 satisfy ((t−1)² − 5)² = 24.
+/// Check each prefix of the tower and sign the constant coefficient in
+/// its original field. Neither policy needs an approximate terminal.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn recursive_projection_retains_sign_dispatch() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::recursive_quadratic_field::recursive_quadratic_polynomial_projection;
+    for mode in [support::Mode::Strict, support::Mode::Approximate] {
+        for (depth, expected, products, zeros, nonzeros) in [
+            (0, &[-1, 1][..], 0, 6, 4),
+            (1, &[-1, -2, 1][..], 5, 9, 7),
+            (2, &[-8, 16, -4, -4, 1][..], 21, 19, 10),
+        ] {
+            let policy = Context::new(mode, support::Authority::Defer, false);
+            let base = native();
+            let mut field = base.clone();
+            let mut sum = field.constant(Real::one()).unwrap();
+            for &radicand in &[2, 3][..depth] {
+                field = field
+                    .extension(field.constant(radicand.into()).unwrap())
+                    .unwrap();
+                let root = support::decided(field.extension_generator()).unwrap();
+                sum = field.lift(&sum).unwrap().add(&root).unwrap();
+            }
+            let row = [
+                sum.scale(&Real::from(-1)).unwrap(),
+                field.constant(Real::one()).unwrap(),
+            ];
+            dispatch_trace::reset();
+            let ((owner, norm), sign) = dispatch_trace::with_recording(|| {
+                (
+                    recursive_quadratic_polynomial_projection(&row).unwrap(),
+                    support::decided(row[0].sign(&policy).unwrap()),
+                )
+            });
+            let trace = dispatch_trace::take_trace();
+            assert!(RecursiveQuadraticField::Base(owner).same_field(&base));
+            assert_eq!(norm.dimensions(), &[expected.len()]);
+            assert_eq!(norm.coefficients(), ints(expected));
+            assert_eq!(sign, RealSign::Negative);
+            assert_eq!(policy.policy.observed.get(), 0);
+            assert_eq!(trace.path_count("real", "mul", "exact-rational"), products);
+            assert_eq!(trace.path_count("real", "zero_status", "zero-scale"), zeros);
+            assert_eq!(
+                trace.path_count("real", "zero_status", "symbolic-nonzero-scale"),
+                nonzeros
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                2
+            );
+        }
+    }
+}
+
+/// Only an incompatible generator may decline an image. A refused
+/// coefficient copy or a stopped scope must survive a foreign-base map.
+#[test]
+fn recursive_embedding_preserves_refusals() {
+    use hypersolve::recursive_quadratic_field::optional_recursive_image;
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    let source = native();
+    let target = native();
+    let source = source
+        .extension(source.constant(2.into()).unwrap())
+        .unwrap();
+    let target = target
+        .extension(target.constant(2.into()).unwrap())
+        .unwrap();
+    let root = support::decided(source.extension_generator()).unwrap();
+    let map = || source.extension_embeddings_to_equivalent_tower(&target);
+    let (_, pairs) = map().unwrap();
+    assert!(matches!(
+        optional_recursive_image(target.embed_value(&root, &[])),
+        Classification::Decided(None)
+    ));
+    let transport = || target.embed_value(&root, &pairs);
+    let refusal = refuse_row::<Real, _>(1, transport);
+    assert!(matches!(
+        optional_recursive_image(refusal),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        assert!(matches!(map(), Err(UncertaintyReason::BudgetExhausted)));
+        assert_eq!(transport().unwrap_err(), UncertaintyReason::BudgetExhausted);
+    });
+    assert!(stopped.result.is_err());
+    let mapped = transport().unwrap();
+    assert!(mapped.field().same_field(&target));
+    let policy = Context::strict();
+    assert_eq!(
+        support::decided(mapped.sign(&policy).unwrap()),
+        RealSign::Positive
+    );
+    let residual = mapped
+        .square()
+        .unwrap()
+        .subtract(&target.constant(2.into()).unwrap())
+        .unwrap();
+    assert_eq!(
+        support::decided(residual.sign(&policy).unwrap()),
+        RealSign::Zero
+    );
+}
+
+/// Replay 3/(−2) through a native denominator reference. Refuse
+/// the last singleton coefficient row of each sign reversal. On
+/// retry the selected value must still solve 2x + 3 = 0.
+#[test]
+fn recursive_replay_negative_denominator_storage() {
+    use hypersolve::selected_polynomial_field::SelectedPolynomialDefinitionNode as Node;
+    let field = SelectedPolynomialField::from_recursive(native());
+    let values = [
+        field.constant((-2).into()).unwrap(),
+        field.constant(3.into()).unwrap(),
+    ];
+    let mut graph = SelectedPolynomialDefinition::from_values(&values, 100).unwrap();
+    let Node::NativeValue {
+        numerator: minus_two,
+        ..
+    } = graph.nodes[graph.roots[0]]
+    else {
+        panic!("native negative integer")
+    };
+    let Node::NativeValue { denominator, .. } = &mut graph.nodes[graph.roots[1]] else {
+        panic!("native quotient")
+    };
+    *denominator = minus_two;
+    for mode in [support::Mode::Strict, support::Mode::Approximate] {
+        let policy = Context::new(mode, support::Authority::Defer, false);
+        let replay = || graph.replay(100, &policy);
+        for later in [0, 4] {
+            let refusal = refuse_row_from_end::<Real, _>(1, later, replay);
+            assert!(matches!(
+                refusal.unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        }
+        let values = support::decided(replay().unwrap());
+        assert_eq!(values.len(), 2);
+        check(&values[0], -2, &policy);
+        check(&values[1].scale(&2.into()).unwrap(), -3, &policy);
+        assert_eq!(policy.policy.observed.get(), 0);
+    }
 }

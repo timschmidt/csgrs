@@ -234,19 +234,13 @@ impl BezierAlgebraicCuspSemicircle2 {
                 for (coordinate, expected) in
                     [(&frame.center.x, center.x()), (&frame.center.y, center.y())]
                 {
-                    let difference = coordinate
-                        .subtract(&frame.center.denominator.scale(expected).ok_or_else(|| {
-                            CurveError::Topology(
-                                "a recursive supporting-circle center exceeded its field budget"
-                                    .into(),
-                            )
-                        })?)
-                        .ok_or_else(|| {
-                            CurveError::Topology(
-                                "a recursive supporting-circle center crossed retained fields"
-                                    .into(),
-                            )
-                        })?;
+                    let difference = decided!(
+                        Classification::from(coordinate.subtract(&decided!(
+                            Classification::from(frame.center.denominator.scale(expected)),
+                            Ok
+                        ))),
+                        Ok
+                    );
                     if difference.is_structurally_zero() {
                         continue;
                     }

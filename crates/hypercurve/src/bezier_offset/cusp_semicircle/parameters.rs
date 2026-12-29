@@ -568,7 +568,6 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         // zero radical rows remain to be allocated for a rational.
         let rational = |polynomial: &BivariatePolynomial| {
             recursive_quadratic_rational_value(base, dense(polynomial)?)
-                .ok_or(UncertaintyReason::StorageUnavailable)
         };
         let value = |expression: &BezierAlgebraicCuspTwoTermExpression2| {
             recursive_quadratic_pair_value(
@@ -644,7 +643,6 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         };
         let rational = |polynomial: &TrivariatePolynomial| {
             recursive_quadratic_rational_value(base, dense(polynomial)?)
-                .ok_or(UncertaintyReason::StorageUnavailable)
         };
         let value = |expression: &SquareRootExpression<TrivariatePolynomial>| {
             recursive_quadratic_pair_value(
@@ -771,7 +769,6 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         };
         let rational = |polynomial: &TrivariatePolynomial| {
             recursive_quadratic_rational_value(&base, dense(polynomial)?)
-                .ok_or(UncertaintyReason::StorageUnavailable)
         };
         let nested = |expression: &NestedChordExpression<TrivariatePolynomial>| {
             let retained = speed_value(&expression.retained)?;
@@ -781,18 +778,14 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             field
                 .element(
                     retained,
-                    speed_value(&expression.candidate)?
-                        .scale(&Real::from(contact.branch))
-                        .ok_or(UncertaintyReason::StorageUnavailable)?,
+                    speed_value(&expression.candidate)?.scale(&Real::from(contact.branch))?,
                 )
                 .ok_or(UncertaintyReason::Unsupported)
         };
         // Both values are in this tower's own base. Lifting them
         // can only fail while constructing the zero coefficients.
         let frame = (|| {
-            let denominator = field
-                .lift(&rational(&system.common_denominator)?)
-                .ok_or(UncertaintyReason::StorageUnavailable)?;
+            let denominator = field.lift(&rational(&system.common_denominator)?)?;
             Ok(BezierRecursiveQuadraticChordContactFrame2 {
                 field: field.clone(),
                 point: BezierRecursiveQuadraticProjectivePoint2 {
@@ -801,12 +794,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                     denominator: denominator.clone(),
                 },
                 center: BezierRecursiveQuadraticProjectivePoint2 {
-                    x: field
-                        .lift(&rational(&system.center_x)?)
-                        .ok_or(UncertaintyReason::StorageUnavailable)?,
-                    y: field
-                        .lift(&rational(&system.center_y)?)
-                        .ok_or(UncertaintyReason::StorageUnavailable)?,
+                    x: field.lift(&rational(&system.center_x)?)?,
+                    y: field.lift(&rational(&system.center_y)?)?,
                     denominator,
                 },
             })
@@ -922,7 +911,6 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         };
         let rational = |polynomial: &DenseTensorPolynomial| {
             recursive_quadratic_rational_value(&base, dense(polynomial)?)
-                .ok_or(UncertaintyReason::StorageUnavailable)
         };
         let nested = |expression: &NestedChordExpression<DenseTensorPolynomial>| {
             let retained = pair_value(&expression.retained)?;
@@ -932,18 +920,14 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             field
                 .element(
                     retained,
-                    pair_value(&expression.candidate)?
-                        .scale(&Real::from(contact.branch))
-                        .ok_or(UncertaintyReason::StorageUnavailable)?,
+                    pair_value(&expression.candidate)?.scale(&Real::from(contact.branch))?,
                 )
                 .ok_or(UncertaintyReason::Unsupported)
         };
         // Both values are in this tower's own base. Lifting them
         // can only fail while constructing the zero coefficients.
         let frame = (|| {
-            let denominator = field
-                .lift(&rational(&system.common_denominator)?)
-                .ok_or(UncertaintyReason::StorageUnavailable)?;
+            let denominator = field.lift(&rational(&system.common_denominator)?)?;
             Ok(BezierRecursiveQuadraticChordContactFrame2 {
                 field: field.clone(),
                 point: BezierRecursiveQuadraticProjectivePoint2 {
@@ -952,12 +936,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                     denominator: denominator.clone(),
                 },
                 center: BezierRecursiveQuadraticProjectivePoint2 {
-                    x: field
-                        .lift(&pair_value(&system.center_x)?)
-                        .ok_or(UncertaintyReason::StorageUnavailable)?,
-                    y: field
-                        .lift(&pair_value(&system.center_y)?)
-                        .ok_or(UncertaintyReason::StorageUnavailable)?,
+                    x: field.lift(&pair_value(&system.center_x)?)?,
+                    y: field.lift(&pair_value(&system.center_y)?)?,
                     denominator,
                 },
             })
@@ -1040,32 +1020,39 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         };
         let sources = base.sources();
         let coordinate = |source: &AlgebraicRootRepresentation| {
-            let axis = sources.iter().position(|candidate| candidate == source)?;
+            let axis = sources
+                .iter()
+                .position(|candidate| candidate == source)
+                .ok_or(UncertaintyReason::Unsupported)?;
             recursive_quadratic_rational_value(
                 base,
                 DenseTensorPolynomial::from_axis_polynomial(
                     sources.len(),
                     axis,
                     &[Real::zero(), Real::one()],
-                )?,
+                )
+                .ok_or(UncertaintyReason::StorageUnavailable)?,
             )
         };
-        let Some(frame) = (|| {
-            let denominator = field.constant(Real::one())?;
-            Some(BezierRecursiveQuadraticChordContactFrame2 {
-                field: field.clone(),
-                point: BezierRecursiveQuadraticProjectivePoint2 {
-                    x: coordinate(&contact.point[0])?,
-                    y: coordinate(&contact.point[1])?,
-                    denominator: denominator.clone(),
-                },
-                center: BezierRecursiveQuadraticProjectivePoint2 {
-                    x: coordinate(&system.center[0])?,
-                    y: coordinate(&system.center[1])?,
-                    denominator,
-                },
-            })
-        })() else {
+        let Some(frame) = decided!(
+            optional_recursive_image((|| {
+                let denominator = field.constant(Real::one())?;
+                Ok(BezierRecursiveQuadraticChordContactFrame2 {
+                    field: field.clone(),
+                    point: BezierRecursiveQuadraticProjectivePoint2 {
+                        x: coordinate(&contact.point[0])?,
+                        y: coordinate(&contact.point[1])?,
+                        denominator: denominator.clone(),
+                    },
+                    center: BezierRecursiveQuadraticProjectivePoint2 {
+                        x: coordinate(&system.center[0])?,
+                        y: coordinate(&system.center[1])?,
+                        denominator,
+                    },
+                })
+            })()),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         normalize_recursive_contact_frame(frame).map(|frame| frame.map(Some))
@@ -1086,7 +1073,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             ) => {
                 let retained = system.contact(contact.branch)?;
                 let field = retained.point.denominator.field();
-                let Some(center) = system.center.lifted_to(&field) else {
+                let Some(center) = decided!(
+                    optional_recursive_image(system.center.lifted_to(&field)),
+                    Ok
+                ) else {
                     return Ok(Classification::Decided(None));
                 };
                 Ok(Classification::Decided(Some(
@@ -2040,7 +2030,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                     .iter()
                     .all(|factor| factor.zero_status() == ZeroKnowledge::Zero)
                 {
-                    return Some(predicate);
+                    return Ok(predicate);
                 }
                 let center = &frame.center;
                 let center_predicate = center.x.scale(cx)?.add(&center.y.scale(cy)?)?;
@@ -2048,9 +2038,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                     .multiply(&center.denominator)?
                     .add(&center_predicate.multiply(&point.denominator)?)
             })();
-            let Some(predicate) = predicate else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let predicate = decided!(Classification::from(predicate), Ok);
             predicate.sign(policy)?
         } else if let Some(system) = self.chord_normal_projective_system() {
             let predicate = (|| {
@@ -2257,8 +2245,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 translation_x,
                 translation_y,
             ) {
-                Some(point) => Classification::Decided(Some(point)),
-                None => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Ok(point) => Classification::Decided(Some(point)),
+                Err(reason) => Classification::Uncertain(reason),
             },
         )
     }
@@ -2405,13 +2393,15 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             };
             // A contact can extend its center's field by a discriminant root.
             // Reuse the projective transform's exact ancestor-field lift.
-            let Some(point) = contact.point.rotated_radial_image(
-                &system.center,
-                radial_scale,
-                &Real::zero(),
-                translation_x,
-                translation_y,
-            ) else {
+            let Some(point) = decided!(optional_recursive_image(
+                contact.point.rotated_radial_image(
+                    &system.center,
+                    radial_scale,
+                    &Real::zero(),
+                    translation_x,
+                    translation_y,
+                )
+            )) else {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             };
             return point.bounds_refined(refinement_steps);
@@ -7141,15 +7131,17 @@ other => return match other {
         else {
             return Ok(None);
         };
-        let Some((radial, denominator)) = (|| {
-            Some((
-                [
-                    frame.field.constant(radial[0].clone())?,
-                    frame.field.constant(radial[1].clone())?,
-                ],
-                frame.field.constant(Real::one())?,
-            ))
-        })() else {
+        let Some((radial, denominator)) =
+            crate::storage::require_slots(optional_recursive_image((|| {
+                Ok((
+                    [
+                        frame.field.constant(radial[0].clone())?,
+                        frame.field.constant(radial[1].clone())?,
+                    ],
+                    frame.field.constant(Real::one())?,
+                ))
+            })()))?
+        else {
             return Ok(None);
         };
         // A translated pair already owns its center-relative radial. Import
@@ -7610,31 +7602,36 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
             * self.data.first_semicircle.radial_distance();
         let second_radius_squared = self.data.second_semicircle.radial_distance()
             * self.data.second_semicircle.radial_distance();
-        let Some((common_denominator, dx, dy, q, line, discriminant)) = (|| {
-            let common_denominator = first.denominator.multiply(&second.denominator)?;
-            let dx = second
-                .x
-                .multiply(&first.denominator)?
-                .subtract(&first.x.multiply(&second.denominator)?)?;
-            let dy = second
-                .y
-                .multiply(&first.denominator)?
-                .subtract(&first.y.multiply(&second.denominator)?)?;
-            let q = dx.multiply(&dx)?.add(&dy.multiply(&dy)?)?;
-            let denominator_squared = common_denominator.square()?;
-            let line = q.add(
-                &denominator_squared.scale(&(&first_radius_squared - &second_radius_squared))?,
-            )?;
-            let discriminant = q
-                .multiply(&denominator_squared)?
-                .scale(&(Real::from(4_i8) * &first_radius_squared))?
-                .subtract(&line.square()?)?;
-            Some((common_denominator, dx, dy, q, line, discriminant))
-        })() else {
+        let Some((common_denominator, dx, dy, q, line, discriminant)) = decided!(
+            optional_recursive_image((|| {
+                let common_denominator = first.denominator.multiply(&second.denominator)?;
+                let dx = second
+                    .x
+                    .multiply(&first.denominator)?
+                    .subtract(&first.x.multiply(&second.denominator)?)?;
+                let dy = second
+                    .y
+                    .multiply(&first.denominator)?
+                    .subtract(&first.y.multiply(&second.denominator)?)?;
+                let q = dx.multiply(&dx)?.add(&dy.multiply(&dy)?)?;
+                let denominator_squared = common_denominator.square()?;
+                let line = q.add(
+                    &denominator_squared
+                        .scale(&(&first_radius_squared - &second_radius_squared))?,
+                )?;
+                let discriminant = q
+                    .multiply(&denominator_squared)?
+                    .scale(&(Real::from(4_i8) * &first_radius_squared))?
+                    .subtract(&line.square()?)?;
+                Ok((common_denominator, dx, dy, q, line, discriminant))
+            })()),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         let (field, signed_root) = if contact.branch == 0 {
-            let Some(zero) = parent.constant(Real::zero()) else {
+            let Some(zero) = decided!(optional_recursive_image(parent.constant(Real::zero())), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
             (parent.clone(), zero)
@@ -7643,52 +7640,53 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 return Ok(Classification::Decided(None));
             };
             let Some(root) = field.element(
-                parent.constant(Real::zero()).ok_or_else(|| {
-                    CurveError::Topology(
-                        "a recursive pair discriminant lost its zero coefficient".into(),
-                    )
-                })?,
-                parent.constant(Real::from(contact.branch)).ok_or_else(|| {
-                    CurveError::Topology(
-                        "a recursive pair discriminant lost its branch coefficient".into(),
-                    )
-                })?,
+                decided!(Classification::from(parent.constant(Real::zero())), Ok),
+                decided!(
+                    Classification::from(parent.constant(Real::from(contact.branch))),
+                    Ok
+                ),
             ) else {
                 return Ok(Classification::Decided(None));
             };
             (field, root)
         };
-        let Some((first, second, common_denominator, dx, dy, q, line)) = (|| {
-            Some((
-                first.lifted_to(&field)?,
-                second.lifted_to(&field)?,
-                field.lift(&common_denominator)?,
-                field.lift(&dx)?,
-                field.lift(&dy)?,
-                field.lift(&q)?,
-                field.lift(&line)?,
-            ))
-        })() else {
+        let Some((first, second, common_denominator, dx, dy, q, line)) = decided!(
+            optional_recursive_image((|| {
+                Ok((
+                    first.lifted_to(&field)?,
+                    second.lifted_to(&field)?,
+                    field.lift(&common_denominator)?,
+                    field.lift(&dx)?,
+                    field.lift(&dy)?,
+                    field.lift(&q)?,
+                    field.lift(&line)?,
+                ))
+            })()),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some((point_x, point_y, denominator)) = (|| {
-            let first_x = q
-                .multiply(&second.denominator)?
-                .multiply(&first.x)?
-                .scale(&Real::from(2_i8))?;
-            let first_y = q
-                .multiply(&second.denominator)?
-                .multiply(&first.y)?
-                .scale(&Real::from(2_i8))?;
-            let point_x = first_x
-                .add(&line.multiply(&dx)?)?
-                .subtract(&signed_root.multiply(&dy)?)?;
-            let point_y = first_y
-                .add(&line.multiply(&dy)?)?
-                .add(&signed_root.multiply(&dx)?)?;
-            let denominator = q.multiply(&common_denominator)?.scale(&Real::from(2_i8))?;
-            Some((point_x, point_y, denominator))
-        })() else {
+        let Some((point_x, point_y, denominator)) = decided!(
+            optional_recursive_image((|| {
+                let first_x = q
+                    .multiply(&second.denominator)?
+                    .multiply(&first.x)?
+                    .scale(&Real::from(2_i8))?;
+                let first_y = q
+                    .multiply(&second.denominator)?
+                    .multiply(&first.y)?
+                    .scale(&Real::from(2_i8))?;
+                let point_x = first_x
+                    .add(&line.multiply(&dx)?)?
+                    .subtract(&signed_root.multiply(&dy)?)?;
+                let point_y = first_y
+                    .add(&line.multiply(&dy)?)?
+                    .add(&signed_root.multiply(&dx)?)?;
+                let denominator = q.multiply(&common_denominator)?.scale(&Real::from(2_i8))?;
+                Ok((point_x, point_y, denominator))
+            })()),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         Ok(Classification::Decided(Some(
@@ -7796,9 +7794,9 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
             let RecursiveQuadraticField::Base(base) = &field else {
                 unreachable!("a represented pair contact begins in its dense base field")
             };
-            let Some((point_x, point_y, first_x, first_y, second_x, second_y, denominator)) =
-                (|| {
-                    Some((
+            let Some((point_x, point_y, first_x, first_y, second_x, second_y, denominator)) = decided!(
+                optional_recursive_image((|| {
+                    Ok((
                         recursive_quadratic_rational_value(base, point_x)?,
                         recursive_quadratic_rational_value(base, point_y)?,
                         recursive_quadratic_rational_value(base, first_x)?,
@@ -7807,8 +7805,9 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                         recursive_quadratic_rational_value(base, second_y)?,
                         recursive_quadratic_rational_value(base, one)?,
                     ))
-                })()
-            else {
+                })()),
+                Ok
+            ) else {
                 return Ok(deferred_reason
                     .map_or(Classification::Decided(None), Classification::Uncertain));
             };
@@ -7909,16 +7908,14 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                     dot_scale_sign,
                 )));
             }
-            let expression = data
-                .tangent_cross
-                .scale(cross_scale)
-                .and_then(|cross| cross.add(&data.tangent_dot.scale(dot_scale)?))
-                .ok_or_else(|| {
-                    CurveError::Topology(
-                        "a recursive circle-pair tangent predicate exceeded its field budget"
-                            .into(),
-                    )
-                })?;
+            let expression = decided!(
+                Classification::from(
+                    data.tangent_cross
+                        .scale(cross_scale)
+                        .and_then(|cross| cross.add(&data.tangent_dot.scale(dot_scale)?))
+                ),
+                Ok
+            );
             return expression.sign(policy);
         }
         if let Some(data) = self.retained_contact_data(contact) {
@@ -8139,39 +8136,40 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
             let center = &frame.center;
             let center_scale = center_bias - radial_scale;
             let negative_perpendicular = -perpendicular_scale.clone();
-            let Some((common_denominator, x, y)) = (|| {
-                let common_denominator = point.denominator.multiply(&center.denominator)?;
-                let translated = |translation: &Real| common_denominator.scale(translation);
-                let x = point
-                    .x
-                    .scale(radial_scale)?
-                    .add(&point.y.scale(&negative_perpendicular)?)?
-                    .multiply(&center.denominator)?
-                    .add(
-                        &center
-                            .x
-                            .scale(&center_scale)?
-                            .add(&center.y.scale(perpendicular_scale)?)?
-                            .multiply(&point.denominator)?,
-                    )?
-                    .add(&translated(translation_x)?)?;
-                let y = point
-                    .x
-                    .scale(perpendicular_scale)?
-                    .add(&point.y.scale(radial_scale)?)?
-                    .multiply(&center.denominator)?
-                    .add(
-                        &center
-                            .x
-                            .scale(&negative_perpendicular)?
-                            .add(&center.y.scale(&center_scale)?)?
-                            .multiply(&point.denominator)?,
-                    )?
-                    .add(&translated(translation_y)?)?;
-                Some((common_denominator, x, y))
-            })() else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let (common_denominator, x, y) = decided!(
+                Classification::from((|| {
+                    let common_denominator = point.denominator.multiply(&center.denominator)?;
+                    let translated = |translation: &Real| common_denominator.scale(translation);
+                    let x = point
+                        .x
+                        .scale(radial_scale)?
+                        .add(&point.y.scale(&negative_perpendicular)?)?
+                        .multiply(&center.denominator)?
+                        .add(
+                            &center
+                                .x
+                                .scale(&center_scale)?
+                                .add(&center.y.scale(perpendicular_scale)?)?
+                                .multiply(&point.denominator)?,
+                        )?
+                        .add(&translated(translation_x)?)?;
+                    let y = point
+                        .x
+                        .scale(perpendicular_scale)?
+                        .add(&point.y.scale(radial_scale)?)?
+                        .multiply(&center.denominator)?
+                        .add(
+                            &center
+                                .x
+                                .scale(&negative_perpendicular)?
+                                .add(&center.y.scale(&center_scale)?)?
+                                .multiply(&point.denominator)?,
+                        )?
+                        .add(&translated(translation_y)?)?;
+                    Ok((common_denominator, x, y))
+                })()),
+                Ok
+            );
             let x = RecursiveQuadraticProjectiveScalar {
                 numerator: x,
                 denominator: common_denominator.clone(),
@@ -8404,21 +8402,17 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
             let one_minus = Real::one() - parameter;
             let parameter_denominator = &one_minus * &one_minus + parameter * parameter;
             let radial_coefficient = Real::one() - Real::from(2_i8) * parameter;
-            let predicate = angular
-                .diameter
-                .scale(&parameter_denominator)
-                .and_then(|diameter| {
-                    angular
-                        .radius_squared_denominator
-                        .scale(&radial_coefficient)
-                        .and_then(|radius| diameter.subtract(&radius))
-                })
-                .ok_or_else(|| {
-                    CurveError::Topology(
-                        "a recursive circle-pair angular predicate exceeded its field budget"
-                            .into(),
-                    )
-                })?;
+            let predicate = decided!(
+                Classification::from(angular.diameter.scale(&parameter_denominator).and_then(
+                    |diameter| {
+                        angular
+                            .radius_squared_denominator
+                            .scale(&radial_coefficient)
+                            .and_then(|radius| diameter.subtract(&radius))
+                    }
+                )),
+                Ok
+            );
             return Ok(predicate.sign(policy)?.map(|sign| match sign {
                 RealSign::Positive => std::cmp::Ordering::Less,
                 RealSign::Zero => std::cmp::Ordering::Equal,

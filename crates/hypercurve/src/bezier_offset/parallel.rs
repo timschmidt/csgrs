@@ -2809,10 +2809,15 @@ impl BezierParallel2 {
                 Ok
             );
             let first_degree = bivariate_first_active_degree(&incidence);
-            let Some(rational) = recursive_projective_bivariate_first_parameter_polynomial(
-                &incidence,
-                center,
-                first_degree,
+            let Some(rational) = decided!(
+                optional_recursive_image(
+                    recursive_projective_bivariate_first_parameter_polynomial(
+                        &incidence,
+                        center,
+                        first_degree,
+                    )
+                ),
+                Ok
             ) else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
@@ -2820,15 +2825,12 @@ impl BezierParallel2 {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
             let field = scalar.numerator.field();
-            let Some(zero) = field.constant(Real::zero()) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let zero = decided!(Classification::from(field.constant(Real::zero())), Ok);
             let radical = vec![zero];
-            let Some((base, projection)) =
-                recursive_quadratic_polynomial_projection(rational.clone())
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let (base, projection) = decided!(
+                Classification::from(recursive_quadratic_polynomial_projection(&rational)),
+                Ok
+            );
             let field_base = field.base_and_extension_path().0;
             if !recursive_quadratic_bases_equivalent(&base, &field_base) {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -2877,10 +2879,10 @@ impl BezierParallel2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         let speed_squared = parallel_speed_squared_polynomial(differential);
-        let Some(speed_squared) = center.homogeneous_polynomial_value(&speed_squared, speed_degree)
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let speed_squared = decided!(
+            Classification::from(center.homogeneous_polynomial_value(&speed_squared, speed_degree)),
+            Ok
+        );
         match policy.strict_predicate_pass(|| speed_squared.sign(policy))? {
             Classification::Decided(RealSign::Positive) => {}
             Classification::Decided(RealSign::Zero) => {
@@ -2900,12 +2902,8 @@ impl BezierParallel2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         let Some(center_speed) = field.element(
-            parent.constant(Real::zero()).ok_or_else(|| {
-                CurveError::Topology("a recursive fixed-distance center lost its zero".into())
-            })?,
-            parent.constant(Real::one()).ok_or_else(|| {
-                CurveError::Topology("a recursive fixed-distance center lost its unit".into())
-            })?,
+            decided!(Classification::from(parent.constant(Real::zero())), Ok),
+            decided!(Classification::from(parent.constant(Real::one())), Ok),
         ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
@@ -2925,19 +2923,25 @@ impl BezierParallel2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         let substitute = |polynomial: &BivariatePolynomial, degree| {
-            recursive_projective_bivariate_first_parameter_polynomial(polynomial, center, degree)?
+            crate::storage::collect_proof(
+                recursive_projective_bivariate_first_parameter_polynomial(
+                    polynomial, center, degree,
+                )?
                 .into_iter()
-                .map(|coefficient| field.lift(&coefficient))
-                .collect::<Option<Vec<_>>>()
+                .map(|coefficient| field.lift(&coefficient)),
+            )
         };
-        let Some((product, center_term, candidate, rational)) = (|| {
-            Some((
-                substitute(&circle.product, with_center_speed_degree)?,
-                substitute(&circle.center, with_center_speed_degree)?,
-                substitute(&circle.candidate, common_degree)?,
-                substitute(&circle.rational, common_degree)?,
-            ))
-        })() else {
+        let Some((product, center_term, candidate, rational)) = decided!(
+            optional_recursive_image((|| {
+                Ok((
+                    substitute(&circle.product, with_center_speed_degree)?,
+                    substitute(&circle.center, with_center_speed_degree)?,
+                    substitute(&circle.candidate, common_degree)?,
+                    substitute(&circle.rational, common_degree)?,
+                ))
+            })()),
+            Ok
+        ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         let source = self.source_power_basis()?;
@@ -2952,33 +2956,36 @@ impl BezierParallel2 {
             recursive_quadratic_real_polynomial(&field, candidate_speed_squared),
             Ok
         );
-        let Some(incidence) = (|| {
-            let rational = recursive_quadratic_polynomial_combine(
-                &recursive_quadratic_polynomial_scale(&center_term, &center_speed)?,
-                &rational,
-                false,
-            )?;
-            let radical = recursive_quadratic_polynomial_combine(
-                &recursive_quadratic_polynomial_scale(&product, &center_speed)?,
-                &candidate,
-                false,
-            )?;
-            Some(BezierRecursiveQuadraticParallelExpression2::new(
-                rational,
-                radical,
-                candidate_speed_squared.into(),
-            ))
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(projected_coefficients) = incidence.squared_magnitude_difference() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some((base, projection)) =
-            recursive_quadratic_polynomial_projection(projected_coefficients.to_vec())
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let incidence = decided!(
+            Classification::from((|| {
+                let rational = recursive_quadratic_polynomial_combine(
+                    &recursive_quadratic_polynomial_scale(&center_term, &center_speed)?,
+                    &rational,
+                    false,
+                )?;
+                let radical = recursive_quadratic_polynomial_combine(
+                    &recursive_quadratic_polynomial_scale(&product, &center_speed)?,
+                    &candidate,
+                    false,
+                )?;
+                Ok(BezierRecursiveQuadraticParallelExpression2::new(
+                    rational,
+                    radical,
+                    candidate_speed_squared.into(),
+                ))
+            })()),
+            Ok
+        );
+        let projected_coefficients = decided!(
+            Classification::from(incidence.squared_magnitude_difference()),
+            Ok
+        );
+        let (base, projection) = decided!(
+            Classification::from(recursive_quadratic_polynomial_projection(
+                projected_coefficients
+            )),
+            Ok
+        );
         let field_base = field.base_and_extension_path().0;
         if !recursive_quadratic_bases_equivalent(&base, &field_base) {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -3126,9 +3133,10 @@ impl BezierParallel2 {
                 }
                 let mut residual = None;
                 for coefficients in [&system.incidence.rational, &system.incidence.radical] {
-                    let Some(projection) = system.projected_polynomial(coefficients) else {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                    };
+                    let projection = decided!(
+                        Classification::from(system.projected_polynomial(coefficients)),
+                        Ok
+                    );
                     match selected_axis_parameters_in_domain(domain, policy, |axis| {
                         system.parameters(&projection, axis, policy)
                     })? {

@@ -31,7 +31,8 @@ pub(crate) fn selected_field_bezier(
                 0,
                 &[Real::zero(), Real::one()],
             ))?;
-            let value = field::available(recursive_quadratic_rational_value(&base, axis))?;
+            let value = recursive_quadratic_rational_value(&base, axis)
+                .map_err(field::FieldError::Uncertain)?;
             Ok(field.import_recursive(&value)?)
         }
     }

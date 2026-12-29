@@ -313,7 +313,7 @@ fn foreign_speed_integrity_retries_after_a_refused_square_copy() {
         UncertaintyReason::StorageUnavailable
     );
     let (field, root) = support::decided(select()).unwrap();
-    assert!(field.lift(root.value()).is_some());
+    assert!(field.lift(root.value()).is_ok());
     assert_eq!(
         support::decided(root.value().sign(&policy).unwrap()),
         RealSign::Positive

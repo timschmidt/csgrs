@@ -668,7 +668,7 @@ fn projection_retains_zeros_of_a_lone_speed_radical() {
         let mut parts = [0; 4];
         parts[term] = 1;
         let coefficient = int_value(&field, parts);
-        let (_, projected) = recursive_quadratic_polynomial_projection(vec![
+        let (_, projected) = recursive_quadratic_polynomial_projection(&[
             coefficient.scale(&real(-2)).unwrap(),
             coefficient,
         ])
@@ -683,7 +683,7 @@ fn projection_retains_zeros_of_a_lone_speed_radical() {
     // The radicand c³ - 2 vanishes only after applying the selected cubic relation.
     let field = cube_field(&[real(-2), real(0), real(0), real(1)], &[real(3)]);
     let speed = decided(recursive_quadratic_base_generator(&base_arc(&field), true));
-    let (_, projected) = recursive_quadratic_polynomial_projection(vec![speed]).unwrap();
+    let (_, projected) = recursive_quadratic_polynomial_projection(&[speed]).unwrap();
     assert!(
         projected
             .coefficients()
@@ -707,7 +707,7 @@ fn projection_preserves_the_free_parameter_zero_with_nonconstant_speeds() {
         let [a, b, c, d] = parts.map(|n| [real(n)]);
         let speed = axis_value(&field, &a, &b, &c, &d).unwrap();
         let (_, projected) =
-            recursive_quadratic_polynomial_projection(vec![speed.scale(&real(-2)).unwrap(), speed])
+            recursive_quadratic_polynomial_projection(&[speed.scale(&real(-2)).unwrap(), speed])
                 .unwrap();
         assert_eq!(projected.dimensions()[1], 2);
         let evaluate = |t| represented_roots::evaluate_tensor(&projected, &[root_of(2), real(t)]);
@@ -740,16 +740,13 @@ fn projections_drop_vanishing_generator_components() {
     let zero = tower.first.constant(Real::zero()).unwrap();
     // g*(t - 2) + 0*t^2: the trailing zero is dropped and only the radical
     // part survives, so the projection is t - 2.
-    let (_, projection) = recursive_quadratic_polynomial_projection(vec![
-        g.scale(&real(-2)).unwrap(),
-        g.clone(),
-        zero,
-    ])
-    .unwrap();
+    let (_, projection) =
+        recursive_quadratic_polynomial_projection(&[g.scale(&real(-2)).unwrap(), g.clone(), zero])
+            .unwrap();
 
     assert_linear_root(&projection, &real(2));
     // Lifted base coefficients carry no radical part: t - 3.
-    let (_, projection) = recursive_quadratic_polynomial_projection(vec![
+    let (_, projection) = recursive_quadratic_polynomial_projection(&[
         tower.first.constant(real(-3)).unwrap(),
         tower.first.constant(real(1)).unwrap(),
     ])
@@ -763,10 +760,7 @@ fn projections_drop_vanishing_generator_components() {
         ([[0, 0, 0, 3], [0, 0, 0, 1]], real(-3)),
     ] {
         let (_, projection) = recursive_quadratic_polynomial_projection(
-            parts
-                .iter()
-                .map(|parts| int_value(&tower.base, *parts))
-                .collect(),
+            &parts.map(|parts| int_value(&tower.base, parts)),
         )
         .unwrap();
 
@@ -1245,7 +1239,7 @@ fn foreign_speed_integrity_requires_the_positive_prior() {
         let (same, image) = decided(deep.speed_root(&nine, Some(&root), &policy).unwrap()).unwrap();
         assert!(same.same_field(&deep));
         let image = image.value();
-        assert!(same.lift(image).is_some());
+        assert!(same.lift(image).is_ok());
         assert!(
             image
                 .subtract(&root.value().scale(&real(3)).unwrap())
@@ -1273,7 +1267,11 @@ fn foreign_speed_integrity_keeps_the_target_base() {
     let square = constant_tensor(1, real(2));
     let (field, root) = decided(target.speed_root(&square, None, &policy).unwrap()).unwrap();
     assert!(field.same_field(&target));
-    assert!(other.lift(root.value()).is_none());
+    assert!(
+        other.lift(root.value()).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
     assert_value(&field.lift(root.value()).unwrap(), &root_of(2));
     assert!(decided(other.speed_root(&square, Some(&root), &policy).unwrap()).is_none());
     assert!(

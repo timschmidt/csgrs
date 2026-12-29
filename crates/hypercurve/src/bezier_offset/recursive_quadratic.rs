@@ -177,7 +177,7 @@ pub(super) fn recursive_merge_projective_point_fields(
         return Ok(Classification::Decided(None));
     };
     for image in &mut rebased {
-        let Some(lifted) = image.lifted_to(&joined) else {
+        let Some(lifted) = decided!(optional_recursive_image(image.lifted_to(&joined)), Ok) else {
             return Ok(Classification::Decided(None));
         };
         *image = lifted;
@@ -185,16 +185,6 @@ pub(super) fn recursive_merge_projective_point_fields(
     Ok(crate::policy::decided_after_work(Some((
         joined, rebased, point,
     ))))
-}
-
-/// A constant, ancestor lift or linear combination of already reduced
-/// coefficients in one shared field needs only checked storage.
-/// Observe a stopped budget before reporting the row or publishing a value.
-pub(super) fn recursive_linear_coefficient<T>(value: Option<T>) -> Classification<T> {
-    crate::policy::classification_after_work(match value {
-        Some(value) => Classification::Decided(value),
-        None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
-    })
 }
 
 /// Convert ascending powers to Bernstein controls on the unit interval.
@@ -240,14 +230,12 @@ fn recursive_quadratic_power_to_unit_bernstein(
 
     let mut controls = decided!(crate::storage::workspace(polynomial.len()));
     for index in 0..=degree {
-        let mut value = decided!(recursive_linear_coefficient(field.constant(Real::zero())));
+        let mut value = decided!(Classification::from(field.constant(Real::zero())));
         let mut row_binomial = Real::one();
         for power in 0..=index {
             let scale = decided!(quotient(&row_binomial / &degree_binomials[power]));
-            let term = decided!(recursive_linear_coefficient(
-                polynomial[power].scale(&scale)
-            ));
-            value = decided!(recursive_linear_coefficient(value.add(&term)));
+            let term = decided!(Classification::from(polynomial[power].scale(&scale)));
+            value = decided!(Classification::from(value.add(&term)));
             if power != index {
                 row_binomial = decided!(quotient(
                     row_binomial * integer(index - power) / integer(power + 1)
@@ -348,37 +336,33 @@ pub(super) fn recursive_quadratic_real_polynomial(
         let mut row = decided!(crate::storage::workspace(coefficients.len().max(1)));
         decided!(crate::policy::decided_after_work(()));
         for coefficient in coefficients {
-            let value = decided!(recursive_linear_coefficient(field.constant(coefficient)));
+            let value = decided!(Classification::from(field.constant(coefficient)));
             decided!(crate::storage::push(&mut row, value));
         }
         if row.is_empty() {
-            row.push(decided!(recursive_linear_coefficient(
-                field.constant(Real::zero())
-            )));
+            row.push(decided!(Classification::from(field.constant(Real::zero()))));
         }
         Classification::Decided(row)
     })
 }
 
 /// Scale each coefficient in its own field, preserving order, trailing
-/// zeros and empty rows. Return `None` for a refused row or failed product.
+/// zeros and empty rows. Propagate work, row reservation and product failures.
 pub(super) fn recursive_quadratic_polynomial_scale_real(
     polynomial: &[RecursiveQuadraticValue],
     scale: &Real,
-) -> Option<Vec<RecursiveQuadraticValue>> {
-    let Classification::Decided(mut row) = crate::storage::workspace(polynomial.len()) else {
-        return None;
-    };
-    for coefficient in polynomial {
-        row.push(coefficient.scale(scale)?);
-    }
-    Some(row)
+) -> Result<Vec<RecursiveQuadraticValue>, UncertaintyReason> {
+    crate::storage::collect_proof(
+        polynomial
+            .iter()
+            .map(|coefficient| coefficient.scale(scale)),
+    )
 }
 
 /// Join the selected target root with the existing base axes and rebase each positive
 /// generator. Keep the target value and the coefficient map for Horner replay.
 /// Propagate source, speed and parameter tensor refusals. A missing
-/// generator image or unavailable lift gives decided absence.
+/// generator image gives decided absence. Resource refusals stop the lift.
 pub(super) fn recursive_quadratic_target_embedding(
     field: &RecursiveQuadraticField,
     base: &Arc<RecursiveQuadraticBaseField>,
@@ -407,7 +391,7 @@ pub(super) fn recursive_quadratic_target_embedding(
         RecursiveQuadraticValue::from_base(rebase.target_base().clone(), expression)
             .map_or_else(Classification::Uncertain, Classification::Decided)
     );
-    Classification::Decided(field.lift(&target).map(|parameter| {
+    optional_recursive_image(field.lift(&target).map(|parameter| {
         BezierRecursiveQuadraticTargetEmbedding2 {
             parameter,
             field,
@@ -496,7 +480,10 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     }
     if unit_target_speed {
         let speed_field = embedding.field.clone();
-        let Some(speed) = speed_field.constant(Real::one()) else {
+        let Some(speed) = decided!(
+            optional_recursive_image(speed_field.constant(Real::one())),
+            Ok
+        ) else {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::StorageUnavailable,
             ));
@@ -779,9 +766,10 @@ pub(super) fn recursive_projective_point_source(
                     degree,
                 )
             });
-            let [Some(x), Some(y), Some(denominator)] = values else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let [x, y, denominator] = values;
+            let x = decided!(Classification::from(x), Ok);
+            let y = decided!(Classification::from(y), Ok);
+            let denominator = decided!(Classification::from(denominator), Ok);
             return Ok(positive_recursive_projective_point(
                 BezierRecursiveQuadraticProjectivePoint2 { x, y, denominator },
             )?
@@ -881,9 +869,10 @@ pub(super) fn recursive_projective_point_source(
                         BezierRecursiveProjectivePointSource2::Exact(_) => unreachable!(),
                     };
                     let (m00, m01, m10, m11, tx, ty) = point.data.transform.affine_components();
-                    let Some(source) = source.transformed_affine(m00, m01, m10, m11, tx, ty) else {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                    };
+                    let source = decided!(
+                        Classification::from(source.transformed_affine(m00, m01, m10, m11, tx, ty)),
+                        Ok
+                    );
                     BezierRecursiveProjectivePointSource2::Recursive(source)
                 }
             };
@@ -1000,11 +989,14 @@ pub(super) fn embed_recursive_projective_point_sources<const N: usize>(
             BezierRecursiveProjectivePointSource2::Recursive(point) => point,
         };
         let point_field = point.denominator.field();
-        if let Some(lifted) = represented
-            .iter()
-            .map(|point| point.lifted_to(&point_field))
-            .collect::<Option<Vec<_>>>()
-        {
+        if let Some(lifted) = decided!(
+            optional_recursive_image(crate::storage::collect_proof(
+                represented
+                    .iter()
+                    .map(|point| point.lifted_to(&point_field))
+            )),
+            Ok
+        ) {
             field = point_field;
             represented = lifted;
             represented.push(point);
@@ -1012,11 +1004,16 @@ pub(super) fn embed_recursive_projective_point_sources<const N: usize>(
         }
         let joined = decided!(field.joined_with(&point_field, policy)?, Ok);
         if let Some((joined, embeddings)) = joined
-            && let Some(lifted) = represented
-                .iter()
-                .map(|point| point.lifted_to(&joined))
-                .collect::<Option<Vec<_>>>()
-            && let Some(point) = point.embedded_to(&joined, &embeddings)
+            && let Some(lifted) = decided!(
+                optional_recursive_image(crate::storage::collect_proof(
+                    represented.iter().map(|point| point.lifted_to(&joined))
+                )),
+                Ok
+            )
+            && let Some(point) = decided!(
+                optional_recursive_image(point.embedded_to(&joined, &embeddings)),
+                Ok
+            )
         {
             field = joined;
             represented = lifted;
@@ -1064,7 +1061,7 @@ pub(super) fn recursive_projective_point_source_in_field(
 ) -> Classification<Option<BezierRecursiveQuadraticProjectivePoint2>> {
     let point = match source {
         BezierRecursiveProjectivePointSource2::Exact(point) => (|| {
-            Some(BezierRecursiveQuadraticProjectivePoint2 {
+            Ok(BezierRecursiveQuadraticProjectivePoint2 {
                 x: field.constant(point.x().clone())?,
                 y: field.constant(point.y().clone())?,
                 denominator: field.constant(Real::one())?,
@@ -1105,19 +1102,15 @@ pub(super) fn recursive_projective_point_source_in_field(
                     denominator: value(denominator)?,
                 })
             };
-            match embed() {
-                Ok(point) => point.lifted_to(field),
-                Err(reason) if reason.is_resource_failure() => {
-                    return Classification::Uncertain(reason);
-                }
-                Err(_) => None,
-            }
+            embed().and_then(|point| point.lifted_to(field))
         }
         BezierRecursiveProjectivePointSource2::Recursive(point) => {
-            if let Some(image) = point
-                .lifted_to(field)
-                .or_else(|| point.embedded_to_equivalent_field(field))
-            {
+            if let Some(image) = decided!(optional_recursive_image(point.lifted_to(field))) {
+                return Classification::Decided(Some(image));
+            }
+            if let Some(image) = decided!(optional_recursive_image(
+                point.embedded_to_equivalent_field(field)
+            )) {
                 return Classification::Decided(Some(image));
             }
             // A stored speed may use a radical in only one frame. A new
@@ -1151,7 +1144,7 @@ pub(super) fn recursive_projective_point_source_in_field(
             ));
         }
     };
-    Classification::Decided(point)
+    optional_recursive_image(point)
 }
 
 /// Recovers a finite parameter on a certified nonsingular quadratic conic.
@@ -1214,8 +1207,11 @@ pub(crate) fn quadratic_conic_parameter_at_incident_point(
     let denominator_linear =
         std::array::from_fn(|axis| &two * (&dual[0][axis] + &dual[1][axis] + &dual[2][axis]));
     let (Some(numerator), Some(denominator)) = (
-        coordinate(&numerator_linear),
-        coordinate(&denominator_linear),
+        decided!(optional_recursive_image(coordinate(&numerator_linear)), Ok),
+        decided!(
+            optional_recursive_image(coordinate(&denominator_linear)),
+            Ok
+        ),
     ) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
@@ -1223,16 +1219,14 @@ pub(crate) fn quadratic_conic_parameter_at_incident_point(
     let (numerator, denominator) = match denominator.sign(&strict)? {
         Classification::Decided(RealSign::Positive) => (numerator, denominator),
         Classification::Decided(RealSign::Negative) => (
-            numerator.scale(&Real::from(-1_i8)).ok_or_else(|| {
-                CurveError::Topology(
-                    "a retained conic inverse exceeded its coefficient-field budget".into(),
-                )
-            })?,
-            denominator.scale(&Real::from(-1_i8)).ok_or_else(|| {
-                CurveError::Topology(
-                    "a retained conic inverse exceeded its coefficient-field budget".into(),
-                )
-            })?,
+            decided!(
+                Classification::from(numerator.scale(&Real::from(-1_i8))),
+                Ok
+            ),
+            decided!(
+                Classification::from(denominator.scale(&Real::from(-1_i8))),
+                Ok
+            ),
         ),
         Classification::Decided(RealSign::Zero) => {
             return Ok(Classification::Decided(None));
@@ -1347,17 +1341,23 @@ pub(super) fn recursive_projective_evidence_points(
         if !Arc::ptr_eq(&active_base, &point_base)
             && recursive_quadratic_bases_equivalent(&active_base, &point_base)
         {
-            let Some(rebased) = point.rebased_to_equivalent_base(active_base) else {
+            let Some(rebased) = decided!(
+                optional_recursive_image(point.rebased_to_equivalent_base(active_base)),
+                Ok
+            ) else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
             point = rebased;
         }
         let point_field = point.denominator.field();
-        if let Some(lifted) = represented
-            .iter()
-            .map(|point| point.lifted_to(&point_field))
-            .collect::<Option<Vec<_>>>()
-        {
+        if let Some(lifted) = decided!(
+            optional_recursive_image(crate::storage::collect_proof(
+                represented
+                    .iter()
+                    .map(|point| point.lifted_to(&point_field))
+            )),
+            Ok
+        ) {
             field = point_field;
             represented = lifted;
             represented.push(point.clone());
@@ -1449,14 +1449,18 @@ pub(super) fn recursive_projective_evidence_points(
                 }
             }
         };
-        let Some(lifted) = represented
-            .iter()
-            .map(|point| point.lifted_to(&joined))
-            .collect::<Option<Vec<_>>>()
-        else {
+        let Some(lifted) = decided!(
+            optional_recursive_image(crate::storage::collect_proof(
+                represented.iter().map(|point| point.lifted_to(&joined))
+            )),
+            Ok
+        ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        let Some(point) = point.embedded_to(&joined, &embeddings) else {
+        let Some(point) = decided!(
+            optional_recursive_image(point.embedded_to(&joined, &embeddings)),
+            Ok
+        ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         field = joined;
@@ -1547,14 +1551,29 @@ pub(super) fn represented_projective_evidence_points(
     let RecursiveQuadraticField::Base(base) = &field else {
         unreachable!("a represented point import begins in its dense base field")
     };
-    let Some(denominator) = recursive_quadratic_rational_value(base, one) else {
+    let Some(denominator) = decided!(
+        optional_recursive_image(recursive_quadratic_rational_value(base, one)),
+        Ok
+    ) else {
         return Ok(Classification::Decided(None));
     };
     let mut imported = Vec::with_capacity(points.len());
     for coordinates in coordinates.as_chunks::<2>().0 {
         let (Some(x), Some(y)) = (
-            recursive_quadratic_rational_value(base, coordinates[0].clone()),
-            recursive_quadratic_rational_value(base, coordinates[1].clone()),
+            decided!(
+                optional_recursive_image(recursive_quadratic_rational_value(
+                    base,
+                    coordinates[0].clone()
+                )),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(recursive_quadratic_rational_value(
+                    base,
+                    coordinates[1].clone()
+                )),
+                Ok
+            ),
         ) else {
             return Ok(Classification::Decided(None));
         };
@@ -1577,15 +1596,15 @@ pub(super) fn represented_projective_evidence_points(
 }
 
 /// Evaluate ascending power coefficients at n/d after multiplying through by dᵏ,
-/// where k is the last coefficient index. The empty polynomial and a failed
-/// field lift or arithmetic operation decline this representation.
+/// where k is the last coefficient index. An empty polynomial or incompatible
+/// lift gives `Unsupported`. Preserve work, storage and reduction failures.
 pub(super) fn recursive_projective_polynomial_value(
     coefficients: &[RecursiveQuadraticValue],
     scalar: &RecursiveQuadraticProjectiveScalar,
-) -> Option<RecursiveQuadraticValue> {
+) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
     let field = scalar.denominator.field();
     let mut coefficients = coefficients.iter().rev();
-    let mut value = field.lift(coefficients.next()?)?;
+    let mut value = field.lift(coefficients.next().ok_or(UncertaintyReason::Unsupported)?)?;
     let mut denominator_power = field.constant(Real::one())?;
     for coefficient in coefficients {
         denominator_power = denominator_power.multiply(&scalar.denominator)?;
@@ -1593,19 +1612,20 @@ pub(super) fn recursive_projective_polynomial_value(
             .multiply(&scalar.numerator)?
             .add(&field.lift(coefficient)?.multiply(&denominator_power)?)?;
     }
-    Some(value)
+    Ok(value)
 }
 
 /// Substitutes one recursive projective scalar for the first axis while
 /// preserving a caller-selected common homogeneous degree. The returned
 /// coefficients remain a polynomial in the independent second parameter.
+/// Insufficient degree gives `Unsupported`. A failed column stops the row.
 pub(super) fn recursive_projective_bivariate_first_parameter_polynomial(
     polynomial: &BivariatePolynomial,
     parameter: &BezierRecursiveProjectiveParameter2,
     first_degree: usize,
-) -> Option<Vec<RecursiveQuadraticValue>> {
+) -> Result<Vec<RecursiveQuadraticValue>, UncertaintyReason> {
     if bivariate_first_active_degree(polynomial) > first_degree {
-        return None;
+        return Err(UncertaintyReason::Unsupported);
     }
     let coefficient_count = polynomial
         .coefficients
@@ -1614,16 +1634,14 @@ pub(super) fn recursive_projective_bivariate_first_parameter_polynomial(
         .max()
         .unwrap_or(1)
         .max(1);
-    (0..coefficient_count)
-        .map(|second_power| {
-            let first_coefficients = polynomial
-                .coefficients
-                .iter()
-                .map(|row| row.get(second_power).cloned().unwrap_or_else(Real::zero))
-                .collect::<Vec<_>>();
-            parameter.homogeneous_polynomial_value(&first_coefficients, first_degree)
-        })
-        .collect()
+    crate::storage::collect_proof((0..coefficient_count).map(|second_power| {
+        let first_coefficients = polynomial
+            .coefficients
+            .iter()
+            .map(|row| row.get(second_power).cloned().unwrap_or_else(Real::zero))
+            .collect::<Vec<_>>();
+        parameter.homogeneous_polynomial_value(&first_coefficients, first_degree)
+    }))
 }
 
 /// A unique simple unit-interval root of an incidence polynomial of degree
@@ -1664,7 +1682,7 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
         for coefficient in coefficients.iter().rev() {
             value = value.multiply(&parameter)?.add(coefficient)?;
         }
-        Some(value)
+        Ok(value)
     };
     let start_sign = decided!(constant.bounded_or_exact_real_witness_sign());
     #[cfg(test)]
@@ -1700,7 +1718,7 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
     let Some(start_sign) = start_sign else {
         return Classification::Decided(None);
     };
-    let Some(end_value) = value_at(&Real::one()) else {
+    let Some(end_value) = decided!(optional_recursive_image(value_at(&Real::one()))) else {
         return Classification::Decided(None);
     };
     let end_sign = decided!(end_value.bounded_or_exact_real_witness_sign());
@@ -1741,7 +1759,8 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
             let Ok(midpoint) = (&lower + &upper) / Real::from(2_i8) else {
                 return Classification::Decided(None);
             };
-            let Some(midpoint_value) = value_at(&midpoint) else {
+            let Some(midpoint_value) = decided!(optional_recursive_image(value_at(&midpoint)))
+            else {
                 break;
             };
             let Some(midpoint_sign) = (if midpoint_value.is_structurally_zero() {
@@ -1801,19 +1820,23 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
         [constant, linear] => {
             let (numerator, denominator) =
                 match require_projection(optional_predicate(linear.sign(&strict)?))? {
-                    Some(RealSign::Positive) => {
-                        (constant.scale(&Real::from(-1_i8)), Some(linear.clone()))
-                    }
-                    Some(RealSign::Negative) => {
-                        (Some(constant.clone()), linear.scale(&Real::from(-1_i8)))
-                    }
+                    Some(RealSign::Positive) => (
+                        constant
+                            .scale(&Real::from(-1_i8))
+                            .map_err(crate::storage::proof_error)?,
+                        linear.clone(),
+                    ),
+                    Some(RealSign::Negative) => (
+                        constant.clone(),
+                        linear
+                            .scale(&Real::from(-1_i8))
+                            .map_err(crate::storage::proof_error)?,
+                    ),
                     Some(RealSign::Zero) | None => {
                         return Ok(None);
                     }
                 };
-            let (Some(numerator), Some(denominator)) = (numerator, denominator) else {
-                return Ok(None);
-            };
+
             Ok(Some(vec![RecursiveQuadraticProjectiveScalar {
                 numerator,
                 denominator,
@@ -1846,11 +1869,15 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
             if strict_unit_crossing.is_none()
                 && require_projection(constant.bounded_or_exact_real_witness_sign())?
                     == Some(RealSign::Zero)
-                && let Some(end) = constant.add(linear).and_then(|value| value.add(quadratic))
+                && let Some(end) = require_projection(optional_recursive_image(
+                    constant.add(linear).and_then(|value| value.add(quadratic)),
+                ))?
                 && require_projection(end.bounded_or_exact_real_witness_sign())?
                     == Some(RealSign::Zero)
-                && let (Some(zero), Some(one)) =
-                    (field.constant(Real::zero()), field.constant(Real::one()))
+                && let (Some(zero), Some(one)) = (
+                    require_projection(optional_recursive_image(field.constant(Real::zero())))?,
+                    require_projection(optional_recursive_image(field.constant(Real::one())))?,
+                )
             {
                 // A nonzero quadratic vanishing at both native endpoints is
                 // a*x*(x-1). Keep those exact scalars instead of adjoining
@@ -1874,11 +1901,7 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
                         .and_then(|product| product.scale(&Real::from(4_i8)))
                         .and_then(|product| linear_squared.subtract(&product))
                 })
-                .ok_or_else(|| {
-                    CurveError::Topology(
-                        "a recursive quadratic discriminant exceeded its field budget".into(),
-                    )
-                })?;
+                .map_err(crate::storage::proof_error)?;
             let discriminant_sign = if strict_unit_crossing.is_some() {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
@@ -1914,36 +1937,36 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
             .ok_or_else(|| {
                 CurveError::Topology("a recursive quadratic root could not extend its field".into())
             })?;
-            let lifted_linear = root_field.lift(linear).ok_or_else(|| {
-                CurveError::Topology("a recursive linear term crossed fields".into())
-            })?;
-            let lifted_quadratic = root_field.lift(quadratic).ok_or_else(|| {
-                CurveError::Topology("a recursive quadratic term crossed fields".into())
-            })?;
+            let lifted_linear = root_field
+                .lift(linear)
+                .map_err(crate::storage::proof_error)?;
+            let lifted_quadratic = root_field
+                .lift(quadratic)
+                .map_err(crate::storage::proof_error)?;
             let denominator_negative = quadratic_sign == RealSign::Negative;
-            let mut denominator = lifted_quadratic.scale(&Real::from(2_i8)).ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive quadratic denominator exceeded its field budget".into(),
-                )
-            })?;
+            let mut denominator = lifted_quadratic
+                .scale(&Real::from(2_i8))
+                .map_err(crate::storage::proof_error)?;
             if denominator_negative {
-                denominator = denominator.scale(&Real::from(-1_i8)).ok_or_else(|| {
-                    CurveError::Topology(
-                        "a recursive quadratic denominator exceeded its field budget".into(),
-                    )
-                })?;
+                denominator = denominator
+                    .scale(&Real::from(-1_i8))
+                    .map_err(crate::storage::proof_error)?;
             }
             let radical = if discriminant_sign == RealSign::Positive {
                 root_field.element(
-                    field.constant(Real::zero()).ok_or_else(|| {
-                        CurveError::Topology("a recursive root field lost its zero".into())
-                    })?,
-                    field.constant(Real::one()).ok_or_else(|| {
-                        CurveError::Topology("a recursive root field lost its unit".into())
-                    })?,
+                    field
+                        .constant(Real::zero())
+                        .map_err(crate::storage::proof_error)?,
+                    field
+                        .constant(Real::one())
+                        .map_err(crate::storage::proof_error)?,
                 )
             } else {
-                root_field.constant(Real::zero())
+                Some(
+                    root_field
+                        .constant(Real::zero())
+                        .map_err(crate::storage::proof_error)?,
+                )
             }
             .ok_or_else(|| {
                 CurveError::Topology(
@@ -1964,17 +1987,11 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
                             .scale(&Real::from(*branch))
                             .and_then(|root| value.add(&root))
                     })
-                    .ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive quadratic numerator exceeded its field budget".into(),
-                        )
-                    })?;
+                    .map_err(crate::storage::proof_error)?;
                 if denominator_negative {
-                    numerator = numerator.scale(&Real::from(-1_i8)).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive quadratic numerator exceeded its field budget".into(),
-                        )
-                    })?;
+                    numerator = numerator
+                        .scale(&Real::from(-1_i8))
+                        .map_err(crate::storage::proof_error)?;
                 }
                 roots.push(RecursiveQuadraticProjectiveScalar {
                     numerator,
@@ -2336,10 +2353,10 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
             UncertaintyReason::BudgetExhausted,
         ));
     }
-    let Some((base, projection)) = recursive_quadratic_polynomial_projection(coefficients.clone())
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let (base, projection) = decided!(
+        Classification::from(recursive_quadratic_polynomial_projection(&coefficients)),
+        Ok
+    );
     if !recursive_quadratic_bases_equivalent(&base, &field.base_and_extension_path().0) {
         return Err(CurveError::Topology(
             "a recursive polynomial projection changed its retained base".into(),
@@ -2467,15 +2484,16 @@ pub(crate) fn recursive_projective_point_rational_axis_parameters(
         recursive_quadratic_real_polynomial(&field, source.weight.iter().cloned()),
         Ok
     );
-    let Some(mut equation) = (|| {
-        recursive_quadratic_polynomial_combine(
-            &recursive_quadratic_polynomial_scale(&source_axis, &point.denominator)?,
-            &recursive_quadratic_polynomial_scale(&weight, point_axis)?,
-            true,
-        )
-    })() else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let mut equation = decided!(
+        Classification::from((|| {
+            recursive_quadratic_polynomial_combine(
+                &recursive_quadratic_polynomial_scale(&source_axis, &point.denominator)?,
+                &recursive_quadratic_polynomial_scale(&weight, point_axis)?,
+                true,
+            )
+        })()),
+        Ok
+    );
     while equation
         .last()
         .is_some_and(RecursiveQuadraticValue::is_structurally_zero)
@@ -2558,21 +2576,18 @@ pub(super) fn orient_recursive_projective_point_positive(
         RealSign::Positive => Ok(point),
         RealSign::Negative => {
             let negative = Real::from(-1_i8);
-            point.x = point.x.scale(&negative).ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive point normalization exceeded its field budget".into(),
-                )
-            })?;
-            point.y = point.y.scale(&negative).ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive point normalization exceeded its field budget".into(),
-                )
-            })?;
-            point.denominator = point.denominator.scale(&negative).ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive point normalization exceeded its field budget".into(),
-                )
-            })?;
+            point.x = point
+                .x
+                .scale(&negative)
+                .map_err(crate::storage::proof_error)?;
+            point.y = point
+                .y
+                .scale(&negative)
+                .map_err(crate::storage::proof_error)?;
+            point.denominator = point
+                .denominator
+                .scale(&negative)
+                .map_err(crate::storage::proof_error)?;
             Ok(point)
         }
         RealSign::Zero => Err(CurveError::Topology(

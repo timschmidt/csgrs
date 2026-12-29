@@ -283,13 +283,26 @@ fn constants_and_lifts_preserve_exact_values() {
     );
     // A base field cannot receive a value of its own extension or of a
     // foreign base.
-    assert!(tower.base.lift(&generator(&tower.first)).is_none());
+    assert!(
+        tower.base.lift(&generator(&tower.first)).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
     assert!(
         quadratic_base(2, 3)
             .lift(&int_value(&tower.base, [1, 0, 0, 0]))
-            .is_none()
+            .is_err_and(
+                |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+            )
     );
-    assert!(tower.first.lift(&generator(&Tower::new().first)).is_none());
+    assert!(
+        tower
+            .first
+            .lift(&generator(&Tower::new().first))
+            .is_err_and(
+                |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+            )
+    );
 }
 
 /// A cloned coefficient is still an unknown, a structural zero or a
@@ -512,14 +525,38 @@ fn arithmetic_shortcuts_preserve_identity_and_reject_foreign_operands() {
     assert_value(&value.multiply(&value).unwrap(), &(&expected * &expected));
 
     let foreign = int_value(&quadratic_base(2, 3), [1, 0, 0, 0]);
-    assert!(value.add(&foreign).is_none());
-    assert!(value.subtract(&foreign).is_none());
-    assert!(value.multiply(&foreign).is_none());
-    assert!(value.extension_cross_term(&value).is_none());
+    assert!(
+        value.add(&foreign).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
+    assert!(
+        value.subtract(&foreign).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
+    assert!(
+        value.multiply(&foreign).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
+    assert!(
+        value.extension_cross_term(&value).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
     let tower = Tower::over(field.clone());
     let lifted = tower.first.lift(&value).unwrap();
-    assert!(lifted.add(&value).is_none());
-    assert!(lifted.multiply(&value).is_none());
+    assert!(
+        lifted.add(&value).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
+    assert!(
+        lifted.multiply(&value).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
 }
 
 /// Check nested products, the coefficient of the first extension generator and a difference of squares at depth two.
@@ -555,7 +592,9 @@ fn extension_arithmetic_matches_nested_radical_closed_forms() {
     assert_value(&cross, &(real(-1) + root_of(3) * root_of(2)));
     assert!(
         a.extension_cross_term(&generator(&Tower::new().first))
-            .is_none()
+            .is_err_and(
+                |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+            )
     );
 
     // Depth-two arithmetic: (g2 + 1)(g2 - 1) = g2^2 - 1 = g1 - 1.
@@ -820,18 +859,18 @@ fn rebasing_replays_every_generator_over_an_equivalent_base() {
         tower
             .second
             .rebased_to_equivalent_base(base_arc(&other))
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
     assert!(
         int_value(&tower.base, [1, 0, 0, 0])
             .rebased_to_equivalent_base(base_arc(&other), &[])
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
     // An extension value without its generator correspondence is refused.
     assert!(
         value
             .rebased_to_equivalent_base(base_arc(&target), &[])
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
 }
 
@@ -870,7 +909,7 @@ fn embeddings_into_an_existing_equivalent_tower_require_equal_radicands() {
         tower
             .second
             .extension_embeddings_to_equivalent_tower(&replay.first)
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
     // A different radicand names a different generator.
     let other_base = quadratic_base(2, 3);
@@ -881,7 +920,7 @@ fn embeddings_into_an_existing_equivalent_tower_require_equal_radicands() {
         tower
             .first
             .extension_embeddings_to_equivalent_tower(&different)
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
     // An inequivalent base cannot host the tower.
     let inequivalent = Tower::over(quadratic_base(3, 2));
@@ -889,7 +928,7 @@ fn embeddings_into_an_existing_equivalent_tower_require_equal_radicands() {
         tower
             .first
             .extension_embeddings_to_equivalent_tower(&inequivalent.first)
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
 }
 
@@ -902,14 +941,14 @@ fn embed_value_declines_values_without_a_correspondence() {
         tower
             .first
             .embed_value(&int_value(&foreign, [1, 0, 0, 0]), &[])
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
     let other = Tower::new();
     assert!(
         tower
             .first
             .embed_value(&generator(&other.first), &[])
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
 }
 
@@ -1075,10 +1114,18 @@ fn bivariate_homogeneous_evaluation_matches_the_closed_form() {
     let expected = &gw * &gw + real(2) * &gx * &gw - real(3) * &gx * &gy + &gy * &gy;
     assert_value(&value, &expected);
     // A homogenizing degree below the total degree is refused.
-    assert!(evaluate_bivariate_homogeneous_polynomial(&polynomial, &x, &y, &w, 1).is_none());
+    assert!(
+        evaluate_bivariate_homogeneous_polynomial(&polynomial, &x, &y, &w, 1).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
     // Coordinates from different fields cannot compose.
     let foreign = Tower::new().first.constant(real(1)).unwrap();
-    assert!(evaluate_bivariate_homogeneous_polynomial(&polynomial, &x, &y, &foreign, 2).is_none());
+    assert!(
+        evaluate_bivariate_homogeneous_polynomial(&polynomial, &x, &y, &foreign, 2).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
 }
 
 /// Recover a single positive multiplier and its square root, including a zero leading slot and mismatched controls.
@@ -1131,7 +1178,10 @@ fn base_generators_are_the_positive_speed_roots() {
     );
     let rational = recursive_quadratic_rational_value(&base, constant_tensor(0, real(9))).unwrap();
     assert_value(&rational, &real(9));
-    assert!(recursive_quadratic_rational_value(&base, constant_tensor(1, real(9))).is_none());
+    assert!(
+        recursive_quadratic_rational_value(&base, constant_tensor(1, real(9)))
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
 }
 
 /// Map repeated quadratic and cubic selections to their first positions in the ordered union.
@@ -1221,8 +1271,16 @@ fn polynomial_projection_combination_and_products_are_exact() {
     assert_value(&product[0], &real(1));
     assert!(product[1].is_structurally_zero());
     assert_value(&product[2], &(-(real(1) + root_of(2))));
-    assert!(recursive_quadratic_polynomial_multiply(&[], &right).is_none());
-    assert!(recursive_quadratic_polynomial_multiply(&left, &[]).is_none());
+    assert!(
+        recursive_quadratic_polynomial_multiply(&[], &right).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
+    assert!(
+        recursive_quadratic_polynomial_multiply(&left, &[]).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
 
     let sum = recursive_quadratic_polynomial_combine(&left, &product, false).unwrap();
     assert_eq!(sum.len(), 3);
@@ -1231,7 +1289,11 @@ fn polynomial_projection_combination_and_products_are_exact() {
     let difference = recursive_quadratic_polynomial_combine(&product, &left, true).unwrap();
     assert_value(&difference[0], &real(0));
     assert_value(&difference[1], &(-Tower::first_closed_form()));
-    assert!(recursive_quadratic_polynomial_combine(&[], &[], false).is_none());
+    assert!(
+        recursive_quadratic_polynomial_combine(&[], &[], false).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
 
     let scaled = recursive_quadratic_polynomial_scale(&left, &g).unwrap();
     assert_value(&scaled[0], &Tower::first_closed_form());
@@ -1246,7 +1308,7 @@ fn polynomial_projection_eliminates_every_generator() {
     let g2 = generator(&tower.second);
     let one = tower.second.constant(Real::one()).unwrap();
     let (base, projection) =
-        recursive_quadratic_polynomial_projection(vec![g2.scale(&real(-1)).unwrap(), one]).unwrap();
+        recursive_quadratic_polynomial_projection(&[g2.scale(&real(-1)).unwrap(), one]).unwrap();
     assert!(Arc::ptr_eq(&base, &base_arc(&tower.base)));
     // Rank-zero base: the projection has one free output axis.
     assert_eq!(projection.dimensions().len(), 1);
@@ -1262,34 +1324,37 @@ fn polynomial_projection_eliminates_every_generator() {
     // Mixed fields, mixed kinds and empty inputs are refused.
     let lifted = tower.second.lift(&generator(&tower.first)).unwrap();
     assert!(
-        recursive_quadratic_polynomial_projection(vec![
+        recursive_quadratic_polynomial_projection(&[
             lifted.clone(),
             generator(&Tower::new().second),
         ])
-        .is_none()
+        .is_err_and(|reason| reason == hypersolve::classification::UncertaintyReason::Unsupported)
     );
     assert!(
-        recursive_quadratic_polynomial_projection(vec![
+        recursive_quadratic_polynomial_projection(&[
             int_value(&tower.base, [1, 0, 0, 0]),
             int_value(&quadratic_base(2, 3), [1, 0, 0, 0]),
         ])
-        .is_none()
+        .is_err_and(|reason| reason == hypersolve::classification::UncertaintyReason::Unsupported)
     );
     assert!(
-        recursive_quadratic_polynomial_projection(vec![
-            lifted,
-            int_value(&tower.base, [1, 0, 0, 0]),
-        ])
-        .is_none()
+        recursive_quadratic_polynomial_projection(&[lifted, int_value(&tower.base, [1, 0, 0, 0]),])
+            .is_err_and(
+                |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+            )
     );
     assert!(
-        recursive_quadratic_polynomial_projection(vec![
+        recursive_quadratic_polynomial_projection(&[
             int_value(&tower.base, [1, 0, 0, 0]),
             tower.first.constant(real(1)).unwrap(),
         ])
-        .is_none()
+        .is_err_and(|reason| reason == hypersolve::classification::UncertaintyReason::Unsupported)
     );
-    assert!(recursive_quadratic_polynomial_projection(Vec::new()).is_none());
+    assert!(
+        recursive_quadratic_polynomial_projection(&[]).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
 }
 
 /// Use x=y=√2 to show that a nonzero stored tensor xy−2 contributes zero to the radical term.
@@ -1635,9 +1700,21 @@ fn cross_base_witness_equality_does_not_authorize_field_arithmetic() {
     assert!(!left.same_field(&right));
     assert!(a.is_stored_equivalent_to(&b));
     assert!(b.is_stored_equivalent_to(&a));
-    assert!(a.add(&b).is_none());
-    assert!(right.lift(&a).is_none());
-    assert!(right.embed_value(&a, &[]).is_none());
+    assert!(
+        a.add(&b).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
+    assert!(
+        right.lift(&a).is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+        )
+    );
+    assert!(
+        right
+            .embed_value(&a, &[])
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
     let moved = a.rebased_to_equivalent_base(base_arc(&right), &[]).unwrap();
     assert!(moved.subtract(&b).unwrap().is_structurally_zero());
 }
@@ -1670,22 +1747,38 @@ fn direct_embedding_consumes_rebased_tower_correspondences() {
         .rebased_to_equivalent_base(base_arc(&target), &map)
         .unwrap();
     assert!(moved.subtract(&replay).unwrap().is_structurally_zero());
-    assert!(target.embed_value(&value, &map[..1]).is_none());
-    assert!(target.embed_value(&value, &map[1..]).is_none());
+    assert!(
+        target
+            .embed_value(&value, &map[..1])
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
+    assert!(
+        target
+            .embed_value(&value, &map[1..])
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
     let mut reversed = map;
     reversed.reverse();
-    assert!(target.embed_value(&value, &reversed).is_none());
+    assert!(
+        target
+            .embed_value(&value, &reversed)
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
     reversed.reverse();
     let (_, mut alternate) = source
         .second
         .extension_embeddings_to_equivalent_tower(&Tower::new().second)
         .unwrap();
     reversed[1] = alternate.pop().unwrap();
-    assert!(target.embed_value(&value, &reversed).is_none());
+    assert!(
+        target
+            .embed_value(&value, &reversed)
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
     assert!(
         target
             .embed_value(&generator(&source.first), &reversed)
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
 }
 
@@ -1716,7 +1809,7 @@ fn direct_embedding_checks_the_equivalent_prefix_before_lifting() {
         target
             .second
             .embed_value(&int_value(&quadratic_base(2, 3), [1, 2, 3, 4]), &map)
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
     let different = target
         .base
@@ -1726,11 +1819,19 @@ fn direct_embedding_checks_the_equivalent_prefix_before_lifting() {
         source
             .first
             .extension_embeddings_to_equivalent_tower(&different)
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
-    assert!(different.embed_value(&root, &map).is_none());
-    assert!(different.embed_value(&base_value, &map).is_none());
-    assert!(target.second.embed_value(&root, &map).is_some());
+    assert!(
+        different
+            .embed_value(&root, &map)
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
+    assert!(
+        different
+            .embed_value(&base_value, &map)
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
+    assert!(target.second.embed_value(&root, &map).is_ok());
 }
 
 /// Move an unwitnessed cubic axis and its positive square root as one
@@ -1759,11 +1860,19 @@ fn direct_embedding_preserves_the_selected_cubic_under_a_generator() {
     assert!(
         source
             .extension_embeddings_to_equivalent_tower(&other)
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
     let root = generator(&source);
-    assert!(other.embed_value(&root, &map).is_none());
-    assert!(other.embed_value(&c, &map).is_none());
+    assert!(
+        other
+            .embed_value(&root, &map)
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
+    assert!(
+        other
+            .embed_value(&c, &map)
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
     let moved = target.embed_value(&root, &map).unwrap();
     assert!(moved.exact_real_value_with_retained_witnesses().is_none());
     let axis = target.embed_value(&c, &map).unwrap();
@@ -2017,20 +2126,28 @@ fn direct_generator_identity_rejects_forged_pairs() {
     );
     assert!(
         two.extension_embeddings_to_equivalent_tower(&three)
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
     let (_, pair) = three
         .extension_embeddings_to_equivalent_tower(&three)
         .unwrap();
-    assert!(three.embed_value(&root, &pair).is_none());
+    assert!(
+        three
+            .embed_value(&root, &pair)
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+    );
     assert!(
         root.rebased_to_equivalent_base(base_arc(&three), &pair)
-            .is_none()
+            .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
     );
     for policy in [TestContext::strict(), TestContext::approximate()] {
         let (joined, map) = decided(three.joined_with(&two, &policy).unwrap()).unwrap();
         assert_eq!(joined.base_and_extension_path().1.len(), 2);
-        assert!(three.embed_value(&root, &map).is_none());
+        assert!(
+            three
+                .embed_value(&root, &map)
+                .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+        );
         let image = joined.embed_value(&root, &map).unwrap();
         assert_value(&image, &root_of(2));
         assert_value(&image.square().unwrap(), &real(2));
@@ -2050,7 +2167,7 @@ fn direct_generator_identity_reuses_a_proof_between_equivalent_bases() {
         assert!(
             source
                 .extension_embeddings_to_equivalent_tower(&target)
-                .is_none()
+                .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
         );
         let (joined, proof) = decided(
             recursive_embed_foreign_field(&source, vec![], target.clone(), &policy).unwrap(),
@@ -2095,12 +2212,17 @@ fn direct_generator_identity_checks_both_parent_chains() {
         .unwrap();
     for alternate in [&mut other_source, &mut other_target] {
         std::mem::swap(&mut pairs[0], &mut alternate[0]);
-        assert!(target.second.embed_value(&root, &pairs).is_none());
+        assert!(
+            target
+                .second
+                .embed_value(&root, &pairs)
+                .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
+        );
         assert!(
             target
                 .second
                 .embed_value(&source.base.constant(real(7)).unwrap(), &pairs)
-                .is_none()
+                .is_err_and(|reason| reason == UncertaintyReason::Unsupported)
         );
         std::mem::swap(&mut pairs[0], &mut alternate[0]);
         let image = target.second.embed_value(&root, &pairs).unwrap();

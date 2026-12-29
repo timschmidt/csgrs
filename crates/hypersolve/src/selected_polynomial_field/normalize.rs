@@ -15,7 +15,7 @@ pub(super) fn positive_scale(
     }
     match field.0.as_ref() {
         FieldData::Recursive(native) => {
-            let one = unavailable(native.constant(Real::one()))?;
+            let one = native.constant(Real::one())?;
             let mut parts = reserved_row(values.len())?;
             for value in &values {
                 let Coordinates::Recursive(scalar) = &value.0.coordinates else {
@@ -24,7 +24,8 @@ pub(super) fn positive_scale(
                 parts.push((scalar.numerator.clone(), scalar.denominator.clone()));
             }
             let mut numerators = clear_denominators(parts, [one.clone(), one.clone()], |a, b| {
-                unavailable(a.multiply(b))
+                a.multiply(b)
+                    .map_err(SelectedPolynomialArithmeticError::from)
             })?;
             RecursiveQuadraticValue::normalize_positive_scale(&mut numerators)?;
             for (value, numerator) in values.iter_mut().zip(numerators) {

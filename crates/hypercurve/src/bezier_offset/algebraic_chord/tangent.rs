@@ -1336,7 +1336,7 @@ impl BezierAlgebraicChord2 {
                 let (x, y, _) = end.difference_numerators(&start)?;
                 x.scale(coefficient_x)?.add(&y.scale(coefficient_y)?)
             })();
-            if let Some(value) = value
+            if let Some(value) = decided!(optional_recursive_image(value), Ok)
                 && let Some(sign) = decided!(
                     crate::policy::optional_predicate(
                         policy.strict_predicate_pass(|| value.sign(policy))?
@@ -1472,20 +1472,22 @@ impl BezierAlgebraicChord2 {
                     .scale(cross_scale)?
                     .subtract(&line.x.scale(dot_scale)?)?;
                 recursive_quadratic_polynomial_combine(
-                    &differential
-                        .tangent_x
-                        .iter()
-                        .map(|value| x_scale.scale(value))
-                        .collect::<Option<Vec<_>>>()?,
-                    &differential
-                        .tangent_y
-                        .iter()
-                        .map(|value| y_scale.scale(value))
-                        .collect::<Option<Vec<_>>>()?,
+                    &crate::storage::collect_proof(
+                        differential
+                            .tangent_x
+                            .iter()
+                            .map(|value| x_scale.scale(value)),
+                    )?,
+                    &crate::storage::collect_proof(
+                        differential
+                            .tangent_y
+                            .iter()
+                            .map(|value| y_scale.scale(value)),
+                    )?,
                     false,
                 )
             })();
-            if let Some(coefficients) = coefficients {
+            if let Some(coefficients) = decided!(optional_recursive_image(coefficients), Ok) {
                 let sign = if let Some(root) = parameter.as_recursive_projective() {
                     root.recursive_polynomial_sign_joined(&coefficients, policy)?
                 } else {
@@ -1640,13 +1642,14 @@ impl BezierAlgebraicChord2 {
         };
         let [anchor, _] = frame.displaced;
         let [direction_start, direction_end] = frame.direction_endpoints;
-        let Some((direction_x, direction_y, _)) =
-            direction_end.difference_numerators(&direction_start)
+        let Some((direction_x, direction_y, _)) = crate::storage::require_slots(
+            optional_recursive_image(direction_end.difference_numerators(&direction_start)),
+        )?
         else {
             return Ok(None);
         };
-        Ok((|| {
-            Some(BezierRecursiveQuadraticProjectivePoint2 {
+        crate::storage::require_slots(optional_recursive_image((|| {
+            Ok(BezierRecursiveQuadraticProjectivePoint2 {
                 x: direction_y
                     .multiply(&anchor.denominator)?
                     .scale(&Real::from(-1_i8))?,
@@ -1655,7 +1658,7 @@ impl BezierAlgebraicChord2 {
                     .multiply(&anchor.x)?
                     .subtract(&direction_x.multiply(&anchor.y)?)?,
             })
-        })())
+        })()))
     }
 
     /// Returns the exact traversal cross sign from the two compact projective
@@ -1793,12 +1796,15 @@ impl BezierAlgebraicChord2 {
                     }
                 }
             };
-        let Some(cross) = first.x.multiply(&second.y).and_then(|positive| {
-            first
-                .y
-                .multiply(&second.x)
-                .and_then(|negative| positive.subtract(&negative))
-        }) else {
+        let Some(cross) = crate::storage::require_slots(optional_recursive_image(
+            first.x.multiply(&second.y).and_then(|positive| {
+                first
+                    .y
+                    .multiply(&second.x)
+                    .and_then(|negative| positive.subtract(&negative))
+            }),
+        ))?
+        else {
             return Ok(None);
         };
         if cross.is_structurally_zero() {
@@ -1953,15 +1959,16 @@ impl BezierAlgebraicChord2 {
             && let Some((_, line, point)) = require_projection(
                 crate::policy::optional_specialization(line.joined_pair(&point, policy)?),
             )?
-            && let Some(incidence) = line
-                .x
-                .multiply(&point.x)
-                .and_then(|value| line.y.multiply(&point.y).and_then(|term| value.add(&term)))
-                .and_then(|value| {
-                    line.denominator
-                        .multiply(&point.denominator)
-                        .and_then(|term| value.add(&term))
-                })
+            && let Some(incidence) = crate::storage::require_slots(optional_recursive_image(
+                line.x
+                    .multiply(&point.x)
+                    .and_then(|value| line.y.multiply(&point.y).and_then(|term| value.add(&term)))
+                    .and_then(|value| {
+                        line.denominator
+                            .multiply(&point.denominator)
+                            .and_then(|term| value.add(&term))
+                    }),
+            ))?
         {
             let compact_real = incidence.exact_real_value_with_retained_witnesses();
             let compact_real_zero = compact_real

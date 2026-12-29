@@ -23,10 +23,8 @@ impl RecursiveQuadraticProjectiveScalar {
     /// `None` leaves the original selected-local quotient in place, including
     /// when the denominator has a zero on a different component.
     /// A refused inverse or product row instead stops this attempt.
-    /// Base expression construction retains its own optional contract.
-    pub(crate) fn normalized_rational_quotient(
-        &self,
-    ) -> Result<Option<Self>, std::collections::TryReserveError> {
+    /// Failed source reduction and stopped work retain their reasons.
+    pub(crate) fn normalized_rational_quotient(&self) -> Result<Option<Self>, UncertaintyReason> {
         use crate::integer_interpolation::{
             rational_polynomial_inverse_modulo, rational_polynomial_product_modulo, reserved_row,
         };
@@ -92,16 +90,13 @@ impl RecursiveQuadraticProjectiveScalar {
         };
         let mut dimensions = reserved_row(1)?;
         dimensions.push(coefficients.len());
-        let mut expression = numerator.clone();
+        let mut expression = numerator
+            .checked_copy()
+            .ok_or(UncertaintyReason::StorageUnavailable)?;
         expression.rational = DenseTensorPolynomial::try_new(dimensions, coefficients)
             .expect("a reduced univariate row has at least one coefficient");
-        let Ok(numerator) = RecursiveQuadraticValue::from_base(field.clone(), expression) else {
-            return Ok(None);
-        };
-        let Some(denominator) = RecursiveQuadraticField::Base(field.clone()).constant(Real::one())
-        else {
-            return Ok(None);
-        };
+        let numerator = RecursiveQuadraticValue::from_base(field.clone(), expression)?;
+        let denominator = RecursiveQuadraticField::Base(field.clone()).constant(Real::one())?;
         Ok(Some(Self {
             numerator,
             denominator,
@@ -218,16 +213,17 @@ impl RecursiveQuadraticProjectiveScalar {
             );
             return Ok(Classification::Decided(representation));
         }
-        let Some((base, mut relation)) = recursive_quadratic_polynomial_projection(vec![
-            self.numerator.clone(),
-            self.denominator.scale(&Real::from(-1_i8)).ok_or_else(|| {
-                FieldInvariantError(
-                    "a recursive scalar image exceeded its coefficient-field budget".into(),
-                )
-            })?,
-        ]) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let negative = decided!(
+            Classification::from(self.denominator.scale(&Real::from(-1_i8))),
+            Ok
+        );
+        let (base, mut relation) = decided!(
+            Classification::from(recursive_quadratic_polynomial_projection(&[
+                self.numerator.clone(),
+                negative
+            ])),
+            Ok
+        );
         // Reuse proved source witnesses before elimination. Rational axes
         // disappear, and quadratic values keep small rational carriers even
         // when their original selected roots came from larger eliminants.
@@ -317,18 +313,8 @@ impl RecursiveQuadraticProjectiveScalar {
             .into());
         }
         crate::decided!(self.check_positive_denominator(policy)?, Ok);
-        let difference = self
-            .numerator
-            .subtract(&self.denominator.scale(value).ok_or_else(|| {
-                FieldInvariantError(
-                    "a recursive parameter comparison exceeded its field budget".into(),
-                )
-            })?)
-            .ok_or_else(|| {
-                FieldInvariantError(
-                    "a recursive parameter comparison crossed retained fields".into(),
-                )
-            })?;
+        let scaled = decided!(Classification::from(self.denominator.scale(value)), Ok);
+        let difference = decided!(Classification::from(self.numerator.subtract(&scaled)), Ok);
         Ok(difference.sign(policy)?.map(|sign| match sign {
             RealSign::Negative => std::cmp::Ordering::Less,
             RealSign::Zero => std::cmp::Ordering::Equal,

@@ -92,6 +92,17 @@ pub enum SelectedPolynomialArithmeticError {
 const STORAGE_UNAVAILABLE: SelectedPolynomialArithmeticError =
     SelectedPolynomialArithmeticError::Uncertain(UncertaintyReason::StorageUnavailable);
 
+impl From<UncertaintyReason> for SelectedPolynomialArithmeticError {
+    /// A missing native construction permits another representation.
+    /// Preserve all other reasons, including work and storage refusal.
+    fn from(reason: UncertaintyReason) -> Self {
+        match reason {
+            UncertaintyReason::Unsupported => Self::ConstructionUnavailable,
+            reason => Self::Uncertain(reason),
+        }
+    }
+}
+
 impl From<std::collections::TryReserveError> for SelectedPolynomialArithmeticError {
     /// A refused coefficient buffer does not imply a configured work limit.
     fn from(_: std::collections::TryReserveError) -> Self {
@@ -375,10 +386,9 @@ impl SelectedPolynomialField {
     /// Embeds one exact represented scalar.
     pub fn constant(&self, value: Real) -> ArithmeticResult<SelectedPolynomialValue> {
         match self.0.as_ref() {
-            FieldData::Recursive(field) => self.recursive_value(
-                unavailable(field.constant(value))?,
-                unavailable(field.constant(Real::one()))?,
-            ),
+            FieldData::Recursive(field) => {
+                self.recursive_value(field.constant(value)?, field.constant(Real::one())?)
+            }
             FieldData::Extension { parent, .. } => self.extension_value(
                 array_row([parent.constant(value)?])?,
                 array_row([parent.constant(Real::one())?])?,
@@ -396,10 +406,7 @@ impl SelectedPolynomialField {
                 if !field.contains_field(&value.field()) {
                     return Err(SelectedPolynomialArithmeticError::IncompatibleField);
                 }
-                self.recursive_value(
-                    unavailable(field.lift(value))?,
-                    unavailable(field.constant(Real::one()))?,
-                )
+                self.recursive_value(field.lift(value)?, field.constant(Real::one())?)
             }
             FieldData::Extension { parent, .. } => self.lift(&parent.import_recursive(value)?),
         }
@@ -419,8 +426,8 @@ impl SelectedPolynomialField {
                     return Err(SelectedPolynomialArithmeticError::IncompatibleField);
                 }
                 self.recursive_value(
-                    unavailable(field.lift(&scalar.numerator))?,
-                    unavailable(field.lift(&scalar.denominator))?,
+                    field.lift(&scalar.numerator)?,
+                    field.lift(&scalar.denominator)?,
                 )
             }
             (FieldData::Extension { parent, .. }, _) => self.extension_value(
@@ -717,11 +724,10 @@ impl SelectedPolynomialValue {
         }
         match (&left.0.coordinates, &right.0.coordinates) {
             (Coordinates::Recursive(a), Coordinates::Recursive(b)) => field.recursive_value(
-                unavailable(
-                    unavailable(a.numerator.multiply(&b.denominator))?
-                        .add(&unavailable(b.numerator.multiply(&a.denominator))?),
-                )?,
-                unavailable(a.denominator.multiply(&b.denominator))?,
+                a.numerator
+                    .multiply(&b.denominator)?
+                    .add(&b.numerator.multiply(&a.denominator)?)?,
+                a.denominator.multiply(&b.denominator)?,
             ),
             (
                 Coordinates::Extension {
@@ -768,8 +774,8 @@ impl SelectedPolynomialValue {
         }
         match (&left.0.coordinates, &right.0.coordinates) {
             (Coordinates::Recursive(a), Coordinates::Recursive(b)) => field.recursive_value(
-                unavailable(a.numerator.multiply(&b.numerator))?,
-                unavailable(a.denominator.multiply(&b.denominator))?,
+                a.numerator.multiply(&b.numerator)?,
+                a.denominator.multiply(&b.denominator)?,
             ),
             (
                 Coordinates::Extension {
@@ -792,10 +798,9 @@ impl SelectedPolynomialValue {
     /// of either extension row leaves the original value available for retry.
     pub fn scale(&self, scale: &Real) -> ArithmeticResult<Self> {
         match &self.0.coordinates {
-            Coordinates::Recursive(scalar) => self.field().recursive_value(
-                unavailable(scalar.numerator.scale(scale))?,
-                scalar.denominator.clone(),
-            ),
+            Coordinates::Recursive(scalar) => self
+                .field()
+                .recursive_value(scalar.numerator.scale(scale)?, scalar.denominator.clone()),
             Coordinates::Extension {
                 numerator,
                 denominator,
@@ -843,8 +848,14 @@ impl SelectedPolynomialValue {
         }
         Ok(match &self.0.coordinates {
             Coordinates::Recursive(scalar) => self.field().recursive_value(
-                unavailable(scalar.denominator.scale(&scale))?,
-                unavailable(scalar.numerator.scale(&scale))?,
+                scalar
+                    .denominator
+                    .scale(&scale)
+                    .map_err(SelectedPolynomialError::Uncertain)?,
+                scalar
+                    .numerator
+                    .scale(&scale)
+                    .map_err(SelectedPolynomialError::Uncertain)?,
             )?,
             Coordinates::Extension {
                 numerator,

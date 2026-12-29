@@ -579,38 +579,44 @@ impl BezierAlgebraicCuspSemicircle2 {
             unreachable!("a parallel-normal frame begins in its source field")
         };
         let speed = decided!(recursive_quadratic_base_generator(base, true), Ok);
-        let Some((center, support_center)) = (|| {
-            let value = |coefficients: &[Real]| {
-                recursive_quadratic_rational_value(base, dense(coefficients)?)
-            };
-            let weight = value(source.weight.unwrap_or(&[Real::one()]))?;
-            let denominator = weight.multiply(&speed)?;
-            let normal_x = value(&differential.tangent_y)?
-                .multiply(&weight)?
-                .scale(&Real::from(-1_i8))?;
-            let normal_y = value(&differential.tangent_x)?.multiply(&weight)?;
-            let distance = frame.center_support.distance();
-            // P=(X/W,Y/W), N=(-Ty,Tx)/sqrt(S), C=P+dN. Over the
-            // common denominator W*sqrt(S), C-N supplies the unit radial
-            // anchor even when d is zero or negative.
-            let center_x = value(source.x_numerator)?
-                .multiply(&speed)?
-                .add(&normal_x.scale(distance)?)?;
-            let center_y = value(source.y_numerator)?
-                .multiply(&speed)?
-                .add(&normal_y.scale(distance)?)?;
-            let support_center = BezierRecursiveQuadraticProjectivePoint2 {
-                x: center_x.subtract(&normal_x)?,
-                y: center_y.subtract(&normal_y)?,
-                denominator: denominator.clone(),
-            };
-            let center = BezierRecursiveQuadraticProjectivePoint2 {
-                x: center_x,
-                y: center_y,
-                denominator,
-            };
-            Some((center, support_center))
-        })() else {
+        let Some((center, support_center)) = decided!(
+            optional_recursive_image((|| {
+                let value = |coefficients: &[Real]| {
+                    recursive_quadratic_rational_value(
+                        base,
+                        dense(coefficients).ok_or(UncertaintyReason::StorageUnavailable)?,
+                    )
+                };
+                let weight = value(source.weight.unwrap_or(&[Real::one()]))?;
+                let denominator = weight.multiply(&speed)?;
+                let normal_x = value(&differential.tangent_y)?
+                    .multiply(&weight)?
+                    .scale(&Real::from(-1_i8))?;
+                let normal_y = value(&differential.tangent_x)?.multiply(&weight)?;
+                let distance = frame.center_support.distance();
+                // P=(X/W,Y/W), N=(-Ty,Tx)/sqrt(S), C=P+dN. Over the
+                // common denominator W*sqrt(S), C-N supplies the unit radial
+                // anchor even when d is zero or negative.
+                let center_x = value(source.x_numerator)?
+                    .multiply(&speed)?
+                    .add(&normal_x.scale(distance)?)?;
+                let center_y = value(source.y_numerator)?
+                    .multiply(&speed)?
+                    .add(&normal_y.scale(distance)?)?;
+                let support_center = BezierRecursiveQuadraticProjectivePoint2 {
+                    x: center_x.subtract(&normal_x)?,
+                    y: center_y.subtract(&normal_y)?,
+                    denominator: denominator.clone(),
+                };
+                let center = BezierRecursiveQuadraticProjectivePoint2 {
+                    x: center_x,
+                    y: center_y,
+                    denominator,
+                };
+                Ok((center, support_center))
+            })()),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         let center = decided!(positive_recursive_projective_point(center)?, Ok);
@@ -708,22 +714,25 @@ impl BezierAlgebraicCuspSemicircle2 {
     fn recursive_rational_circle_frame_authority_with_values(
         &self,
         field: RecursiveQuadraticField,
-        mut value: impl FnMut(Vec<Real>) -> Option<RecursiveQuadraticValue>,
+        mut value: impl FnMut(Vec<Real>) -> Result<RecursiveQuadraticValue, UncertaintyReason>,
     ) -> CurveResult<Classification<Option<BezierRecursiveCircleFrame2>>> {
         let Some(frame) = self.data.frame.rational() else {
             return Ok(Classification::Decided(None));
         };
         let center_distance = frame.center_parallel_distance();
         let (center_x, center_y) = frame.point_numerators_at_parallel_distance(&center_distance);
-        let Some((denominator, center_x, center_y, normal_x, normal_y)) = (|| {
-            Some((
-                value(frame.data.denominator.clone())?,
-                value(center_x)?,
-                value(center_y)?,
-                value(frame.data.normal_x_numerator.clone())?,
-                value(frame.data.normal_y_numerator.clone())?,
-            ))
-        })() else {
+        let Some((denominator, center_x, center_y, normal_x, normal_y)) = decided!(
+            optional_recursive_image((|| {
+                Ok((
+                    value(frame.data.denominator.clone())?,
+                    value(center_x)?,
+                    value(center_y)?,
+                    value(frame.data.normal_x_numerator.clone())?,
+                    value(frame.data.normal_y_numerator.clone())?,
+                ))
+            })()),
+            Ok
+        ) else {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -732,15 +741,18 @@ impl BezierAlgebraicCuspSemicircle2 {
             );
             return Ok(Classification::Decided(None));
         };
-        let Some(support_center) = center_x
-            .subtract(&normal_x)
-            .zip(center_y.subtract(&normal_y))
-            .map(|(x, y)| BezierRecursiveQuadraticProjectivePoint2 {
-                x,
-                y,
-                denominator: denominator.clone(),
-            })
-        else {
+        let Some(support_center) = decided!(
+            optional_recursive_image(center_x.subtract(&normal_x).and_then(|x| {
+                center_y
+                    .subtract(&normal_y)
+                    .map(|y| BezierRecursiveQuadraticProjectivePoint2 {
+                        x,
+                        y,
+                        denominator: denominator.clone(),
+                    })
+            })),
+            Ok
+        ) else {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -830,7 +842,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             let dimension = coefficients.len();
             recursive_quadratic_rational_value(
                 &base,
-                DenseTensorPolynomial::try_new(vec![dimension], coefficients)?,
+                DenseTensorPolynomial::try_new(vec![dimension], coefficients)
+                    .ok_or(UncertaintyReason::StorageUnavailable)?,
             )
         })
     }
@@ -876,7 +889,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                     if let Some(parameter) = exact.as_ref() {
                         return target_value.constant(Real::eval_poly(&coefficients, parameter));
                     }
-                    let (axis, scale, offset) = relation.as_ref()?;
+                    let (axis, scale, offset) =
+                        relation.as_ref().ok_or(UncertaintyReason::Unsupported)?;
                     let linear = [offset.clone(), scale.clone()];
                     let mut composed = vec![Real::zero()];
                     for coefficient in coefficients.iter().rev() {
@@ -887,7 +901,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                         base.sources().len(),
                         *axis,
                         &polynomial_trim_structural_zeros(composed),
-                    )?;
+                    )
+                    .ok_or(UncertaintyReason::StorageUnavailable)?;
                     let value = recursive_quadratic_rational_value(&base, polynomial)?;
                     target_value.lift(&value)
                 },

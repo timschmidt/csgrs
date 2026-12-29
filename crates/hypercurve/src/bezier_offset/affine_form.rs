@@ -251,14 +251,16 @@ fn recursive_affine_form_parameter(
         Classification::Decided(point) => point,
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
-    let Some(numerator) = point
-        .x
-        .scale(a)
-        .and_then(|x| x.add(&point.y.scale(b)?))
-        .and_then(|sum| sum.add(&point.denominator.scale(c)?))
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let numerator = decided!(
+        Classification::from(
+            point
+                .x
+                .scale(a)
+                .and_then(|x| x.add(&point.y.scale(b)?))
+                .and_then(|sum| sum.add(&point.denominator.scale(c)?))
+        ),
+        Ok
+    );
     // Chord-intersection charts retain both supporting-line authorities even
     // when their current endpoint fields happen to yield scalar expressions.
     // The chord chart constructor uses this same retained affine identity.

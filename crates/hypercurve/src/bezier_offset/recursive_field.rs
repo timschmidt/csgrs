@@ -78,9 +78,12 @@ impl BezierRecursiveCircleFrame2 {
     }
 
     /// Lift both projective points into the requested field while preserving the scalar used to
-    /// normalize their common radial. An incompatible field declines the lift.
-    pub(super) fn lifted_to(&self, field: &RecursiveQuadraticField) -> Option<Self> {
-        Some(Self {
+    /// normalize their common radial. An incompatible field gives `Unsupported`. Preserve work and storage refusals.
+    pub(super) fn lifted_to(
+        &self,
+        field: &RecursiveQuadraticField,
+    ) -> Result<Self, UncertaintyReason> {
+        Ok(Self {
             field: field.clone(),
             center: self.center.lifted_to(field)?,
             support_center: self.support_center.lifted_to(field)?,
@@ -95,7 +98,7 @@ impl BezierRecursiveCircleTargetSystem2 {
     pub(super) fn expression_polynomial(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
-    ) -> Option<Vec<RecursiveQuadraticValue>> {
+    ) -> Result<Vec<RecursiveQuadraticValue>, UncertaintyReason> {
         if self.unit_target_speed {
             recursive_quadratic_polynomial_combine(&expression.rational, &expression.radical, false)
         } else {
@@ -108,18 +111,19 @@ impl BezierRecursiveCircleTargetSystem2 {
     pub(super) fn projected_polynomial(
         &self,
         coefficients: &[RecursiveQuadraticValue],
-    ) -> Option<DenseTensorPolynomial> {
-        let (base, projection) = recursive_quadratic_polynomial_projection(coefficients.to_vec())?;
+    ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+        let (base, projection) = recursive_quadratic_polynomial_projection(coefficients)?;
         (Arc::ptr_eq(&base, &self.base) || recursive_quadratic_bases_equivalent(&base, &self.base))
             .then_some(projection)
+            .ok_or(UncertaintyReason::Unsupported)
     }
 
-    /// Form the speed-eliminated polynomial and project its coefficient tower. Either field
-    /// conversion can decline.
+    /// Form the speed-eliminated polynomial and project its coefficient tower. An incompatible
+    /// base gives `Unsupported`. Preserve the first arithmetic or projection failure.
     pub(super) fn expression_projection(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
-    ) -> Option<DenseTensorPolynomial> {
+    ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
         let coefficients = self.expression_polynomial(expression)?;
         self.projected_polynomial(&coefficients)
     }
@@ -130,13 +134,13 @@ impl BezierRecursiveCircleTargetSystem2 {
         &self,
         denominator: &Real,
         radial_coefficient: &Real,
-    ) -> Option<BezierRecursiveQuadraticParallelExpression2> {
+    ) -> Result<BezierRecursiveQuadraticParallelExpression2, UncertaintyReason> {
         let combine = |diameter: &[RecursiveQuadraticValue], radius: &[RecursiveQuadraticValue]| {
             let diameter = recursive_quadratic_polynomial_scale_real(diameter, denominator)?;
             let radius = recursive_quadratic_polynomial_scale_real(radius, radial_coefficient)?;
             recursive_quadratic_polynomial_combine(&diameter, &radius, true)
         };
-        Some(BezierRecursiveQuadraticParallelExpression2::new(
+        Ok(BezierRecursiveQuadraticParallelExpression2::new(
             combine(
                 &self.diameter.rational,
                 &self.radius_squared_denominator.rational,
@@ -154,7 +158,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         &self,
         denominator: &Real,
         radial_coefficient: &Real,
-    ) -> Option<DenseTensorPolynomial> {
+    ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
         self.expression_projection(
             &self.diameter_parameter_expression(denominator, radial_coefficient)?,
         )
@@ -375,9 +379,10 @@ impl BezierRecursiveCircleTargetSystem2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         if self.unit_target_speed {
-            let Some(polynomial) = self.expression_polynomial(expression) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let polynomial = decided!(
+                Classification::from(self.expression_polynomial(expression)),
+                Ok
+            );
             return self.polynomial_sign_at_region_parameter(&polynomial, target_parameter, policy);
         }
         if let Some(parameter) = target_parameter.as_bezier_parameter() {
@@ -451,9 +456,10 @@ impl BezierRecursiveCircleTargetSystem2 {
         domain: SelectedThirdAxisDomain2<'_>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
-        let Some(projection) = self.expression_projection(expression) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let projection = decided!(
+            Classification::from(self.expression_projection(expression)),
+            Ok
+        );
         let candidates = match self.expression_parameters(&projection, domain, policy)? {
             Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(candidates)) => {
                 candidates
@@ -573,10 +579,10 @@ impl BezierRecursiveCircleTargetSystem2 {
         &self,
         cross_scale: &Real,
         dot_scale: &Real,
-    ) -> Option<BezierRecursiveQuadraticParallelExpression2> {
+    ) -> Result<BezierRecursiveQuadraticParallelExpression2, UncertaintyReason> {
         // The stored dot expression includes one positive target-speed
         // factor. Apply that same factor to cross before combining them.
-        Some(BezierRecursiveQuadraticParallelExpression2::new(
+        Ok(BezierRecursiveQuadraticParallelExpression2::new(
             recursive_quadratic_polynomial_scale_real(
                 &self.tangent_dot_source.rational,
                 dot_scale,
@@ -627,10 +633,10 @@ impl BezierRecursiveCircleTargetSystem2 {
             );
             return Ok(Classification::Decided(sign));
         }
-        let Some(expression) = self.tangent_cross_dot_source_expression(cross_scale, dot_scale)
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let expression = decided!(
+            Classification::from(self.tangent_cross_dot_source_expression(cross_scale, dot_scale)),
+            Ok
+        );
         if let Some(parameter) = target_parameter.as_bezier_parameter()
             && let Some(sign) = decided!(
                 crate::policy::decided_after_work(
@@ -688,10 +694,12 @@ impl BezierRecursiveCircleTargetSystem2 {
             );
             return Ok(Classification::Decided(sign));
         }
-        let Some(expression) = self.diameter_parameter_expression(denominator, radial_coefficient)
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let expression = decided!(
+            Classification::from(
+                self.diameter_parameter_expression(denominator, radial_coefficient)
+            ),
+            Ok
+        );
         if let Some(parameter) = target_parameter.as_bezier_parameter()
             && let Some(sign) = decided!(
                 crate::policy::decided_after_work(
@@ -725,9 +733,11 @@ impl BezierRecursiveFixedDistanceSystem2 {
     pub(super) fn projected_polynomial(
         &self,
         coefficients: &[RecursiveQuadraticValue],
-    ) -> Option<DenseTensorPolynomial> {
-        let (base, projection) = recursive_quadratic_polynomial_projection(coefficients.to_vec())?;
-        recursive_quadratic_bases_equivalent(&base, &self.base).then_some(projection)
+    ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+        let (base, projection) = recursive_quadratic_polynomial_projection(coefficients)?;
+        recursive_quadratic_bases_equivalent(&base, &self.base)
+            .then_some(projection)
+            .ok_or(UncertaintyReason::Unsupported)
     }
 
     /// Isolate last-axis roots over the fixed center’s selected roots in the requested target
@@ -882,7 +892,10 @@ impl BezierRecursiveMonotoneParameter2 {
                 .map(|sign| sign == RealSign::Zero),
             ));
         }
-        let Some(defining) = self.system.incidence_polynomial() else {
+        let Some(defining) = decided!(
+            optional_recursive_image(self.system.incidence_polynomial()),
+            Ok
+        ) else {
             return Ok(crate::policy::decided_after_work(None));
         };
         let interval = RealInterval {
@@ -1572,18 +1585,18 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         })
     }
 
-    /// Evaluate by Horner steps with a real scalar multiplier. Incompatible
-    /// coefficients or an unavailable field operation yield no value.
+    /// Evaluate by Horner steps with a real scalar multiplier. An incompatible
+    /// coefficient gives `Unsupported`. Preserve the first failed field operation.
     pub(super) fn value_at_real(
         &self,
         coefficients: &[RecursiveQuadraticValue],
         parameter: &Real,
-    ) -> Option<RecursiveQuadraticValue> {
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         let mut value = self.field.constant(Real::zero())?;
         for coefficient in coefficients.iter().rev() {
             value = value.scale(parameter)?.add(coefficient)?;
         }
-        Some(value)
+        Ok(value)
     }
 
     /// Evaluate by Horner multiplication in the supplied parameter's field.
@@ -1592,7 +1605,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         &self,
         coefficients: &[RecursiveQuadraticValue],
         parameter: &RecursiveQuadraticValue,
-    ) -> Option<RecursiveQuadraticValue> {
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         coefficients
             .iter()
             .rev()
@@ -1609,13 +1622,11 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        self.value_at_real(coefficients, parameter)
-            .ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive local polynomial crossed its coefficient field".into(),
-                )
-            })?
-            .sign(policy)
+        decided!(
+            Classification::from(self.value_at_real(coefficients, parameter)),
+            Ok
+        )
+        .sign(policy)
     }
 
     /// Sign this authority's defining polynomial, recording the full sign
@@ -1648,7 +1659,10 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         let midpoint = ((lower + upper) / Real::from(2_u8))?;
         // A stored zero at the midpoint is an exact root: collapse there
         // through the complete sign, which recognizes it immediately.
-        let midpoint_value = self.value_at_real(&self.coefficients, &midpoint);
+        let midpoint_value = decided!(
+            optional_recursive_image(self.value_at_real(&self.coefficients, &midpoint)),
+            Ok
+        );
         if let Ok(width) = width
             && !midpoint_value
                 .as_ref()
@@ -1661,8 +1675,10 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                 return Ok(Classification::Decided((midpoint, sign)));
             }
             for candidate in candidates {
-                if let Some(value) = self.value_at_real(&self.coefficients, &candidate)
-                    && let Some(sign) = decided!(value.bounded_interval_sign(0..=64), Ok)
+                if let Some(value) = decided!(
+                    optional_recursive_image(self.value_at_real(&self.coefficients, &candidate)),
+                    Ok
+                ) && let Some(sign) = decided!(value.bounded_interval_sign(0..=64), Ok)
                 {
                     return Ok(Classification::Decided((candidate, sign)));
                 }
@@ -1974,8 +1990,12 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                             else {
                                 return Ok(crate::policy::decided_after_work(None));
                             };
-                            let Some(value) = self.value_at_field_element(coefficients, &root)
-                            else {
+                            let Some(value) = decided!(
+                                optional_recursive_image(
+                                    self.value_at_field_element(coefficients, &root)
+                                ),
+                                Ok
+                            ) else {
                                 return Ok(crate::policy::decided_after_work(None));
                             };
                             Ok(crate::policy::optional_predicate(
@@ -2078,10 +2098,8 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                 UncertaintyReason::BudgetExhausted,
             ));
         }
-        let projected = recursive_quadratic_polynomial_projection(self.coefficients.clone());
-        let Some((base, projection)) = decided!(decided_after_work(projected), Ok) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let projected = recursive_quadratic_polynomial_projection(&self.coefficients);
+        let (base, projection) = decided!(Classification::from(projected), Ok);
         if !recursive_quadratic_bases_equivalent(&base, &self.field.base_and_extension_path().0) {
             return Err(CurveError::Topology(
                 "a recursive local promotion changed its retained base".into(),
@@ -2268,7 +2286,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
             [Real::one()]
         ));
         for coefficient in lower.iter().rev() {
-            let Some(next) = (|| {
+            let Some(next) = decided!(optional_recursive_image((|| {
                 denominator_power = recursive_quadratic_polynomial_multiply(
                     &denominator_power,
                     &inverse_denominator,
@@ -2278,7 +2296,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                     &recursive_quadratic_polynomial_scale(&denominator_power, coefficient)?,
                     false,
                 )
-            })() else {
+            })())) else {
                 return crate::policy::classification_after_work(Classification::Uncertain(
                     UncertaintyReason::Unsupported,
                 ));
@@ -2360,13 +2378,15 @@ impl BezierRecursiveProjectiveChordParallelIntervalSystem2 {
 
 impl BezierRecursiveProjectiveChordParallelSystem2 {
     /// Eliminate the quadratic generators while keeping the original selected
-    /// base axes. Decline a failed projection or a change of base.
+    /// base axes. A changed base gives `Unsupported`. Propagate projection failures.
     pub(super) fn projected_polynomial(
         &self,
         coefficients: &[RecursiveQuadraticValue],
-    ) -> Option<DenseTensorPolynomial> {
-        let (base, projection) = recursive_quadratic_polynomial_projection(coefficients.to_vec())?;
-        recursive_quadratic_bases_equivalent(&base, &self.base).then_some(projection)
+    ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+        let (base, projection) = recursive_quadratic_polynomial_projection(coefficients)?;
+        recursive_quadratic_bases_equivalent(&base, &self.base)
+            .then_some(projection)
+            .ok_or(UncertaintyReason::Unsupported)
     }
 
     /// Enumerate the last-axis projection on this base and domain under
@@ -2389,15 +2409,15 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         domain: SelectedThirdAxisDomain2<'_>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
-        let Some(projection) = self.incidence_projection() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let projection = decided!(Classification::from(self.incidence_projection()), Ok);
         self.projected_parameters(projection, domain, policy)
     }
 
     /// Keep the unsquared incidence if its speed coefficient vanishes
     /// structurally. Otherwise eliminating speed admits both radical signs.
-    pub(super) fn incidence_polynomial(&self) -> Option<&[RecursiveQuadraticValue]> {
+    pub(super) fn incidence_polynomial(
+        &self,
+    ) -> Result<&[RecursiveQuadraticValue], UncertaintyReason> {
         // A source-only incidence has no target-speed radical. Squaring it
         // needlessly doubles multiplicities before each coefficient-field
         // norm, and can obscure selected zero coefficients during projection.
@@ -2407,19 +2427,23 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             .iter()
             .all(RecursiveQuadraticValue::is_structurally_zero)
         {
-            return Some(&self.incidence.rational);
+            return Ok(&self.incidence.rational);
         }
         self.incidence.squared_magnitude_difference()
     }
 
     /// Cache only successful global elimination. Finite local isolation and
-    /// replay do not construct it, while later carrier switches can request it.
-    pub(super) fn incidence_projection(&self) -> Option<&DenseTensorPolynomial> {
+    /// replay do not construct it. Reject stopped work before reading a cached
+    /// polynomial. A failed projection can be retried in a fresh scope.
+    pub(super) fn incidence_projection(&self) -> Result<&DenseTensorPolynomial, UncertaintyReason> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Err(UncertaintyReason::BudgetExhausted);
+        }
         if self.projection.get().is_none() {
             let projection = self.projected_polynomial(self.incidence_polynomial()?)?;
             let _ = self.projection.set(projection);
         }
-        self.projection.get()
+        self.projection.get().ok_or(UncertaintyReason::Unsupported)
     }
 
     /// A complete local isolation report covers an outward finite envelope;
@@ -2452,7 +2476,9 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         {
             return Ok(classification_after_work(Classification::Decided(None)));
         }
-        let Some(coefficients) = self.incidence_polynomial() else {
+        let Some(coefficients) =
+            decided!(optional_recursive_image(self.incidence_polynomial()), Ok)
+        else {
             return Ok(classification_after_work(Classification::Decided(None)));
         };
         let mut coefficients = Cow::Borrowed(coefficients);
@@ -2563,9 +2589,10 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         sample: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<bool>>> {
-        let Some(norm) = self.incidence.squared_magnitude_difference() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let norm = decided!(
+            Classification::from(self.incidence.squared_magnitude_difference()),
+            Ok
+        );
         match recursive_quadratic_polynomial_is_identically_zero(norm, policy)? {
             Classification::Decided(true) => {}
             Classification::Decided(false) => return Ok(Classification::Decided(None)),
@@ -2590,14 +2617,13 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             }
         }
         let derivative = |coefficients: &[RecursiveQuadraticValue]| {
-            coefficients
-                .iter()
-                .enumerate()
-                .skip(1)
-                .map(|(power, coefficient)| {
-                    coefficient.scale(&Real::from(i64::try_from(power).ok()?))
-                })
-                .collect::<Option<Vec<_>>>()
+            crate::storage::collect_proof(coefficients.iter().enumerate().skip(1).map(
+                |(power, coefficient)| {
+                    coefficient.scale(&Real::from(
+                        i64::try_from(power).map_err(|_| UncertaintyReason::Unsupported)?,
+                    ))
+                },
+            ))
         };
         let mut rational = self.incidence.rational.clone();
         let mut radical = self.incidence.radical.clone();
@@ -2625,7 +2651,10 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
                     return Ok(Classification::Decided(Some(first != second)));
                 }
             }
-            let (Some(first), Some(second)) = (derivative(&rational), derivative(&radical)) else {
+            let (Some(first), Some(second)) = (
+                decided!(optional_recursive_image(derivative(&rational)), Ok),
+                decided!(optional_recursive_image(derivative(&radical)), Ok),
+            ) else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
             rational = first;
@@ -2718,9 +2747,9 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         value: &RecursiveQuadraticValue,
         evaluation: &BezierRecursiveQuadraticParallelEvaluation2,
     ) -> Classification<Option<DenseTensorPolynomial>> {
-        let Some((base, mut projection)) =
-            recursive_quadratic_polynomial_projection(vec![value.clone()])
-        else {
+        let Some((base, mut projection)) = decided!(optional_recursive_image(
+            recursive_quadratic_polynomial_projection(std::slice::from_ref(value))
+        )) else {
             return Classification::Decided(None);
         };
         if !recursive_quadratic_bases_equivalent(&base, evaluation.embedding.rebase.target_base()) {
@@ -2864,18 +2893,18 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
     }
 
     /// Evaluate ascending coefficients by Horner's rule at a scalar in the
-    /// retained field. An empty slice gives field zero. Incompatible field
-    /// arithmetic or an unrepresentable intermediate leaves the value unavailable.
+    /// retained field. An empty slice gives field zero. Propagate a field mismatch,
+    /// stopped work or unavailable storage from the first failed step.
     pub(super) fn polynomial_value_at_real(
         &self,
         coefficients: &[RecursiveQuadraticValue],
         target_parameter: &Real,
-    ) -> Option<RecursiveQuadraticValue> {
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         let mut value = self.field.constant(Real::zero())?;
         for coefficient in coefficients.iter().rev() {
             value = value.scale(target_parameter)?.add(coefficient)?;
         }
-        Some(value)
+        Ok(value)
     }
 
     /// Encloses one retained-field polynomial over a represented parameter
@@ -3088,13 +3117,11 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         target_parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        self.polynomial_value_at_real(polynomial, target_parameter)
-            .ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive chord/parallel exact polynomial exceeded its field budget".into(),
-                )
-            })?
-            .sign(&policy.strict_counterpart())
+        decided!(
+            Classification::from(self.polynomial_value_at_real(polynomial, target_parameter)),
+            Ok
+        )
+        .sign(&policy.strict_counterpart())
     }
 
     /// Signs the authored unsquared line/parallel equation at one represented
@@ -3106,31 +3133,27 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         target_parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        let rational = self
-            .polynomial_value_at_real(&self.incidence.rational, target_parameter)
-            .ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive chord/parallel rational incidence exceeded its field budget"
-                        .into(),
-                )
-            })?;
-        let radical = self
-            .polynomial_value_at_real(&self.incidence.radical, target_parameter)
-            .ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive chord/parallel radical incidence exceeded its field budget".into(),
-                )
-            })?;
+        let rational = decided!(
+            Classification::from(
+                self.polynomial_value_at_real(&self.incidence.rational, target_parameter)
+            ),
+            Ok
+        );
+        let radical = decided!(
+            Classification::from(
+                self.polynomial_value_at_real(&self.incidence.radical, target_parameter)
+            ),
+            Ok
+        );
         if radical.is_structurally_zero() {
             return rational.sign(policy);
         }
-        let speed_squared = self
-            .polynomial_value_at_real(&self.incidence.speed_squared, target_parameter)
-            .ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive chord/parallel exact speed exceeded its field budget".into(),
-                )
-            })?;
+        let speed_squared = decided!(
+            Classification::from(
+                self.polynomial_value_at_real(&self.incidence.speed_squared, target_parameter)
+            ),
+            Ok
+        );
         match speed_squared.sign(policy)? {
             Classification::Decided(RealSign::Positive) => {}
             Classification::Decided(RealSign::Zero) => {
@@ -3169,10 +3192,7 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         use crate::policy::{classification_after_work, decided_after_work};
         policy.strict_predicate_pass(|| {
             decided!(decided_after_work(()), Ok);
-            let Some(projection) = decided!(decided_after_work(self.incidence_projection()), Ok)
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let projection = decided!(Classification::from(self.incidence_projection()), Ok);
             let candidates = match classification_after_work(self.projected_parameters(
                 projection,
                 SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
@@ -3352,13 +3372,14 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
             Classification::Decided(None)
         };
         let excluded_root = decided!(classification_after_work(excluded_root), Ok);
-        let mut known_roots = known_roots
-            .into_iter()
-            .map(|root| self.field.constant(root))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| {
-                CurveError::Topology("a certified endpoint lost its coefficient field".into())
-            })?;
+        let mut known_roots = decided!(
+            Classification::from(crate::storage::collect_proof(
+                known_roots
+                    .into_iter()
+                    .map(|root| self.field.constant(root))
+            )),
+            Ok
+        );
         if let Some(root) = excluded_root {
             known_roots.push(root);
             #[cfg(feature = "dispatch-trace")]
@@ -3514,14 +3535,17 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
     /// adjoining the contact radical, this orders the unique incidence root
     /// against the affine coordinate preimage in the original endpoint field.
     /// Every sign used here is either structural or interval-separated; a
-    /// declined certificate falls through to the general projective path.
+    /// missing certificate gives `Unsupported` so the caller can try the general
+    /// projective path. Propagate stopped work and refused coefficient storage.
     pub(super) fn affine_parameter_axis_order(
         &self,
         endpoint: &BezierRecursiveQuadraticProjectivePoint2,
         axis: Axis2,
         crossing: &BezierRecursiveQuadraticUnitCrossing2,
-    ) -> Option<std::cmp::Ordering> {
-        let weight_sign = self.source_weight_sign?;
+    ) -> Result<std::cmp::Ordering, UncertaintyReason> {
+        let weight_sign = self
+            .source_weight_sign
+            .ok_or(UncertaintyReason::Unsupported)?;
         let endpoint_coordinate = match axis {
             Axis2::X => &endpoint.x,
             Axis2::Y => &endpoint.y,
@@ -3543,11 +3567,11 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
         }
         let quick_sign = |value: &RecursiveQuadraticValue| {
             if value.is_structurally_zero() {
-                Some(RealSign::Zero)
+                Ok(RealSign::Zero)
             } else {
                 match value.bounded_interval_sign(0..=512) {
-                    Classification::Decided(sign) => sign,
-                    Classification::Uncertain(_) => None,
+                    Classification::Decided(sign) => sign.ok_or(UncertaintyReason::Unsupported),
+                    Classification::Uncertain(reason) => Err(reason),
                 }
             }
         };
@@ -3605,7 +3629,8 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
                                     &preimage,
                                 )?)?;
                             let incidence_sign = product_sign(
-                                self.affine_preimage_incidence_factor_sign?,
+                                self.affine_preimage_incidence_factor_sign
+                                    .ok_or(UncertaintyReason::Unsupported)?,
                                 perpendicular_sign,
                             );
                             let root_minus_preimage_sign = if incidence_sign == RealSign::Zero {
@@ -3615,15 +3640,15 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
                             } else if incidence_sign == crossing.end_sign {
                                 RealSign::Negative
                             } else {
-                                return None;
+                                return Err(UncertaintyReason::Unsupported);
                             };
                             product_sign(linear_sign, root_minus_preimage_sign)
                         }
-                        _ => return None,
+                        _ => return Err(UncertaintyReason::Unsupported),
                     }
                 }
             }
-            _ => return None,
+            _ => return Err(UncertaintyReason::Unsupported),
         };
         let affine_sign = product_sign(coordinate_sign, weight_sign);
         #[cfg(feature = "dispatch-trace")]
@@ -3632,7 +3657,7 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
             "recursive-projective-axis-order",
             "affine-preimage",
         );
-        Some(match affine_sign {
+        Ok(match affine_sign {
             RealSign::Negative => std::cmp::Ordering::Less,
             RealSign::Zero => std::cmp::Ordering::Equal,
             RealSign::Positive => std::cmp::Ordering::Greater,
@@ -4069,20 +4094,23 @@ impl BezierRecursiveProjectiveParameter2 {
     /// Evaluates `d^degree * polynomial(n / d)` in this scalar's retained
     /// recursive field. Callers may choose a degree above the polynomial's
     /// active degree to align several rational expressions to one homogeneous
-    /// scale without constructing a global scalar image.
+    /// scale without constructing a global scalar image. A smaller degree or
+    /// a missing scalar gives `Unsupported`. Return the first arithmetic failure.
     pub(super) fn homogeneous_polynomial_value(
         &self,
         coefficients: &[Real],
         degree: usize,
-    ) -> Option<RecursiveQuadraticValue> {
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         if coefficients
             .iter()
             .skip(degree.saturating_add(1))
             .any(|coefficient| coefficient.zero_status() != ZeroKnowledge::Zero)
         {
-            return None;
+            return Err(UncertaintyReason::Unsupported);
         }
-        let scalar = self.projective_scalar()?;
+        let scalar = self
+            .projective_scalar()
+            .ok_or(UncertaintyReason::Unsupported)?;
         let field = scalar.numerator.field();
         let mut value =
             field.constant(coefficients.get(degree).cloned().unwrap_or_else(Real::zero))?;
@@ -4095,7 +4123,7 @@ impl BezierRecursiveProjectiveParameter2 {
                 .multiply(&scalar.numerator)?
                 .add(&coefficient.multiply(&denominator_power)?)?;
         }
-        Some(value)
+        Ok(value)
     }
 
     /// Apply the affine chart t ↦ t + delta on the full parameter line under the supplied
@@ -4137,9 +4165,10 @@ impl BezierRecursiveProjectiveParameter2 {
         if let Some(authority) = self.monotone_authority() {
             return authority.mapped_polynomial_sign(coefficients, policy);
         }
-        let Some(value) = self.homogeneous_polynomial_value(coefficients, degree) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let value = decided!(
+            Classification::from(self.homogeneous_polynomial_value(coefficients, degree)),
+            Ok
+        );
         value.sign(policy)
     }
 
@@ -4194,11 +4223,13 @@ impl BezierRecursiveProjectiveParameter2 {
                 // Formula roots can adjoin a radical to their coefficient
                 // field. The shared homogeneous evaluator lifts ancestor
                 // coefficients into that extension as it evaluates them.
-                let Some(value) =
-                    recursive_projective_polynomial_value(&coefficients[..=degree], scalar)
-                else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
+                let value = decided!(
+                    Classification::from(recursive_projective_polynomial_value(
+                        &coefficients[..=degree],
+                        scalar
+                    )),
+                    Ok
+                );
                 value.sign(policy)
             }
             BezierRecursiveProjectiveParameterAuthority2::Monotone(_) => {
@@ -4245,26 +4276,33 @@ impl BezierRecursiveProjectiveParameter2 {
                 return Ok(local);
             }
             let field = scalar.denominator.field();
-            let Some((target_base, embeddings)) =
-                coefficient_field.extension_embeddings_to_equivalent_tower(&field)
-            else {
+            let Some((target_base, embeddings)) = decided!(
+                optional_recursive_image(
+                    coefficient_field.extension_embeddings_to_equivalent_tower(&field)
+                ),
+                Ok
+            ) else {
                 return Ok(local);
             };
-            let Some(query) = coefficients
-                .iter()
-                .map(|coefficient| {
-                    coefficient
-                        .rebased_to_equivalent_base(target_base.clone(), &embeddings)
-                        .and_then(|coefficient| field.lift(&coefficient))
-                })
-                .collect::<Option<Vec<_>>>()
-            else {
+            let Some(query) = decided!(
+                optional_recursive_image(crate::storage::collect_proof(coefficients.iter().map(
+                    |coefficient| {
+                        coefficient
+                            .rebased_to_equivalent_base(target_base.clone(), &embeddings)
+                            .and_then(|coefficient| field.lift(&coefficient))
+                    }
+                ))),
+                Ok
+            ) else {
                 return Ok(local);
             };
             // Equivalent base/tower replay keeps the selected sources and
             // positive radical sheets. The formula's positive denominator
             // makes homogeneous evaluation preserve the polynomial's sign.
-            let Some(value) = recursive_projective_polynomial_value(&query, scalar) else {
+            let Some(value) = decided!(
+                optional_recursive_image(recursive_projective_polynomial_value(&query, scalar)),
+                Ok
+            ) else {
                 return Ok(local);
             };
             return value.sign(policy);
@@ -4314,41 +4352,54 @@ impl BezierRecursiveProjectiveParameter2 {
             authority.polynomial_sign_at_parameter(&parameter, &query, policy)
         };
 
-        if let Some(query) = coefficients
-            .iter()
-            .map(|coefficient| authority.field.lift(coefficient))
-            .collect::<Option<Vec<_>>>()
-        {
+        if let Some(query) = decided!(
+            optional_recursive_image(crate::storage::collect_proof(
+                coefficients
+                    .iter()
+                    .map(|coefficient| authority.field.lift(coefficient))
+            )),
+            Ok
+        ) {
             return authority.polynomial_sign_at_parameter(self, &query, policy);
         }
-        if let Some(defining) = authority
-            .coefficients
-            .iter()
-            .map(|coefficient| coefficient_field.lift(coefficient))
-            .collect::<Option<Vec<_>>>()
-        {
+        if let Some(defining) = decided!(
+            optional_recursive_image(crate::storage::collect_proof(
+                authority
+                    .coefficients
+                    .iter()
+                    .map(|coefficient| coefficient_field.lift(coefficient))
+            )),
+            Ok
+        ) {
             return sign_in_field(coefficient_field, defining, coefficients.to_vec());
         }
-        if let Some((target_base, embeddings)) =
-            coefficient_field.extension_embeddings_to_equivalent_tower(&authority.field)
-            && let Some(query) = coefficients
-                .iter()
-                .map(|coefficient| {
+        if let Some((target_base, embeddings)) = decided!(
+            optional_recursive_image(
+                coefficient_field.extension_embeddings_to_equivalent_tower(&authority.field)
+            ),
+            Ok
+        ) && let Some(query) = decided!(
+            optional_recursive_image(crate::storage::collect_proof(coefficients.iter().map(
+                |coefficient| {
                     coefficient
                         .rebased_to_equivalent_base(target_base.clone(), &embeddings)
                         .and_then(|coefficient| authority.field.lift(&coefficient))
-                })
-                .collect::<Option<Vec<_>>>()
-        {
+                }
+            ))),
+            Ok
+        ) {
             return authority.polynomial_sign_at_parameter(self, &query, policy);
         }
         let (joined, query) = match authority.field.joined_with(&coefficient_field, policy)? {
             Classification::Decided(Some((joined, embeddings))) => {
-                let Some(query) = coefficients
-                    .iter()
-                    .map(|coefficient| joined.embed_value(coefficient, &embeddings))
-                    .collect::<Option<Vec<_>>>()
-                else {
+                let Some(query) = decided!(
+                    optional_recursive_image(crate::storage::collect_proof(
+                        coefficients
+                            .iter()
+                            .map(|coefficient| joined.embed_value(coefficient, &embeddings))
+                    )),
+                    Ok
+                ) else {
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                 };
                 (joined, query)
@@ -4419,11 +4470,12 @@ impl BezierRecursiveProjectiveParameter2 {
             return authority.polynomial_sign_at_parameter(self, &query, policy);
         }
         let defining = decided!(
-            crate::storage::collect_exact(authority.coefficients.iter().map(|coefficient| {
-                joined
-                    .lift(coefficient)
-                    .ok_or(UncertaintyReason::Unsupported)
-            }))
+            crate::storage::collect_exact(
+                authority
+                    .coefficients
+                    .iter()
+                    .map(|coefficient| { joined.lift(coefficient) })
+            )
             .unwrap_or_else(Classification::Uncertain),
             Ok
         );
@@ -4889,7 +4941,10 @@ impl BezierRecursiveProjectiveParameter2 {
                         .multiply(&first.denominator)
                         .and_then(|right| left.subtract(&right))
                 });
-            let difference = if let Some(local) = decided!(decided_after_work(local), Ok) {
+            let difference = if let Some(local) = decided!(
+                optional_recursive_image(decided!(decided_after_work(local), Ok)),
+                Ok
+            ) {
                 Some(local)
             } else if let Some(joined) = decided!(
                 classification_after_work(projective_scalar_joined_projective_difference(
@@ -5088,8 +5143,12 @@ impl BezierRecursiveProjectiveParameter2 {
             upper_order,
             Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
         ) {
-            let Some(value) = authority.value_at_field_element(&authority.coefficients, &root)
-            else {
+            let Some(value) = decided!(
+                optional_recursive_image(
+                    authority.value_at_field_element(&authority.coefficients, &root)
+                ),
+                Ok
+            ) else {
                 return Ok(decided_after_work(None));
             };
             let Some(sign) = decided!(optional_predicate(value.sign(&strict)?), Ok) else {
@@ -5212,15 +5271,18 @@ impl BezierRecursiveProjectiveParameter2 {
             if let Some(root) = decided!(
                 recursive_field_retained_parameter_value(&field, &other.clone().into(), policy)?,
                 Ok
-            ) && let Some(difference) = scalar
-                .denominator
-                .multiply(&root)
-                .and_then(|product| scalar.numerator.subtract(&product))
-                && let Some(sign) = decided!(
-                    optional_predicate(policy.strict_predicate_pass(|| difference.sign(policy))?),
-                    Ok
-                )
-            {
+            ) && let Some(difference) = decided!(
+                optional_recursive_image(
+                    scalar
+                        .denominator
+                        .multiply(&root)
+                        .and_then(|product| scalar.numerator.subtract(&product))
+                ),
+                Ok
+            ) && let Some(sign) = decided!(
+                optional_predicate(policy.strict_predicate_pass(|| difference.sign(policy))?),
+                Ok
+            ) {
                 // The positive projective denominator preserves order. This
                 // native root is already a generator of the formula's field;
                 // compare there before refining equal enclosures or projecting
@@ -5501,18 +5563,15 @@ impl BezierRecursiveProjectiveParameter2 {
         let scalar = self
             .projective_scalar()
             .expect("a non-monotone recursive parameter owns a projective scalar");
-        let numerator = scalar
-            .numerator
-            .scale(scale)
-            .and_then(|numerator| {
+        let numerator = decided!(
+            Classification::from(scalar.numerator.scale(scale).and_then(|numerator| {
                 scalar
                     .denominator
                     .scale(offset)
                     .and_then(|constant| numerator.add(&constant))
-            })
-            .ok_or_else(|| {
-                CurveError::Topology("a recursive affine parameter crossed retained fields".into())
-            })?;
+            })),
+            Ok
+        );
         Self::new(
             RecursiveQuadraticProjectiveScalar {
                 numerator,
@@ -5715,12 +5774,8 @@ impl BezierRecursiveProjectiveParameter2 {
                 .scale(&coefficients[0])?
                 .add(&scalar.numerator.scale(&coefficients[1])?)
         };
-        let Some(mapped_numerator) = combine(numerator) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(mut mapped_denominator) = combine(denominator) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let mapped_numerator = decided!(Classification::from(combine(numerator)), Ok);
+        let mut mapped_denominator = decided!(Classification::from(combine(denominator)), Ok);
         let mut mapped_numerator = mapped_numerator;
         match mapped_denominator.sign(&policy.strict_counterpart())? {
             Classification::Decided(RealSign::Positive) => {}
@@ -5808,20 +5863,17 @@ impl BezierRecursiveQuadraticLineParameterMapSystem2 {
         let one_minus = Real::one() - parameter;
         let parameter_denominator = &one_minus * &one_minus + parameter * parameter;
         let radial_coefficient = Real::one() - Real::from(2_i8) * parameter;
-        let predicate = retained
-            .diameter
-            .scale(&parameter_denominator)
-            .and_then(|diameter| {
-                retained
-                    .radius_squared_denominator
-                    .scale(&radial_coefficient)
-                    .and_then(|radius| diameter.subtract(&radius))
-            })
-            .ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive angular predicate exceeded its retained field budget".into(),
-                )
-            })?;
+        let predicate = decided!(
+            Classification::from(retained.diameter.scale(&parameter_denominator).and_then(
+                |diameter| {
+                    retained
+                        .radius_squared_denominator
+                        .scale(&radial_coefficient)
+                        .and_then(|radius| diameter.subtract(&radius))
+                }
+            )),
+            Ok
+        );
         Ok(predicate.sign(policy)?.map(|sign| match sign {
             RealSign::Positive => std::cmp::Ordering::Less,
             RealSign::Zero => std::cmp::Ordering::Equal,
@@ -5841,9 +5893,7 @@ impl BezierRecursiveQuadraticLineParameterMapSystem2 {
     ) -> CurveResult<Classification<crate::classify::LineSide>> {
         let retained = self.contact(contact.branch)?;
         let field = retained.point.denominator.field();
-        let Some(center) = self.center.lifted_to(&field) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let center = decided!(Classification::from(self.center.lifted_to(&field)), Ok);
         let exact_x = RealInterval {
             lower: point.x().clone(),
             upper: point.x().clone(),
@@ -5897,15 +5947,16 @@ impl BezierRecursiveQuadraticLineParameterMapSystem2 {
             policy.observe_approximate_512();
             return Ok(Classification::Decided(crate::classify::LineSide::On));
         }
-        let Some(point) = (|| {
-            Some(BezierRecursiveQuadraticProjectivePoint2 {
-                x: field.constant(point.x().clone())?,
-                y: field.constant(point.y().clone())?,
-                denominator: field.constant(Real::one())?,
-            })
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let point = decided!(
+            Classification::from((|| {
+                Ok(BezierRecursiveQuadraticProjectivePoint2 {
+                    x: field.constant(point.x().clone())?,
+                    y: field.constant(point.y().clone())?,
+                    denominator: field.constant(Real::one())?,
+                })
+            })()),
+            Ok
+        );
         BezierRecursiveQuadraticProjectivePoint2::oriented_side(
             &center,
             &retained.point,
@@ -5928,20 +5979,15 @@ impl BezierRecursiveQuadraticLineParameterMapSystem2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         let retained = self.contact(contact.branch)?;
-        let expression = retained
-            .tangent_cross
-            .scale(cross_scale)
-            .and_then(|cross| {
+        let expression = decided!(
+            Classification::from(retained.tangent_cross.scale(cross_scale).and_then(|cross| {
                 retained
                     .angular_tangent
                     .scale(&(dot_scale * turn))
                     .and_then(|dot| cross.add(&dot))
-            })
-            .ok_or_else(|| {
-                CurveError::Topology(
-                    "a recursive quadratic tangent predicate exceeded its field budget".into(),
-                )
-            })?;
+            })),
+            Ok
+        );
         let sign = expression.sign(policy)?;
         Ok(sign)
     }
@@ -5963,20 +6009,18 @@ impl BezierRecursiveQuadraticLineParameterMapSystem2 {
 
 impl BezierRecursiveQuadraticParallelEvaluation2 {
     /// Evaluate at the selected target before lifting into its speed field.
-    /// Preserve the map failure. The speed field extends this target, so
-    /// a failed lift means the zero coefficients could not be built.
+    /// Preserve map failures and the cost of lifting through the speed extension,
+    /// including refused zero coefficients or a stopped work scope.
     pub(super) fn polynomial_value(
         &self,
         coefficients: &[RecursiveQuadraticValue],
     ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         self.speed_field
             .lift(&self.embedding.polynomial_value(coefficients)?)
-            .ok_or(UncertaintyReason::StorageUnavailable)
     }
 
     /// Combine the evaluated rational and radical coefficients as R + Q·speed.
-    /// Propagate transport failures and report unavailable field arithmetic
-    /// as unsupported. Callers check shared work before consuming the result.
+    /// Preserve transport, multiplication and addition failures in evaluation order.
     pub(super) fn expression_value(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -5986,7 +6030,6 @@ impl BezierRecursiveQuadraticParallelEvaluation2 {
         radical
             .multiply(&self.speed)
             .and_then(|term| rational.add(&term))
-            .ok_or(UncertaintyReason::Unsupported)
     }
 
     /// Place the certificate’s source isolators and selected candidate on their
@@ -6037,9 +6080,14 @@ impl BezierRecursiveQuadraticParallelExpression2 {
     }
 
     /// Compute and share the coefficients of R² − Q²S. A zero of this polynomial still
-    /// requires a sheet test for R + Q√S. Failed polynomial arithmetic returns absence and
-    /// leaves the cache available for retry.
-    pub(super) fn squared_magnitude_difference(&self) -> Option<&[RecursiveQuadraticValue]> {
+    /// requires a sheet test for R + Q√S. Check the work scope even for a cache hit.
+    /// Failed arithmetic keeps its reason and leaves a cold cache available for retry.
+    pub(super) fn squared_magnitude_difference(
+        &self,
+    ) -> Result<&[RecursiveQuadraticValue], UncertaintyReason> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Err(UncertaintyReason::BudgetExhausted);
+        }
         if self.squared_magnitude.get().is_none() {
             let rational_squared =
                 recursive_quadratic_polynomial_multiply(&self.rational, &self.rational)?;
@@ -6051,7 +6099,10 @@ impl BezierRecursiveQuadraticParallelExpression2 {
                 recursive_quadratic_polynomial_combine(&rational_squared, &radical_speed, true)?;
             let _ = self.squared_magnitude.set(magnitude);
         }
-        self.squared_magnitude.get().map(Vec::as_slice)
+        self.squared_magnitude
+            .get()
+            .map(Vec::as_slice)
+            .ok_or(UncertaintyReason::Unsupported)
     }
 
     /// Signs A+B*sqrt(S) through the retained parameter's polynomial
@@ -6092,9 +6143,10 @@ impl BezierRecursiveQuadraticParallelExpression2 {
         {
             return Ok(Classification::Decided(sign));
         }
-        let Some(magnitude) = self.squared_magnitude_difference() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let magnitude = decided!(
+            Classification::from(self.squared_magnitude_difference()),
+            Ok
+        );
         let magnitude_sign = polynomial_sign(magnitude)?;
         Ok(positive_root_sum_sign_from_components(
             rational_sign,
@@ -6154,11 +6206,11 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
 
     /// Match the denominator's tower to an equivalent target tower, rebase all three
     /// homogeneous components through the same generator correspondence, and lift them into
-    /// the target. Any unavailable correspondence or lift returns absence.
+    /// the target. Missing correspondences give `Unsupported`. Propagate lift failures.
     pub(super) fn embedded_to_equivalent_field(
         &self,
         field: &RecursiveQuadraticField,
-    ) -> Option<Self> {
+    ) -> Result<Self, UncertaintyReason> {
         let source_field = self.denominator.field();
         let (target_base, embeddings) =
             source_field.extension_embeddings_to_equivalent_tower(field)?;
@@ -6178,11 +6230,11 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
 
     /// Rebuild the denominator's tower over an equivalent selected base. Use the resulting
     /// generator correspondence for both numerators and the denominator, then lift into the
-    /// rebuilt field. Return absence if any component cannot be transported.
+    /// rebuilt field. Propagate the first failed component transport.
     pub(super) fn rebased_to_equivalent_base(
         &self,
         target_base: Arc<RecursiveQuadraticBaseField>,
-    ) -> Option<Self> {
+    ) -> Result<Self, UncertaintyReason> {
         let source_field = self.denominator.field();
         let (target_field, embeddings) =
             source_field.rebased_to_equivalent_base(target_base.clone())?;
@@ -6201,9 +6253,12 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
     }
 
     /// Lift both numerators and their shared denominator into a field containing the source
-    /// as an ancestor. Return absence if any lift fails.
-    pub(super) fn lifted_to(&self, field: &RecursiveQuadraticField) -> Option<Self> {
-        Some(Self {
+    /// as an ancestor. Preserve the reason if any lift fails.
+    pub(super) fn lifted_to(
+        &self,
+        field: &RecursiveQuadraticField,
+    ) -> Result<Self, UncertaintyReason> {
+        Ok(Self {
             x: field.lift(&self.x)?,
             y: field.lift(&self.y)?,
             denominator: field.lift(&self.denominator)?,
@@ -6217,8 +6272,8 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
         &self,
         field: &RecursiveQuadraticField,
         embeddings: &[RecursiveQuadraticExtensionEmbedding],
-    ) -> Option<Self> {
-        Some(Self {
+    ) -> Result<Self, UncertaintyReason> {
+        Ok(Self {
             x: field.embed_value(&self.x, embeddings)?,
             y: field.embed_value(&self.y, embeddings)?,
             denominator: field.embed_value(&self.denominator, embeddings)?,
@@ -6234,7 +6289,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<(RecursiveQuadraticField, Self, Self)>>> {
         let first_field = self.denominator.field();
-        if let Some(other) = other.lifted_to(&first_field) {
+        if let Some(other) = decided!(optional_recursive_image(other.lifted_to(&first_field)), Ok) {
             return Ok(Classification::Decided(Some((
                 first_field,
                 self.clone(),
@@ -6242,7 +6297,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
             ))));
         }
         let second_field = other.denominator.field();
-        if let Some(first) = self.lifted_to(&second_field) {
+        if let Some(first) = decided!(optional_recursive_image(self.lifted_to(&second_field)), Ok) {
             return Ok(Classification::Decided(Some((
                 second_field,
                 first,
@@ -6257,8 +6312,11 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
             }
         };
         let (Some(first), Some(second)) = (
-            self.lifted_to(&joined),
-            other.embedded_to(&joined, &embeddings),
+            decided!(optional_recursive_image(self.lifted_to(&joined)), Ok),
+            decided!(
+                optional_recursive_image(other.embedded_to(&joined, &embeddings)),
+                Ok
+            ),
         ) else {
             return Ok(Classification::Decided(None));
         };
@@ -6288,38 +6346,43 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
                 return Ok(Classification::Uncertain(reason));
             }
         };
-        let point = if let Some(point) = point.lifted_to(&field) {
-            point
-        } else {
-            let point_field = point.denominator.field();
-            if let (Some(lifted_start), Some(lifted_end)) =
-                (start.lifted_to(&point_field), end.lifted_to(&point_field))
-            {
-                start = lifted_start;
-                end = lifted_end;
-                point.clone()
+        let point =
+            if let Some(point) = decided!(optional_recursive_image(point.lifted_to(&field)), Ok) {
+                point
             } else {
-                let (joined, embeddings) = match field.joined_with(&point_field, policy)? {
-                    Classification::Decided(Some(joined)) => joined,
-                    Classification::Decided(None) => {
+                let point_field = point.denominator.field();
+                if let (Some(lifted_start), Some(lifted_end)) = (
+                    decided!(optional_recursive_image(start.lifted_to(&point_field)), Ok),
+                    decided!(optional_recursive_image(end.lifted_to(&point_field)), Ok),
+                ) {
+                    start = lifted_start;
+                    end = lifted_end;
+                    point.clone()
+                } else {
+                    let (joined, embeddings) = match field.joined_with(&point_field, policy)? {
+                        Classification::Decided(Some(joined)) => joined,
+                        Classification::Decided(None) => {
+                            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                        }
+                        Classification::Uncertain(reason) => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
+                    };
+                    let (Some(lifted_start), Some(lifted_end), Some(embedded_point)) = (
+                        decided!(optional_recursive_image(start.lifted_to(&joined)), Ok),
+                        decided!(optional_recursive_image(end.lifted_to(&joined)), Ok),
+                        decided!(
+                            optional_recursive_image(point.embedded_to(&joined, &embeddings)),
+                            Ok
+                        ),
+                    ) else {
                         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                    }
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                };
-                let (Some(lifted_start), Some(lifted_end), Some(embedded_point)) = (
-                    start.lifted_to(&joined),
-                    end.lifted_to(&joined),
-                    point.embedded_to(&joined, &embeddings),
-                ) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
-                start = lifted_start;
-                end = lifted_end;
-                embedded_point
-            }
-        };
+                    };
+                    start = lifted_start;
+                    end = lifted_end;
+                    embedded_point
+                }
+            };
         // When the selected axes already have compact scalar witnesses, retain
         // the homogeneous determinant's factored construction instead of
         // first expanding four projective differences into the recursive
@@ -6367,19 +6430,20 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
                 ));
             }
         }
-        let Some((direction_x, direction_y, _)) = end.difference_numerators(&start) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some((point_x, point_y, _)) = point.difference_numerators(&start) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(cross) = direction_x.multiply(&point_y).and_then(|first| {
-            direction_y
-                .multiply(&point_x)
-                .and_then(|second| first.subtract(&second))
-        }) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (direction_x, direction_y, _) =
+            decided!(Classification::from(end.difference_numerators(&start)), Ok);
+        let (point_x, point_y, _) = decided!(
+            Classification::from(point.difference_numerators(&start)),
+            Ok
+        );
+        let cross = decided!(
+            Classification::from(direction_x.multiply(&point_y).and_then(|first| {
+                direction_y
+                    .multiply(&point_x)
+                    .and_then(|second| first.subtract(&second))
+            })),
+            Ok
+        );
         let sign = if certified_nonzero {
             // A separate exact topological certificate already excludes the
             // zero sheet. Interval refinement is therefore complete and
@@ -6394,7 +6458,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
 
     /// Transform the two homogeneous numerators with the given matrix, adding each
     /// translation component times the shared denominator. Retain the denominator. Field
-    /// arithmetic failure yields absence.
+    /// arithmetic failures propagate without publishing a partial point.
     pub(super) fn transformed_affine(
         &self,
         m00: &Real,
@@ -6403,7 +6467,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
         m11: &Real,
         tx: &Real,
         ty: &Real,
-    ) -> Option<Self> {
+    ) -> Result<Self, UncertaintyReason> {
         let x = self
             .x
             .scale(m00)?
@@ -6414,7 +6478,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
             .scale(m10)?
             .add(&self.y.scale(m11)?)?
             .add(&self.denominator.scale(ty)?)?;
-        Some(Self {
+        Ok(Self {
             x,
             y,
             denominator: self.denominator.clone(),
@@ -6431,7 +6495,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
         perpendicular_scale: &Real,
         translation_x: &Real,
         translation_y: &Real,
-    ) -> Option<Self> {
+    ) -> Result<Self, UncertaintyReason> {
         let field = self.denominator.field();
         let center = center.lifted_to(&field)?;
         let denominator = self.denominator.multiply(&center.denominator)?;
@@ -6452,7 +6516,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
             .add(&center_x.scale(&(-perpendicular_scale.clone()))?)?
             .add(&center_y.scale(&one_minus_radial)?)?
             .add(&denominator.scale(translation_y)?)?;
-        Some(Self { x, y, denominator })
+        Ok(Self { x, y, denominator })
     }
 
     /// Compare one Cartesian coordinate of two positive-denominator points in a common
@@ -6535,9 +6599,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
                     .and_then(|second| first.subtract(&second))
             })
         };
-        let Some(numerator) = numerator else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let numerator = decided!(Classification::from(numerator), Ok);
         Ok(numerator.sign(policy)?.map(|sign| match sign {
             RealSign::Negative => std::cmp::Ordering::Less,
             RealSign::Zero => std::cmp::Ordering::Equal,
@@ -6555,11 +6617,15 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
         policy: &CurveContext,
     ) -> CurveResult<Option<Classification<std::cmp::Ordering>>> {
         let first_field = self.denominator.field();
-        if let Some(other) = other.lifted_to(&first_field) {
+        if let Some(other) =
+            crate::storage::require_slots(optional_recursive_image(other.lifted_to(&first_field)))?
+        {
             return self.same_field_axis_order(&other, axis, policy).map(Some);
         }
         let second_field = other.denominator.field();
-        if let Some(first) = self.lifted_to(&second_field) {
+        if let Some(first) =
+            crate::storage::require_slots(optional_recursive_image(self.lifted_to(&second_field)))?
+        {
             return first.same_field_axis_order(other, axis, policy).map(Some);
         }
         let (joined, embeddings) = match first_field.joined_with(&second_field, policy)? {
@@ -6570,8 +6636,10 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
             }
         };
         let (Some(first), Some(second)) = (
-            self.lifted_to(&joined),
-            other.embedded_to(&joined, &embeddings),
+            crate::storage::require_slots(optional_recursive_image(self.lifted_to(&joined)))?,
+            crate::storage::require_slots(optional_recursive_image(
+                other.embedded_to(&joined, &embeddings),
+            ))?,
         ) else {
             return Ok(Some(Classification::Uncertain(
                 UncertaintyReason::Unsupported,
@@ -6583,17 +6651,20 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
 
     /// Return homogeneous x and y numerators and a common denominator for self minus other.
     /// Reuse an identical denominator handle, otherwise cross-multiply in the shared field.
-    /// Return absence if any field operation fails.
+    /// Preserve the first field operation failure, including denominator multiplication.
     pub(super) fn difference_numerators(
         &self,
         other: &Self,
-    ) -> Option<(
-        RecursiveQuadraticValue,
-        RecursiveQuadraticValue,
-        RecursiveQuadraticValue,
-    )> {
+    ) -> Result<
+        (
+            RecursiveQuadraticValue,
+            RecursiveQuadraticValue,
+            RecursiveQuadraticValue,
+        ),
+        UncertaintyReason,
+    > {
         if self.denominator.shares_storage(&other.denominator) {
-            return Some((
+            return Ok((
                 self.x.subtract(&other.x)?,
                 self.y.subtract(&other.y)?,
                 self.denominator.clone(),
@@ -6608,18 +6679,18 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
             .multiply(&other.denominator)?
             .subtract(&other.y.multiply(&self.denominator)?)?;
         let denominator = self.denominator.multiply(&other.denominator)?;
-        Some((x, y, denominator))
+        Ok((x, y, denominator))
     }
 
     /// Form x_factor·X + y_factor·Y − value·W in the point's field. Since W is positive, its
-    /// sign compares the Cartesian linear form to value. Return absence if the field
-    /// arithmetic fails.
+    /// sign compares the Cartesian linear form to value. Propagate the first failed
+    /// field operation.
     pub(super) fn linear_numerator(
         &self,
         x_factor: &Real,
         y_factor: &Real,
         value: &Real,
-    ) -> Option<RecursiveQuadraticValue> {
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         self.x
             .scale(x_factor)?
             .add(&self.y.scale(y_factor)?)?
@@ -6680,21 +6751,16 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
 impl BezierRecursiveQuadraticTargetEmbedding2 {
     /// Evaluate ascending powers at the target using Horner arithmetic.
     /// Stop on a failed coefficient map before consuming the next power.
-    /// A missing arithmetic image gives unsupported unless work stopped.
+    /// A missing field gives `Unsupported`. Preserve work and storage refusals.
     pub(super) fn polynomial_value(
         &self,
         coefficients: &[RecursiveQuadraticValue],
     ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
-        let mut value = self
-            .field
-            .constant(Real::zero())
-            .ok_or(UncertaintyReason::StorageUnavailable)?;
+        let mut value = self.field.constant(Real::zero())?;
         for coefficient in coefficients.iter().rev() {
             value = value
-                .multiply(&self.parameter)
-                .ok_or(UncertaintyReason::Unsupported)?
-                .add(&self.rebase.value(coefficient)?)
-                .ok_or(UncertaintyReason::Unsupported)?;
+                .multiply(&self.parameter)?
+                .add(&self.rebase.value(coefficient)?)?;
         }
         Ok(value)
     }
@@ -6745,9 +6811,15 @@ pub(super) fn recursive_field_retained_parameter_value(
             );
         }
         return imported(
-            native
-                .scalar()
-                .and_then(|value| field.constant(value.clone())),
+            decided!(
+                optional_recursive_image(
+                    native
+                        .scalar()
+                        .ok_or(UncertaintyReason::Unsupported)
+                        .and_then(|value| field.constant(value.clone()))
+                ),
+                Ok
+            ),
             None,
         );
     }
@@ -6757,20 +6829,34 @@ pub(super) fn recursive_field_retained_parameter_value(
     if let Some(projective) = projective {
         projective.validate_policy(policy)?;
         return imported(
-            projective.projective_scalar().and_then(|scalar| {
-                scalar
-                    .denominator
-                    .is_coefficientwise_stored_one()
-                    .then(|| field.lift(&scalar.numerator))
-                    .flatten()
-            }),
+            decided!(
+                optional_recursive_image(
+                    projective
+                        .projective_scalar()
+                        .ok_or(UncertaintyReason::Unsupported)
+                        .and_then(|scalar| {
+                            scalar
+                                .denominator
+                                .is_coefficientwise_stored_one()
+                                .then(|| field.lift(&scalar.numerator))
+                                .ok_or(UncertaintyReason::Unsupported)?
+                        })
+                ),
+                Ok
+            ),
             Some(projective.data.policy),
         );
     }
     imported(
-        parameter
-            .scalar()
-            .and_then(|value| field.constant(value.clone())),
+        decided!(
+            optional_recursive_image(
+                parameter
+                    .scalar()
+                    .ok_or(UncertaintyReason::Unsupported)
+                    .and_then(|value| field.constant(value.clone()))
+            ),
+            Ok
+        ),
         None,
     )
 }
@@ -6801,7 +6887,10 @@ pub(super) fn projective_scalar_joined_projective_difference(
 ) -> CurveResult<Classification<Option<RecursiveQuadraticValue>>> {
     let first_field = scalar.denominator.field();
     let second_field = other.denominator.field();
-    let Some(first_zero) = first_field.constant(Real::zero()) else {
+    let Some(first_zero) = decided!(
+        optional_recursive_image(first_field.constant(Real::zero())),
+        Ok
+    ) else {
         return Ok(Classification::Decided(None));
     };
     let first = BezierRecursiveQuadraticProjectivePoint2 {
@@ -6809,7 +6898,10 @@ pub(super) fn projective_scalar_joined_projective_difference(
         y: first_zero,
         denominator: scalar.denominator.clone(),
     };
-    let Some(second_zero) = second_field.constant(Real::zero()) else {
+    let Some(second_zero) = decided!(
+        optional_recursive_image(second_field.constant(Real::zero())),
+        Ok
+    ) else {
         return Ok(Classification::Decided(None));
     };
     let second = BezierRecursiveQuadraticProjectivePoint2 {
@@ -6821,7 +6913,10 @@ pub(super) fn projective_scalar_joined_projective_difference(
         Classification::Decided(Some(joined)) => joined,
         Classification::Decided(None) => {
             let (first_base, _) = first_field.base_and_extension_path();
-            let Some(second) = second.rebased_to_equivalent_base(first_base) else {
+            let Some(second) = decided!(
+                optional_recursive_image(second.rebased_to_equivalent_base(first_base)),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             match first.joined_pair(&second, policy)? {
@@ -6839,14 +6934,21 @@ pub(super) fn projective_scalar_joined_projective_difference(
         }
     };
     let (_, first, second) = joined;
-    let Some(second_product) = second.x.multiply(&first.denominator) else {
+    let Some(second_product) = decided!(
+        optional_recursive_image(second.x.multiply(&first.denominator)),
+        Ok
+    ) else {
         return Ok(Classification::Decided(None));
     };
-    let Some(difference) = first
-        .x
-        .multiply(&second.denominator)
-        .and_then(|first| first.subtract(&second_product))
-    else {
+    let Some(difference) = decided!(
+        optional_recursive_image(
+            first
+                .x
+                .multiply(&second.denominator)
+                .and_then(|first| first.subtract(&second_product))
+        ),
+        Ok
+    ) else {
         return Ok(Classification::Decided(None));
     };
     Ok(Classification::Decided(Some(difference)))
@@ -6867,16 +6969,15 @@ pub(super) fn projective_scalar_merged_projective_difference(
     let second_field = other.denominator.field();
     let first = BezierRecursiveQuadraticProjectivePoint2 {
         x: scalar.numerator.clone(),
-        y: first_field
-            .constant(Real::zero())
-            .ok_or_else(|| CurveError::Topology("a recursive scalar lost its field zero".into()))?,
+        y: decided!(Classification::from(first_field.constant(Real::zero())), Ok),
         denominator: scalar.denominator.clone(),
     };
     let second = BezierRecursiveQuadraticProjectivePoint2 {
         x: other.numerator.clone(),
-        y: second_field
-            .constant(Real::zero())
-            .ok_or_else(|| CurveError::Topology("a recursive scalar lost its field zero".into()))?,
+        y: decided!(
+            Classification::from(second_field.constant(Real::zero())),
+            Ok
+        ),
         denominator: other.denominator.clone(),
     };
     let (_, mut first, second) =
@@ -6896,5 +6997,5 @@ pub(super) fn projective_scalar_merged_projective_difference(
             .multiply(&first.denominator)
             .and_then(|other| value.subtract(&other))
     });
-    Ok(Classification::Decided(difference))
+    Ok(optional_recursive_image(difference))
 }

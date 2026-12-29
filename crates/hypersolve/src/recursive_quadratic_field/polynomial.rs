@@ -12,8 +12,8 @@ use crate::integer_interpolation::{array_row, reserved_row};
 ///
 /// All three coordinates must belong to one retained field, including for a
 /// zero polynomial. Embed independently constructed fields before evaluation.
-/// Returns `None` for incompatible fields, insufficient degree for a term
-/// not known to vanish, or failure of checked arithmetic or storage. The
+/// Incompatible fields or insufficient degree for a potentially nonzero
+/// term give `Unsupported`. Preserve storage and arithmetic failures. The
 /// three tables of powers each have `degree + 1` entries. Their length alone
 /// does not bound the cost of arithmetic inside the field.
 pub fn evaluate_bivariate_homogeneous_polynomial(
@@ -22,18 +22,23 @@ pub fn evaluate_bivariate_homogeneous_polynomial(
     y: &RecursiveQuadraticValue,
     w: &RecursiveQuadraticValue,
     degree: usize,
-) -> Option<RecursiveQuadraticValue> {
+) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+    check_arithmetic_work()?;
     let field = w.field();
     if !field.same_field(&x.field()) || !field.same_field(&y.field()) {
-        return None;
+        return Err(UncertaintyReason::Unsupported);
     }
     let powers = |value: &RecursiveQuadraticValue| {
-        let mut powers = reserved_row(degree.checked_add(1)?).ok()?;
+        let mut powers = reserved_row(
+            degree
+                .checked_add(1)
+                .ok_or(UncertaintyReason::StorageUnavailable)?,
+        )?;
         powers.push(field.constant(Real::one())?);
         for i in 0..degree {
             powers.push(powers[i].multiply(value)?);
         }
-        Some(powers)
+        Ok::<_, UncertaintyReason>(powers)
     };
     let xs = powers(x)?;
     let ys = powers(y)?;
@@ -44,16 +49,18 @@ pub fn evaluate_bivariate_homogeneous_polynomial(
             if coefficient.definitely_zero() {
                 continue;
             }
-            let k = degree.checked_sub(i.checked_add(j)?)?;
-            let term = xs
-                .get(i)?
-                .multiply(ys.get(j)?)?
+            let k = degree
+                .checked_sub(i.checked_add(j).ok_or(UncertaintyReason::Unsupported)?)
+                .ok_or(UncertaintyReason::Unsupported)?;
+            let term = xs[i]
+                .multiply(&ys[j])?
                 .multiply(&ws[k])?
                 .scale(coefficient)?;
             result = result.add(&term)?;
         }
     }
-    Some(result)
+    check_arithmetic_work()?;
+    Ok(result)
 }
 
 /// Substitutes polynomial homogeneous coordinates into a bivariate equation.
@@ -66,8 +73,8 @@ pub fn evaluate_bivariate_homogeneous_polynomial(
 /// active total degree of `P` when several equations need a common degree.
 ///
 /// All three coordinate polynomials must be nonempty and use one field.
-/// `None` reports incompatible fields, insufficient degree, or unavailable
-/// checked arithmetic/storage. The result retains homogeneous factors.
+/// Incompatible fields or insufficient degree give `Unsupported`. Preserve
+/// storage and arithmetic failures. The result retains homogeneous factors.
 /// Callers interpreting it on a rational chart must preserve the original
 /// denominator guards, parameter domain and branch selection. Each power
 /// table holds `degree + 1` polynomials whose lengths can grow with both
@@ -81,9 +88,12 @@ pub fn compose_bivariate_homogeneous_polynomial(
     y: &[RecursiveQuadraticValue],
     w: &[RecursiveQuadraticValue],
     degree: usize,
-) -> Option<Vec<RecursiveQuadraticValue>> {
-    let count = degree.checked_add(1)?;
-    let field = w.first()?.field();
+) -> Result<Vec<RecursiveQuadraticValue>, UncertaintyReason> {
+    check_arithmetic_work()?;
+    let count = degree
+        .checked_add(1)
+        .ok_or(UncertaintyReason::StorageUnavailable)?;
+    let field = w.first().ok_or(UncertaintyReason::Unsupported)?.field();
     if x.is_empty()
         || y.is_empty()
         || x.iter()
@@ -91,36 +101,40 @@ pub fn compose_bivariate_homogeneous_polynomial(
             .chain(w)
             .any(|value| !field.same_field(&value.field()))
     {
-        return None;
+        return Err(UncertaintyReason::Unsupported);
     }
     for (i, row) in polynomial.coefficients.iter().enumerate() {
         for (j, coefficient) in row.iter().enumerate() {
-            if !coefficient.definitely_zero() && i.checked_add(j)? > degree {
-                return None;
+            if !coefficient.definitely_zero()
+                && i.checked_add(j).ok_or(UncertaintyReason::Unsupported)? > degree
+            {
+                return Err(UncertaintyReason::Unsupported);
             }
         }
     }
     let powers = |coordinate: &[RecursiveQuadraticValue]| {
-        let mut powers = reserved_row(count).ok()?;
-        powers.push(array_row([field.constant(Real::one())?]).ok()?);
+        let mut powers = reserved_row(count)?;
+        powers.push(array_row([field.constant(Real::one())?])?);
         for i in 0..degree {
             powers.push(recursive_quadratic_polynomial_multiply(
                 &powers[i], coordinate,
             )?);
         }
-        Some(powers)
+        Ok::<_, UncertaintyReason>(powers)
     };
     let xs = powers(x)?;
     let ys = powers(y)?;
     let ws = powers(w)?;
-    let mut result = array_row([field.constant(Real::zero())?]).ok()?;
+    let mut result = array_row([field.constant(Real::zero())?])?;
     for (i, row) in polynomial.coefficients.iter().enumerate() {
         for (j, coefficient) in row.iter().enumerate() {
             if coefficient.definitely_zero() {
                 continue;
             }
-            let k = degree.checked_sub(i.checked_add(j)?)?;
-            let product = recursive_quadratic_polynomial_multiply(xs.get(i)?, ys.get(j)?)?;
+            let k = degree
+                .checked_sub(i.checked_add(j).ok_or(UncertaintyReason::Unsupported)?)
+                .ok_or(UncertaintyReason::Unsupported)?;
+            let product = recursive_quadratic_polynomial_multiply(&xs[i], &ys[j])?;
             let mut term = recursive_quadratic_polynomial_multiply(&product, &ws[k])?;
             for value in &mut term {
                 *value = value.scale(coefficient)?;
@@ -128,5 +142,6 @@ pub fn compose_bivariate_homogeneous_polynomial(
             result = recursive_quadratic_polynomial_combine(&result, &term, false)?;
         }
     }
-    Some(result)
+    check_arithmetic_work()?;
+    Ok(result)
 }

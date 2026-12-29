@@ -824,10 +824,13 @@ impl BezierParameterComponentOverlap2 {
                 &swapped_support
             }
         };
-        let Some(equation) = recursive_projective_bivariate_first_parameter_polynomial(
-            support,
-            parameter,
-            bivariate_first_active_degree(support),
+        let Some(equation) = decided!(
+            optional_recursive_image(recursive_projective_bivariate_first_parameter_polynomial(
+                support,
+                parameter,
+                bivariate_first_active_degree(support),
+            )),
+            Ok
         ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };

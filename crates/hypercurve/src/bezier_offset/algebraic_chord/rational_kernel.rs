@@ -133,21 +133,12 @@ impl BezierAlgebraicChord2 {
             let line = if support_reversed {
                 let negative = Real::from(-1_i8);
                 BezierRecursiveQuadraticProjectivePoint2 {
-                    x: line.x.scale(&negative).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a retained analytic support line exceeded its field budget".into(),
-                        )
-                    })?,
-                    y: line.y.scale(&negative).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a retained analytic support line exceeded its field budget".into(),
-                        )
-                    })?,
-                    denominator: line.denominator.scale(&negative).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a retained analytic support line exceeded its field budget".into(),
-                        )
-                    })?,
+                    x: decided!(Classification::from(line.x.scale(&negative)), Ok),
+                    y: decided!(Classification::from(line.y.scale(&negative)), Ok),
+                    denominator: decided!(
+                        Classification::from(line.denominator.scale(&negative)),
+                        Ok
+                    ),
                 }
             } else {
                 line
@@ -289,121 +280,134 @@ impl BezierAlgebraicChord2 {
         } else {
             Some(RealSign::Positive)
         };
-        let Some(assembled) = (|| {
-            let real = |coefficients: &[Real]| {
-                recursive_quadratic_real_polynomial(&field, coefficients.iter().cloned())
-            };
-            let canonical_real = |value: Real| {
-                value
-                    .exact_rational_normal_form()
-                    .map(Real::new)
-                    .unwrap_or(value)
-            };
-            let subtract = |first: &[RecursiveQuadraticValue],
-                            second: &[RecursiveQuadraticValue]| {
-                recursive_quadratic_polynomial_combine(first, second, true)
-            };
-            let add = |first: &[RecursiveQuadraticValue], second: &[RecursiveQuadraticValue]| {
-                recursive_quadratic_polynomial_combine(first, second, false)
-            };
-            let scale = |polynomial: &[RecursiveQuadraticValue],
-                         value: &RecursiveQuadraticValue| {
-                recursive_quadratic_polynomial_scale(polynomial, value)
-            };
-            let source_x = decided!(real(&source_power.x_numerator), Some);
-            let source_y = decided!(real(&source_power.y_numerator), Some);
-            let source_weight = decided!(real(&source_power.weight), Some);
-            let tangent_x = decided!(real(&tangent_power_x), Some);
-            let tangent_y = decided!(real(&tangent_power_y), Some);
-            let direction = direction_endpoints
-                .as_ref()
-                .and_then(|endpoints| endpoints[1].difference_numerators(&endpoints[0]));
-            let incidence = if let Some(line) = exact_support_line.as_ref() {
-                let (line_x, line_y) = line.delta();
-                let constant =
-                    Real::diff_of_products(&line_y, line.start().x(), &line_x, line.start().y());
-                let zero = Real::zero();
-                let x = &source_power.x_numerator;
-                let y = &source_power.y_numerator;
-                let weight = &source_power.weight;
-                let coefficients = (0..x.len().max(y.len()).max(weight.len())).map(|index| {
-                    canonical_real(Real::signed_product_sum(
-                        [true, false, true],
-                        [
-                            [&line_x, y.get(index).unwrap_or(&zero)],
-                            [&line_y, x.get(index).unwrap_or(&zero)],
-                            [&constant, weight.get(index).unwrap_or(&zero)],
-                        ],
-                    ))
-                });
-                decided!(
-                    recursive_quadratic_real_polynomial(&field, coefficients),
-                    Some
-                )
-            } else if let Some(line) = support_line.as_ref() {
-                add(
-                    &add(&scale(&source_x, &line.x)?, &scale(&source_y, &line.y)?)?,
-                    &scale(&source_weight, &line.denominator)?,
-                )?
-            } else {
-                let (direction_x, direction_y, _) = direction.as_ref()?;
-                let support_start = support_anchor.as_ref()?;
-                let point_delta_x = subtract(
-                    &scale(&source_x, &support_start.denominator)?,
-                    &scale(&source_weight, &support_start.x)?,
-                )?;
-                let point_delta_y = subtract(
-                    &scale(&source_y, &support_start.denominator)?,
-                    &scale(&source_weight, &support_start.y)?,
-                )?;
-                match (self.data.parameter_axis.axis, constant_coordinate.as_ref()) {
-                    (Axis2::X, Some(constant_y)) => subtract(
-                        &source_y,
-                        &recursive_quadratic_polynomial_scale_real(&source_weight, constant_y)?,
-                    )?,
-                    (Axis2::Y, Some(constant_x)) => subtract(
-                        &source_x,
-                        &recursive_quadratic_polynomial_scale_real(&source_weight, constant_x)?,
-                    )?,
-                    _ => subtract(
-                        &scale(&point_delta_y, direction_x)?,
-                        &scale(&point_delta_x, direction_y)?,
-                    )?,
-                }
-            };
-            let tangent_cross = if let Some(line) = exact_support_line.as_ref() {
-                let (line_x, line_y) = line.delta();
-                let zero = Real::zero();
-                let coefficients =
-                    (0..tangent_power_x.len().max(tangent_power_y.len())).map(|index| {
-                        canonical_real(Real::diff_of_products(
-                            &line_x,
-                            tangent_power_y.get(index).unwrap_or(&zero),
-                            &line_y,
-                            tangent_power_x.get(index).unwrap_or(&zero),
+        let Some(assembled) = decided!(
+            optional_recursive_image((|| {
+                let real = |coefficients: &[Real]| {
+                    recursive_quadratic_real_polynomial(&field, coefficients.iter().cloned())
+                };
+                let canonical_real = |value: Real| {
+                    value
+                        .exact_rational_normal_form()
+                        .map(Real::new)
+                        .unwrap_or(value)
+                };
+                let subtract = |first: &[RecursiveQuadraticValue],
+                                second: &[RecursiveQuadraticValue]| {
+                    recursive_quadratic_polynomial_combine(first, second, true)
+                };
+                let add = |first: &[RecursiveQuadraticValue],
+                           second: &[RecursiveQuadraticValue]| {
+                    recursive_quadratic_polynomial_combine(first, second, false)
+                };
+                let scale = |polynomial: &[RecursiveQuadraticValue],
+                             value: &RecursiveQuadraticValue| {
+                    recursive_quadratic_polynomial_scale(polynomial, value)
+                };
+                let source_x = decided!(real(&source_power.x_numerator), Ok);
+                let source_y = decided!(real(&source_power.y_numerator), Ok);
+                let source_weight = decided!(real(&source_power.weight), Ok);
+                let tangent_x = decided!(real(&tangent_power_x), Ok);
+                let tangent_y = decided!(real(&tangent_power_y), Ok);
+                let direction = direction_endpoints
+                    .as_ref()
+                    .map(|endpoints| endpoints[1].difference_numerators(&endpoints[0]))
+                    .transpose()?;
+                let incidence = if let Some(line) = exact_support_line.as_ref() {
+                    let (line_x, line_y) = line.delta();
+                    let constant = Real::diff_of_products(
+                        &line_y,
+                        line.start().x(),
+                        &line_x,
+                        line.start().y(),
+                    );
+                    let zero = Real::zero();
+                    let x = &source_power.x_numerator;
+                    let y = &source_power.y_numerator;
+                    let weight = &source_power.weight;
+                    let coefficients = (0..x.len().max(y.len()).max(weight.len())).map(|index| {
+                        canonical_real(Real::signed_product_sum(
+                            [true, false, true],
+                            [
+                                [&line_x, y.get(index).unwrap_or(&zero)],
+                                [&line_y, x.get(index).unwrap_or(&zero)],
+                                [&constant, weight.get(index).unwrap_or(&zero)],
+                            ],
                         ))
                     });
-                decided!(
-                    recursive_quadratic_real_polynomial(&field, coefficients),
-                    Some
-                )
-            } else if let Some(line) = support_line.as_ref() {
-                add(&scale(&tangent_x, &line.x)?, &scale(&tangent_y, &line.y)?)?
-            } else {
-                let (direction_x, direction_y, _) = direction.as_ref()?;
-                subtract(
-                    &scale(&tangent_y, direction_x)?,
-                    &scale(&tangent_x, direction_y)?,
-                )?
-            };
-            Some(Classification::Decided((
-                source_x,
-                source_y,
-                source_weight,
-                incidence,
-                tangent_cross,
-            )))
-        })() else {
+                    decided!(
+                        recursive_quadratic_real_polynomial(&field, coefficients),
+                        Ok
+                    )
+                } else if let Some(line) = support_line.as_ref() {
+                    add(
+                        &add(&scale(&source_x, &line.x)?, &scale(&source_y, &line.y)?)?,
+                        &scale(&source_weight, &line.denominator)?,
+                    )?
+                } else {
+                    let (direction_x, direction_y, _) =
+                        direction.as_ref().ok_or(UncertaintyReason::Unsupported)?;
+                    let support_start = support_anchor
+                        .as_ref()
+                        .ok_or(UncertaintyReason::Unsupported)?;
+                    let point_delta_x = subtract(
+                        &scale(&source_x, &support_start.denominator)?,
+                        &scale(&source_weight, &support_start.x)?,
+                    )?;
+                    let point_delta_y = subtract(
+                        &scale(&source_y, &support_start.denominator)?,
+                        &scale(&source_weight, &support_start.y)?,
+                    )?;
+                    match (self.data.parameter_axis.axis, constant_coordinate.as_ref()) {
+                        (Axis2::X, Some(constant_y)) => subtract(
+                            &source_y,
+                            &recursive_quadratic_polynomial_scale_real(&source_weight, constant_y)?,
+                        )?,
+                        (Axis2::Y, Some(constant_x)) => subtract(
+                            &source_x,
+                            &recursive_quadratic_polynomial_scale_real(&source_weight, constant_x)?,
+                        )?,
+                        _ => subtract(
+                            &scale(&point_delta_y, direction_x)?,
+                            &scale(&point_delta_x, direction_y)?,
+                        )?,
+                    }
+                };
+                let tangent_cross = if let Some(line) = exact_support_line.as_ref() {
+                    let (line_x, line_y) = line.delta();
+                    let zero = Real::zero();
+                    let coefficients =
+                        (0..tangent_power_x.len().max(tangent_power_y.len())).map(|index| {
+                            canonical_real(Real::diff_of_products(
+                                &line_x,
+                                tangent_power_y.get(index).unwrap_or(&zero),
+                                &line_y,
+                                tangent_power_x.get(index).unwrap_or(&zero),
+                            ))
+                        });
+                    decided!(
+                        recursive_quadratic_real_polynomial(&field, coefficients),
+                        Ok
+                    )
+                } else if let Some(line) = support_line.as_ref() {
+                    add(&scale(&tangent_x, &line.x)?, &scale(&tangent_y, &line.y)?)?
+                } else {
+                    let (direction_x, direction_y, _) =
+                        direction.as_ref().ok_or(UncertaintyReason::Unsupported)?;
+                    subtract(
+                        &scale(&tangent_y, direction_x)?,
+                        &scale(&tangent_x, direction_y)?,
+                    )?
+                };
+                Ok(Classification::Decided((
+                    source_x,
+                    source_y,
+                    source_weight,
+                    incidence,
+                    tangent_cross,
+                )))
+            })()),
+            Ok
+        ) else {
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
                 eprintln!("recursive chord/rational system stage=polynomial-assembly");
@@ -772,7 +776,7 @@ impl BezierAlgebraicChord2 {
                         self.data.parameter_axis.axis,
                         crossing,
                     );
-                    let affine = crate::policy::classification_after_work(Classification::Decided(affine));
+                    let affine = optional_recursive_image(affine);
                     if !matches!(affine, Classification::Decided(None)) {
                         return Ok(affine);
                     }

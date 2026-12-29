@@ -5,6 +5,32 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Recursive quadratic projection (2026-12-29)
+
+Pass a borrowed slice of ascending coefficients to
+`hypersolve::recursive_quadratic_field::recursive_quadratic_polynomial_projection`.
+Keep the row for a retry or for checking the selected positive sheet.
+The returned tensor can contain conjugate roots. Check candidates against the original
+equation and its domain before selecting a contact.
+
+The following Hypersolve operations now return
+`Result<T, UncertaintyReason>`.
+
+- `RecursiveQuadraticField` methods `constant`, `lift`, `embed_value`,
+  `rebased_to_equivalent_base` and `extension_embeddings_to_equivalent_tower`.
+- `RecursiveQuadraticValue` methods `rebased_to_equivalent_base`, `add`,
+  `subtract`, `scale`, `multiply`, `extension_cross_term` and `square`.
+- `recursive_quadratic_rational_value` and the `recursive_quadratic_polynomial_`
+  functions ending in `combine`, `scale`, `multiply` and `projection`.
+- `evaluate_bivariate_homogeneous_polynomial` and
+  `compose_bivariate_homogeneous_polynomial`.
+
+Use `?` to propagate the reason or `Classification::from` at a decision
+boundary. For an optional field image, `optional_recursive_image` lets
+`Unsupported` decline when work remains available. Preserve a stopped
+scope, refused storage or an unresolved reduction. A failed attempt
+cannot establish disjointness or authorize an approximate result.
+
 ## Tensor lifts and radical arithmetic (2026-12-29)
 
 In `hypersolve`, propagate `Result<T, UncertaintyReason>` with `?` or

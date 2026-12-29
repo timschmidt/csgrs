@@ -1705,11 +1705,12 @@ fn rational_overlap_parameter_for_exact_cusp(
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
         let radial_coefficient = Real::one() - Real::from(2_i8) * parameter;
-        let Some(projection) =
-            system.diameter_parameter_projection(&denominator, &radial_coefficient)
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let projection = decided!(
+            Classification::from(
+                system.diameter_parameter_projection(&denominator, &radial_coefficient)
+            ),
+            Ok
+        );
         let candidates = match system.expression_parameters(
             &projection,
             SelectedThirdAxisDomain2::Finite(&map_range),
@@ -9157,8 +9158,7 @@ fn recursive_quadratic_base_expression_coefficient(
 /// Evaluates `E(n/d)` homogeneously as `d^degree E(n/d)` in a retained
 /// recursive field. The caller supplies one common degree when expressions
 /// must later be added, so their positive projective scales remain identical.
-/// Propagate coefficient refusals. Unsupported field arithmetic has no
-/// more specific failure report.
+/// Preserve the first coefficient, lift or Horner arithmetic failure.
 fn recursive_quadratic_expression_projective_numerator(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     base: &Arc<RecursiveQuadraticBaseField>,
@@ -9167,27 +9167,18 @@ fn recursive_quadratic_expression_projective_numerator(
     denominator: &RecursiveQuadraticValue,
     degree: usize,
 ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
-    let unsupported = UncertaintyReason::Unsupported;
     let coefficient = |power| {
-        field
-            .lift(&recursive_quadratic_base_expression_coefficient(
-                expression, power, base,
-            )?)
-            .ok_or(unsupported)
+        field.lift(&recursive_quadratic_base_expression_coefficient(
+            expression, power, base,
+        )?)
     };
     let mut value = coefficient(degree)?;
-    let mut denominator_power = field.constant(Real::one()).ok_or(unsupported)?;
+    let mut denominator_power = field.constant(Real::one())?;
     for power in (0..degree).rev() {
-        denominator_power = denominator_power.multiply(denominator).ok_or(unsupported)?;
+        denominator_power = denominator_power.multiply(denominator)?;
         value = value
-            .multiply(numerator)
-            .ok_or(unsupported)?
-            .add(
-                &coefficient(power)?
-                    .multiply(&denominator_power)
-                    .ok_or(unsupported)?,
-            )
-            .ok_or(unsupported)?;
+            .multiply(numerator)?
+            .add(&coefficient(power)?.multiply(&denominator_power)?)?;
     }
     Ok(value)
 }
@@ -10696,26 +10687,18 @@ fn recursive_line_parameter_at_incident_point(
             line.end().y() - line.start().y(),
         ),
     };
-    let Some(mut numerator) =
-        coordinate.subtract(&point.denominator.scale(start).ok_or_else(|| {
-            CurveError::Topology(
-                "an affine line parameter exceeded its recursive field budget".into(),
-            )
-        })?)
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
-    let Some(mut denominator) = point.denominator.scale(&delta) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let mut numerator = decided!(
+        Classification::from(coordinate.subtract(&decided!(
+            Classification::from(point.denominator.scale(start)),
+            Ok
+        ))),
+        Ok
+    );
+    let mut denominator = decided!(Classification::from(point.denominator.scale(&delta)), Ok);
     if direction == RealSign::Negative {
         let negative = Real::from(-1_i8);
-        let Some(reversed_numerator) = numerator.scale(&negative) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(reversed_denominator) = denominator.scale(&negative) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let reversed_numerator = decided!(Classification::from(numerator.scale(&negative)), Ok);
+        let reversed_denominator = decided!(Classification::from(denominator.scale(&negative)), Ok);
         numerator = reversed_numerator;
         denominator = reversed_denominator;
     }
@@ -12345,9 +12328,10 @@ fn construct_chord_unit_direction(
         // coordinate roots; projecting the two endpoints first duplicates
         // their source and speed fields merely to subtract them again.
         let normalized = (|| -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
-            let Some(speed_squared) = line.x.square().and_then(|x| x.add(&line.y.square()?)) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let speed_squared = decided!(
+                Classification::from(line.x.square().and_then(|x| x.add(&line.y.square()?))),
+                Ok
+            );
             match speed_squared.sign_with_nonzero_certificate()? {
                 Classification::Decided(RealSign::Positive) => {}
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -12378,11 +12362,9 @@ fn construct_chord_unit_direction(
                     [line.x.scale(&orientation), line.y.scale(&orientation)]
                 }
             };
-            let [Some(x), Some(y)] =
-                components.map(|component| component.and_then(|value| field.lift(&value)))
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let [x, y] = components.map(|component| component.and_then(|value| field.lift(&value)));
+            let x = decided!(Classification::from(x), Ok);
+            let y = decided!(Classification::from(y), Ok);
             let mut represented = Vec::with_capacity(2);
             for numerator in [x, y] {
                 match (RecursiveQuadraticProjectiveScalar {
@@ -12789,51 +12771,48 @@ impl BezierRepresentedChordNormalLineAngularSystem2 {
             self.radial_retained.clone()
         } else {
             let coefficient = Real::from(branch);
-            let Some(radial) = [0, 1]
-                .map(|axis| {
-                    field.element(
+            let radial = |axis: usize| {
+                field
+                    .element(
                         self.radial_retained[axis].clone(),
                         self.target_direction[axis].scale(&coefficient)?,
                     )
-                })
-                .into_iter()
-                .collect::<Option<Vec<_>>>()
-                .and_then(|values| values.try_into().ok())
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                    .ok_or(UncertaintyReason::Unsupported)
             };
-            radial
+            [
+                decided!(Classification::from(radial(0)), Ok),
+                decided!(Classification::from(radial(1)), Ok),
+            ]
         };
-        let Some((anchor_direction, direction_squared, anchor_speed)) = (|| {
-            Some((
-                self.anchor_direction
-                    .each_ref()
-                    .map(|value| field.lift(value))
-                    .into_iter()
-                    .collect::<Option<Vec<_>>>()?
-                    .try_into()
-                    .ok()?,
-                field.lift(&self.direction_squared)?,
-                field.lift(&self.anchor_speed)?,
-            ))
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (anchor_direction, direction_squared, anchor_speed) = decided!(
+            Classification::from((|| {
+                Ok((
+                    [
+                        field.lift(&self.anchor_direction[0])?,
+                        field.lift(&self.anchor_direction[1])?,
+                    ],
+                    field.lift(&self.direction_squared)?,
+                    field.lift(&self.anchor_speed)?,
+                ))
+            })()),
+            Ok
+        );
         let [anchor_x, anchor_y]: [RecursiveQuadraticValue; 2] = anchor_direction;
         let [radial_x, radial_y] = radial;
-        let Some((dot, oriented_cross)) = (|| {
-            let dot = anchor_x
-                .multiply(&radial_y)?
-                .subtract(&anchor_y.multiply(&radial_x)?)?
-                .scale(&self.signed_radius)?;
-            let cross = anchor_x
-                .multiply(&radial_x)?
-                .add(&anchor_y.multiply(&radial_y)?)?
-                .scale(&(-(&self.signed_radius * &self.turn)))?;
-            Some((dot, cross))
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (dot, oriented_cross) = decided!(
+            Classification::from((|| {
+                let dot = anchor_x
+                    .multiply(&radial_y)?
+                    .subtract(&anchor_y.multiply(&radial_x)?)?
+                    .scale(&self.signed_radius)?;
+                let cross = anchor_x
+                    .multiply(&radial_x)?
+                    .add(&anchor_y.multiply(&radial_y)?)?
+                    .scale(&(-(&self.signed_radius * &self.turn)))?;
+                Ok((dot, cross))
+            })()),
+            Ok
+        );
         let cross_sign = decided!(oriented_cross.sign(&CurveContext::STRICT)?, Ok);
         if cross_sign == RealSign::Negative {
             return Ok(Classification::Decided(None));
@@ -12861,11 +12840,15 @@ impl BezierRepresentedChordNormalLineAngularSystem2 {
             });
         }
         let radius_squared = &self.signed_radius * &self.signed_radius;
-        let Some(radial_complement) = anchor_speed
-            .multiply(&direction_squared)
-            .and_then(|value| value.scale(&radius_squared))
-            .and_then(|value| value.add(&dot))
-        else {
+        let Some(radial_complement) = decided!(
+            optional_recursive_image(
+                anchor_speed
+                    .multiply(&direction_squared)
+                    .and_then(|value| value.scale(&radius_squared))
+                    .and_then(|value| value.add(&dot))
+            ),
+            Ok
+        ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         match radial_complement.sign(&CurveContext::STRICT)? {
@@ -12879,7 +12862,10 @@ impl BezierRepresentedChordNormalLineAngularSystem2 {
                 return Ok(Classification::Uncertain(reason));
             }
         }
-        let Some(denominator) = radial_complement.add(&oriented_cross) else {
+        let Some(denominator) = decided!(
+            optional_recursive_image(radial_complement.add(&oriented_cross)),
+            Ok
+        ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         Ok(Classification::Decided(Some((
@@ -13978,59 +13964,55 @@ impl BezierParallelPointQuery2<'_> {
                     .unwrap_or((&differential.tangent_x, &differential.tangent_y)),
             )
         };
-        let Some(assembled) = (|| {
-            let real = |values: &[Real]| {
-                recursive_quadratic_real_polynomial(&field, values.iter().cloned())
-            };
-            let multiply = recursive_quadratic_polynomial_multiply;
-            let scale = recursive_quadratic_polynomial_scale;
-            let add = |a: &[_], b: &[_]| recursive_quadratic_polynomial_combine(a, b, false);
-            let subtract = |a: &[_], b: &[_]| recursive_quadratic_polynomial_combine(a, b, true);
-            let weight = decided!(real(weight), Some);
-            // delta = D*W*(point - source), for the retained point (X/D,Y/D).
-            let delta_x = subtract(
-                &scale(&weight, &point.x)?,
-                &scale(
-                    &decided!(real(source.x_numerator), Some),
-                    &point.denominator,
-                )?,
-            )?;
-            let delta_y = subtract(
-                &scale(&weight, &point.y)?,
-                &scale(
-                    &decided!(real(source.y_numerator), Some),
-                    &point.denominator,
-                )?,
-            )?;
-            let Some((x, y)) = tangent else {
-                return Some(Classification::Decided(([delta_x, delta_y], None)));
-            };
-            let speed = polynomial_add(&polynomial_multiply(x, x), &polynomial_multiply(y, y));
-            let x = decided!(real(x), Some);
-            let y = decided!(real(y), Some);
-            let orthogonality = add(&multiply(&delta_x, &x)?, &multiply(&delta_y, &y)?)?;
-            let weighted_distance = recursive_quadratic_polynomial_scale_real(
-                &scale(&weight, &point.denominator)?,
-                self.parallel.distance(),
-            )?;
-            let distance = subtract(
-                &add(
-                    &multiply(&delta_x, &delta_x)?,
-                    &multiply(&delta_y, &delta_y)?,
-                )?,
-                &multiply(&weighted_distance, &weighted_distance)?,
-            )?;
-            let orientation = multiply(
-                &subtract(&multiply(&delta_y, &x)?, &multiply(&delta_x, &y)?)?,
-                &weighted_distance,
-            )?;
-            Some(Classification::Decided((
-                [orthogonality, distance],
-                Some((speed, orientation)),
-            )))
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let assembled = decided!(
+            Classification::from((|| {
+                let real = |values: &[Real]| {
+                    recursive_quadratic_real_polynomial(&field, values.iter().cloned())
+                };
+                let multiply = recursive_quadratic_polynomial_multiply;
+                let scale = recursive_quadratic_polynomial_scale;
+                let add = |a: &[_], b: &[_]| recursive_quadratic_polynomial_combine(a, b, false);
+                let subtract =
+                    |a: &[_], b: &[_]| recursive_quadratic_polynomial_combine(a, b, true);
+                let weight = decided!(real(weight), Ok);
+                // delta = D*W*(point - source), for the retained point (X/D,Y/D).
+                let delta_x = subtract(
+                    &scale(&weight, &point.x)?,
+                    &scale(&decided!(real(source.x_numerator), Ok), &point.denominator)?,
+                )?;
+                let delta_y = subtract(
+                    &scale(&weight, &point.y)?,
+                    &scale(&decided!(real(source.y_numerator), Ok), &point.denominator)?,
+                )?;
+                let Some((x, y)) = tangent else {
+                    return Ok(Classification::Decided(([delta_x, delta_y], None)));
+                };
+                let speed = polynomial_add(&polynomial_multiply(x, x), &polynomial_multiply(y, y));
+                let x = decided!(real(x), Ok);
+                let y = decided!(real(y), Ok);
+                let orthogonality = add(&multiply(&delta_x, &x)?, &multiply(&delta_y, &y)?)?;
+                let weighted_distance = recursive_quadratic_polynomial_scale_real(
+                    &scale(&weight, &point.denominator)?,
+                    self.parallel.distance(),
+                )?;
+                let distance = subtract(
+                    &add(
+                        &multiply(&delta_x, &delta_x)?,
+                        &multiply(&delta_y, &delta_y)?,
+                    )?,
+                    &multiply(&weighted_distance, &weighted_distance)?,
+                )?;
+                let orientation = multiply(
+                    &subtract(&multiply(&delta_y, &x)?, &multiply(&delta_x, &y)?)?,
+                    &weighted_distance,
+                )?;
+                Ok(Classification::Decided((
+                    [orthogonality, distance],
+                    Some((speed, orientation)),
+                )))
+            })()),
+            Ok
+        );
         let (equations, normal) = decided!(assembled, Ok);
         let common = match hypersolve::ordered_field_polynomial_gcd(
             &equations[0],
@@ -15886,21 +15868,30 @@ fn recursive_projective_incident_point_order(
                 return Ok(Some(Classification::Uncertain(reason)));
             }
         };
-    let Some((first_x, first_y, _)) = first.difference_numerators(&authority.center) else {
+    let Some((first_x, first_y, _)) = crate::storage::require_slots(optional_recursive_image(
+        first.difference_numerators(&authority.center),
+    ))?
+    else {
         return Ok(Some(Classification::Uncertain(
             UncertaintyReason::Unsupported,
         )));
     };
-    let Some((second_x, second_y, _)) = second.difference_numerators(&authority.center) else {
+    let Some((second_x, second_y, _)) = crate::storage::require_slots(optional_recursive_image(
+        second.difference_numerators(&authority.center),
+    ))?
+    else {
         return Ok(Some(Classification::Uncertain(
             UncertaintyReason::Unsupported,
         )));
     };
-    let Some(cross) = first_x.multiply(&second_y).and_then(|value| {
-        first_y
-            .multiply(&second_x)
-            .and_then(|other| value.subtract(&other))
-    }) else {
+    let Some(cross) = crate::storage::require_slots(optional_recursive_image(
+        first_x.multiply(&second_y).and_then(|value| {
+            first_y
+                .multiply(&second_x)
+                .and_then(|other| value.subtract(&other))
+        }),
+    ))?
+    else {
         return Ok(Some(Classification::Uncertain(
             UncertaintyReason::Unsupported,
         )));
@@ -15924,7 +15915,8 @@ fn recursive_projective_incident_point_order(
         );
         sign
     } else if certify_distinct()? {
-        let Some(dot) = radial_dot() else {
+        let Some(dot) = crate::storage::require_slots(optional_recursive_image(radial_dot()))?
+        else {
             return Ok(Some(Classification::Uncertain(
                 UncertaintyReason::Unsupported,
             )));
@@ -15970,7 +15962,8 @@ fn recursive_projective_incident_point_order(
         }
     };
     if cross == RealSign::Zero {
-        let Some(dot) = radial_dot() else {
+        let Some(dot) = crate::storage::require_slots(optional_recursive_image(radial_dot()))?
+        else {
             return Ok(Some(Classification::Uncertain(
                 UncertaintyReason::Unsupported,
             )));
@@ -16015,12 +16008,15 @@ fn recursive_projective_point_evidence_circle_residual_sign(
     let [point, center]: [BezierRecursiveQuadraticProjectivePoint2; 2] = points
         .try_into()
         .expect("a circle residual retains its point and center");
-    let Some(residual) = (|| {
-        let (dx, dy, denominator) = point.difference_numerators(&center)?;
-        dx.square()?
-            .add(&dy.square()?)?
-            .subtract(&denominator.square()?.scale(radius_squared)?)
-    })() else {
+    let Some(residual) = decided!(
+        optional_recursive_image((|| {
+            let (dx, dy, denominator) = point.difference_numerators(&center)?;
+            dx.square()?
+                .add(&dy.square()?)?
+                .subtract(&denominator.square()?.scale(radius_squared)?)
+        })()),
+        Ok
+    ) else {
         return Ok(Classification::Decided(None));
     };
     Ok(residual.sign(policy)?.map(Some))
@@ -18086,10 +18082,11 @@ fn recursive_quadratic_affine_predicate_root_signs(
             Classification::Uncertain(_) => None,
         })
     };
-    let Some(sum) = a
-        .multiply(constant)
-        .and_then(|sum| sum.scale(&Real::from(2_i8)))
-        .and_then(|sum| b.multiply(slope).and_then(|other| sum.subtract(&other)))
+    let Some(sum) = crate::storage::require_slots(optional_recursive_image(
+        a.multiply(constant)
+            .and_then(|sum| sum.scale(&Real::from(2_i8)))
+            .and_then(|sum| b.multiply(slope).and_then(|other| sum.subtract(&other))),
+    ))?
     else {
         return Ok(None);
     };
@@ -18100,8 +18097,9 @@ fn recursive_quadratic_affine_predicate_root_signs(
         return Ok(Some([sum_sign; 2]));
     }
     let geometric_product_sign = if let Some(factors) = geometric_product_factors
-        && let Some(product) = factors[0].multiply(&factors[1])
-    {
+        && let Some(product) = crate::storage::require_slots(optional_recursive_image(
+            factors[0].multiply(&factors[1]),
+        ))? {
         decided_sign(&product)?
     } else {
         None
@@ -18109,11 +18107,12 @@ fn recursive_quadratic_affine_predicate_root_signs(
     let product_sign = if let Some(sign) = geometric_product_sign {
         sign
     } else {
-        let Some(product) = (|| {
+        let Some(product) = crate::storage::require_slots(optional_recursive_image((|| {
             let product = a.multiply(&constant.square()?)?;
             let product = product.subtract(&b.multiply(&constant.multiply(slope)?)?)?;
             product.add(&c.multiply(&slope.square()?)?)
-        })() else {
+        })()))?
+        else {
             return Ok(None);
         };
         let Some(sign) = decided_sign(&product)? else {

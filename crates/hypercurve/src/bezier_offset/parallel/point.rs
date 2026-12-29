@@ -966,20 +966,20 @@ impl BezierAnalyticParallelPoint2 {
         // generator before the field join.
         if parameter.projective_scalar().is_some() {
             let tangent_degree = tangent_x.len().max(tangent_y.len()).saturating_sub(1);
-            let (Some(tangent_x), Some(tangent_y)) = (
-                parameter.homogeneous_polynomial_value(tangent_x, tangent_degree),
-                parameter.homogeneous_polynomial_value(tangent_y, tangent_degree),
-            ) else {
-                return None;
-            };
-            let tangent_field = tangent_x.field();
-            let tangent = tangent_field.constant(Real::one()).map(|denominator| {
-                BezierRecursiveQuadraticProjectivePoint2 {
-                    x: tangent_x,
-                    y: tangent_y,
-                    denominator,
+            let [x, y] = [tangent_x, tangent_y]
+                .map(|axis| parameter.homogeneous_polynomial_value(axis, tangent_degree));
+            let tangent = match optional_recursive_image((|| {
+                let x = x?;
+                let y = y?;
+                let denominator = x.field().constant(Real::one())?;
+                Ok(BezierRecursiveQuadraticProjectivePoint2 { x, y, denominator })
+            })()) {
+                Classification::Decided(point) => point?,
+                Classification::Uncertain(reason) => {
+                    return Some(Ok(Classification::Uncertain(reason)));
                 }
-            })?;
+            };
+
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some() {
                 let (tangent_base, tangent_extensions) =
@@ -993,8 +993,8 @@ impl BezierAnalyticParallelPoint2 {
                     line_base.sources().len(),
                     line_extensions.len(),
                     Arc::ptr_eq(&tangent_base, &line_base),
-                    line.lifted_to(&tangent.denominator.field()).is_some(),
-                    tangent.lifted_to(&line.denominator.field()).is_some(),
+                    line.lifted_to(&tangent.denominator.field()).is_ok(),
+                    tangent.lifted_to(&line.denominator.field()).is_ok(),
                 );
             }
             let (_, line, tangent) = match line.joined_pair(&tangent, policy) {
@@ -1014,7 +1014,12 @@ impl BezierAnalyticParallelPoint2 {
                     .multiply(&tangent.x)
                     .and_then(|x| line.x.multiply(&tangent.y).and_then(|y| x.subtract(&y)))
             };
-            let value = value?;
+            let value = match optional_recursive_image(value) {
+                Classification::Decided(value) => value?,
+                Classification::Uncertain(reason) => {
+                    return Some(Ok(Classification::Uncertain(reason)));
+                }
+            };
             let sign = match value.sign(policy) {
                 Ok(classification) => classification.map(orient),
                 Err(error) => return Some(Err(error)),
@@ -1041,19 +1046,23 @@ impl BezierAnalyticParallelPoint2 {
         let authority = parameter.polynomial_authority()?;
         let degree = tangent_x.len().max(tangent_y.len());
         let zero = Real::zero();
-        let coefficients = (0..degree)
-            .map(|index| {
-                if cross {
-                    line.x
-                        .scale(tangent_x.get(index).unwrap_or(&zero))?
-                        .add(&line.y.scale(tangent_y.get(index).unwrap_or(&zero))?)
-                } else {
-                    line.y
-                        .scale(tangent_x.get(index).unwrap_or(&zero))?
-                        .subtract(&line.x.scale(tangent_y.get(index).unwrap_or(&zero))?)
-                }
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let coefficients = crate::storage::collect_proof((0..degree).map(|index| {
+            if cross {
+                line.x
+                    .scale(tangent_x.get(index).unwrap_or(&zero))?
+                    .add(&line.y.scale(tangent_y.get(index).unwrap_or(&zero))?)
+            } else {
+                line.y
+                    .scale(tangent_x.get(index).unwrap_or(&zero))?
+                    .subtract(&line.x.scale(tangent_y.get(index).unwrap_or(&zero))?)
+            }
+        }));
+        let coefficients = match optional_recursive_image(coefficients) {
+            Classification::Decided(value) => value?,
+            Classification::Uncertain(reason) => {
+                return Some(Ok(Classification::Uncertain(reason)));
+            }
+        };
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some() {
             let (authority_base, authority_extensions) = authority.field.base_and_extension_path();
@@ -1067,12 +1076,12 @@ impl BezierAnalyticParallelPoint2 {
                 Arc::ptr_eq(&authority_base, &line_base),
                 coefficients
                     .iter()
-                    .all(|coefficient| authority.field.lift(coefficient).is_some()),
+                    .all(|coefficient| authority.field.lift(coefficient).is_ok()),
                 authority.coefficients.iter().all(|coefficient| line
                     .denominator
                     .field()
                     .lift(coefficient)
-                    .is_some()),
+                    .is_ok()),
             );
         }
         let mut sign = match parameter.recursive_polynomial_sign_joined(&coefficients, policy) {
@@ -1571,11 +1580,36 @@ impl BezierAnalyticParallelPoint2 {
                 return Ok(Classification::Decided(None));
             };
             let (Some(line_a), Some(line_b), Some(line_c), Some(weight), Some(speed_squared)) = (
-                parameter.homogeneous_polynomial_value(&line_a, line_degree),
-                parameter.homogeneous_polynomial_value(&line_b, line_degree),
-                parameter.homogeneous_polynomial_value(&line_c, line_degree),
-                parameter.homogeneous_polynomial_value(weight, source_degree),
-                parameter.homogeneous_polynomial_value(&speed_squared, speed_degree),
+                decided!(
+                    optional_recursive_image(
+                        parameter.homogeneous_polynomial_value(&line_a, line_degree)
+                    ),
+                    Ok
+                ),
+                decided!(
+                    optional_recursive_image(
+                        parameter.homogeneous_polynomial_value(&line_b, line_degree)
+                    ),
+                    Ok
+                ),
+                decided!(
+                    optional_recursive_image(
+                        parameter.homogeneous_polynomial_value(&line_c, line_degree)
+                    ),
+                    Ok
+                ),
+                decided!(
+                    optional_recursive_image(
+                        parameter.homogeneous_polynomial_value(weight, source_degree)
+                    ),
+                    Ok
+                ),
+                decided!(
+                    optional_recursive_image(
+                        parameter.homogeneous_polynomial_value(&speed_squared, speed_degree)
+                    ),
+                    Ok
+                ),
             ) else {
                 return Ok(Classification::Decided(None));
             };
@@ -1617,37 +1651,29 @@ impl BezierAnalyticParallelPoint2 {
                 speed
             };
             let (Some(line_a), Some(line_b), Some(line_c), Some(weight)) = (
-                field.lift(&line_a),
-                field.lift(&line_b),
-                field.lift(&line_c),
-                field.lift(&weight),
+                decided!(optional_recursive_image(field.lift(&line_a)), Ok),
+                decided!(optional_recursive_image(field.lift(&line_b)), Ok),
+                decided!(optional_recursive_image(field.lift(&line_c)), Ok),
+                decided!(optional_recursive_image(field.lift(&weight)), Ok),
             ) else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(line_c) = weight
-                .multiply(&speed)
-                .and_then(|normal| normal.scale(self.data.parallel.distance()))
-                .and_then(|normal| line_c.subtract(&normal))
-            else {
+            let Some(line_c) = decided!(
+                optional_recursive_image(
+                    weight
+                        .multiply(&speed)
+                        .and_then(|normal| normal.scale(self.data.parallel.distance()))
+                        .and_then(|normal| line_c.subtract(&normal))
+                ),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             return Ok(Classification::Decided(Some(
                 BezierRecursiveQuadraticProjectivePoint2 {
-                    x: line_a.scale(&orientation).ok_or_else(|| {
-                        CurveError::Topology(
-                            "an analytic tangent line exceeded its field budget".into(),
-                        )
-                    })?,
-                    y: line_b.scale(&orientation).ok_or_else(|| {
-                        CurveError::Topology(
-                            "an analytic tangent line exceeded its field budget".into(),
-                        )
-                    })?,
-                    denominator: line_c.scale(&orientation).ok_or_else(|| {
-                        CurveError::Topology(
-                            "an analytic tangent line exceeded its field budget".into(),
-                        )
-                    })?,
+                    x: decided!(Classification::from(line_a.scale(&orientation)), Ok),
+                    y: decided!(Classification::from(line_b.scale(&orientation)), Ok),
+                    denominator: decided!(Classification::from(line_c.scale(&orientation)), Ok),
                 },
             )));
         }
@@ -1707,46 +1733,43 @@ impl BezierAnalyticParallelPoint2 {
         let RecursiveQuadraticField::Base(base) = &field else {
             unreachable!("an analytic tangent line begins at its dense base")
         };
-        let rational =
-            |coefficients: &[Real]| recursive_quadratic_rational_value(base, tensor(coefficients)?);
+        let rational = |coefficients: &[Real]| {
+            recursive_quadratic_rational_value(
+                base,
+                tensor(coefficients).ok_or(UncertaintyReason::StorageUnavailable)?,
+            )
+        };
         let line_with_speed = |rational_coefficients: &[Real], speed_coefficients: &[Real]| {
-            let zero = DenseTensorPolynomial::zero(vec![1])?;
+            let zero = DenseTensorPolynomial::zero(vec![1])
+                .ok_or(UncertaintyReason::StorageUnavailable)?;
             RecursiveQuadraticValue::from_base(
                 base.clone(),
                 TwoSquareRootExpression {
-                    rational: tensor(rational_coefficients)?,
-                    first: tensor(speed_coefficients)?,
+                    rational: tensor(rational_coefficients)
+                        .ok_or(UncertaintyReason::StorageUnavailable)?,
+                    first: tensor(speed_coefficients)
+                        .ok_or(UncertaintyReason::StorageUnavailable)?,
                     second: zero.clone(),
                     product: zero,
                 },
             )
-            .ok()
         };
         let normal = polynomial_scale(weight, &(-self.data.parallel.distance().clone()));
         let (Some(line_a), Some(line_b), Some(line_c)) = (
-            rational(&line_a),
-            rational(&line_b),
-            line_with_speed(&line_c, &normal),
+            decided!(optional_recursive_image(rational(&line_a)), Ok),
+            decided!(optional_recursive_image(rational(&line_b)), Ok),
+            decided!(
+                optional_recursive_image(line_with_speed(&line_c, &normal)),
+                Ok
+            ),
         ) else {
             return Ok(Classification::Decided(None));
         };
         Ok(Classification::Decided(Some(
             BezierRecursiveQuadraticProjectivePoint2 {
-                x: line_a.scale(&orientation).ok_or_else(|| {
-                    CurveError::Topology(
-                        "an analytic tangent line exceeded its field budget".into(),
-                    )
-                })?,
-                y: line_b.scale(&orientation).ok_or_else(|| {
-                    CurveError::Topology(
-                        "an analytic tangent line exceeded its field budget".into(),
-                    )
-                })?,
-                denominator: line_c.scale(&orientation).ok_or_else(|| {
-                    CurveError::Topology(
-                        "an analytic tangent line exceeded its field budget".into(),
-                    )
-                })?,
+                x: decided!(Classification::from(line_a.scale(&orientation)), Ok),
+                y: decided!(Classification::from(line_b.scale(&orientation)), Ok),
+                denominator: decided!(Classification::from(line_c.scale(&orientation)), Ok),
             },
         )))
     }
@@ -1796,18 +1819,26 @@ impl BezierAnalyticParallelPoint2 {
             .max()
             .unwrap_or(1)
             .saturating_sub(1);
-        let Some(translated_x) =
-            parameter.homogeneous_polynomial_value(&translated_x, source_degree)
-        else {
+        let Some(translated_x) = decided!(
+            optional_recursive_image(
+                parameter.homogeneous_polynomial_value(&translated_x, source_degree)
+            ),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some(translated_y) =
-            parameter.homogeneous_polynomial_value(&translated_y, source_degree)
-        else {
+        let Some(translated_y) = decided!(
+            optional_recursive_image(
+                parameter.homogeneous_polynomial_value(&translated_y, source_degree)
+            ),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some(weight_value) = parameter.homogeneous_polynomial_value(weight, source_degree)
-        else {
+        let Some(weight_value) = decided!(
+            optional_recursive_image(parameter.homogeneous_polynomial_value(weight, source_degree)),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         let point = if translation.is_some() {
@@ -1867,19 +1898,30 @@ impl BezierAnalyticParallelPoint2 {
                 &polynomial_multiply(tangent_x, tangent_x),
                 &polynomial_multiply(tangent_y, tangent_y),
             );
-            let Some(speed_squared) =
-                parameter.homogeneous_polynomial_value(&speed_squared, speed_degree)
-            else {
+            let Some(speed_squared) = decided!(
+                optional_recursive_image(
+                    parameter.homogeneous_polynomial_value(&speed_squared, speed_degree)
+                ),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(frame_x) = parameter
-                .homogeneous_polynomial_value(&polynomial_multiply(weight, &frame_x), frame_degree)
-            else {
+            let Some(frame_x) = decided!(
+                optional_recursive_image(parameter.homogeneous_polynomial_value(
+                    &polynomial_multiply(weight, &frame_x),
+                    frame_degree
+                )),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(frame_y) = parameter
-                .homogeneous_polynomial_value(&polynomial_multiply(weight, &frame_y), frame_degree)
-            else {
+            let Some(frame_y) = decided!(
+                optional_recursive_image(parameter.homogeneous_polynomial_value(
+                    &polynomial_multiply(weight, &frame_y),
+                    frame_degree
+                )),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             let field = speed_squared.field();
@@ -1887,37 +1929,44 @@ impl BezierAnalyticParallelPoint2 {
                 return Ok(Classification::Decided(None));
             };
             let Some(speed) = extension.element(
-                field.constant(Real::zero()).ok_or_else(|| {
-                    CurveError::Topology("a recursive analytic point lost its zero".into())
-                })?,
-                field.constant(Real::one()).ok_or_else(|| {
-                    CurveError::Topology("a recursive analytic point lost its unit".into())
-                })?,
+                decided!(Classification::from(field.constant(Real::zero())), Ok),
+                decided!(Classification::from(field.constant(Real::one())), Ok),
             ) else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(translated_x) = extension.lift(&translated_x) else {
+            let Some(translated_x) =
+                decided!(optional_recursive_image(extension.lift(&translated_x)), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(translated_y) = extension.lift(&translated_y) else {
+            let Some(translated_y) =
+                decided!(optional_recursive_image(extension.lift(&translated_y)), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(weight_value) = extension.lift(&weight_value) else {
+            let Some(weight_value) =
+                decided!(optional_recursive_image(extension.lift(&weight_value)), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(frame_x) = extension.lift(&frame_x) else {
+            let Some(frame_x) = decided!(optional_recursive_image(extension.lift(&frame_x)), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(frame_y) = extension.lift(&frame_y) else {
+            let Some(frame_y) = decided!(optional_recursive_image(extension.lift(&frame_y)), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(point) = (|| {
-                Some(BezierRecursiveQuadraticProjectivePoint2 {
-                    x: translated_x.multiply(&speed)?.add(&frame_x)?,
-                    y: translated_y.multiply(&speed)?.add(&frame_y)?,
-                    denominator: weight_value.multiply(&speed)?,
-                })
-            })() else {
+            let Some(point) = decided!(
+                optional_recursive_image((|| {
+                    Ok(BezierRecursiveQuadraticProjectivePoint2 {
+                        x: translated_x.multiply(&speed)?.add(&frame_x)?,
+                        y: translated_y.multiply(&speed)?.add(&frame_y)?,
+                        denominator: weight_value.multiply(&speed)?,
+                    })
+                })()),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             point
@@ -1932,24 +1981,12 @@ impl BezierAnalyticParallelPoint2 {
             Some(RealSign::Negative) => {
                 let negative = Real::from(-1_i8);
                 BezierRecursiveQuadraticProjectivePoint2 {
-                    x: point.x.scale(&negative).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive analytic point normalization exceeded its field budget"
-                                .into(),
-                        )
-                    })?,
-                    y: point.y.scale(&negative).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive analytic point normalization exceeded its field budget"
-                                .into(),
-                        )
-                    })?,
-                    denominator: point.denominator.scale(&negative).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive analytic point normalization exceeded its field budget"
-                                .into(),
-                        )
-                    })?,
+                    x: decided!(Classification::from(point.x.scale(&negative)), Ok),
+                    y: decided!(Classification::from(point.y.scale(&negative)), Ok),
+                    denominator: decided!(
+                        Classification::from(point.denominator.scale(&negative)),
+                        Ok
+                    ),
                 }
             }
             Some(RealSign::Zero) => {
@@ -2080,15 +2117,21 @@ impl BezierAnalyticParallelPoint2 {
                 unreachable!("an analytic point recursive field begins at its dense base")
             };
             let value = |coefficients: &[Real]| {
-                recursive_quadratic_rational_value(base, tensor(coefficients)?)
+                recursive_quadratic_rational_value(
+                    base,
+                    tensor(coefficients).ok_or(UncertaintyReason::StorageUnavailable)?,
+                )
             };
-            let Some(point) = (|| {
-                Some(BezierRecursiveQuadraticProjectivePoint2 {
-                    x: value(&translated_x)?,
-                    y: value(&translated_y)?,
-                    denominator: value(weight)?,
-                })
-            })() else {
+            let Some(point) = decided!(
+                optional_recursive_image((|| {
+                    Ok(BezierRecursiveQuadraticProjectivePoint2 {
+                        x: value(&translated_x)?,
+                        y: value(&translated_y)?,
+                        denominator: value(weight)?,
+                    })
+                })()),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             point
@@ -2131,17 +2174,17 @@ impl BezierAnalyticParallelPoint2 {
                 unreachable!("an analytic point recursive field begins at its dense base")
             };
             let expression = |rational: &[Real], first: &[Real]| {
-                let zero = DenseTensorPolynomial::zero(vec![1])?;
+                let zero = DenseTensorPolynomial::zero(vec![1])
+                    .ok_or(UncertaintyReason::StorageUnavailable)?;
                 RecursiveQuadraticValue::from_base(
                     base.clone(),
                     TwoSquareRootExpression {
-                        rational: tensor(rational)?,
-                        first: tensor(first)?,
+                        rational: tensor(rational).ok_or(UncertaintyReason::StorageUnavailable)?,
+                        first: tensor(first).ok_or(UncertaintyReason::StorageUnavailable)?,
                         second: zero.clone(),
                         product: zero,
                     },
                 )
-                .ok()
             };
             let frame_x = polynomial_subtract(
                 &polynomial_scale(frame_tangent_x, &self.data.tangent_distance),
@@ -2154,13 +2197,16 @@ impl BezierAnalyticParallelPoint2 {
             let weighted_frame_x = polynomial_multiply(weight, &frame_x);
             let weighted_frame_y = polynomial_multiply(weight, &frame_y);
             let zero = [Real::zero()];
-            let Some(point) = (|| {
-                Some(BezierRecursiveQuadraticProjectivePoint2 {
-                    x: expression(&weighted_frame_x, &translated_x)?,
-                    y: expression(&weighted_frame_y, &translated_y)?,
-                    denominator: expression(&zero, weight)?,
-                })
-            })() else {
+            let Some(point) = decided!(
+                optional_recursive_image((|| {
+                    Ok(BezierRecursiveQuadraticProjectivePoint2 {
+                        x: expression(&weighted_frame_x, &translated_x)?,
+                        y: expression(&weighted_frame_y, &translated_y)?,
+                        denominator: expression(&zero, weight)?,
+                    })
+                })()),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             point
@@ -3072,14 +3118,17 @@ impl BezierAnalyticParallelPoint2 {
         };
         let coordinate = polynomial_add(coordinate, &polynomial_scale(weight, translation));
         let zero = Real::zero();
-        let difference = (0..coordinate.len().max(weight.len()))
-            .map(|power| {
-                other_coordinates
-                    .denominator
-                    .scale(coordinate.get(power).unwrap_or(&zero))?
-                    .subtract(&other_coordinate.scale(weight.get(power).unwrap_or(&zero))?)
-            })
-            .collect::<Option<Vec<_>>>();
+        let difference = decided!(
+            optional_recursive_image(crate::storage::collect_proof(
+                (0..coordinate.len().max(weight.len())).map(|power| {
+                    other_coordinates
+                        .denominator
+                        .scale(coordinate.get(power).unwrap_or(&zero))?
+                        .subtract(&other_coordinate.scale(weight.get(power).unwrap_or(&zero))?)
+                })
+            )),
+            Ok
+        );
         let Some(difference) = difference else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };

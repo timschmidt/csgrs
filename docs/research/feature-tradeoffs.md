@@ -5420,6 +5420,35 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Recursive quadratic projection (29 December 2026)
+
+Keep the [typed failures and borrowed input](rustdoc-audit.md#recursive-quadratic-projection-29-december-2026).
+On `21bab3aa3`, projection could return a tensor inside a cancelled scope.
+Replaying a negative denominator could report a construction failure
+for a refused coefficient row. Projection, coefficient arithmetic and
+replay now retain the reason, and callers can retry the original row.
+
+Projecting t − 1, t − (1 + √2) and t − (1 + √2 + √3) saved one
+16-byte request per two-entry input on x86-64. The strict runs now
+request 144, 7,896 and 40,728 bytes in 5, 115 and 587 calls. Under
+`APPROXIMATE_512` the counts were 144, 7,576 and 38,536 bytes in 5,
+111 and 559 calls. Both builds ran the policies in the same order.
+All six coefficient lists, signs, approximation counts and dispatch
+snapshots matched. Allocation counts exclude tracing.
+
+The six certified extruded L cuts agreed on the non-timing fields,
+including 3,382,267 allocated bytes in 19,426 calls. Median paired
+changes in summed step time were +1.10% and +1.21% for 120 and 240
+pairs during compilation, then −0.38% for 480 pairs with compilers
+idle. Other tests ran concurrently. A separate 480-pair run with
+a one-byte longer output path added one live byte at every step
+entry in both builds. The paired change there was −0.13%. These
+results establish no consistent timing advantage. Development
+benchmark text grew from 19,172,402 to 19,229,602 bytes and the
+section sum from 19,576,650 to 19,633,994 bytes. No shipped image
+was measured. Revisit deep tower costs, path allocations and
+isolated timings at phase close.
+
 ### Tensor lifts and radical arithmetic (29 December 2026)
 
 Keep the [typed arithmetic failures](rustdoc-audit.md#tensor-lifts-and-radical-arithmetic-29-december-2026).

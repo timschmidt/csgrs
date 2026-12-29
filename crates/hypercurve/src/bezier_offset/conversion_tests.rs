@@ -4004,6 +4004,40 @@ fn recursive_row_bernstein_refusal() {
     }
 }
 
+/// The candidate equation for t + √2 is t² − 2. A denied product
+/// cannot populate the cache. A cached norm still requires live work
+/// and its positive root is extraneous on the authored sheet.
+#[test]
+fn recursive_parallel_norm_refusal_and_cache() {
+    let field = crate::test_support::decided(recursive_rational_base(vec![])).unwrap();
+    let c = |i: i32| field.constant(i.into()).unwrap();
+    let expression = BezierRecursiveQuadraticParallelExpression2::new(
+        vec![c(0), c(1)],
+        vec![c(1)],
+        vec![c(2)].into(),
+    );
+    let norm = || expression.squared_magnitude_difference();
+    assert_eq!(
+        refuse_matching_row::<RecursiveQuadraticValue, _>(3, 0, norm).unwrap_err(),
+        UncertaintyReason::StorageUnavailable
+    );
+    for warm in [false, true] {
+        crate::test_support::after_denial(|| {
+            assert_eq!(norm().unwrap_err(), UncertaintyReason::BudgetExhausted);
+        });
+        assert_eq!(expression.squared_magnitude.get().is_some(), warm);
+        let row = norm().unwrap();
+        assert_eq!(row.len(), 3);
+        for (value, expected) in row.iter().zip([-2, 0, 1]) {
+            assert!(value.field().same_field(&field));
+            assert_eq!(
+                value.exact_real_value_with_retained_witnesses(),
+                Some(Real::from(expected))
+            );
+        }
+    }
+}
+
 /// Empty real input lifts to a single field zero. A nonempty row
 /// preserves its trailing zero and crossing through negative scaling.
 /// A refused or cancelled row must never request its first coefficient.
@@ -4055,7 +4089,10 @@ fn recursive_row_real_refusal() {
     let row = crate::test_support::decided(lift());
     assert_eq!(generated.get(), 3);
     let scale = || recursive_quadratic_polynomial_scale_real(&row, &Real::from(-2));
-    assert!(crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, scale).is_none());
+    assert!(
+        crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(3, scale)
+            .is_err_and(|reason| reason == UncertaintyReason::StorageUnavailable)
+    );
     let scaled = scale().unwrap();
     assert_eq!(scaled.len(), 3);
     for (value, expected) in scaled.iter().zip([1, -2, 0]) {
@@ -4170,7 +4207,7 @@ fn recursive_row_pipeline() {
                         assert_eq!(classify(values), Classification::Decided(Some(sign)));
                     }
                 }
-                let (base, tensor) = recursive_quadratic_polynomial_projection(negative).unwrap();
+                let (base, tensor) = recursive_quadratic_polynomial_projection(&negative).unwrap();
                 assert!(RecursiveQuadraticField::Base(base).same_field(&field));
                 assert_eq!(tensor.dimensions(), &[3]);
                 assert_eq!(tensor.coefficients(), &[-2, 4, -4].map(Real::from));
@@ -7027,13 +7064,13 @@ fn recursive_chord_unrotated_derived_linear_and_equality_queries_are_complete() 
                 .center
                 .lifted_to(&retained.denominator.field())
                 .unwrap();
-            assert!(retained.denominator.multiply(&center.denominator).is_some());
+            assert!(retained.denominator.multiply(&center.denominator).is_ok());
             eprintln!(
                 "recursive bounds center lift: direct_product={}, lifted_product=true",
                 retained
                     .denominator
                     .multiply(&system.center.denominator)
-                    .is_some(),
+                    .is_ok(),
             );
             assert_retained_chord_affine_bounds_oracle(source, &policy);
             let point = source.translated(&Real::zero(), &Real::from(2_i8));
@@ -37838,7 +37875,7 @@ fn selected_radial_frame_joins_an_equivalent_recursive_point_base() {
         let Classification::Decided(Some((authority, [point]))) = result else {
             panic!("equivalent recursive bases must join exactly");
         };
-        let Some((dx, dy, _)) = point.difference_numerators(&authority.center) else {
+        let Ok((dx, dy, _)) = point.difference_numerators(&authority.center) else {
             panic!("the merged points must share one recursive field");
         };
         assert_eq!(
@@ -51328,6 +51365,16 @@ fn recursive_parameter_projection_preserves_refusal_before_cache_publication_and
                 })
             ));
         });
+        assert!(root.data.projection.parameter.get().is_none());
+        // The local authority must pack all three coefficients of 2t² − 1
+        // before the eliminant can be used or its selected root cached.
+        let refused = refuse_matching_row::<Real, _>(3, 0, || {
+            root.promoted_bezier_parameter_complete(&policy)
+        });
+        assert!(matches!(
+            refused.unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
         assert!(root.data.projection.parameter.get().is_none());
         let chart = root.unit_complement().unwrap();
         let cold_chart = with_budget(WorkBudget::ZERO, || {

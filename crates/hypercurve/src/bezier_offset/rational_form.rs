@@ -1301,12 +1301,14 @@ fn recursive_rational_form_parameter(
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
     if sign == RealSign::Negative {
-        let Some(numerator) = value.numerator.scale(&Real::from(-1)) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(denominator) = value.denominator.scale(&Real::from(-1)) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let numerator = decided!(
+            Classification::from(value.numerator.scale(&Real::from(-1))),
+            Ok
+        );
+        let denominator = decided!(
+            Classification::from(value.denominator.scale(&Real::from(-1))),
+            Ok
+        );
         value = RecursiveQuadraticProjectiveScalar {
             numerator,
             denominator,
@@ -1357,16 +1359,14 @@ pub(super) fn recursive_rational_value(
     let evaluate = |p| {
         evaluate_bivariate_homogeneous_polynomial(p, &point.x, &point.y, &point.denominator, degree)
     };
-    Ok(Classification::Decided(
-        evaluate(numerator)
-            .zip(evaluate(denominator))
-            .map(
-                |(numerator, denominator)| RecursiveQuadraticProjectiveScalar {
-                    numerator,
-                    denominator,
-                },
-            ),
-    ))
+    Ok(optional_recursive_image(evaluate(numerator).and_then(
+        |numerator| {
+            evaluate(denominator).map(|denominator| RecursiveQuadraticProjectiveScalar {
+                numerator,
+                denominator,
+            })
+        },
+    )))
 }
 
 #[cfg(test)]

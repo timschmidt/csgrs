@@ -187,6 +187,14 @@ pub enum UncertaintyReason {
     StorageUnavailable,
 }
 
+impl From<std::collections::TryReserveError> for UncertaintyReason {
+    /// An overflowing or refused reservation says nothing about the
+    /// caller's work budget or the existence of a geometric solution.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
 impl UncertaintyReason {
     /// Whether this stop must remain retryable rather than becoming lasting
     /// evidence of undecidability or permission for an approximate terminal.

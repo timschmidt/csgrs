@@ -83,23 +83,21 @@ impl NativeEmbedding {
         if !self.source.contains_field(&value.field()) {
             return Err(SelectedPolynomialArithmeticError::IncompatibleField);
         }
-        let transport_error = |reason| match reason {
-            UncertaintyReason::Unsupported => {
-                SelectedPolynomialArithmeticError::ConstructionUnavailable
-            }
-            reason => SelectedPolynomialArithmeticError::Uncertain(reason),
-        };
         match &self.map {
-            NativeMap::Extensions(extensions) => {
-                unavailable(self.target.embed_value(value, extensions))
-            }
+            NativeMap::Extensions(extensions) => self
+                .target
+                .embed_value(value, extensions)
+                .map_err(SelectedPolynomialArithmeticError::from),
             NativeMap::Rebased(map) => self
                 .target
-                .lift_image(&map.value(value).map_err(transport_error)?)
-                .map_err(transport_error),
+                .lift(
+                    &map.value(value)
+                        .map_err(SelectedPolynomialArithmeticError::from)?,
+                )
+                .map_err(SelectedPolynomialArithmeticError::from),
             NativeMap::Foreign(embedding) => embedding
                 .value(value, &self.target)
-                .map_err(transport_error),
+                .map_err(SelectedPolynomialArithmeticError::from),
         }
     }
 }
@@ -333,7 +331,7 @@ impl SelectedPolynomialJoin {
         };
         if target.contains_field(&value.field()) {
             return target
-                .lift_image(value)
+                .lift(value)
                 .map_err(SelectedPolynomialArithmeticError::Uncertain);
         }
         self.native_embedding(value)?.value(value)

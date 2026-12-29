@@ -66383,6 +66383,136 @@ Local evidence branch `rustdoc-tensor-lifts-20261229` at
 `e72fa84d05718becd48fb7a8289871e2b2910842` retains `docs/evidence/2026-12-29-tensor-lifts`
 (133 files, 702,875 bytes, digest `a41afc067a4effc66869d6a55e65e9f5a7017d9d948dbca8c74d1ae32ced4043`).
 
+## Recursive quadratic projection (29 December 2026)
+
+Audited recursive coefficient arithmetic, projection, replay and
+the Hypercurve callers on `21bab3aa322c0aff839c4c8f29a939375f41c9fd`.
+P4, P6, P8–P11, P18–P20 and P35–P37 apply to finite ascending
+coefficient rows in a common tower with a selected base, up to two
+base speeds and successive positive square roots. See the
+[caller changes](../MIGRATIONS.md#recursive-quadratic-projection-2026-12-29)
+and [cost record](feature-tradeoffs.md#recursive-quadratic-projection-29-december-2026).
+
+### Refusal, cancellation and retry
+
+- On 3−2t+t² the parent lost the reason for a refused packing row.
+  A cancelled call returned a tensor to its caller inside the work
+  scope even though the outer scope rejected the result. Test both
+  entry cancellation and cancellation during packing. Include
+  identity lifts and scaling by one. Retry the original borrowed
+  row and require all coefficients and the original field.
+- In the mixed norm of t−√2, refuse each of four product, scaling
+  and difference buffers. Require t²−2 on retry. The selected sheet
+  must still be checked. In Hypercurve the parallel expression
+  t+√2 has the same norm and the other root. Check the empty
+  cache after refusal and work denial on both cold and warm paths.
+  The parameter tests retain the positive solution of 2t²−1 and
+  its complement after refusal, isolation and chart transfer.
+- For t−1 with zero, one and two additional subtracted generators
+  √2 and √3, check the three candidate rows and selected signs
+  under both policies. Rational multiplication counts were
+  0, 5 and 21. No terminal approximation occurred. Saved traces
+  matched across revisions. Borrowing the two inputs saved one
+  16-byte reservation per case.
+- An incompatible embedding may decline. A refused copy cannot.
+  Test this distinction and work denial before publishing an
+  image. Replaying 3/(−2) on the parent reported
+  `ConstructionUnavailable` when either sign reversal lost its
+  last coefficient buffer. Both policies now require
+  `StorageUnavailable`, followed by the exact relation 2x+3 = 0.
+- Preserve uncertainty through curve decisions, including the
+  rational diameter path. An intermediate build converted work
+  exhaustion there into a curve error. The existing
+  `recursive_rational_diameter_requires_live_work` caught it.
+  Rechecked the corrected decision directly and in the matrix.
+
+### Whole-file review
+
+Reviewed 3,147 lines in the ten files below. `whole-files.txt`
+records their hashes. Other touched files received affected-path
+review only.
+
+- `crates/hypersolve/src/classification.rs` preserves solver
+  reasons at decision boundaries. Rechecked both the early
+  returns and the priority for combined uncertainties.
+- `crates/hypersolve/src/recursive_quadratic_field/polynomial.rs`
+  checks common ownership and the powers of each homogeneous
+  coordinate. At zero weight only the highest form contributes.
+- `crates/hypersolve/src/recursive_quadratic_field/projective_scalar.rs`
+  validates a positive denominator before enclosure and ordering.
+  A local quotient can remain valid even when there is no inverse
+  modulo the entire source polynomial.
+- `crates/hypersolve/src/selected_polynomial_field/normalize.rs`
+  and `crates/hypersolve/src/selected_polynomial_field/definition/replay.rs`
+  retain the denominator sign and propagate scaling failures.
+  Traced source authority, defining relations, extension choices
+  and replay of the admitted prefix before output publication.
+- `crates/hypersolve/tests/tensor_sign_storage/selected_rows.rs`
+  covers selected and recursive row failures, local inverse
+  normalization, stopped work, replay and retry.
+  `crates/hypersolve/tests/recursive_polynomial_substitution.rs`
+  and `crates/hypersolve/tests/surface_polynomial_maps.rs`
+  exercise cubic and nested radical substitutions, isolation of
+  a resulting contact, Bernstein identities, spline spans and
+  evaluation with a shared denominator.
+- `crates/hypercurve/src/storage.rs` distinguishes proof errors
+  from declined decisions and checks reservations before writes.
+  `crates/hypercurve/src/bezier_offset/polynomial_field.rs`
+  imports native roots, selected fibers and recursive quotients.
+  A separate observation below covers the remaining axis loss.
+
+### Qualification
+
+Hypersolve passed 1,494 all-feature debug, 1,458 default debug
+and 1,494 all-feature release cases including doctests. Hypercurve
+passed 405 all-feature debug, 404 default debug and 405 all-feature
+release selections plus 42 doctest runs. Compared expanded tests
+with discovery for six solver targets and all 3,586 all-feature
+and 3,484 default curve tests. Ran the three ignored drivers in
+release. The five oblique chord cap modes completed with checksums
+1, 1, 8, 8 and 1. Those are completion checks only.
+
+The K06 center import diagnostic passed. The separate comparison
+test **failed** after 3,952.62 seconds for the two-test run.
+Fourteen cases certified agreement. The general route reached
+the unchanged 120-second deadline above and below the ellipse
+center under both policies. The kernel certified all four.
+Matching and repeated samples have no such deadline. The two
+initial general calls on the center line took 115.288 and
+115.381 seconds. The completed contact counts and certainty
+and the four incomplete case labels match the
+[16 December diagnostic](#hypercurve-k06-contact-benchmark-16-december-2026).
+No different points were reported. The incomplete cases remain
+open and are excluded from the completion count.
+
+All-feature all-target Clippy and default and all-feature public
+and private Rustdoc passed for both crates with warnings denied.
+Checked rendered links, fields, exports and 50 page hashes.
+Raw inventories exposed compiler-generated
+`Eq::assert_fields_are_eq` without prose, 137 each in default
+and dispatch and 145 with all features. Verified annotations
+and anchors separately. Formatting passed. The source inventory
+counted 102,612 literal comments, 1,818 inner module docs and
+three included READMEs on 104,433 declarations. Verified 1,265
+block-local declarations and 115 integration hashes. Updated
+157 locations among 4,931 local interval candidates. Manual
+review and other configurations remain open. Full CI was waived.
+
+In a scratch export, refusing the two coefficients of the axis
+for the positive solution of 2t² = 1 reached
+`selected_field_bezier` as `Unsupported` under both policies
+(`nextaxis.sh`). Both retries were positive. This loss occurs
+before the typed recursive import.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the saved `e9b4e4af` runs, including the 20 serial IDs,
+40 failed checks, four controls and the separate R7 results.
+No upstream rerun or new upstream finding.
+
+Local evidence branch `rustdoc-recursive-projection-20261229` at
+`b703dc210e6c57fd02e04270ff6504253479c2c6` retains `docs/evidence/2026-12-29-recursive-projection`
+(141 files, 1,011,499 bytes, digest `833e523c7431dcf7c01593cbe4d22ae98acc4053e35d12daea37d464bc705e5a`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67126,13 +67256,12 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [tensor lifts and radical arithmetic](#tensor-lifts-and-radical-arithmetic-29-december-2026),
-turn the 3−2t+t² projection observation into refusal, cancellation
-and retry checks. Carry the failure through recursive constants, rational imports,
-arithmetic and `recursive_quadratic_polynomial_projection`. These
-optional paths can still lose the reason, including when replay
-normalizes a negative denominator. Check lifts, equivalence and
-extension candidates. Follow dense construction before
+After [recursive quadratic projection](#recursive-quadratic-projection-29-december-2026),
+test both buffers of the selected native axis. Keep storage refusal
+distinct from unsupported input. Check the positive root and its
+equation after retry. Review the allocation of extension paths
+and work checks in shared and mismatched native field joins.
+Follow dense construction before
 `reduce_aligned_output`, inherent dense arithmetic, copies of
 retained centers and scalar payload allocation separately.
 Investigate the earlier downstream slowdown in

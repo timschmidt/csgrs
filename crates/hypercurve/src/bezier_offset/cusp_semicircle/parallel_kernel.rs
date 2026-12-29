@@ -397,7 +397,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 |speed_group: SquareRootExpression<TrivariatePolynomial>,
                  retained_group: SquareRootExpression<TrivariatePolynomial>,
                  scale: &Real| {
-                    Ok(TwoSquareRootExpression {
+                    Ok::<_, UncertaintyReason>(TwoSquareRootExpression {
                         product: speed_group.radical.multiply(&weight)?.scale(scale)?,
                         first: retained_group.radical.multiply(&weight)?.scale(scale)?,
                         second: speed_group.rational.multiply(&weight)?.scale(scale)?,
@@ -2252,11 +2252,12 @@ impl BezierAlgebraicCuspSemicircle2 {
                         // speed sheet. Geometric roots on the authored sheet then
                         // occur only where both unsquared terms vanish. Enumerate one
                         // residual term and replay the complete expression below.
-                        let Some(radical_projection) =
-                            system.projected_polynomial(&system.circle.radical)
-                        else {
-                            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                        };
+                        let radical_projection = decided!(
+                            Classification::from(
+                                system.projected_polynomial(&system.circle.radical)
+                            ),
+                            Ok
+                        );
                         match system.parameters_with_incident_domain(
                             &radical_projection,
                             domain,
@@ -2268,9 +2269,12 @@ impl BezierAlgebraicCuspSemicircle2 {
                             Classification::Decided(
                                 BezierAlgebraicFiberProjection2::IdenticallyZero,
                             ) => {
-                                let Some(rational_projection) =
-                                    system.projected_polynomial(&system.circle.rational)
-                                else {
+                                let Some(rational_projection) = decided!(
+                                    optional_recursive_image(
+                                        system.projected_polynomial(&system.circle.rational)
+                                    ),
+                                    Ok
+                                ) else {
                                     return Ok(Classification::Uncertain(
                                         UncertaintyReason::Unsupported,
                                     ));

@@ -742,7 +742,7 @@ impl BezierAlgebraicChordPairPoint2 {
             .expect("a recursive chord pair retains four support endpoints");
         let line = |start: &BezierRecursiveQuadraticProjectivePoint2,
                     end: &BezierRecursiveQuadraticProjectivePoint2| {
-            Some([
+            Ok([
                 start
                     .y
                     .multiply(&end.denominator)?
@@ -757,27 +757,24 @@ impl BezierAlgebraicChordPairPoint2 {
                     .subtract(&start.y.multiply(&end.x)?)?,
             ])
         };
-        let (Some(first), Some(second)) = (
-            line(&first_start, &first_end),
-            line(&second_start, &second_end),
-        ) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(point) = (|| {
-            Some(BezierRecursiveQuadraticProjectivePoint2 {
-                x: first[1]
-                    .multiply(&second[2])?
-                    .subtract(&first[2].multiply(&second[1])?)?,
-                y: first[2]
-                    .multiply(&second[0])?
-                    .subtract(&first[0].multiply(&second[2])?)?,
-                denominator: first[0]
-                    .multiply(&second[1])?
-                    .subtract(&first[1].multiply(&second[0])?)?,
-            })
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let first = decided!(Classification::from(line(&first_start, &first_end)), Ok);
+        let second = decided!(Classification::from(line(&second_start, &second_end)), Ok);
+        let point = decided!(
+            Classification::from((|| {
+                Ok(BezierRecursiveQuadraticProjectivePoint2 {
+                    x: first[1]
+                        .multiply(&second[2])?
+                        .subtract(&first[2].multiply(&second[1])?)?,
+                    y: first[2]
+                        .multiply(&second[0])?
+                        .subtract(&first[0].multiply(&second[2])?)?,
+                    denominator: first[0]
+                        .multiply(&second[1])?
+                        .subtract(&first[1].multiply(&second[0])?)?,
+                })
+            })()),
+            Ok
+        );
         // With positively normalized endpoint denominators, each retained
         // support has homogeneous coefficients `(-dy, dx, ...)`. The point
         // cross product's denominator is therefore exactly
@@ -808,24 +805,12 @@ impl BezierAlgebraicChordPairPoint2 {
             RealSign::Negative => {
                 let negative = Real::from(-1_i8);
                 BezierRecursiveQuadraticProjectivePoint2 {
-                    x: point.x.scale(&negative).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive chord-pair point normalization exceeded its field budget"
-                                .into(),
-                        )
-                    })?,
-                    y: point.y.scale(&negative).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive chord-pair point normalization exceeded its field budget"
-                                .into(),
-                        )
-                    })?,
-                    denominator: point.denominator.scale(&negative).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive chord-pair point normalization exceeded its field budget"
-                                .into(),
-                        )
-                    })?,
+                    x: decided!(Classification::from(point.x.scale(&negative)), Ok),
+                    y: decided!(Classification::from(point.y.scale(&negative)), Ok),
+                    denominator: decided!(
+                        Classification::from(point.denominator.scale(&negative)),
+                        Ok
+                    ),
                 }
             }
             RealSign::Zero => {
@@ -1317,16 +1302,16 @@ impl BezierAlgebraicChordPairPoint2 {
         let mut field = first.denominator.field();
         let mut lines = vec![first];
         for line in [second, query] {
-            if let Some(line) = line.lifted_to(&field) {
+            if let Some(line) =
+                crate::storage::require_slots(optional_recursive_image(line.lifted_to(&field)))?
+            {
                 lines.push(line);
                 continue;
             }
             let line_field = line.denominator.field();
-            if let Some(lifted) = lines
-                .iter()
-                .map(|line| line.lifted_to(&line_field))
-                .collect::<Option<Vec<_>>>()
-            {
+            if let Some(lifted) = crate::storage::require_slots(optional_recursive_image(
+                crate::storage::collect_proof(lines.iter().map(|line| line.lifted_to(&line_field))),
+            ))? {
                 field = line_field;
                 lines = lifted;
                 lines.push(line);
@@ -1347,29 +1332,33 @@ impl BezierAlgebraicChordPairPoint2 {
         let first = [first.x, first.y, first.denominator];
         let second = [second.x, second.y, second.denominator];
         let query = [query.x, query.y, query.denominator];
-        let Some((x, y, denominator)) = (|| {
-            Some((
-                first[1]
-                    .multiply(&second[2])?
-                    .subtract(&first[2].multiply(&second[1])?)?,
-                first[2]
-                    .multiply(&second[0])?
-                    .subtract(&first[0].multiply(&second[2])?)?,
-                first[0]
-                    .multiply(&second[1])?
-                    .subtract(&first[1].multiply(&second[0])?)?,
-            ))
-        })() else {
+        let Some((x, y, denominator)) =
+            crate::storage::require_slots(optional_recursive_image((|| {
+                Ok((
+                    first[1]
+                        .multiply(&second[2])?
+                        .subtract(&first[2].multiply(&second[1])?)?,
+                    first[2]
+                        .multiply(&second[0])?
+                        .subtract(&first[0].multiply(&second[2])?)?,
+                    first[0]
+                        .multiply(&second[1])?
+                        .subtract(&first[1].multiply(&second[0])?)?,
+                ))
+            })()))?
+        else {
             return Ok(None);
         };
-        let Some(incidence) = query[0]
-            .multiply(&x)
-            .and_then(|value| query[1].multiply(&y).and_then(|y| value.add(&y)))
-            .and_then(|value| {
-                query[2]
-                    .multiply(&denominator)
-                    .and_then(|constant| value.add(&constant))
-            })
+        let Some(incidence) = crate::storage::require_slots(optional_recursive_image(
+            query[0]
+                .multiply(&x)
+                .and_then(|value| query[1].multiply(&y).and_then(|y| value.add(&y)))
+                .and_then(|value| {
+                    query[2]
+                        .multiply(&denominator)
+                        .and_then(|constant| value.add(&constant))
+                }),
+        ))?
         else {
             return Ok(None);
         };
@@ -2944,12 +2933,9 @@ impl BezierAlgebraicChordParallelPoint2 {
         let start = decided!(positive_recursive_projective_point(start)?, Ok);
         let end = decided!(positive_recursive_projective_point(end)?, Ok);
         let parent = origin.denominator.field();
-        let (dx, dy, _) = decided!(
-            chord_product(&parent, end.difference_numerators(&start)),
-            Ok
-        );
+        let (dx, dy, _) = decided!(Classification::from(end.difference_numerators(&start)), Ok);
         let speed_squared = decided!(
-            chord_product(&parent, dx.square().and_then(|x| x.add(&dy.square()?))),
+            Classification::from(dx.square().and_then(|x| x.add(&dy.square()?))),
             Ok
         );
         // `source_direction_endpoints` belongs to an already-validated
@@ -3012,8 +2998,8 @@ impl BezierAlgebraicChordParallelPoint2 {
             (field, speed)
         };
         let (origin, start, end, dx, dy, speed) = decided!(
-            recursive_linear_coefficient((|| {
-                Some((
+            Classification::from((|| {
+                Ok((
                     origin.lifted_to(&field)?,
                     start.lifted_to(&field)?,
                     end.lifted_to(&field)?,
@@ -3026,10 +3012,7 @@ impl BezierAlgebraicChordParallelPoint2 {
         );
         let (unit_x, unit_y) = match self.data.direction {
             BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
-                let unit_x = decided!(
-                    recursive_linear_coefficient(dy.scale(&Real::from(-1_i8))),
-                    Ok
-                );
+                let unit_x = decided!(Classification::from(dy.scale(&Real::from(-1_i8))), Ok);
                 (unit_x, dx)
             }
             BezierAlgebraicChordUnitDisplacement2::Tangent => (dx, dy),
@@ -3049,7 +3032,7 @@ impl BezierAlgebraicChordParallelPoint2 {
                     )?
                     .add(&denominator.scale(translation)?)
             };
-            Some(BezierRecursiveQuadraticProjectivePoint2 {
+            Ok(BezierRecursiveQuadraticProjectivePoint2 {
                 x: coordinate(&origin.x, &unit_x, &self.data.translation_x)?,
                 y: coordinate(&origin.y, &unit_y, &self.data.translation_y)?,
                 denominator,
@@ -3066,8 +3049,8 @@ impl BezierAlgebraicChordParallelPoint2 {
             origins
         };
         let points = [
-            decided!(chord_product(&field, displaced(&origins[0])), Ok),
-            decided!(chord_product(&field, displaced(&origins[1])), Ok),
+            decided!(Classification::from(displaced(&origins[0])), Ok),
+            decided!(Classification::from(displaced(&origins[1])), Ok),
         ];
         let _ = self.data.recursive_points.set(points.clone());
         Ok(Classification::Decided(Some(
@@ -3388,34 +3371,53 @@ impl BezierAlgebraicChordParallelPoint2 {
                 CurveError::Topology("a normal comparison lost its finite origin".into())
             })?;
         let (Some((u_x, u_y, _)), Some((v_x, v_y, _)), Some((mut d_x, mut d_y, d_denominator))) = (
-            point_end.difference_numerators(point_start),
-            support_end.difference_numerators(support_start),
-            point_origin.difference_numerators(support_start),
+            decided!(
+                optional_recursive_image(point_end.difference_numerators(point_start)),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(support_end.difference_numerators(support_start)),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(point_origin.difference_numerators(support_start)),
+                Ok
+            ),
         ) else {
             return Ok(Classification::Decided(None));
         };
         let translation_x = &self.data.translation_x - &support.translation_x;
         let translation_y = &self.data.translation_y - &support.translation_y;
         let (Some(translated_x), Some(translated_y)) = (
-            d_x.add(&d_denominator.scale(&translation_x).ok_or_else(|| {
-                CurveError::Topology(
-                    "a procedural support translation exceeded its recursive field budget".into(),
-                )
-            })?),
-            d_y.add(&d_denominator.scale(&translation_y).ok_or_else(|| {
-                CurveError::Topology(
-                    "a procedural support translation exceeded its recursive field budget".into(),
-                )
-            })?),
+            decided!(
+                optional_recursive_image(d_x.add(&decided!(
+                    Classification::from(d_denominator.scale(&translation_x)),
+                    Ok
+                ))),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(d_y.add(&decided!(
+                    Classification::from(d_denominator.scale(&translation_y)),
+                    Ok
+                ))),
+                Ok
+            ),
         ) else {
             return Ok(Classification::Decided(None));
         };
         d_x = translated_x;
         d_y = translated_y;
-        let Some(u_squared) = u_x.square().and_then(|x| x.add(&u_y.square()?)) else {
+        let Some(u_squared) = decided!(
+            optional_recursive_image(u_x.square().and_then(|x| x.add(&u_y.square()?))),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some(v_squared) = v_x.square().and_then(|x| x.add(&v_y.square()?)) else {
+        let Some(v_squared) = decided!(
+            optional_recursive_image(v_x.square().and_then(|x| x.add(&v_y.square()?))),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         for squared in [&u_squared, &v_squared] {
@@ -3439,28 +3441,21 @@ impl BezierAlgebraicChordParallelPoint2 {
             return Ok(Classification::Decided(None));
         };
         let Some(u_speed) = u_field.element(
-            base.constant(Real::zero()).ok_or_else(|| {
-                CurveError::Topology("a procedural speed lacked a zero coefficient".into())
-            })?,
-            base.constant(Real::one()).ok_or_else(|| {
-                CurveError::Topology("a procedural speed lacked a unit coefficient".into())
-            })?,
+            decided!(Classification::from(base.constant(Real::zero())), Ok),
+            decided!(Classification::from(base.constant(Real::one())), Ok),
         ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some(v_squared) = u_field.lift(&v_squared) else {
+        let Some(v_squared) = decided!(optional_recursive_image(u_field.lift(&v_squared)), Ok)
+        else {
             return Ok(Classification::Decided(None));
         };
         let Some(field) = u_field.extension(v_squared) else {
             return Ok(Classification::Decided(None));
         };
         let Some(v_speed) = field.element(
-            u_field.constant(Real::zero()).ok_or_else(|| {
-                CurveError::Topology("a procedural speed lacked a zero coefficient".into())
-            })?,
-            u_field.constant(Real::one()).ok_or_else(|| {
-                CurveError::Topology("a procedural speed lacked a unit coefficient".into())
-            })?,
+            decided!(Classification::from(u_field.constant(Real::zero())), Ok),
+            decided!(Classification::from(u_field.constant(Real::one())), Ok),
         ) else {
             return Ok(Classification::Decided(None));
         };
@@ -3475,31 +3470,34 @@ impl BezierAlgebraicChordParallelPoint2 {
             Some(d_denominator),
             Some(u_speed),
         ) = (
-            lift(&u_x),
-            lift(&u_y),
-            lift(&v_x),
-            lift(&v_y),
-            lift(&d_x),
-            lift(&d_y),
-            lift(&d_denominator),
-            lift(&u_speed),
+            decided!(optional_recursive_image(lift(&u_x)), Ok),
+            decided!(optional_recursive_image(lift(&u_y)), Ok),
+            decided!(optional_recursive_image(lift(&v_x)), Ok),
+            decided!(optional_recursive_image(lift(&v_y)), Ok),
+            decided!(optional_recursive_image(lift(&d_x)), Ok),
+            decided!(optional_recursive_image(lift(&d_y)), Ok),
+            decided!(optional_recursive_image(lift(&d_denominator)), Ok),
+            decided!(optional_recursive_image(lift(&u_speed)), Ok),
         )
         else {
             return Ok(Classification::Decided(None));
         };
-        let Some(value) = (|| {
-            let cross = v_x.multiply(&d_y)?.subtract(&v_y.multiply(&d_x)?)?;
-            let dot = v_x.multiply(&u_x)?.add(&v_y.multiply(&u_y)?)?;
-            let point_normal = dot.multiply(&d_denominator)?.scale(&self.data.distance)?;
-            let support_normal = v_speed
-                .multiply(&d_denominator)?
-                .multiply(&u_speed)?
-                .scale(&support.distance)?;
-            cross
-                .multiply(&u_speed)?
-                .add(&point_normal)?
-                .subtract(&support_normal)
-        })() else {
+        let Some(value) = decided!(
+            optional_recursive_image((|| {
+                let cross = v_x.multiply(&d_y)?.subtract(&v_y.multiply(&d_x)?)?;
+                let dot = v_x.multiply(&u_x)?.add(&v_y.multiply(&u_y)?)?;
+                let point_normal = dot.multiply(&d_denominator)?.scale(&self.data.distance)?;
+                let support_normal = v_speed
+                    .multiply(&d_denominator)?
+                    .multiply(&u_speed)?
+                    .scale(&support.distance)?;
+                cross
+                    .multiply(&u_speed)?
+                    .add(&point_normal)?
+                    .subtract(&support_normal)
+            })()),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         let sign = decided!(value.sign(policy)?, Ok);
@@ -3850,24 +3848,52 @@ impl BezierAlgebraicChordParallelPoint2 {
             &polynomial_multiply(tangent_y, tangent_y),
         );
         let (Some(line_a), Some(line_b), Some(line_c), Some(weight), Some(analytic_speed_squared)) = (
-            parameter.homogeneous_polynomial_value(&line_a, line_degree),
-            parameter.homogeneous_polynomial_value(&line_b, line_degree),
-            parameter.homogeneous_polynomial_value(&line_c, line_degree),
-            parameter.homogeneous_polynomial_value(weight, source_degree),
-            parameter.homogeneous_polynomial_value(&analytic_speed_squared, speed_degree),
+            decided!(
+                optional_recursive_image(
+                    parameter.homogeneous_polynomial_value(&line_a, line_degree)
+                ),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(
+                    parameter.homogeneous_polynomial_value(&line_b, line_degree)
+                ),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(
+                    parameter.homogeneous_polynomial_value(&line_c, line_degree)
+                ),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(
+                    parameter.homogeneous_polynomial_value(weight, source_degree)
+                ),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(
+                    parameter.homogeneous_polynomial_value(&analytic_speed_squared, speed_degree)
+                ),
+                Ok
+            ),
         ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some((line_a, line_b, line_c, analytic_speed_coefficient)) = (|| {
-            Some((
-                line_a.scale(&orientation)?,
-                line_b.scale(&orientation)?,
-                line_c.scale(&orientation)?,
-                weight
-                    .scale(&(-start.data.parallel.distance().clone()))?
-                    .scale(&orientation)?,
-            ))
-        })() else {
+        let Some((line_a, line_b, line_c, analytic_speed_coefficient)) = decided!(
+            optional_recursive_image((|| {
+                Ok((
+                    line_a.scale(&orientation)?,
+                    line_b.scale(&orientation)?,
+                    line_c.scale(&orientation)?,
+                    weight
+                        .scale(&(-start.data.parallel.distance().clone()))?
+                        .scale(&orientation)?,
+                ))
+            })()),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         let direction_evidence = self.source_direction_endpoints(policy);
@@ -3890,21 +3916,12 @@ impl BezierAlgebraicChordParallelPoint2 {
                 Classification::Decided(RealSign::Negative) => {
                     let negative = Real::from(-1_i8);
                     BezierRecursiveQuadraticProjectivePoint2 {
-                        x: point.x.scale(&negative).ok_or_else(|| {
-                            CurveError::Topology(
-                                "a procedural tangent-side point exceeded its field budget".into(),
-                            )
-                        })?,
-                        y: point.y.scale(&negative).ok_or_else(|| {
-                            CurveError::Topology(
-                                "a procedural tangent-side point exceeded its field budget".into(),
-                            )
-                        })?,
-                        denominator: point.denominator.scale(&negative).ok_or_else(|| {
-                            CurveError::Topology(
-                                "a procedural tangent-side point exceeded its field budget".into(),
-                            )
-                        })?,
+                        x: decided!(Classification::from(point.x.scale(&negative)), Ok),
+                        y: decided!(Classification::from(point.y.scale(&negative)), Ok),
+                        denominator: decided!(
+                            Classification::from(point.denominator.scale(&negative)),
+                            Ok
+                        ),
                     }
                 }
                 Classification::Decided(RealSign::Zero) => {
@@ -3934,15 +3951,21 @@ impl BezierAlgebraicChordParallelPoint2 {
                 point_base.sources().len(),
                 point_extensions.len(),
                 Arc::ptr_eq(&line_base, &point_base),
-                origin.denominator.field().lift(&line_a).is_some(),
-                origin.lifted_to(&line_a.field()).is_some(),
+                origin.denominator.field().lift(&line_a).is_ok(),
+                origin.lifted_to(&line_a.field()).is_ok(),
             );
         }
         let field = line_a.field();
         let (Some(origin), Some(direction_start), Some(direction_end)) = (
-            origin.lifted_to(&field),
-            direction_start.lifted_to(&field),
-            direction_end.lifted_to(&field),
+            decided!(optional_recursive_image(origin.lifted_to(&field)), Ok),
+            decided!(
+                optional_recursive_image(direction_start.lifted_to(&field)),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(direction_end.lifted_to(&field)),
+                Ok
+            ),
         ) else {
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
@@ -3950,41 +3973,49 @@ impl BezierAlgebraicChordParallelPoint2 {
             }
             return Ok(Classification::Decided(None));
         };
-        let Some((direction_x, direction_y, _)) =
-            direction_end.difference_numerators(&direction_start)
-        else {
+        let Some((direction_x, direction_y, _)) = decided!(
+            optional_recursive_image(direction_end.difference_numerators(&direction_start)),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some(speed_squared) = direction_x
-            .square()
-            .and_then(|x| direction_y.square().and_then(|y| x.add(&y)))
-        else {
+        let Some(speed_squared) = decided!(
+            optional_recursive_image(
+                direction_x
+                    .square()
+                    .and_then(|x| direction_y.square().and_then(|y| x.add(&y)))
+            ),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some((retained, radical, constant)) = (|| {
-            let translated_x = origin
-                .x
-                .add(&origin.denominator.scale(&self.data.translation_x)?)?;
-            let translated_y = origin
-                .y
-                .add(&origin.denominator.scale(&self.data.translation_y)?)?;
-            let retained = line_a
-                .multiply(&translated_x)?
-                .add(&line_b.multiply(&translated_y)?)?
-                .add(&line_c.multiply(&origin.denominator)?)?;
-            let radical = analytic_speed_coefficient.multiply(&origin.denominator)?;
-            let constant = match self.data.direction {
-                BezierAlgebraicChordUnitDisplacement2::LeftNormal => line_b
-                    .multiply(&direction_x)?
-                    .subtract(&line_a.multiply(&direction_y)?)?,
-                BezierAlgebraicChordUnitDisplacement2::Tangent => line_a
-                    .multiply(&direction_x)?
-                    .add(&line_b.multiply(&direction_y)?)?,
-            }
-            .multiply(&origin.denominator)?
-            .scale(&self.data.distance)?;
-            Some((retained, radical, constant))
-        })() else {
+        let Some((retained, radical, constant)) = decided!(
+            optional_recursive_image((|| {
+                let translated_x = origin
+                    .x
+                    .add(&origin.denominator.scale(&self.data.translation_x)?)?;
+                let translated_y = origin
+                    .y
+                    .add(&origin.denominator.scale(&self.data.translation_y)?)?;
+                let retained = line_a
+                    .multiply(&translated_x)?
+                    .add(&line_b.multiply(&translated_y)?)?
+                    .add(&line_c.multiply(&origin.denominator)?)?;
+                let radical = analytic_speed_coefficient.multiply(&origin.denominator)?;
+                let constant = match self.data.direction {
+                    BezierAlgebraicChordUnitDisplacement2::LeftNormal => line_b
+                        .multiply(&direction_x)?
+                        .subtract(&line_a.multiply(&direction_y)?)?,
+                    BezierAlgebraicChordUnitDisplacement2::Tangent => line_a
+                        .multiply(&direction_x)?
+                        .add(&line_b.multiply(&direction_y)?)?,
+                }
+                .multiply(&origin.denominator)?
+                .scale(&self.data.distance)?;
+                Ok((retained, radical, constant))
+            })()),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         let retained_sign = decided!(retained.bounded_or_exact_real_witness_sign(), Ok);
@@ -4255,9 +4286,25 @@ impl BezierAlgebraicChordParallelPoint2 {
             &polynomial_multiply(tangent_y_coefficients, tangent_y_coefficients),
         );
         let (Some(tangent_x), Some(tangent_y), Some(speed_squared)) = (
-            parameter.homogeneous_polynomial_value(tangent_x_coefficients, tangent_degree),
-            parameter.homogeneous_polynomial_value(tangent_y_coefficients, tangent_degree),
-            parameter.homogeneous_polynomial_value(&speed_squared_coefficients, speed_degree),
+            decided!(
+                optional_recursive_image(
+                    parameter.homogeneous_polynomial_value(tangent_x_coefficients, tangent_degree)
+                ),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(
+                    parameter.homogeneous_polynomial_value(tangent_y_coefficients, tangent_degree)
+                ),
+                Ok
+            ),
+            decided!(
+                optional_recursive_image(
+                    parameter
+                        .homogeneous_polynomial_value(&speed_squared_coefficients, speed_degree)
+                ),
+                Ok
+            ),
         ) else {
             return Ok(Classification::Decided(None));
         };
@@ -4316,21 +4363,26 @@ impl BezierAlgebraicChordParallelPoint2 {
         let direction_end = decided!(normalize(direction_end, direction_end_evidence)?, Ok);
         let field = query_origin.denominator.field();
         let (Some(tangent_x), Some(tangent_y), Some(tangent_speed_squared)) = (
-            field.lift(&tangent_x),
-            field.lift(&tangent_y),
-            field.lift(&speed_squared),
+            decided!(optional_recursive_image(field.lift(&tangent_x)), Ok),
+            decided!(optional_recursive_image(field.lift(&tangent_y)), Ok),
+            decided!(optional_recursive_image(field.lift(&speed_squared)), Ok),
         ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some((direction_x, direction_y, _)) =
-            direction_end.difference_numerators(&direction_start)
-        else {
+        let Some((direction_x, direction_y, _)) = decided!(
+            optional_recursive_image(direction_end.difference_numerators(&direction_start)),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
-        let Some(direction_speed_squared) = direction_x
-            .square()
-            .and_then(|x| x.add(&direction_y.square()?))
-        else {
+        let Some(direction_speed_squared) = decided!(
+            optional_recursive_image(
+                direction_x
+                    .square()
+                    .and_then(|x| x.add(&direction_y.square()?))
+            ),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         // Keeping both positive norms symbolic collapses the determinant to
@@ -4345,41 +4397,44 @@ impl BezierAlgebraicChordParallelPoint2 {
         let normal_delta = source.data.parallel.distance() - start.data.parallel.distance();
         let translation_x = &source.data.translation_x - &start.data.translation_x;
         let translation_y = &source.data.translation_y - &start.data.translation_y;
-        let Some((retained, radical, constant)) = (|| {
-            let denominator = query_origin
-                .denominator
-                .multiply(&source_origin.denominator)?;
-            let delta_x = query_origin
-                .x
-                .multiply(&source_origin.denominator)?
-                .subtract(&source_origin.x.multiply(&query_origin.denominator)?)?
-                .add(&denominator.scale(&self.data.translation_x)?)?;
-            let delta_y = query_origin
-                .y
-                .multiply(&source_origin.denominator)?
-                .subtract(&source_origin.y.multiply(&query_origin.denominator)?)?
-                .add(&denominator.scale(&self.data.translation_y)?)?;
-            let point_cross = tangent_x
-                .multiply(&delta_y)?
-                .subtract(&tangent_y.multiply(&delta_x)?)?;
-            let support_translation = tangent_x
-                .scale(&translation_y)?
-                .subtract(&tangent_y.scale(&translation_x)?)?;
-            let retained = point_cross.add(&denominator.multiply(&support_translation)?)?;
-            let radical = denominator.scale(&normal_delta)?;
-            let displacement_cross = match self.data.direction {
-                BezierAlgebraicChordUnitDisplacement2::LeftNormal => tangent_x
-                    .multiply(&direction_x)?
-                    .add(&tangent_y.multiply(&direction_y)?)?,
-                BezierAlgebraicChordUnitDisplacement2::Tangent => tangent_x
-                    .multiply(&direction_y)?
-                    .subtract(&tangent_y.multiply(&direction_x)?)?,
-            };
-            let constant = denominator
-                .multiply(&displacement_cross)?
-                .scale(&self.data.distance)?;
-            Some((retained, radical, constant))
-        })() else {
+        let Some((retained, radical, constant)) = decided!(
+            optional_recursive_image((|| {
+                let denominator = query_origin
+                    .denominator
+                    .multiply(&source_origin.denominator)?;
+                let delta_x = query_origin
+                    .x
+                    .multiply(&source_origin.denominator)?
+                    .subtract(&source_origin.x.multiply(&query_origin.denominator)?)?
+                    .add(&denominator.scale(&self.data.translation_x)?)?;
+                let delta_y = query_origin
+                    .y
+                    .multiply(&source_origin.denominator)?
+                    .subtract(&source_origin.y.multiply(&query_origin.denominator)?)?
+                    .add(&denominator.scale(&self.data.translation_y)?)?;
+                let point_cross = tangent_x
+                    .multiply(&delta_y)?
+                    .subtract(&tangent_y.multiply(&delta_x)?)?;
+                let support_translation = tangent_x
+                    .scale(&translation_y)?
+                    .subtract(&tangent_y.scale(&translation_x)?)?;
+                let retained = point_cross.add(&denominator.multiply(&support_translation)?)?;
+                let radical = denominator.scale(&normal_delta)?;
+                let displacement_cross = match self.data.direction {
+                    BezierAlgebraicChordUnitDisplacement2::LeftNormal => tangent_x
+                        .multiply(&direction_x)?
+                        .add(&tangent_y.multiply(&direction_y)?)?,
+                    BezierAlgebraicChordUnitDisplacement2::Tangent => tangent_x
+                        .multiply(&direction_y)?
+                        .subtract(&tangent_y.multiply(&direction_x)?)?,
+                };
+                let constant = denominator
+                    .multiply(&displacement_cross)?
+                    .scale(&self.data.distance)?;
+                Ok((retained, radical, constant))
+            })()),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         let radical_sign = real_sign(&normal_delta, &CurveContext::STRICT);
@@ -5661,8 +5716,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 )
             };
             return Ok(match transformed {
-                Some(point) => Classification::Decided(Some(point)),
-                None => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Ok(point) => Classification::Decided(Some(point)),
+                Err(reason) => Classification::Uncertain(reason),
             });
         }
         let Some((map, contact, first)) = self.data.source.coincident_pair_map_contact() else {
@@ -5727,8 +5782,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 &self.data.translation_x,
                 &self.data.translation_y,
             ) {
-                Some(point) => Classification::Decided(Some(point)),
-                None => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Ok(point) => Classification::Decided(Some(point)),
+                Err(reason) => Classification::Uncertain(reason),
             },
         )
     }

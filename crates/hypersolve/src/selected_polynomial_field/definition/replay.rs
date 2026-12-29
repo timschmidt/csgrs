@@ -334,8 +334,12 @@ impl Reader<'_> {
                     RealSign::Zero => return Err(SelectedPolynomialError::ZeroDenominator.into()),
                     RealSign::Positive => (numerator, denominator),
                     RealSign::Negative => (
-                        unavailable(numerator.scale(&Real::from(-1)))?,
-                        unavailable(denominator.scale(&Real::from(-1)))?,
+                        numerator
+                            .scale(&Real::from(-1))
+                            .map_err(SelectedPolynomialError::Uncertain)?,
+                        denominator
+                            .scale(&Real::from(-1))
+                            .map_err(SelectedPolynomialError::Uncertain)?,
                     ),
                 };
                 Admitted::Value(field.recursive_value(numerator, denominator)?)

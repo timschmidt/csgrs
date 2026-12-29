@@ -57,7 +57,11 @@ fn zero_equations_require_one_retained_coordinate_field() {
             (&local, &foreign, &local),
             (&local, &local, &foreign),
         ] {
-            assert!(evaluate_bivariate_homogeneous_polynomial(&equation, x, y, w, 0).is_none());
+            assert!(
+                evaluate_bivariate_homogeneous_polynomial(&equation, x, y, w, 0)
+                    .is_err_and(|reason| reason
+                        == hypersolve::classification::UncertaintyReason::Unsupported)
+            );
             assert!(
                 compose_bivariate_homogeneous_polynomial(
                     &equation,
@@ -66,7 +70,9 @@ fn zero_equations_require_one_retained_coordinate_field() {
                     std::slice::from_ref(w),
                     0,
                 )
-                .is_none()
+                .is_err_and(
+                    |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+                )
             );
         }
     }
@@ -196,7 +202,9 @@ fn recursive_field_substitution_preserves_homogeneous_factors_and_refuses_invali
             compose_bivariate_homogeneous_polynomial(
                 &equation, &inputs[0], &inputs[1], &inputs[2], 2
             )
-            .is_none()
+            .is_err_and(
+                |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
+            )
         );
     }
     assert!(
@@ -207,7 +215,7 @@ fn recursive_field_substitution_preserves_homogeneous_factors_and_refuses_invali
             std::slice::from_ref(&one),
             0
         )
-        .is_none()
+        .is_err_and(|reason| reason == hypersolve::classification::UncertaintyReason::Unsupported)
     );
     assert!(
         compose_bivariate_homogeneous_polynomial(
@@ -217,7 +225,9 @@ fn recursive_field_substitution_preserves_homogeneous_factors_and_refuses_invali
             std::slice::from_ref(&one),
             usize::MAX
         )
-        .is_none()
+        .is_err_and(
+            |reason| reason == hypersolve::classification::UncertaintyReason::StorageUnavailable
+        )
     );
     let foreign = cubic_field().constant(real(1)).unwrap();
     assert!(
@@ -228,7 +238,7 @@ fn recursive_field_substitution_preserves_homogeneous_factors_and_refuses_invali
             std::slice::from_ref(&one),
             2
         )
-        .is_none()
+        .is_err_and(|reason| reason == hypersolve::classification::UncertaintyReason::Unsupported)
     );
 }
 
@@ -344,7 +354,11 @@ fn combined_coefficients_must_share_one_retained_field() {
     for subtract in [false, true] {
         for value in [real(0), real(1)] {
             let mixed = [one.clone(), foreign.constant(value).unwrap()];
-            assert!(recursive_quadratic_polynomial_combine(&mixed, &mixed, subtract).is_none());
+            assert!(
+                recursive_quadratic_polynomial_combine(&mixed, &mixed, subtract)
+                    .is_err_and(|reason| reason
+                        == hypersolve::classification::UncertaintyReason::Unsupported)
+            );
         }
         let long = [one.clone(), one.clone(), zero.clone()];
         let short = std::slice::from_ref(&one);

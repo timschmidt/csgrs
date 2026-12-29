@@ -652,7 +652,10 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 else {
                     return Ok(None);
                 };
-                let Some(value) = recursive_quadratic_rational_value(base, tensor) else {
+                let Some(value) = crate::storage::require_slots(optional_recursive_image(
+                    recursive_quadratic_rational_value(base, tensor),
+                ))?
+                else {
                     return Ok(None);
                 };
                 coefficients.push(value);

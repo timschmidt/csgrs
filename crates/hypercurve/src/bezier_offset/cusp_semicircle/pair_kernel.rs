@@ -1794,7 +1794,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             {
                 return Ok(Classification::Decided(Some([first, second])));
             }
-            if let Some(second) = second.lifted_to(&first.field) {
+            if let Some(second) =
+                decided!(optional_recursive_image(second.lifted_to(&first.field)), Ok)
+            {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
@@ -1803,7 +1805,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                 );
                 return Ok(Classification::Decided(Some([first, second])));
             }
-            if let Some(first) = first.lifted_to(&second.field) {
+            if let Some(first) =
+                decided!(optional_recursive_image(first.lifted_to(&second.field)), Ok)
+            {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
@@ -1814,19 +1818,22 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
             let joined = decided!(first.field.joined_with(&second.field, policy)?, Ok);
             if let Some((field, embeddings)) = joined {
-                let Some((first, second)) = (|| {
-                    Some((
-                        first.lifted_to(&field)?,
-                        BezierRecursiveCircleFrame2 {
-                            center: second.center.embedded_to(&field, &embeddings)?,
-                            support_center: second
-                                .support_center
-                                .embedded_to(&field, &embeddings)?,
-                            field: field.clone(),
-                            normal_denominator: second.normal_denominator,
-                        },
-                    ))
-                })() else {
+                let Some((first, second)) = decided!(
+                    optional_recursive_image((|| {
+                        Ok((
+                            first.lifted_to(&field)?,
+                            BezierRecursiveCircleFrame2 {
+                                center: second.center.embedded_to(&field, &embeddings)?,
+                                support_center: second
+                                    .support_center
+                                    .embedded_to(&field, &embeddings)?,
+                                field: field.clone(),
+                                normal_denominator: second.normal_denominator,
+                            },
+                        ))
+                    })()),
+                    Ok
+                ) else {
                     return Ok(Classification::Decided(None));
                 };
                 #[cfg(feature = "dispatch-trace")]
@@ -1852,23 +1859,25 @@ impl BezierAlgebraicCuspSemicircle2 {
                     }
                 };
             represented.push(second_center);
-            let (field, represented, second_support) =
-                if let Some(second_support) = second.support_center.lifted_to(&field) {
-                    (field, represented, second_support)
-                } else {
-                    match recursive_merge_projective_point_fields(
-                        &field,
-                        &represented,
-                        &second.support_center,
-                        policy,
-                    )? {
-                        Classification::Decided(Some(joined)) => joined,
-                        Classification::Decided(None) => return Ok(Classification::Decided(None)),
-                        Classification::Uncertain(reason) => {
-                            return Ok(Classification::Uncertain(reason));
-                        }
+            let (field, represented, second_support) = if let Some(second_support) = decided!(
+                optional_recursive_image(second.support_center.lifted_to(&field)),
+                Ok
+            ) {
+                (field, represented, second_support)
+            } else {
+                match recursive_merge_projective_point_fields(
+                    &field,
+                    &represented,
+                    &second.support_center,
+                    policy,
+                )? {
+                    Classification::Decided(Some(joined)) => joined,
+                    Classification::Decided(None) => return Ok(Classification::Decided(None)),
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
                     }
-                };
+                }
+            };
             let [first_center, first_support, second_center]: [BezierRecursiveQuadraticProjectivePoint2;
             3] = represented
             .try_into()
@@ -1910,34 +1919,33 @@ impl BezierAlgebraicCuspSemicircle2 {
         certified_location: Option<BezierAlgebraicCuspSemicircleContactLocation2>,
     ) -> CurveResult<Classification<Option<BezierRecursiveCirclePairContactSide2>>> {
         classify_result_with_work(|| {
-            let Some((anchor_x, anchor_y, anchor_denominator)) =
-                center.difference_numerators(support_center)
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let (anchor_x, anchor_y, anchor_denominator) = decided!(
+                Classification::from(center.difference_numerators(support_center)),
+                Ok
+            );
             let [radial_x, radial_y] = radial;
-            let Some((selected_half_plane, diameter, radius_squared_denominator)) = (|| {
-                let radial_scale = self.radial_distance() * normal_denominator;
-                let selected_half_plane = anchor_x
-                    .multiply(radial_y)?
-                    .subtract(&anchor_y.multiply(radial_x)?)?
-                    .scale(&(self.turn_sign() * &radial_scale))?;
-                let diameter = anchor_x
-                    .multiply(radial_x)?
-                    .add(&anchor_y.multiply(radial_y)?)?
-                    .scale(&radial_scale)?;
-                let radius_squared_denominator =
-                    anchor_denominator.multiply(radial_denominator)?.scale(
-                        &(self.radial_distance()
-                            * self.radial_distance()
-                            * normal_denominator
-                            * normal_denominator),
-                    )?;
-                Some((selected_half_plane, diameter, radius_squared_denominator))
-            })(
-            ) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let (selected_half_plane, diameter, radius_squared_denominator) = decided!(
+                Classification::from((|| {
+                    let radial_scale = self.radial_distance() * normal_denominator;
+                    let selected_half_plane = anchor_x
+                        .multiply(radial_y)?
+                        .subtract(&anchor_y.multiply(radial_x)?)?
+                        .scale(&(self.turn_sign() * &radial_scale))?;
+                    let diameter = anchor_x
+                        .multiply(radial_x)?
+                        .add(&anchor_y.multiply(radial_y)?)?
+                        .scale(&radial_scale)?;
+                    let radius_squared_denominator =
+                        anchor_denominator.multiply(radial_denominator)?.scale(
+                            &(self.radial_distance()
+                                * self.radial_distance()
+                                * normal_denominator
+                                * normal_denominator),
+                        )?;
+                    Ok((selected_half_plane, diameter, radius_squared_denominator))
+                })()),
+                Ok
+            );
             let location = if let Some(location) = certified_location {
                 location
             } else {
@@ -2078,18 +2086,21 @@ impl BezierAlgebraicCuspSemicircle2 {
             };
             let first = decided!(normalize(first), Ok);
             let second = decided!(normalize(second), Ok);
-            let Some((common_denominator, q)) = (|| {
-                let common_denominator = first.denominator.multiply(&second.denominator)?;
-                let dx = second
-                    .x
-                    .multiply(&first.denominator)?
-                    .subtract(&first.x.multiply(&second.denominator)?)?;
-                let dy = second
-                    .y
-                    .multiply(&first.denominator)?
-                    .subtract(&first.y.multiply(&second.denominator)?)?;
-                Some((common_denominator, dx.square()?.add(&dy.square()?)?))
-            })() else {
+            let Some((common_denominator, q)) = decided!(
+                optional_recursive_image((|| {
+                    let common_denominator = first.denominator.multiply(&second.denominator)?;
+                    let dx = second
+                        .x
+                        .multiply(&first.denominator)?
+                        .subtract(&first.x.multiply(&second.denominator)?)?;
+                    let dy = second
+                        .y
+                        .multiply(&first.denominator)?
+                        .subtract(&first.y.multiply(&second.denominator)?)?;
+                    Ok((common_denominator, dx.square()?.add(&dy.square()?)?))
+                })()),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             let mut q_sign = match center_equality {
@@ -2138,16 +2149,19 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
             let first_radius_squared = self.radial_distance() * self.radial_distance();
             let second_radius_squared = other.radial_distance() * other.radial_distance();
-            let Some(discriminant) = (|| {
-                let denominator_squared = common_denominator.square()?;
-                let line = q.add(
-                    &denominator_squared
-                        .scale(&(&first_radius_squared - &second_radius_squared))?,
-                )?;
-                q.multiply(&denominator_squared)?
-                    .scale(&(Real::from(4_i8) * &first_radius_squared))?
-                    .subtract(&line.square()?)
-            })() else {
+            let Some(discriminant) = decided!(
+                optional_recursive_image((|| {
+                    let denominator_squared = common_denominator.square()?;
+                    let line = q.add(
+                        &denominator_squared
+                            .scale(&(&first_radius_squared - &second_radius_squared))?,
+                    )?;
+                    q.multiply(&denominator_squared)?
+                        .scale(&(Real::from(4_i8) * &first_radius_squared))?
+                        .subtract(&line.square()?)
+                })()),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             let mut discriminant_sign = discriminant.sign(&CurveContext::STRICT)?;
@@ -2363,30 +2377,33 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
             let first_radius_squared = self.radial_distance() * self.radial_distance();
             let second_radius_squared = other.radial_distance() * other.radial_distance();
-            let Some((common_denominator, dx, dy, q, line, discriminant)) = (|| {
-                let common_denominator = first_center
-                    .denominator
-                    .multiply(&second_center.denominator)?;
-                let dx = second_center
-                    .x
-                    .multiply(&first_center.denominator)?
-                    .subtract(&first_center.x.multiply(&second_center.denominator)?)?;
-                let dy = second_center
-                    .y
-                    .multiply(&first_center.denominator)?
-                    .subtract(&first_center.y.multiply(&second_center.denominator)?)?;
-                let q = dx.square()?.add(&dy.square()?)?;
-                let denominator_squared = common_denominator.square()?;
-                let line = q.add(
-                    &denominator_squared
-                        .scale(&(&first_radius_squared - &second_radius_squared))?,
-                )?;
-                let discriminant = q
-                    .multiply(&denominator_squared)?
-                    .scale(&(Real::from(4_i8) * &first_radius_squared))?
-                    .subtract(&line.square()?)?;
-                Some((common_denominator, dx, dy, q, line, discriminant))
-            })() else {
+            let Some((common_denominator, dx, dy, q, line, discriminant)) = decided!(
+                optional_recursive_image((|| {
+                    let common_denominator = first_center
+                        .denominator
+                        .multiply(&second_center.denominator)?;
+                    let dx = second_center
+                        .x
+                        .multiply(&first_center.denominator)?
+                        .subtract(&first_center.x.multiply(&second_center.denominator)?)?;
+                    let dy = second_center
+                        .y
+                        .multiply(&first_center.denominator)?
+                        .subtract(&first_center.y.multiply(&second_center.denominator)?)?;
+                    let q = dx.square()?.add(&dy.square()?)?;
+                    let denominator_squared = common_denominator.square()?;
+                    let line = q.add(
+                        &denominator_squared
+                            .scale(&(&first_radius_squared - &second_radius_squared))?,
+                    )?;
+                    let discriminant = q
+                        .multiply(&denominator_squared)?
+                        .scale(&(Real::from(4_i8) * &first_radius_squared))?
+                        .subtract(&line.square()?)?;
+                    Ok((common_denominator, dx, dy, q, line, discriminant))
+                })()),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             let field = if discriminant_sign == RealSign::Positive {
@@ -2397,26 +2414,30 @@ impl BezierAlgebraicCuspSemicircle2 {
             } else {
                 parent.clone()
             };
-            let Some((first_center, second_center, first_support, second_support)) = (|| {
-                Some((
-                    first_center.lifted_to(&field)?,
-                    second_center.lifted_to(&field)?,
-                    first_support.lifted_to(&field)?,
-                    second_support.lifted_to(&field)?,
-                ))
-            })(
-            ) else {
+            let Some((first_center, second_center, first_support, second_support)) =
+                crate::storage::require_slots(optional_recursive_image((|| {
+                    Ok((
+                        first_center.lifted_to(&field)?,
+                        second_center.lifted_to(&field)?,
+                        first_support.lifted_to(&field)?,
+                        second_support.lifted_to(&field)?,
+                    ))
+                })()))?
+            else {
                 return Ok(Classification::Decided(None));
             };
-            let Some((common_denominator, dx, dy, q, line)) = (|| {
-                Some((
-                    field.lift(&common_denominator)?,
-                    field.lift(&dx)?,
-                    field.lift(&dy)?,
-                    field.lift(&q)?,
-                    field.lift(&line)?,
-                ))
-            })() else {
+            let Some((common_denominator, dx, dy, q, line)) = decided!(
+                optional_recursive_image((|| {
+                    Ok((
+                        field.lift(&common_denominator)?,
+                        field.lift(&dx)?,
+                        field.lift(&dy)?,
+                        field.lift(&q)?,
+                        field.lift(&line)?,
+                    ))
+                })()),
+                Ok
+            ) else {
                 return Ok(Classification::Decided(None));
             };
             let turn_product = self.turn_sign() * other.turn_sign();
@@ -2442,9 +2463,10 @@ impl BezierAlgebraicCuspSemicircle2 {
             } else {
                 RealSign::Negative
             };
-            let Some(second_line) = q
-                .scale(&Real::from(2_i8))
-                .and_then(|twice_q| line.subtract(&twice_q))
+            let Some(second_line) = crate::storage::require_slots(optional_recursive_image(
+                q.scale(&Real::from(2_i8))
+                    .and_then(|twice_q| line.subtract(&twice_q)),
+            ))?
             else {
                 return Ok(Classification::Decided(None));
             };
@@ -2488,69 +2510,70 @@ impl BezierAlgebraicCuspSemicircle2 {
             for &branch in branches {
                 decided!(decided_after_work(()), Ok);
                 let signed_root = if branch == 0 {
-                    let Some(zero) = field.constant(Real::zero()) else {
+                    let Some(zero) = crate::storage::require_slots(optional_recursive_image(
+                        field.constant(Real::zero()),
+                    ))?
+                    else {
                         return Ok(Classification::Decided(None));
                     };
                     zero
                 } else {
                     let Some(root) = field.element(
-                        parent.constant(Real::zero()).ok_or_else(|| {
-                            CurveError::Topology(
-                                "a recursive pair discriminant lost its zero coefficient".into(),
-                            )
-                        })?,
-                        parent.constant(Real::from(branch)).ok_or_else(|| {
-                            CurveError::Topology(
-                                "a recursive pair discriminant lost its branch coefficient".into(),
-                            )
-                        })?,
+                        parent
+                            .constant(Real::zero())
+                            .map_err(crate::storage::proof_error)?,
+                        parent
+                            .constant(Real::from(branch))
+                            .map_err(crate::storage::proof_error)?,
                     ) else {
                         return Ok(Classification::Decided(None));
                     };
                     root
                 };
-                let Some((point, first_radial, second_radial, radial_denominator)) = (|| {
-                    // Subtracting either center from the full projective point
-                    // introduces a large term that cancels identically.  Retain
-                    // the analytic radial numerators directly instead.  The
-                    // omitted factor is that center's certified-positive
-                    // denominator, so signs are unchanged and pairing each
-                    // numerator with `2 Q common_denominator` preserves the exact
-                    // angular ratio used by the parameter map.
-                    let first_radial = [
-                        line.multiply(&dx)?.subtract(&signed_root.multiply(&dy)?)?,
-                        line.multiply(&dy)?.add(&signed_root.multiply(&dx)?)?,
-                    ];
-                    let second_line = line.subtract(&q.scale(&Real::from(2_i8))?)?;
-                    let second_radial = [
-                        second_line
-                            .multiply(&dx)?
-                            .subtract(&signed_root.multiply(&dy)?)?,
-                        second_line
-                            .multiply(&dy)?
-                            .add(&signed_root.multiply(&dx)?)?,
-                    ];
-                    let first_x = q
-                        .multiply(&second_center.denominator)?
-                        .multiply(&first_center.x)?
-                        .scale(&Real::from(2_i8))?;
-                    let first_y = q
-                        .multiply(&second_center.denominator)?
-                        .multiply(&first_center.y)?
-                        .scale(&Real::from(2_i8))?;
-                    let radial_denominator =
-                        q.multiply(&common_denominator)?.scale(&Real::from(2_i8))?;
-                    Some((
-                        BezierRecursiveQuadraticProjectivePoint2 {
-                            x: first_x.add(&first_radial[0])?,
-                            y: first_y.add(&first_radial[1])?,
-                            denominator: radial_denominator.clone(),
-                        },
-                        first_radial,
-                        second_radial,
-                        radial_denominator,
-                    ))
-                })(
+                let Some((point, first_radial, second_radial, radial_denominator)) = decided!(
+                    optional_recursive_image((|| {
+                        // Subtracting either center from the full projective point
+                        // introduces a large term that cancels identically.  Retain
+                        // the analytic radial numerators directly instead.  The
+                        // omitted factor is that center's certified-positive
+                        // denominator, so signs are unchanged and pairing each
+                        // numerator with `2 Q common_denominator` preserves the exact
+                        // angular ratio used by the parameter map.
+                        let first_radial = [
+                            line.multiply(&dx)?.subtract(&signed_root.multiply(&dy)?)?,
+                            line.multiply(&dy)?.add(&signed_root.multiply(&dx)?)?,
+                        ];
+                        let second_line = line.subtract(&q.scale(&Real::from(2_i8))?)?;
+                        let second_radial = [
+                            second_line
+                                .multiply(&dx)?
+                                .subtract(&signed_root.multiply(&dy)?)?,
+                            second_line
+                                .multiply(&dy)?
+                                .add(&signed_root.multiply(&dx)?)?,
+                        ];
+                        let first_x = q
+                            .multiply(&second_center.denominator)?
+                            .multiply(&first_center.x)?
+                            .scale(&Real::from(2_i8))?;
+                        let first_y = q
+                            .multiply(&second_center.denominator)?
+                            .multiply(&first_center.y)?
+                            .scale(&Real::from(2_i8))?;
+                        let radial_denominator =
+                            q.multiply(&common_denominator)?.scale(&Real::from(2_i8))?;
+                        Ok((
+                            BezierRecursiveQuadraticProjectivePoint2 {
+                                x: first_x.add(&first_radial[0])?,
+                                y: first_y.add(&first_radial[1])?,
+                                denominator: radial_denominator.clone(),
+                            },
+                            first_radial,
+                            second_radial,
+                            radial_denominator,
+                        ))
+                    })()),
+                    Ok
                 ) else {
                     return Ok(Classification::Decided(None));
                 };
@@ -2582,34 +2605,37 @@ impl BezierAlgebraicCuspSemicircle2 {
                         return Ok(optional_specialization(Classification::Uncertain(reason)));
                     }
                 };
-                let Some((tangent_cross, tangent_dot)) = (|| {
-                    // With `D=C2-C1`, `q=D·D`, `a=line`, `b=line-2q`, and
-                    // `s=branch*sqrt(discriminant)`, the two radial numerators
-                    // above are `aD+sJ(D)` and `bD+sJ(D)`.  Keep their cross and
-                    // dot in that factored frame:
-                    //
-                    //   cross = 2 s q²
-                    //   dot   = q (a b + s²)
-                    //
-                    // Expanding the Cartesian components first asks a deep
-                    // recursive coefficient tower to rediscover both exact
-                    // cancellations.  In particular, a tangent (`s=0`) could be
-                    // simplified to a false zero dot even though both radii are
-                    // certified nonzero.
-                    let tangent_cross = if branch == 0 {
-                        field.constant(Real::zero())?
-                    } else {
-                        signed_root
-                            .multiply(&q.square()?)?
-                            .scale(&(Real::from(2_i8) * &turn_product))?
-                    };
-                    let tangent_dot = line
-                        .multiply(&second_line)?
-                        .add(&signed_root.square()?)?
-                        .multiply(&q)?
-                        .scale(&turn_product)?;
-                    Some((tangent_cross, tangent_dot))
-                })() else {
+                let Some((tangent_cross, tangent_dot)) =
+                    crate::storage::require_slots(optional_recursive_image((|| {
+                        // With `D=C2-C1`, `q=D·D`, `a=line`, `b=line-2q`, and
+                        // `s=branch*sqrt(discriminant)`, the two radial numerators
+                        // above are `aD+sJ(D)` and `bD+sJ(D)`.  Keep their cross and
+                        // dot in that factored frame:
+                        //
+                        //   cross = 2 s q²
+                        //   dot   = q (a b + s²)
+                        //
+                        // Expanding the Cartesian components first asks a deep
+                        // recursive coefficient tower to rediscover both exact
+                        // cancellations.  In particular, a tangent (`s=0`) could be
+                        // simplified to a false zero dot even though both radii are
+                        // certified nonzero.
+                        let tangent_cross = if branch == 0 {
+                            field.constant(Real::zero())?
+                        } else {
+                            signed_root
+                                .multiply(&q.square()?)?
+                                .scale(&(Real::from(2_i8) * &turn_product))?
+                        };
+                        let tangent_dot = line
+                            .multiply(&second_line)?
+                            .add(&signed_root.square()?)?
+                            .multiply(&q)?
+                            .scale(&turn_product)?;
+                        Ok((tangent_cross, tangent_dot))
+                    })(
+                    )))?
+                else {
                     return Ok(Classification::Decided(None));
                 };
                 let cross_sign = tangent_cross_sign(branch);

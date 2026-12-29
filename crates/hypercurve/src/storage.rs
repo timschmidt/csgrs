@@ -88,6 +88,21 @@ pub(crate) fn collect_exact<T, E>(
     Ok(Classification::Decided(values))
 }
 
+/// Assemble a complete row of proof values. The first failed element or
+/// refused row stops construction and drops any initialized prefix.
+/// Check work before reservation and publication, even for an empty row.
+pub(crate) fn collect_proof<T>(
+    items: impl ExactSizeIterator<Item = Result<T, UncertaintyReason>>,
+) -> Result<Vec<T>, UncertaintyReason> {
+    match crate::policy::classify_with_work(|| match collect_exact(items) {
+        Ok(row) => row,
+        Err(reason) => Classification::Uncertain(reason),
+    }) {
+        Classification::Decided(row) => Ok(row),
+        Classification::Uncertain(reason) => Err(reason),
+    }
+}
+
 /// Move one completed value into a fallibly allocated result list.
 /// A refused slot drops the value without publishing an empty list.
 pub(crate) fn singleton<T>(value: T) -> Classification<Vec<T>> {

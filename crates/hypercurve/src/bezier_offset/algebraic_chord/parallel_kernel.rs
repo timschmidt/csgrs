@@ -702,12 +702,12 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 let [start, end] = frame.direction_endpoints;
                 let field = start.denominator.field();
                 let (direction_x, direction_y, _) =
-                    decided!(chord_product(&field, end.difference_numerators(&start)), Ok);
+                    decided!(Classification::from(end.difference_numerators(&start)), Ok);
                 let tangent_x = decided!(recursive_quadratic_real_polynomial(&field, tangent_x_coefficients.iter().cloned()), Ok);
                 let tangent_y = decided!(recursive_quadratic_real_polynomial(&field, tangent_y_coefficients.iter().cloned()), Ok);
-                let first = decided!(chord_product(&field, recursive_quadratic_polynomial_scale(&tangent_y, &direction_x)), Ok);
-                let second = decided!(chord_product(&field, recursive_quadratic_polynomial_scale(&tangent_x, &direction_y)), Ok);
-                let cross = decided!(recursive_linear_coefficient(recursive_quadratic_polynomial_combine(&first, &second, true)), Ok);
+                let first = decided!(Classification::from(recursive_quadratic_polynomial_scale(&tangent_y, &direction_x)), Ok);
+                let second = decided!(Classification::from(recursive_quadratic_polynomial_scale(&tangent_x, &direction_y)), Ok);
+                let cross = decided!(Classification::from(recursive_quadratic_polynomial_combine(&first, &second, true)), Ok);
                 if unit_covers_range {
                     source_sign = decided!(recursive_quadratic_open_unit_bernstein_sign(&cross),Ok);
                 }
@@ -759,11 +759,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     };
                 }
                 if root_classification_complete && !has_interior_root {
-                    let mut sample = decided!(recursive_linear_coefficient(
+                    let mut sample = decided!(Classification::from(
                         field.constant(Real::zero())
                     ), Ok);
                     for coefficient in cross.iter().rev() {
-                        sample = decided!(recursive_linear_coefficient(
+                        sample = decided!(Classification::from(
                             sample.scale(&interior).and_then(|value| value.add(coefficient))
                         ), Ok);
                     }
@@ -1074,27 +1074,30 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 .coordinate_differences
                 .as_ref()
                 .expect("the clipping system retains endpoint coordinates");
-            let eliminated_coordinate_numerators = (|| {
-                let eliminate = |difference: &BezierRecursiveQuadraticParallelExpression2| {
-                    let rational_radical = recursive_quadratic_polynomial_multiply(
-                        &difference.rational,
-                        &clipping_system.incidence.radical,
-                    )?;
-                    let radical_rational = recursive_quadratic_polynomial_multiply(
-                        &difference.radical,
-                        &clipping_system.incidence.rational,
-                    )?;
-                    recursive_quadratic_polynomial_combine(
-                        &rational_radical,
-                        &radical_rational,
-                        true,
-                    )
-                };
-                Some([
-                    eliminate(&coordinate_differences[0])?,
-                    eliminate(&coordinate_differences[1])?,
-                ])
-            })();
+            let eliminated_coordinate_numerators = decided!(
+                optional_recursive_image((|| {
+                    let eliminate = |difference: &BezierRecursiveQuadraticParallelExpression2| {
+                        let rational_radical = recursive_quadratic_polynomial_multiply(
+                            &difference.rational,
+                            &clipping_system.incidence.radical,
+                        )?;
+                        let radical_rational = recursive_quadratic_polynomial_multiply(
+                            &difference.radical,
+                            &clipping_system.incidence.rational,
+                        )?;
+                        recursive_quadratic_polynomial_combine(
+                            &rational_radical,
+                            &radical_rational,
+                            true,
+                        )
+                    };
+                    Ok([
+                        eliminate(&coordinate_differences[0])?,
+                        eliminate(&coordinate_differences[1])?,
+                    ])
+                })()),
+                Ok
+            );
             let mut finite_location = None;
             for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64] {
                 if refinement_steps != 0 {
@@ -1366,35 +1369,29 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 let add = |first: &[RecursiveQuadraticValue],
                            second: &[RecursiveQuadraticValue]| {
                     recursive_quadratic_polynomial_combine(first, second, false)
-                        .ok_or(UncertaintyReason::StorageUnavailable)
                 };
                 let subtract = |first: &[RecursiveQuadraticValue],
                                 second: &[RecursiveQuadraticValue]| {
                     recursive_quadratic_polynomial_combine(first, second, true)
-                        .ok_or(UncertaintyReason::StorageUnavailable)
                 };
                 let multiply = |first: &[RecursiveQuadraticValue],
                                 second: &[RecursiveQuadraticValue]| {
                     recursive_quadratic_polynomial_multiply(first, second)
-                        .ok_or_else(|| chord_product_failure(&field))
                 };
                 let scale = |polynomial: &[RecursiveQuadraticValue],
                              value: &RecursiveQuadraticValue| {
                     recursive_quadratic_polynomial_scale(polynomial, value)
-                        .ok_or_else(|| chord_product_failure(&field))
                 };
                 let scale_real = |polynomial: &[RecursiveQuadraticValue], value: &Real| {
                     recursive_quadratic_polynomial_scale_real(polynomial, value)
-                        .ok_or(UncertaintyReason::StorageUnavailable)
                 };
                 let source_x = real(source.x_numerator)?;
                 let source_y = real(source.y_numerator)?;
                 let source_weight = real(weight_coefficients)?;
                 let tangent_x = real(tangent_x_coefficients)?;
                 let tangent_y = real(tangent_y_coefficients)?;
-                let (direction_x, direction_y, _) = direction_end
-                    .difference_numerators(&direction_start)
-                    .ok_or_else(|| chord_product_failure(&field))?;
+                let (direction_x, direction_y, _) =
+                    direction_end.difference_numerators(&direction_start)?;
                 let point_delta_x = subtract(
                     &scale(&source_x, &start.denominator)?,
                     &scale(&source_weight, &start.x)?,
@@ -1660,9 +1657,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 // introduced.
                 let mut residual = None;
                 for coefficients in [&system.incidence.radical, &system.incidence.rational] {
-                    let Some(projection) = system.projected_polynomial(coefficients) else {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                    };
+                    let projection = decided!(
+                        Classification::from(system.projected_polynomial(coefficients)),
+                        Ok
+                    );
                     match system.projected_parameters(&projection, domain, policy)? {
                         Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(
                             candidates,
