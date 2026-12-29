@@ -29,6 +29,15 @@ pub(super) fn form(point: &CurvePoint2, numerator: BivariatePolynomial) -> Exact
     )
 }
 
+/// Lift a real coefficient without losing the selected point's field.
+/// A refused numerator or unit denominator stops the section.
+pub(super) fn constant_form(point: &CurvePoint2, value: &Real) -> ExactCurveResult<Form> {
+    form(
+        point,
+        section_storage(storage::first_variable(std::slice::from_ref(value)))?,
+    )
+}
+
 /// Store the monomial ax with the absent constant row kept empty.
 /// Chord and circle recipes retain this ragged layout through replay.
 pub(super) fn x_term(a: Real) -> ExactCurveResult<BivariatePolynomial> {
@@ -82,10 +91,7 @@ fn substitute(
         let mut substituted = Vec::<Form>::new();
         for coefficient in row.iter().rev() {
             substituted = times_linear(substituted, y)?;
-            let constant = form(
-                origin,
-                section_storage(storage::first_variable(std::slice::from_ref(coefficient)))?,
-            )?;
+            let constant = constant_form(origin, coefficient)?;
             if let Some(existing) = substituted.first_mut() {
                 *existing = existing.add(&constant)?;
             } else {

@@ -66950,6 +66950,112 @@ Local evidence branch `rustdoc-section-rows-20261229` at
 `42af08071c7e10d7b4058d1c538cf1d492baac50` retains `docs/evidence/2026-12-29-section-rows`
 (112 files, 946,321 bytes, digest `f44380047ae918e49cdb0b488cc588f996f30c02185a5a4cb885dfe55402147d`).
 
+## Mapped polynomial sections (29 December 2026)
+
+At `0be24fc7da88c7b82709716d4b7a548095f4d58c`, Hypercurve owns
+the pullback of a selected line through retained rational maps
+and the exact point owners used to construct coordinate levels.
+Reviewed under P4–P6, P8–P11, P14–P20 and P35–P37. The source
+is a selected simple graph on its active interval. Its image may
+fold. A coordinate level can meet several source parameters,
+contain a component or contain no admissible image. The caller
+checks both coordinates before accepting a point preimage.
+
+Four isolated allocator refusals on x86-64 terminated the parent
+with status 134. In `finalrows.log` all four children return
+`StorageUnavailable` for the implicit polynomial family. No
+recovery depends on catching an abort.
+
+| Refused request | Bytes | Reported operation |
+| --- | ---: | --- |
+| One outer row of a lifted real constant | 24 | Evaluation |
+| Four empty rows in a selected linear combination | 96 | Evaluation |
+| Seven rows in a copied numerator | 168 | Evaluation |
+| First point owner of a vertical chord support | 104 | Intersection |
+
+### Mapped section review
+
+Checked the changes against the preceding file review and verified
+the unchanged text against the parent hashes. The five files in
+`whole-files.txt` cover 2,070 lines including the new tests.
+
+- `crates/hypercurve/src/polynomial_curve_selected_chord.rs`
+  shares the checked constant lift with the mapped path. The
+  selected point supplies the field even for zero coefficients.
+- `crates/hypercurve/src/polynomial_curve_mapped_chord.rs`
+  reserves both levels of each ragged grid and moves the finished
+  ordinate difference into the line. Checked products, partials
+  and copies preserve coefficient order. A work or storage error
+  in optional tangent classification still stops publication.
+- `crates/hypercurve/src/polynomial_curve_mapped_components.rs`
+  retains its original component and pole tests. A zero ordinary
+  resultant belongs to one axis of one immutable request. It
+  cannot by itself establish membership in the common component.
+- `crates/hypercurve/src/polynomial_curve_chord.rs` uses the
+  directed coordinate support in both world and source charts.
+  Refusing either owner leaves both selected endpoints reusable.
+  The tests check both directions from the algebraic ordinate
+  satisfying y³ = 1/2 and the rational ordinate 2.
+- `crates/hypercurve/src/polynomial_curve_mapped_chord_tests.rs`
+  checks the stored zero in 3(x+y)+3(2xy−x)+3 and the empty row.
+  It distinguishes numerator refusal during evaluation from a
+  later refusal in rational query construction. At the crossing
+  of y=x with x+y=1, cancellation discards the contact. A retry
+  recovers the negative determinant sign and the exact midpoint.
+
+For (t²,t), x=1/4 selects ±1/2. An original denominator 1+2t
+removes only the negative root. A separate selected field
+supplying x=1/2 gives both signs of the ordinate with square 1/2
+after replay. For (1/2,t/2), the x level is common. A failure
+solving y=1/4 blocks the request and a fresh retry returns t=1/2.
+
+Reviewed the affected portions of
+`crates/hypercurve/src/polynomial_curve.rs` and
+`crates/hypercurve/src/segment.rs`. Both axis callers now use
+`Axis2`. Only an unsupported first section permits trying the
+other axis. Shared point construction checks work and retains
+the ordinary line validation. The three shifted interval records
+preserve the historical and external suffix. All 115 integration
+digests match. Coverage here excludes general allocation safety
+inside scalar operations, selected coefficient clones and solver
+workspaces.
+
+### Mapped section verification
+
+Formatting, all-target all-feature Hypercurve Clippy, six focused
+regressions and filtered library runs passed. The latter ran 126
+default debug and 127 each in all-feature debug and release.
+Five manual drivers were ignored in those suites. Ran the K06
+center import separately in release. The 49 integration targets
+passed 507 all-feature and 371 default release tests. Six targets
+have no default cases. Three downstream SVG tests passed. Three
+fresh-process chamfer documents matched the parent byte for byte.
+See the [tradeoff entry](feature-tradeoffs.md#mapped-polynomial-sections-29-december-2026)
+for dispatch, storage, development size and timing measurements.
+The owner waived the full CI matrix for this session.
+
+Of 104,485 parsed declarations, 102,664 had literal docs.
+Resolved 1,818 inner module docs and three README inclusions.
+All 1,265 local declarations had docs. Hypercurve public and
+private Rustdoc with warnings denied passed under default and all
+features, including field, link and derived-method checks. Each
+configuration passed 21 doctests. Expansion matched every compiled
+test, 3,513 default and 3,615 all-feature. Paired hidden-item
+runs with Hypersolve returned raw status 1 only for generated
+`Eq::assert_fields_are_eq` members. Verified their companion
+entries for 137 default, 145 all-feature and 137 dispatch members.
+Repository-wide semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived upstream runs at `e9b4e4af`. The 20 IDs,
+40 failed serial checks, four controls and separate R7 outcomes
+agree. No upstream code ran in this pass. The four allocation
+failures above belong to Hypercurve.
+
+Local evidence branch `rustdoc-mapped-sections-20261229` at
+`4ace3490d864b243c17f0edf16eaf7d893e5a9ca` retains `docs/evidence/2026-12-29-mapped-sections`
+(106 files, 713,220 bytes, digest `da2b5158313026a511918105067b30115aa1ac55d76e24c7d293b0d0f9894f0a`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67693,13 +67799,12 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [polynomial chord and circle sections](#polynomial-chord-and-circle-sections-29-december-2026)
-into mapped line elimination in
-`crates/hypercurve/src/polynomial_curve_mapped_chord.rs`.
-Check lifting of real coefficients, ragged field combinations,
-guard and derivative copies, contact growth and retry across
-both coordinate axes. Check the owners used to construct
-vertical supports in `crates/hypercurve/src/polynomial_curve_chord.rs`.
+Follow [mapped polynomial sections](#mapped-polynomial-sections-29-december-2026)
+into `crates/hypersolve/src/ordered_field_resultant/pencil.rs`
+and `crates/hypersolve/src/ordered_field_resultant.rs`. Reproduce
+refusals in the singleton rows of the perturbation lift, missing
+constant term and coefficient copies. Check nested selected fields,
+common components, work limits and retry through the mapped path.
 Check native authority and parameter allocations in
 `crates/hypercurve/src/bezier_offset/selected_fiber.rs`, including
 shared representations and affine forms.

@@ -1,12 +1,10 @@
 //! Selected line coefficients pull back through retained rational image maps.
 
-use super::selected_chord::{coordinates, form};
+use super::selected_chord::{constant_form, coordinates, form};
 use super::*;
-use crate::{BezierAlgebraicChord2, CurvePointRationalForm2};
+use crate::{Axis2, BezierAlgebraicChord2, CurvePointRationalForm2};
 use hypersolve::BivariatePolynomial;
-use hypersolve::bivariate_arithmetic::{
-    bivariate_first_active_degree, bivariate_multiply, bivariate_parameter_derivative as derivative,
-};
+use hypersolve::bivariate_arithmetic::bivariate_first_active_degree;
 use hypersolve::ordered_field_resultant::{
     BoundedOrderedFieldResultantError as OrderedFieldResultantError, OrderedFieldResultantConfig,
     resultant_bivariate_ordered_field, resultant_bivariate_perturbation_ordered_field,
@@ -56,10 +54,7 @@ impl hypersolve::OrderedFieldPolynomialContext<Form> for Coefficients<'_> {
     }
     /// Lift a real value to a constant query in the selected field.
     fn constant(&mut self, value: &Real) -> ExactCurveResult<Form> {
-        form(
-            self.origin,
-            BivariatePolynomial::new(vec![vec![value.clone()]]),
-        )
+        constant_form(self.origin, value)
     }
     /// Add both rational queries, retaining the required defining points.
     fn add(&mut self, a: &Form, b: &Form) -> ExactCurveResult<Form> {
@@ -98,30 +93,47 @@ fn combination(
         .map(|p| p.coefficients.len())
         .max()
         .unwrap_or(0);
-    (0..rows)
-        .map(|i| {
-            let columns = polynomials
-                .iter()
-                .filter_map(|p| p.coefficients.get(i))
-                .map(Vec::len)
-                .max()
-                .unwrap_or(0);
-            (0..columns)
-                .map(|j| {
-                    let term = |index: usize| {
-                        coefficients[index].scaled(
-                            polynomials[index]
-                                .coefficients
-                                .get(i)
-                                .and_then(|row| row.get(j))
-                                .unwrap_or(&Real::zero()),
-                        )
-                    };
-                    term(0)?.add(&term(1)?)?.add(&term(2)?)
-                })
-                .collect()
-        })
-        .collect()
+    section_storage(storage::collect_exact((0..rows).map(|i| {
+        let columns = polynomials
+            .iter()
+            .filter_map(|p| p.coefficients.get(i))
+            .map(Vec::len)
+            .max()
+            .unwrap_or(0);
+        section_storage(storage::collect_exact((0..columns).map(|j| {
+            let term = |index: usize| {
+                coefficients[index].scaled(
+                    polynomials[index]
+                        .coefficients
+                        .get(i)
+                        .and_then(|row| row.get(j))
+                        .unwrap_or(&Real::zero()),
+                )
+            };
+            term(0)?.add(&term(1)?)?.add(&term(2)?)
+        }))?)
+    }))?)
+}
+
+/// Copy the complete ragged numerator into an owned query. A failed copy
+/// also blocks optional tangent evidence, so it cannot look like tangency.
+fn copied_form(point: &CurvePoint2, numerator: &BivariatePolynomial) -> ExactCurveResult<Form> {
+    form(point, section_storage(storage::copy_bivariate(numerator))?)
+}
+
+/// Lift every stored graph coefficient into the same selected field.
+/// Reserve both levels before filling them, preserving empty rows.
+fn lift_equation(
+    origin: &CurvePoint2,
+    equation: &BivariatePolynomial,
+) -> ExactCurveResult<Vec<Vec<Form>>> {
+    section_storage(storage::collect_exact(equation.coefficients.iter().map(
+        |row| {
+            section_storage(storage::collect_exact(
+                row.iter().map(|c| constant_form(origin, c)),
+            )?)
+        },
+    ))?)
 }
 
 /// Evaluate the source polynomials at a selected graph point before combining them
@@ -131,7 +143,7 @@ fn evaluate(
     polynomials: [&BivariatePolynomial; 3],
     coefficients: &[Form; 3],
 ) -> ExactCurveResult<Form> {
-    let term = |i: usize| form(point, polynomials[i].clone())?.multiply(&coefficients[i]);
+    let term = |i: usize| copied_form(point, polynomials[i])?.multiply(&coefficients[i]);
     term(0)?.add(&term(1)?)?.add(&term(2)?)
 }
 
@@ -152,11 +164,9 @@ impl PolynomialCurveBranch2 {
         let dx = bx.subtract(&ax)?;
         let dy = by.subtract(&ay)?;
         // L(X,Y) = dy*X - dx*Y + dx*ay - dy*ax.
-        let coefficients = [
-            dy.clone(),
-            dx.scaled(&Real::from(-1))?,
-            dx.multiply(&ay)?.subtract(&dy.multiply(&ax)?)?,
-        ];
+        let negative_dx = dx.scaled(&Real::from(-1))?;
+        let constant = dx.multiply(&ay)?.subtract(&dy.multiply(&ax)?)?;
+        let coefficients = [dy, negative_dx, constant];
         self.mapped_selected_line_sections_with_map(
             chord.start(),
             coefficients,
@@ -169,16 +179,22 @@ impl PolynomialCurveBranch2 {
 
     /// A selected coordinate level through a foreign point uses the same
     /// line-pullback authority as generated chord incidence. It does not infer
-    /// an inverse map from the point's construction graph.
+    /// an inverse map from the point's construction graph. An unresolved
+    /// common level returns Unsupported so the caller can try the other axis.
+    /// Storage and work failures propagate without switching axes.
     pub(super) fn mapped_selected_axis_sections(
         &self,
         point: &CurvePoint2,
-        axis: usize,
+        axis: Axis2,
         map: Option<&crate::RationalMap2>,
         policy: &CurveContext,
         common: &mut CommonSectionAttempt2,
     ) -> ExactCurveResult<Vec<PolynomialLineSection2>> {
-        let constant = |value| form(point, BivariatePolynomial::new(vec![vec![value]]));
+        let axis = match axis {
+            Axis2::X => 0,
+            Axis2::Y => 1,
+        };
+        let constant = |value| constant_form(point, &value);
         let mut coefficients = [
             constant(Real::zero())?,
             constant(Real::zero())?,
@@ -199,6 +215,9 @@ impl PolynomialCurveBranch2 {
     /// Eliminate the ordinate in the selected endpoint field and validate candidates
     /// in the original graph. A zero on the selected branch in a projection-free
     /// interval certifies a shared line component. A zero resultant alone cannot.
+    /// Reject poles of the supplied map even after cancellation. Check each
+    /// image against the original line and discard the entire section list
+    /// on a reported resource failure, including during tangent classification.
     fn mapped_selected_line_sections_with_map(
         &self,
         origin: &CurvePoint2,
@@ -218,23 +237,14 @@ impl PolynomialCurveBranch2 {
             [nx, ny, wx]
         } else {
             [
-                bivariate_multiply(&nx, &wy),
-                bivariate_multiply(&ny, &wx),
-                bivariate_multiply(&wx, &wy),
+                nx.product(&wy).map_err(row_failure)?,
+                ny.product(&wx).map_err(row_failure)?,
+                wx.product(&wy).map_err(row_failure)?,
             ]
         };
         let pulled = combination([&x, &y, &w], &coefficients)?;
-        let original = self
-            .topology()
-            .geometric_equation()
-            .coefficients
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|c| form(origin, BivariatePolynomial::new(vec![vec![c.clone()]])))
-                    .collect()
-            })
-            .collect::<ExactCurveResult<Vec<Vec<Form>>>>()?;
+        let equation = self.topology().geometric_equation();
+        let original = lift_equation(origin, equation)?;
         let elimination_error = |error| match error {
             OrderedFieldResultantError::Coefficient(error) => error,
             OrderedFieldResultantError::OperationLimit { .. }
@@ -285,7 +295,7 @@ impl PolynomialCurveBranch2 {
                 // If its homogeneous image is independent too, there is no
                 // isolated section. Keep the existing constant-image outcome
                 // path without constructing an unnecessary perturbation.
-                if bivariate_first_active_degree(self.topology().geometric_equation()) == 0
+                if bivariate_first_active_degree(equation) == 0
                     && [&x, &y, &w]
                         .into_iter()
                         .all(|p| bivariate_first_active_degree(p) == 0)
@@ -344,16 +354,21 @@ impl PolynomialCurveBranch2 {
             self.source_branch(policy)?,
             CurveOperation2::Evaluation,
         )?;
-        let fx = derivative(
-            self.topology().geometric_equation(),
-            CurveResultantParameter::First,
-        );
-        let fy = derivative(
-            self.topology().geometric_equation(),
-            CurveResultantParameter::Second,
-        );
-        let gx = [&x, &y, &w].map(|p| derivative(p, CurveResultantParameter::First));
-        let gy = [&x, &y, &w].map(|p| derivative(p, CurveResultantParameter::Second));
+        let fx = equation
+            .partial_derivative(CurveResultantParameter::First)
+            .map_err(row_failure)?;
+        let fy = equation
+            .partial_derivative(CurveResultantParameter::Second)
+            .map_err(row_failure)?;
+        let partials = |axis| -> Result<_, std::collections::TryReserveError> {
+            Ok([
+                x.partial_derivative(axis)?,
+                y.partial_derivative(axis)?,
+                w.partial_derivative(axis)?,
+            ])
+        };
+        let gx = partials(CurveResultantParameter::First).map_err(row_failure)?;
+        let gy = partials(CurveResultantParameter::Second).map_err(row_failure)?;
         let mut sections = Vec::new();
         for root in roots {
             let mut parameter = coordinates(&root)?[0].parameter()?;
@@ -389,7 +404,7 @@ impl PolynomialCurveBranch2 {
             if let Some(map) = map {
                 // Elimination can propose an original map pole even when a
                 // removable factor cancels. It is not a preimage.
-                if form(&image, map.denominator().clone())?.compare_to_real(&Real::zero())?
+                if copied_form(&image, map.denominator())?.compare_to_real(&Real::zero())?
                     == Ordering::Equal
                 {
                     continue;
@@ -412,15 +427,15 @@ impl PolynomialCurveBranch2 {
                 if !classify_tangents {
                     return Ok(None);
                 }
-                let denominator = form(&point, fy.clone())?.multiply(&form(&point, w.clone())?)?;
+                let denominator = copied_form(&point, &fy)?.multiply(&copied_form(&point, &w)?)?;
                 let weight = denominator.compare_to_real(&Real::zero())?;
                 if weight == Ordering::Equal {
                     return Ok(None);
                 }
                 let a = evaluate(&point, [&gx[0], &gx[1], &gx[2]], &coefficients)?
-                    .multiply(&form(&point, fy.clone())?)?;
+                    .multiply(&copied_form(&point, &fy)?)?;
                 let b = evaluate(&point, [&gy[0], &gy[1], &gy[2]], &coefficients)?
-                    .multiply(&form(&point, fx.clone())?)?;
+                    .multiply(&copied_form(&point, &fx)?)?;
                 let order = a.subtract(&b)?.compare_to_real(&Real::zero())?;
                 let sign = match order {
                     Ordering::Less => RealSign::Negative,
@@ -434,12 +449,20 @@ impl PolynomialCurveBranch2 {
                 }))
             })();
             let cross = crate::error::optional_exact_proof(cross)?.flatten();
-            sections.push(PolynomialLineSection2 {
-                parameter,
-                point: image,
-                cross,
-            });
+            section_storage(storage::push(
+                &mut sections,
+                PolynomialLineSection2 {
+                    parameter,
+                    point: image,
+                    cross,
+                },
+            ))?;
         }
         Ok(Some(sections))
     }
 }
+
+/// Check refusal, replay and exact image selection through mapped sections.
+#[cfg(test)]
+#[path = "polynomial_curve_mapped_chord_tests.rs"]
+mod tests;

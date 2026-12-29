@@ -101,6 +101,23 @@ pub(crate) enum ArcSweepPointLocation2 {
 }
 
 impl LineSeg2 {
+    /// Construct a directed support at a fixed coordinate. The other
+    /// coordinate runs from zero to `step` in the same chart. Refusal of
+    /// either point owner, exhausted work or a zero step fails construction.
+    pub(crate) fn coordinate_level(
+        axis: crate::Axis2,
+        value: &Real,
+        step: Real,
+    ) -> CurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            let point = |t| match axis {
+                crate::Axis2::X => Point2::try_new(value.clone(), t),
+                crate::Axis2::Y => Point2::try_new(t, value.clone()),
+            };
+            Self::try_new(point(Real::zero())?, point(step)?)
+        })
+    }
+
     /// Constructs a directed chord. Equal endpoint representations or a known zero
     /// squared length give [`CurveError::ZeroLengthLine`]. If the immediate length
     /// test is inconclusive, the segment carries no proof of distinctness.

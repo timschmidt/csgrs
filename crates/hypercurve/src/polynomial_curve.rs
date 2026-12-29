@@ -1968,20 +1968,18 @@ impl PolynomialCurveBranch2 {
             }
         }
         let sections = if let Some(coordinates) = point.coordinates().filter(|_| map.is_none()) {
-            let (x, y) = (coordinates.x().clone(), coordinates.y().clone());
-            let vertical = crate::LineSeg2::try_new(
-                crate::Point2::new(x.clone(), Real::zero()),
-                crate::Point2::new(x, Real::one()),
-            )
-            .map_err(invalid)?;
+            let vertical =
+                crate::LineSeg2::coordinate_level(crate::Axis2::X, coordinates.x(), Real::one())
+                    .map_err(invalid)?;
             match self.pullback_line_sections(&vertical, policy) {
                 Ok(sections) => sections,
                 Err(ExactCurveError::Blocked(blocker))
                     if blocker.reason() == UncertaintyReason::Unsupported =>
                 {
-                    let horizontal = crate::LineSeg2::try_new(
-                        crate::Point2::new(Real::zero(), y.clone()),
-                        crate::Point2::new(Real::one(), y),
+                    let horizontal = crate::LineSeg2::coordinate_level(
+                        crate::Axis2::Y,
+                        coordinates.y(),
+                        Real::one(),
                     )
                     .map_err(invalid)?;
                     self.pullback_line_sections(&horizontal, policy)?
@@ -1989,16 +1987,27 @@ impl PolynomialCurveBranch2 {
                 Err(error) => return Err(error),
             }
         } else {
-            let selected =
-                match self.mapped_selected_axis_sections(point, 0, map, policy, &mut common[0]) {
-                    Ok(sections) => sections,
-                    Err(ExactCurveError::Blocked(blocker))
-                        if blocker.reason() == UncertaintyReason::Unsupported =>
-                    {
-                        self.mapped_selected_axis_sections(point, 1, map, policy, &mut common[1])?
-                    }
-                    Err(error) => return Err(error),
-                };
+            let selected = match self.mapped_selected_axis_sections(
+                point,
+                crate::Axis2::X,
+                map,
+                policy,
+                &mut common[0],
+            ) {
+                Ok(sections) => sections,
+                Err(ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::Unsupported =>
+                {
+                    self.mapped_selected_axis_sections(
+                        point,
+                        crate::Axis2::Y,
+                        map,
+                        policy,
+                        &mut common[1],
+                    )?
+                }
+                Err(error) => return Err(error),
+            };
             Some(PolynomialLineSections2::Isolated(selected))
         };
         let Some(PolynomialLineSections2::Isolated(sections)) = sections else {

@@ -5420,6 +5420,43 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Mapped polynomial sections (29 December 2026)
+
+Keep the [checked mapped sections](rustdoc-audit.md#mapped-polynomial-sections-29-december-2026).
+Four isolated refusals that aborted `0be24fc7d` now return typed
+errors. Reusing the owned ordinate difference avoids copying its
+selected field. Reserving the exact row sizes reduces unused slots.
+All 16 dispatch traces matched the parent with certified receipts.
+
+Changes below are for one warm call on x86-64. The deltas agreed
+under both policies. These cumulative requests exclude peak and
+retained memory measurements.
+
+| Completed operation | Allocation requests | Requested bytes |
+| --- | ---: | ---: |
+| Constant lift or evaluation of three copies of 1+x⁶ | 0 | 0 |
+| Combine three ragged polynomials | 0 | −312 |
+| Cross y=x with x+y=1 | −4 | −960 |
+| Either coordinate level of (t²,t) | 0 | −792 |
+| Abscissa section with the original 1+2t guard | 0 | −1,128 |
+| Abscissa section through an independent cubic field | 0 | −792 |
+
+The six extruded L cuts in `successive_operations` matched on all
+non-timing fields, including 3,382,267 bytes across 19,426 calls.
+Alternating release pairs used equal-length output paths. During
+compilation, median summed step times rose from 31.422 to 32.182 ms
+over 120 pairs on CPU 3 and from 31.462 to 35.545 ms over 240
+pairs on CPU 4. The median within-pair changes were +2.38% and
++3.46%. After compilation, 480 more pairs on CPU 4 gave 21.567
+and 21.656 ms. The edited binary took longer in 395 pairs, with
+a median paired change of +0.42%. A default integration test was
+still active. Retain the typed failure behavior and revisit the
+observed slowdown in the next coordinated comparison. These cuts
+do not isolate time spent on mapped polynomial sections.
+The development benchmark's text grew from 19,216,882 to
+19,219,882 bytes and its section total from 19,621,706 to
+19,625,794. This leaves shipped binary sizes unmeasured.
+
 ### Polynomial chord and circle sections (29 December 2026)
 
 Keep the [checked section rows](rustdoc-audit.md#polynomial-chord-and-circle-sections-29-december-2026).

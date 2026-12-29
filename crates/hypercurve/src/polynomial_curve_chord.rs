@@ -1,7 +1,7 @@
 //! Polynomial sections retain generated chords' point-based parameters.
 
 use super::*;
-use crate::{Axis2, BezierAlgebraicChord2, BezierSplitFragment2, LineSeg2, Point2};
+use crate::{Axis2, BezierAlgebraicChord2, BezierSplitFragment2, LineSeg2};
 
 /// Parameter transport for an overlap between a selected graph and a generated chord.
 #[derive(Clone, Debug)]
@@ -194,12 +194,9 @@ fn world_support(
             hyperreal::RealSign::Negative => -Real::one(),
             hyperreal::RealSign::Zero => return Err(invalid(CurveError::InvalidCurveParameter)),
         };
-        return LineSeg2::try_new(
-            Point2::new(value.clone(), Real::zero()),
-            Point2::new(value.clone(), dy),
-        )
-        .map(Some)
-        .map_err(invalid);
+        return LineSeg2::coordinate_level(Axis2::X, value, dy)
+            .map(Some)
+            .map_err(invalid);
     }
     Ok(None)
 }
@@ -237,11 +234,7 @@ fn supporting_line(
         Ordering::Greater => -Real::one(),
         Ordering::Equal => return Err(invalid(CurveError::InvalidCurveParameter)),
     };
-    let line = LineSeg2::try_new(
-        Point2::new(value.clone(), Real::zero()),
-        Point2::new(value.clone(), dy),
-    )
-    .map_err(invalid)?;
+    let line = LineSeg2::coordinate_level(Axis2::X, value, dy).map_err(invalid)?;
     Ok(Some(PolynomialChordSupport::Source(line)))
 }
 
@@ -587,4 +580,39 @@ fn chord_contacts(
         contacts,
         Vec::new(),
     )
+}
+
+/// Both point owners on a vertical support are fallible. Retry in both
+/// directions with the same selected ordinate satisfying y³ = 1/2.
+#[test]
+fn vertical_chord_support_owners() {
+    use crate::Point2;
+    use crate::bezier_offset::refuse_matching_row;
+    use crate::test_support::{assert_storage_blocker, cube_root_half_point, decided_ok, ratio};
+
+    let x = ratio(1, 2);
+    let low = cube_root_half_point();
+    let high = CurvePoint2::from(Point2::new(x.clone(), 2.into()));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (a, b, step) in [(&low, &high, 1), (&high, &low, -1)] {
+            let chord = decided_ok(BezierAlgebraicChord2::try_new(
+                a.clone(),
+                b.clone(),
+                &policy,
+            ));
+            assert!(
+                chord.exact_line().is_none() && chord.retained_support().exact_line().is_none()
+            );
+            let support = || world_support(&chord, &policy);
+            for skip in 0..2 {
+                assert_storage_blocker(
+                    refuse_matching_row::<(usize, [Real; 2]), _>(1, skip, support),
+                    CurveOperation2::Intersection,
+                );
+            }
+            let line = support().unwrap().unwrap();
+            assert_eq!(line.start(), &Point2::new(x.clone(), Real::zero()));
+            assert_eq!(line.end(), &Point2::new(x.clone(), step.into()));
+        }
+    }
 }
