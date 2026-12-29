@@ -1912,7 +1912,7 @@ fn rational_shortcuts_preserve_an_enclosing_refusal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let left = weighted_cubic();
         let right = RationalBezier2::try_new(vec![pt!(8, 0), pt!(9, 0)], vec![r!(1); 2]).unwrap();
-        let reversed = left.reversed();
+        let reversed = left.reversed().unwrap();
         let check_identity = || {
             for (other, orientation) in [
                 (&left, CurveOverlapOrientation2::Same),

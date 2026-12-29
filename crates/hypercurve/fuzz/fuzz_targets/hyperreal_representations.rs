@@ -48,8 +48,9 @@ fuzz_target!(|_data: &[u8]| {
                 &Real::one()
             ));
 
-            let midpoint =
-                transformed.point_at(Real::new(Rational::fraction(1, 2).expect("valid rational")));
+            let midpoint = transformed
+                .point_at(Real::new(Rational::fraction(1, 2).expect("valid rational")))
+                .expect("line midpoint storage");
             assert!(compatible_scalars(midpoint.x(), tx));
         }
     }

@@ -3022,7 +3022,7 @@ fn parallel_arc_contacts_use_the_requested_exterior_range() {
         .unwrap();
         for reversed in [false, true] {
             let curve = BezierSubcurve2::Rational(if reversed {
-                curve.reversed()
+                curve.reversed().unwrap()
             } else {
                 curve.clone()
             });
@@ -3087,7 +3087,7 @@ fn represented_parallel_arc_tangencies_retain_certified_crossing_evidence() {
         for reversed in [false, true] {
             for parallel_is_first in [false, true] {
                 let curve = BezierSubcurve2::Rational(if reversed {
-                    curve.reversed()
+                    curve.reversed().unwrap()
                 } else {
                     curve.clone()
                 });
@@ -3164,6 +3164,7 @@ fn parallel_arc_contacts_retain_conic_parameters_across_elevation_and_reversal()
             RationalBezier2::try_from(&conic)
                 .unwrap()
                 .reversed()
+                .unwrap()
                 .materialized_quadratic_representative(&policy)
                 .unwrap(),
         )
@@ -4322,7 +4323,7 @@ fn algebraic_chord_parallel_boolean_keeps_exterior_and_selected_ranges() {
             .unwrap();
             for reversed in [false, true] {
                 let parallel = if reversed {
-                    source.reversed()
+                    source.reversed().unwrap()
                 } else {
                     source.clone()
                 };

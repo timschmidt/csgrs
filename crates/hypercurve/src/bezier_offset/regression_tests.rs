@@ -37,7 +37,7 @@ mod chord_overlap_transport_tests {
                 .unwrap(),
         );
         let source = if reversed {
-            source().reversed()
+            source().reversed().unwrap()
         } else {
             source()
         };
@@ -2730,7 +2730,11 @@ mod structural_overlap_trace_regression {
         let reparameterized = RationalBezier2::try_new(controls, vec![Real::one(); 7]).unwrap();
         let parallel = reparameterized.parallel_left(half.clone()).unwrap();
         let other = if reversed {
-            reparameterized.reversed().parallel_left(-half).unwrap()
+            reparameterized
+                .reversed()
+                .unwrap()
+                .parallel_left(-half)
+                .unwrap()
         } else {
             parallel.clone()
         };

@@ -42,6 +42,8 @@ pub(crate) use profile::NativeLoopCheck;
 pub(crate) use profile::check_native_loop;
 /// Require a revolution profile to stay strictly clear of the axis.
 pub(crate) use profile::positive_radius;
+/// Materialize a checked row of native spans for profile construction.
+pub(crate) use profile::publish_native_spans;
 /// Apply the same exterior and hole roles to retained or projected paths.
 pub(crate) use profile::region_from_outer_and_holes;
 mod query;

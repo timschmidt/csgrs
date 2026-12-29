@@ -419,7 +419,7 @@ fn parallel_cusp_sign_excludes_shared_algebraic_source_singularities() {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             for reversed in [false, true] {
                 let source = if reversed {
-                    source.reversed()
+                    source.reversed().unwrap()
                 } else {
                     source.clone()
                 };
@@ -1098,10 +1098,10 @@ fn rational_parallel_rejects_projective_denominator_boundary() {
 fn exact_parallel_reversal_preserves_image_and_reverses_parameter_derivative() {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(3, 2), p(4, 0));
     let parallel = source.parallel_left(q(1, 3)).unwrap();
-    let reversed = parallel.reversed();
+    let reversed = parallel.reversed().unwrap();
 
     assert_eq!(reversed.distance(), &q(-1, 3));
-    assert_eq!(reversed.reversed(), parallel);
+    assert_eq!(reversed.reversed().unwrap(), parallel);
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for parameter in [r(0), q(1, 4), r(1)] {
             let complement = r(1) - &parameter;

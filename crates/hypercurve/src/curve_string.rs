@@ -1395,8 +1395,8 @@ fn trim_line_segment_by_range(
     line: &LineSeg2,
     source_range: &ParamRange,
 ) -> CurveResult<SegmentTrimMaterialization> {
-    let start = line.point_at(source_range.start().clone());
-    let end = line.point_at(source_range.end().clone());
+    let start = line.point_at(source_range.start().clone())?;
+    let end = line.point_at(source_range.end().clone())?;
     line.fragment_between_with_certified_direction(start, end, false)
         .map(Segment2::Line)
         .map(SegmentTrimMaterialization::Materialized)
@@ -2456,8 +2456,8 @@ mod line_trim_provenance_tests {
                 offset.clone()
             };
             let segment = Segment2::Line(line.clone());
-            let start = line.point_at(range.start().clone());
-            let end = line.point_at(range.end().clone());
+            let start = line.point_at(range.start().clone()).unwrap();
+            let end = line.point_at(range.end().clone()).unwrap();
             let results = [
                 trim_segment_by_range(&segment, &range, &policy).unwrap(),
                 trim_segment_by_point_range(&segment, &range, &start, &end, &policy).unwrap(),

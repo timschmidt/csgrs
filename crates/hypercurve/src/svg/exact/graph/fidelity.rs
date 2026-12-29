@@ -283,6 +283,7 @@ pub(super) fn read_definition(
                 .ok_or_else(|| malformed("invalid fidelity native span index"))?
                 .clone()
                 .into_curve()
+                .map_err(SvgError::Exact)?
         }
         AFFINE => {
             let m00 = reader.read_real()?;

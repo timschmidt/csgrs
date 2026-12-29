@@ -1891,7 +1891,7 @@ impl BezierAlgebraicChord2 {
         {
             let half = (Real::one() / Real::from(2_i8))?;
             return Ok(Classification::Decided(CurvePoint2::from(
-                line.point_at(half),
+                line.point_at(half)?,
             )));
         }
         let coordinate = decided!(

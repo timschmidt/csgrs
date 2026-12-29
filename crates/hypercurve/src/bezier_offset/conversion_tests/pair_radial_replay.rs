@@ -364,7 +364,7 @@ fn midpoint(parameter: &BezierParameter2, policy: &CurveContext) {
 fn inverse() {
     let quarter = finite_chart_unit_quarter();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        for curve in [quarter.clone(), quarter.reversed()] {
+        for curve in [quarter.clone(), quarter.reversed().unwrap()] {
             let controls = decided_ok(curve.quadratic_homogeneous_controls(&policy)).unwrap();
             for direction in [1, -1] {
                 let inverse =
@@ -556,7 +556,7 @@ fn antipode() {
         )
         .transform_similarity(&rotation)
         .unwrap();
-        for target in [quarter.clone(), quarter.reversed()] {
+        for target in [quarter.clone(), quarter.reversed().unwrap()] {
             let solve = || {
                 circle.represented_rational_component_system(
                     &target,

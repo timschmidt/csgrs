@@ -1018,7 +1018,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         | BezierSplitFragment2::AlgebraicCuspSemicircle(_) => None,
                     })
                 {
-                    append(&mut targets, target)?;
+                    append(
+                        &mut targets,
+                        target.map_err(|cause| self.invalid(0, cause))?,
+                    )?;
                 }
                 'probe: for target in targets {
                     let Some((negative, positive, certified)) = &exterior_coordinates else {

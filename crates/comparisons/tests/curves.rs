@@ -68,12 +68,12 @@ fn line_segment_geometry_and_point_metric_match() {
         "segment length",
     );
 
-    let quarter = segment.point_at((r(1) / r(4)).unwrap());
+    let quarter = segment.point_at((r(1) / r(4)).unwrap()).unwrap();
     assert_eq!(quarter, Point2::new(r(0), (r(3) / r(2)).unwrap()));
     let reversed = segment.reversed();
     assert_eq!(reversed.start(), segment.end());
     assert_eq!(reversed.end(), segment.start());
-    assert_eq!(reversed.point_at((r(3) / r(4)).unwrap()), quarter);
+    assert_eq!(reversed.point_at((r(3) / r(4)).unwrap()).unwrap(), quarter);
 }
 
 #[test]
@@ -152,8 +152,14 @@ fn finite_line_intersection_topology_and_witnesses_match() {
             assert_eq!(segment.start(), &p(2, 0));
             assert_eq!(segment.end(), &p(6, 0));
             for (source, range) in [(&first, a_range), (&second, b_range)] {
-                assert_eq!(&source.point_at(range.start().clone()), segment.start());
-                assert_eq!(&source.point_at(range.end().clone()), segment.end());
+                assert_eq!(
+                    &source.point_at(range.start().clone()).unwrap(),
+                    segment.start()
+                );
+                assert_eq!(
+                    &source.point_at(range.end().clone()).unwrap(),
+                    segment.end()
+                );
             }
         }
 
@@ -170,8 +176,8 @@ fn finite_line_intersection_topology_and_witnesses_match() {
             ));
             assert!(a_param >= Real::zero() && a_param <= Real::one());
             assert!(b_param >= Real::zero() && b_param <= Real::one());
-            assert_eq!(first.point_at(a_param), point);
-            assert_eq!(second.point_at(b_param), point);
+            assert_eq!(first.point_at(a_param).unwrap(), point);
+            assert_eq!(second.point_at(b_param).unwrap(), point);
             let Line2IntersectionProjection::Point(core) =
                 line2_intersection_projection(coordinates).unwrap()
             else {

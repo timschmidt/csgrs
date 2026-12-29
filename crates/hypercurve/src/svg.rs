@@ -1267,7 +1267,10 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
                 .map_err(SvgError::Exact)?
                 .into_value()
             {
-                curves.extend(transform_curve(&span.clone().into_curve(), transform)?);
+                curves.extend(transform_curve(
+                    &span.clone().into_curve().map_err(SvgError::Exact)?,
+                    transform,
+                )?);
             }
             return Ok(curves);
         }

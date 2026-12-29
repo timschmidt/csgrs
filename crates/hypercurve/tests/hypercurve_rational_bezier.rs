@@ -573,7 +573,7 @@ fn projective_views_through_elevation_and_split() {
                 let half = q(1, 2);
                 let peak = Point2::new(r(2), q(8, 3));
                 let up = source.elevated_to_degree(4)?;
-                let reverse = up.reversed();
+                let reverse = up.reversed()?;
                 let (a, b) = reverse.split_at_exact(&half)?;
                 assert_eq!(a.end(), &peak);
                 assert_eq!(b.start(), &peak);

@@ -135,7 +135,7 @@ fn algebraic_subdivision_reversal_and_reconstruction_preserve_source_and_chain_r
     let original = parabola();
     let alpha = (r!(2).sqrt().unwrap() / r!(2)).unwrap();
     let (left, _) = original.split_at_exact(&alpha).unwrap();
-    let reversed = left.reversed();
+    let reversed = left.reversed().unwrap();
     let rebuilt =
         RationalBezier2::from_homogeneous_controls(reversed.homogeneous_controls().to_vec())
             .unwrap();

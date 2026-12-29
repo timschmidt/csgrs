@@ -153,7 +153,7 @@ fn restriction_reversal_and_scale_preserve_the_pointwise_source_map() {
                     .source_parameter_at(&CurveParameter2::from(q(-1, 2)))
                     .is_err()
             );
-            let native = image.native_bezier_fragments()?[0].clone().into_curve();
+            let native = image.native_bezier_fragments()?[0].clone().into_curve()?;
             assert_eq!(native.parallel_fidelity().unwrap().error_bound(), q(3, 20));
             check_mapping(&native, &start + &length * q(3, 8));
             let unverified = Curve2::new(native.geometry().unwrap().clone());
@@ -268,7 +268,7 @@ fn zero_distance_keeps_inherited_fidelity_and_unverified_geometry_stays_unverifi
         let chord =
             LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap();
         assert_eq!(
-            chord.point_at(q(1, 2)).x() - source.point_at(q(1, 2)).x(),
+            chord.point_at(q(1, 2)).unwrap().x() - source.point_at(q(1, 2)).x(),
             q(3, 8)
         );
         assert!(Curve2::from(chord).parallel_fidelity().is_none());
@@ -520,12 +520,9 @@ fn exact_arc_edits_replay_their_actual_charts_and_native_spans() {
             None
         );
         let mut curves = vec![arc.clone()];
-        curves.extend(
-            arc.native_bezier_fragments()?
-                .iter()
-                .cloned()
-                .map(NativeBezierFragment2::into_curve),
-        );
+        for span in arc.native_bezier_fragments()? {
+            curves.push(span.clone().into_curve()?);
+        }
         for curve in &curves {
             if curve.geometry().is_some() {
                 let definition = curve.to_native_parallel_fidelity_definition().unwrap();
@@ -812,7 +809,7 @@ fn repeated_exact_edits_keep_a_compact_replay_and_the_pointwise_bound() {
                 .reversed()?
                 .transform_similarity(&forward)?
                 .transform_similarity(&backward)?;
-            curve = curve.native_bezier_fragments()?[0].clone().into_curve();
+            curve = curve.native_bezier_fragments()?[0].clone().into_curve()?;
         }
         assert!(
             curve

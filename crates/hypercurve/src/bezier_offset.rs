@@ -278,7 +278,10 @@ impl BezierParallelSource2 {
                 };
                 let half =
                     (Real::one() / Real::from(2_i8)).expect("two is a nonzero exact denominator");
-                source.control() == &line.point_at(half)
+                Point2::coordinates_match(
+                    [source.control().x(), source.control().y()],
+                    line.coordinates_at(half).each_ref(),
+                )
             }
             Self::Cubic(source) => {
                 let Ok(line) = LineSeg2::try_new(source.start().clone(), source.end().clone())
@@ -287,8 +290,13 @@ impl BezierParallelSource2 {
                 };
                 let third =
                     (Real::one() / Real::from(3_i8)).expect("three is a nonzero exact denominator");
-                source.control1() == &line.point_at(third.clone())
-                    && source.control2() == &line.point_at(Real::from(2_i8) * third)
+                Point2::coordinates_match(
+                    [source.control1().x(), source.control1().y()],
+                    line.coordinates_at(third.clone()).each_ref(),
+                ) && Point2::coordinates_match(
+                    [source.control2().x(), source.control2().y()],
+                    line.coordinates_at(Real::from(2_i8) * third).each_ref(),
+                )
             }
             Self::Rational(source) => source.exact_linear_parameterization_line().is_some(),
         }
@@ -318,21 +326,17 @@ impl BezierParallelSource2 {
     /// Reverse the control net for parameter 1 − t, carrying a quadratic line’s directed
     /// support through reversal. The parallel caller negates its signed distance to follow
     /// the same displaced image.
-    fn reversed(&self) -> Self {
-        match self {
-            Self::Quadratic(source) => Self::Quadratic(
-                source
-                    .reversed_with_retained_provenance()
-                    .expect("reversing a retained exact line preserves distinct endpoints"),
-            ),
+    fn reversed(&self) -> CurveResult<Self> {
+        Ok(match self {
+            Self::Quadratic(source) => Self::Quadratic(source.reversed_with_retained_provenance()?),
             Self::Cubic(source) => Self::Cubic(CubicBezier2::new(
                 source.end().clone(),
                 source.control2().clone(),
                 source.control1().clone(),
                 source.start().clone(),
             )),
-            Self::Rational(source) => Self::Rational(source.reversed()),
-        }
+            Self::Rational(source) => Self::Rational(source.reversed_controls()?),
+        })
     }
 
     /// Split the source at the parameter admitted by the parallel caller. Each child has a

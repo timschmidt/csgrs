@@ -51,21 +51,22 @@ impl fmt::Debug for Point2 {
 impl PartialEq for Point2 {
     /// Accept shared storage or coordinatewise scalar proofs in both axes.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || other.matches_coordinates(self.x(), self.y())
+        Arc::ptr_eq(&self.0, &other.0)
+            || Self::coordinates_match([self.x(), self.y()], [other.x(), other.y()])
     }
 }
 
 impl Point2 {
-    /// Compare a pair of exact coordinates to this point without allocating
-    /// another point owner. Use the same scalar proofs as point equality.
-    pub(crate) fn matches_coordinates(&self, x: &Real, y: &Real) -> bool {
+    /// Check x then y using point equality's scalar proofs. Neither
+    /// coordinate pair needs a point owner. Unproved equality returns false.
+    pub(crate) fn coordinates_match(left: [&Real; 2], right: [&Real; 2]) -> bool {
         /// Consult immediate equality and then the known zero status of the difference.
         fn coordinate_eq(left: &Real, right: &Real) -> bool {
             left.immediate_equality(right)
                 .unwrap_or_else(|| (left - right).zero_status() == ZeroKnowledge::Zero)
         }
 
-        coordinate_eq(x, self.x()) && coordinate_eq(y, self.y())
+        coordinate_eq(left[0], right[0]) && coordinate_eq(left[1], right[1])
     }
 }
 
@@ -163,10 +164,22 @@ impl Point2 {
     /// Interpolates with caller-provided affine weights that are shared by one
     /// de Casteljau level or triangle. The caller supplies complementary weights.
     pub(crate) fn lerp_with_weights(&self, other: &Self, one_minus_t: &Real, t: &Real) -> Self {
-        Self::new(
+        let [x, y] = self.affine_coordinates(other, one_minus_t, t);
+        Self::new(x, y)
+    }
+
+    /// Form the two weighted sums without allocating a point owner. Callers
+    /// supply complementary weights and choose how to store the coordinates.
+    pub(crate) fn affine_coordinates(
+        &self,
+        other: &Self,
+        one_minus_t: &Real,
+        t: &Real,
+    ) -> [Real; 2] {
+        [
             (self.x() * one_minus_t) + (other.x() * t),
             (self.y() * one_minus_t) + (other.y() * t),
-        )
+        ]
     }
 
     /// Translates the point by the given Real delta.

@@ -296,8 +296,14 @@ fn check_line_relation(
                 "{label}: second parameter"
             );
             // Replay both parameters exactly on their own segments.
-            assert!(points_equal(&a.point_at(a_param.clone()), point), "{label}");
-            assert!(points_equal(&b.point_at(b_param.clone()), point), "{label}");
+            assert!(
+                points_equal(&a.point_at(a_param.clone()).unwrap(), point),
+                "{label}"
+            );
+            assert!(
+                points_equal(&b.point_at(b_param.clone()).unwrap(), point),
+                "{label}"
+            );
             let interior =
                 |value: &Rational| *value > Rational::zero() && *value < Rational::new(1);
             let expected = if interior(&t) && interior(&u) {
@@ -329,7 +335,7 @@ fn check_line_relation(
                 (a_range.end(), segment.end()),
             ] {
                 assert!(
-                    points_equal(&a.point_at(parameter.clone()), endpoint),
+                    points_equal(&a.point_at(parameter.clone()).unwrap(), endpoint),
                     "{label}"
                 );
             }
@@ -611,7 +617,10 @@ fn supporting_line_circle_relations_follow_the_exact_discriminant() {
             LineCircleRelation::Disjoint => "disjoint",
             LineCircleRelation::Tangent { point, line_param } => {
                 assert!(on_circle(point, &p(0, 0), &five));
-                assert!(points_equal(&line.point_at(line_param.clone()), point));
+                assert!(points_equal(
+                    &line.point_at(line_param.clone()).unwrap(),
+                    point
+                ));
                 "tangent"
             },
             LineCircleRelation::Secant {
@@ -624,7 +633,10 @@ fn supporting_line_circle_relations_follow_the_exact_discriminant() {
                     [(first_point, first_param), (second_point, second_param)]
                 {
                     assert!(on_circle(point, &p(0, 0), &five));
-                    assert!(points_equal(&line.point_at(parameter.clone()), point));
+                    assert!(points_equal(
+                        &line.point_at(parameter.clone()).unwrap(),
+                        point
+                    ));
                 }
                 assert_eq!(strict_order(first_param, second_param), Ordering::Less);
                 "secant"

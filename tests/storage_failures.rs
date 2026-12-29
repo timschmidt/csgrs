@@ -146,7 +146,7 @@ fn rational_owner_refusal_preserves_the_elevation_prefix() {
     assert_eq!(left.end(), right.start());
     assert_eq!(right.end(), source.end());
     assert_eq!(
-        right.reversed().point_at(&half).unwrap(),
+        right.reversed().unwrap().point_at(&half).unwrap(),
         Point2::from_values(3, 0)
     );
 }
@@ -3215,6 +3215,17 @@ fn quadratic_line_owner_storage() {
         refuse(layout, 0, promote),
         Err(CurveError::StorageUnavailable)
     );
+    let parallel = hypercurve::BezierParallel2::from_source(
+        hypercurve::BezierParallelSource2::Quadratic(warm.clone()),
+        Real::one(),
+    );
+    assert_eq!(
+        refuse(layout, 0, || parallel.reversed()),
+        Err(CurveError::StorageUnavailable)
+    );
+    let reversed = parallel.reversed().unwrap();
+    assert_eq!(reversed.distance(), &-Real::one());
+    assert_eq!(reversed.reversed().unwrap(), parallel);
     let q = promote().unwrap();
     assert_eq!(q, warm);
     let half = (Real::one() / Real::from(2)).unwrap();
@@ -3486,4 +3497,247 @@ fn generated_bernstein_weights_need_no_storage() {
         }
     });
     assert!(denied.is_none());
+}
+
+/// Reject the reversed homogeneous row, its span owner and the already
+/// materialized affine row separately. Every retry must reverse all three
+/// weights and preserve the rational image through a second reversal.
+#[test]
+fn rational_reversal_storage_is_retryable() {
+    use hypercurve::{
+        Curve2, CurveFamily2, CurveOperation2, ExactCurveError, HomogeneousControl2, Point2,
+        RationalBezier2, Real,
+    };
+    let points = [(0, 0), (1, 2), (2, 0)].map(|(x, y)| Point2::from_values(x, y));
+    let weights = [1, 3, 2].map(Real::from);
+    let source = RationalBezier2::try_new(points.to_vec(), weights.to_vec()).unwrap();
+    let curve = Curve2::from(source.clone());
+    let parallel = hypercurve::BezierParallel2::from_source(
+        hypercurve::BezierParallelSource2::Rational(source.clone()),
+        Real::one(),
+    );
+    let [_, data] = rational_owner_layouts();
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let expected = Point2::new(
+        (Real::from(10) / Real::from(9)).unwrap(),
+        (Real::from(4) / Real::from(3)).unwrap(),
+    );
+    for layout in [
+        std::alloc::Layout::array::<HomogeneousControl2>(3).unwrap(),
+        data,
+        std::alloc::Layout::array::<Point2>(3).unwrap(),
+    ] {
+        for error in [
+            refuse(Some(layout), 0, || source.reversed()).unwrap_err(),
+            refuse(Some(layout), 0, || curve.reversed()).unwrap_err(),
+        ] {
+            assert!(matches!(error, ExactCurveError::Blocked(b)
+                if b.reason() == UncertaintyReason::StorageUnavailable
+                && b.operation() == CurveOperation2::Reversal
+                && b.family() == Some(CurveFamily2::RationalBezier)));
+        }
+        assert_eq!(
+            refuse(Some(layout), 0, || parallel.reversed()),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(parallel.reversed().unwrap().reversed().unwrap(), parallel);
+        let reversed = source.reversed().unwrap();
+        assert!(reversed.weights().eq(weights.iter().rev()));
+        let (view, denied) =
+            test_allocation::try_refuse(None, 0, || reversed.affine_control_points());
+        assert!(denied.is_none());
+        assert!(view.unwrap().unwrap().iter().eq(points.iter().rev()));
+        assert_eq!(reversed.point_at(&half).unwrap(), expected);
+        assert_eq!(reversed.reversed().unwrap(), source);
+        let retry = curve.reversed().unwrap();
+        assert_eq!(retry.start(), curve.end());
+        assert_eq!(retry.end(), curve.start());
+        assert_eq!(
+            retry.point_at(&half.clone().into()).unwrap().coordinates(),
+            Some(&expected)
+        );
+    }
+}
+
+/// One point owner suffices for a horizontal line. The segment and native
+/// wrappers must retain the storage cause. Only the primitive extrapolates.
+#[test]
+fn line_interpolation_storage_is_retryable() {
+    use hypercurve::{
+        Curve2, CurveFamily2, CurveOperation2, ExactCurveError, LineSeg2, Point2, Real,
+        Segment2,
+    };
+    let p = |x| Point2::from_values(x, 1);
+    let line = LineSeg2::try_new(p(0), p(4)).unwrap();
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let segment = Segment2::Line(line.clone());
+    let curve = Curve2::from(line.clone());
+    let (result, layout) =
+        test_allocation::try_refuse(None, 0, || Point2::try_from([Real::zero(), Real::one()]));
+    assert_eq!(result, Err(CurveError::StorageUnavailable));
+    assert!(layout.is_some());
+    assert_eq!(
+        refuse(layout, 0, || line.point_at(half.clone())),
+        Err(CurveError::StorageUnavailable)
+    );
+    for error in [
+        refuse(layout, 0, || segment.point_at(&half)).unwrap_err(),
+        refuse(layout, 0, || curve.point_at(&half.clone().into())).unwrap_err(),
+    ] {
+        assert!(matches!(error, ExactCurveError::Blocked(b)
+            if b.reason() == UncertaintyReason::StorageUnavailable
+            && b.operation() == CurveOperation2::Evaluation));
+    }
+    assert_eq!(
+        refuse(layout, 0, || curve.point_at(&half.clone().into()))
+            .unwrap_err()
+            .family(),
+        Some(CurveFamily2::Line)
+    );
+    let (midpoint, denied) =
+        test_allocation::try_refuse(layout, 1, || line.point_at(half.clone()));
+    assert!(denied.is_none());
+    assert_eq!(midpoint.unwrap(), p(2));
+    assert_eq!(segment.point_at(&half).unwrap(), p(2));
+    assert_eq!(
+        curve.point_at(&half.clone().into()).unwrap().coordinates(),
+        Some(&p(2))
+    );
+    assert_eq!(line.point_at((-1).into()).unwrap(), p(-4));
+    assert_eq!(line.point_at(2.into()).unwrap(), p(8));
+}
+
+/// A native reversal and span publication each need a fresh carrier even
+/// when the source lineage is already shared. The second child must also
+/// be able to stop the split without publishing its sibling.
+#[test]
+fn native_curve_publication_storage_is_retryable() {
+    use hypercurve::{
+        Curve2, CurveFamily2, CurveOperation2, ExactCurveError, LineSeg2, Point2, Real,
+        Similarity2,
+    };
+    let source =
+        LineSeg2::try_new(Point2::from_values(0, 1), Point2::from_values(4, 1)).unwrap();
+    let curve = Curve2::from(source);
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let split = || curve.split_at(half.clone().into());
+    let transform = Similarity2::try_from_real_affine(
+        1.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+        3.into(),
+        4.into(),
+    )
+    .unwrap();
+    let span = &curve.native_bezier_fragments().unwrap()[0];
+    let check = |error, op, family| {
+        assert!(matches!(error, ExactCurveError::Blocked(b)
+            if b.operation() == op && b.family() == Some(family)
+            && b.reason() == UncertaintyReason::StorageUnavailable));
+    };
+    let (result, layout) = test_allocation::try_refuse(None, 0, || curve.reversed());
+    check(
+        result.unwrap_err(),
+        CurveOperation2::Reversal,
+        CurveFamily2::Line,
+    );
+    assert!(layout.is_some());
+    check(
+        refuse(layout, 0, || curve.transform_similarity(&transform)).unwrap_err(),
+        CurveOperation2::Transformation,
+        CurveFamily2::Line,
+    );
+    check(
+        refuse(layout, 0, || span.clone().into_curve()).unwrap_err(),
+        CurveOperation2::Construction,
+        CurveFamily2::QuadraticBezier,
+    );
+    for skip in 0..2 {
+        check(
+            refuse(layout, skip, split).unwrap_err(),
+            CurveOperation2::Subdivision,
+            CurveFamily2::Line,
+        );
+    }
+    let (left, right) = split().unwrap();
+    assert_eq!(left.end().coordinates(), Some(&Point2::from_values(2, 1)));
+    assert_eq!(left.end(), right.start());
+    assert_eq!(curve.reversed().unwrap().end(), curve.start());
+    assert_eq!(
+        curve
+            .transform_similarity(&transform)
+            .unwrap()
+            .end()
+            .coordinates(),
+        Some(&Point2::from_values(7, 5))
+    );
+    let published = span.clone().into_curve().unwrap();
+    assert_eq!(
+        published.point_at(&half.into()).unwrap().coordinates(),
+        Some(&Point2::from_values(2, 1))
+    );
+}
+
+/// The control at infinity contributes to the numerator on both traversals.
+/// Its weight is zero, so no affine control may be demanded to reverse it.
+#[test]
+fn reversal_and_line_dispatch() {
+    use hypercurve::{
+        Curve2, HomogeneousControl2, LineSeg2, Point2, PredicatePolicy, QuadraticBezier2,
+        RationalBezier2, Real,
+    };
+    #[cfg(feature = "dispatch-trace")]
+    use hyperreal::dispatch_trace as trace;
+    let p = Point2::from_values;
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let t = (Real::one() / Real::from(4)).unwrap();
+    let expected = Point2::new(
+        (Real::from(12) / Real::from(5)).unwrap(),
+        (Real::from(6) / Real::from(5)).unwrap(),
+    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            let line = LineSeg2::try_new(p(0, 1), p(4, 1)).unwrap();
+            let mid = line.point_at(half.clone()).unwrap();
+            let elevated = QuadraticBezier2::from_line_segment(line).unwrap();
+            assert_eq!(mid, p(2, 1));
+            assert_eq!(elevated.control(), &mid);
+            let span = RationalBezier2::from_homogeneous_controls(
+                [(0, 0, 1), (1, 2, 0), (2, 0, 1)]
+                    .map(|(x, y, w)| HomogeneousControl2::new(x.into(), y.into(), w.into()))
+                    .to_vec(),
+            )
+            .unwrap();
+            let reverse = span.reversed().unwrap();
+            assert_eq!(reverse.point_at(&t).unwrap(), expected);
+            let curve = Curve2::from(reverse);
+            let view = curve.native_bezier_fragments().unwrap()[0]
+                .clone()
+                .into_curve()
+                .unwrap();
+            assert_eq!(
+                view.point_at(&t.clone().into()).unwrap().coordinates(),
+                Some(&expected)
+            );
+        };
+        #[cfg(feature = "dispatch-trace")]
+        trace::reset();
+        #[cfg(feature = "dispatch-trace")]
+        let outcome = trace::with_recording(|| hypercurve::evaluate_under(policy, run));
+        #[cfg(not(feature = "dispatch-trace"))]
+        let outcome = hypercurve::evaluate_under(policy, run);
+        assert!(outcome.is_certified());
+        #[cfg(feature = "dispatch-trace")]
+        {
+            let counts = trace::take_trace();
+            assert_eq!(counts.path_count("real", "mul", "exact-rational"), 14);
+            assert_eq!(
+                counts.path_count("real", "polynomial", "eval-poly-exact-rational"),
+                6
+            );
+            assert_eq!(counts.path_count("real", "add", "same-symbolic-basis"), 7);
+            assert_eq!(counts.correlation_summary().approximation_events, 0);
+        }
+    }
 }

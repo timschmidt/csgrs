@@ -636,14 +636,18 @@ impl Curve2 {
                     operation,
                     self.family(),
                 )?;
-                charts.extend(spans.iter().map(|span| {
+                for span in spans {
                     let (start, end) = span.parameter_range();
-                    FilletSourceChart2 {
-                        curve: Cow::Owned(span.clone().into_curve()),
+                    charts.push(FilletSourceChart2 {
+                        curve: Cow::Owned(
+                            span.clone()
+                                .into_curve()
+                                .map_err(|error| error.with_operation(operation))?,
+                        ),
                         source_map: Some((end - start, start.clone())),
                         circular_domain: once_cell::sync::OnceCell::new(),
-                    }
-                }));
+                    });
+                }
                 return Ok(charts);
             }
         }

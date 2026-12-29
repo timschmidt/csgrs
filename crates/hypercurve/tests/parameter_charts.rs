@@ -249,7 +249,7 @@ fn nested_rational_subdivision_preserves_the_authored_root_parameters() {
     assert_eq!(bounds.end(), &end);
     for (curve, first, last) in [
         (trim.clone(), &start, &end),
-        (trim.reversed(), &end, &start),
+        (trim.reversed().unwrap(), &end, &start),
     ] {
         let expected = first + r!(1 / 4) * (last - first);
         let (left, right) = curve.split_at_exact(&r!(1 / 4)).unwrap();

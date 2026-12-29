@@ -1076,8 +1076,13 @@ impl BezierParallel2 {
     /// Reversal flips the source tangent and therefore its left normal. The
     /// signed distance is negated so this carrier still traces the original
     /// parallel image, now from end to start.
-    pub fn reversed(&self) -> Self {
-        Self::from_source(self.source().reversed(), -self.distance().clone())
+    /// Refused source controls or proofs propagate as construction errors.
+    /// The parallel owners and distance arithmetic use infallible allocation.
+    pub fn reversed(&self) -> CurveResult<Self> {
+        Ok(Self::from_source(
+            self.source().reversed()?,
+            -self.distance().clone(),
+        ))
     }
 
     /// Applies a certified planar similarity without materializing a finite

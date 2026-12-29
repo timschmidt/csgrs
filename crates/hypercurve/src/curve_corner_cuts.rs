@@ -1451,7 +1451,10 @@ pub(super) fn line_chamfer_cuts(
             operation,
             family,
             CornerCut2 {
-                point: line.point_at(interior_parameter.clone()).into(),
+                point: line
+                    .point_at(interior_parameter.clone())
+                    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
+                    .into(),
                 parameter: exact_corner_parameter(interior_parameter),
                 placement: CornerPlacement2::Trim,
             },
@@ -1467,7 +1470,10 @@ pub(super) fn line_chamfer_cuts(
             operation,
             family,
             CornerCut2 {
-                point: line.point_at(extension_parameter.clone()).into(),
+                point: line
+                    .point_at(extension_parameter.clone())
+                    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
+                    .into(),
                 parameter: exact_corner_parameter(extension_parameter),
                 placement: CornerPlacement2::Extension,
             },
@@ -1876,10 +1882,8 @@ pub(super) fn materialize_corner_cut(
                         crate::ExactCurveError::invalid(operation, curve.family(), cause)
                     })?
                     .with_retained_circular_conic(arc.retained_circular_conic().cloned());
-                Ok(Curve2::from_geometry_with_lineage(
-                    CurveGeometry2::CircularArc(trimmed),
-                    lineage,
-                ))
+                Curve2::from_geometry_with_lineage(CurveGeometry2::CircularArc(trimmed), lineage)
+                    .map_err(|cause| ExactCurveError::invalid(operation, curve.family(), cause))
             } else {
                 let parameter = cut.exact_parameter().ok_or_else(|| {
                     ExactCurveError::blocked(

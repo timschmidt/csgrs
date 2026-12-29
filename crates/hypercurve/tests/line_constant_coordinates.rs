@@ -19,7 +19,7 @@ fn line_subdivision_preserves_constant_coordinate_identity() {
     )
     .unwrap();
 
-    let interior = line.point_at(rational(2, 5));
+    let interior = line.point_at(rational(2, 5)).unwrap();
     assert_eq!(interior.x(), &x);
     assert_eq!(interior.y(), &rational(2, 5));
 }

@@ -2011,7 +2011,7 @@ fn vector_tangent_predicates_replay_general_parameter_authorities() {
             for distance in [-10_i8, 0, 10] {
                 let parallel = source.parallel_left(Real::from(distance)).unwrap();
                 let parallel = if reversed {
-                    parallel.reversed()
+                    parallel.reversed().unwrap()
                 } else {
                     parallel
                 };
@@ -2103,7 +2103,7 @@ fn regularized_vector_tangent_owns_selected_stationary_endpoints() {
             let parameter = CurveParameter2::from_selected_fiber(selected.clone());
             let parallel = source.parallel_left(Real::one()).unwrap();
             let parallel = if reversed {
-                parallel.reversed()
+                parallel.reversed().unwrap()
             } else {
                 parallel
             };
@@ -5970,7 +5970,7 @@ fn check_selected_fiber_rational_overlap(exact_center: bool) {
         for circle in [circle.clone(), circle.reversed()] {
             for reverse_source in [false, true] {
                 let quarter = if reverse_source {
-                    quarter.reversed()
+                    quarter.reversed().unwrap()
                 } else {
                     quarter.clone()
                 };
@@ -6253,7 +6253,7 @@ fn selected_fiber_rational_component_publishes_its_isolated_endpoint() {
             for circle in [circle.clone(), circle.reversed()] {
                 for reverse_source in [false, true] {
                     let source = if reverse_source {
-                        opposite_quarter.reversed()
+                        opposite_quarter.reversed().unwrap()
                     } else {
                         opposite_quarter.clone()
                     };
@@ -6403,7 +6403,7 @@ fn selected_fiber_rational_component_rejects_the_conjugate_circle() {
                     )
                     .unwrap();
                     for circle in [circle.clone(), circle.reversed()] {
-                        for source in [quarter.clone(), quarter.reversed()] {
+                        for source in [quarter.clone(), quarter.reversed().unwrap()] {
                             let outcome =
                                 crate::policy::resolve_certified_value(&policy, |attempt| {
                                     circle
@@ -8412,7 +8412,7 @@ fn nested_procedural_chord_reversals_match_exact_side_and_winding() {
                         }),
                     );
                     let line = oracle.exact_line().unwrap();
-                    let midpoint = line.point_at(r!(1 / 2));
+                    let midpoint = line.point_at(r!(1 / 2)).unwrap();
                     for side in [-1, 1] {
                         let query = midpoint
                             .translated(&normal_x * Real::from(side), &normal_y * Real::from(side));
@@ -14200,7 +14200,7 @@ fn selected_circle_domains_reject_consumed_poles_and_undefined_normals() {
             ));
             for reversed in [false, true] {
                 let target = if reversed {
-                    source.reversed()
+                    source.reversed().unwrap()
                 } else {
                     source.clone()
                 };
@@ -14632,7 +14632,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
             Classification::Decided(std::cmp::Ordering::Less),
         );
 
-        let reversed_parallel = parallel.reversed();
+        let reversed_parallel = parallel.reversed().unwrap();
         assert!(reversed_parallel.data.certified_ph_offset.set(None).is_ok());
         let Classification::Decided(BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
             overlaps: reversed_overlaps,
@@ -15254,7 +15254,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
             Classification::Decided(true),
         );
 
-        let reversed_projective_rational_quarter = projective_rational_quarter.reversed();
+        let reversed_projective_rational_quarter = projective_rational_quarter.reversed().unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps: reversed_projective_rational_overlaps,
             contacts: unexpected_contacts,
@@ -15412,7 +15412,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
             Classification::Decided(true),
         );
 
-        let reversed_nonlinear_rational_quarter = nonlinear_rational_quarter.reversed();
+        let reversed_nonlinear_rational_quarter = nonlinear_rational_quarter.reversed().unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps: reversed_nonlinear_rational_overlaps,
             contacts: unexpected_contacts,
@@ -15487,7 +15487,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
             Classification::Decided(true),
         );
 
-        let reversed_rational_quarter = rational_quarter.reversed();
+        let reversed_rational_quarter = rational_quarter.reversed().unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps: reversed_rational_overlaps,
             contacts: unexpected_contacts,
@@ -17012,7 +17012,7 @@ fn selected_fiber_overlap_inverts_transported_mapped_cusp_cut() {
             },
         ) = target_circle
             .rational_intersections(
-                &target_curve.reversed(),
+                &target_curve.reversed().unwrap(),
                 &crate::CurveParameterRange2::unit(),
                 &policy,
             )
@@ -17133,7 +17133,7 @@ fn mixed_circle_overlap_maps_replay_reversed_complementary_cuts() {
         };
         for reversed in [false, true] {
             let left = if reversed {
-                left_quarter.reversed()
+                left_quarter.reversed().unwrap()
             } else {
                 left_quarter.clone()
             };
@@ -17265,7 +17265,7 @@ fn selected_fiber_mapped_cut_inverts_on_analytic_overlap() {
             },
         ) = selected_semicircle
             .rational_intersections(
-                &selected_curve.reversed(),
+                &selected_curve.reversed().unwrap(),
                 &crate::CurveParameterRange2::unit(),
                 &policy,
             )
@@ -17339,7 +17339,7 @@ fn selected_fiber_mapped_cut_inverts_on_analytic_overlap() {
             contacts: unexpected_contacts,
         }) = analytic_semicircle
             .parallel_intersections(
-                &analytic_parallel.reversed(),
+                &analytic_parallel.reversed().unwrap(),
                 &CurveParameterRange2::unit(),
                 None,
                 &policy,
@@ -17387,8 +17387,8 @@ fn mapped_point_inversion_maps_every_structural_overlap_carrier_directly() {
         else {
             panic!("the analytic circle parallel has an exact rational point carrier");
         };
-        let reversed_carrier = carrier.reversed();
-        let reversed_parallel = parallel.reversed();
+        let reversed_carrier = carrier.reversed().unwrap();
+        let reversed_parallel = parallel.reversed().unwrap();
         let Classification::Decided(parallel_rational_evidence) =
             parallel.intersections(&reversed_carrier, &policy).unwrap()
         else {
@@ -18036,7 +18036,7 @@ fn selected_fiber_transverse_mapped_cut_inverts_by_point() {
             },
         ) = semicircle
             .rational_intersections(
-                &selected_curve.reversed(),
+                &selected_curve.reversed().unwrap(),
                 &crate::CurveParameterRange2::unit(),
                 &policy,
             )
@@ -18444,7 +18444,7 @@ fn independently_encoded_nonrepresented_analytic_circle_publishes_overlap() {
             &CurveParameterRange2::from_bezier_range(partial_range.clone())
         );
 
-        let reversed = parallel.reversed();
+        let reversed = parallel.reversed().unwrap();
         assert!(reversed.data.certified_ph_offset.set(None).is_ok());
         let Classification::Decided(BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
             overlaps: reversed_overlaps,
@@ -18587,7 +18587,7 @@ fn independently_encoded_nonrepresented_noncircular_analytic_contact_completes()
             );
         }
 
-        let reversed = parallel.reversed();
+        let reversed = parallel.reversed().unwrap();
         assert!(matches!(
             reversed.exact_rational_parallel_component(&policy).unwrap(),
             Classification::Decided(None),
@@ -19237,7 +19237,7 @@ fn algebraic_cusp_semicircle_reoffsets_two_analytic_parallel_mapped_cuts() {
                 };
                 let right_cut = mapped_cut(&right, &native_cut);
                 let left_cut = mapped_cut(&left, &native_cut);
-                let reversed_left = left.reversed();
+                let reversed_left = left.reversed().unwrap();
                 assert!(reversed_left.data.certified_ph_offset.set(None).is_ok());
                 let reversed_left_cut =
                     mapped_cut(&reversed_left, &native_cut.unit_complement().unwrap());
@@ -19675,7 +19675,7 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
             Classification::Decided(true),
         );
 
-        let reversed_analytic_quarter = analytic_quarter.reversed();
+        let reversed_analytic_quarter = analytic_quarter.reversed().unwrap();
         let reversed_analytic_expected = analytic_contact
             .parallel_parameter
             .unit_complement()
@@ -19724,7 +19724,7 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
             Classification::Decided(true),
         );
 
-        let reversed_rational_quarter = rational_quarter.reversed();
+        let reversed_rational_quarter = rational_quarter.reversed().unwrap();
         let reversed_expected = rational_contact
             .other_parameter
             .unit_complement()
@@ -22784,7 +22784,7 @@ fn rational_circle_overlap_preserves_an_isolated_parameter_visit() {
         let circle = synthetic_independent_unit_cusp_semicircle(&policy);
         for reversed in [false, true] {
             let target = if reversed {
-                target.reversed()
+                target.reversed().unwrap()
             } else {
                 target.clone()
             };
@@ -22856,7 +22856,7 @@ fn selected_fiber_circle_overlap_preserves_an_isolated_parameter_visit() {
         let (circle, _) = selected_fiber_rational_quarter(false, &policy);
         for reversed in [false, true] {
             let target = if reversed {
-                target.reversed()
+                target.reversed().unwrap()
             } else {
                 target.clone()
             };
@@ -22984,7 +22984,7 @@ fn rational_circle_component_adapter_preserves_mixed_evidence_when_clipped() {
         let circle = synthetic_independent_unit_cusp_semicircle(&policy);
         for reverse_source in [false, true] {
             let target = if reverse_source {
-                target.reversed()
+                target.reversed().unwrap()
             } else {
                 target.clone()
             };
@@ -24123,7 +24123,7 @@ fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_fiel
                     == Ok(Classification::Decided(false))
             }));
         }
-        let reversed_start = start_parallel.reversed();
+        let reversed_start = start_parallel.reversed().unwrap();
         let reversed_range = BezierParameterRange2::new_validated(
             start_fragment.range().end().unit_complement().unwrap(),
             start_fragment.range().start().unit_complement().unwrap(),
@@ -29170,7 +29170,10 @@ fn rank_independent_chord_normal_circle_partitions_rational_overlap() {
             ))
             .unwrap();
 
-            for (other, reversed) in [(quarter.clone(), false), (quarter.reversed(), true)] {
+            for (other, reversed) in [
+                (quarter.clone(), false),
+                (quarter.reversed().unwrap(), true),
+            ] {
                 let result = circle
                     .rational_intersections_with_parameter_map(
                         &other,
@@ -31150,10 +31153,10 @@ fn dense_chord_normal_incident_circle_retains_its_component() {
         assert!(matches!(
             circle
                 .parallel_intersections(
-                    &parallel.reversed(),
+                    &parallel.reversed().unwrap(),
                     &CurveParameterRange2::from_bezier_range((range).clone()),
                     Some(&incident_domain(
-                        &parallel.reversed(),
+                        &parallel.reversed().unwrap(),
                         Real::zero(),
                         BezierParameterRayDirection2::Decreasing,
                         &policy,
@@ -31325,7 +31328,10 @@ fn dense_chord_normal_retains_rational_contacts_and_circle_components() {
         ));
         for (target, orientation) in [
             (quarter_circle.clone(), CurveOverlapOrientation2::Reversed),
-            (quarter_circle.reversed(), CurveOverlapOrientation2::Same),
+            (
+                quarter_circle.reversed().unwrap(),
+                CurveOverlapOrientation2::Same,
+            ),
         ] {
             let Classification::Decided(
                 BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
@@ -38391,7 +38397,9 @@ fn rational_circle_tangent_dot_follows_both_traversals() {
             independent_pair_radial_unit_circle(&policy),
         ] {
             for circle in [circle.clone(), circle.reversed()] {
-                for (cutter, reversed) in [(cutter.clone(), false), (cutter.reversed(), true)] {
+                for (cutter, reversed) in
+                    [(cutter.clone(), false), (cutter.reversed().unwrap(), true)]
+                {
                     // At y=1/2 on the unit circle, the counterclockwise
                     // tangent has x=-1/2. Each traversal reversal flips
                     // its dot product with the horizontal cutter.
@@ -38587,7 +38595,7 @@ fn pair_radial_circle_retains_rational_circle_components() {
             contacts: unexpected_contacts,
         }) = circle
             .rational_intersections(
-                &quarter_circle.reversed(),
+                &quarter_circle.reversed().unwrap(),
                 &crate::CurveParameterRange2::unit(),
                 &policy,
             )
@@ -39553,7 +39561,7 @@ fn algebraic_cusp_circle_degenerate_projection_is_filtered_at_the_selected_root(
             Classification::Decided(std::cmp::Ordering::Equal),
         );
 
-        let reversed = quarter_circle.reversed();
+        let reversed = quarter_circle.reversed().unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
             overlaps: reversed_overlaps,
             contacts: unexpected_contacts,
@@ -39837,7 +39845,7 @@ fn homogeneous_representation_retains_exterior_ph_branch() {
         let source = source.parallel_left(ratio(1, 4)).unwrap();
         for reversed in [false, true] {
             let parallel = if reversed {
-                source.reversed()
+                source.reversed().unwrap()
             } else {
                 source.clone()
             };
@@ -40676,7 +40684,7 @@ fn regular_rational_parallel_components_select_exterior_speed_sheets() {
                 .unwrap();
             for reversed in [false, true] {
                 let parallel = if reversed {
-                    source.reversed()
+                    source.reversed().unwrap()
                 } else {
                     source.clone()
                 };
@@ -40792,7 +40800,7 @@ fn regular_rational_parallel_components_retain_exterior_collinear_bounds() {
             };
             for reversed in [false, true] {
                 let parallel = if reversed {
-                    source.reversed()
+                    source.reversed().unwrap()
                 } else {
                     source.clone()
                 };
@@ -40950,7 +40958,11 @@ fn regular_ph_branch_pairs_retain_exact_cusp_incidence() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for reversed in [false, true] {
             let parallel = if reversed {
-                source.reversed().parallel_left(q(-25, 128)).unwrap()
+                source
+                    .reversed()
+                    .unwrap()
+                    .parallel_left(q(-25, 128))
+                    .unwrap()
             } else {
                 source.parallel_left(q(25, 128)).unwrap()
             };
@@ -42316,10 +42328,10 @@ fn selected_circle_parallel_incident_coincidence_is_positive_dimensional() {
             BezierAlgebraicCuspSemicircleParallelIntersections2::CoincidentCircleComponent,
         ) = circle
             .parallel_intersections(
-                &parallel.reversed(),
+                &parallel.reversed().unwrap(),
                 &CurveParameterRange2::from_bezier_range((range).clone()),
                 Some(&incident_domain(
-                    &parallel.reversed(),
+                    &parallel.reversed().unwrap(),
                     Real::zero(),
                     BezierParameterRayDirection2::Decreasing,
                     &policy,
@@ -42642,7 +42654,7 @@ fn closed_parallel_secants_retain_endpoints_and_both_seam_parameters() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for reversed in [false, true] {
             let source = if reversed {
-                source.reversed()
+                source.reversed().unwrap()
             } else {
                 source.clone()
             };
@@ -42967,7 +42979,7 @@ fn closed_parallel_turn_certificate_rejects_multiple_traversal() {
             panic!("the rational circle has finite endpoints and valid homogeneous controls");
         };
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            for (source, distance) in [(source.clone(), -1), (source.reversed(), 1)] {
+            for (source, distance) in [(source.clone(), -1), (source.reversed().unwrap(), 1)] {
                 let parallel = source.parallel_left(Real::from(distance)).unwrap();
                 let Classification::Decided(analysis) = parallel
                     .singularity_analysis_with_policy(&CurveParameterRange2::unit(), &policy)
@@ -43270,7 +43282,7 @@ fn ph_parallel_retains_crossings_beside_a_shared_interval() {
             ))
         ));
         check(&parallel, &middle, false);
-        check(&parallel, &middle.reversed(), true);
+        check(&parallel, &middle.reversed().unwrap(), true);
         let fresh = source.parallel_left(-r!(55 / 4)).unwrap();
         check(&fresh, &middle, false);
         let independent = decided_ok(fresh.exact_rational_parallel_component(&policy)).unwrap();
@@ -43536,7 +43548,11 @@ fn ordered_self_contact_domains_retain_axis_roles_after_restriction() {
             else {
                 panic!("the exact loop restriction in case {case} must be representable")
             };
-            let curve = if case == 2 { curve.reversed() } else { curve };
+            let curve = if case == 2 {
+                curve.reversed().unwrap()
+            } else {
+                curve
+            };
             let parallel = curve.parallel_left(Real::zero()).unwrap();
             // Populate finite-domain evidence first. It cannot authorize
             // an unordered or injective exclusion on the extended axes.
@@ -44203,7 +44219,7 @@ fn ordered_zero_parallel_domains_retain_exterior_loop_contacts() {
             .unwrap();
             for reversed in [false, true] {
                 let parallel = if reversed {
-                    source.reversed()
+                    source.reversed().unwrap()
                 } else {
                     source.clone()
                 };
@@ -44515,7 +44531,11 @@ fn ordered_ph_parallel_domains_retain_same_sheet_exterior_contacts() {
                 let source = CubicBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1), pt!(2, 3))
                     .parallel_left(fraction(-5, 2))
                     .unwrap();
-                let parallel = if reversed { source.reversed() } else { source };
+                let parallel = if reversed {
+                    source.reversed().unwrap()
+                } else {
+                    source
+                };
                 if cached {
                     assert!(matches!(
                         parallel
@@ -44813,7 +44833,7 @@ fn nonzero_parallel_pairs_replay_exterior_weight_signs() {
             .unwrap();
             for reversed in [false, true] {
                 let first = if reversed {
-                    source.reversed()
+                    source.reversed().unwrap()
                 } else {
                     source.clone()
                 };
@@ -45601,7 +45621,7 @@ fn projective_quadratic_conic_inverse_survives_elevation_and_reversal() {
             .unwrap();
             for degree in [3, 5] {
                 let elevated = source.elevated_to_degree(degree).unwrap();
-                for source in [elevated.clone(), elevated.reversed()] {
+                for source in [elevated.clone(), elevated.reversed().unwrap()] {
                     assert!(matches!(
                         source
                             .materialized_quadratic_representative(&policy)
@@ -46053,7 +46073,7 @@ fn retained_circle_crossing_proofs_keep_circle_and_parallel_orientation() {
         };
         for reversed in [false, true] {
             let parallel = if reversed {
-                target.reversed()
+                target.reversed().unwrap()
             } else {
                 target.clone()
             };
@@ -47693,7 +47713,7 @@ fn finite_circle_tangent_inverse_replays_independent_cuts() {
                 for analytic in [false, true] {
                     let shift = Real::from(shift);
                     let source = if reversed {
-                        quarter.reversed()
+                        quarter.reversed().unwrap()
                     } else {
                         quarter.clone()
                     };
@@ -47864,7 +47884,7 @@ fn finite_one_field_point_inverse_preserves_analytic_domain_and_sheet() {
         for shift in [0, 2, -2] {
             for reversed in [false, true] {
                 let curve = if reversed {
-                    parabola.reversed()
+                    parabola.reversed().unwrap()
                 } else {
                     parabola.clone()
                 };
@@ -48349,7 +48369,7 @@ fn mapped_point_inverse_retains_compact_sources_and_all_finite_preimages() {
             );
             for reversed in [false, true] {
                 let curve = if reversed {
-                    line.reversed()
+                    line.reversed().unwrap()
                 } else {
                     line.clone()
                 };
@@ -48631,7 +48651,7 @@ fn mapped_point_inverse_uses_local_ph_sheets_and_analytic_components() {
                 let h = Real::from(shift);
                 for reversed in [false, true] {
                     let curve = if reversed {
-                        parabola.reversed()
+                        parabola.reversed().unwrap()
                     } else {
                         parabola.clone()
                     };
@@ -48687,7 +48707,7 @@ fn finite_circle_component_inverse_charts(
     {
         let shift = Real::from(shift);
         let quarter = if reverse_source {
-            quarter.reversed()
+            quarter.reversed().unwrap()
         } else {
             quarter.clone()
         };
@@ -53630,7 +53650,7 @@ fn selected_parallel_normal_circle_retains_general_rational_overlaps_in_one_fibe
             },
         ) = circle
             .rational_intersections(
-                &quarter_circle.reversed(),
+                &quarter_circle.reversed().unwrap(),
                 &crate::CurveParameterRange2::unit(),
                 &policy,
             )
@@ -53963,7 +53983,7 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
             },
         ) = circle
             .parallel_intersections(
-                &analytic_quarter.reversed(),
+                &analytic_quarter.reversed().unwrap(),
                 &CurveParameterRange2::unit(),
                 None,
                 &policy,
@@ -54435,7 +54455,7 @@ fn selected_parallel_normal_incident_circle_selects_the_positive_speed_component
         else {
             panic!("the exact selected-normal circle must construct");
         };
-        for analytic in [carrier.clone(), carrier.reversed()] {
+        for analytic in [carrier.clone(), carrier.reversed().unwrap()] {
             assert!(matches!(
                 circle
                     .parallel_intersections(

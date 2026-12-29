@@ -1115,7 +1115,7 @@ mod tests {
     #[test]
     fn line_segment_interpolates_midpoint() {
         let line = LineSeg2::try_new(p(0, 0), p(2, 4)).unwrap();
-        let midpoint = line.point_at(Real::try_from(0.5_f64).unwrap());
+        let midpoint = line.point_at(Real::try_from(0.5_f64).unwrap()).unwrap();
         assert_eq!(midpoint, p(1, 2));
     }
 

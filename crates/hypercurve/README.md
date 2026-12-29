@@ -240,6 +240,8 @@ exact signatures.
   conservative intervals, and unavailable proofs remain typed blockers.
 - `LineSeg2::{try_new, point_at, reversed, classify_point, contains_point,
   structural_facts}` covers checked segments and point predicates.
+  `line.point_at(t)?` extrapolates beyond the endpoints and preserves
+  constant coordinates. A refused result point returns a storage error.
 - `CircularArc2::{try_from_center, from_bulge, contains_point,
   contains_sweep_point, point_at_sweep_fraction, reversed, structural_facts}`
   covers directed circular arcs.
@@ -272,7 +274,9 @@ exact signatures.
   `(X, Y, W)` coefficients, including zero-weight intermediate controls.
   `try_new` accepts affine authoring points and weights. Splitting and
   degree elevation preserve the homogeneous representation without forcing
-  every control into affine space.
+  every control into affine space. `curve.reversed()?` reverses the
+  homogeneous net and source interval together, including when an
+  interior control has no affine image.
   Domain finiteness and local convex-hull certificates are separate proofs. Retained
   bounds and rational region point queries use the active finite interval,
   including exterior charts and finite restrictions excluding source poles.
@@ -298,6 +302,8 @@ exact signatures.
 - `BezierParallel2::{from_source, source, distance, point_at, derivative_at,
   reversed, split_at_exact, subcurve_between_exact, conservative_bounds,
   transform_similarity}` is the compact exact procedural parallel carrier.
+  Reversal negates the signed distance and propagates failures to
+  reverse source controls or proofs.
   Incidence and intersection go through `Curve2::try_analytic_parallel`,
   `Curve2::point_locations`, and `Curve2::intersect_curve`. General parallel pairs use
   complete polynomial projections, exact common-component saturation,
@@ -342,6 +348,8 @@ exact signatures.
   derivative_at, bounds, box_containment, split_at, subcurve, reversed,
   transform_similarity, native_bezier_fragments, trim_inside_region,
   trim_inside_region_with_parameters}` is the common owned carrier.
+  Publish a prepared native span with `span.into_curve()?`. This keeps
+  its source chart and can fail to allocate a fresh curve owner.
   `bounds` is a cached conservative enclosure, the control hull for polynomial
   Bézier spans; `box_containment` decides whether the curve itself lies in a
   closed box, from that enclosure and the exact coordinate extrema, and

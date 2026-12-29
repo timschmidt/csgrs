@@ -166,7 +166,7 @@ fn circular_component_does_not_fill_a_stationary_normal_parameter() {
     let source = RationalBezier2::try_new(controls, weights)
         .unwrap()
         .with_implicit_quadratic_conic(implicit, Some(circle));
-    for source in [source.clone(), source.reversed()] {
+    for source in [source.clone(), source.reversed().unwrap()] {
         assert_eq!(source.degree(), 6);
         let parallel = source.parallel_left(q(1, 4)).unwrap();
         assert!(matches!(
@@ -194,7 +194,7 @@ fn circular_native_components_preserve_normal_side_and_contacts() {
         let source = circular_source(&center, 1);
         for reversed in [false, true] {
             let source = if reversed {
-                source.reversed()
+                source.reversed().unwrap()
             } else {
                 source.clone()
             };
@@ -292,7 +292,7 @@ fn circular_parallel_incidence_keeps_points_order_and_normal_sheet() {
                     .unwrap();
                 for reverse in [false, true] {
                     let source = if reverse {
-                        source.reversed()
+                        source.reversed().unwrap()
                     } else {
                         source.clone()
                     };

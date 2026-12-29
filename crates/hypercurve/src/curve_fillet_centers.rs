@@ -5705,7 +5705,12 @@ pub(super) fn fillet_cut_from_center(
                 return Ok(None);
             };
             let point = if let Some(parameter) = parameter.scalar() {
-                source.point_at(parameter.clone()).into()
+                source
+                    .point_at(parameter.clone())
+                    .map_err(|cause| {
+                        ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                    })?
+                    .into()
             } else {
                 {
                     {
@@ -6515,8 +6520,14 @@ pub(super) fn solve_line_fillet_corner(
         else {
             continue;
         };
-        let previous_point = previous.point_at(previous_parameter.clone());
-        let next_point = next.point_at(next_parameter.clone());
+        let previous_point = previous
+            .point_at(previous_parameter.clone())
+            .map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Fillet, previous_family, cause)
+            })?;
+        let next_point = next.point_at(next_parameter.clone()).map_err(|cause| {
+            ExactCurveError::invalid(CurveOperation2::Fillet, next_family, cause)
+        })?;
         let center = previous_offset_start.translated(
             &previous_delta.0 * &previous_parameter,
             &previous_delta.1 * &previous_parameter,

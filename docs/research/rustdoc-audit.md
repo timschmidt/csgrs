@@ -66327,6 +66327,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Affine control views and Bernstein weights](rustdoc-audit.part-6.md#affine-control-views-and-bernstein-weights-29-december-2026)
 
+## Control reversal and native publication (29 December 2026)
+
+[Control reversal and native publication](rustdoc-audit.part-6.md#control-reversal-and-native-publication-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66336,13 +66340,13 @@ paired entry points. Follow [transient unit differences](#transient-unit-differe
 into the four remaining cold scalar aborts during knot insertion
 and subdivision. Follow [spline assembly and weight iteration](#spline-assembly-and-weight-iteration-29-december-2026)
 into the ten rational payload failures during warm edits and
-evaluation. Follow [affine control views and Bernstein weights](#affine-control-views-and-bernstein-weights-29-december-2026)
-through rational Bézier reversal and line midpoint allocations.
+evaluation. Follow [control reversal and native publication](#control-reversal-and-native-publication-29-december-2026)
+through the first negative unit, analytic parallel owners and
+initial native wrapping.
 Follow [oblique crossing replay](#transient-unit-differences-29-december-2026)
 into the four Hyperreal square root nodes and eleven cold
 rational allocations. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
-through native `from_geometry_with_lineage` allocations and lazy
-first-order Bézier image construction. Continue [signed bulge views](#signed-bulge-views-29-december-2026)
+through lazy first-order Bézier image construction. Continue [signed bulge views](#signed-bulge-views-29-december-2026)
 through explicit 7/11 scalar negation in Hyperreal.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization

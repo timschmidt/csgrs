@@ -818,7 +818,7 @@ mod tests {
                         let elevated = curve.elevated_to_degree(degree).unwrap();
                         for reversed in [false, true] {
                             let curve = if reversed {
-                                elevated.reversed()
+                                elevated.reversed().unwrap()
                             } else {
                                 elevated.clone()
                             };
@@ -912,7 +912,7 @@ mod tests {
                 let elevated = source.elevated_to_degree(degree).unwrap();
                 for reversed in [false, true] {
                     let curve = if reversed {
-                        elevated.reversed()
+                        elevated.reversed().unwrap()
                     } else {
                         elevated.clone()
                     };
@@ -977,7 +977,7 @@ mod tests {
         .unwrap()
         .with_implicit_quadratic_conic(circle.implicit_coefficients().unwrap(), Some(circle));
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            for (chart, clockwise) in [(chart.clone(), false), (chart.reversed(), true)] {
+            for (chart, clockwise) in [(chart.clone(), false), (chart.reversed().unwrap(), true)] {
                 let outcome = crate::evaluate_under(policy.predicate_policy(), || {
                     super::rational_bezier_circular_arc(&chart, &policy)
                 });
@@ -1028,7 +1028,7 @@ mod tests {
         .unwrap()
         .with_implicit_quadratic_conic(implicit, Some(circle));
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            for (chart, clockwise) in [(chart.clone(), false), (chart.reversed(), true)] {
+            for (chart, clockwise) in [(chart.clone(), false), (chart.reversed().unwrap(), true)] {
                 let Classification::Decided(Some(arc)) =
                     super::rational_bezier_circular_arc(&chart, &policy).unwrap()
                 else {

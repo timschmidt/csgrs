@@ -117,8 +117,10 @@ fn retained_affine_line_materialization_preserves_signed_offsets() {
                 };
                 for (actual, parameter) in [(line.start(), start), (line.end(), end)] {
                     assert_eq!(
-                        CurvePoint2::from(actual.clone())
-                            .same_point(&expected.point_at(parameter.clone()).into(), &policy),
+                        CurvePoint2::from(actual.clone()).same_point(
+                            &expected.point_at(parameter.clone()).unwrap().into(),
+                            &policy
+                        ),
                         Classification::Decided(true)
                     );
                 }
@@ -2396,7 +2398,7 @@ fn materialized_line_image_offset_preserves_both_normal_reversals() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for reverse in [false, true] {
             let curve = BezierSubcurve2::Rational(if reverse {
-                source.reversed()
+                source.reversed().unwrap()
             } else {
                 source.clone()
             });

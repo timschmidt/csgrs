@@ -539,14 +539,18 @@ impl<'a> CurveRegionBooleanContext<'a> {
             endpoints
                 .iter()
                 .find(|(known, _)| known == parameter)
-                .map_or_else(|| line.point_at(scalar.clone()), |(_, point)| point.clone())
+                .map_or_else(
+                    || line.point_at(scalar.clone()),
+                    |(_, point)| Ok(point.clone()),
+                )
+                .map_err(|cause| self.invalid(parallel_index, cause))
         };
         // The original line is injective and start < end is certified above.
         // Restriction preserves its support direction and offset provenance.
         let line = line
             .fragment_between_with_certified_direction(
-                endpoint(range.start(), start),
-                endpoint(range.end(), end),
+                endpoint(range.start(), start)?,
+                endpoint(range.end(), end)?,
                 false,
             )
             .map_err(|cause| self.invalid(parallel_index, cause))?;

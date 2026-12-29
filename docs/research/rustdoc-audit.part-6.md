@@ -4359,3 +4359,175 @@ The earlier cold and warm scalar allocation failures remain open.
 Local evidence branch `rustdoc-affine-views-20261229` at
 `64efcabc494605aa49b505e908df6739b9d1dded` retains `docs/evidence/2026-12-29-affine-views`
 (207 files, 959,004 bytes, digest `accbc1296e37c01e0bdcaad39e57cbd43be2e701d3969bdacdcc403598b510de`).
+
+## Control reversal and native publication (29 December 2026)
+
+On `8c1c924a7`, seven fresh child processes aborted when storage
+was refused on x86-64 Linux. Reversing a weighted quadratic needed
+432 bytes for the homogeneous row, 456 for the span and 24 for a
+previously populated affine view. Evaluating a horizontal line at
+one half built two 104-byte point owners. Reversing a native line
+and publishing a prepared span each needed a 552-byte curve owner.
+The archived `denial.rs` selects each request independently.
+
+For P14–P20, P30 and P35–P37, reviewed the changed operations and
+call sites below. The [migration](../MIGRATIONS.md#fallible-reversal-line-evaluation-and-native-spans-2026-12-29)
+covers the four changed return types. All callers move directly.
+
+- Reverse homogeneous controls and the source interval together.
+  Carry an existing affine row in reverse order. An interior
+  weight of zero requires no division. Comparing a reversed row
+  can borrow the original controls. Cancellation or storage
+  refusal propagates through materialized subcurves and parallels.
+  Reversing a parallel also changes the sign of the distance.
+- Evaluate the whole supporting line, preserving either constant
+  coordinate. Use one checked result point. Exact comparisons of
+  computed coordinates need no point owner. Segment queries retain
+  their bounded domain. Hypercircuit clamps the projection to the
+  closed segment and forwards resource failures to clearance search.
+- On a native curve with established lineage, check publication
+  during reversal, span construction, transform, trimming and
+  subdivision. Failure on the second child drops the first.
+  Hyperbrep reserves the complete row for periodic profile pieces
+  and releases any unpublished prefix on failure.
+
+Changed Rust sources, including the standalone comparison and fuzz targets:
+
+- `crates/comparisons/tests/curves.rs`
+- `crates/hyperbrep/src/boolean_kernel.rs`
+- `crates/hyperbrep/src/boolean_kernel/witnesses.rs`
+- `crates/hyperbrep/src/construction.rs`
+- `crates/hyperbrep/src/construction/tests/publication.rs`
+- `crates/hyperbrep/src/topology/mod.rs`
+- `crates/hyperbrep/src/topology/profile.rs`
+- `crates/hypercircuit/src/layout/board_boundary.rs`
+- `crates/hypercurve/fuzz/fuzz_targets/hyperreal_representations.rs`
+- `crates/hypercurve/src/arc_bezier.rs`
+- `crates/hypercurve/src/bezier.rs`
+- `crates/hypercurve/src/bezier_fit/tests.rs`
+- `crates/hypercurve/src/bezier_moment.rs`
+- `crates/hypercurve/src/bezier_offset.rs`
+- `crates/hypercurve/src/bezier_offset/algebraic_chord.rs`
+- `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+- `crates/hypercurve/src/bezier_offset/conversion_tests/manual_offsets.rs`
+- `crates/hypercurve/src/bezier_offset/conversion_tests/pair_radial_replay.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/parallel_kernel.rs`
+- `crates/hypercurve/src/bezier_offset/parallel.rs`
+- `crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs`
+- `crates/hypercurve/src/bezier_offset/parallel_components.rs`
+- `crates/hypercurve/src/bezier_offset/parallel_pair_sets.rs`
+- `crates/hypercurve/src/bezier_offset/regression_tests.rs`
+- `crates/hypercurve/src/bezier_region/native_fragments.rs`
+- `crates/hypercurve/src/bezier_region/tests.rs`
+- `crates/hypercurve/src/bezier_split.rs`
+- `crates/hypercurve/src/curve.rs`
+- `crates/hypercurve/src/curve_corner_chain.rs`
+- `crates/hypercurve/src/curve_corner_cuts.rs`
+- `crates/hypercurve/src/curve_corner_domain.rs`
+- `crates/hypercurve/src/curve_fillet_centers.rs`
+- `crates/hypercurve/src/curve_intersection.rs`
+- `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+- `crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`
+- `crates/hypercurve/src/curve_region_boolean/regularization.rs`
+- `crates/hypercurve/src/curve_string.rs`
+- `crates/hypercurve/src/curve_subdivision/tests.rs`
+- `crates/hypercurve/src/curve_support.rs`
+- `crates/hypercurve/src/curve_support_intersection.rs`
+- `crates/hypercurve/src/finite_projection.rs`
+- `crates/hypercurve/src/fragment.rs`
+- `crates/hypercurve/src/intersect.rs`
+- `crates/hypercurve/src/interval_ranges/tests.rs`
+- `crates/hypercurve/src/lib.rs`
+- `crates/hypercurve/src/offset.rs`
+- `crates/hypercurve/src/parallel_kernel_tests.rs`
+- `crates/hypercurve/src/point.rs`
+- `crates/hypercurve/src/rational_bezier_general.rs`
+- `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs`
+- `crates/hypercurve/src/rational_bezier_general/intersections.rs`
+- `crates/hypercurve/src/rational_bezier_tests.rs`
+- `crates/hypercurve/src/region_pipeline_tests.rs`
+- `crates/hypercurve/src/segment.rs`
+- `crates/hypercurve/src/svg.rs`
+- `crates/hypercurve/src/svg/exact/graph/fidelity.rs`
+- `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs`
+- `crates/hypercurve/tests/hypercurve_curve_intersection.rs`
+- `crates/hypercurve/tests/hypercurve_geo_regressions.rs`
+- `crates/hypercurve/tests/hypercurve_rational_bezier.rs`
+- `crates/hypercurve/tests/line_constant_coordinates.rs`
+- `crates/hypercurve/tests/parallel_fidelity.rs`
+- `crates/hypercurve/tests/parameter_charts.rs`
+- `tests/downstream_exact_inputs.rs`
+- `tests/storage_failures.rs`
+
+The allocation regressions in `tests/storage_failures.rs` check
+typed operation and family where available, source reuse, retry,
+extrapolation and the single point allocation. The two policies
+retain 14 exact-rational multiplications, six exact polynomial
+evaluations, seven same-basis additions and zero approximation
+events on the projective and line fixture. Tests also
+cover denied and cancelled work, algebraic subdivision and signed
+derivative transport, four periodic charts, and the board projection
+at both endpoints, outside and inside the segment.
+
+Focused validation passed on the following overlapping scopes:
+
+- 156 Hypercurve tests in debug and release. Default and all-feature
+  selections each passed 89 Hypercurve and 11 Hyperbrep unit tests.
+  The release integration selection passed 195 tests. Five root
+  suites passed 95 tests each in debug and release. WASI passed 13.
+- Hypercircuit passed the projection regression and 75 board and
+  layout tests. All Hypercurve fuzz binaries compiled. Checked all
+  targets of Hyperdrc, Hyperbrep IO, Hyperpack and Hypergraphics.
+  The 8 enabled curve comparison tests passed. The two intentionally
+  ignored divergences failed separately as documented. CORE clamps
+  disk gaps at zero and permits singleton segments.
+- Formatting and scoped Clippy with warnings denied passed.
+  Cargo still reported unused manifest dependencies for
+  `doc-image-embed` and, in the restricted feature set, `hashbrown`.
+  Full CI was waived for this session. No toolchain change was needed.
+- Four guide tests, 31 doctests and the migration example passed.
+  Default and all-feature private field inventories checked
+  3,314 and 3,448 Hypercurve fields and 1,626 and 1,655 Hyperbrep
+  fields. Public and private link and derived-method checks passed
+  in both configurations. Inspected 42 rendered method entries. Built
+  private documentation for board layout, the fuzz target and the
+  curve comparison crate.
+- Expanded test inventories matched 4,862 documented registrations
+  in 13 binaries. JSON checks distinguish compiler-derived members
+  from authored items. The source scan found literal documentation
+  for 102,996 of 104,825 declarations. Resolved 1,826 external
+  modules through inner documentation and three README inclusions.
+  All 1,276 block-local declarations had literal documentation.
+  Rechecked 115 integration digests. Fourteen interval inventory
+  tests passed. Refreshed local candidate positions while retaining
+  3,526 historical and external rows. These inventories cannot
+  establish semantic review across all configurations.
+
+The [measurements](feature-tradeoffs.md#control-reversal-and-native-publication-29-december-2026)
+include two independent timing series per workload. The small chain
+cost about 0.6% more time and saved 208 requested bytes. Six cuts
+saved 416 requested bytes. Matched the parent on 26 exact SVG
+round trips, 48 cold dispatch rows, 108 chain trace rows, ten path
+records and two rational traces. Under each policy, compared all
+240 points, 480 triangles, six result records and 720 dispatch rows
+from the six cuts. These samples do not prove general closure.
+
+Rebuilt the [CORE reproducer](../../crates/comparisons/CORE_BUG_REPORT.md)
+at `e9b4e4af` with GCC 14.2 and temporary MPFR headers. All 44
+serial and eight quotient observations matched the archived outputs.
+The separate leak, termination, timeout and compiler probes were
+checked against the archive. No new upstream defect was inferred.
+
+**Open allocation failures.** The separate `remaining.rs` probes
+still abort on the first 104-byte request for `-Real::one()`.
+After warming that value, cubic parallel reversal aborts on
+288- and 88-byte owners and initial line wrapping through
+`Curve2::from` aborts on 120- and 552-byte owners. Skipping
+those requests allows the controls to finish. Keep these distinct
+from reversal of an already published native curve. Earlier scalar
+failures in knot insertion and subdivision also remain open.
+
+Local evidence branch `rustdoc-control-reversal-20261229` at
+`fe42862442df6a54543a1d03a6b414f8f9fe29c0` retains `docs/evidence/2026-12-29-control-reversal`
+(258 files, 1,057,605 bytes, digest `947f735833e5c84653a4f735a24798e67ceaf1ce613cbf9dc96ab441503dcabc`).

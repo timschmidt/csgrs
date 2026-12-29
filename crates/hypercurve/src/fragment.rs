@@ -277,7 +277,7 @@ fn split_marker_matches_source_segment(
 ) -> CurveResult<Classification<()>> {
     match source_segment {
         Segment2::Line(line) => {
-            let expected = line.point_at(marker.param.clone());
+            let expected = line.point_at(marker.param.clone())?;
             let distance = marker.point.distance_squared(&expected);
             match point_distance_is_zero(&distance, &marker.point, &expected, policy) {
                 Some(true) => Ok(Classification::Decided(())),

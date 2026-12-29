@@ -98,7 +98,7 @@ fn circles_preserve_exact_line_fit_across_active_images() {
                     assert!(curve.retained_circular_conic().is_some());
                     for reversed in [false, true] {
                         let active = if reversed {
-                            curve.reversed()
+                            curve.reversed().unwrap()
                         } else {
                             curve.clone()
                         };
@@ -256,7 +256,7 @@ fn mixed_weights_and_singular_circle_charts_keep_typed_declines() {
                 Classification::Uncertain(UncertaintyReason::Unsupported)
             );
             assert_eq!(
-                fit(&curve.reversed(), &policy),
+                fit(&curve.reversed().unwrap(), &policy),
                 Classification::Uncertain(UncertaintyReason::Unsupported)
             );
         }
@@ -346,7 +346,7 @@ fn native_arc_producers_preserve_nonconstant_tiny_circle_images() {
                         Classification::Decided(BezierLineImageFitRelation::NotLine)
                     ));
                     assert!(matches!(
-                        fit(&curve.reversed(), &policy),
+                        fit(&curve.reversed().unwrap(), &policy),
                         Classification::Decided(BezierLineImageFitRelation::NotLine)
                     ));
                 }

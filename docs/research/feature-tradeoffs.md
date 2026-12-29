@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Control reversal and native publication (29 December 2026)
+
+Keep [checked reversal and line evaluation](rustdoc-audit.md#control-reversal-and-native-publication-29-december-2026).
+Refusing storage for a control row, point or final native owner used
+to abort the process. Returning the failure lets a caller retry.
+Line evaluation now assembles constant and varying coordinates before
+allocating the point. Revisit the remaining scalar, parallel and
+initial native allocations as their owners become fallible.
+
+On x86-64 Linux, a release probe elevated a weighted quadratic, reversed
+and split it, checked affine controls and weights, and compared a line
+midpoint with the quadratic lift. Against `8c1c924a7`, each of 40 runs
+saved two requests and 208 bytes. The first strict run went from
+54,244 to 54,036 requested bytes, steady runs from 33,508 to 33,300.
+Peak and post-drop live bytes matched in every pair. In two series of
+80 alternating pairs of 20 chains, median paired times increased by
+0.564% and 0.623% under strict policy and 0.602% and 0.561% under
+`APPROXIMATE_512`. Retain the refusal checks and monitor this cost.
+
+The six-cut fixture went from 15,482 to 15,478 requests and 3,263,523
+to 3,263,107 requested bytes. Median paired times fell 2.504% and
+2.662% over two series of 120 pairs. Both policies preserved the
+recorded geometry, certainty and dispatch counts. Development text
+shrank by 2,832 bytes for six cuts, 3,404 for the timed chain and
+3,420 for the live allocation probe. Concurrent host work limits
+timing interpretation. Shipped size, RSS and stack were unmeasured.
+
 ### Affine control views and Bernstein weights (29 December 2026)
 
 Keep [typed affine projection and direct Bernstein weight iteration](rustdoc-audit.md#affine-control-views-and-bernstein-weights-29-december-2026).

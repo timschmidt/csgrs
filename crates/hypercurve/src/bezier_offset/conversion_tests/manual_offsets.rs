@@ -353,7 +353,8 @@ pub(super) fn nonendpoint_rational_mapped_cap() {
     let reversed_left_parallel = left_gauged
         .parallel_left(Real::from(-1_i8))
         .unwrap()
-        .reversed();
+        .reversed()
+        .unwrap();
     assert!(
         reversed_left_parallel
             .data

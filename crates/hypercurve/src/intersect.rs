@@ -1851,7 +1851,7 @@ fn intersect_collinear(
     match compare_reals(&overlap_start, &overlap_end, policy) {
         Some(Ordering::Greater) => Ok(LineLineIntersection::None),
         Some(Ordering::Equal) => {
-            let point = a.point_at(overlap_start.clone());
+            let point = a.point_at(overlap_start.clone())?;
             let b_param = parameter_on_line(b, &point, policy)?;
             Ok(LineLineIntersection::Point {
                 point,
@@ -1861,8 +1861,8 @@ fn intersect_collinear(
             })
         }
         Some(Ordering::Less) => {
-            let start_point = a.point_at(overlap_start.clone());
-            let end_point = a.point_at(overlap_end.clone());
+            let start_point = a.point_at(overlap_start.clone())?;
+            let end_point = a.point_at(overlap_end.clone())?;
             let b_start = parameter_on_line(b, &start_point, policy)?;
             let b_end = parameter_on_line(b, &end_point, policy)?;
             let segment = LineSeg2::try_new(start_point, end_point)?;
@@ -2763,7 +2763,7 @@ fn line_point_at_for_policy(
         .exact_rational_normal_form()
         .map(Real::new)
         .unwrap_or_else(|| line_param.clone());
-    Ok(line.point_at(parameter))
+    line.point_at(parameter)
 }
 
 /// Exercise segment intersection, domain rejection and certified endpoint reuse alongside
@@ -2857,7 +2857,7 @@ mod tests {
                 let result = crate::policy::resolve_certified_operation(&policy, |policy| {
                     line_arc_hit_candidate(
                         &arc,
-                        line.point_at(parameter.clone()),
+                        line.point_at(parameter.clone()).unwrap(),
                         parameter,
                         IntersectionKind::Crossing,
                         policy,

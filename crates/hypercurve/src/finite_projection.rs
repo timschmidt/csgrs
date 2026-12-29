@@ -996,7 +996,7 @@ fn project_curve_region_loop_to_curve_path(
                 else {
                     return Ok(None);
                 };
-                Piece::Bezier(if *reversed { curve.reversed() } else { curve })
+                Piece::Bezier(if *reversed { curve.reversed()? } else { curve })
             }
             BezierSplitFragment2::AlgebraicChord(chord) => match chord.exact_line() {
                 Some(line) => Piece::Line(line),
@@ -1263,7 +1263,7 @@ fn append_curve_fragment_samples(
             let subcurve =
                 require_projection(finite_display_subcurve(source, &start, &end, policy)?)?;
             let subcurve = if *reversed {
-                subcurve.reversed()
+                subcurve.reversed()?
             } else {
                 subcurve
             };

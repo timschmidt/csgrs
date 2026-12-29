@@ -98,7 +98,7 @@ fn independent_quadratic_tail_overlap_retains_one_exact_interval() {
         .unwrap();
         for reversed in [false, true] {
             let tail = if reversed {
-                tail.reversed()
+                tail.reversed().unwrap()
             } else {
                 tail.clone()
             };
@@ -338,7 +338,7 @@ fn general_rational_contacts_recognize_projective_scale_and_reversal() {
             ParamRange::new(r!(0), r!(1)),
         ),
         (
-            curve.reversed(),
+            curve.reversed().unwrap(),
             CurveOverlapOrientation2::Reversed,
             ParamRange::new(r!(1), r!(0)),
         ),
@@ -839,7 +839,7 @@ fn rational_resultant_replays_identical_and_reversed_full_image_overlap() {
         &ParamRange::new(Real::zero(), Real::one())
     );
     let RationalBezierIntersectionContacts2::Overlap(overlap) = curve
-        .intersection_contacts(&curve.reversed(), &policy)
+        .intersection_contacts(&curve.reversed().unwrap(), &policy)
         .unwrap()
     else {
         panic!("reversed curve did not retain certified overlap");
@@ -883,7 +883,7 @@ fn projectively_reparameterized_rational_quadratic_certifies_shared_conic() {
     assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Same);
 
     let RationalBezierIntersectionContacts2::Overlap(reversed) = first
-        .intersection_contacts(&second.reversed(), &CurveContext::STRICT)
+        .intersection_contacts(&second.reversed().unwrap(), &CurveContext::STRICT)
         .unwrap()
     else {
         panic!("reversed projective conic did not retain overlap");
@@ -999,7 +999,7 @@ fn rational_resultant_certifies_exact_partial_nonlinear_overlap_ranges() {
         &ParamRange::new(Real::zero(), r!(3 / 4))
     );
 
-    let reversed = second.reversed();
+    let reversed = second.reversed().unwrap();
     let RationalBezierIntersectionContacts2::Overlap(overlap) =
         first.intersection_contacts(&reversed, &policy).unwrap()
     else {

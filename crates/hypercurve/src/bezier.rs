@@ -266,7 +266,7 @@ impl QuadraticBezier2 {
         >,
     ) -> CurveResult<Self> {
         let half = (Real::one() / Real::from(2_i8)).expect("two is a nonzero exact denominator");
-        let control = line.point_at(half);
+        let control = line.point_at(half)?;
         Ok(Self {
             start: line.start().clone(),
             control,
@@ -1116,7 +1116,7 @@ mod reversal_tests {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for (curve, first, last, delta) in [
                 (parallel.clone(), &start, &end, 6),
-                (parallel.reversed(), &end, &start, -6),
+                (parallel.reversed().unwrap(), &end, &start, -6),
             ] {
                 let Classification::Decided(Some(rational)) =
                     curve.exact_rational_parallel_component(&policy).unwrap()

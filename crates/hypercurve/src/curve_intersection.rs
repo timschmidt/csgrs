@@ -4632,7 +4632,7 @@ mod native_dispatch_tests {
     #[test]
     fn rational_pair_table_refuses_work_before_retaining_a_map() {
         let a = crate::test_support::weighted_cubic();
-        let b = a.reversed();
+        let b = a.reversed().unwrap();
         let first = Curve2::from(a.clone());
         let second = Curve2::from(b.clone());
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

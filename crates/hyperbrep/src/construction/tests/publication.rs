@@ -1136,3 +1136,33 @@ fn lift_refused_affine_projection() {
         }
     }
 }
+
+/// A periodic quadratic needs a complete row of four native charts before
+/// the revolution can use it. Refusal must leave the periodic profile intact.
+#[test]
+fn periodic_profile_publication_retry() {
+    let controls = [(3, 0), (5, 0), (5, 2), (3, 2)]
+        .map(|(x, y)| CurvePoint2::new(r(x), r(y)))
+        .to_vec();
+    let curve =
+        Curve2::try_periodic_polynomial_bspline(2, controls, (0..=4).map(r).collect()).unwrap();
+    let path = CurvePath2::try_new(vec![curve]).unwrap();
+    let run =
+        || partition_periodic_curve_path(&path, ConstructionError::UnsupportedRevolutionProfile);
+    assert_eq!(
+        with_refused_reservation::<Curve2, _>(0, run).unwrap_err(),
+        ConstructionError::Build(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    );
+    assert!(path.curves()[0].is_periodic());
+    let result = run().unwrap();
+    assert_eq!(result.curves().len(), 4);
+    assert!(result.curves().iter().all(|c| !c.is_periodic()));
+    for i in 0..4 {
+        assert_eq!(
+            result.curves()[i].end(),
+            result.curves()[(i + 1) % 4].start()
+        );
+    }
+}

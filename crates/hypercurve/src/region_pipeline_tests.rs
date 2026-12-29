@@ -370,6 +370,7 @@ fn exact_conic_splits_and_reversal_retain_denominator_and_area_facts() {
         reversed_area += decided(
             curve
                 .reversed()
+                .unwrap()
                 .signed_area_contribution(&policy())
                 .unwrap(),
         )

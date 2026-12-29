@@ -1149,7 +1149,7 @@ pub(super) fn structural_parallel_overlap(
             Real::one(),
         )));
     }
-    if first.source() == &second.source().reversed()
+    if first.source().is_reversal_of(second.source())
         && matches!(
             compare_reals(first.distance(), &-second.distance().clone(), policy),
             Some(std::cmp::Ordering::Equal)

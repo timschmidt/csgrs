@@ -74,12 +74,7 @@ pub(crate) fn check_native_loop(profile: &CurvePath2) -> Result<NativeLoopCheck,
             return Ok(NativeLoopCheck::Unsupported);
         }
     }
-    let curves = crate::reservation::geometry_table(
-        fragments
-            .iter()
-            .cloned()
-            .map(|fragment| fragment.into_curve()),
-    )?;
+    let curves = publish_native_spans(fragments)?;
     for first_index in 0..curves.len() {
         for second_index in first_index + 1..curves.len() {
             let result = curves[first_index]
@@ -153,4 +148,17 @@ pub(crate) fn positive_radius(curve: &Curve2) -> Result<bool, GeometryError> {
     Ok(hits.contacts().is_empty()
         && hits.overlaps().is_empty()
         && hits.parameter_components().is_empty())
+}
+
+/// Publish every prepared span in traversal order. Reserve the complete
+/// row first. If a curve owner is refused, release the prefix and keep
+/// Hypercurve's operation, family and storage diagnosis.
+pub(crate) fn publish_native_spans(
+    fragments: &[hypercurve::NativeBezierFragment2],
+) -> Result<Vec<Curve2>, GeometryError> {
+    let mut curves = crate::reservation::reserved_geometry_buffer(fragments.len())?;
+    for fragment in fragments {
+        curves.push(fragment.clone().into_curve()?);
+    }
+    Ok(curves)
 }

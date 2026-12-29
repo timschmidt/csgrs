@@ -6068,7 +6068,7 @@ pub(super) fn structural_parallel_source_parameter_component(
         )
         .map(Some);
     }
-    if first.source() == &second.source().reversed() {
+    if first.source().is_reversal_of(second.source()) {
         return bivariate_rows([&[Real::from(-1_i8), Real::one()][..], &[Real::one()]].into_iter())
             .map(Some);
     }

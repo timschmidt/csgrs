@@ -857,10 +857,16 @@ impl CurveGeometry2 {
 }
 
 impl Curve2 {
-    /// Wraps exact geometry in a clone-shared carrier.
+    /// Wrap exact geometry in a clone-shared carrier. Initial allocation
+    /// of the native chart and curve uses infallible storage.
     pub fn new(geometry: CurveGeometry2) -> Self {
         let root = Shared::new(CurveParameterLineageRoot2::for_geometry(&geometry));
-        Self::from_geometry_with_lineage(geometry, CurveParameterLineage2::new(root))
+        Self {
+            data: Shared::new(CurveData2::new(
+                CurveCarrier2::Native(geometry),
+                Some(CurveParameterLineage2::new(root)),
+            )),
+        }
     }
 
     /// Promote one native span inside a fallible import. Reserve the
@@ -868,13 +874,7 @@ impl Curve2 {
     /// owner cannot leave a curve without its parameter evidence.
     pub(crate) fn promote_native(geometry: CurveGeometry2) -> crate::CurveResult<Self> {
         let root = crate::storage::share(CurveParameterLineageRoot2::for_geometry(&geometry))?;
-        let data = CurveData2::new(
-            CurveCarrier2::Native(geometry),
-            Some(CurveParameterLineage2::new(root)),
-        );
-        Ok(Self {
-            data: crate::storage::share(data)?,
-        })
+        Self::from_geometry_with_lineage(geometry, CurveParameterLineage2::new(root))
     }
 
     /// Construct the finite segment traversed from `start` to `end`. The chord
@@ -1376,7 +1376,8 @@ impl Curve2 {
     /// Returns the same exact curve image with traversal direction reversed.
     /// A polynomial branch shares its chart and map history. If the new
     /// branch box or curve owner cannot be allocated, reversal is blocked.
-    /// Retained curves reserve their fragment and lazy projection slots
+    /// A native reversal needs a fresh curve owner. Retained curves
+    /// reserve their fragment and lazy projection slots
     /// before publication. Refusing this storage blocks reversal and leaves
     /// the original curve usable.
     ///
@@ -1469,7 +1470,7 @@ impl Curve2 {
                 )
             }
             Some(CurveGeometry2::RationalBezier(curve)) => {
-                CurveGeometry2::RationalBezier(curve.reversed())
+                CurveGeometry2::RationalBezier(curve.reversed()?)
             }
             Some(CurveGeometry2::PolynomialBSpline(curve)) => {
                 CurveGeometry2::PolynomialBSpline(curve.reversed_raw(policy)?)
@@ -1479,14 +1480,15 @@ impl Curve2 {
             }
             None => unreachable!("retained reversal handled above"),
         };
-        Ok(Self::from_geometry_with_lineage(
+        Self::from_geometry_with_lineage(
             geometry,
             self.data
                 .lineage
                 .as_ref()
                 .expect("native lineage")
                 .reversed(),
-        ))
+        )
+        .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Reversal, self.family(), cause))
     }
 
     /// Applies an exact planar similarity while preserving curve family and source.
@@ -1496,7 +1498,8 @@ impl Curve2 {
     /// is discarded. Failure to map a retained contact fails the transform.
     /// A selected graph shares its existing rational maps and requires
     /// fresh storage for both endpoint images, the transformed branch
-    /// and its curve owner. A refusal blocks the entire transform.
+    /// and its curve owner. A native image also needs a new curve owner.
+    /// A refusal blocks the entire transform.
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1594,14 +1597,15 @@ impl Curve2 {
             }
             None => unreachable!("retained transformation handled above"),
         };
-        Ok(Self::from_geometry_with_lineage(
+        Self::from_geometry_with_lineage(
             geometry,
             self.data
                 .lineage
                 .as_ref()
                 .expect("native lineage")
                 .transformed(transform),
-        ))
+        )
+        .map_err(|cause| self.transform_error(cause))
     }
 
     /// Splits this curve exactly at a strict interior public parameter.
@@ -1613,7 +1617,7 @@ impl Curve2 {
     /// result's [`Self::parameter_domain`] before evaluating it.
     ///
     /// At a discontinuous spline knot, each piece keeps its own one-sided
-    /// endpoint.
+    /// endpoint. Refusing either native curve owner blocks both pieces.
     #[inline(always)]
     pub fn split_at(&self, parameter: CurveParameter2) -> crate::ExactCurveResult<(Self, Self)> {
         self.split_at_with_policy(parameter, &crate::policy::principal_context())
@@ -1658,11 +1662,13 @@ impl Curve2 {
                     Self::from_geometry_with_lineage(
                         CurveGeometry2::PolynomialBSpline(left),
                         left_lineage,
-                    ),
+                    )
+                    .map_err(|cause| self.subdivision_error(cause))?,
                     Self::from_geometry_with_lineage(
                         CurveGeometry2::PolynomialBSpline(right),
                         right_lineage,
-                    ),
+                    )
+                    .map_err(|cause| self.subdivision_error(cause))?,
                 ))
             }
             Some(CurveGeometry2::Nurbs(curve)) => {
@@ -1670,8 +1676,10 @@ impl Curve2 {
                 let left_lineage = self.lineage_subrange(domain.start(), &parameter)?;
                 let right_lineage = self.lineage_subrange(&parameter, domain.end())?;
                 Ok((
-                    Self::from_geometry_with_lineage(CurveGeometry2::Nurbs(left), left_lineage),
-                    Self::from_geometry_with_lineage(CurveGeometry2::Nurbs(right), right_lineage),
+                    Self::from_geometry_with_lineage(CurveGeometry2::Nurbs(left), left_lineage)
+                        .map_err(|cause| self.subdivision_error(cause))?,
+                    Self::from_geometry_with_lineage(CurveGeometry2::Nurbs(right), right_lineage)
+                        .map_err(|cause| self.subdivision_error(cause))?,
                 ))
             }
             _ => Ok((
@@ -1687,7 +1695,8 @@ impl Curve2 {
     /// ranges preserve the original source chart, curve family and endpoint
     /// evidence across all covered arc or spline spans. Traversal direction
     /// is unchanged. Native scalar ranges use `[0, 1]` result domains except
-    /// for splines, which retain the authored knot interval.
+    /// for splines, which retain the authored knot interval. A refused
+    /// native curve owner blocks a proper restriction.
     #[inline(always)]
     pub fn subcurve(
         &self,
@@ -1760,8 +1769,12 @@ impl Curve2 {
             Some(CurveGeometry2::Line(curve)) => CurveGeometry2::Line(
                 curve
                     .fragment_between_with_certified_direction(
-                        curve.point_at(start),
-                        curve.point_at(end),
+                        curve
+                            .point_at(start)
+                            .map_err(|cause| self.subdivision_error(cause))?,
+                        curve
+                            .point_at(end)
+                            .map_err(|cause| self.subdivision_error(cause))?,
                         false,
                     )
                     .map_err(|cause| self.subdivision_error(cause))?,
@@ -1842,20 +1855,22 @@ impl Curve2 {
                     .map_err(|error| remap_operation(error, CurveOperation2::Subdivision))?,
             ),
         };
-        Ok(Self::from_geometry_with_lineage(geometry, lineage))
+        Self::from_geometry_with_lineage(geometry, lineage)
+            .map_err(|cause| self.subdivision_error(cause))
     }
 
-    /// Publish native geometry with its established parameter correspondence and fresh caches.
+    /// Publish geometry with its established parameter correspondence and
+    /// fresh caches. A refused owner drops the unpublished geometry and
+    /// lineage together. Existing handles keep their own source proofs.
     fn from_geometry_with_lineage(
         geometry: CurveGeometry2,
         lineage: CurveParameterLineage2,
-    ) -> Self {
-        Self {
-            data: Shared::new(CurveData2::new(
-                CurveCarrier2::Native(geometry),
-                Some(lineage),
-            )),
-        }
+    ) -> crate::CurveResult<Self> {
+        crate::storage::share(CurveData2::new(
+            CurveCarrier2::Native(geometry),
+            Some(lineage),
+        ))
+        .map(|data| Self { data })
     }
 
     /// Transport two native parameters into the root chart and retain the restriction for fidelity replay.
@@ -2063,7 +2078,15 @@ impl Curve2 {
                     return Ok(endpoint);
                 }
                 match geometry {
-                    CurveGeometry2::Line(curve) => Ok(curve.point_at(parameter.clone())),
+                    CurveGeometry2::Line(curve) => {
+                        curve.point_at(parameter.clone()).map_err(|cause| {
+                            ExactCurveError::invalid(
+                                CurveOperation2::Evaluation,
+                                CurveFamily2::Line,
+                                cause,
+                            )
+                        })
+                    }
                     CurveGeometry2::CircularArc(_) => {
                         let fragments = match self.native_bezier_fragments_raw(policy)? {
                             Classification::Decided(fragments) => fragments,
@@ -4195,8 +4218,16 @@ impl NativeBezierFragment2 {
     /// The result preserves the span's native geometry and original parameter
     /// lineage. It shares the control net and root certificates, without
     /// reconstructing a spline or retaining its former owner.
-    pub fn into_curve(self) -> Curve2 {
-        Curve2::from_geometry_with_lineage(CurveGeometry2::from_bezier(self.curve), self.lineage)
+    /// A refused owner or stopped work scope blocks construction. Keep a
+    /// clone of the prepared span if the caller needs to retry.
+    pub fn into_curve(self) -> ExactCurveResult<Curve2> {
+        let geometry = CurveGeometry2::from_bezier(self.curve);
+        let family = geometry.family();
+        curve_operation_with_work(CurveOperation2::Construction, Some(family), || {
+            Curve2::from_geometry_with_lineage(geometry, self.lineage).map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Construction, family, cause)
+            })
+        })
     }
 }
 
@@ -6793,6 +6824,80 @@ mod tests {
         }
     }
 
+    /// Cancellation at the final owner must suppress publication, even
+    /// for a span whose chart and control net are already available.
+    #[test]
+    fn native_publication_cancellation_and_retry() {
+        use crate::storage::interrupt_owner;
+        use crate::test_support::{after_denial, point as p, weighted_cubic};
+        use crate::{CurveOperation2::*, UncertaintyReason::BudgetExhausted};
+        let line = LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap();
+        let rational = weighted_cubic();
+        let curve = Curve2::from(rational.clone());
+        let span = &curve.native_bezier_fragments().unwrap()[0];
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            for operation in [Construction, Reversal] {
+                let run = || {
+                    if operation == Construction {
+                        span.clone().into_curve()
+                    } else {
+                        curve.reversed()
+                    }
+                };
+                let token = crate::CancellationToken::new();
+                let attempt = crate::evaluate_with_cancellable_budget(
+                    policy,
+                    crate::WorkBudget::UNLIMITED,
+                    &token,
+                    || {
+                        let result = interrupt_owner::<CurveData2, _>(0, Some(token.clone()), run);
+                        assert_eq!(
+                            result.unwrap_err(),
+                            ExactCurveError::blocked(
+                                operation,
+                                CurveFamily2::RationalBezier,
+                                BudgetExhausted
+                            )
+                        );
+                    },
+                );
+                assert_eq!(
+                    attempt.result.unwrap_err().kind(),
+                    crate::WorkKind::Cancellation
+                );
+                let retry = crate::evaluate_under(policy, run)
+                    .certified()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    retry.start(),
+                    if operation == Construction {
+                        curve.start()
+                    } else {
+                        curve.end()
+                    }
+                );
+            }
+        }
+        after_denial(|| {
+            assert_eq!(
+                rational.reversed().unwrap_err(),
+                ExactCurveError::blocked(Reversal, CurveFamily2::RationalBezier, BudgetExhausted)
+            );
+            assert_eq!(
+                line.point_at(r!(1 / 2)),
+                Err(crate::CurveError::UncertainFiniteCurveProjection {
+                    reason: BudgetExhausted
+                })
+            );
+        });
+        assert_eq!(rational.reversed().unwrap().end(), rational.start());
+        assert_eq!(line.point_at(r!(1 / 2)).unwrap(), p(2, 0));
+    }
+
     /// Endpoint reuse, full restrictions and represented arithmetic must
     /// observe denied work just like warm promotion and derivative caches.
     #[test]
@@ -7039,8 +7144,8 @@ mod tests {
             let Some(CurveGeometry2::Line(image)) = result.geometry() else {
                 panic!("a native line subcurve");
             };
-            assert_eq!(image.start(), &line.point_at(start.clone()));
-            assert_eq!(image.end(), &line.point_at(end.clone()));
+            assert_eq!(image.start(), &line.point_at(start.clone()).unwrap());
+            assert_eq!(image.end(), &line.point_at(end.clone()).unwrap());
             assert!(image.shares_support_line(&offset));
             assert_eq!(
                 image.retained_offset_relation(&other, &policy),

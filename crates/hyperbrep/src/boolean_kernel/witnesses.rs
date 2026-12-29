@@ -180,7 +180,10 @@ pub(super) fn face_interior_parameter_witnesses(
                 .parameter_range()
                 .and_then(|range| range.interior_scalar())
                 .map_err(GeometryError::from)?;
-            consider(line.point_at(t), &mut witnesses)?;
+            consider(
+                line.point_at(t).map_err(GeometryError::from)?,
+                &mut witnesses,
+            )?;
             if witnesses.len() == 8 {
                 break;
             }

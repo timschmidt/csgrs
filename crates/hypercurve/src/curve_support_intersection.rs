@@ -2355,7 +2355,7 @@ fn self_span_pair_count(count: usize, family: CurveFamily2) -> ExactCurveResult<
 #[test]
 fn prepared_lineage_refuses_work_before_retaining_a_map() {
     let a = crate::test_support::weighted_cubic();
-    let b = a.reversed();
+    let b = a.reversed().unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let first = spans(&Curve2::from(a.clone()), &policy)
             .unwrap()
@@ -4489,7 +4489,7 @@ mod analytic_dispatch_tests {
             for reverse_source in [false, true] {
                 let second = curve(
                     if reverse_source {
-                        second.reversed()
+                        second.reversed().unwrap()
                     } else {
                         second.clone()
                     },
@@ -5735,7 +5735,7 @@ mod analytic_dispatch_tests {
                 let reversed_source =
                     Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(
                         BezierParallelFragment2::from_certified_range(
-                            parallel.reversed(),
+                            parallel.reversed().unwrap(),
                             BezierParameterRange2::from_exact(Real::zero(), q(1, 2)),
                             false,
                         ),

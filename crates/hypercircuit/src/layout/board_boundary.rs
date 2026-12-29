@@ -890,7 +890,9 @@ fn line_arc_distance_squared(
     }
 }
 
-/// Clamp the dot-product projection to a nondegenerate closed segment, retaining division failure or undecided ordering.
+/// Clamp the dot-product projection to a nondegenerate closed segment.
+/// Keep ordering, storage and work refusals visible to the clearance search.
+/// Division and other construction errors retain their underlying cause.
 fn closest_point_on_line_segment(
     point: &CurvePoint2,
     line: &LineSeg2,
@@ -916,7 +918,19 @@ fn closest_point_on_line_segment(
                     source: error,
                 }
             })?;
-            Ok(Classification::Decided(line.point_at(parameter)))
+            match line.point_at(parameter) {
+                Ok(point) => Ok(Classification::Decided(point)),
+                Err(hypercurve::CurveError::StorageUnavailable) => Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                )),
+                Err(hypercurve::CurveError::UncertainFiniteCurveProjection { reason }) => {
+                    Ok(Classification::Uncertain(reason))
+                }
+                Err(source) => Err(BoardBoundaryGeometryError::Primitive {
+                    context: "line projection point failed".into(),
+                    source,
+                }),
+            }
         }
         _ => Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
     }
@@ -1090,5 +1104,33 @@ impl BoardOutline {
             contour_paths,
             exterior_bounds: Some(exterior_bounds),
         })
+    }
+}
+
+/// Interior projection must preserve a refused work scope and retry exactly.
+/// Exterior projections use the nearest endpoint on the closed segment.
+#[test]
+fn board_line_projection_retains_work_refusal_and_retries() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    let line = LineSeg2::try_new(
+        CurvePoint2::from_values(0, 1),
+        CurvePoint2::from_values(4, 1),
+    )
+    .unwrap();
+    let point = CurvePoint2::from_values(2, 4);
+    let denied = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        assert_eq!(
+            closest_point_on_line_segment(&point, &line).unwrap(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    for (x, expected) in [(-1, 0), (0, 0), (2, 2), (4, 4), (5, 4)] {
+        assert_eq!(
+            closest_point_on_line_segment(&CurvePoint2::from_values(x, 4), &line).unwrap(),
+            Classification::Decided(CurvePoint2::from_values(expected, 1))
+        );
     }
 }

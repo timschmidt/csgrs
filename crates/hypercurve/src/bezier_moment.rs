@@ -3681,6 +3681,7 @@ mod tests {
                 assert_eq!(measure(), Ok(Some(moments)));
                 let reverse = full
                     .reversed()
+                    .unwrap()
                     .area_moments_contribution()
                     .unwrap()
                     .unwrap();

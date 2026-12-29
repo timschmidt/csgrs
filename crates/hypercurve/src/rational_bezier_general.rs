@@ -1669,13 +1669,16 @@ impl PartialEq for RationalBezier2 {
     }
 }
 
-/// Copy the affine controls or weights of a fixed-degree span in Bernstein
-/// order. Reserve the entire row before cloning any of its entries.
-fn copy_control_row<T: Clone, const N: usize>(entries: [&T; N]) -> CurveResult<Vec<T>> {
-    let Classification::Decided(mut row) = crate::storage::workspace(N) else {
+/// Copy a complete control or weight row in the supplied traversal order.
+/// Reserve all slots before cloning the first entry.
+fn copy_control_row<'a, T: Clone + 'a>(
+    entries: impl IntoIterator<Item = &'a T, IntoIter: ExactSizeIterator>,
+) -> CurveResult<Vec<T>> {
+    let entries = entries.into_iter();
+    let Classification::Decided(mut row) = crate::storage::workspace(entries.len()) else {
         return Err(CurveError::StorageUnavailable);
     };
-    row.extend(entries.into_iter().cloned());
+    row.extend(entries.cloned());
     Ok(row)
 }
 
@@ -1953,9 +1956,11 @@ impl RationalBezier2 {
                     (Real::one() / Real::from(2_i8)).expect("two is a nonzero exact denominator");
                 // All weights are one, so the middle numerators are affine.
                 let middle = &self.homogeneous_controls()[1];
-                line.point_at(half)
-                    .matches_coordinates(middle.x(), middle.y())
-                    .then_some(line)
+                Point2::coordinates_match(
+                    [middle.x(), middle.y()],
+                    line.coordinates_at(half).each_ref(),
+                )
+                .then_some(line)
             }
             _ => None,
         }
@@ -3740,25 +3745,42 @@ impl RationalBezier2 {
         Ok(image)
     }
 
-    /// Reverse the control net and root interval, sharing the source proofs.
-    /// The new span and its control rows use infallible allocation.
-    pub fn reversed(&self) -> Self {
-        let data = RationalBezierData::new(
-            self.homogeneous_controls().iter().rev().cloned().collect(),
-            [self.end().clone(), self.start().clone()],
-            self.data.lineage.reversed(),
-            self.data.exact_line_image.as_ref().map(LineSeg2::reversed),
-        );
-        let curve = Self {
-            data: Shared::new(data),
-        };
-        if let Some(points) = self.data.affine_control_points.get() {
-            let _ = curve
-                .data
-                .affine_control_points
-                .set(points.iter().rev().cloned().collect());
-        }
-        curve
+    /// Return the span at `1 − t`, reversing its homogeneous controls and
+    /// root interval while sharing the original source proofs. Reverse a
+    /// cached affine row with the span. A cold span needs no projection.
+    ///
+    /// A refused row or span owner blocks reversal with
+    /// [`UncertaintyReason::StorageUnavailable`]. A stopped work scope
+    /// also blocks publication. The source remains available for retry.
+    pub fn reversed(&self) -> ExactCurveResult<Self> {
+        self.reversed_controls().map_err(|cause| {
+            ExactCurveError::invalid(
+                CurveOperation2::Reversal,
+                CurveFamily2::RationalBezier,
+                cause,
+            )
+        })
+    }
+
+    /// Reverse the span for fragment and offset consumers that attach their
+    /// own operation and family to a low-level construction failure.
+    pub(crate) fn reversed_controls(&self) -> CurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            let curve = RationalBezierData::new(
+                copy_control_row(self.homogeneous_controls().iter().rev())?,
+                [self.end().clone(), self.start().clone()],
+                self.data.lineage.reversed(),
+                self.data.exact_line_image.as_ref().map(LineSeg2::reversed),
+            )
+            .share()?;
+            if let Some(points) = self.data.affine_control_points.get() {
+                let _ = curve
+                    .data
+                    .affine_control_points
+                    .set(copy_control_row(points.iter().rev())?);
+            }
+            Ok(curve)
+        })
     }
 
     /// Returns the exact homogeneous Bernstein controls.
@@ -8059,7 +8081,7 @@ mod tests {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for reversed in [false, true] {
                 let target = if reversed {
-                    elevated.reversed()
+                    elevated.reversed().unwrap()
                 } else {
                     elevated.clone()
                 };
@@ -8137,7 +8159,7 @@ mod tests {
     fn elevated_overlap_refuses_work_before_retaining_a_map() {
         use crate::test_support::{after_denial, decided, decided_ok, weighted_cubic};
         let first = weighted_cubic();
-        let second = first.elevated_to_degree(4).unwrap().reversed();
+        let second = first.elevated_to_degree(4).unwrap().reversed().unwrap();
         let a = BezierParameterRange2::from_exact(r!(0), r!(1));
         let b = a.reversed();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8193,7 +8215,7 @@ mod tests {
             {
                 for reversed in [false, true] {
                     let target = if reversed {
-                        target.reversed()
+                        target.reversed().unwrap()
                     } else {
                         target.clone()
                     };
@@ -8235,7 +8257,7 @@ mod tests {
     fn overlap_maps_preserve_work_refusal_and_retry() {
         use crate::test_support::{after_denial, weighted_cubic};
         let first = weighted_cubic();
-        let second = first.reversed();
+        let second = first.reversed().unwrap();
         let unit = BezierParameterRange2::from_exact(r!(0), r!(1));
         let p = BezierParameter2::Exact(r!(0));
         let cut = CurveParameter2::from(p.clone());
@@ -9050,7 +9072,7 @@ mod tests {
         use crate::CurveCertainty::Certified;
         use crate::test_support::weighted_cubic;
         let first = weighted_cubic();
-        let second = first.reversed();
+        let second = first.reversed().unwrap();
         let report = RationalBezierIntersectionContacts2::Incomplete {
             contacts: crate::test_support::decided(crate::storage::share_slice([])),
             candidates: CurveIntersectionCandidates2::Candidates {
@@ -9640,7 +9662,7 @@ mod tests {
                 .unwrap();
                 for reversed in [false, true] {
                     let second = if reversed {
-                        second.reversed()
+                        second.reversed().unwrap()
                     } else {
                         second.clone()
                     };
@@ -10284,7 +10306,7 @@ mod tests {
                         panic!("exact branch restriction");
                     };
                     let branch = if reverse_branch {
-                        branch.reversed()
+                        branch.reversed().unwrap()
                     } else {
                         branch
                     };
@@ -10355,7 +10377,7 @@ mod tests {
             else {
                 panic!("exact collapsed chart");
             };
-            for point in [point.clone(), point.reversed()] {
+            for point in [point.clone(), point.reversed().unwrap()] {
                 assert!(
                     matches!(
                         point.point_incidence(point.start(), &policy).unwrap(),
@@ -10634,7 +10656,7 @@ mod tests {
             assert_cubic_crossings(&first, &second, Same, &visits, &policy);
             assert_cubic_crossings(
                 &first,
-                &second.reversed(),
+                &second.reversed().unwrap(),
                 Reversed,
                 &visits.clone().map(|(t, u)| (t, Real::one() - u)),
                 &policy,
@@ -10657,9 +10679,14 @@ mod tests {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for (second, orientation, left, right) in [
                 (&first, Same, r!(3 / 4), r!(1 / 4)),
-                (&first.reversed(), Reversed, r!(1 / 4), r!(3 / 4)),
+                (&first.reversed().unwrap(), Reversed, r!(1 / 4), r!(3 / 4)),
                 (&projective, Same, r!(3 / 5), r!(1 / 7)),
-                (&projective.reversed(), Reversed, r!(2 / 5), r!(6 / 7)),
+                (
+                    &projective.reversed().unwrap(),
+                    Reversed,
+                    r!(2 / 5),
+                    r!(6 / 7),
+                ),
             ] {
                 assert_cubic_crossings(
                     &first,
@@ -10966,7 +10993,7 @@ mod tests {
                     };
                     for reversed in [false, true] {
                         let (candidate, expected) = if reversed {
-                            (authored.reversed(), source.reversed())
+                            (authored.reversed().unwrap(), source.reversed().unwrap())
                         } else {
                             (authored.clone(), source.clone())
                         };
@@ -12926,7 +12953,7 @@ mod tests {
                             );
                             for reversed_curve in [false, true] {
                                 let curve = if reversed_curve {
-                                    source.reversed()
+                                    source.reversed().unwrap()
                                 } else {
                                     source.clone()
                                 };

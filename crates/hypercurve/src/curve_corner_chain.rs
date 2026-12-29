@@ -684,23 +684,27 @@ impl<'a> CurveCornerChain2<'a> {
                 selected.end_point().clone(),
             )?
         };
-        let publish = |fragment: BezierSelectedFiberFragment2| {
-            if fragment.range().start().scalar() == Some(&Real::zero())
-                && fragment.range().end().scalar() == Some(&Real::one())
-            {
-                let curve = fragment.rational_curve().unwrap();
-                BezierSplitFragment2::Materialized {
-                    start: BezierParameter2::Exact(Real::zero()),
-                    end: BezierParameter2::Exact(Real::one()),
-                    curve: BezierSubcurve2::Rational(if fragment.is_reversed() {
-                        curve.reversed()
-                    } else {
-                        curve.clone()
-                    }),
-                }
-            } else {
-                BezierSplitFragment2::SelectedFiber(fragment)
-            }
+        let publish = |fragment: BezierSelectedFiberFragment2| -> ExactCurveResult<_> {
+            Ok(
+                if fragment.range().start().scalar() == Some(&Real::zero())
+                    && fragment.range().end().scalar() == Some(&Real::one())
+                {
+                    let curve = fragment.rational_curve().unwrap();
+                    BezierSplitFragment2::Materialized {
+                        start: BezierParameter2::Exact(Real::zero()),
+                        end: BezierParameter2::Exact(Real::one()),
+                        curve: BezierSubcurve2::Rational(if fragment.is_reversed() {
+                            curve
+                                .reversed()
+                                .map_err(|error| error.with_operation(operation))?
+                        } else {
+                            curve.clone()
+                        }),
+                    }
+                } else {
+                    BezierSplitFragment2::SelectedFiber(fragment)
+                },
+            )
         };
         let whole = if previous {
             index
@@ -711,11 +715,16 @@ impl<'a> CurveCornerChain2<'a> {
         let mut fragments = decided_corner(crate::storage::workspace(count), operation, family)?;
         if previous {
             fragments.extend_from_slice(source_fragments);
-            fragments.extend(cells[..index].iter().cloned().map(publish));
-            fragments.extend(partial.map(publish));
+            for fragment in cells[..index].iter().cloned().chain(partial) {
+                fragments.push(publish(fragment)?);
+            }
         } else {
-            fragments.extend(partial.map(publish));
-            fragments.extend(cells[index + 1..].iter().cloned().map(publish));
+            for fragment in partial
+                .into_iter()
+                .chain(cells[index + 1..].iter().cloned())
+            {
+                fragments.push(publish(fragment)?);
+            }
             fragments.extend_from_slice(source_fragments);
         }
         Ok(fragments)

@@ -3142,7 +3142,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             && !same_source
             && other.source().is_reversal_of(frame_parallel.source())
         {
-            let normalized = other.reversed();
+            let normalized = other.reversed()?;
             let normalized_range = CurveParameterRange2::new_validated(
                 range
                     .end()

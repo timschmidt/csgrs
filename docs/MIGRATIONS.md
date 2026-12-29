@@ -5,6 +5,44 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Fallible reversal, line evaluation and native spans (2026-12-29)
+
+Propagate the result of these Hypercurve operations before using the
+geometry. A failed allocation leaves the source usable for retry.
+
+| Call | Return type | What the caller receives |
+| --- | --- | --- |
+| `line.point_at(t)` on `LineSeg2` | `CurveResult<Point2>` | The affine point, including extrapolation outside `[0, 1]`. The point owner can fail to allocate. |
+| `bezier.reversed()` on `RationalBezier2` | `ExactCurveResult<RationalBezier2>` | Reversed homogeneous controls and the original source relation at `1 − t`. Refusal of either row or the span owner blocks reversal. |
+| `parallel.reversed()` on `BezierParallel2` | `CurveResult<BezierParallel2>` | The reversed source with negated signed distance. Errors from reversing controls or retained line evidence propagate. |
+| `span.into_curve()` on `NativeBezierFragment2` | `ExactCurveResult<Curve2>` | A unit-domain curve with the original parameter lineage. A refused curve owner blocks construction. Clone a borrowed span before consuming it. |
+
+`LineSeg2::reversed` still swaps traversal directly. For a bounded
+query, `Segment2::point_at` checks the unit interval. A zero interior
+weight needs no affine projection during rational reversal.
+
+```rust
+use hypercurve::{Curve2, LineSeg2, Point2, RationalBezier2, Real};
+
+let line = LineSeg2::try_new(Point2::from_values(0, 1), Point2::from_values(4, 1))?;
+let half = (Real::one() / Real::from(2))?;
+let midpoint = line.point_at(half.clone())?;
+let curve = RationalBezier2::try_new(
+    vec![line.start().clone(), midpoint.clone(), line.end().clone()],
+    vec![Real::one(); 3],
+)?;
+let reversed = curve.reversed()?;
+assert_eq!(reversed.start(), line.end());
+let native = Curve2::from(reversed);
+let span = native.native_bezier_fragments()?[0].clone().into_curve()?;
+assert_eq!(span.point_at(&half.into())?.coordinates(), Some(&midpoint));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+These changes cover the indicated storage requests. Initial native
+wrapping with `Curve2::new`, shared analytic parallel owners and
+some scalar arithmetic still use infallible allocation.
+
 ## Affine control points and Bernstein weights (2026-12-29)
 
 `RationalBezier2::affine_control_points()` and

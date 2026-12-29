@@ -2009,14 +2009,11 @@ impl BezierSubcurve2 {
         })
     }
 
-    /// Returns the same exact image with traversal direction reversed.
-    pub fn reversed(&self) -> Self {
-        match self {
-            Self::Quadratic(curve) => Self::Quadratic(
-                curve
-                    .reversed_with_retained_provenance()
-                    .expect("a retained exact line has distinct endpoints"),
-            ),
+    /// Reverse the control order and preserve directed support evidence.
+    /// A refused rational row, span or quadratic proof blocks publication.
+    pub fn reversed(&self) -> CurveResult<Self> {
+        Ok(match self {
+            Self::Quadratic(curve) => Self::Quadratic(curve.reversed_with_retained_provenance()?),
             Self::Cubic(curve) => Self::Cubic(CubicBezier2::new(
                 curve.end().clone(),
                 curve.control2().clone(),
@@ -2034,11 +2031,10 @@ impl BezierSubcurve2 {
                     curve.common_nonzero_weight_sign(&CurveContext::STRICT),
                     curve.retained_implicit_quadratic_conic().cloned(),
                     curve.retained_circular_conic().cloned(),
-                )
-                .expect("reversing a valid rational quadratic remains valid"),
+                )?,
             ),
-            Self::Rational(curve) => Self::Rational(curve.reversed()),
-        }
+            Self::Rational(curve) => Self::Rational(curve.reversed_controls()?),
+        })
     }
 }
 
@@ -2104,7 +2100,7 @@ impl BezierSplitFragment2 {
             Self::Materialized { start, end, curve } => Ok(Self::Materialized {
                 start: start.clone(),
                 end: end.clone(),
-                curve: curve.reversed(),
+                curve: curve.reversed()?,
             }),
             Self::RetainedBezier {
                 reversed,
@@ -2959,6 +2955,35 @@ fn validate_ordered_exact_range(
 mod line_split_provenance_tests {
     use super::*;
 
+    /// A materialized fragment must propagate a refused control row even
+    /// when the entire interval is retained. Retry on the same source.
+    #[test]
+    fn materialized_reversal_preserves_refusal() {
+        let source = crate::test_support::weighted_cubic();
+        let fragment = BezierSplitFragment2::Materialized {
+            curve: BezierSubcurve2::Rational(source.clone()),
+            start: BezierParameter2::Exact(Real::zero()),
+            end: BezierParameter2::Exact(Real::one()),
+        };
+        let reverse = || fragment.reversed();
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<crate::HomogeneousControl2, _>(4, reverse)
+                .unwrap_err(),
+            CurveError::StorageUnavailable
+        );
+        let image = reverse().unwrap();
+        let BezierSplitFragment2::Materialized {
+            curve: BezierSubcurve2::Rational(reversed),
+            ..
+        } = &image
+        else {
+            panic!("a reversed rational span")
+        };
+        assert_eq!(reversed.start(), source.end());
+        assert_eq!(reversed.source_parameter_range().start(), &Real::one());
+        assert_eq!(image.reversed().unwrap(), fragment);
+    }
+
     /// Verify contact ownership, endpoint incidence and directed tangent
     /// agreement on each split piece and its reversal.
     #[test]
@@ -3113,7 +3138,7 @@ mod line_split_provenance_tests {
                 || curve.split_at_exact(t.clone()),
             );
             let (left, right) = attempt.result.unwrap().certified().unwrap().unwrap();
-            let cut = offset.point_at(t.clone());
+            let cut = offset.point_at(t.clone()).unwrap();
             for (part_index, (part, scale, start, end)) in [
                 (left, t.clone(), offset.start().clone(), cut.clone()),
                 (right, Real::one() - &t, cut, offset.end().clone()),
@@ -3329,7 +3354,7 @@ mod finite_conic_split_regression {
                     left.subcurve_between_exact(&q(1, 4), &q(3, 4), &policy)
                         .unwrap(),
                 ),
-                left.reversed(),
+                left.reversed().unwrap(),
             ] {
                 let rational = RationalBezier2::try_from_subcurve(&part).unwrap();
                 assert!(

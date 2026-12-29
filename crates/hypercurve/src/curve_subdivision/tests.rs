@@ -113,7 +113,7 @@ fn native_span_publication_preserves_geometry_and_parameter_lineage() {
                     ));
                     let (start, end) = span.parameter_range();
                     let (start, end) = (start.clone(), end.clone());
-                    let curve = span.into_curve();
+                    let curve = span.into_curve().unwrap();
                     assert!(Shared::ptr_eq(
                         &curve.data.lineage.as_ref().unwrap().root,
                         &source_lineage.root
@@ -195,7 +195,7 @@ fn published_spline_span_lineage_keeps_each_radical_knot() {
     assert_eq!(spans.len(), 2);
     for (span, ends) in spans.iter().zip(knots.windows(2)) {
         assert_eq!(span.parameter_range(), (&ends[0], &ends[1]));
-        let curve = span.clone().into_curve();
+        let curve = span.clone().into_curve().unwrap();
         for (oriented, lo, hi) in [
             (curve.clone(), &ends[0], &ends[1]),
             (curve.reversed().unwrap(), &ends[1], &ends[0]),
@@ -204,7 +204,8 @@ fn published_spline_span_lineage_keeps_each_radical_knot() {
             assert_eq!(&oriented.lineage_parameter_at(&Real::one()).unwrap(), hi);
             let republished = oriented.native_bezier_fragments().unwrap()[0]
                 .clone()
-                .into_curve();
+                .into_curve()
+                .unwrap();
             assert_eq!(
                 &republished.lineage_parameter_at(&Real::zero()).unwrap(),
                 lo
@@ -291,7 +292,8 @@ fn transformed_parameter_lineage_does_not_certify_unrelated_curve_overlap() {
                 .unwrap()
                 .value[0]
                 .clone()
-                .into_curve();
+                .into_curve()
+                .unwrap();
             assert!(span.shares_certified_parameter_lineage(second));
             for reversed in [false, true] {
                 let other = if reversed {

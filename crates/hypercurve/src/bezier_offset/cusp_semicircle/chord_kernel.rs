@@ -7311,8 +7311,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             RealSign::Zero => unreachable!("the selected line coordinate has nonzero delta"),
         };
         let cover = LineSeg2::try_new(
-            line.point_at(lower - Real::one()),
-            line.point_at(upper + Real::one()),
+            line.point_at(lower - Real::one())?,
+            line.point_at(upper + Real::one())?,
         )?;
         Ok(Classification::Decided(cover))
     }

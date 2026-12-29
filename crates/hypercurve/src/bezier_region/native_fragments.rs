@@ -61,9 +61,15 @@ pub(crate) fn represented_native_subcurve(
     // The exact affine substitution preserves every interior point and traversal,
     // including a nonmonotone polynomial. Rational sources also prove pole freedom
     // in this chart. Endpoint agreement alone would not establish either claim.
-    Ok(source
-        .subcurve_between_affine_exact(&start, &end, policy)?
-        .map(|curve| Some(if reversed { curve.reversed() } else { curve })))
+    let curve = decided!(
+        source.subcurve_between_affine_exact(&start, &end, policy)?,
+        Ok
+    );
+    Ok(Classification::Decided(Some(if reversed {
+        curve.reversed()?
+    } else {
+        curve
+    })))
 }
 
 /// A known affine line keeps its direction throughout its chart. Other fitted

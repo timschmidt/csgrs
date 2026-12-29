@@ -529,21 +529,35 @@ impl LineSeg2 {
         self.start.distance_squared(&self.end)
     }
 
-    /// Returns the point at affine parameter `t`, where `0` is start and `1` is end.
-    pub fn point_at(&self, t: Real) -> Point2 {
-        let interpolated = self.start.lerp(&self.end, t);
-        Point2::new(
+    /// Evaluate `(1 − t) start + t end`, extrapolating outside `[0, 1]`.
+    /// Keep the original scalar on each constant axis. Refusal of the
+    /// result point returns [`CurveError::StorageUnavailable`]. Scalar
+    /// arithmetic has its own allocation requirements.
+    pub fn point_at(&self, t: Real) -> CurveResult<Point2> {
+        crate::policy::curve_result_with_work(|| {
+            let [x, y] = self.coordinates_at(t);
+            Point2::try_new(x, y)
+        })
+    }
+
+    /// Evaluate the supporting line without constructing a point owner.
+    /// Retain the source expression on constant axes even for extrapolation.
+    pub(crate) fn coordinates_at(&self, t: Real) -> [Real; 2] {
+        let [x, y] = self
+            .start
+            .affine_coordinates(&self.end, &(Real::one() - &t), &t);
+        [
             if self.start.x() == self.end.x() {
                 self.start.x().clone()
             } else {
-                interpolated.x().clone()
+                x
             },
             if self.start.y() == self.end.y() {
                 self.start.y().clone()
             } else {
-                interpolated.y().clone()
+                y
             },
-        )
+        ]
     }
 
     /// Swap endpoints without allocating or recomputing a normal. Keep
@@ -2184,7 +2198,9 @@ impl Segment2 {
             }
         }
         match self {
-            Self::Line(line) => Ok(Classification::Decided(line.point_at(parameter.clone()))),
+            Self::Line(line) => line
+                .point_at(parameter.clone())
+                .map(Classification::Decided),
             Self::Arc(arc) => match arc.rational_bezier_decomposition_raw(policy) {
                 Ok(Classification::Uncertain(reason)) => Ok(Classification::Uncertain(reason)),
                 Ok(Classification::Decided(decomposition)) => {
@@ -2894,8 +2910,8 @@ mod policy_cache_tests {
             let distinct = source.offset_left(&half + &quarter).unwrap();
             let offset = if retained_support {
                 offset.fragment_between_after_distinct_endpoints(
-                    offset.point_at(quarter.clone()),
-                    offset.point_at(&half + &quarter),
+                    offset.point_at(quarter.clone()).unwrap(),
+                    offset.point_at(&half + &quarter).unwrap(),
                     offset.fragment_support().unwrap(),
                 )
             } else {

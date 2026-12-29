@@ -4651,8 +4651,8 @@ fn ray_face_trim_intervals(
                 else {
                     return Ok(Classification::Decided(SupportedLineFaceTrim::Unsupported));
                 };
-                let start_point = source_line.point_at(start_parameter);
-                let end_point = source_line.point_at(end_parameter);
+                let start_point = source_line.point_at(start_parameter)?;
+                let end_point = source_line.point_at(end_parameter)?;
                 let mut start = parameter_on_parameter_line(&origin, &direction, &start_point)?;
                 let mut end = parameter_on_parameter_line(&origin, &direction, &end_point)?;
                 if exact_order(&start, &end)? == Ordering::Greater {
@@ -5460,10 +5460,10 @@ fn trim_segment_to_planar_face(
         }
         let midpoint =
             ((&interval[0] + &interval[1]) / Real::from(2)).map_err(GeometryError::Numeric)?;
-        match crate::error::classified(region.classify_point(&source.point_at(midpoint).into()))? {
+        match crate::error::classified(region.classify_point(&source.point_at(midpoint)?.into()))? {
             Classification::Decided(RegionPointLocation::Inside) => {
-                let start = source.point_at(interval[0].clone());
-                let end = source.point_at(interval[1].clone());
+                let start = source.point_at(interval[0].clone())?;
+                let end = source.point_at(interval[1].clone())?;
                 let start = surface
                     .evaluate_real(&crate::Point2::new(start.x().clone(), start.y().clone()))?;
                 let end =

@@ -724,7 +724,7 @@ fn parallel_pair_structural_overlap_preserves_relative_orientation() {
 
         let reversed = decided(
             first
-                .parallel_intersections(&first.reversed(), &policy)
+                .parallel_intersections(&first.reversed().unwrap(), &policy)
                 .unwrap(),
         );
         let [reversed_overlap] = reversed.overlaps() else {
@@ -1696,7 +1696,7 @@ fn parallel_rational_contacts_retain_partial_and_reversed_overlap_ranges() {
 
         let reversed_intersections = decided(
             parallel
-                .intersections(&partial.reversed(), &policy)
+                .intersections(&partial.reversed().unwrap(), &policy)
                 .unwrap(),
         );
         let reversed = only_parallel_overlap(&reversed_intersections);
@@ -1763,8 +1763,11 @@ fn parallel_rational_contacts_transport_a_nonlinear_rational_parameter_component
         );
         assert_eq!(partial.orientation(), CurveOverlapOrientation2::Same);
 
-        let reversed_intersections =
-            decided(parallel.intersections(&target.reversed(), &policy).unwrap());
+        let reversed_intersections = decided(
+            parallel
+                .intersections(&target.reversed().unwrap(), &policy)
+                .unwrap(),
+        );
         let reversed = only_parallel_overlap(&reversed_intersections);
         assert_eq!(
             reversed.first_range().scalar_endpoints(),

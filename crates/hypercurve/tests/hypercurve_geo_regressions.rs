@@ -97,7 +97,7 @@ fn line_relation(first: LineSeg2, second: LineSeg2) -> LineLineIntersection {
         .into_certified();
     let replay = |segment: &LineSeg2, t: &Real, point: &Point2| {
         assert!((&Real::zero()..=&Real::one()).contains(&t));
-        assert_eq!(&segment.point_at(t.clone()), point);
+        assert_eq!(&segment.point_at(t.clone()).unwrap(), point);
     };
     match &result {
         LineLineIntersection::Point {

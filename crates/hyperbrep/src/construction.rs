@@ -4040,11 +4040,7 @@ fn partition_periodic_curve_path(
     if fragments.len() < 2 {
         return Err(ConstructionError::ProfileTooSmall);
     }
-    let curves = fragments
-        .iter()
-        .cloned()
-        .map(|fragment| fragment.into_curve())
-        .collect::<Vec<_>>();
+    let curves = crate::topology::publish_native_spans(fragments)?;
     if curves.iter().any(Curve2::is_periodic) {
         return Err(unsupported);
     }

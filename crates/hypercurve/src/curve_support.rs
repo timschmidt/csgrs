@@ -449,7 +449,9 @@ impl CurveSupport2 {
             Self::Bezier(curve) => Ok(curve.point_at_affine_with_policy(parameter, policy)),
             Self::Parallel(parallel) => parallel.point_at_with_policy(parameter, policy),
             Self::Line(chord) => match chord.exact_line() {
-                Some(line) => Ok(Classification::Decided(line.point_at(parameter.clone()))),
+                Some(line) => line
+                    .point_at(parameter.clone())
+                    .map(Classification::Decided),
                 None => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
             },
             Self::Circle(fragment) => {
@@ -715,7 +717,7 @@ mod tests {
                     let parallel = BezierParallel2::from_source(source.clone(), distance.clone());
                     for reversed in [false, true] {
                         let support = CurveSupport2::Parallel(if reversed {
-                            parallel.reversed()
+                            parallel.reversed().unwrap()
                         } else {
                             parallel.clone()
                         });
@@ -796,7 +798,7 @@ mod tests {
             for reversed in [false, true] {
                 let parallel = source.parallel_left(Real::one()).unwrap();
                 let parallel = if reversed {
-                    parallel.reversed()
+                    parallel.reversed().unwrap()
                 } else {
                     parallel
                 };
@@ -871,7 +873,7 @@ mod tests {
                 let parameter = &expected;
                 for reversed in [false, true] {
                     let (support, parameter) = if reversed {
-                        (parallel.reversed(), Real::one() - parameter)
+                        (parallel.reversed().unwrap(), Real::one() - parameter)
                     } else {
                         (parallel.clone(), parameter.clone())
                     };

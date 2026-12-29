@@ -4,6 +4,8 @@ Tested 28 December 2026 against [NYU-Courant-Institute/exactCorelib at e9b4e4af]
 All source paths below are relative to `trunk`. The reproducer at
 the end uses the upstream C++ API directly. It requires no Rust
 code or comparison adapter.
+The serial and `quotient` runs on 29 December 2026 reproduced all 52
+individual outcomes at the same revision.
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
 the serial reproducer found 40 failed checks and passed four

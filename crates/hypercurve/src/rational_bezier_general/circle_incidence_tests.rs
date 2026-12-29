@@ -112,7 +112,7 @@ fn similarity_preserves_retained_circle_and_selected_chart() {
             .unwrap();
         for reversed in [false, true] {
             let source = if reversed {
-                source.reversed()
+                source.reversed().unwrap()
             } else {
                 source.clone()
             };
@@ -450,7 +450,7 @@ fn circle_incidence_preserves_subranges_reversal_elevation_and_certainty() {
                         let mut curve =
                             source.subcurve_between_exact(&q(sn, 4), &q(en, 4)).unwrap();
                         if reverse {
-                            curve = curve.reversed();
+                            curve = curve.reversed().unwrap();
                         }
                         for (rn, re) in [(0, 4), (1, 3), (3, 1)] {
                             let range = CurveParameterRange2::new_validated(
@@ -630,7 +630,7 @@ fn retained_circle_inverse_includes_the_interior_return_to_an_endpoint() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for (curve, expected) in [
             (trimmed.clone(), [q(1, 3), Real::one()]),
-            (trimmed.reversed(), [Real::zero(), q(2, 3)]),
+            (trimmed.reversed().unwrap(), [Real::zero(), q(2, 3)]),
         ] {
             let Classification::Decided(found) = curve
                 .retained_circle_point_parameters(&point, &policy)

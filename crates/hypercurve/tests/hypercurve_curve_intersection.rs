@@ -2832,7 +2832,7 @@ fn promoted_region_boolean_consumes_irrational_polynomial_graph_overlap() {
     .unwrap();
     let second = CurvePath2::try_new(vec![
         Curve2::new(CurveGeometry2::RationalBezier(
-            nonlinear_parabola.reversed(),
+            nonlinear_parabola.reversed().unwrap(),
         )),
         Curve2::from(LineSeg2::try_new(p(0, 0), p(0, -1)).unwrap()),
         Curve2::from(LineSeg2::try_new(p(0, -1), p(1, -1)).unwrap()),
