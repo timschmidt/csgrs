@@ -234,8 +234,8 @@ fn polynomial_subdivision_reconstruction_obeys_terminal_policy() {
     ));
 }
 
-/// Check policy propagation when homogeneous insertion, splitting and trimming reconstruct
-/// polynomial curves.
+/// Check the receipts and operation labels of knot insertion, reversal
+/// and similarity transformation with a symbolic repeated knot.
 #[test]
 fn polynomial_exact_edits_obey_terminal_policy_through_unit_weight_nurbs() {
     let (curve, symbolic_half) = terminal_polynomial_spline();
@@ -333,6 +333,14 @@ fn linear_polynomial_spline_evaluates_elevated_spans() {
     let three_halves = (r(3) / r(2)).unwrap();
 
     assert_eq!(curve.degree(), 1);
+    for (parameter, dy) in [(&half, 2), (&three_halves, -2)] {
+        let tangent = support::certified(
+            curve
+                .derivative_at_with_policy(parameter, &CurveContext::STRICT)
+                .unwrap(),
+        );
+        assert_eq!((tangent.dx(), tangent.dy()), (&r(2), &r(dy)));
+    }
     assert_eq!(
         curve
             .point_at_with_policy(&half, &CurveContext::STRICT)
@@ -384,6 +392,23 @@ fn polynomial_spline_clones_share_one_decomposition() {
 
     assert!(std::ptr::eq(first, second));
     assert_eq!(first.spans().len(), 2);
+    assert_eq!(first.inserted_knot_count(), 2);
+    assert_eq!(
+        first.refined_knots(),
+        &[
+            r(0),
+            r(0),
+            r(0),
+            r(0),
+            r(1),
+            r(1),
+            r(1),
+            r(2),
+            r(2),
+            r(2),
+            r(2)
+        ]
+    );
     assert_eq!(first.intervals(), &[(r(0), r(1)), (r(1), r(2))]);
     assert_eq!(first.intervals().len(), first.spans().len());
 }
@@ -659,6 +684,14 @@ fn polynomial_spline_knot_insertion_split_and_subcurve_are_exact() {
         curve.control_points().len() + 1
     );
     assert_eq!(
+        inserted.control_points(),
+        &[p(0, 0), p(1, 2), p(3, 2), p(4, 0)]
+    );
+    assert_eq!(
+        inserted.knots(),
+        &[r(0), r(0), r(0), r(1), r(2), r(2), r(2)]
+    );
+    assert_eq!(
         samples
             .iter()
             .map(|parameter| inserted
@@ -683,6 +716,7 @@ fn polynomial_spline_knot_insertion_split_and_subcurve_are_exact() {
             .into_value()
     );
     assert_eq!(right.start(), left.end());
+    assert_eq!(left.end(), &p(2, 2));
 
     let middle = curve
         .subcurve_with_policy(
@@ -692,6 +726,8 @@ fn polynomial_spline_knot_insertion_split_and_subcurve_are_exact() {
         )
         .unwrap()
         .into_value();
+    assert_eq!(middle.start(), &Point2::new(r(1), q(3, 2)));
+    assert_eq!(middle.end(), &Point2::new(r(3), q(3, 2)));
     assert_eq!(
         middle.start(),
         &curve
@@ -965,4 +1001,97 @@ fn periodic_polynomial_spline_evidence_layout_and_wrapping_errors() {
             ..
         }
     ));
+}
+
+/// Refuse the shared spline after preparing its endpoints. Cancellation at
+/// the same boundary must discard a seeded extraction as well. Retry from
+/// the same controls and evaluate the surviving clone on its original chart.
+#[test]
+fn polynomial_spline_owner_retry() {
+    use super::PolynomialSplineData2;
+    use crate::{UncertaintyReason, storage::interrupt_owner};
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_cancellable_budget};
+
+    let controls = [p(0, 0), p(2, 4), p(4, 4), p(6, 0)];
+    let blocked = |reason| {
+        ExactCurveError::blocked(
+            CurveOperation2::Construction,
+            CurveFamily2::PolynomialBSpline,
+            reason,
+        )
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (knots, period, lo, hi, start, end) in [
+            (vec![0, 0, 0, 1, 2, 2, 2], None, 0, 2, p(0, 0), p(6, 0)),
+            ((0..=6).collect(), None, 2, 4, p(1, 2), p(5, 2)),
+            ((0..=4).collect(), Some(r(4)), 0, 4, p(1, 2), p(1, 2)),
+        ] {
+            let build = || {
+                let breaks = knots.iter().copied().map(r).collect();
+                if period.is_some() {
+                    PolynomialSplineCurve2::try_new_periodic_with_policy(
+                        2,
+                        controls.to_vec(),
+                        breaks,
+                        &policy,
+                    )
+                } else {
+                    PolynomialSplineCurve2::try_new_with_policy(
+                        2,
+                        controls.to_vec(),
+                        breaks,
+                        &policy,
+                    )
+                }
+            };
+            assert_eq!(
+                interrupt_owner::<PolynomialSplineData2, _>(0, None, build).unwrap_err(),
+                blocked(UncertaintyReason::StorageUnavailable)
+            );
+            let token = crate::CancellationToken::new();
+            let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                assert_eq!(
+                    interrupt_owner::<PolynomialSplineData2, _>(0, Some(token.clone()), build)
+                        .unwrap_err(),
+                    blocked(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+
+            let source = support::certified(build().unwrap());
+            let curve = source.clone();
+            drop(source);
+            assert_eq!(curve.period(), period.as_ref());
+            assert_eq!(curve.parameter_domain(), (&r(lo), &r(hi)));
+            assert_eq!((curve.start(), curve.end()), (&start, &end));
+            assert_eq!(
+                support::certified(curve.point_at_with_policy(&r(lo + 1), &policy).unwrap()),
+                p(3, 4)
+            );
+            if period.is_some() {
+                assert_eq!(
+                    curve.control_points(),
+                    [&controls[..], &controls[..2]].concat()
+                );
+                assert_eq!(curve.knots(), (-2..=6).map(r).collect::<Vec<_>>());
+                assert_eq!(curve.point_at_wrapped(&r(-1)).unwrap(), p(3, 0));
+            } else {
+                assert_eq!(curve.control_points(), controls);
+                assert_eq!(
+                    curve.knots(),
+                    knots.iter().copied().map(r).collect::<Vec<_>>()
+                );
+            }
+            assert_eq!(
+                interrupt_owner::<PolynomialSplineData2, _>(0, None, || curve
+                    .reversed_with_policy(&policy))
+                .unwrap_err(),
+                blocked(UncertaintyReason::StorageUnavailable)
+                    .with_operation(CurveOperation2::Reversal)
+            );
+            let reversed = support::certified(curve.reversed_with_policy(&policy).unwrap());
+            assert_eq!((reversed.start(), reversed.end()), (&end, &start));
+            assert_eq!(reversed.point_at(&r(hi - 1)).unwrap(), p(3, 4));
+        }
+    }
 }

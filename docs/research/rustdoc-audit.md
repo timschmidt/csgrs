@@ -66259,13 +66259,18 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Construction, policy, storage and caller migration](rustdoc-audit.part-6.md#exact-control-net-inputs-29-december-2026)
 
+## Native polynomial spline storage (29 December 2026)
+
+[Native source, policy, refusal and retry](rustdoc-audit.part-6.md#native-polynomial-spline-storage-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Follow control net storage into native
-spline validation, endpoint evaluation and knot insertion.
+paired entry points. Follow [native polynomial spline storage](#native-polynomial-spline-storage-29-december-2026)
+into reversal, transforms, the unit-weight editing bridge,
+rational span conversion and derivative output.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.

@@ -5,7 +5,7 @@ use crate::bspline::{
     select_span_indices,
 };
 use std::cmp::Ordering;
-use std::sync::Arc;
+use triomphe::Arc;
 
 use crate::bspline::PolynomialBSplineBezierExtraction2;
 use crate::curve::curve_evaluation::with_parameter_signal;
@@ -51,9 +51,16 @@ enum SplineEndpoints2 {
 
 /// Exact polynomial B-spline with retained source identity and decomposition.
 ///
-/// Clones share the authored control net and lazy Boehm decomposition. One
+/// Clones share the retained control net and lazy Boehm decomposition. One
 /// decided exact decomposition is retained together with any strict blocker,
 /// so approximate-first evaluation cannot certify a later strict request.
+///
+/// Allocating the shared source after endpoint preparation can fail with a
+/// [`UncertaintyReason::StorageUnavailable`] construction blocker. Shared
+/// work is checked before that allocation and after seam validation. A
+/// stopped scope blocks publication with [`UncertaintyReason::BudgetExhausted`].
+/// Retry with fresh input vectors. These checks do not bound all storage
+/// used by the input, endpoint extraction or scalar arithmetic.
 ///
 /// Point and derivative queries on the active or wrapped chart poll the
 /// original [`Real::abort`] signal before work and before returning, except
@@ -119,9 +126,13 @@ impl PolynomialSplineCurve2 {
 
     /// Constructs a periodic polynomial B-spline from one period of controls and knots.
     ///
-    /// Supply one more nondecreasing break than unique controls. The breaks
-    /// span a positive period. Construction extends the controls and knots
-    /// cyclically and checks that the active endpoints coincide.
+    /// For degree `p > 0` and `m > p` controls in one period, supply
+    /// `m + 1` nondecreasing breaks. Repeated breaks are allowed. The
+    /// last break must exceed the first. Construction repeats the first
+    /// `p` controls, extends both ends of the break sequence and checks
+    /// that the active endpoints coincide. A proved mismatch is a
+    /// [`CurveError::PeriodicSplineSeamMismatch`]. Unresolved comparisons
+    /// can block construction.
     pub fn try_new_periodic(
         degree: usize,
         control_points: Vec<Point2>,
@@ -175,7 +186,9 @@ impl PolynomialSplineCurve2 {
     }
 
     /// Validate the control and knot layout. Borrow clamped ends or evaluate the outermost
-    /// spans, seeding certified extraction for later reuse.
+    /// spans, seeding certified extraction for later reuse. The source,
+    /// endpoints and caches share a single fallible owner. Discard it if
+    /// the periodic seam or the final work check fails.
     fn try_new_expanded_with_policy(
         degree: usize,
         control_points: Vec<Point2>,
@@ -218,16 +231,20 @@ impl PolynomialSplineCurve2 {
             }
             SplineEndpoints2::Extracted { start, end }
         };
-        let curve = Self {
-            data: Arc::new(PolynomialSplineData2 {
+        let operation = CurveOperation2::Construction;
+        let family = CurveFamily2::PolynomialBSpline;
+        crate::curve::curve_operation_with_work(operation, Some(family), || {
+            let data = crate::storage::share(PolynomialSplineData2 {
                 retained,
                 endpoints,
                 decomposition,
                 rational_spans: PolicyEvaluationCache::new(),
-            }),
-        };
-        curve.validate_periodic_seam(policy)?;
-        Ok(curve)
+            })
+            .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?;
+            let curve = Self { data };
+            curve.validate_periodic_seam(policy)?;
+            Ok(curve)
+        })
     }
 
     /// Reconstruct already expanded interchange data and validate its stated periodicity
@@ -248,22 +265,26 @@ impl PolynomialSplineCurve2 {
         )
     }
 
-    /// Returns the polynomial degree.
+    /// Polynomial degree of the retained B-spline basis, before span extraction.
     pub fn degree(&self) -> usize {
         self.data.retained.degree()
     }
 
-    /// Returns the exact authored control net.
+    /// Borrow the retained net in traversal order. After [`Self::try_new_periodic`]
+    /// the first `degree` controls also appear at the end for cyclic blending.
     pub fn control_points(&self) -> &[Point2] {
         self.data.retained.control_points()
     }
 
-    /// Returns the exact authored knot vector.
+    /// Borrow all knots including repetitions and exterior knots.
+    /// [`Self::try_new_periodic`] adds `degree` translated breaks at each end.
     pub fn knots(&self) -> &[Real] {
         self.data.retained.knots()
     }
 
-    /// Returns the exact active source-parameter domain `[U[p], U[n+1]]`.
+    /// Closed active interval `[U[p], U[c]]` for zero-based knots `U`,
+    /// degree `p` and retained control count `c`. For periodic input
+    /// this runs from the first supplied break to the last.
     pub fn parameter_domain(&self) -> (&Real, &Real) {
         let knots = self.knots();
         (
@@ -282,7 +303,8 @@ impl PolynomialSplineCurve2 {
         self.periodicity().period()
     }
 
-    /// Returns the exact active-domain start point.
+    /// Borrow the first active point. The clamped case uses the first
+    /// control directly. Otherwise construction stores the first span's start.
     pub fn start(&self) -> &Point2 {
         match &self.data.endpoints {
             SplineEndpoints2::AuthoredControls => &self.data.retained.control_points()[0],
@@ -290,7 +312,8 @@ impl PolynomialSplineCurve2 {
         }
     }
 
-    /// Returns the exact active-domain end point.
+    /// Borrow the last active point from the clamped net or the final
+    /// extracted span. For a periodic chart it coincides with [`Self::start`].
     pub fn end(&self) -> &Point2 {
         match &self.data.endpoints {
             SplineEndpoints2::AuthoredControls => self
@@ -562,7 +585,10 @@ impl PolynomialSplineCurve2 {
         )
     }
 
-    /// Evaluates the spline at an exact source-domain parameter.
+    /// Evaluate on the closed [active interval](Self::parameter_domain).
+    /// At a joint both one-sided points must agree. Use [`Self::point_at_side`]
+    /// for a discontinuous knot or [`Self::point_at_wrapped`] to reduce an
+    /// out-of-domain parameter on a periodic spline.
     pub fn point_at(&self, parameter: &Real) -> crate::ExactCurveResult<Point2> {
         self.point_at_with_policy(parameter, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)

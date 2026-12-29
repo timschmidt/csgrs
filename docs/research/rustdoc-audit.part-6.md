@@ -2837,3 +2837,91 @@ upstream run or finding.
 Local evidence branch `rustdoc-spline-inputs-20261229` at
 `c3bf4750451cd30da4968c2c8cf80d4af78121e9` retains `docs/evidence/2026-12-29-spline-inputs`
 (155 files, 545,189 bytes, digest `f05cfeb55d57d0dd8604e84c37283b615763459781cfadd027832fe07b7cfc97`).
+
+## Native polynomial spline storage (29 December 2026)
+
+On `f82278331092f3bf9b2406d36282320b6ca30d26` an ordinary
+clamped cubic constructed successfully. Refusing its first
+304-byte request aborted the process. The [input audit](#exact-control-net-inputs-29-december-2026)
+preserves that run. The native regression missed its typed
+hook on the same constructor. Reviewed P6, P8–P10, P14–P20
+and P35–P37 for the finite and periodic polynomial source.
+
+### Whole-file review
+
+- `crates/hypercurve/src/polynomial_spline.rs`. Followed both
+  input forms through ordering, clamping, endpoint extraction,
+  the periodic seam and cache seeding. The source, endpoints
+  and both caches now use one checked shared allocation.
+  No weak handles refer to it. The operation polls shared work
+  before allocating and after successful seam validation.
+  A storage refusal blocks construction with the polynomial
+  family intact. A stop before publication drops the candidate.
+  The owner can also be reached through reversal, similarity,
+  knot insertion and polynomial reconstruction after a split.
+- Checked the active knot interval, including the extra
+  periodic controls and exterior breaks. Source comparison
+  ignores derived caches. At a joint, automatic point selection
+  requires agreement. Positive derivative orders also require
+  matching positions and jets. At a seam the left jet belongs
+  to the final span. The right jet belongs to the first.
+  Derivative order k scales by the inverse span width to power
+  k. Checked direct and wrapped parameter signals, explicit
+  sides, terminal policy replay, retained extraction and
+  homogeneous edits with the unit-weight check on return.
+- `crates/hypercurve/src/polynomial_spline/api_tests.rs`.
+  Checked symbolic ordering, repeated knots, discontinuities,
+  shared extraction, derivatives up to order four, parameter
+  reversal, trims, periodic and finite children, layout and
+  evaluation errors. Two descriptions promised checks that
+  were absent. Added the two exact linear tangents and the
+  two cubic insertions with the entire refined knot vector.
+  The quadratic on [0,2] has coordinates `(2t, 4t - 2t²)`.
+  Checked its new controls, split point and trimmed endpoints
+  directly alongside the comparisons with source evaluation.
+
+### Regression and checks
+
+The new test refuses the typed owner and cancels at that
+allocation on both policies. It checks the budget cause,
+certified retry, exact controls and knots, endpoints, wrap
+and evaluation after dropping the first handle. It refuses
+the reversed owner and verifies attribution and reflected
+evaluation on retry. Clamped, unclamped and periodic examples
+share four input points. A separate allocator probe returned
+`StorageUnavailable` at 296 bytes and successfully retried
+the original seven-control cubic.
+
+- Passed 62 selected native tests and the same 61 portable
+  cases on wasm32-wasip1. The additional native test checks
+  64-bit layout. Passed 21 doctests, 58 release path and
+  storage tests, the allocator probe, formatting and all-feature
+  Hypercurve library and test Clippy with warnings denied.
+- Verified default and all-feature public and private Rustdoc,
+  JSON, links and six descriptions per build. Verified the
+  hidden all-feature annotated index after identifying the 45
+  compiler Eq markers. Matched all 3,689 expanded test names
+  to documented registrations. Checked 3,473 test-build fields.
+  The source inventory counted 102,846 literal comments across
+  104,674 declarations, including all 1,274 block locals. The
+  remainder use 1,825 inner comments and three README inclusions.
+  Passed 15 registration and 14 interval fixtures. Rechecked
+  115 integration digests. No interval row changed.
+- The two policies matched the parent on construction records,
+  dispatch, rational statistics and six-cut diagnostics.
+  See [two timing series](feature-tradeoffs.md#native-polynomial-spline-storage-29-december-2026).
+  No full CI, native serialization or peak memory claim.
+  The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  still matches the archived checks. No new upstream run.
+
+### Remaining storage work
+
+Reversal, transform and the unit-weight NURBS bridge still
+copy some vectors infallibly. Check temporary and returned
+point owners too. Rational span conversion and derivative
+scaling still collect vectors without checked reservation.
+The shared source fix does not cover these paths.
+
+Local evidence branch `rustdoc-spline-storage-20261229` at
+`f9a79f539235b301769895a4fd0dab3a7a2064ff` retains `docs/evidence/2026-12-29-spline-storage`
+(100 files, 411,240 bytes, digest `74fe729be0f0b5c60967a8b3474c7db0fb9d6c177715881dcad4c0cb7aa7fbe0`).

@@ -14,6 +14,47 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native polynomial spline storage (29 December 2026)
+
+Keep the [checked spline owner](rustdoc-audit.md#native-polynomial-spline-storage-29-december-2026).
+Refusal is recoverable and a stopped work scope can prevent
+publication. On this 64-bit target replacing the two reference
+counts with one changed the allocation from 304 to 296 bytes.
+Clones still share both caches. The construction probe made
+the same number of requests in the most common case and used
+160 fewer bytes per twenty cycles under both policies. Some
+strict batches on either side made four additional requests
+for 900 bytes. Counts include the test process.
+
+Paired median elapsed changes against `f82278331` on the
+same host follow. The repeat ran after the other builds.
+
+| Completed work | First series | Repeat |
+| --- | ---: | ---: |
+| Hypercurve cold construction and decomposition | −0.78% | −0.91% |
+| Cached query | −0.47% | −0.32% |
+| Cached native promotion | +0.88% | +1.30% |
+| csgrs clamped cubic constructor | +1.37% | +1.02% |
+| Mixed control nets under strict predicates | −0.14% | −0.33% |
+| Mixed control nets under approximate predicates | −0.18% | −0.25% |
+| Six extruded L cuts | +0.66% | +0.58% |
+
+Each series used alternating processes. Twelve pairs ran
+the three polynomial loops of Hypercurve's `bspline` benchmark
+on CPU 6, each for 20,000 iterations. Checksums matched.
+Thirty pairs ran `profile_primitives` on CPU 7 with two
+warmups and five samples of 1,000 constructions. Forty pairs
+ran twenty mixed cycles per policy on CPU 7. The six cuts
+used 180 pairs on CPU 4. Geometry diagnostics, counts and
+chain allocations matched. The cuts do not isolate spline
+costs. Recheck these differences alongside the next changes
+to spline editing and derivative storage.
+
+Development executable growth in bytes was 1,728 for the
+filtered spline benchmark, 1,520 for the profile benchmark,
+1,776 for the probe and 1,496 for the six-cut driver.
+No peak memory or shipped size measurement.
+
 ### Exact control net inputs (29 December 2026)
 
 Keep the [three context-taking constructors](rustdoc-audit.md#exact-control-net-inputs-29-december-2026).
