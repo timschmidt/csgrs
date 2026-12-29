@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Polynomial spline edits (29 December 2026)
+
+Keep [checked storage and directed line evidence](rustdoc-audit.md#polynomial-spline-edits-29-december-2026).
+Seven refused allocations now return typed errors and allow
+retry. The edited spline keeps a degree-elevated line's
+direction for subsequent consumers.
+
+Paired median elapsed changes against `a8b47250f` follow.
+
+| Completed work | First series | Repeat |
+| --- | ---: | ---: |
+| Hypercurve cold construction and decomposition | +2.53% | +2.41% |
+| Cached query | −0.91% | −0.13% |
+| Cached native promotion | +0.39% | −0.28% |
+| Edit chain under strict predicates | +0.12% | +1.46% |
+| Edit chain under approximate predicates | +1.01% | +0.15% |
+| Six extruded L cuts | +0.51% | +0.35% |
+
+Each series alternated processes. On CPU 6 twelve pairs ran
+the three polynomial loops in Hypercurve's `bspline` benchmark
+for 20,000 iterations each. The repeated cold slowdown warrants
+profiling alongside the NURBS work. That loop constructs and
+counts fragments of a clamped cubic. Attribution is open.
+On CPU 7 forty pairs ran twenty edits per policy. The most
+common batch used 2,560 allocation requests and fell from
+607,200 to 606,400 bytes, or 40 fewer bytes per edit.
+Occasional batches on both sides added four requests and
+900 bytes. The cuts used 180 pairs on CPU 4. Their allocations
+matched. Checksums, geometry records and dispatch counts
+agreed where measured.
+
+Development executable sizes changed by −168 bytes for the
+filtered spline benchmark, +12,400 for the edit probe and
++10,144 for the six-cut driver. Peak memory and shipped
+binary sizes remain unmeasured.
+
 ### Native polynomial spline storage (29 December 2026)
 
 Keep the [checked spline owner](rustdoc-audit.md#native-polynomial-spline-storage-29-december-2026).

@@ -282,7 +282,17 @@ impl Similarity2 {
 
     /// Evaluate both affine rows. Rational coordinates and row entries use a
     /// fused signed product sum. Other rows preserve their symbolic arithmetic.
+    ///
+    /// This convenience operation allocates the output point infallibly.
     pub fn transform_point(&self, point: &Point2) -> Point2 {
+        let [x, y] = self.transform_point_coordinates(point);
+        Point2::new(x, y)
+    }
+
+    /// Evaluate the two Cartesian rows before choosing storage for their
+    /// image. Callers building a fallible net can reserve each point with
+    /// [`Point2::try_from`] without changing the affine arithmetic.
+    pub(crate) fn transform_point_coordinates(&self, point: &Point2) -> [Real; 2] {
         let point_is_exact =
             point.x().exact_rational_ref().is_some() && point.y().exact_rational_ref().is_some();
         let one = Real::one();
@@ -299,10 +309,10 @@ impl Similarity2 {
             }
             (first * point.x()) + (second * point.y()) + offset.clone()
         };
-        Point2::new(
+        [
             transform_coordinate(&self.a, &self.b, &self.xoff),
             transform_coordinate(&self.d, &self.e, &self.yoff),
-        )
+        ]
     }
 }
 

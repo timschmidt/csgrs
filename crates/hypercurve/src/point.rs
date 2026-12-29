@@ -84,6 +84,13 @@ impl Point2 {
         .map(Self)
     }
 
+    /// Refuse one Cartesian coordinate allocation after allowing `skip`
+    /// matching requests. Keep the private owner type local to this module.
+    #[cfg(test)]
+    pub(crate) fn refuse_storage<T>(skip: usize, query: impl FnOnce() -> T) -> T {
+        crate::storage::interrupt_owner::<Point2Data, _>(skip, None, query)
+    }
+
     /// Whether both handles retain the same live allocation.
     #[inline]
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
@@ -183,7 +190,7 @@ mod tests {
         let row = [r!(-3 / 7), Real::from(2).sqrt().unwrap()];
         let make = || Point2::try_from(row.clone());
         assert_eq!(
-            crate::storage::interrupt_owner::<Point2Data, _>(0, None, make),
+            Point2::refuse_storage(0, make),
             Err(crate::CurveError::StorageUnavailable)
         );
         let point = make().unwrap();

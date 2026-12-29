@@ -66263,14 +66263,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Native source, policy, refusal and retry](rustdoc-audit.part-6.md#native-polynomial-spline-storage-29-december-2026)
 
+## Polynomial spline edits (29 December 2026)
+
+[Checked edits, derivative rows and directed spans](rustdoc-audit.part-6.md#polynomial-spline-edits-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Follow [native polynomial spline storage](#native-polynomial-spline-storage-29-december-2026)
-into reversal, transforms, the unit-weight editing bridge,
-rational span conversion and derivative output.
+paired entry points. Follow [polynomial spline edits](#polynomial-spline-edits-29-december-2026)
+into direct NURBS insertion, cache ownership and subdivision.
+Reproduce the symbolic identity classification and audit
+curve-string and contour transform storage.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.

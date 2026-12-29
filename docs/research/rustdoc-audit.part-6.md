@@ -2925,3 +2925,100 @@ The shared source fix does not cover these paths.
 Local evidence branch `rustdoc-spline-storage-20261229` at
 `f9a79f539235b301769895a4fd0dab3a7a2064ff` retains `docs/evidence/2026-12-29-spline-storage`
 (100 files, 411,240 bytes, digest `74fe729be0f0b5c60967a8b3474c7db0fb9d6c177715881dcad4c0cb7aa7fbe0`).
+
+## Polynomial spline edits (29 December 2026)
+
+On `a8b47250f1c54c1223abdd8fce60c439bb64d322` four reservation
+regressions missed their hooks and a degree-elevated line
+lost its directed image on conversion. Reviewed P6, P8–P10,
+P14–P20 and P35–P37 for polynomial spline consumers.
+
+### Whole-file review
+
+- `crates/hypercurve/src/transform.rs`. Traced finite inputs,
+  Gram conditions and determinant sign through the binary64
+  and real constructors. Checked the orientation choice and
+  midpoint reconstruction, scale, composition and inverse.
+  The rational and symbolic point paths share the coordinate
+  calculation. The checked spline caller can now reserve its
+  own image point. Reviewed segment bulge, retained circles,
+  string and region consumers and the file's tests.
+- `crates/hypercurve/src/polynomial_spline/storage_tests.rs`.
+  Six tests cover denied rows, cancellation, partially built
+  control nets, cold derivative caches, knot editing, directed
+  spans and a composed edit under both policies. Retry uses
+  the same source.
+
+### Consumers revisited
+
+Reversal and reflection reserve controls and knots. The
+unit-weight NURBS bridge labels failures with the calling
+edit and checks returned points. The shared subcurve converter
+preserves the line witness from `(5,1)` to `(1,7)`. The next
+constant span has no such witness. Their velocities are
+`(-2,3)` and zero. A single velocity uses a checked singleton.
+Higher derivatives reuse the evaluator's row, scale in place
+and check work before returning. Reviewed the affected paths
+in `polynomial_spline.rs`, `point.rs` and `curve.rs`.
+The public point transform still allocates infallibly.
+
+### Evidence
+
+- Seven independent release refusals on the parent aborted
+  reversal, reflection, homogeneous lift, span collection,
+  velocity, point construction or affine restoration. The
+  first span probe missed an eight-byte request because the
+  old collector reserved four slots. Refusing 32 bytes
+  reproduced the abort. Each corresponding revised request
+  returned `StorageUnavailable` with the polynomial family
+  and operation intact. All seven retries passed.
+- Reverse `(2t, 4t − 2t²)` on `[0,2]`, then apply
+  `(2y + 5, 2x − 2)`. Inserting and splitting at 1 gives
+  control nets `(5,6), (9,4), (9,2)` and
+  `(9,2), (9,0), (5,−2)`. The first three derivatives there
+  are `(0,−4), (−8,0), (0,0)`. Both policies certified the
+  chain with rational dispatch counts `(0,145)` on each
+  revision. Geometry, derivative, certainty and dispatch
+  records matched byte for byte, as did the six-cut records
+  for each policy. The [measurements](feature-tradeoffs.md#polynomial-spline-edits-29-december-2026)
+  include a repeated 2.4–2.5% cold slowdown.
+- Passed 92 selected native tests, 91 on WASI (the remaining
+  layout test requires 64 bits), 21 doctests and 58 downstream
+  release tests. Workspace formatting and Hypercurve all-feature
+  library and test Clippy passed with warnings denied.
+  Default and all-feature public and private Rustdoc passed
+  field, link and rendered checks. Paired annotation verified
+  the 45 compiler-generated hidden equality members.
+- Matched 3,695 expanded tests and 3,473 local test-build
+  fields. Rechecked expanded registration and JSON after
+  quoting the chart interval. Passed 15 registration and
+  14 interval fixtures. The source inventory counted 1,274
+  documented block locals and 102,855 literal descriptions
+  among 104,684 parsed declarations. Inner docs and README
+  inclusions accounted for the other 1,826 and three.
+  These counts do not certify whole-repository review.
+- No full CI, native replay, peak memory or shipped size
+  claim. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against 40 archived failures and four controls plus three
+  R7 failures and five passes. No new upstream run.
+
+### Open findings
+
+The parent `adjacent.sh` probe inserts knot 1 into an existing
+unit-weight NURBS. Refusing the first 504-byte request or
+either of the first two 48-byte requests aborted separately
+on this host. Inspect the shared owner, single-knot input,
+retained cache key and nested subdivision copies. Request
+sizes alone cannot establish the allocation sites.
+
+The same probe passed the exact identity with off-diagonal
+`sin(e+1) − sin(e)cos(1) − cos(e)sin(1)` to
+`Similarity2::try_from_real_affine`. The sine addition law
+gives zero, yet strict validation returned
+`InvalidSimilarityTransform`. Preserve undecided predicates
+separately from proved shear and anisotropy. Trace unchecked
+curve-string and line-arc contour storage as well.
+
+Local evidence branch `rustdoc-spline-edits-20261229` at
+`c45ab39fd4c0964eb1efe18f43c4aa7326fd3dec` retains `docs/evidence/2026-12-29-spline-edits`
+(108 files, 465,492 bytes, digest `a9fe431986c355eeccc38741354cdff2b3a75b5d4dba66fa2fef839bd5d1e139`).

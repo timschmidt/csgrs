@@ -13,6 +13,7 @@ use crate::policy::{
     PolicyEvaluationCache, resolve_cached_evaluation, resolve_certified_operation,
 };
 use crate::spline_periodic::expand_periodic_spline;
+use crate::storage;
 use crate::{
     BezierSubcurve2, Classification, CurveContext, CurveDerivative2, CurveError, CurveFamily2,
     CurveOperation2, CurveOutcome, CurveParameterSide2, ExactCurveError, ExactCurveResult,
@@ -326,7 +327,11 @@ impl PolynomialSplineCurve2 {
         }
     }
 
-    /// Inserts one exact knot without changing the polynomial spline image.
+    /// Refine through a unit-weight NURBS on the same knot domain.
+    /// A saturated knot can leave the original source shared. Returning to
+    /// polynomial controls requires proving every resulting weight is one.
+    /// A refused conversion row or point blocks the insertion without
+    /// modifying the source. Nested arithmetic has separate storage costs.
     pub fn insert_knot(&self, knot: Real) -> crate::ExactCurveResult<Self> {
         self.insert_knot_with_policy(knot, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -348,17 +353,16 @@ impl PolynomialSplineCurve2 {
         knot: Real,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
-        let refined = self
-            .as_unit_weight_nurbs(policy)
-            .map_err(|error| remap_spline_family_operation(error, CurveOperation2::KnotInsertion))?
-            .insert_knots_raw(vec![knot], policy)
-            .map_err(|error| {
-                remap_spline_family_operation(error, CurveOperation2::KnotInsertion)
-            })?;
+        let operation = CurveOperation2::KnotInsertion;
+        let source = self.as_unit_weight_nurbs(operation, policy)?;
+        let knots = require_classification(storage::singleton(knot), operation)?;
+        let refined = source
+            .insert_knots_raw(knots, policy)
+            .map_err(|error| remap_spline_family_operation(error, operation))?;
         if refined.homogeneous_controls().len() == self.control_points().len() {
             return Ok(self.clone());
         }
-        Self::from_unit_weight_nurbs(refined, CurveOperation2::KnotInsertion, policy)
+        Self::from_unit_weight_nurbs(refined, operation, policy)
     }
 
     /// Splits this polynomial spline exactly at a strict interior parameter.
@@ -385,7 +389,7 @@ impl PolynomialSplineCurve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<(Self, Self)> {
         let (left, right) = self
-            .as_unit_weight_nurbs(policy)?
+            .as_unit_weight_nurbs(CurveOperation2::Subdivision, policy)?
             .split_at_raw(parameter, policy)
             .map_err(|error| remap_spline_family_operation(error, CurveOperation2::Subdivision))?;
         Ok((
@@ -427,7 +431,7 @@ impl PolynomialSplineCurve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
         let subcurve = self
-            .as_unit_weight_nurbs(policy)?
+            .as_unit_weight_nurbs(CurveOperation2::Subdivision, policy)?
             .subcurve_raw(start, end, policy)
             .map_err(|error| remap_spline_family_operation(error, CurveOperation2::Subdivision))?;
         Self::from_unit_weight_nurbs(subcurve, CurveOperation2::Subdivision, policy)
@@ -464,7 +468,7 @@ impl PolynomialSplineCurve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
         let subcurve = self
-            .as_unit_weight_nurbs(policy)?
+            .as_unit_weight_nurbs(CurveOperation2::Subdivision, policy)?
             .clamped_subcurve_raw(start, end, policy)
             .map_err(|error| remap_spline_family_operation(error, CurveOperation2::Subdivision))?;
         Self::from_unit_weight_nurbs(subcurve, CurveOperation2::Subdivision, policy)
@@ -473,7 +477,8 @@ impl PolynomialSplineCurve2 {
     /// Returns the same polynomial spline image with traversal direction reversed.
     ///
     /// The control net is reversed and the knot vector is reflected through
-    /// the authored domain midpoint, preserving both the domain and source.
+    /// the active domain midpoint. A refused control or knot buffer blocks
+    /// reversal and leaves both original slices available for retry.
     pub fn reversed(&self) -> crate::ExactCurveResult<Self> {
         self.reversed_with_policy(&crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -492,14 +497,12 @@ impl PolynomialSplineCurve2 {
     pub(crate) fn reversed_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         let (start, end) = self.parameter_domain();
         let knot_sum = start + end;
-        let mut control_points = self.control_points().to_vec();
+        let operation = CurveOperation2::Reversal;
+        let mut control_points =
+            require_classification(storage::copy(self.control_points()), operation)?;
         control_points.reverse();
-        let knots = self
-            .knots()
-            .iter()
-            .rev()
-            .map(|knot| &knot_sum - knot)
-            .collect();
+        let mut knots = require_classification(storage::workspace(self.knots().len()), operation)?;
+        knots.extend(self.knots().iter().rev().map(|knot| &knot_sum - knot));
         Self::try_new_expanded_with_policy(
             self.degree(),
             control_points,
@@ -510,7 +513,9 @@ impl PolynomialSplineCurve2 {
         .map_err(|error| remap_spline_operation(error, CurveOperation2::Reversal))
     }
 
-    /// Applies an exact planar similarity while retaining periodicity and source.
+    /// Transform the retained controls and preserve knots and periodicity.
+    /// If a point or either output row cannot be allocated, the transformed
+    /// prefix is released and the source stays available for retry.
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -534,13 +539,19 @@ impl PolynomialSplineCurve2 {
         transform: &Similarity2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
+        let operation = CurveOperation2::Transformation;
+        let controls = exact_value(
+            storage::collect_exact(
+                self.control_points()
+                    .iter()
+                    .map(|point| Point2::try_from(transform.transform_point_coordinates(point))),
+            ),
+            operation,
+        )?;
         Self::try_new_expanded_with_policy(
             self.degree(),
-            self.control_points()
-                .iter()
-                .map(|point| transform.transform_point(point))
-                .collect(),
-            self.knots().to_vec(),
+            controls,
+            require_classification(storage::copy(self.knots()), operation)?,
             self.periodicity().clone(),
             policy,
         )
@@ -863,6 +874,13 @@ impl PolynomialSplineCurve2 {
     ///
     /// For a positive order at a joint, the one-sided positions and all derivatives through
     /// `max_order` must agree. Use [`Self::derivatives_at_side`] for a one-sided jet.
+    ///
+    /// The returned row starts with the first derivative. Order zero
+    /// returns an empty row after parameter and span checks. If the
+    /// evaluator list or derivative row cannot be reserved, evaluation
+    /// stops with [`UncertaintyReason::StorageUnavailable`]. Clones can
+    /// retry with the same source. Only a complete evaluator list can
+    /// enter the shared cache.
     pub fn derivatives_at(
         &self,
         parameter: &Real,
@@ -1090,7 +1108,8 @@ impl PolynomialSplineCurve2 {
     }
 
     /// Use the local rational derivative kernel, then multiply derivative k by the inverse
-    /// knot-span width to the power k.
+    /// knot-span width to the power k. Scale the checked derivative row
+    /// in place and poll shared work before returning it.
     fn derivatives_on_span(
         &self,
         span_index: usize,
@@ -1109,10 +1128,9 @@ impl PolynomialSplineCurve2 {
         };
         let evaluator =
             &self.rational_spans_for_operation(policy, CurveOperation2::Evaluation)?[span_index];
-        let local_derivatives = if max_order == 1 {
-            vec![exact_classification(
-                evaluator.derivative_at_classified(&local, policy),
-            )?]
+        let mut derivatives = if max_order == 1 {
+            let first = exact_classification(evaluator.derivative_at_classified(&local, policy))?;
+            exact_classification(storage::singleton(first))?
         } else {
             exact_classification(evaluator.derivatives_at_classified(&local, max_order, policy))?
         };
@@ -1124,13 +1142,11 @@ impl PolynomialSplineCurve2 {
             )
         })?;
         let mut scale = Real::one();
-        Ok(local_derivatives
-            .into_iter()
-            .map(|derivative| {
-                scale *= &inverse_width;
-                derivative.scaled(&scale)
-            })
-            .collect())
+        for derivative in &mut derivatives {
+            scale *= &inverse_width;
+            *derivative = derivative.scaled(&scale);
+        }
+        exact_classification(crate::policy::decided_after_work(derivatives))
     }
 
     /// Borrow rational evaluators converted from each native span. Cache the list after the
@@ -1142,12 +1158,9 @@ impl PolynomialSplineCurve2 {
         Ok(
             match resolve_cached_evaluation(&self.data.rational_spans, policy, |attempt| {
                 let decomposition = decided!(self.bezier_decomposition_with_policy(attempt)?, Ok);
-                decomposition
-                    .native_spans()
-                    .iter()
-                    .map(rationalize_subcurve)
-                    .collect::<ExactCurveResult<Vec<_>>>()
-                    .map(Classification::Decided)
+                storage::collect_exact(decomposition.native_spans().iter().map(|span| {
+                    crate::curve::rationalize_subcurve(span, CurveFamily2::PolynomialBSpline)
+                }))
             })? {
                 Classification::Decided(spans) => Classification::Decided(spans.as_slice()),
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
@@ -1168,20 +1181,25 @@ impl PolynomialSplineCurve2 {
         )
     }
 
-    /// Embed the authored controls with weight one and copy the knots and period for
-    /// homogeneous editing.
-    fn as_unit_weight_nurbs(&self, policy: &CurveContext) -> ExactCurveResult<NurbsCurve2> {
-        let weights = vec![Real::one(); self.control_points().len()];
-        let result = NurbsCurve2::try_new_expanded_with_policy(
+    /// Copy the retained chart with unit weights for homogeneous editing.
+    /// Attribute a refused input row or a rejected lift to the requested edit.
+    fn as_unit_weight_nurbs(
+        &self,
+        operation: CurveOperation2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<NurbsCurve2> {
+        let count = self.control_points().len();
+        let mut weights = require_classification(storage::workspace(count), operation)?;
+        weights.resize(count, Real::one());
+        NurbsCurve2::try_new_expanded_with_policy(
             self.degree(),
-            self.control_points().to_vec(),
+            require_classification(storage::copy(self.control_points()), operation)?,
             weights,
-            self.knots().to_vec(),
+            require_classification(storage::copy(self.knots()), operation)?,
             self.periodicity().clone(),
             policy,
-        );
-        result
-            .map_err(|error| remap_spline_family_operation(error, CurveOperation2::NativeTopology))
+        )
+        .map_err(|error| remap_spline_family_operation(error, operation))
     }
 
     /// Require each weight to equal one before using its coordinate numerators as polynomial
@@ -1210,14 +1228,19 @@ impl PolynomialSplineCurve2 {
                 }
             }
         }
+        let controls = exact_value(
+            storage::collect_exact(
+                curve
+                    .homogeneous_controls()
+                    .iter()
+                    .map(|control| Point2::try_new(control.x().clone(), control.y().clone())),
+            ),
+            operation,
+        )?;
         let result = Self::try_new_expanded_with_policy(
             curve.degree(),
-            curve
-                .homogeneous_controls()
-                .iter()
-                .map(|control| Point2::new(control.x().clone(), control.y().clone()))
-                .collect(),
-            curve.knots().to_vec(),
+            controls,
+            require_classification(storage::copy(curve.knots()), operation)?,
             curve.periodicity().clone(),
             policy,
         );
@@ -1353,33 +1376,6 @@ fn evaluate_span(
             )),
         },
     }
-}
-
-/// Attach unit weights to polynomial controls, preserve conic weights, or share an existing
-/// general rational evaluator.
-fn rationalize_subcurve(curve: &BezierSubcurve2) -> ExactCurveResult<RationalBezier2> {
-    let (control_points, weights) = match curve {
-        BezierSubcurve2::Quadratic(curve) => (
-            curve.control_points().into_iter().cloned().collect(),
-            vec![Real::one(); 3],
-        ),
-        BezierSubcurve2::Cubic(curve) => (
-            curve.control_points().into_iter().cloned().collect(),
-            vec![Real::one(); 4],
-        ),
-        BezierSubcurve2::RationalQuadratic(curve) => (
-            curve.control_points().into_iter().cloned().collect(),
-            curve.weights().into_iter().cloned().collect(),
-        ),
-        BezierSubcurve2::Rational(curve) => return Ok(curve.clone()),
-    };
-    RationalBezier2::try_new(control_points, weights).map_err(|cause| {
-        ExactCurveError::invalid(
-            CurveOperation2::NativeTopology,
-            CurveFamily2::PolynomialBSpline,
-            cause,
-        )
-    })
 }
 
 /// Map the authored parameter affinely to the local unit interval using the nonempty
@@ -1526,3 +1522,6 @@ mod layout_tests {
 /// policy-dependent reuse.
 #[cfg(test)]
 mod api_tests;
+
+#[cfg(test)]
+mod storage_tests;

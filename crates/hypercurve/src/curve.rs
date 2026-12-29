@@ -4306,7 +4306,7 @@ fn geometry_parameter_range(geometry: &CurveGeometry2) -> ParamRange {
 
 /// Build the rational evaluator for one polynomial or weighted piece, tagging invalid
 /// conversion with the source family.
-fn rationalize_subcurve(
+pub(crate) fn rationalize_subcurve(
     curve: &BezierSubcurve2,
     family: CurveFamily2,
 ) -> ExactCurveResult<RationalBezier2> {
