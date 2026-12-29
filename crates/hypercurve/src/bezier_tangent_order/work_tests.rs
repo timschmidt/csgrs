@@ -168,8 +168,8 @@ fn parallel_scale() {
 fn represented_sign() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
     let root = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n)).unwrap();
-    let v = BezierAlgebraicTangentVector2::new(root(1), root(0));
-    let n = BezierAlgebraicTangentVector2::new(root(0), root(1));
+    let v = BezierAlgebraicTangentVector2::new(root(1), root(0)).unwrap();
+    let n = BezierAlgebraicTangentVector2::new(root(0), root(1)).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let cross = || tangent_cross_sign(&v, &n, &policy);
         assert_eq!(
@@ -269,4 +269,203 @@ fn refused_selected_rows() {
         let mut field = AlgebraicField::from_value(value).unwrap();
         assert_eq!(field.sign(value), Ok(Ordering::Greater));
     });
+}
+
+/// Build an integral Cartesian vector without selecting a derivative map.
+fn cartesian(x: i32, y: i32) -> BezierAlgebraicTangentVector2 {
+    let root = |n| AlgebraicRootRepresentation::from_exact_value(&Real::from(n)).unwrap();
+    BezierAlgebraicTangentVector2::new(root(x), root(y)).unwrap()
+}
+
+/// Losing the coordinate pair after negation must preserve the original
+/// oriented ray. An independent retry reverses it exactly once.
+#[test]
+fn reversed_pair() {
+    let v = cartesian(1, 0);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let reverse = || v.negated(&policy);
+        assert_eq!(
+            crate::storage::interrupt_owner::<
+                (AlgebraicRootRepresentation, AlgebraicRootRepresentation),
+                _,
+            >(0, None, reverse),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let opposite = decided(crate::test_support::check_rational_dispatch(
+            (0, 0),
+            reverse,
+        ))
+        .unwrap();
+        assert_eq!(opposite, cartesian(-1, 0));
+        assert_eq!(decided(opposite.negated(&policy)), Some(v.clone()));
+    }
+}
+
+/// The first power and the selected result reuse existing polynomials.
+/// Keep the full report and use the selected root after moving the history.
+#[test]
+fn borrowed_tangent_roots() {
+    let root = crate::test_support::repeated_half_root();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let power = power_representation(&root, 1, &policy).unwrap();
+        assert!(power.arithmetic.is_empty());
+        assert!(std::ptr::eq(power.representation().unwrap(), &root));
+        let report = AlgebraicRootArithmeticReport {
+            operation: AlgebraicRootArithmeticOp::Multiply,
+            status: AlgebraicRootArithmeticStatus::ComputedRepresentation,
+            result_representation: Some(root.clone()),
+            exact_result: None,
+            message: None,
+        };
+        for skip in 0..2 {
+            let retry = vec![report.clone()];
+            assert_eq!(
+                crate::bezier_offset::refuse_matching_row::<Real, _>(
+                    root.polynomial_coefficients.len(),
+                    skip,
+                    || scalar_sign_evidence(retry, &policy)
+                ),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        let history = vec![report];
+        let evidence = decided(scalar_sign_evidence(history, &policy));
+        assert_eq!(evidence.sign, Some(Ordering::Greater));
+        let selected = evidence.represented_scalar().unwrap();
+        assert!(std::ptr::eq(
+            selected,
+            evidence.arithmetic[0]
+                .result_representation
+                .as_ref()
+                .unwrap()
+        ));
+        assert_eq!(selected, &root);
+        assert_eq!(
+            decided(super::represented_sign(selected, &policy)),
+            Some(Ordering::Greater)
+        );
+    }
+}
+
+/// A three-report refusal must prevent fallback to the available
+/// enclosure. Successful retries retain 1, 1 and 2 in operation order.
+#[test]
+fn product_rows() {
+    let a = cartesian(1, 0);
+    let b = cartesian(1, 1);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for i in 0..3 {
+            let query = || match i {
+                0 => cross_sign(&a, &b, &policy, true),
+                1 => dot_sign(&a, &b, &policy, true),
+                _ => norm_squared_sign(&b, &policy),
+            };
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<AlgebraicRootArithmeticReport, _>(3, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+            );
+            let result = decided(crate::test_support::check_rational_dispatch((0, 2), query));
+            assert_eq!(result.sign, Some(Ordering::Greater));
+            assert_eq!(result.arithmetic.len(), 3);
+            assert_eq!(
+                result.represented_scalar().unwrap().exact_point_witness(),
+                Some(&Real::from(if i == 2 { 2 } else { 1 }))
+            );
+        }
+        let enclosure = decided(cross_sign(&a, &b, &policy, false));
+        assert_eq!(enclosure.sign, Some(Ordering::Greater));
+        assert!(matches!(
+            enclosure.message,
+            Some(Cow::Borrowed(
+                "cross-product sign from coordinate root enclosures"
+            ))
+        ));
+        assert!(enclosure.arithmetic.is_empty());
+    }
+}
+
+/// The two curvature numerators have magnitudes one and two. Refuse
+/// their nine-step comparison or any of the three graph history joins.
+/// Equal normal jerk gives a tie even when tangential jerk differs.
+#[test]
+fn derivative_rows() {
+    use crate::test_support::check_rational_dispatch;
+    let a = cartesian(1, 0);
+    let b = cartesian(1, 1);
+    let c = cartesian(0, 1);
+    let d = cartesian(0, 2);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let second = || compare_algebraic_same_tangent_second_order(&a, &b, &a, &d, &policy);
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<AlgebraicRootArithmeticReport, _>(9, second),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let result = decided(check_rational_dispatch((0, 16), second));
+        assert_eq!(
+            result.ordering,
+            Some(BezierTangentTurnOrdering2::FirstBeforeSecond)
+        );
+        let delta = result.normalized_difference.unwrap();
+        assert_eq!(delta.arithmetic.len(), 9);
+        assert_eq!(
+            delta.represented_scalar().unwrap().exact_point_witness(),
+            Some(&Real::from(-3))
+        );
+        let third =
+            || compare_algebraic_equal_curvature_third_order([&a, &b, &c], [&a, &b, &b], &policy);
+        for skip in 0..3 {
+            assert_eq!(
+                crate::storage::interrupt_growth::<AlgebraicRootArithmeticReport, _>(
+                    skip, None, third
+                ),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        let tie = decided(check_rational_dispatch((0, 28), third));
+        assert_eq!(
+            tie.status,
+            BezierAlgebraicSameTangentOrderStatus::SameDirection
+        );
+        assert_eq!(tie.ordering, None);
+        let delta = tie.normalized_difference.unwrap();
+        assert_eq!(delta.arithmetic.len(), 7);
+        assert_eq!(delta.sign, Some(Ordering::Equal));
+    }
+}
+
+/// An inconclusive arithmetic step keeps its diagnostic in the original
+/// report and in the scalar evidence. Denying either copy is a resource
+/// failure, distinct from that inconclusive status.
+#[test]
+fn tangent_diagnostics() {
+    use crate::bezier_offset::refuse_matching_row;
+    let message = "the arithmetic engine reported no selected root";
+    let format = || diagnostic(format_args!("{}", std::hint::black_box(message)));
+    assert_eq!(
+        refuse_matching_row::<u8, _>(message.len(), 0, format),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(decided(format()), message);
+    let make = || missing_operand_evidence(AlgebraicRootArithmeticOp::Multiply, message);
+    let failed = refuse_matching_row::<u8, _>(message.len(), 0, make);
+    assert_eq!(
+        failed.status,
+        AlgebraicRootArithmeticStatus::StorageUnavailable
+    );
+    assert!(failed.message.is_none());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut report = make();
+        report.status = AlgebraicRootArithmeticStatus::Undecided;
+        let history = vec![report.clone()];
+        assert_eq!(
+            refuse_matching_row::<u8, _>(message.len(), 0, || scalar_sign_evidence(
+                history, &policy
+            )),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let result = decided(scalar_sign_evidence(vec![report], &policy));
+        assert_eq!(result.message.as_deref(), Some(message));
+        assert_eq!(result.arithmetic[0].message.as_deref(), Some(message));
+        assert!(result.sign.is_none());
+    }
 }

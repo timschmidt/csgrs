@@ -66199,6 +66199,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Shared root and residue allocation, replay and recovery](rustdoc-audit.part-6.md#shared-field-certificates-29-december-2026)
 
+## Retained tangent evidence (29 December 2026)
+
+[Endpoint storage, tangent comparisons and cold scalar failure](rustdoc-audit.part-6.md#retained-tangent-evidence-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66942,13 +66946,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [shared field certificates](#shared-field-certificates-29-december-2026)
-into native tangent promotion in
-`crates/hypercurve/src/bezier_arrangement.rs`. Cloning a Cartesian
-tangent shares its roots. Probe the initial pair allocation in
-`BezierAlgebraicTangentVector2::new`, then check root copies
-in `power_representation` and `computed_root`, diagnostic
-retention and coefficient sign decisions at selected parameters.
+Follow the [cold tangent failure](#retained-tangent-evidence-29-december-2026)
+into `crates/hyperreal/src/rational/arithmetic/construction.rs`.
+Reproduce the refused denominator in `small_integer` before
+the squared norm reaches the endpoint boxes. Check the cost of
+the original curve and parameter clones in
+`retained_algebraic_derivative_source`, native point construction
+and `negated_retained_expression` separately.
 Check native authority and parameter allocations in
 `crates/hypercurve/src/bezier_offset/selected_fiber.rs`, including
 shared representations and affine forms.

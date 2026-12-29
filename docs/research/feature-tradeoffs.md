@@ -5420,6 +5420,32 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Retained tangent evidence (29 December 2026)
+
+Keep [checked tangent storage](rustdoc-audit.part-6.md#retained-tangent-evidence-29-december-2026).
+On x86-64, sharing the reversed coordinate pair required 664
+bytes across three requests including the two point equations,
+down from 672. Reusing roots already held by arithmetic reports
+saved four requests and 6,128 bytes on the second-order comparison
+and seven requests and 19,848 bytes on the third-order comparison.
+Both policy passes gave the same differences. Determinant, dot,
+squared length and turn traffic stayed fixed. Debug thread counts
+exclude input construction and measure requests, not peak memory.
+
+For the six certified extruded L cuts in `successive_operations`,
+all non-timing columns matched, including 3,382,267 requested
+bytes across 19,426 calls. Median times changed by −2.16%,
+−2.23% and −1.22% over 120, 240 and 480 alternating pairs.
+Median paired changes were −2.06%, −1.73% and −1.69%.
+Concurrent builds and different cores affected absolute times.
+No general speedup follows from this workload.
+
+Benchmark text grew from 19,200,806 to 19,212,858 bytes and
+total sections from 19,605,326 to 19,617,602. This development
+executable includes the new resource failure paths. Check shipped
+targets in the next coordinated size comparison. Revisit when
+changing coordinate storage, derivative histories or projection.
+
 ### Shared field certificates (29 December 2026)
 
 Keep [fallible ownership of roots and residues](rustdoc-audit.part-6.md#shared-field-certificates-29-december-2026).

@@ -5,9 +5,9 @@
 //! A branch can use a certified successor or compare outgoing derivatives,
 //! including higher-order contact at a common tangent. The result refers back
 //! to the supplied fragments. Missing evidence can leave traversal uncertain.
-//! Refusal to reserve endpoint records, adjacency or chain indices stops
-//! the walk with storage uncertainty. These checks cover collection slots.
-//! They do not bound the cost of coordinates or derivative evidence.
+//! Refusing a retained endpoint box, coordinate equation, tangent pair,
+//! adjacency row or chain index stops the walk with storage uncertainty.
+//! Scalar internals and source curve clones have separate requirements.
 
 use crate::policy::{classification_after_work, decided_after_work};
 use crate::{CurvePointData2, storage};
@@ -654,6 +654,31 @@ enum RetainedEndpointKey {
     ),
 }
 
+impl RetainedEndpointKey {
+    /// Keep the native point without duplicating its shared coordinate data.
+    fn exact(point: Point2) -> Classification<Self> {
+        crate::storage::boxed(point).map(Self::Exact)
+    }
+
+    /// Preserve each selected coordinate and its local evidence. The first
+    /// copy drops if the second equation or either box cannot be retained.
+    fn algebraic(
+        x: &AlgebraicRootRepresentation,
+        y: &AlgebraicRootRepresentation,
+    ) -> Classification<Self> {
+        let component = |root: &AlgebraicRootRepresentation| {
+            let copy = decided!(crate::storage::coefficient_storage(
+                hypersolve::copy_represented_root(root)
+            ));
+            crate::storage::boxed(copy)
+        };
+        Classification::Decided(Self::Algebraic {
+            x: decided!(component(x)),
+            y: decided!(component(y)),
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 /// Direction or higher derivative used at an arrangement vertex.
 enum RetainedTangentVector {
@@ -667,6 +692,26 @@ enum RetainedTangentVector {
         /// Definition used for joint scalar predicates and reversal.
         Box<BezierAlgebraicTangentVector2>,
     ),
+}
+
+impl RetainedTangentVector {
+    /// Keep an oriented pair of exact scalars only if its box is available.
+    fn native(vector: TangentVector) -> Classification<Self> {
+        crate::storage::boxed(vector).map(Self::Native)
+    }
+
+    /// Preserve a missing derivative separately from a refused native box.
+    fn optional_native(vector: Option<TangentVector>) -> Classification<Option<Self>> {
+        match vector {
+            Some(v) => Self::native(v).map(Some),
+            None => Classification::Decided(None),
+        }
+    }
+
+    /// Retain a selected derivative without projecting its coordinates.
+    fn algebraic(vector: BezierAlgebraicTangentVector2) -> Classification<Self> {
+        crate::storage::boxed(vector).map(Self::Algebraic)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -729,8 +774,8 @@ fn retained_endpoint_data(
         {
             let (start, end) = curve.endpoints();
             Some(Classification::Decided(RetainedEndpointData {
-                start: Some(RetainedEndpointKey::Exact(Box::new(start))),
-                end: Some(RetainedEndpointKey::Exact(Box::new(end))),
+                start: Some(decided!(RetainedEndpointKey::exact(start), Some)),
+                end: Some(decided!(RetainedEndpointKey::exact(end), Some)),
                 start_topology_vertex: arrangement_fragment.start_topology_vertex(),
                 end_topology_vertex: arrangement_fragment.end_topology_vertex(),
                 start_tangent: None,
@@ -743,20 +788,26 @@ fn retained_endpoint_data(
         }
         BezierSplitFragment2::Materialized { curve, .. } => match curve.endpoint_data(policy) {
             Classification::Decided(data) => Some(Classification::Decided(RetainedEndpointData {
-                start: Some(RetainedEndpointKey::Exact(Box::new(data.start))),
-                end: Some(RetainedEndpointKey::Exact(Box::new(data.end))),
+                start: Some(decided!(RetainedEndpointKey::exact(data.start), Some)),
+                end: Some(decided!(RetainedEndpointKey::exact(data.end), Some)),
                 start_topology_vertex: arrangement_fragment.start_topology_vertex(),
                 end_topology_vertex: arrangement_fragment.end_topology_vertex(),
-                start_tangent: Some(RetainedTangentVector::Native(Box::new(data.start_tangent))),
-                end_tangent: Some(RetainedTangentVector::Native(Box::new(data.end_tangent))),
-                start_second_derivative: data
-                    .start_second_derivative
-                    .map(Box::new)
-                    .map(RetainedTangentVector::Native),
-                start_third_derivative: data
-                    .start_third_derivative
-                    .map(Box::new)
-                    .map(RetainedTangentVector::Native),
+                start_tangent: Some(decided!(
+                    RetainedTangentVector::native(data.start_tangent),
+                    Some
+                )),
+                end_tangent: Some(decided!(
+                    RetainedTangentVector::native(data.end_tangent),
+                    Some
+                )),
+                start_second_derivative: decided!(
+                    RetainedTangentVector::optional_native(data.start_second_derivative),
+                    Some
+                ),
+                start_third_derivative: decided!(
+                    RetainedTangentVector::optional_native(data.start_third_derivative),
+                    Some
+                ),
                 start_derivative_source: None,
                 end_derivative_source: None,
             })),
@@ -848,14 +899,23 @@ fn retained_endpoint_data(
                 }
             };
             Some(Classification::Decided(RetainedEndpointData {
-                start: Some(RetainedEndpointKey::Exact(Box::new(data.start))),
-                end: Some(RetainedEndpointKey::Exact(Box::new(data.end))),
+                start: Some(decided!(RetainedEndpointKey::exact(data.start), Some)),
+                end: Some(decided!(RetainedEndpointKey::exact(data.end), Some)),
                 start_topology_vertex: arrangement_fragment.start_topology_vertex(),
                 end_topology_vertex: arrangement_fragment.end_topology_vertex(),
-                start_tangent: (scope == RetainedEndpointScope::TangentOrder)
-                    .then(|| RetainedTangentVector::Native(Box::new(data.start_tangent))),
-                end_tangent: (scope == RetainedEndpointScope::TangentOrder)
-                    .then(|| RetainedTangentVector::Native(Box::new(data.end_tangent))),
+                start_tangent: decided!(
+                    RetainedTangentVector::optional_native(
+                        (scope == RetainedEndpointScope::TangentOrder)
+                            .then_some(data.start_tangent)
+                    ),
+                    Some
+                ),
+                end_tangent: decided!(
+                    RetainedTangentVector::optional_native(
+                        (scope == RetainedEndpointScope::TangentOrder).then_some(data.end_tangent)
+                    ),
+                    Some
+                ),
                 start_second_derivative: None,
                 start_third_derivative: None,
                 start_derivative_source: None,
@@ -864,17 +924,16 @@ fn retained_endpoint_data(
         }
         BezierSplitFragment2::AlgebraicChord(chord) => {
             let endpoint_key = |endpoint: &crate::CurvePoint2| match endpoint {
-                crate::CurvePoint2(CurvePointData2::Exact(point)) => Classification::Decided(Some(
-                    RetainedEndpointKey::Exact(Box::new(point.clone())),
-                )),
+                crate::CurvePoint2(CurvePointData2::Exact(point)) => {
+                    RetainedEndpointKey::exact(point.clone()).map(Some)
+                }
                 crate::CurvePoint2(CurvePointData2::Algebraic(point)) => {
-                    point.resolved(policy).map(|image| {
-                        let (x, y) = retained_algebraic_coordinate_roots(image?)?;
-                        Some(RetainedEndpointKey::Algebraic {
-                            x: Box::new(x.clone()),
-                            y: Box::new(y.clone()),
-                        })
-                    })
+                    let Some((x, y)) = decided!(point.resolved(policy))
+                        .and_then(retained_algebraic_coordinate_roots)
+                    else {
+                        return Classification::Decided(None);
+                    };
+                    RetainedEndpointKey::algebraic(x, y).map(Some)
                 }
                 crate::CurvePoint2(CurvePointData2::AlgebraicChordPair(_)) => {
                     Classification::Decided(None)
@@ -985,9 +1044,14 @@ fn retained_endpoint_side_data(
     policy: &CurveContext,
 ) -> Classification<Option<RetainedEndpointSideData>> {
     if let Some(image) = image {
-        let derivative_source = (scope == RetainedEndpointScope::TangentOrder)
-            .then(|| retained_algebraic_derivative_source(source_curve, image.parameter()))
-            .flatten();
+        let derivative_source = if scope == RetainedEndpointScope::TangentOrder {
+            decided!(retained_algebraic_derivative_source(
+                source_curve,
+                image.parameter()
+            ))
+        } else {
+            None
+        };
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",
@@ -1015,10 +1079,7 @@ fn retained_endpoint_side_data(
         let Some((x, y)) = retained_algebraic_coordinate_roots(point_image) else {
             return Classification::Uncertain(UncertaintyReason::Boundary);
         };
-        let point = RetainedEndpointKey::Algebraic {
-            x: Box::new(x.clone()),
-            y: Box::new(y.clone()),
-        };
+        let point = decided!(RetainedEndpointKey::algebraic(x, y));
         if scope == RetainedEndpointScope::Connectivity {
             return Classification::Decided(Some(RetainedEndpointSideData {
                 point: Some(point),
@@ -1032,11 +1093,11 @@ fn retained_endpoint_side_data(
             image.tangent(),
             UncertaintyReason::Boundary
         ));
-        let tangent = retained_algebraic_tangent(tangent_image);
+        let tangent = decided!(retained_algebraic_tangent(tangent_image));
         // Retain every available exact derivative image. Ordering requests
         // missing higher derivatives only when their evidence is needed.
-        let second_derivative = image.second_derivative().map(retained_algebraic_tangent);
-        let third_derivative = image.third_derivative().map(retained_algebraic_tangent);
+        let second_derivative = decided!(optional_algebraic_tangent(image.second_derivative()));
+        let third_derivative = decided!(optional_algebraic_tangent(image.third_derivative()));
         return Classification::Decided(Some(RetainedEndpointSideData {
             point: Some(point),
             tangent: Some(tangent),
@@ -1050,17 +1111,14 @@ fn retained_endpoint_side_data(
         return Classification::Decided(None);
     };
     if scope == RetainedEndpointScope::Connectivity {
-        return source_curve
-            .point_at_affine_with_policy(parameter, policy)
-            .map(|point| {
-                Some(RetainedEndpointSideData {
-                    point: Some(RetainedEndpointKey::Exact(Box::new(point))),
-                    tangent: None,
-                    second_derivative: None,
-                    third_derivative: None,
-                    derivative_source: None,
-                })
-            });
+        let point = decided!(source_curve.point_at_affine_with_policy(parameter, policy));
+        return Classification::Decided(Some(RetainedEndpointSideData {
+            point: Some(decided!(RetainedEndpointKey::exact(point))),
+            tangent: None,
+            second_derivative: None,
+            third_derivative: None,
+            derivative_source: None,
+        }));
     }
     // Work in the source parameter. A restriction from this cut to the unit
     // endpoint would introduce a different speed and require regularity at an
@@ -1084,12 +1142,13 @@ fn retained_endpoint_side_data(
         Some(t) if t.is_one() => source_curve.end().clone(),
         _ => Point2::new(point.0, point.1),
     };
-    let native = |v| Some(RetainedTangentVector::Native(Box::new(v)));
     Classification::Decided(Some(RetainedEndpointSideData {
-        point: Some(RetainedEndpointKey::Exact(Box::new(point))),
-        tangent: native(tangent),
-        second_derivative: native(vector(acceleration)),
-        third_derivative: native(vector(jerk)),
+        point: Some(decided!(RetainedEndpointKey::exact(point))),
+        tangent: Some(decided!(RetainedTangentVector::native(tangent))),
+        second_derivative: Some(decided!(RetainedTangentVector::native(vector(
+            acceleration
+        )))),
+        third_derivative: Some(decided!(RetainedTangentVector::native(vector(jerk)))),
         derivative_source: None,
     }))
 }
@@ -1142,17 +1201,20 @@ fn reverse_retained_endpoint_side_option(
 }
 
 /// Pair an available source curve with the selected parameter for later derivative evaluation,
-/// initially in forward orientation.
+/// initially in forward orientation. A missing source is allowed. A refused
+/// source box stops setup, independently of the curve's own clone costs.
 fn retained_algebraic_derivative_source(
     source_curve: Option<&BezierSubcurve2>,
     parameter: &crate::BezierAlgebraicParameter2,
-) -> Option<RetainedAlgebraicDerivativeSource> {
-    let source_curve = source_curve?;
-    Some(RetainedAlgebraicDerivativeSource {
-        curve: Box::new(source_curve.clone()),
+) -> Classification<Option<RetainedAlgebraicDerivativeSource>> {
+    let Some(source_curve) = source_curve else {
+        return Classification::Decided(None);
+    };
+    Classification::Decided(Some(RetainedAlgebraicDerivativeSource {
+        curve: decided!(crate::storage::boxed(source_curve.clone())),
         parameter: parameter.clone(),
         reversed: false,
-    })
+    }))
 }
 
 /// Borrow both coordinate selections when the image supplies independent projections.
@@ -1165,8 +1227,18 @@ fn retained_algebraic_coordinate_roots(
 /// Keep the exact tangent image with its parameter and available coordinate evidence.
 fn retained_algebraic_tangent(
     tangent: &RationalBezierAlgebraicTangentImage2,
-) -> RetainedTangentVector {
-    RetainedTangentVector::Algebraic(Box::new(BezierAlgebraicTangentVector2::from_image(tangent)))
+) -> Classification<RetainedTangentVector> {
+    RetainedTangentVector::algebraic(BezierAlgebraicTangentVector2::from_image(tangent))
+}
+
+/// Keep the distinction between a deferred derivative and a missing box.
+fn optional_algebraic_tangent(
+    tangent: Option<&RationalBezierAlgebraicTangentImage2>,
+) -> Classification<Option<RetainedTangentVector>> {
+    match tangent {
+        Some(image) => retained_algebraic_tangent(image).map(Some),
+        None => Classification::Decided(None),
+    }
 }
 
 /// Reverse native components directly. Preserve the distinction between a
@@ -1176,15 +1248,18 @@ fn negate_retained_tangent(
     policy: &CurveContext,
 ) -> Classification<Option<RetainedTangentVector>> {
     match tangent {
-        RetainedTangentVector::Native(tangent) => {
+        RetainedTangentVector::Native(mut tangent) => {
             let TangentVector { dx, dy } = *tangent;
-            decided_after_work(Some(RetainedTangentVector::Native(Box::new(
-                TangentVector { dx: -dx, dy: -dy },
-            ))))
+            *tangent = TangentVector { dx: -dx, dy: -dy };
+            decided_after_work(Some(RetainedTangentVector::Native(tangent)))
         }
-        RetainedTangentVector::Algebraic(tangent) => tangent
-            .negated(policy)
-            .map(|vector| vector.map(|t| RetainedTangentVector::Algebraic(Box::new(t)))),
+        RetainedTangentVector::Algebraic(mut tangent) => {
+            let Some(reversed) = decided!(tangent.negated(policy)) else {
+                return Classification::Decided(None);
+            };
+            *tangent = reversed;
+            decided_after_work(Some(RetainedTangentVector::Algebraic(tangent)))
+        }
     }
 }
 
@@ -1336,7 +1411,8 @@ mod endpoint_adjacency_tests {
                             BezierAlgebraicTangentVector2::new(
                                 AlgebraicRootRepresentation::from_exact_value(&dx).unwrap(),
                                 AlgebraicRootRepresentation::from_exact_value(&dy).unwrap(),
-                            ),
+                            )
+                            .unwrap(),
                         ))
                     } else {
                         RetainedTangentVector::Native(Box::new(TangentVector { dx, dy }))
@@ -1485,7 +1561,8 @@ mod endpoint_adjacency_tests {
                                     .unwrap(),
                                 AlgebraicRootRepresentation::from_exact_value(&Real::from(y))
                                     .unwrap(),
-                            ),
+                            )
+                            .unwrap(),
                         ))
                     } else {
                         RetainedTangentVector::Native(Box::new(TangentVector {
@@ -1696,9 +1773,11 @@ mod endpoint_adjacency_tests {
         assert_eq!(lazy.point(), eager.point());
         assert_eq!(lazy.tangent(), eager.tangent());
 
-        let source =
-            retained_algebraic_derivative_source(Some(&BezierSubcurve2::Cubic(curve)), &parameter)
-                .expect("cubic derivative source");
+        let source = crate::tests::decided(retained_algebraic_derivative_source(
+            Some(&BezierSubcurve2::Cubic(curve)),
+            &parameter,
+        ))
+        .expect("cubic derivative source");
         for (order, expected) in [
             (1, Some(crate::tests::decided(eager.tangent().unwrap()))),
             (2, eager.second_derivative()),
@@ -1709,7 +1788,7 @@ mod endpoint_adjacency_tests {
             else {
                 panic!("lazy derivative {order} should construct exactly");
             };
-            let expected = expected.map(retained_algebraic_tangent);
+            let expected = crate::tests::decided(optional_algebraic_tangent(expected));
             assert_eq!(
                 Some(retained_tangent_as_algebraic(&actual).unwrap()),
                 expected
@@ -2327,15 +2406,9 @@ fn compare_retained_turn_from_base(
             }
         }
         _ => {
-            let base = decided!(crate::storage::coefficient_storage(
-                retained_tangent_as_algebraic(base)
-            ));
-            let first = decided!(crate::storage::coefficient_storage(
-                retained_tangent_as_algebraic(first)
-            ));
-            let second = decided!(crate::storage::coefficient_storage(
-                retained_tangent_as_algebraic(second)
-            ));
+            let base = decided!(Classification::from(retained_tangent_as_algebraic(base)));
+            let first = decided!(Classification::from(retained_tangent_as_algebraic(first)));
+            let second = decided!(Classification::from(retained_tangent_as_algebraic(second)));
             let comparison = if filled_left_faces {
                 compare_algebraic_tangent_filled_left_face_sign_only(&base, &first, &second, policy)
             } else {
@@ -2370,15 +2443,16 @@ fn compare_retained_turn_from_base(
 }
 
 /// Borrow a retained algebraic derivative or wrap the two native scalar components as witnessed
-/// roots. A refused component row aborts promotion before ordering.
+/// roots. Either component equation or the shared pair can be refused.
+/// Return the storage reason before comparing any directions.
 fn retained_tangent_as_algebraic(
     tangent: &RetainedTangentVector,
-) -> Result<Cow<'_, BezierAlgebraicTangentVector2>, std::collections::TryReserveError> {
+) -> Result<Cow<'_, BezierAlgebraicTangentVector2>, UncertaintyReason> {
     Ok(match tangent {
         RetainedTangentVector::Native(tangent) => Cow::Owned(BezierAlgebraicTangentVector2::new(
             AlgebraicRootRepresentation::from_exact_value(&tangent.dx)?,
             AlgebraicRootRepresentation::from_exact_value(&tangent.dy)?,
-        )),
+        )?),
         RetainedTangentVector::Algebraic(tangent) => Cow::Borrowed(tangent.as_ref()),
     })
 }
@@ -2430,24 +2504,24 @@ fn compare_retained_same_tangent_second_order(
         _ => {
             // Both exact carriers use the same comparison authority. Borrow
             // represented roots and promote only native coordinate values.
-            let first_tangent = decided!(crate::storage::coefficient_storage(
-                retained_tangent_as_algebraic(&first_tangent)
-            ));
-            let second_tangent = decided!(crate::storage::coefficient_storage(
-                retained_tangent_as_algebraic(&second_tangent)
-            ));
+            let first_tangent = decided!(Classification::from(retained_tangent_as_algebraic(
+                &first_tangent
+            )));
+            let second_tangent = decided!(Classification::from(retained_tangent_as_algebraic(
+                &second_tangent
+            )));
             let first_second_derivative =
                 decided!(retained_algebraic_higher_derivative(first, 2, policy));
             let second_second_derivative =
                 decided!(retained_algebraic_higher_derivative(second, 2, policy));
             match (
-                decided!(crate::storage::coefficient_storage(
+                decided!(Classification::from(
                     first_second_derivative
                         .as_ref()
                         .map(retained_tangent_as_algebraic)
                         .transpose()
                 )),
-                decided!(crate::storage::coefficient_storage(
+                decided!(Classification::from(
                     second_second_derivative
                         .as_ref()
                         .map(retained_tangent_as_algebraic)
@@ -2517,13 +2591,13 @@ fn compare_retained_algebraic_same_tangent_third_order(
     let first_third_derivative = decided!(retained_algebraic_higher_derivative(first, 3, policy));
     let second_third_derivative = decided!(retained_algebraic_higher_derivative(second, 3, policy));
     match (
-        decided!(crate::storage::coefficient_storage(
+        decided!(Classification::from(
             first_third_derivative
                 .as_ref()
                 .map(retained_tangent_as_algebraic)
                 .transpose()
         )),
-        decided!(crate::storage::coefficient_storage(
+        decided!(Classification::from(
             second_third_derivative
                 .as_ref()
                 .map(retained_tangent_as_algebraic)
@@ -2589,6 +2663,9 @@ fn arrangement_projection<T>(
 ) -> Classification<T> {
     classification_after_work(match result {
         Ok(value) => value,
+        Err(CurveError::StorageUnavailable) => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
         Err(CurveError::UncertainFiniteCurveProjection { reason })
             if reason.is_resource_failure() =>
         {
@@ -2607,8 +2684,12 @@ fn retained_algebraic_derivative(
     policy: &CurveContext,
 ) -> Classification<Option<RetainedTangentVector>> {
     decided!(decided_after_work(()));
-    if retained.is_some() {
-        return Classification::Decided(retained.cloned());
+    if let Some(vector) = retained {
+        let copy = match vector {
+            RetainedTangentVector::Native(v) => RetainedTangentVector::native((**v).clone()),
+            RetainedTangentVector::Algebraic(v) => RetainedTangentVector::algebraic((**v).clone()),
+        };
+        return classification_after_work(copy.map(Some));
     }
     let Some(source) = source else {
         return Classification::Decided(None);
@@ -2623,9 +2704,13 @@ fn retained_algebraic_derivative(
         let zero = decided!(crate::storage::coefficient_storage(
             AlgebraicRootRepresentation::from_exact_value(&Real::zero())
         ));
-        return Classification::Decided(Some(RetainedTangentVector::Algebraic(Box::new(
-            BezierAlgebraicTangentVector2::new(zero.clone(), zero),
-        ))));
+        let other = decided!(crate::storage::coefficient_storage(
+            hypersolve::copy_represented_root(&zero)
+        ));
+        let pair = decided!(Classification::from(BezierAlgebraicTangentVector2::new(
+            other, zero
+        )));
+        return classification_after_work(RetainedTangentVector::algebraic(pair).map(Some));
     }
     let derivative = match source.curve.as_ref() {
         BezierSubcurve2::Quadratic(curve) => match order {
@@ -2664,7 +2749,7 @@ fn retained_algebraic_derivative(
         derivative,
         UncertaintyReason::Unsupported
     ));
-    let mut derivative = image.as_ref().map(retained_algebraic_tangent);
+    let mut derivative = decided!(optional_algebraic_tangent(image.as_ref()));
     if source.reversed && order % 2 == 1 {
         derivative = match derivative {
             Some(derivative) => match decided!(negate_retained_tangent(derivative, policy)) {

@@ -202,6 +202,10 @@ fn selected_negation() {
 #[test]
 fn projection_refusals() {
     for fallback in [UncertaintyReason::Unsupported, UncertaintyReason::Boundary] {
+        assert_eq!(
+            arrangement_projection::<()>(Err(CurveError::StorageUnavailable), fallback),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
         for reason in [UncertaintyReason::StorageUnavailable, BudgetExhausted] {
             let refusal = Classification::<()>::Uncertain(reason);
             assert_eq!(arrangement_projection(Ok(refusal), fallback), refusal);
@@ -278,4 +282,165 @@ fn indexed_adjacency_storage_refusal() {
             }
         }
     }
+}
+
+/// Shared coordinate storage requested on promotion or above the source degree.
+type Pair = (AlgebraicRootRepresentation, AlgebraicRootRepresentation);
+
+/// Promote two native candidates around a retained base. Neither a
+/// refused pair nor cancellation during publication may choose a turn.
+/// Retry in each orientation with the original borrowed base.
+#[test]
+fn mixed_turn_owners() {
+    let base = RetainedTangentVector::Algebraic(Box::new(
+        retained_tangent_as_algebraic(&ray(1, 0))
+            .unwrap()
+            .into_owned(),
+    ));
+    let first = ray(1, 1);
+    let second = ray(0, 1);
+    assert!(matches!(
+        retained_tangent_as_algebraic(&base),
+        Ok(Cow::Borrowed(_))
+    ));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (filled, expected) in [
+            (false, TurnOrdering::FirstBeforeSecond),
+            (true, TurnOrdering::SecondBeforeFirst),
+        ] {
+            let compare =
+                || compare_retained_turn_from_base(&base, &first, &second, filled, &policy);
+            for skip in 0..2 {
+                assert_eq!(
+                    crate::storage::interrupt_owner::<Pair, _>(skip, None, compare),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                );
+                let token = crate::CancellationToken::new();
+                let cancelled = crate::evaluate_with_cancellable_budget(
+                    policy.predicate_policy(),
+                    crate::WorkBudget::UNLIMITED,
+                    &token,
+                    || {
+                        let result = crate::storage::interrupt_owner::<Pair, _>(
+                            skip,
+                            Some(token.clone()),
+                            compare,
+                        );
+                        assert_eq!(result, Classification::Uncertain(BudgetExhausted));
+                    },
+                );
+                assert_eq!(
+                    cancelled.result.unwrap_err().kind(),
+                    crate::WorkKind::Cancellation
+                );
+                assert_eq!(decided(compare()), expected);
+            }
+        }
+    }
+}
+
+/// A reversed quadratic has an identically zero third derivative. Refusing
+/// the other coordinate, either owner or a stored copy must stop the walk.
+#[test]
+fn derivative_storage() {
+    use crate::storage::{interrupt_owner, refuse_box_for};
+    use crate::test_support::check_rational_dispatch;
+    use UncertaintyReason::StorageUnavailable;
+    let curve = BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+        pt!(0, 0),
+        pt!(1, 0),
+        pt!(2, 1),
+    ));
+    let parameter = sqrt_half_parameter();
+    let setup = || retained_algebraic_derivative_source(Some(&curve), &parameter);
+    assert!(matches!(
+        refuse_box_for::<BezierSubcurve2, _>(setup),
+        Classification::Uncertain(StorageUnavailable)
+    ));
+    let mut source = decided(setup()).unwrap();
+    source.reversed = true;
+    let native = ray(1, -1);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let zero = || retained_algebraic_derivative(None, Some(&source), 3, &policy);
+        let failure = Classification::Uncertain(StorageUnavailable);
+        for denied in [
+            crate::bezier_offset::refuse_matching_row::<Real, _>(2, 1, zero),
+            interrupt_owner::<Pair, _>(0, None, zero),
+            refuse_box_for::<BezierAlgebraicTangentVector2, _>(zero),
+        ] {
+            assert_eq!(denied.map(|_| ()), failure);
+        }
+        let saved = decided(check_rational_dispatch((0, 0), zero)).unwrap();
+        let read = || retained_algebraic_derivative(Some(&saved), None, 3, &policy);
+        assert_eq!(
+            refuse_box_for::<BezierAlgebraicTangentVector2, _>(read).map(|_| ()),
+            failure
+        );
+        let Some(RetainedTangentVector::Algebraic(vector)) =
+            decided(check_rational_dispatch((0, 0), read))
+        else {
+            panic!("missing zero derivative")
+        };
+        let (x, y) = vector.represented_coordinates().unwrap();
+        assert_eq!(x, y);
+        assert_eq!(x.interval.exact_root.as_ref(), Some(&Real::zero()));
+        let first = || retained_algebraic_derivative(Some(&native), None, 1, &policy);
+        assert_eq!(
+            refuse_box_for::<TangentVector, _>(first).map(|_| ()),
+            failure
+        );
+        let Some(RetainedTangentVector::Native(vector)) =
+            decided(check_rational_dispatch((0, 0), first))
+        else {
+            panic!("missing native derivative")
+        };
+        assert_eq!((vector.dx, vector.dy), (Real::one(), Real::from(-1)));
+    }
+}
+
+/// A refused endpoint key cannot become an absent point. Retry with the
+/// original isolator, polynomial and local validation message intact.
+#[test]
+fn endpoint_storage() {
+    use crate::bezier_offset::refuse_matching_row;
+    use crate::storage::refuse_box_for;
+    let graph = two_edge_cycle();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let material = || {
+            retained_endpoint_data(
+                &graph.fragments()[0],
+                RetainedEndpointScope::TangentOrder,
+                &policy,
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            refuse_box_for::<Point2, _>(material),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        assert!(matches!(
+            decided(material()).start,
+            Some(RetainedEndpointKey::Exact(_))
+        ));
+    }
+    let mut root = crate::test_support::repeated_half_root();
+    let message = "local selection retained for replay";
+    root.validation.message = Some(message.to_owned());
+    let pair = || RetainedEndpointKey::algebraic(&root, &root);
+    for denied in [
+        refuse_matching_row::<Real, _>(7, 0, pair),
+        refuse_matching_row::<Real, _>(7, 1, pair),
+        refuse_matching_row::<u8, _>(message.len(), 0, pair),
+        refuse_box_for::<AlgebraicRootRepresentation, _>(pair),
+    ] {
+        assert!(matches!(
+            denied,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+    }
+    let RetainedEndpointKey::Algebraic { x, y } = decided(pair()) else {
+        panic!("missing selected coordinates")
+    };
+    assert_eq!(*x, root);
+    assert_eq!(*y, root);
 }

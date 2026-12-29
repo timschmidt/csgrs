@@ -1330,3 +1330,100 @@ upstream finding. The shared owner failures belong to Rust.
 Local evidence branch `rustdoc-field-shares-20261229` at
 `fecb621e9ea53790a687e775a53de1bffb0e1b61` retains `docs/evidence/2026-12-29-field-shares`
 (138 files, 1,099,808 bytes, digest `21a559b1f4aa9d07f7fe773bbc3795f3c915291da0273c4d83fddd7a78345743`).
+
+## Retained tangent evidence (29 December 2026)
+
+Checked `50f0bea8c86420fc1c94b485b6a719373cde84e3` for P4–P6,
+P8–P11, P14–P20 and P35–P37. Hypercurve retains oriented
+endpoint and derivative evidence for arrangement walks.
+Hypersolve owns the independent copy of a selected root. Its
+public `copy_represented_root` preserves the polynomial, selector,
+isolator, validation status and message even when validation
+failed. Copying does not revalidate the source. The crate-private
+tangent constructor and its callers now handle storage refusal
+directly.
+
+### Reproduction and limits
+
+Eight separate parent processes aborted when denied the pair
+for a reversed vector, copies of a first power and a reported
+root, a diagnostic, three product histories or an enclosure
+message. The revised queries either propagate storage refusal
+or avoid the request. A first probe wrongly expected no matching
+row during the entire sign query. Verified borrowing at extraction
+and pointer identity after moving the history, then independently
+denied both matching sign workspaces. The full ten probes passed.
+Fourteen successful tangent observations matched the parent,
+including dispatch traces under both policies.
+
+On a reversed quadratic the third derivative vanishes exactly.
+Five more parent processes aborted on the second coordinate row,
+shared zero pair, derivative box or stored algebraic or native
+derivative copy. The edited operations preserve storage uncertainty.
+Connectivity alone isolated both endpoint boxes, which also
+aborted on the parent. Both now report refusal. The two runs
+matched on ten successful observations including endpoint
+evidence and reversal. The parallel build logs shared a JSON
+destination. Recovered the completed parent executable before
+replacement and recorded its digest and 3,619-test inventory
+in `replayred.log`. Run the two isolated scripts serially.
+Permanent cases also cover direct projection errors, cancellation,
+retry, zero vectors, retained messages, a curvature difference
+of −3 and a third-order tie.
+
+**Open scalar failure.** The first eight-byte denial during
+tangent evaluation still aborts on both builds. The fresh-process
+`endpoint` trace reaches `vector_zero_status` while squaring
+a component, then `Rational::small_integer` and `BigUint::one`
+during cold cache initialization. This precedes the endpoint
+boxes. See `replayred.log` and `isolatedgreen.log`. The checks
+here cover the identified owners and rows. They do not bound
+nested source, parameter, point or scalar storage.
+
+### Review and qualification
+
+Reviewed all of `crates/hypercurve/src/bezier_arrangement/contact_order.rs`,
+`crates/hypercurve/src/bezier_arrangement/work_tests.rs` and
+`crates/hypercurve/src/bezier_tangent_order/work_tests.rs`.
+Checked promotion, oriented endpoints, stored derivatives and
+projection errors in `crates/hypercurve/src/bezier_arrangement.rs`,
+scalar evidence, arithmetic histories, signs and diagnostics in
+`crates/hypercurve/src/bezier_tangent_order.rs`, direct callers
+in `crates/hypercurve/src/tangent_order_tests.rs` and the copy
+contract in `crates/hypersolve/src/represented_root.rs`.
+The interval inventory preserves 4,938 local candidates and
+3,526 historical and external rows.
+
+Formatting, all-target all-feature Clippy for both crates and
+the vertical component fuzz build check passed. The same 140
+Hypercurve unit cases passed with defaults, all features and
+all features on WASI Preview 1. Hypersolve passed 461 and 439
+focused cases with all features and defaults. Twelve Hypercurve
+release targets passed 170 and 131 cases respectively. The
+default build ran zero cases in `svg_arrangement_errors`,
+`svg_chord_replay` and `svg_region_replay`. Repeated the full
+all-feature selection after the endpoint edits. Three downstream
+csgrs SVG tests passed. Three fresh-process exports matched the
+parent byte for byte. See the [timing and allocation measurements](feature-tradeoffs.md#retained-tangent-evidence-29-december-2026).
+The session waiver applies to full CI.
+
+The scan counted 102,765 literal docs among 104,586 parsed
+declarations. Verified 1,818 inner module docs, three README
+inclusions, all 1,274 block-local declarations and 115 integration
+digests. Default and all-feature public and private Rustdoc,
+field, derived member and link checks passed for both crates,
+as did 120 doctests. Expanded test lists matched Hypercurve
+(3,626 and 3,524), Hypersolve (740 and 730) and tensor storage
+(310 and 289). Raw hidden-item checks failed only for generated
+`Eq::assert_fields_are_eq` entries. Verified companion docs for
+137 default, 145 all-feature and 137 dispatch entries.
+Repository-wide line-by-line review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived C++ probes at `e9b4e4af`. The 20 IDs, 40 failed
+checks, four controls and separate R7 results (three failures,
+five passes) agree. No new upstream finding or fresh C++ run.
+
+Local evidence branch `rustdoc-tangent-owners-20261229` at
+`e39a91c5336c861ce00bed06e7fa109f20ebf421` retains `docs/evidence/2026-12-29-tangent-owners`
+(125 files, 998,636 bytes, digest `0734788a23e82b4add7a0f4a66a86d9d3a14de0da44f0eaaa9540235bc3a2a3d`).

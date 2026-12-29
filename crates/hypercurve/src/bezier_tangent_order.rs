@@ -13,7 +13,8 @@
 //! uncertain classification before a geometric fallback or order is published.
 
 use hypersolve::RealInterval;
-use std::{cmp::Ordering, sync::Arc};
+use std::{borrow::Cow, cmp::Ordering};
+use triomphe::Arc;
 
 use crate::UncertaintyReason;
 use crate::classify::compare_reals;
@@ -65,11 +66,18 @@ impl BezierAlgebraicTangentVector2 {
         image.coordinate_image(scale, policy)
     }
 
-    /// Constructs a vector from exact represented coordinate roots.
-    pub fn new(dx: AlgebraicRootRepresentation, dy: AlgebraicRootRepresentation) -> Self {
-        Self {
-            definition: TangentVectorDefinition::Coordinates(Arc::new((dx, dy))),
-        }
+    /// Share both coordinate presentations without changing their selections.
+    /// Construction does not replay them. Predicates validate the evidence
+    /// they consume. A refused pair allocation yields storage uncertainty.
+    pub fn new(
+        dx: AlgebraicRootRepresentation,
+        dy: AlgebraicRootRepresentation,
+    ) -> Result<Self, UncertaintyReason> {
+        let coordinates =
+            crate::storage::share((dx, dy)).map_err(|_| UncertaintyReason::StorageUnavailable)?;
+        Ok(Self {
+            definition: TangentVectorDefinition::Coordinates(coordinates),
+        })
     }
 
     /// Retains an exact derivative image, including its selected source when
@@ -136,7 +144,9 @@ impl BezierAlgebraicTangentVector2 {
         let Some(x) = decided!(negate_algebraic_root(x, policy)) else {
             return Classification::Decided(None);
         };
-        negate_algebraic_root(y, policy).map(|y| y.map(|y| Self::new(x, y)))
+        let y = decided!(negate_algebraic_root(y, policy));
+        let result = decided!(Classification::from(y.map(|y| Self::new(x, y)).transpose()));
+        decided_after_work(result)
     }
 }
 
@@ -180,6 +190,47 @@ pub(crate) enum BezierAlgebraicSameTangentOrderStatus {
     SignUndecided,
 }
 
+/// Reserve a diagnostic in bytes before copying its UTF-8 contents.
+fn owned_message(text: &str) -> Result<String, std::collections::TryReserveError> {
+    let mut result = String::new();
+    result.try_reserve_exact(text.len())?;
+    result.push_str(text);
+    Ok(result)
+}
+
+/// Preserve the original report and its explanation when a containing
+/// comparison also needs the diagnostic after the report is moved.
+fn copy_diagnostic(message: Option<&str>) -> Classification<Option<Cow<'static, str>>> {
+    crate::storage::coefficient_storage(message.map(owned_message).transpose())
+        .map(|message| message.map(Cow::Owned))
+}
+
+/// Dynamic diagnostics include the actual failed predicate or field
+/// operation. Grow the buffer fallibly at each formatter write.
+fn diagnostic(args: std::fmt::Arguments<'_>) -> Classification<Cow<'static, str>> {
+    /// A formatting sink that stops at the first refused fragment.
+    struct Buffer(
+        /// Already accepted text, discarded on failure.
+        String,
+    );
+
+    impl std::fmt::Write for Buffer {
+        /// Append a complete fragment or refuse before modifying the text.
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0
+                .try_reserve(text.len())
+                .map_err(|_| std::fmt::Error)?;
+            self.0.push_str(text);
+            Ok(())
+        }
+    }
+    let mut buffer = Buffer(String::new());
+    match std::fmt::write(&mut buffer, args) {
+        Ok(()) => Classification::Decided(Cow::Owned(buffer.0)),
+        Err(_) => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+    }
+}
+
 /// Sign construction evidence for a cross, dot, or norm-squared scalar.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicScalarSignEvidence {
@@ -190,7 +241,7 @@ pub(crate) struct BezierAlgebraicScalarSignEvidence {
     /// Sign relative to zero, with scalar predicate certainty tracked by the enclosing operation.
     pub sign: Option<Ordering>,
     /// Compact diagnostic for construction or sign failure.
-    pub message: Option<String>,
+    pub message: Option<Cow<'static, str>>,
 }
 
 // Each scalar has one exact definition. Bilinear inputs are retained lazily
@@ -198,8 +249,10 @@ pub(crate) struct BezierAlgebraicScalarSignEvidence {
 #[derive(Clone, Debug, PartialEq)]
 /// Scalar evidence available to a later curvature or graph-derivative comparison.
 enum TangentScalar {
-    /// An independent, selected scalar root.
-    Represented(
+    /// The final arithmetic report already owns the selected root.
+    Reported,
+    /// A successful scalar witness needed a separate point equation.
+    Point(
         /// Polynomial, selection and local evidence for the constructed scalar.
         AlgebraicRootRepresentation,
     ),
@@ -219,7 +272,8 @@ impl BezierAlgebraicScalarSignEvidence {
     /// Borrows the scalar root when independently represented.
     pub fn represented_scalar(&self) -> Option<&AlgebraicRootRepresentation> {
         match self.value.as_ref()? {
-            TangentScalar::Represented(value) => Some(value),
+            TangentScalar::Reported => self.arithmetic.last()?.result_representation.as_ref(),
+            TangentScalar::Point(value) => Some(value),
             _ => None,
         }
     }
@@ -259,7 +313,7 @@ pub(crate) struct BezierAlgebraicTangentOrderEvidence {
     /// Candidate determinant within a shared half, or the collinear dot-product diagnostic when assigning a half fails.
     pub first_second_cross: Option<BezierAlgebraicScalarSignEvidence>,
     /// Compact diagnostic for unresolved predicates.
-    pub message: Option<String>,
+    pub message: Option<Cow<'static, str>>,
 }
 
 /// Outcome and derivative witnesses for branches with the same first-order direction.
@@ -277,7 +331,7 @@ pub(crate) struct BezierAlgebraicSameTangentOrderEvidence {
     /// speed denominators, squared when comparing curvature magnitudes.
     pub normalized_difference: Option<BezierAlgebraicScalarSignEvidence>,
     /// Compact diagnostic for unresolved predicates.
-    pub message: Option<String>,
+    pub message: Option<Cow<'static, str>>,
 }
 
 #[cfg(test)]
@@ -391,7 +445,10 @@ fn compare_algebraic_tangent_turn_from_base_impl(
                     None,
                     None,
                     None,
-                    Some(format!("zero tangent certified by {:?}", evidence.sign)),
+                    Some(decided!(diagnostic(format_args!(
+                        "zero tangent certified by {:?}",
+                        evidence.sign
+                    )))),
                 ));
             }
             AlgebraicTangentNonzero::Undecided(evidence) => {
@@ -427,7 +484,9 @@ fn compare_algebraic_tangent_turn_from_base_impl(
                     Some(cross),
                     None,
                     Some(dot),
-                    Some("first tangent has zero direction relative to base".to_owned()),
+                    Some(Cow::Borrowed(
+                        "first tangent has zero direction relative to base",
+                    )),
                 ));
             }
             AlgebraicHalfTurn::Undecided(cross, dot) => {
@@ -437,7 +496,7 @@ fn compare_algebraic_tangent_turn_from_base_impl(
                     Some(cross),
                     None,
                     dot,
-                    Some("could not certify first candidate half-turn".to_owned()),
+                    Some(Cow::Borrowed("could not certify first candidate half-turn")),
                 ));
             }
             AlgebraicHalfTurn::ArithmeticFailed(cross, dot) => {
@@ -447,7 +506,9 @@ fn compare_algebraic_tangent_turn_from_base_impl(
                     Some(cross),
                     None,
                     dot,
-                    Some("could not construct first candidate half-turn scalar".to_owned()),
+                    Some(Cow::Borrowed(
+                        "could not construct first candidate half-turn scalar",
+                    )),
                 ));
             }
         };
@@ -461,7 +522,9 @@ fn compare_algebraic_tangent_turn_from_base_impl(
                     Some(base_first_cross),
                     Some(cross),
                     Some(dot),
-                    Some("second tangent has zero direction relative to base".to_owned()),
+                    Some(Cow::Borrowed(
+                        "second tangent has zero direction relative to base",
+                    )),
                 ));
             }
             AlgebraicHalfTurn::Undecided(cross, dot) => {
@@ -471,7 +534,9 @@ fn compare_algebraic_tangent_turn_from_base_impl(
                     Some(base_first_cross),
                     Some(cross),
                     dot,
-                    Some("could not certify second candidate half-turn".to_owned()),
+                    Some(Cow::Borrowed(
+                        "could not certify second candidate half-turn",
+                    )),
                 ));
             }
             AlgebraicHalfTurn::ArithmeticFailed(cross, dot) => {
@@ -481,7 +546,9 @@ fn compare_algebraic_tangent_turn_from_base_impl(
                     Some(base_first_cross),
                     Some(cross),
                     dot,
-                    Some("could not construct second candidate half-turn scalar".to_owned()),
+                    Some(Cow::Borrowed(
+                        "could not construct second candidate half-turn scalar",
+                    )),
                 ));
             }
         };
@@ -533,7 +600,9 @@ fn compare_algebraic_tangent_turn_from_base_impl(
             Some(base_first_cross),
             Some(base_second_cross),
             Some(first_second_cross),
-            Some("candidate tangent directions are collinear with the same half-turn".to_owned()),
+            Some(Cow::Borrowed(
+                "candidate tangent directions are collinear with the same half-turn",
+            )),
         )),
         ScalarSignStatus::Undecided => Classification::Decided(order_evidence(
             BezierAlgebraicTangentOrderStatus::SignUndecided,
@@ -541,7 +610,9 @@ fn compare_algebraic_tangent_turn_from_base_impl(
             Some(base_first_cross),
             Some(base_second_cross),
             Some(first_second_cross),
-            Some("could not certify candidate tangent order sign".to_owned()),
+            Some(Cow::Borrowed(
+                "could not certify candidate tangent order sign",
+            )),
         )),
         ScalarSignStatus::ArithmeticFailed => Classification::Decided(order_evidence(
             BezierAlgebraicTangentOrderStatus::ArithmeticFailed,
@@ -549,7 +620,9 @@ fn compare_algebraic_tangent_turn_from_base_impl(
             Some(base_first_cross),
             Some(base_second_cross),
             Some(first_second_cross),
-            Some("could not construct candidate tangent order scalar".to_owned()),
+            Some(Cow::Borrowed(
+                "could not construct candidate tangent order scalar",
+            )),
         )),
     }
 }
@@ -582,7 +655,10 @@ pub(crate) fn compare_algebraic_same_tangent_second_order(
                     None,
                     None,
                     None,
-                    Some(format!("zero tangent certified by {:?}", evidence.sign)),
+                    Some(decided!(diagnostic(format_args!(
+                        "zero tangent certified by {:?}",
+                        evidence.sign
+                    )))),
                 ));
             }
             AlgebraicTangentNonzero::Undecided(evidence) => {
@@ -628,7 +704,9 @@ pub(crate) fn compare_algebraic_same_tangent_second_order(
                 Some(first_cross),
                 Some(second_cross),
                 None,
-                Some("could not construct algebraic curvature cross scalar".to_owned()),
+                Some(Cow::Borrowed(
+                    "could not construct algebraic curvature cross scalar",
+                )),
             ))
         }
         (ScalarSignStatus::Undecided, _) | (_, ScalarSignStatus::Undecided) => {
@@ -638,7 +716,9 @@ pub(crate) fn compare_algebraic_same_tangent_second_order(
                 Some(first_cross),
                 Some(second_cross),
                 None,
-                Some("could not certify algebraic curvature cross sign".to_owned()),
+                Some(Cow::Borrowed(
+                    "could not certify algebraic curvature cross sign",
+                )),
             ))
         }
         (ScalarSignStatus::Zero, ScalarSignStatus::Zero) => {
@@ -648,7 +728,9 @@ pub(crate) fn compare_algebraic_same_tangent_second_order(
                 Some(first_cross),
                 Some(second_cross),
                 None,
-                Some("both algebraic second-order side witnesses vanished".to_owned()),
+                Some(Cow::Borrowed(
+                    "both algebraic second-order side witnesses vanished",
+                )),
             ))
         }
         (ScalarSignStatus::Zero, _) | (_, ScalarSignStatus::Zero) => {
@@ -658,7 +740,9 @@ pub(crate) fn compare_algebraic_same_tangent_second_order(
                 Some(first_cross),
                 Some(second_cross),
                 None,
-                Some("one algebraic second-order side witness vanished".to_owned()),
+                Some(Cow::Borrowed(
+                    "one algebraic second-order side witness vanished",
+                )),
             ))
         }
         (ScalarSignStatus::Positive, ScalarSignStatus::Negative) => {
@@ -720,7 +804,10 @@ pub(crate) fn compare_algebraic_same_tangent_third_order(
                     None,
                     None,
                     None,
-                    Some(format!("zero tangent certified by {:?}", evidence.sign)),
+                    Some(decided!(diagnostic(format_args!(
+                        "zero tangent certified by {:?}",
+                        evidence.sign
+                    )))),
                 ));
             }
             AlgebraicTangentNonzero::Undecided(evidence) => {
@@ -766,7 +853,9 @@ pub(crate) fn compare_algebraic_same_tangent_third_order(
                 Some(first_cross),
                 Some(second_cross),
                 None,
-                Some("could not construct algebraic third-order cross scalar".to_owned()),
+                Some(Cow::Borrowed(
+                    "could not construct algebraic third-order cross scalar",
+                )),
             ))
         }
         (ScalarSignStatus::Undecided, _) | (_, ScalarSignStatus::Undecided) => {
@@ -776,7 +865,9 @@ pub(crate) fn compare_algebraic_same_tangent_third_order(
                 Some(first_cross),
                 Some(second_cross),
                 None,
-                Some("could not certify algebraic third-order cross sign".to_owned()),
+                Some(Cow::Borrowed(
+                    "could not certify algebraic third-order cross sign",
+                )),
             ))
         }
         (ScalarSignStatus::Zero, _) | (_, ScalarSignStatus::Zero) => {
@@ -786,7 +877,9 @@ pub(crate) fn compare_algebraic_same_tangent_third_order(
                 Some(first_cross),
                 Some(second_cross),
                 None,
-                Some("an algebraic third-order side witness vanished".to_owned()),
+                Some(Cow::Borrowed(
+                    "an algebraic third-order side witness vanished",
+                )),
             ))
         }
         (ScalarSignStatus::Positive, ScalarSignStatus::Negative) => {
@@ -850,7 +943,7 @@ pub(crate) fn compare_algebraic_equal_curvature_third_order(
             None,
             None,
             None,
-            speed.message.clone(),
+            decided!(copy_diagnostic(speed.message.as_deref())),
         ));
     }
     let first_witness = decided!(graph_third_derivative_witness(first, &first_speed, policy));
@@ -882,7 +975,7 @@ pub(crate) fn compare_algebraic_equal_curvature_third_order(
             None,
         ),
     };
-    let message = difference.message.clone();
+    let message = decided!(copy_diagnostic(difference.message.as_deref()));
     Classification::Decided(same_tangent_evidence(
         status,
         ordering,
@@ -931,7 +1024,7 @@ fn graph_third_derivative_witness(
         policy,
     );
     let correction = binary_from_roots(
-        decided!(crate::storage::coefficient_storage(computed_root(&along))).as_ref(),
+        decided!(crate::storage::coefficient_storage(computed_root(&along))).as_deref(),
         Some(&decided!(crate::storage::coefficient_storage(
             AlgebraicRootRepresentation::from_exact_value(&Real::from(3,))
         ))),
@@ -945,6 +1038,10 @@ fn graph_third_derivative_witness(
         policy,
     )));
     let mut arithmetic = jerk_cross.arithmetic;
+    decided!(crate::storage::reserve_for_append(
+        &mut arithmetic,
+        acceleration_cross.arithmetic.len() + acceleration_dot.arithmetic.len() + 4,
+    ));
     arithmetic.extend(acceleration_cross.arithmetic);
     arithmetic.extend(acceleration_dot.arithmetic);
     arithmetic.extend([normal, along, correction, difference]);
@@ -977,10 +1074,10 @@ fn normalized_graph_third_difference(
         second_speed.represented_scalar(),
     ) else {
         return scalar_sign_evidence(
-            vec![missing_operand_evidence(
+            decided!(crate::storage::singleton(missing_operand_evidence(
                 AlgebraicRootArithmeticOp::Multiply,
                 "normalized graph derivative requires represented witnesses and speeds",
-            )],
+            ))),
             policy,
         );
     };
@@ -996,13 +1093,13 @@ fn normalized_graph_third_difference(
     )));
     let first_scaled = binary_from_roots(
         Some(first),
-        second_power.representation.as_ref(),
+        second_power.representation(),
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     );
     let second_scaled = binary_from_roots(
         Some(second),
-        first_power.representation.as_ref(),
+        first_power.representation(),
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     );
@@ -1013,6 +1110,10 @@ fn normalized_graph_third_difference(
         policy,
     )));
     let mut arithmetic = first_power.arithmetic;
+    decided!(crate::storage::reserve_for_append(
+        &mut arithmetic,
+        second_power.arithmetic.len() + 3
+    ));
     arithmetic.extend(second_power.arithmetic);
     arithmetic.extend([first_scaled, second_scaled, difference]);
     scalar_sign_evidence(arithmetic, policy)
@@ -1140,6 +1241,16 @@ fn turn_half(
     })
 }
 
+/// Keep the two ordered products followed by their sum or difference.
+/// Refuse the complete row before moving any reports into it.
+fn product_history(
+    reports: [AlgebraicRootArithmeticReport; 3],
+) -> Classification<Vec<AlgebraicRootArithmeticReport>> {
+    let mut history = decided!(crate::storage::workspace(reports.len()));
+    history.extend(reports);
+    Classification::Decided(history)
+}
+
 /// Sign the planar determinant. Retain its represented difference when requested, use a
 /// deciding enclosure for sign-only work, or evaluate unprojected derivatives at their source.
 fn cross_sign(
@@ -1172,14 +1283,15 @@ fn cross_sign(
         policy,
     )));
     let mut evidence = decided!(scalar_sign_evidence(
-        vec![left_x_right_y, left_y_right_x, scalar],
+        decided!(product_history([left_x_right_y, left_y_right_x, scalar])),
         policy
     ));
     if evidence.sign.is_none() {
         evidence.sign = interval_bilinear_sign(left_x, right_y, left_y, right_x, false, policy);
         if evidence.sign.is_some() {
-            evidence.message =
-                Some("cross-product sign from coordinate root enclosures".to_owned());
+            evidence.message = Some(Cow::Borrowed(
+                "cross-product sign from coordinate root enclosures",
+            ));
         }
     }
     decided_after_work(evidence)
@@ -1217,13 +1329,15 @@ fn dot_sign(
         policy,
     )));
     let mut evidence = decided!(scalar_sign_evidence(
-        vec![left_x_right_x, left_y_right_y, scalar],
+        decided!(product_history([left_x_right_x, left_y_right_y, scalar])),
         policy
     ));
     if evidence.sign.is_none() {
         evidence.sign = interval_bilinear_sign(left_x, right_x, left_y, right_y, true, policy);
         if evidence.sign.is_some() {
-            evidence.message = Some("dot-product sign from coordinate root enclosures".to_owned());
+            evidence.message = Some(Cow::Borrowed(
+                "dot-product sign from coordinate root enclosures",
+            ));
         }
     }
     decided_after_work(evidence)
@@ -1248,13 +1362,15 @@ fn norm_squared_sign(
         policy,
     )));
     let mut evidence = decided!(scalar_sign_evidence(
-        vec![dx_squared, dy_squared, scalar],
+        decided!(product_history([dx_squared, dy_squared, scalar])),
         policy
     ));
     if evidence.sign.is_none() {
         evidence.sign = interval_bilinear_sign(x, x, y, y, true, policy);
         if evidence.sign.is_some() {
-            evidence.message = Some("squared-norm sign from coordinate root enclosures".to_owned());
+            evidence.message = Some(Cow::Borrowed(
+                "squared-norm sign from coordinate root enclosures",
+            ));
         }
     }
     decided_after_work(evidence)
@@ -1390,15 +1506,21 @@ fn source_bilinear_evidence(
         ),
         Ok(Some(Classification::Uncertain(reason))) => (
             None,
-            Some(format!("selected-source sign is unresolved: {reason:?}")),
+            Some(decided!(diagnostic(format_args!(
+                "selected-source sign is unresolved: {reason:?}"
+            )))),
         ),
         Ok(None) => (
             None,
-            Some("no certified common selected parameter or exact constant operand".to_owned()),
+            Some(Cow::Borrowed(
+                "no certified common selected parameter or exact constant operand",
+            )),
         ),
         Err(error) => (
             None,
-            Some(format!("selected-source sign construction failed: {error}")),
+            Some(decided!(diagnostic(format_args!(
+                "selected-source sign construction failed: {error}"
+            )))),
         ),
     };
     let evidence = BezierAlgebraicScalarSignEvidence {
@@ -1490,17 +1612,20 @@ fn selected_scalar_calculation(
             arithmetic: Vec::new(),
             value: Some(TangentScalar::Selected(value)),
             sign: sign.as_ref().ok().copied(),
-            message: sign
-                .err()
-                .map(|error| format!("selected-field sign is unresolved: {error:?}")),
+            message: match sign {
+                Ok(_) => None,
+                Err(error) => Some(decided!(diagnostic(format_args!(
+                    "selected-field sign is unresolved: {error:?}"
+                )))),
+            },
         },
         Err(error) => BezierAlgebraicScalarSignEvidence {
             arithmetic: Vec::new(),
             value: None,
             sign: None,
-            message: Some(format!(
+            message: Some(decided!(diagnostic(format_args!(
                 "selected-field scalar construction failed: {error:?}"
-            )),
+            )))),
         },
     }))
 }
@@ -1528,7 +1653,12 @@ fn scalar_in_field(
 ) -> Result<AlgebraicFieldValue, AlgebraicFieldError> {
     match input.value.as_ref().ok_or(AlgebraicFieldError::Undecided)? {
         TangentScalar::Selected(value) => Ok(value.clone()),
-        TangentScalar::Represented(root) => represented_scalar_in_field(root, field),
+        TangentScalar::Point(_) | TangentScalar::Reported => represented_scalar_in_field(
+            input
+                .represented_scalar()
+                .ok_or(AlgebraicFieldError::Undecided)?,
+            field,
+        ),
         TangentScalar::Bilinear(witness) => {
             let [first_x, first_y] = vector_in_field(&witness.first, field)?;
             let [second_x, second_y] = vector_in_field(&witness.second, field)?;
@@ -1620,7 +1750,7 @@ fn interval_scalar_sign_evidence(
         arithmetic: Vec::new(),
         value: None,
         sign: Some(sign),
-        message: Some(message.to_owned()),
+        message: Some(Cow::Borrowed(message)),
     })
 }
 
@@ -1737,7 +1867,7 @@ fn compare_algebraic_same_side_magnitude(
             Some(first_cross),
             Some(second_cross),
             None,
-            Some("could not certify positive tangent speeds".to_owned()),
+            Some(Cow::Borrowed("could not certify positive tangent speeds")),
         ));
     }
 
@@ -1783,9 +1913,9 @@ fn compare_algebraic_same_side_magnitude(
             Some(first_cross),
             Some(second_cross),
             Some(magnitude),
-            Some(format!(
+            Some(decided!(diagnostic(format_args!(
                 "same-side algebraic {witness_name} magnitudes are equal"
-            )),
+            )))),
         )),
         ScalarSignStatus::Undecided => Classification::Decided(same_tangent_evidence(
             BezierAlgebraicSameTangentOrderStatus::SignUndecided,
@@ -1793,9 +1923,9 @@ fn compare_algebraic_same_side_magnitude(
             Some(first_cross),
             Some(second_cross),
             Some(magnitude),
-            Some(format!(
+            Some(decided!(diagnostic(format_args!(
                 "could not certify same-side algebraic {witness_name} magnitude"
-            )),
+            )))),
         )),
         ScalarSignStatus::ArithmeticFailed => Classification::Decided(same_tangent_evidence(
             BezierAlgebraicSameTangentOrderStatus::ArithmeticFailed,
@@ -1803,9 +1933,9 @@ fn compare_algebraic_same_side_magnitude(
             Some(first_cross),
             Some(second_cross),
             Some(magnitude),
-            Some(format!(
+            Some(decided!(diagnostic(format_args!(
                 "could not construct same-side algebraic {witness_name} magnitude"
-            )),
+            )))),
         )),
     }
 }
@@ -1838,37 +1968,37 @@ fn same_side_magnitude_difference(
     }
     let Some(first_cross_scalar) = first_cross.represented_scalar() else {
         return scalar_sign_evidence(
-            vec![missing_operand_evidence(
+            decided!(crate::storage::singleton(missing_operand_evidence(
                 AlgebraicRootArithmeticOp::Multiply,
                 "first curvature cross scalar was absent",
-            )],
+            ))),
             policy,
         );
     };
     let Some(second_cross_scalar) = second_cross.represented_scalar() else {
         return scalar_sign_evidence(
-            vec![missing_operand_evidence(
+            decided!(crate::storage::singleton(missing_operand_evidence(
                 AlgebraicRootArithmeticOp::Multiply,
                 "second curvature cross scalar was absent",
-            )],
+            ))),
             policy,
         );
     };
     let Some(first_speed_scalar) = first_speed.represented_scalar() else {
         return scalar_sign_evidence(
-            vec![missing_operand_evidence(
+            decided!(crate::storage::singleton(missing_operand_evidence(
                 AlgebraicRootArithmeticOp::Multiply,
                 "first speed scalar was absent",
-            )],
+            ))),
             policy,
         );
     };
     let Some(second_speed_scalar) = second_speed.represented_scalar() else {
         return scalar_sign_evidence(
-            vec![missing_operand_evidence(
+            decided!(crate::storage::singleton(missing_operand_evidence(
                 AlgebraicRootArithmeticOp::Multiply,
                 "second speed scalar was absent",
-            )],
+            ))),
             policy,
         );
     };
@@ -1898,7 +2028,9 @@ fn same_side_magnitude_difference(
         policy,
     )));
 
-    let mut arithmetic = Vec::new();
+    let mut arithmetic = decided!(crate::storage::workspace(
+        first_speed_power.arithmetic.len() + second_speed_power.arithmetic.len() + 5,
+    ));
     arithmetic.push(first_cross_squared);
     arithmetic.push(second_cross_squared);
     arithmetic.extend(first_speed_power.arithmetic);
@@ -1910,51 +2042,72 @@ fn same_side_magnitude_difference(
 }
 
 /// Multiplication history and final scalar used to compare speed-scaled tangent invariants.
-struct AlgebraicPowerEvidence {
+struct AlgebraicPowerEvidence<'a> {
     /// Products in ascending exponent order, starting at exponent two.
     arithmetic: Vec<AlgebraicRootArithmeticReport>,
-    /// Selected root for the final product, or the original root for exponent one.
-    representation: Option<AlgebraicRootRepresentation>,
+    /// Exponent one reuses this input without copying its polynomial.
+    base: &'a AlgebraicRootRepresentation,
+    /// Point equation only when the last report supplied a scalar witness.
+    point: Option<AlgebraicRootRepresentation>,
+}
+
+impl AlgebraicPowerEvidence<'_> {
+    /// Resolve the current factor without copying the report's root.
+    /// Rejected reports cannot supply an operand, even with a stale payload.
+    fn representation(&self) -> Option<&AlgebraicRootRepresentation> {
+        match self.arithmetic.last() {
+            None => Some(self.base),
+            Some(report)
+                if report.status == AlgebraicRootArithmeticStatus::ComputedRepresentation =>
+            {
+                report.result_representation.as_ref()
+            }
+            Some(_) => self.point.as_ref(),
+        }
+    }
 }
 
 /// Multiply successively by the original root and retain each report.
 /// Exponent zero panics. A refused report list or exact point equation
 /// stops construction before a partial power can reach the caller.
-fn power_representation(
-    value: &AlgebraicRootRepresentation,
+fn power_representation<'a>(
+    value: &'a AlgebraicRootRepresentation,
     power: usize,
     policy: &CurveContext,
-) -> Result<AlgebraicPowerEvidence, std::collections::TryReserveError> {
+) -> Result<AlgebraicPowerEvidence<'a>, std::collections::TryReserveError> {
     assert!(power >= 1, "algebraic power must be positive");
-    let mut arithmetic = Vec::new();
-    arithmetic.try_reserve_exact(power - 1)?;
-    let mut representation = Some(value.clone());
+    let mut evidence = AlgebraicPowerEvidence {
+        arithmetic: Vec::new(),
+        base: value,
+        point: None,
+    };
+    evidence.arithmetic.try_reserve_exact(power - 1)?;
     for _ in 1..power {
         let product = binary_from_roots(
-            representation.as_ref(),
+            evidence.representation(),
             Some(value),
             AlgebraicRootArithmeticOp::Multiply,
             policy,
         );
-        representation = computed_root(&product)?;
-        arithmetic.push(product);
+        evidence.point = match computed_root(&product)? {
+            Some(Cow::Owned(point)) => Some(point),
+            _ => None,
+        };
+        evidence.arithmetic.push(product);
     }
-    Ok(AlgebraicPowerEvidence {
-        arithmetic,
-        representation,
-    })
+    Ok(evidence)
 }
 
 /// Multiply a reported scalar by a speed power, retaining a diagnostic for an absent operand.
 /// Propagate failure to allocate the scalar’s point equation before multiplication.
 fn multiply_evidence_results(
     left: &AlgebraicRootArithmeticReport,
-    right: &AlgebraicPowerEvidence,
+    right: &AlgebraicPowerEvidence<'_>,
     policy: &CurveContext,
 ) -> Result<AlgebraicRootArithmeticReport, std::collections::TryReserveError> {
     Ok(binary_from_roots(
-        computed_root(left)?.as_ref(),
-        right.representation.as_ref(),
+        computed_root(left)?.as_deref(),
+        right.representation(),
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     ))
@@ -2021,8 +2174,8 @@ fn combine_products(
     policy: &CurveContext,
 ) -> Result<AlgebraicRootArithmeticReport, std::collections::TryReserveError> {
     Ok(binary_from_roots(
-        computed_root(left)?.as_ref(),
-        computed_root(right)?.as_ref(),
+        computed_root(left)?.as_deref(),
+        computed_root(right)?.as_deref(),
         operation,
         policy,
     ))
@@ -2049,37 +2202,44 @@ fn binary_from_roots(
     )
 }
 
-/// Read the payload authorized by the construction status. Wrap a successful
-/// scalar witness as a singleton so later operations can use the same root API.
-/// A refused row is distinct from a report with no usable operand.
+/// Borrow a successful represented result directly from its report.
+/// Only an exact scalar witness needs a new singleton equation. A refused
+/// row is distinct from a report with no usable operand.
 fn computed_root(
     report: &AlgebraicRootArithmeticReport,
-) -> Result<Option<AlgebraicRootRepresentation>, std::collections::TryReserveError> {
+) -> Result<Option<Cow<'_, AlgebraicRootRepresentation>>, std::collections::TryReserveError> {
     Ok(match report.status {
         AlgebraicRootArithmeticStatus::ComputedRepresentation => {
-            report.result_representation.clone()
+            report.result_representation.as_ref().map(Cow::Borrowed)
         }
         AlgebraicRootArithmeticStatus::ComputedExactRealWitness
         | AlgebraicRootArithmeticStatus::ComputedExactRationalWitness => report
             .exact_result
             .as_ref()
             .map(AlgebraicRootRepresentation::from_exact_value)
-            .transpose()?,
+            .transpose()?
+            .map(Cow::Owned),
         _ => None,
     })
 }
 
-/// Record which arithmetic step lacked an operand, with neither result field populated.
+/// Record which arithmetic step lacked an operand. The solver report
+/// owns its text, so a failed copy must remain a storage failure even
+/// when the absent operand would otherwise permit a geometric fallback.
 fn missing_operand_evidence(
     operation: AlgebraicRootArithmeticOp,
-    message: impl Into<String>,
+    message: &str,
 ) -> AlgebraicRootArithmeticReport {
+    let (status, message) = match owned_message(message) {
+        Ok(text) => (AlgebraicRootArithmeticStatus::InvalidEvidence, Some(text)),
+        Err(_) => (AlgebraicRootArithmeticStatus::StorageUnavailable, None),
+    };
     AlgebraicRootArithmeticReport {
         operation,
-        status: AlgebraicRootArithmeticStatus::InvalidEvidence,
+        status,
         exact_result: None,
         result_representation: None,
-        message: Some(message.into()),
+        message,
     }
 }
 
@@ -2108,12 +2268,14 @@ fn scalar_sign_evidence(
             arithmetic,
             value: None,
             sign: None,
-            message: Some("scalar construction produced no arithmetic evidence".to_owned()),
+            message: Some(Cow::Borrowed(
+                "scalar construction produced no arithmetic evidence",
+            )),
         });
     };
     if !crate::bezier_algebraic_image::algebraic_arithmetic_succeeded(&last.status) {
         return Classification::Decided(BezierAlgebraicScalarSignEvidence {
-            message: last.message.clone(),
+            message: decided!(copy_diagnostic(last.message.as_deref())),
             arithmetic,
             value: None,
             sign: None,
@@ -2126,17 +2288,23 @@ fn scalar_sign_evidence(
                 arithmetic,
                 value: None,
                 sign: None,
-                message: Some("scalar arithmetic omitted represented result".to_owned()),
+                message: Some(Cow::Borrowed(
+                    "scalar arithmetic omitted represented result",
+                )),
             });
         }
     };
     let sign = decided!(represented_sign(&scalar, policy));
-    let message = sign.is_none().then(|| {
-        "represented scalar isolating interval did not certify sign relative to zero".to_owned()
-    });
+    let value = match scalar {
+        Cow::Borrowed(_) => TangentScalar::Reported,
+        Cow::Owned(point) => TangentScalar::Point(point),
+    };
+    let message = sign.is_none().then_some(Cow::Borrowed(
+        "represented scalar isolating interval did not certify sign relative to zero",
+    ));
     decided_after_work(BezierAlgebraicScalarSignEvidence {
         arithmetic,
-        value: Some(TangentScalar::Represented(scalar)),
+        value: Some(value),
         sign,
         message,
     })
@@ -2190,7 +2358,7 @@ fn order_evidence(
     base_first_cross: Option<BezierAlgebraicScalarSignEvidence>,
     base_second_cross: Option<BezierAlgebraicScalarSignEvidence>,
     first_second_cross: Option<BezierAlgebraicScalarSignEvidence>,
-    message: Option<String>,
+    message: Option<Cow<'static, str>>,
 ) -> BezierAlgebraicTangentOrderEvidence {
     BezierAlgebraicTangentOrderEvidence {
         status,
@@ -2210,7 +2378,7 @@ fn same_tangent_evidence(
     first_side_witness: Option<BezierAlgebraicScalarSignEvidence>,
     second_side_witness: Option<BezierAlgebraicScalarSignEvidence>,
     normalized_difference: Option<BezierAlgebraicScalarSignEvidence>,
-    message: Option<String>,
+    message: Option<Cow<'static, str>>,
 ) -> BezierAlgebraicSameTangentOrderEvidence {
     BezierAlgebraicSameTangentOrderEvidence {
         status,
@@ -2475,7 +2643,8 @@ mod exact_real_status_tests {
         let vector = BezierAlgebraicTangentVector2::new(
             invalid,
             AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap(),
-        );
+        )
+        .unwrap();
         let cross = crate::test_support::decided(source_bilinear_evidence(
             &source, &vector, false, &policy,
         ));
@@ -2513,6 +2682,7 @@ mod exact_real_status_tests {
                     AlgebraicRootRepresentation::from_exact_value(&x).unwrap(),
                     AlgebraicRootRepresentation::from_exact_value(&y).unwrap(),
                 )
+                .unwrap()
             };
             let axis = exact(Real::one(), Real::zero());
             let pi_axis = exact(Real::pi(), Real::zero());
@@ -2819,11 +2989,11 @@ mod exact_real_status_tests {
     #[test]
     fn retained_tangent_order_rejects_stale_coordinate_bounds() {
         let root = |n| AlgebraicRootRepresentation::from_exact_value(&Real::from(n)).unwrap();
-        let base = BezierAlgebraicTangentVector2::new(root(1_i32), root(0));
-        let first = BezierAlgebraicTangentVector2::new(root(1), root(1));
+        let base = BezierAlgebraicTangentVector2::new(root(1_i32), root(0)).unwrap();
+        let first = BezierAlgebraicTangentVector2::new(root(1), root(1)).unwrap();
         let mut stale = root(2);
         stale.interval.distinct_root_count = 0;
-        let second = BezierAlgebraicTangentVector2::new(stale, root(-1));
+        let second = BezierAlgebraicTangentVector2::new(stale, root(-1)).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for retain_scalar in [false, true] {
                 let evidence =

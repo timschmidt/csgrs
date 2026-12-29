@@ -105,12 +105,8 @@ fn product_sign(
         );
     }
     let (a, b) = (
-        decided!(crate::storage::coefficient_storage(
-            retained_tangent_as_algebraic(a)
-        )),
-        decided!(crate::storage::coefficient_storage(
-            retained_tangent_as_algebraic(b)
-        )),
+        decided!(Classification::from(retained_tangent_as_algebraic(a))),
+        decided!(Classification::from(retained_tangent_as_algebraic(b))),
     );
     crate::policy::classification_after_work(if dot {
         tangent_dot_sign(&a, &b, policy)
@@ -194,7 +190,7 @@ impl Branch<'_> {
                         decided!(curve.support_derivative_values_at(t, degree, policy));
                     return self.higher_departure(
                         derivatives.into_iter().skip(4).map(|(dx, dy)| {
-                            RetainedTangentVector::Native(Box::new(TangentVector { dx, dy }))
+                            RetainedTangentVector::native(TangentVector { dx, dy })
                         }),
                         reversed,
                         policy,
@@ -207,14 +203,16 @@ impl Branch<'_> {
 
     /// The supplied source derivatives begin at order four. Reversing the
     /// parameter flips odd derivatives while the tangent is already oriented.
+    /// Stop on a refused derivative box without consulting later orders.
     fn higher_departure(
         &self,
-        derivatives: impl Iterator<Item = RetainedTangentVector>,
+        derivatives: impl Iterator<Item = Classification<RetainedTangentVector>>,
         reversed: bool,
         policy: &CurveContext,
     ) -> Classification<Departure> {
         for (i, derivative) in derivatives.enumerate() {
             let order = i + 4;
+            let derivative = decided!(derivative);
             if let Some(mut departure) = decided!(self.normal_departure(order, &derivative, policy))
             {
                 if reversed && order % 2 == 1 {

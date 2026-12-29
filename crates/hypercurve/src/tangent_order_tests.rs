@@ -224,11 +224,13 @@ fn algebraic_tangent_order_handles_distinct_generators_with_disjoint_enclosures(
     let first = BezierAlgebraicTangentVector2::new(
         first_source.represented_coordinates().unwrap().1.clone(),
         first_source.represented_coordinates().unwrap().0.clone(),
-    );
+    )
+    .unwrap();
     let second = BezierAlgebraicTangentVector2::new(
         second_source.represented_coordinates().unwrap().0.clone(),
         second_source.represented_coordinates().unwrap().1.clone(),
-    );
+    )
+    .unwrap();
 
     let evidence = decided(compare_algebraic_tangent_turn_from_base(
         &base,
@@ -299,7 +301,8 @@ fn algebraic_same_tangent_order_uses_second_derivative_side_witness() {
             .unwrap()
             .1
             .clone(),
-    );
+    )
+    .unwrap();
     let downward_second = BezierAlgebraicTangentVector2::new(
         tangent.represented_coordinates().unwrap().0.clone(),
         tangent_vector(&downward())
@@ -307,7 +310,8 @@ fn algebraic_same_tangent_order_uses_second_derivative_side_witness() {
             .unwrap()
             .1
             .clone(),
-    );
+    )
+    .unwrap();
 
     let evidence = decided(compare_algebraic_same_tangent_second_order(
         &tangent,
@@ -368,7 +372,8 @@ fn algebraic_same_tangent_order_rejects_equal_second_order_evidence() {
             .unwrap()
             .1
             .clone(),
-    );
+    )
+    .unwrap();
 
     let evidence = decided(compare_algebraic_same_tangent_second_order(
         &tangent,
@@ -400,7 +405,8 @@ fn algebraic_same_tangent_order_uses_third_derivative_after_zero_curvature() {
             .unwrap()
             .0
             .clone(),
-    );
+    )
+    .unwrap();
     let upward_third = BezierAlgebraicTangentVector2::new(
         tangent_vector(&upward())
             .represented_coordinates()
@@ -412,7 +418,8 @@ fn algebraic_same_tangent_order_uses_third_derivative_after_zero_curvature() {
             .unwrap()
             .1
             .clone(),
-    );
+    )
+    .unwrap();
     let downward_third = BezierAlgebraicTangentVector2::new(
         tangent_vector(&downward())
             .represented_coordinates()
@@ -424,7 +431,8 @@ fn algebraic_same_tangent_order_uses_third_derivative_after_zero_curvature() {
             .unwrap()
             .1
             .clone(),
-    );
+    )
+    .unwrap();
 
     let second_evidence = decided(compare_algebraic_same_tangent_second_order(
         &tangent,
@@ -481,6 +489,7 @@ fn algebraic_third_order_comparison_is_invariant_under_parameter_speed() {
             hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(x)).unwrap(),
             hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(y)).unwrap(),
         )
+        .unwrap()
     };
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for first_speed in [1_i32, 2, 3] {
@@ -524,6 +533,7 @@ fn algebraic_same_side_derivative_orders_reverse_under_reflection() {
             hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(x)).unwrap(),
             hypersolve::AlgebraicRootRepresentation::from_exact_value(&r(y)).unwrap(),
         )
+        .unwrap()
     };
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for order in [2, 3] {

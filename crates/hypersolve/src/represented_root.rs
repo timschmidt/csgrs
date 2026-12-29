@@ -937,9 +937,14 @@ fn retain_tensor_source(
     Ok(())
 }
 
-/// Reserve the validation message and polynomial row before returning
-/// a separate owner of the same selected root and its local evidence.
-pub(crate) fn copy_represented_root(
+/// Copy a selected root for a consumer that needs independent coefficient
+/// and diagnostic storage. Preserve the source indices, isolator, scalar
+/// witnesses and validation status verbatim, including rejected evidence.
+/// This does not replay the selection or upgrade its certainty.
+///
+/// A refused message or polynomial row returns a reservation error and
+/// leaves the input usable. Scalar payloads retain their own sharing rules.
+pub fn copy_represented_root(
     source: &AlgebraicRootRepresentation,
 ) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
     let message = if let Some(original) = &source.validation.message {
