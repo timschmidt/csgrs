@@ -701,3 +701,131 @@ fn source_union_rebase_identifies_only_equal_selections() {
     assert_eq!(speed.dimensions(), &[1, 2]);
     assert_eq!(speed.coefficients(), ints(&[2, 0]));
 }
+
+/// The axes x and y select the same positive seventh root of two.
+/// Mapping x⁶y⁶ to one axis requires a 13-term row and its division
+/// fiber. A refusal at either step must not erase the selection. The
+/// exact remainder is 2x⁵, including when transported through a join.
+#[test]
+fn folded_axis_coefficients_retry() {
+    use hypersolve::recursive_quadratic_field::{
+        RecursiveQuadraticField, recursive_embed_foreign_field, recursive_quadratic_rational_value,
+    };
+    use hypersolve::selected_polynomial_field::SelectedPolynomialArithmeticError;
+    use hypersolve::selected_polynomial_field::SelectedPolynomialField;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let x = support::root(&[-2, 0, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let base = |axes| {
+        let unit = support::constant(axes, Real::one());
+        support::decided(RecursiveQuadraticField::base(
+            vec![x.clone(); axes],
+            unit.clone(),
+            unit,
+        ))
+        .unwrap()
+    };
+    let source = base(2);
+    let target = base(1);
+    let mut terms = vec![Real::zero(); 49];
+    terms[48] = Real::one();
+    let polynomial = hypersolve::DenseTensorPolynomial::try_new(vec![7, 7], terms).unwrap();
+    let value = recursive_quadratic_rational_value(&source.base_and_extension_path().0, polynomial)
+        .unwrap();
+    let (rebased, map) =
+        support::decided(source.rebase(target.base_and_extension_path().0, vec![0, 0])).unwrap();
+    let first = SelectedPolynomialField::from_recursive(source.clone());
+    let second = SelectedPolynomialField::from_recursive(target.clone());
+    for mode in [support::Mode::Strict, support::Mode::Approximate] {
+        let policy = Context::new(mode, support::Authority::Defer, false);
+        let (joined, foreign) = support::decided(
+            recursive_embed_foreign_field(&source, vec![0, 0], target.clone(), &policy).unwrap(),
+        )
+        .unwrap();
+        let native = support::decided(first.joined_with(&second, &policy).unwrap());
+
+        let imported = first.import_recursive(&value).unwrap();
+        let rebase = || map.value(&value);
+        let transport = || foreign.value(&value, &joined);
+        let embed = || native.embed_recursive(&value);
+        for skip in 0..2 {
+            let reason = UncertaintyReason::StorageUnavailable;
+            assert_eq!(
+                refuse_matching_row::<Real, _>(13, skip, rebase).unwrap_err(),
+                reason
+            );
+            assert_eq!(
+                refuse_matching_row::<Real, _>(13, skip, transport).unwrap_err(),
+                reason
+            );
+            let failure = SelectedPolynomialArithmeticError::Uncertain(reason);
+            assert_eq!(
+                refuse_matching_row::<Real, _>(13, skip, embed).unwrap_err(),
+                failure
+            );
+            assert_eq!(
+                refuse_matching_row::<Real, _>(13, skip, || native.embed(&imported)).unwrap_err(),
+                failure
+            );
+        }
+        let token = CancellationToken::new();
+        let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            WATCH.set(Some(Layout::array::<Real>(13).unwrap()));
+            CANCEL_ON_WATCH.set(Some(token.clone()));
+            assert_eq!(
+                embed().unwrap_err(),
+                SelectedPolynomialArithmeticError::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert!(WATCH.take().is_none());
+            assert!(CANCEL_ON_WATCH.take().is_none());
+        });
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert!(rebased.same_field(&target));
+        assert_eq!(
+            foreign
+                .base_polynomial(&support::constant(1, Real::one()))
+                .unwrap_err(),
+            UncertaintyReason::Unsupported
+        );
+        let maps: [&dyn Fn() -> hypersolve::recursive_quadratic_field::RecursiveQuadraticValue; 3] =
+            [&|| rebase().unwrap(), &|| transport().unwrap(), &|| {
+                embed().unwrap()
+            }];
+        for (query, _zeros) in maps.into_iter().zip([70, 101, 70]) {
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                let value = trace::with_recording(query);
+                let paths = trace::take_trace();
+                assert_eq!(paths.path_count("real", "constructor", "zero"), _zeros);
+                assert_eq!(
+                    paths.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    1
+                );
+                assert_eq!(paths.correlation_summary().approximation_events, 0);
+                value
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = query();
+            let base = result.field().base_and_extension_path().0;
+            assert_eq!(base.sources(), std::slice::from_ref(&x));
+            let expected =
+                recursive_quadratic_rational_value(&base, on_axis(1, 0, ints(&[0, 0, 0, 0, 0, 2])))
+                    .unwrap();
+            assert!(result.subtract(&expected).unwrap().is_structurally_zero());
+            assert_eq!(
+                support::decided(result.sign(&policy).unwrap()),
+                RealSign::Positive
+            );
+        }
+        let replay = native.embed(&imported).unwrap();
+        let direct = native.field().import_recursive(&embed().unwrap()).unwrap();
+        assert_eq!(
+            support::decided(replay.subtract(&direct).unwrap().sign(&policy).unwrap()),
+            RealSign::Zero
+        );
+        assert_eq!(policy.policy.observed.get(), 0);
+    }
+}

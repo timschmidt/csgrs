@@ -1,7 +1,7 @@
 //! Check field and value definitions against previously admitted records before resolving outputs.
 
 use super::super::{
-    FieldData, SelectedPolynomialField, StorageUnavailable, array_row, copy_row, require_native,
+    FieldData, STORAGE_UNAVAILABLE, SelectedPolynomialField, array_row, copy_row, require_native,
     reserved_row, unavailable,
 };
 use super::*;
@@ -121,7 +121,7 @@ impl Reader<'_> {
 
     /// Resolve all selected values in reference order, preserving repeated indices.
     fn values<E>(&self, references: &[usize]) -> Result<Vec<SelectedPolynomialValue>, E> {
-        let mut values = reserved_row(references.len()).map_err(|_| StorageUnavailable)?;
+        let mut values = reserved_row(references.len()).map_err(|_| STORAGE_UNAVAILABLE)?;
         for id in references {
             values.push(self.value(*id)?);
         }
@@ -157,14 +157,14 @@ impl Reader<'_> {
                         .all(|p| p.dimensions().len() == sources.len()),
                 )?;
                 promotion()?;
-                let mut admitted = reserved_row(sources.len()).map_err(|_| StorageUnavailable)?;
+                let mut admitted = reserved_row(sources.len()).map_err(|_| STORAGE_UNAVAILABLE)?;
                 for (source, definition) in sources.iter().enumerate() {
                     let root = AlgebraicRootRepresentation {
                         constraint_index: definition.constraint_index,
                         symbol: definition.symbol,
                         interval_index: definition.interval_index,
                         polynomial_coefficients: copy_row(&definition.polynomial)
-                            .map_err(|_| StorageUnavailable)?,
+                            .map_err(|_| STORAGE_UNAVAILABLE)?,
                         interval: IsolatedRootInterval {
                             lower: definition.lower.clone(),
                             upper: definition.upper.clone(),
@@ -200,19 +200,19 @@ impl Reader<'_> {
                 // Prove native speed squares in an already valid unit-radical
                 // base, before constructing any field with the supplied squares.
                 let one = unavailable(DenseTensorPolynomial::try_new(
-                    unit_extents(admitted.len()).ok_or(StorageUnavailable)?,
-                    array_row([Real::one()]).map_err(|_| StorageUnavailable)?,
+                    unit_extents(admitted.len()).ok_or(STORAGE_UNAVAILABLE)?,
+                    array_row([Real::one()]).map_err(|_| STORAGE_UNAVAILABLE)?,
                 ))?;
                 let mut validation_sources =
-                    reserved_row(admitted.len()).map_err(|_| StorageUnavailable)?;
+                    reserved_row(admitted.len()).map_err(|_| STORAGE_UNAVAILABLE)?;
                 for root in &admitted {
                     validation_sources
-                        .push(copy_represented_root(root).map_err(|_| StorageUnavailable)?);
+                        .push(copy_represented_root(root).map_err(|_| STORAGE_UNAVAILABLE)?);
                 }
                 let RecursiveQuadraticField::Base(validation) =
                     require_native(RecursiveQuadraticField::base(
                         validation_sources,
-                        one.checked_copy().ok_or(StorageUnavailable)?,
+                        one.checked_copy().ok_or(STORAGE_UNAVAILABLE)?,
                         one,
                     ))?
                 else {
@@ -220,9 +220,9 @@ impl Reader<'_> {
                 };
                 for square in [first_speed_squared, second_speed_squared] {
                     let expression = TwoSquareRootExpression::from_rational(
-                        square.checked_copy().ok_or(StorageUnavailable)?,
+                        square.checked_copy().ok_or(STORAGE_UNAVAILABLE)?,
                     )
-                    .ok_or(StorageUnavailable)?;
+                    .ok_or(STORAGE_UNAVAILABLE)?;
                     let value = RecursiveQuadraticValue::from_base(validation.clone(), expression)
                         .map_err(SelectedPolynomialError::Uncertain)?;
                     if native_sign(&value, policy)? == RealSign::Negative {
@@ -233,10 +233,10 @@ impl Reader<'_> {
                     admitted,
                     first_speed_squared
                         .checked_copy()
-                        .ok_or(StorageUnavailable)?,
+                        .ok_or(STORAGE_UNAVAILABLE)?,
                     second_speed_squared
                         .checked_copy()
-                        .ok_or(StorageUnavailable)?,
+                        .ok_or(STORAGE_UNAVAILABLE)?,
                 ))?)
             }
             Node::NativeExtension { parent, radicand } => {
@@ -266,7 +266,7 @@ impl Reader<'_> {
                 Admitted::NativeValue(
                     RecursiveQuadraticValue::from_base(
                         field,
-                        expression.checked_copy().ok_or(StorageUnavailable)?,
+                        expression.checked_copy().ok_or(STORAGE_UNAVAILABLE)?,
                     )
                     .map_err(SelectedPolynomialError::Uncertain)?,
                 )
@@ -358,8 +358,8 @@ impl Reader<'_> {
                         .all(|v| parent.shares_authority(v.field())),
                 )?;
                 let guard = field.extension_value(
-                    copy_row(&denominator).map_err(|_| StorageUnavailable)?,
-                    array_row([parent.constant(Real::one())?]).map_err(|_| StorageUnavailable)?,
+                    copy_row(&denominator).map_err(|_| STORAGE_UNAVAILABLE)?,
+                    array_row([parent.constant(Real::one())?]).map_err(|_| STORAGE_UNAVAILABLE)?,
                 )?;
                 let (mut numerator, mut denominator) = (numerator, denominator);
                 match guard.sign_strict(policy)? {
@@ -400,7 +400,7 @@ impl SelectedPolynomialDefinition {
             }));
         }
         let result = policy.strict_predicate_pass(|| {
-            let mut admitted = reserved_row(self.nodes.len()).map_err(|_| StorageUnavailable)?;
+            let mut admitted = reserved_row(self.nodes.len()).map_err(|_| STORAGE_UNAVAILABLE)?;
             for node in &self.nodes {
                 let value = Reader(&admitted).admit(node, policy)?;
                 admitted.push(value);

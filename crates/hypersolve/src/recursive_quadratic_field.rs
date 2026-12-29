@@ -809,6 +809,24 @@ impl RecursiveQuadraticField {
         RecursiveQuadraticValue::from_extension(field.clone(), retained, radical)
     }
 
+    /// Lift a mapped coefficient through known parent levels. Distinguish
+    /// an unrelated target from refused zero rows without traversing the
+    /// tower twice on success.
+    pub(crate) fn lift_image(
+        &self,
+        value: &RecursiveQuadraticValue,
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+        let image = self.lift(value);
+        crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+        image.ok_or_else(|| {
+            if self.contains_field(&value.field()) {
+                UncertaintyReason::StorageUnavailable
+            } else {
+                UncertaintyReason::Unsupported
+            }
+        })
+    }
+
     /// Import the first matching base axis, keeping all repeated axes
     /// and positive radicals in their original order. Match source identities
     /// as in [`recursive_quadratic_source_union`]. When that proof supplies
@@ -2863,6 +2881,54 @@ impl RecursiveQuadraticBaseField {
     }
 }
 
+/// Substitute the admitted axis map and reduce the result on the target
+/// tuple. Repeated axes of extents m and n need m+n−1 ≤ m·n slots.
+/// The caller has checked the target indices. After checking the source
+/// rank here, a missing dense image can only be a storage refusal.
+fn mapped_coefficient(
+    polynomial: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+    axes: &[usize],
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    if polynomial.dimensions().len() != axes.len() {
+        return Err(UncertaintyReason::Unsupported);
+    }
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    let image = dense_tensor_embed_axes(polynomial, sources.len(), axes)
+        .ok_or(UncertaintyReason::StorageUnavailable)?;
+    let reduced = reduce_source_axes(image, sources, 0)?;
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    Ok(reduced)
+}
+
+/// Ordinary field arithmetic still returns absence for several causes.
+/// A stopped work scope takes precedence over a missing arithmetic image.
+fn unavailable_image() -> UncertaintyReason {
+    if crate::work_budget::exhaustion().is_some() {
+        UncertaintyReason::BudgetExhausted
+    } else {
+        UncertaintyReason::Unsupported
+    }
+}
+
+/// Interpret a coefficient or point transport as a candidate image.
+/// A shallower target may lack a required generator. Only
+/// [`UncertaintyReason::Unsupported`] gives decided absence and permits
+/// trying another level. Work, storage and unresolved reductions stop
+/// the search. A stopped work scope takes precedence over a missing image.
+pub fn optional_recursive_image<T>(
+    image: Result<T, UncertaintyReason>,
+) -> Classification<Option<T>> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    match image {
+        Ok(value) => Classification::Decided(Some(value)),
+        Err(UncertaintyReason::Unsupported) => Classification::Decided(None),
+        Err(reason) => Classification::Uncertain(reason),
+    }
+}
+
 impl RecursiveQuadraticForeignBaseEmbedding {
     /// Target index of each source coordinate, in source order.
     pub fn axes(&self) -> &[usize] {
@@ -2884,49 +2950,61 @@ impl RecursiveQuadraticForeignBaseEmbedding {
         &self.extensions
     }
 
-    /// Remaps source exponents to the common axes and reduces by their defining relations.
-    /// Returns `None` if the axis map, tensor construction or reduction fails.
+    /// Identify the mapped axes, reduce by the target equations and set
+    /// all radical coefficients to zero. A rank mismatch gives
+    /// [`UncertaintyReason::Unsupported`]. Preserve the first refused buffer,
+    /// stopped work scope or undecided strict reduction.
     pub fn base_polynomial(
         &self,
         polynomial: &DenseTensorPolynomial,
-    ) -> Option<RecursiveQuadraticValue> {
-        let polynomial =
-            dense_tensor_embed_axes(polynomial, self.target_base.sources.len(), &self.axes)?;
-        let polynomial =
-            dense_reduce_selected_tuple_relations(polynomial, &self.target_base.sources)?;
-        recursive_quadratic_rational_value(&self.target_base, polynomial)
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+        let image = mapped_coefficient(polynomial, &self.target_base.sources, &self.axes)?;
+        let expression = TwoSquareRootExpression::from_rational(image)
+            .ok_or(UncertaintyReason::StorageUnavailable)?;
+        RecursiveQuadraticValue::from_base(self.target_base.clone(), expression)
     }
 
-    /// Substitutes the two speed images and their product into the four base terms.
-    /// The target must admit lifts of the mapped coefficients and both speed images.
+    /// Substitute both speed images and their product into the four base
+    /// terms, in order. Return the first coefficient transport failure.
+    /// A lift to an unrelated field or unavailable product or sum gives
+    /// [`UncertaintyReason::Unsupported`] unless shared work stopped.
+    /// Checked zero rows in a compatible lift retain their storage failure.
     pub fn base_expression(
         &self,
         expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
         target_field: &RecursiveQuadraticField,
-    ) -> Option<RecursiveQuadraticValue> {
-        let rational = target_field.lift(&self.base_polynomial(&expression.rational)?)?;
-        let first = target_field
-            .lift(&self.base_polynomial(&expression.first)?)?
-            .multiply(&target_field.lift(&self.first_root)?)?;
-        let second = target_field
-            .lift(&self.base_polynomial(&expression.second)?)?
-            .multiply(&target_field.lift(&self.second_root)?)?;
-        let product_root = target_field
-            .lift(&self.first_root)?
-            .multiply(&target_field.lift(&self.second_root)?)?;
-        let product = target_field
-            .lift(&self.base_polynomial(&expression.product)?)?
-            .multiply(&product_root)?;
-        rational.add(&first)?.add(&second)?.add(&product)
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+        let lift = |value: &RecursiveQuadraticValue| target_field.lift_image(value);
+        let coefficient = |p| lift(&self.base_polynomial(p)?);
+        let rational = coefficient(&expression.rational)?;
+        let first = coefficient(&expression.first)?
+            .multiply(&lift(&self.first_root)?)
+            .ok_or_else(unavailable_image)?;
+        let second = coefficient(&expression.second)?
+            .multiply(&lift(&self.second_root)?)
+            .ok_or_else(unavailable_image)?;
+        let product_root = lift(&self.first_root)?
+            .multiply(&lift(&self.second_root)?)
+            .ok_or_else(unavailable_image)?;
+        let product = coefficient(&expression.product)?
+            .multiply(&product_root)
+            .ok_or_else(unavailable_image)?;
+        rational
+            .add(&first)
+            .and_then(|sum| sum.add(&second))
+            .and_then(|sum| sum.add(&product))
+            .ok_or_else(unavailable_image)
     }
 
-    /// Transports a source value using its base identity and recorded generator maps.
-    /// Returns `None` if a source node is unknown or its image cannot be lifted into the target.
+    /// Transport a value through its recorded base and generator images.
+    /// An unknown source or a target missing a required generator gives
+    /// [`UncertaintyReason::Unsupported`]. Propagate coefficient failures
+    /// without publishing a partial value or choosing another generator.
     pub fn value(
         &self,
         value: &RecursiveQuadraticValue,
         target_field: &RecursiveQuadraticField,
-    ) -> Option<RecursiveQuadraticValue> {
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         match value.data.as_ref() {
             RecursiveQuadraticValueData::Base {
                 field, expression, ..
@@ -2942,16 +3020,18 @@ impl RecursiveQuadraticForeignBaseEmbedding {
                 let target = self
                     .extensions
                     .iter()
-                    .find(|embedding| Arc::ptr_eq(&embedding.source, field))?
+                    .find(|embedding| Arc::ptr_eq(&embedding.source, field))
+                    .ok_or(UncertaintyReason::Unsupported)?
                     .target
                     .clone();
-                let parent = target.parent.clone();
-                let retained = self.value(retained, &parent)?;
-                let radical = self.value(radical, &parent)?;
-                let value = RecursiveQuadraticValue::from_extension(target, retained, radical)?;
-                target_field.lift(&value)
+                let parent = &target.parent;
+                let retained = self.value(retained, parent)?;
+                let radical = self.value(radical, parent)?;
+                let value = RecursiveQuadraticValue::from_extension(target, retained, radical)
+                    .ok_or(UncertaintyReason::Unsupported)?;
+                target_field.lift_image(&value)
             }
-            RecursiveQuadraticValueData::Base { .. } => None,
+            RecursiveQuadraticValueData::Base { .. } => Err(UncertaintyReason::Unsupported),
         }
     }
 }
@@ -3202,12 +3282,18 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
         ),
     };
     'source_extensions: for source in source_path {
-        let Some(radicand) = embedding.value(&source.radicand, &field) else {
+        let Some(radicand) = decided!(
+            optional_recursive_image(embedding.value(&source.radicand, &field)),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         let (_, candidates) = field.base_and_extension_path();
         for candidate in candidates {
-            let Some(mapped_radicand) = embedding.value(&source.radicand, &candidate.parent) else {
+            let Some(mapped_radicand) = decided!(
+                optional_recursive_image(embedding.value(&source.radicand, &candidate.parent)),
+                Ok
+            ) else {
                 continue;
             };
             if mapped_radicand.is_stored_equivalent_to(&candidate.radicand) {
@@ -3687,21 +3773,17 @@ impl RecursiveQuadraticRebase {
 
     /// Move the four dense terms and any extension coefficients to their
     /// corresponding target level. An unrelated source, missing generator
-    /// or unavailable coefficient operation gives `None`.
-    pub fn value(&self, value: &RecursiveQuadraticValue) -> Option<RecursiveQuadraticValue> {
+    /// or incompatible level gives [`UncertaintyReason::Unsupported`].
+    /// Preserve storage, work and strict reduction failures term by term.
+    pub fn value(
+        &self,
+        value: &RecursiveQuadraticValue,
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         match value.data.as_ref() {
             RecursiveQuadraticValueData::Base {
                 field, expression, ..
             } if Arc::ptr_eq(field, &self.source_base) => {
-                let embed = |polynomial: &DenseTensorPolynomial| {
-                    dense_tensor_embed_axes(polynomial, self.target_base.sources.len(), &self.axes)
-                        .and_then(|polynomial| {
-                            dense_reduce_selected_tuple_relations(
-                                polynomial,
-                                &self.target_base.sources,
-                            )
-                        })
-                };
+                let embed = |p| mapped_coefficient(p, &self.target_base.sources, &self.axes);
                 RecursiveQuadraticValue::from_base(
                     self.target_base.clone(),
                     TwoSquareRootExpression {
@@ -3711,7 +3793,6 @@ impl RecursiveQuadraticRebase {
                         product: embed(&expression.product)?,
                     },
                 )
-                .ok()
             }
             RecursiveQuadraticValueData::Extension {
                 field,
@@ -3722,7 +3803,8 @@ impl RecursiveQuadraticRebase {
                 let target = self
                     .extensions
                     .iter()
-                    .find(|embedding| Arc::ptr_eq(&embedding.source, field))?
+                    .find(|embedding| Arc::ptr_eq(&embedding.source, field))
+                    .ok_or(UncertaintyReason::Unsupported)?
                     .target
                     .clone();
                 RecursiveQuadraticValue::from_extension(
@@ -3730,8 +3812,9 @@ impl RecursiveQuadraticRebase {
                     self.value(retained)?,
                     self.value(radical)?,
                 )
+                .ok_or(UncertaintyReason::Unsupported)
             }
-            RecursiveQuadraticValueData::Base { .. } => None,
+            RecursiveQuadraticValueData::Base { .. } => Err(UncertaintyReason::Unsupported),
         }
     }
 }
@@ -3758,15 +3841,7 @@ impl RecursiveQuadraticField {
             return Classification::Decided(None);
         }
         let embed = |speed| {
-            if crate::work_budget::check_work().is_err() {
-                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-            }
-            // Identifying axes of lengths m and n uses m+n−1 ≤ m·n slots.
-            // With this map checked, only a storage refusal can prevent embedding.
-            let Some(image) = dense_tensor_embed_axes(speed, sources.len(), &axes) else {
-                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
-            };
-            reduce_source_axes(image, &sources, 0)
+            mapped_coefficient(speed, &sources, &axes)
                 .map_or_else(Classification::Uncertain, Classification::Decided)
         };
         let first = decided!(embed(&base.first_speed_squared));
@@ -3831,8 +3906,7 @@ impl RecursiveQuadraticField {
             )),
         };
         for source in path {
-            let Some(next) = map
-                .value(&source.radicand)
+            let Some(next) = decided!(optional_recursive_image(map.value(&source.radicand)))
                 .and_then(|r| target.extension(r))
             else {
                 return Classification::Decided(None);

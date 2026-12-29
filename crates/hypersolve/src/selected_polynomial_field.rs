@@ -14,9 +14,9 @@
 //! embeddings of independent selections; construction-identity checks alone
 //! do not decide equality of arbitrary algebraic values.
 //!
-//! Refused coordinate rows stop arithmetic with
-//! [`SelectedPolynomialArithmeticError::StorageUnavailable`]. Predicates
-//! and replay preserve the refusal as [`UncertaintyReason::StorageUnavailable`].
+//! [`SelectedPolynomialArithmeticError::Uncertain`] carries a refused buffer,
+//! stopped work scope or undecided native reduction through field arithmetic.
+//! Predicates and replay preserve the original [`UncertaintyReason`].
 //! Shared node allocation and scalar arithmetic can still allocate infallibly.
 
 mod definition;
@@ -68,7 +68,6 @@ use crate::{
     IsolatedRootInterval, SelectedAlgebraContext, ordered_field_count_roots,
     ordered_field_sign_at_selected_root,
 };
-use SelectedPolynomialArithmeticError::StorageUnavailable;
 
 /// Arithmetic that could not retain the requested field value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,9 +79,31 @@ pub enum SelectedPolynomialArithmeticError {
     ConstructionUnavailable,
     /// A native base has no adjoined polynomial generator.
     NoPolynomialGenerator,
-    /// A checked length overflowed or a proof, join map or coefficient row could not be reserved.
-    /// This is retryable and does not imply that a configured work limit was reached.
-    StorageUnavailable,
+    /// A checked buffer, work limit or undecided reduction stopped construction.
+    /// Preserve the reason through selection and exact predicates.
+    Uncertain(
+        /// Original failure from coefficient storage or transport.
+        UncertaintyReason,
+    ),
+}
+
+/// Checked extent overflow and unavailable tensor rows have the same
+/// retry contract as a failed reservation.
+const STORAGE_UNAVAILABLE: SelectedPolynomialArithmeticError =
+    SelectedPolynomialArithmeticError::Uncertain(UncertaintyReason::StorageUnavailable);
+
+impl From<std::collections::TryReserveError> for SelectedPolynomialArithmeticError {
+    /// A refused coefficient buffer does not imply a configured work limit.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        STORAGE_UNAVAILABLE
+    }
+}
+
+impl<E> From<std::collections::TryReserveError> for SelectedPolynomialError<E> {
+    /// Keep a rejected proof or join buffer retryable across field predicates.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        Self::Uncertain(UncertaintyReason::StorageUnavailable)
+    }
 }
 
 /// A failed selection or exact field operation.
@@ -94,7 +115,7 @@ pub enum SelectedPolynomialError<E> {
         E,
     ),
     /// A field construction could not be completed. Checked
-    /// storage failures enter the classification path through [`Self::Uncertain`].
+    /// storage and transport failures enter the classification path through [`Self::Uncertain`].
     Arithmetic(
         /// Underlying field construction or arithmetic failure.
         SelectedPolynomialArithmeticError,
@@ -123,13 +144,11 @@ pub enum SelectedPolynomialError<E> {
 }
 
 impl<E> From<SelectedPolynomialArithmeticError> for SelectedPolynomialError<E> {
-    /// Forward a storage refusal as a resource stop through optional field
+    /// Forward the original uncertainty through optional field
     /// optimizations and classification. Preserve other arithmetic causes.
     fn from(error: SelectedPolynomialArithmeticError) -> Self {
         match error {
-            SelectedPolynomialArithmeticError::StorageUnavailable => {
-                Self::Uncertain(UncertaintyReason::StorageUnavailable)
-            }
+            SelectedPolynomialArithmeticError::Uncertain(reason) => Self::Uncertain(reason),
             other => Self::Arithmetic(other),
         }
     }
@@ -361,8 +380,8 @@ impl SelectedPolynomialField {
                 unavailable(field.constant(Real::one()))?,
             ),
             FieldData::Extension { parent, .. } => self.extension_value(
-                array_row([parent.constant(value)?]).map_err(|_| StorageUnavailable)?,
-                array_row([parent.constant(Real::one())?]).map_err(|_| StorageUnavailable)?,
+                array_row([parent.constant(value)?])?,
+                array_row([parent.constant(Real::one())?])?,
             ),
         }
     }
@@ -405,8 +424,8 @@ impl SelectedPolynomialField {
                 )
             }
             (FieldData::Extension { parent, .. }, _) => self.extension_value(
-                array_row([parent.lift(value)?]).map_err(|_| StorageUnavailable)?,
-                array_row([parent.constant(Real::one())?]).map_err(|_| StorageUnavailable)?,
+                array_row([parent.lift(value)?])?,
+                array_row([parent.constant(Real::one())?])?,
             ),
             _ => Err(SelectedPolynomialArithmeticError::IncompatibleField),
         }
@@ -414,7 +433,7 @@ impl SelectedPolynomialField {
 
     /// Return the selected root and its full original relation. A native
     /// field has no polynomial generator. A refused coordinate row returns
-    /// [`SelectedPolynomialArithmeticError::StorageUnavailable`].
+    /// [`SelectedPolynomialArithmeticError::Uncertain`] with [`UncertaintyReason::StorageUnavailable`].
     pub fn generator(&self) -> ArithmeticResult<SelectedPolynomialValue> {
         let Some(parent) = self.parent() else {
             return Err(SelectedPolynomialArithmeticError::NoPolynomialGenerator);
@@ -423,9 +442,8 @@ impl SelectedPolynomialField {
             array_row([
                 parent.constant(Real::zero())?,
                 parent.constant(Real::one())?,
-            ])
-            .map_err(|_| StorageUnavailable)?,
-            array_row([parent.constant(Real::one())?]).map_err(|_| StorageUnavailable)?,
+            ])?,
+            array_row([parent.constant(Real::one())?])?,
         )
     }
 
@@ -495,8 +513,7 @@ impl SelectedPolynomialField {
                 ));
             }
         }
-        let mut defining = reserved_row(coefficients.len())
-            .map_err(|_| SelectedPolynomialArithmeticError::StorageUnavailable)?;
+        let mut defining = reserved_row(coefficients.len())?;
         for value in &coefficients {
             defining.push(self.lift(value)?);
         }
@@ -538,8 +555,7 @@ impl SelectedPolynomialField {
             .last()
             .expect("a nonconstant relation has a leading term");
         let inverse = leading.reciprocal_strict(policy)?;
-        let mut monic = reserved_row(reduced.len())
-            .map_err(|_| SelectedPolynomialArithmeticError::StorageUnavailable)?;
+        let mut monic = reserved_row(reduced.len())?;
         for value in reduced {
             monic.push(value.multiply(&inverse)?);
         }
@@ -574,17 +590,13 @@ impl SelectedPolynomialField {
         denominator: RecursiveQuadraticValue,
     ) -> ArithmeticResult<SelectedPolynomialValue> {
         let mut pair = [numerator, denominator];
-        RecursiveQuadraticValue::normalize_positive_scale(&mut pair)
-            .map_err(|_| StorageUnavailable)?;
+        RecursiveQuadraticValue::normalize_positive_scale(&mut pair)?;
         let [numerator, denominator] = pair;
         let scalar = RecursiveQuadraticProjectiveScalar {
             numerator,
             denominator,
         };
-        let scalar = scalar
-            .normalized_rational_quotient()
-            .map_err(|_| SelectedPolynomialArithmeticError::StorageUnavailable)?
-            .unwrap_or(scalar);
+        let scalar = scalar.normalized_rational_quotient()?.unwrap_or(scalar);
         Ok(SelectedPolynomialValue(Arc::new(ValueData {
             field: self.clone(),
             coordinates: Coordinates::Recursive(scalar),
@@ -634,9 +646,7 @@ impl SelectedPolynomialField {
             polynomial.pop();
         }
         if polynomial.is_empty() {
-            polynomial
-                .try_reserve_exact(1)
-                .map_err(|_| StorageUnavailable)?;
+            polynomial.try_reserve_exact(1)?;
             polynomial.push(parent.constant(Real::zero())?);
         }
         Ok(polynomial)
@@ -742,7 +752,7 @@ impl SelectedPolynomialValue {
     ///
     /// Each extension convolution reserves its output before evaluating
     /// coefficient products. A length overflow or refused reservation returns
-    /// [`SelectedPolynomialArithmeticError::StorageUnavailable`] without
+    /// [`SelectedPolynomialArithmeticError::Uncertain`] with [`UncertaintyReason::StorageUnavailable`] without
     /// changing either operand. This check does not bound other allocations
     /// or the arithmetic needed for individual coefficients.
     pub fn multiply(&self, other: &Self) -> ArithmeticResult<Self> {
@@ -789,10 +799,9 @@ impl SelectedPolynomialValue {
             Coordinates::Extension {
                 numerator,
                 denominator,
-            } => self.field().extension_value(
-                scaled_row(numerator, scale)?,
-                copy_row(denominator).map_err(|_| StorageUnavailable)?,
-            ),
+            } => self
+                .field()
+                .extension_value(scaled_row(numerator, scale)?, copy_row(denominator)?),
         }
     }
 
@@ -1012,7 +1021,9 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
     ) -> Result<(), Self::Error> {
         match normalize::positive_scale(&self.field, values) {
             Ok(normalized) => values.clone_from_slice(&normalized),
-            Err(StorageUnavailable) => return Err(StorageUnavailable.into()),
+            Err(SelectedPolynomialArithmeticError::Uncertain(reason)) => {
+                return Err(SelectedPolynomialError::Uncertain(reason));
+            }
             // An unavailable representation leaves the original exact tuple usable.
             Err(_) => {}
         }
@@ -1087,7 +1098,7 @@ fn scaled_row(
     values: &[SelectedPolynomialValue],
     scale: &Real,
 ) -> ArithmeticResult<Vec<SelectedPolynomialValue>> {
-    let mut output = reserved_row(values.len()).map_err(|_| StorageUnavailable)?;
+    let mut output = reserved_row(values.len())?;
     for value in values {
         output.push(value.scale(scale)?);
     }
@@ -1103,7 +1114,7 @@ fn add(
 ) -> ArithmeticResult<Vec<SelectedPolynomialValue>> {
     let zero = field.constant(Real::zero())?;
     let count = a.len().max(b.len());
-    let mut sum = reserved_row(count).map_err(|_| StorageUnavailable)?;
+    let mut sum = reserved_row(count)?;
     for i in 0..count {
         sum.push(a.get(i).unwrap_or(&zero).add(b.get(i).unwrap_or(&zero))?);
     }
@@ -1120,8 +1131,8 @@ fn multiply(
         .len()
         .checked_add(b.len())
         .and_then(|n| n.checked_sub(1))
-        .ok_or(SelectedPolynomialArithmeticError::StorageUnavailable)?;
-    let mut result = reserved_row(count).map_err(|_| StorageUnavailable)?;
+        .ok_or(STORAGE_UNAVAILABLE)?;
+    let mut result = reserved_row(count)?;
     result.resize(count, field.constant(Real::zero())?);
     for (i, left) in a.iter().enumerate() {
         for (j, right) in b.iter().enumerate() {
@@ -1143,7 +1154,7 @@ fn optional_representation_preserves_storage_refusals() {
         Ok(Classification::Decided(None))
     ));
     assert!(matches!(
-        attempt(SelectedPolynomialArithmeticError::StorageUnavailable),
+        attempt(STORAGE_UNAVAILABLE),
         Ok(Classification::Uncertain(
             UncertaintyReason::StorageUnavailable
         ))

@@ -80,13 +80,34 @@ pub(super) fn recursive_quadratic_pair_value(
     .ok()
 }
 
+/// Look up the stored selections without introducing an axis or changing
+/// a generator. A structurally different source needs the general join,
+/// even if it might later prove equal. A refused map stops both paths.
+pub(super) fn recursive_existing_axes(
+    source: &RecursiveQuadraticBaseField,
+    target: &RecursiveQuadraticBaseField,
+) -> Classification<Option<Vec<usize>>> {
+    let mut axes = decided!(crate::storage::workspace(source.sources().len()));
+    for root in source.sources() {
+        let Some(axis) = target
+            .sources()
+            .iter()
+            .position(|candidate| candidate == root)
+        else {
+            return Classification::Decided(None);
+        };
+        axes.push(axis);
+    }
+    Classification::Decided(Some(axes))
+}
+
 /// Transport both numerators and their common denominator through the same axis and extension
-/// maps. An unavailable component declines the whole point.
+/// maps. Stop at the first failed component and preserve its cause.
 pub(super) fn recursive_rebase_point_preserving_base(
     point: &BezierRecursiveQuadraticProjectivePoint2,
     map: &RecursiveQuadraticRebase,
-) -> Option<BezierRecursiveQuadraticProjectivePoint2> {
-    Some(BezierRecursiveQuadraticProjectivePoint2 {
+) -> Result<BezierRecursiveQuadraticProjectivePoint2, UncertaintyReason> {
+    Ok(BezierRecursiveQuadraticProjectivePoint2 {
         x: map.value(&point.x)?,
         y: map.value(&point.y)?,
         denominator: map.value(&point.denominator)?,
@@ -122,7 +143,10 @@ pub(super) fn recursive_merge_projective_point_fields(
     };
     let mut rebased = decided!(crate::storage::workspace(represented.len()), Ok);
     for point in represented {
-        let Some(image) = recursive_rebase_point_preserving_base(point, &map) else {
+        let Some(image) = decided!(
+            optional_recursive_image(recursive_rebase_point_preserving_base(point, &map)),
+            Ok
+        ) else {
             return Ok(Classification::Decided(None));
         };
         rebased.push(image);
@@ -139,7 +163,12 @@ pub(super) fn recursive_merge_projective_point_fields(
             return Ok(Classification::Uncertain(reason));
         }
     };
-    let Some(point) = foreign_embedding_projective_point(&embedding, point, &joined) else {
+    let Some(point) = decided!(
+        optional_recursive_image(foreign_embedding_projective_point(
+            &embedding, point, &joined
+        )),
+        Ok
+    ) else {
         return Ok(Classification::Decided(None));
     };
     for image in &mut rebased {
@@ -381,6 +410,22 @@ pub(super) fn recursive_quadratic_target_embedding(
     }))
 }
 
+/// Evaluate the original polynomial on a selected candidate after
+/// merging its parameter with the coefficient tuple. Only an unavailable
+/// field image can decline. A failed reduction stops candidate selection.
+pub(super) fn recursive_target_polynomial(
+    field: &RecursiveQuadraticField,
+    base: &Arc<RecursiveQuadraticBaseField>,
+    target: &AlgebraicRootRepresentation,
+    coefficients: &[RecursiveQuadraticValue],
+) -> Classification<Option<RecursiveQuadraticValue>> {
+    let Some(embedding) = decided!(recursive_quadratic_target_embedding(field, base, target))
+    else {
+        return Classification::Decided(None);
+    };
+    optional_recursive_image(embedding.polynomial_value(coefficients))
+}
+
 /// Certifies identity on the authored coefficient sheet. A formal norm can
 /// vanish on a foreign conjugate without vanishing on the selected field.
 pub(super) fn recursive_quadratic_polynomial_is_identically_zero(
@@ -426,7 +471,11 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     ) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
-    let weight = embedding.polynomial_value(weight).ok_or_else(|| {
+    let weight = decided!(
+        optional_recursive_image(embedding.polynomial_value(weight)),
+        Ok
+    )
+    .ok_or_else(|| {
         CurveError::Topology("a recursive parallel weight exceeded its field budget".into())
     })?;
     match policy.strict_predicate_pass(|| weight.sign(policy))? {
@@ -453,7 +502,11 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
             },
         )));
     }
-    let speed_squared = embedding.polynomial_value(speed_squared).ok_or_else(|| {
+    let speed_squared = decided!(
+        optional_recursive_image(embedding.polynomial_value(speed_squared)),
+        Ok
+    )
+    .ok_or_else(|| {
         CurveError::Topology("a recursive parallel speed exceeded its field budget".into())
     })?;
     match policy.strict_predicate_pass(|| speed_squared.sign(policy))? {
@@ -1054,46 +1107,43 @@ pub(super) fn recursive_projective_point_source_in_field(
                 Err(_) => None,
             }
         }
-        BezierRecursiveProjectivePointSource2::Recursive(point) => point
-            .lifted_to(field)
-            .or_else(|| point.embedded_to_equivalent_field(field))
-            .or_else(|| {
-                // The selected axes may agree even when one frame stores a
-                // polynomial speed as a radical. Reuse the existing foreign
-                // base replay, accepting only an embedding in this very field.
-                // New axes or generators belong to the explicit join path.
-                let (source_base, _) = point.denominator.field().base_and_extension_path();
-                let (target_base, _) = field.base_and_extension_path();
-                let axes = source_base
-                    .sources()
-                    .iter()
-                    .map(|source| {
-                        target_base
-                            .sources()
-                            .iter()
-                            .position(|target| target == source)
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                let strict = CurveContext::STRICT;
-                match strict
-                    .bounded_exact_predicate_pass(|| {
-                        recursive_embed_foreign_field(
-                            &point.denominator.field(),
-                            axes,
-                            field.clone(),
-                            &strict,
-                        )
-                    })
-                    .ok()?
-                {
-                    Classification::Decided(Some((target, embedding)))
-                        if target.same_field(field) =>
-                    {
-                        foreign_embedding_projective_point(&embedding, point, &target)
-                    }
-                    _ => None,
-                }
-            }),
+        BezierRecursiveProjectivePointSource2::Recursive(point) => {
+            if let Some(image) = point
+                .lifted_to(field)
+                .or_else(|| point.embedded_to_equivalent_field(field))
+            {
+                return Classification::Decided(Some(image));
+            }
+            // A stored speed may use a radical in only one frame. A new
+            // axis or generator needs the explicit join path.
+            let (source_base, _) = point.denominator.field().base_and_extension_path();
+            let (target_base, _) = field.base_and_extension_path();
+            let Some(axes) = decided!(recursive_existing_axes(&source_base, &target_base)) else {
+                return Classification::Decided(None);
+            };
+            let strict = CurveContext::STRICT;
+            let replay = strict
+                .bounded_exact_predicate_pass(|| {
+                    recursive_embed_foreign_field(
+                        &point.denominator.field(),
+                        axes,
+                        field.clone(),
+                        &strict,
+                    )
+                })
+                .unwrap_or_else(crate::policy::projection_failure);
+            let Some((target, embedding)) =
+                decided!(crate::policy::optional_specialization(replay))
+            else {
+                return Classification::Decided(None);
+            };
+            if !target.same_field(field) {
+                return Classification::Decided(None);
+            }
+            return optional_recursive_image(foreign_embedding_projective_point(
+                &embedding, point, &target,
+            ));
+        }
     };
     Classification::Decided(point)
 }
@@ -1954,14 +2004,14 @@ pub(super) fn recursive_projective_polynomial_sign_at_parameter(
     };
     let base = field.base_and_extension_path().0;
     decided!(
-        recursive_quadratic_target_embedding(
+        recursive_target_polynomial(
             field,
             &base,
             &bezier_parameter_root_representation(parameter)?,
+            coefficients
         ),
         Ok
     )
-    .and_then(|embedding| embedding.polynomial_value(coefficients))
     .ok_or_else(|| {
         CurveError::Topology(
             "a recursive polynomial predicate exceeded its retained field budget".into(),

@@ -538,7 +538,10 @@ fn selected_polynomial_convolution_refusal_is_retryable() {
             let pending = REFUSAL.replace(None);
             assert_eq!(pending, None);
             let error = refused.unwrap_err();
-            assert_eq!(error, SelectedPolynomialArithmeticError::StorageUnavailable);
+            assert_eq!(
+                error,
+                SelectedPolynomialArithmeticError::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
             assert!(matches!(
                 SelectedPolynomialError::<()>::from(error),
                 SelectedPolynomialError::Uncertain(UncertaintyReason::StorageUnavailable)

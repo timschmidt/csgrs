@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Recursive coefficient transport (2026-12-28)
+
+`RecursiveQuadraticRebase::value` and the foreign base embedding's
+`base_polynomial`, `base_expression` and `value` methods now return
+`Result<RecursiveQuadraticValue, UncertaintyReason>`. Propagate the
+reason with `?` when an image is required. For a candidate embedding,
+`optional_recursive_image` turns `Unsupported` into decided absence.
+For example, a shallower tower may lack a required generator. A failed
+strict reduction, allocation refusal or stopped work scope must reach
+the caller before trying another candidate.
+
+Match `SelectedPolynomialArithmeticError::Uncertain(reason)` on
+polynomial joins and field arithmetic. The former `StorageUnavailable`
+case now carries `UncertaintyReason::StorageUnavailable`. Preserve
+`BudgetExhausted` and undecided predicates separately. Conversion into
+`SelectedPolynomialError` transports the reason to the classification
+path. `ConstructionUnavailable` still denotes a missing arithmetic image.
+
 ## Dense interval results (2026-12-28)
 
 Choose the enclosure by the tensor shape. For one axis per source use

@@ -9,14 +9,14 @@ pub(super) fn positive_scale(
     field: &SelectedPolynomialField,
     coefficients: &[SelectedPolynomialValue],
 ) -> ArithmeticResult<Vec<SelectedPolynomialValue>> {
-    let mut values = reserved_row(coefficients.len()).map_err(|_| StorageUnavailable)?;
+    let mut values = reserved_row(coefficients.len())?;
     for coefficient in coefficients {
         values.push(field.lift(coefficient)?);
     }
     match field.0.as_ref() {
         FieldData::Recursive(native) => {
             let one = unavailable(native.constant(Real::one()))?;
-            let mut parts = reserved_row(values.len()).map_err(|_| StorageUnavailable)?;
+            let mut parts = reserved_row(values.len())?;
             for value in &values {
                 let Coordinates::Recursive(scalar) = &value.0.coordinates else {
                     return Err(SelectedPolynomialArithmeticError::IncompatibleField);
@@ -26,8 +26,7 @@ pub(super) fn positive_scale(
             let mut numerators = clear_denominators(parts, [one.clone(), one.clone()], |a, b| {
                 unavailable(a.multiply(b))
             })?;
-            RecursiveQuadraticValue::normalize_positive_scale(&mut numerators)
-                .map_err(|_| StorageUnavailable)?;
+            RecursiveQuadraticValue::normalize_positive_scale(&mut numerators)?;
             for (value, numerator) in values.iter_mut().zip(numerators) {
                 *value = SelectedPolynomialValue(Arc::new(ValueData {
                     field: field.clone(),
@@ -40,7 +39,7 @@ pub(super) fn positive_scale(
         }
         FieldData::Extension { parent, .. } => {
             let one = [parent.constant(Real::one())?];
-            let mut parts = reserved_row(values.len()).map_err(|_| StorageUnavailable)?;
+            let mut parts = reserved_row(values.len())?;
             for value in &values {
                 let Coordinates::Extension {
                     numerator,
@@ -49,21 +48,15 @@ pub(super) fn positive_scale(
                 else {
                     return Err(SelectedPolynomialArithmeticError::IncompatibleField);
                 };
-                parts.push((
-                    copy_row(numerator).map_err(|_| StorageUnavailable)?,
-                    copy_row(denominator).map_err(|_| StorageUnavailable)?,
-                ));
+                parts.push((copy_row(numerator)?, copy_row(denominator)?));
             }
-            let units = [
-                copy_row(&one).map_err(|_| StorageUnavailable)?,
-                copy_row(&one).map_err(|_| StorageUnavailable)?,
-            ];
+            let units = [copy_row(&one)?, copy_row(&one)?];
             let numerators = clear_denominators(parts, units, |a, b| {
                 if matches!(a.as_slice(), [value] if value.stored_one()) {
-                    return copy_row(b).map_err(|_| StorageUnavailable);
+                    return copy_row(b).map_err(Into::into);
                 }
                 if matches!(b.as_slice(), [value] if value.stored_one()) {
-                    return copy_row(a).map_err(|_| StorageUnavailable);
+                    return copy_row(a).map_err(Into::into);
                 }
                 field.reduce(multiply(a, b, parent)?)
             })?;
@@ -72,8 +65,8 @@ pub(super) fn positive_scale(
             let count = numerators
                 .iter()
                 .try_fold(0usize, |sum, row| sum.checked_add(row.len()))
-                .ok_or(StorageUnavailable)?;
-            let mut coefficients = reserved_row(count).map_err(|_| StorageUnavailable)?;
+                .ok_or(STORAGE_UNAVAILABLE)?;
+            let mut coefficients = reserved_row(count)?;
             for row in &numerators {
                 coefficients.extend_from_slice(row);
             }
@@ -87,7 +80,7 @@ pub(super) fn positive_scale(
                     field: field.clone(),
                     coordinates: Coordinates::Extension {
                         numerator,
-                        denominator: copy_row(&one).map_err(|_| StorageUnavailable)?,
+                        denominator: copy_row(&one)?,
                     },
                 }));
             }
@@ -104,13 +97,13 @@ fn clear_denominators<T>(
     [mut product, mut suffix]: [T; 2],
     multiply: impl Fn(&T, &T) -> ArithmeticResult<T>,
 ) -> ArithmeticResult<Vec<T>> {
-    let mut prefixes = reserved_row(parts.len()).map_err(|_| StorageUnavailable)?;
+    let mut prefixes = reserved_row(parts.len())?;
     for (_, denominator) in &parts {
         let next = multiply(&product, denominator)?;
         prefixes.push(product);
         product = next;
     }
-    let mut result = reserved_row(parts.len()).map_err(|_| StorageUnavailable)?;
+    let mut result = reserved_row(parts.len())?;
     for ((numerator, denominator), prefix) in parts.into_iter().zip(prefixes).rev() {
         result.push(multiply(&multiply(&numerator, &prefix)?, &suffix)?);
         suffix = multiply(&denominator, &suffix)?;

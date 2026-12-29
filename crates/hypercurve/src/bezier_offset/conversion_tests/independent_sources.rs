@@ -441,3 +441,100 @@ fn source_union_requires_both_speed_remainders() {
         }
     }
 }
+
+/// Two coefficient axes select x⁷ = 1/2 on (0,1). Folding x⁶y⁶
+/// therefore gives x⁵/2. Both the point map and the weight guard must
+/// propagate an unavailable remainder before inspecting the next term.
+#[test]
+fn folded_axis_point_and_weight_replay() {
+    use crate::bezier_offset::k06_selected_field_bench::refuse_matching_row;
+    use crate::test_support::decided_ok;
+    let x = bezier_parameter_root_representation(&algebraic_parameter(vec![
+        -r!(1 / 2),
+        r!(0),
+        r!(0),
+        r!(0),
+        r!(0),
+        r!(0),
+        r!(0),
+        r!(1),
+    ]))
+    .unwrap();
+    let target = algebraic_parameter(vec![-r!(3 / 4), r!(0), r!(1)]);
+    let field = selected_source_field(vec![x.clone(), x]);
+    let base = field.base_and_extension_path().0;
+    let mut terms = vec![Real::zero(); 49];
+    terms[48] = Real::one();
+    let value = recursive_quadratic_rational_value(
+        &base,
+        DenseTensorPolynomial::try_new(vec![7, 7], terms).unwrap(),
+    )
+    .unwrap();
+    let point = BezierRecursiveQuadraticProjectivePoint2 {
+        x: value.clone(),
+        y: field.constant(Real::zero()).unwrap(),
+        denominator: field.constant(Real::one()).unwrap(),
+    };
+    let other = selected_source_field(vec![bezier_parameter_root_representation(&target).unwrap()]);
+    let unit = BezierRecursiveQuadraticProjectivePoint2 {
+        x: other.constant(Real::one()).unwrap(),
+        y: other.constant(Real::zero()).unwrap(),
+        denominator: other.constant(Real::one()).unwrap(),
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let merge = || {
+            recursive_merge_projective_point_fields(
+                &field,
+                std::slice::from_ref(&point),
+                &unit,
+                &policy,
+            )
+        };
+        let weight = || {
+            recursive_quadratic_parallel_candidate_evaluation(
+                &field,
+                &base,
+                std::slice::from_ref(&value),
+                &[],
+                true,
+                &target,
+                &policy,
+            )
+        };
+        for skip in 0..2 {
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(13, skip, merge),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(13, skip, weight),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
+        let (joined, points, _) = decided_ok(merge()).unwrap();
+        assert_eq!(points.len(), 1);
+        let evaluation = decided_ok(weight()).unwrap();
+        let replay = evaluation
+            .polynomial_value(std::slice::from_ref(&value))
+            .unwrap();
+        assert!(points[0].x.field().same_field(&joined));
+        for result in [&points[0].x, &replay] {
+            let expected = recursive_quadratic_rational_value(
+                &result.field().base_and_extension_path().0,
+                DenseTensorPolynomial::from_axis_polynomial(
+                    2,
+                    0,
+                    &[r!(0), r!(0), r!(0), r!(0), r!(0), r!(1 / 2)],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert!(result.subtract(&expected).unwrap().is_structurally_zero());
+            assert_eq!(decided_ok(result.sign(&policy)), RealSign::Positive);
+        }
+    }
+}

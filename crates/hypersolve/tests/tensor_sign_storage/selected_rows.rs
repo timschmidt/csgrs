@@ -44,7 +44,7 @@ fn selected_generator_reservation() {
     let failure = refuse_row::<SelectedPolynomialValue, _>(2, || field.generator());
     assert_eq!(
         failure.unwrap_err(),
-        SelectedPolynomialArithmeticError::StorageUnavailable
+        SelectedPolynomialArithmeticError::Uncertain(UncertaintyReason::StorageUnavailable)
     );
     let x = field.generator().unwrap();
     check(
@@ -61,7 +61,7 @@ fn selected_scale_reservation() {
     let failure = refuse_final_row::<SelectedPolynomialValue, _>(1, || x.scale(&Real::from(3)));
     assert_eq!(
         failure.unwrap_err(),
-        SelectedPolynomialArithmeticError::StorageUnavailable
+        SelectedPolynomialArithmeticError::Uncertain(UncertaintyReason::StorageUnavailable)
     );
     let y = x.scale(&Real::from(3)).unwrap();
     check(

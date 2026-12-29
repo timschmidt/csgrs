@@ -118,8 +118,14 @@ fn selected_convolution_refusal_reaches_the_curve_boundary() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialArithmeticError;
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 
-    let refused =
-        || finish::<()>(|| Err(SelectedPolynomialArithmeticError::StorageUnavailable.into()));
+    let refused = || {
+        finish::<()>(|| {
+            Err(
+                SelectedPolynomialArithmeticError::Uncertain(UncertaintyReason::StorageUnavailable)
+                    .into(),
+            )
+        })
+    };
     assert_eq!(
         refused().unwrap(),
         Classification::Uncertain(UncertaintyReason::StorageUnavailable)

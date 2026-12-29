@@ -131,13 +131,15 @@ fn foreign_embeddings_scale_constant_speeds_and_adjoin_generators() {
     assert_value(&polynomial, &(real(1) + root_of(2)));
 
     // Values outside the embedded source are refused.
-    assert!(
-        embedding
-            .value(&int_value(&quadratic_base(2, 3), [1, 0, 0, 0]), &joined)
-            .is_none()
-    );
+    assert!(matches!(
+        embedding.value(&int_value(&quadratic_base(2, 3), [1, 0, 0, 0]), &joined),
+        Err(UncertaintyReason::Unsupported)
+    ));
     let (_, other) = sqrt_two_tower();
-    assert!(embedding.value(&generator(&other), &joined).is_none());
+    assert!(matches!(
+        embedding.value(&generator(&other), &joined),
+        Err(UncertaintyReason::Unsupported)
+    ));
 }
 
 /// Require the image of the positive root of one plus the shared axis to reuse the existing target extension.
@@ -453,9 +455,15 @@ fn base_preserving_rebases_carry_values_into_a_larger_tuple() {
 
     assert!(decided(source.rebase(base_arc(&target), vec![0, 1])).is_none());
     let foreign = int_value(&quadratic_base(2, 3), [1, 0, 0, 0]);
-    assert!(map.value(&foreign).is_none());
+    assert!(matches!(
+        map.value(&foreign),
+        Err(UncertaintyReason::Unsupported)
+    ));
     let (_, base_only) = decided(source_base.rebase(base_arc(&target), vec![1])).unwrap();
-    assert!(base_only.value(&value).is_none());
+    assert!(matches!(
+        base_only.value(&value),
+        Err(UncertaintyReason::Unsupported)
+    ));
 }
 
 /// Use the fixture field as the coefficient domain for strict ordered-field queries.

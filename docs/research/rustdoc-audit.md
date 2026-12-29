@@ -65949,6 +65949,90 @@ Local evidence branch `rustdoc-tuple-reduction-20261228` at
 `343ade6cbb30163816831d8b1e9309fe9179f3bf` retains `docs/evidence/2026-12-28-tuple-reduction`
 (132 files, 647,201 bytes, digest `a04ed06ddaa2d1572b817c8574631b84a9c583f788afb61d0ff0a1d5e625d49d`).
 
+## Recursive coefficient transport (28 December 2026)
+
+At `e75cf2221ebb6dc9dab7ee6006bbd828dfeb76c9`, traced P4, P6,
+P8–P11, P18–P20 and P35–P37 through the Hypersolve coefficient
+maps, selected polynomial joins and Hypercurve projective consumers.
+Two copies of the same positive seventh root x of 2 send x⁶y⁶
+to x¹² = 2x⁵. The 7 by 7 grid therefore needs a 13-term image
+and a matching division row. Under each sign policy, refusing
+either row gave absence for rebase and foreign transport, and
+construction unavailability for the native join. The parent also
+failed the point merge assertion with x⁷ = 1/2.
+
+[Changed the four map methods and their callers](../MIGRATIONS.md#recursive-coefficient-transport-2026-12-28).
+Check rank before interpreting a missing image as a refused buffer.
+For a valid map, merging positive extents m and n uses m+n−1 ≤ mn
+slots. Preserve strict reduction reasons through field joins,
+point merges and weight evaluation. Only unsupported images permit
+another candidate, including targets without a needed generator.
+A stopped work scope takes precedence. Ordinary recursive arithmetic
+can still lose a reason before this boundary.
+
+All twelve solver observations now carry storage refusal. Tests
+also exercise imported values, cancellation during the mapped row,
+wrong ranks and missing generators. Successful retries retain one
+selected root and a structurally zero residual against 2x⁵. With the
+second base source √(3/4), the curve tests reject refusals during
+both point and weight replay and check the positive x⁵/2 result.
+Six successful traces match the parent, including 70, 101 and 70
+zero constructions, one exact rational comparison per map and no
+approximation. The [tradeoff entry](feature-tradeoffs.md#recursive-coefficient-transport-28-december-2026)
+records the 2.68–4.40% isolated cost and the downstream control.
+
+### Whole-file review
+
+Read 805 lines across the five files below. The archive records
+lengths and hashes in `whole-files.txt`. Other edited files received
+path-specific review.
+
+- `crates/hypercurve/src/selected_field.rs` translates field errors,
+  checks closed bounds, evaluates y rows inside the x loop and
+  checks the denominator even for a zero numerator. Finishing a
+  query honors shared work exhaustion.
+- In `crates/hypersolve/src/selected_polynomial_field/inverse.rs`,
+  strict leading-zero tests precede monic division. Scale the
+  Bézout row with the remainder. Failure of a global inverse can
+  leave a local signed quotient. A refused row must propagate.
+- Its sibling `normalize.rs` excludes each coefficient's own
+  positive denominator with prefix and suffix products. Recursive
+  normalization replaces the flattened ragged rows together only
+  after a common scale succeeds.
+- `witness.rs` recognizes exact scalars and parent constants. Check
+  low-degree root candidates against the open selector and original
+  equation before simplifying. Retain the defining relation.
+- `crates/hypersolve/tests/tensor_sign_storage/selected_rows.rs`
+  covers the cubic x³ = 2, refusal during inversion, aliases,
+  ordered row counts and the negative local divisor t²−5 at √2
+  for t⁴−7t²+10. Some recursive row tests can still observe only
+  absence.
+
+### Qualification
+
+Passed 4,127 solver test and doctest executions across default,
+all features and optimized all features. Passed 114 default and
+115 all-feature focused curve tests plus 42 curve doctest runs.
+Matched discovery and expansion for the affected solver targets
+and 3,477 default and 3,579 all-feature curve tests. Verified
+local fields, public and private Rustdoc, derived members, sibling
+links and 42 rendered pages. Hidden Rustdoc lacked prose only for
+generated Eq checks, 137 each with default and dispatch and 145
+with all features. Verified the annotated pages and member index.
+
+Workspace formatting, both crates' all-feature all-target Clippy
+and focused tooling checks passed. Of 104,410 parsed declarations,
+102,589 had literal docs. Resolved 1,818 child modules and three
+README inclusions. Verified 1,265 block-local items and 115
+integration digests. Updated 26 interval locations among 4,931
+local candidates. Full CI was waived. Other configurations and
+manual review remain open. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved `e9b4e4af` results. No new upstream finding or run.
+
+Local evidence branch `rustdoc-coefficient-maps-20261228` at
+`f04cb8b6e3247e771f330f30d84748b81d8ba45c` retains `docs/evidence/2026-12-28-coefficient-maps`
+(162 files, 760,333 bytes, digest `c8b138217d19aa811ac4ec3785f363f2837c32397adeac4d69c4ffa35260254c`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66692,11 +66776,11 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [squared speeds in joined fields](#squared-speeds-in-joined-fields-28-december-2026),
+After [recursive coefficient transport](#recursive-coefficient-transport-28-december-2026),
 follow the remaining calls to `dense_reduce_selected_tuple_relations`
-through foreign base coefficients, recursive value transport and
-cusp contact frames. Check that a refused row cannot turn an
-available embedding into a declined optional construction.
+through cusp contact frames and parameters. Test refusal on an
+otherwise available frame. Track missing arithmetic reasons through
+ordinary recursive lifts, field equivalence and extension candidates.
 Reconcile the tuple and output-axis interfaces with the typed reduction
 already used in proofs. Investigate the earlier downstream slowdown in
 the six extruded L cuts. Profile the [dense enclosure slowdown](#dense-enclosure-failures-28-december-2026)

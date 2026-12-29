@@ -76,16 +76,30 @@ enum NativeMap {
 }
 
 impl NativeEmbedding {
-    /// Map an admitted native value into the target, returning None for an unrelated source or
-    /// unavailable arithmetic.
-    fn value(&self, value: &RecursiveQuadraticValue) -> Option<RecursiveQuadraticValue> {
+    /// Transport a native coefficient and retain the first map failure.
+    /// A missing level cannot supply an image. A stopped proof must not
+    /// be mistaken for a missing level.
+    fn value(&self, value: &RecursiveQuadraticValue) -> ArithmeticResult<RecursiveQuadraticValue> {
         if !self.source.contains_field(&value.field()) {
-            return None;
+            return Err(SelectedPolynomialArithmeticError::IncompatibleField);
         }
+        let transport_error = |reason| match reason {
+            UncertaintyReason::Unsupported => {
+                SelectedPolynomialArithmeticError::ConstructionUnavailable
+            }
+            reason => SelectedPolynomialArithmeticError::Uncertain(reason),
+        };
         match &self.map {
-            NativeMap::Extensions(extensions) => self.target.embed_value(value, extensions),
-            NativeMap::Rebased(map) => self.target.lift(&map.value(value)?),
-            NativeMap::Foreign(embedding) => embedding.value(value, &self.target),
+            NativeMap::Extensions(extensions) => {
+                unavailable(self.target.embed_value(value, extensions))
+            }
+            NativeMap::Rebased(map) => self
+                .target
+                .lift_image(&map.value(value).map_err(transport_error)?)
+                .map_err(transport_error),
+            NativeMap::Foreign(embedding) => embedding
+                .value(value, &self.target)
+                .map_err(transport_error),
         }
     }
 }
@@ -240,7 +254,7 @@ impl SelectedPolynomialField {
         let mut sources = HashSet::new();
         let mut original = Some(source);
         while let Some(field) = original {
-            sources.try_reserve(1).map_err(|_| StorageUnavailable)?;
+            sources.try_reserve(1)?;
             sources.insert(Arc::as_ptr(&field.0) as usize);
             original = field.generator_origin();
         }
@@ -270,7 +284,7 @@ impl SelectedPolynomialField {
                     return Ok((native, path));
                 }
                 FieldData::Extension { parent, .. } => {
-                    path.try_reserve(1).map_err(|_| StorageUnavailable)?;
+                    path.try_reserve(1)?;
                     path.push(current.clone());
                     current = parent;
                 }
@@ -304,6 +318,8 @@ impl SelectedPolynomialJoin {
     ///
     /// An unrelated field gives [`SelectedPolynomialArithmeticError::IncompatibleField`].
     /// A missing arithmetic image gives [`SelectedPolynomialArithmeticError::ConstructionUnavailable`].
+    /// A stopped reduction returns [`SelectedPolynomialArithmeticError::Uncertain`]
+    /// with its original reason, including work or storage refusal.
     pub fn embed_recursive(
         &self,
         value: &RecursiveQuadraticValue,
@@ -316,9 +332,11 @@ impl SelectedPolynomialJoin {
             }
         };
         if target.contains_field(&value.field()) {
-            return unavailable(target.lift(value));
+            return target
+                .lift_image(value)
+                .map_err(SelectedPolynomialArithmeticError::Uncertain);
         }
-        unavailable(self.native_embedding(value)?.value(value))
+        self.native_embedding(value)?.value(value)
     }
 
     /// Select the recorded transport for a coefficient outside the target's ancestry.
@@ -339,7 +357,7 @@ impl SelectedPolynomialJoin {
     ///
     /// A call-local memo reuses completed images of shared source nodes.
     /// If the memo cannot grow, the operation returns
-    /// [`SelectedPolynomialArithmeticError::StorageUnavailable`].
+    /// [`SelectedPolynomialArithmeticError::Uncertain`] with [`UncertaintyReason::StorageUnavailable`].
     /// An unrelated value without a retained lift or map gives
     /// [`SelectedPolynomialArithmeticError::IncompatibleField`].
     pub fn embed(
@@ -372,10 +390,10 @@ impl SelectedPolynomialJoin {
                 let embedding = self.native_embedding(&scalar.numerator)?;
                 let numerator = self
                     .field
-                    .import_recursive(&unavailable(embedding.value(&scalar.numerator))?)?;
+                    .import_recursive(&embedding.value(&scalar.numerator)?)?;
                 let denominator = self
                     .field
-                    .import_recursive(&unavailable(embedding.value(&scalar.denominator))?)?;
+                    .import_recursive(&embedding.value(&scalar.denominator)?)?;
                 numerator.multiply(&denominator.positive_reciprocal()?)?
             }
             Coordinates::Extension {
@@ -393,7 +411,7 @@ impl SelectedPolynomialJoin {
                 numerator.multiply(&denominator.positive_reciprocal()?)?
             }
         };
-        memo.try_reserve(1).map_err(|_| StorageUnavailable)?;
+        memo.try_reserve(1)?;
         memo.insert(key, mapped.clone());
         Ok(mapped)
     }
@@ -430,9 +448,7 @@ impl SelectedPolynomialJoin {
         {
             return Ok(());
         }
-        self.generators
-            .try_reserve(1)
-            .map_err(|_| StorageUnavailable)?;
+        self.generators.try_reserve(1)?;
         if let Some(image) = self.field.corresponding_generator(&source)? {
             self.generators.push(GeneratorEmbedding { source, image });
             return Ok(());
@@ -444,7 +460,7 @@ impl SelectedPolynomialJoin {
             return Err(SelectedPolynomialArithmeticError::NoPolynomialGenerator.into());
         };
         let mut memo = HashMap::new();
-        let mut coefficients = reserved_row(defining.len()).map_err(|_| StorageUnavailable)?;
+        let mut coefficients = reserved_row(defining.len())?;
         for coefficient in defining {
             coefficients.push(self.embed_inner(coefficient, &mut memo)?);
         }
@@ -456,7 +472,7 @@ impl SelectedPolynomialJoin {
             // open selector. Exact coefficient transport and the checked
             // image therefore prove correspondence without another variable.
             // Keep the original field node and origin for later joins/replay.
-            let mut monic = reserved_row(2).map_err(|_| StorageUnavailable)?;
+            let mut monic = reserved_row(2)?;
             crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1)
                 .map_err(|_| {
                     SelectedPolynomialError::Uncertain(UncertaintyReason::BudgetExhausted)
@@ -499,10 +515,9 @@ impl SelectedPolynomialValue {
             Coordinates::Extension {
                 numerator,
                 denominator,
-            } => self.field().extension_value(
-                copy_row(denominator).map_err(|_| StorageUnavailable)?,
-                copy_row(numerator).map_err(|_| StorageUnavailable)?,
-            ),
+            } => self
+                .field()
+                .extension_value(copy_row(denominator)?, copy_row(numerator)?),
         }
     }
 }
@@ -527,7 +542,7 @@ fn join_native<C: SelectedAlgebraContext>(
             target: joined.clone(),
             map: NativeMap::Extensions(extensions),
         };
-        let mut maps = reserved_row(1).map_err(|_| StorageUnavailable)?;
+        let mut maps = reserved_row(1)?;
         maps.push(map);
         return Ok((joined, maps));
     }
@@ -553,7 +568,7 @@ fn join_native<C: SelectedAlgebraContext>(
             target: joined.clone(),
             map: NativeMap::Foreign(foreign),
         };
-        let mut maps = reserved_row(1).map_err(|_| StorageUnavailable)?;
+        let mut maps = reserved_row(1)?;
         maps.push(map);
         return Ok((joined, maps));
     }
@@ -562,7 +577,7 @@ fn join_native<C: SelectedAlgebraContext>(
         recursive_embed_foreign_field(second, second_axes, rebased, policy)
             .map_err(SelectedPolynomialError::Context)?,
     )?;
-    let mut maps = reserved_row(2).map_err(|_| StorageUnavailable)?;
+    let mut maps = reserved_row(2)?;
     maps.push(NativeEmbedding {
         source: first.clone(),
         target: joined.clone(),

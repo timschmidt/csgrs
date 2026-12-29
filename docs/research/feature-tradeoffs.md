@@ -5420,6 +5420,29 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Recursive coefficient transport (28 December 2026)
+
+Keep the [typed failures and retries](rustdoc-audit.md#recursive-coefficient-transport-28-december-2026).
+On `e75cf2221`, refusing either of two 13-term rows hid the reason
+a known coefficient map failed. After the fix, all twelve refusals
+reach callers as storage failures. The six successful dispatch traces
+match under strict and approximate policies.
+
+With other builds stopped, the median paired time per completed map
+increased 2.68–4.40% across six cases (60 alternating pairs of 200
+maps each). The six-step extruded L benchmark increased 0.13% over
+240 pairs with unchanged allocation totals of 3,382,267 bytes in
+19,426 calls. This chain supplies a downstream control. The isolated
+probe exercises the changed paths directly. Text grew 1,200 bytes
+for the probe and 268 for the chain. Total section sizes changed by
+zero and −4 bytes respectively. Both binaries are development targets.
+No shipped size or general performance conclusion follows.
+
+Revisit the cost with a shared tensor index calculation. Two
+experimental index changes recovered some time on this repeated-axis
+fixture. Check permutations, empty axis lists, padding and unequal
+axis lengths before adopting either. Keep the work and storage checks.
+
 ### Squared speeds in joined fields (28 December 2026)
 
 Keep [checked rebasing over selected sources](rustdoc-audit.md#squared-speeds-in-joined-fields-28-december-2026).

@@ -45,7 +45,7 @@ pub(super) fn parent_image<C: SelectedAlgebraContext>(
     if !(2..=3).contains(&monic.len()) {
         return Ok(None);
     }
-    let mut coefficients = reserved_row(monic.len()).map_err(|_| StorageUnavailable)?;
+    let mut coefficients = reserved_row(monic.len())?;
     for value in monic {
         let Some(scalar) = represented(value) else {
             return Ok(None);
@@ -70,9 +70,8 @@ pub(super) fn parent_image<C: SelectedAlgebraContext>(
     };
     source.validation =
         crate::validate_algebraic_root_representation(&source, hyperlimit::PredicatePolicy::STRICT);
-    let Some(compact) = crate::algebraic_tensor_image::selected_root_compaction(&source)
-        .transpose()
-        .map_err(|_| StorageUnavailable)?
+    let Some(compact) =
+        crate::algebraic_tensor_image::selected_root_compaction(&source).transpose()?
     else {
         return Ok(None);
     };
