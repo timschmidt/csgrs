@@ -5420,6 +5420,28 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Tuple remainders and trivariate grids (28 December 2026)
+
+Keep the [checked shape and coefficient paths](rustdoc-audit.md#tuple-remainders-and-trivariate-grids-28-december-2026).
+On `acac9c4a0`, refusing a three-axis shape aborted the process.
+Refusing a division fiber could silently exclude a circle contact.
+All four successful frame traces match the parent. In query order,
+the initial strict and approximate imports respectively requested
+19,248 bytes in 294 calls and 16,616 bytes in 261 calls on each
+build. Reusing the field requested 8,296 bytes in 114 calls under
+either policy. Counts exclude tracing and result assertions. Shared
+scalar state can warm between policies. These observations compare
+revisions within each case.
+
+The six certified extruded L cuts retained the same non-timing
+columns and requested 3,382,267 bytes in 19,426 calls. With other
+jobs running, median paired step-time sums changed by +0.14% and
++0.23% over 120 and 240 alternating pairs. The development benchmark
+gained 4,584 bytes of text and 4,088 bytes across sections. No
+shipped image was measured. This downstream control cannot establish
+the cost of arbitrary frame imports. At phase close, reassess the
+cost of repeated tuple checks on deeper field chains.
+
 ### Recursive coefficient transport (28 December 2026)
 
 Keep the [typed failures and retries](rustdoc-audit.md#recursive-coefficient-transport-28-december-2026).

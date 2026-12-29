@@ -84,15 +84,22 @@ pub fn try_clone_dense_tensor(polynomial: &DenseTensorPolynomial) -> Option<Dens
 /// defining polynomials. Each remainder agrees with the input at every root
 /// of the corresponding equation, including the selected root. A reducible
 /// equation can leave a nonzero remainder that vanishes at the selected tuple.
-/// The caller supplies valid root equations. A rank mismatch, failed
-/// strict reduction or refused work or storage gives `None`. Use
-/// [`DenseTensorPolynomial::reduce_axis_in_place`] on each required axis
-/// to retain the refusal reason.
+/// Supply valid equations in axis order. An axis whose nominal degree
+/// is already below the equation degree needs no division. This operation
+/// does not validate the isolators or prove that a remainder is nonzero.
+///
+/// Return [`UncertaintyReason::Unsupported`] on a rank mismatch or an
+/// unusable divisor. Preserve the strict leading-coefficient decision,
+/// refused storage and stopped work as distinct failures. Even a constant
+/// tuple must pass the work check. No partial remainder is returned.
 pub fn dense_reduce_selected_tuple_relations(
     polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
-) -> Option<DenseTensorPolynomial> {
-    reduce_source_axes(polynomial, sources, 0).ok()
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    let reduced = reduce_source_axes(polynomial, sources, 0)?;
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    Ok(reduced)
 }
 
 /// Reduce the occupied powers of each source, leaving `outputs` trailing
@@ -148,7 +155,8 @@ pub fn dense_last_axis_coefficient(
 /// Reduce the source axes of an output relation modulo their defining
 /// polynomials, keeping the final output variable free. Requires exactly
 /// one more axis than sources and has the same reduction preconditions as
-/// [`dense_reduce_selected_tuple_relations`].
+/// [`dense_reduce_selected_tuple_relations`]. This output-axis operation
+/// returns `None` for every failed reduction, including a refused row.
 pub fn dense_reduce_selected_root_relations(
     polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],

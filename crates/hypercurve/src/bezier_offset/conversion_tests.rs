@@ -38622,7 +38622,7 @@ fn bounded_nonic_coupled_factor_rational_three_field_zero_is_exact() {
 }
 
 /// Exercise a `27 × 27 × 26` coefficient tensor beyond the bounded trivariate path.
-/// Require the selected sign even though the reduced polynomial is nonzero.
+/// Require the selected sign after a refused grid, even though the reduced polynomial is nonzero.
 #[test]
 fn rank_independent_projection_crosses_the_dense_trivariate_boundary_exactly() {
     let half = r!(1 / 2);
@@ -38664,6 +38664,22 @@ fn rank_independent_projection_crosses_the_dense_trivariate_boundary_exactly() {
         &CurveContext::STRICT
     ));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        // Refuse the dense continuation itself, before copying the three
+        // selected sources. A fresh query must still prove the exact zero.
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(27 * 27 * 26, 0, || {
+                trivariate_parameter_triple_sign_by_refinement(
+                    &polynomial,
+                    &parameters[0],
+                    &parameters[1],
+                    &parameters[2],
+                    &policy,
+                )
+            }),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
         let outcome = crate::policy::resolve_certified_value(&policy, |attempt| {
             trivariate_parameter_triple_sign_by_refinement(
                 &polynomial,
@@ -38679,7 +38695,8 @@ fn rank_independent_projection_crosses_the_dense_trivariate_boundary_exactly() {
     }
 }
 
-/// Recover the square of the selected cube root of one half when the initial degree ceiling is two.
+/// Recover the square of the selected cube root of one half after a refused
+/// dense continuation when the initial degree ceiling is two.
 #[test]
 fn selected_trivariate_projection_cold_continuation_removes_degree_cap() {
     let half = r!(1 / 2);
@@ -38708,6 +38725,36 @@ fn selected_trivariate_projection_cold_continuation_removes_degree_cap() {
     ));
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        // The bounded pass can use the same layout. Count its requests
+        // before refusing the 3 × 1 × 2 grid of the dense continuation.
+        let prefix = matching_rows::<Real>(6, || {
+            assert!(matches!(
+                selected_trivariate_third_axis_parameters_bounded(
+                    &polynomial,
+                    &first,
+                    &second,
+                    SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
+                    2,
+                    &policy,
+                ),
+                Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+            ));
+        });
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(6, prefix, || {
+                selected_trivariate_third_axis_parameters_with_resultant_limit(
+                    &polynomial,
+                    &first,
+                    &second,
+                    SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
+                    2,
+                    &policy,
+                )
+            }),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
         let work = || {

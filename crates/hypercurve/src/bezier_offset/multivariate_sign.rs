@@ -1175,7 +1175,7 @@ pub(super) fn selected_parameter_representations<const N: usize>(
 /// factorizations. If refinement completes without separation, strict policy
 /// reports uncertainty and the permitted terminal records an approximate zero.
 /// A previously exhausted scope declines even the constant-zero shortcut.
-/// A refused specialization grid stops the sign query before refinement.
+/// A refused specialization or dense grid stops the sign query before refinement.
 #[cold]
 pub(super) fn trivariate_parameter_triple_sign_by_refinement(
     polynomial: &TrivariatePolynomial,
@@ -1213,8 +1213,9 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
         );
     }
     if trivariate_exceeds_bounded_symbolic_schedule(polynomial) {
-        let Some(polynomial) = polynomial.to_dense_polynomial() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        let polynomial = match polynomial.to_dense_polynomial() {
+            Ok(grid) => grid,
+            Err(reason) => return Ok(Classification::Uncertain(reason)),
         };
         let sources = selected_parameter_representations(parameters)?;
         return dense_polynomial_tuple_sign_owned(polynomial, &sources, policy);

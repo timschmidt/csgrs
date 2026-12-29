@@ -324,6 +324,37 @@ fn checked_trivariate_copy_keeps_ragged_rows() {
     assert_eq!(copy().unwrap().coefficients, polynomial.coefficients);
 }
 
+/// Pad the missing rows with zeros. Both the coefficient grid and
+/// the final three extents can be refused before publishing the tensor.
+#[test]
+fn trivariate_tensor_reservation_retry() {
+    let polynomial = hypersolve::TrivariatePolynomial {
+        coefficients: vec![vec![], vec![ints(&[1]), vec![], ints(&[2, 0])]],
+    };
+    let dense = || polynomial.to_dense_polynomial();
+    assert_eq!(
+        refuse_row::<Real, _>(12, dense),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<usize, _>(3, dense),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
+    let missing = hypersolve::TrivariatePolynomial {
+        coefficients: vec![vec![vec![]]],
+    };
+    assert_eq!(
+        missing.to_dense_polynomial(),
+        Err(UncertaintyReason::Unsupported)
+    );
+    let grid = dense().unwrap();
+    assert_eq!(grid.dimensions(), &[2, 3, 2]);
+    assert_eq!(
+        grid.coefficients(),
+        ints(&[0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0])
+    );
+}
+
 /// A borrowed output polynomial still needs a checked copy of every
 /// component even if no axis will be reduced.
 #[test]
@@ -4052,6 +4083,37 @@ fn tensor_layout_image_substitution_refusals() {
 /// dividend distinct from a seven-axis shape and a quadratic modulus.
 fn reduction_fixture() -> hypersolve::DenseTensorPolynomial {
     on_axis(7, 2, ints(&[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]))
+}
+
+/// The first axis reduces x² to two. Deny the second division row
+/// and verify the complete retry at x² = y² = 2. Cancellation must
+/// also stop the constant remainder when both divisions are skipped.
+#[test]
+fn tuple_reduction_refusal_and_retry() {
+    use hypersolve::tensor_support::dense_reduce_selected_tuple_relations;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let sources = [sqrt2(), sqrt2()];
+    let mut terms = vec![Real::zero(); 33];
+    terms[32] = Real::one();
+    let input = hypersolve::DenseTensorPolynomial::try_new(vec![3, 11], terms).unwrap();
+    let reduce = || dense_reduce_selected_tuple_relations(input.clone(), &sources);
+    assert_eq!(
+        refuse_row::<Real, _>(11, reduce),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
+    let result = reduce().unwrap();
+    assert_eq!(result.dimensions(), &[2, 2]);
+    assert_eq!(result.coefficients(), ints(&[64, 0, 0, 0]));
+    let token = CancellationToken::new();
+    let retry = || dense_reduce_selected_tuple_relations(result.clone(), &sources);
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        assert_eq!(retry(), Err(UncertaintyReason::BudgetExhausted));
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(retry().unwrap(), result);
 }
 
 /// Refusing the divisor, shape, fiber, integer scratch, modulus references

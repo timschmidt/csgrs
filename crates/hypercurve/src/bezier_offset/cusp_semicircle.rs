@@ -2227,6 +2227,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     ///
     /// This keeps a correlated trim endpoint out of a standalone primitive
     /// field and lets the retained root support supply the exact direction.
+    /// A refused tensor or stopped coefficient proof blocks incidence.
     pub(super) fn represented_point_incidence_sign(
         &self,
         point: &CurvePoint2,
@@ -2290,59 +2291,65 @@ impl BezierAlgebraicCuspSemicircle2 {
         // for an output. Treat it as one exact zero source so the tuple-sign
         // kernel can reduce every axis uniformly without reallocating the
         // coordinate tensors.
-        sources.push(AlgebraicRootRepresentation::from_exact_value(&Real::zero())?);
-        let reduce = |polynomial| dense_reduce_selected_tuple_relations(polynomial, &sources);
+        decided!(
+            crate::storage::push(
+                &mut sources,
+                AlgebraicRootRepresentation::from_exact_value(&Real::zero())?
+            ),
+            Ok
+        );
+        // Every input has this tuple rank. A missing arithmetic row
+        // means refused storage or a stopped coefficient budget.
+        let row = |value: Option<DenseTensorPolynomial>| {
+            value.ok_or(UncertaintyReason::StorageUnavailable)
+        };
+        let reduce = |polynomial| dense_reduce_selected_tuple_relations(row(polynomial)?, &sources);
         let constant = |value: &Real| {
-            DenseTensorPolynomial::from_axis_polynomial(
+            row(DenseTensorPolynomial::from_axis_polynomial(
                 sources.len(),
                 0,
                 std::slice::from_ref(value),
-            )
+            ))
         };
-        let Some((q, rational, radical)) = (|| {
-            let mut dx = reduce(support_end_x.subtract(&support_start_x)?)?;
-            let mut dy = reduce(support_end_y.subtract(&support_start_y)?)?;
+        let (q, rational, radical) = match (|| {
+            let mut dx = reduce(support_end_x.subtract(&support_start_x))?;
+            let mut dy = reduce(support_end_y.subtract(&support_start_y))?;
             if parallel
                 .data
                 .source
                 .retained_support_orientation_is_reversed()
             {
-                dx = reduce(dx.scale(&Real::from(-1_i8))?)?;
-                dy = reduce(dy.scale(&Real::from(-1_i8))?)?;
+                dx = reduce(dx.scale(&Real::from(-1_i8)))?;
+                dy = reduce(dy.scale(&Real::from(-1_i8)))?;
             }
-            let q = reduce(dx.multiply(&dx)?.add(&dy.multiply(&dy)?)?)?;
+            let q = reduce(row(dx.multiply(&dx))?.add(&row(dy.multiply(&dy))?))?;
             let vx = reduce(
-                origin_x
-                    .subtract(&center_x)?
-                    .add(&constant(&parallel.data.translation_x)?)?,
+                row(origin_x.subtract(&center_x))?.add(&constant(&parallel.data.translation_x)?),
             )?;
             let vy = reduce(
-                origin_y
-                    .subtract(&center_y)?
-                    .add(&constant(&parallel.data.translation_y)?)?,
+                row(origin_y.subtract(&center_y))?.add(&constant(&parallel.data.translation_y)?),
             )?;
             let radial_offset = &parallel.data.distance * &parallel.data.distance
                 - self.radial_distance() * self.radial_distance();
-            let radial_squared = reduce(
-                vx.multiply(&vx)?
-                    .add(&vy.multiply(&vy)?)?
-                    .add(&constant(&radial_offset)?)?,
-            )?;
-            let rational = reduce(q.multiply(&radial_squared)?)?;
+            let squared = row(vx.multiply(&vx))?.add(&row(vy.multiply(&vy))?);
+            let radial_squared = reduce(row(squared)?.add(&constant(&radial_offset)?))?;
+            let rational = reduce(q.multiply(&radial_squared))?;
             let (wx, wy) = match parallel.data.direction {
                 BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
-                    (dy.scale(&Real::from(-1_i8))?, dx)
+                    (row(dy.scale(&Real::from(-1_i8)))?, dx)
                 }
                 BezierAlgebraicChordUnitDisplacement2::Tangent => (dx, dy),
             };
-            let radical = reduce(
-                vx.multiply(&wx)?
-                    .add(&vy.multiply(&wy)?)?
-                    .scale(&(Real::from(2_i8) * &parallel.data.distance))?,
-            )?;
-            Some((q, rational, radical))
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            let dot = row(vx.multiply(&wx))?.add(&row(vy.multiply(&wy))?);
+            let radical = reduce(row(dot)?.scale(&(Real::from(2_i8) * &parallel.data.distance)))?;
+            Ok((q, rational, radical))
+        })() {
+            Ok(terms) => terms,
+            Err(reason) => {
+                return Ok(crate::policy::classification_after_work(
+                    Classification::Uncertain(reason),
+                ));
+            }
         };
         match dense_polynomial_tuple_sign(&q, &sources, &construction_policy.strict_counterpart())?
         {

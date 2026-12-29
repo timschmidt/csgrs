@@ -894,8 +894,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Imports an authored circle-pair center directly into the recursive
     /// quadratic authority.  This is the smallest exact representation of a
     /// first-generation selected-radial frame: two selected source roots and
-    /// the single positive circle-pair discriminant. A refused axis
-    /// removal stops the frame before any alternate construction.
+    /// the single positive circle-pair discriminant. A refused grid, axis
+    /// removal or remainder stops the frame before any alternate construction.
     pub(in crate::bezier_offset) fn recursive_selected_pair_frame_authority(
         &self,
         policy: &CurveContext,
@@ -978,9 +978,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             sources.push(bezier_parameter_root_representation(parameter)?);
         }
         let dense = |polynomial: &TrivariatePolynomial| {
-            let mut polynomial = polynomial
-                .to_dense_polynomial()
-                .ok_or(UncertaintyReason::Unsupported)?;
+            let mut polynomial = polynomial.to_dense_polynomial()?;
             match polynomial
                 .remove_independent_axis(2, hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION)
             {
@@ -989,9 +987,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                 Classification::Uncertain(reason) => return Err(reason),
             }
             dense_reduce_selected_tuple_relations(polynomial, &sources)
-                .ok_or(UncertaintyReason::Unsupported)
         };
-        let decline = |reason| crate::policy::optional_predicate(Classification::Uncertain(reason));
+        let decline = |reason| optional_recursive_image(Err(reason));
         let discriminant = match dense(&system.discriminant) {
             Ok(value) => value,
             Err(reason) => return Ok(decline(reason)),
@@ -1035,12 +1032,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                 dense(&expression.radical)?,
                 system.branch,
             )
-            .ok_or(UncertaintyReason::Unsupported)
         };
         let (mut denominator, mut center_x, mut center_y, radial_x, radial_y) = match (|| {
             Ok((
                 recursive_quadratic_rational_value(base, dense(&system.denominator)?)
-                    .ok_or(UncertaintyReason::Unsupported)?,
+                    .ok_or(UncertaintyReason::StorageUnavailable)?,
                 pair_value(&system.center_x)?,
                 pair_value(&system.center_y)?,
                 pair_value(&system.radial_x)?,
@@ -8788,7 +8784,10 @@ fn displaced_chord_projection_reuses_source_slots() {
             }),
             0
         );
-        let roots = crate::test_support::decided(check_chord_dispatch((143, 124), run));
+        // Debug assertions replay seven canonical point witnesses, each
+        // requiring five extra exact rational comparisons.
+        let comparisons = if cfg!(debug_assertions) { 143 } else { 108 };
+        let roots = crate::test_support::decided(check_chord_dispatch((comparisons, 124), run));
         assert_eq!(roots.len(), 2);
         for (parameter, value) in roots.iter().zip([Real::zero(), Real::from(2)]) {
             assert_eq!(

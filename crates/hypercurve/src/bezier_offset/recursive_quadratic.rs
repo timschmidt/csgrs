@@ -59,25 +59,30 @@ pub(super) fn recursive_quadratic_pair_base(
     RecursiveQuadraticField::base(sources, discriminant, one)
 }
 
-/// Embed the rational term plus the branch multiplier times the first radical. The second
-/// radical and product terms vanish.
+/// Embed the rational term plus the branch multiplier times the first
+/// radical. Keep the second and product terms zero. The map supplies
+/// the branch sign. Report each refused row and let the base enforce
+/// the source rank and reduce both coefficients at the selected roots.
 pub(super) fn recursive_quadratic_pair_value(
     base: &Arc<RecursiveQuadraticBaseField>,
     rational: DenseTensorPolynomial,
     radical: DenseTensorPolynomial,
     branch: i8,
-) -> Option<RecursiveQuadraticValue> {
-    let zero = DenseTensorPolynomial::zero(vec![1; base.sources().len()])?;
+) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+    use UncertaintyReason::StorageUnavailable;
+    use hypersolve::radical_expression::ExactPolynomialRing;
+    let zero = rational.zero_like().ok_or(StorageUnavailable)?;
     RecursiveQuadraticValue::from_base(
         base.clone(),
         TwoSquareRootExpression {
             rational,
-            first: radical.scale(&Real::from(branch))?,
-            second: zero.clone(),
+            first: radical
+                .scale(&Real::from(branch))
+                .ok_or(StorageUnavailable)?,
+            second: zero.checked_copy().ok_or(StorageUnavailable)?,
             product: zero,
         },
     )
-    .ok()
 }
 
 /// Look up the stored selections without introducing an axis or changing
@@ -2867,7 +2872,8 @@ pub(super) fn selected_trivariate_third_axis_parameters(
 /// Enumerate candidates on the requested third-axis domain. Only an
 /// unsupported bounded elimination permits the dense tensor continuation.
 /// The degree limit controls the first strategy. Work refusal and undecided
-/// coefficients retain their original classifications.
+/// coefficients retain their original classifications. Preserve a refused
+/// grid when transferring the bounded problem to the dense solver.
 pub(super) fn selected_trivariate_third_axis_parameters_with_resultant_limit(
     polynomial: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -2896,8 +2902,9 @@ pub(super) fn selected_trivariate_third_axis_parameters_with_resultant_limit(
         "selected-trivariate-projection",
         "rank-independent-tensor-fallback",
     );
-    let Some(polynomial) = polynomial.to_dense_polynomial() else {
-        return Ok(bounded);
+    let polynomial = match polynomial.to_dense_polynomial() {
+        Ok(grid) => grid,
+        Err(reason) => return Ok(Classification::Uncertain(reason)),
     };
     let sources = selected_parameter_representations([first_parameter, second_parameter])?;
     selected_dense_last_axis_parameters(&polynomial, &sources, domain, policy)

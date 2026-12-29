@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Tuple remainders and trivariate grids (2026-12-28)
+
+`TrivariatePolynomial::to_dense_polynomial` and
+`hypersolve::tensor_support::dense_reduce_selected_tuple_relations`
+return `Result<DenseTensorPolynomial, UncertaintyReason>`. Propagate
+the reason with `?` or return `Classification::Uncertain(reason)`.
+For a three-source tuple, keep both operations fallible.
+
+```rust
+let grid = polynomial.to_dense_polynomial()?;
+let remainder = dense_reduce_selected_tuple_relations(grid, &sources)?;
+```
+
+A missing axis or wrong rank gives `Unsupported`. A refused shape,
+coefficient buffer or division row gives `StorageUnavailable`.
+A tuple reduction also preserves an unresolved leading sign and
+reports stopped work even when every axis is already reduced.
+A nonzero remainder may still vanish on the selected tuple.
+The separate output-relation function keeps its last axis free.
+
 ## Recursive coefficient transport (2026-12-28)
 
 `RecursiveQuadraticRebase::value` and the foreign base embedding's

@@ -5,6 +5,7 @@ use hyperreal::{Real, RealSign, ZeroKnowledge};
 use crate::DenseTensorPolynomial;
 use crate::bivariate_arithmetic::*;
 use crate::bivariate_components::parameter_component_bivariate_polynomial_system_complete;
+use crate::classification::UncertaintyReason;
 use crate::curve_resultant::{
     BivariatePolynomial, BivariatePolynomialAxisFactorStatus, BivariatePolynomialComponentStatus,
     CurveIntersectionResultantConfig, CurveResultantParameter, PolynomialProofError,
@@ -365,13 +366,24 @@ impl TrivariatePolynomial {
         Self::from_coefficients(coefficients)
     }
 
-    /// Converts to a dense three-axis tensor polynomial.
-    pub fn to_dense_polynomial(&self) -> Option<DenseTensorPolynomial> {
+    /// Pad ragged coefficient rows with exact zeros in ascending power
+    /// order, with the third parameter varying fastest. Preserve explicit
+    /// trailing zeros. A missing axis gives [`UncertaintyReason::Unsupported`].
+    /// An unrepresentable grid or refused coefficient or shape row gives
+    /// [`UncertaintyReason::StorageUnavailable`]. Scalar payloads can
+    /// allocate separately.
+    pub fn to_dense_polynomial(&self) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+        use UncertaintyReason::{StorageUnavailable, Unsupported};
         let dimensions = self.dimensions();
         let counts = [dimensions.0, dimensions.1, dimensions.2];
-        let coefficient_count = counts.into_iter().try_fold(1_usize, usize::checked_mul)?;
-        let mut coefficients = Vec::new();
-        coefficients.try_reserve_exact(coefficient_count).ok()?;
+        if counts.contains(&0) {
+            return Err(Unsupported);
+        }
+        let coefficient_count = counts
+            .into_iter()
+            .try_fold(1_usize, usize::checked_mul)
+            .ok_or(StorageUnavailable)?;
+        let mut coefficients = reserved_row(coefficient_count).map_err(|_| StorageUnavailable)?;
         for first in 0..counts[0] {
             for second in 0..counts[1] {
                 for third in 0..counts[2] {
@@ -383,7 +395,10 @@ impl TrivariatePolynomial {
                 }
             }
         }
-        DenseTensorPolynomial::try_new(counts.to_vec(), coefficients)
+        let mut shape = reserved_row(counts.len()).map_err(|_| StorageUnavailable)?;
+        shape.extend_from_slice(&counts);
+        Ok(DenseTensorPolynomial::try_new(shape, coefficients)
+            .expect("the three positive extents cover every padded row"))
     }
 }
 

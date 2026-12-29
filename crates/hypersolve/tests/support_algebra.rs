@@ -8,6 +8,7 @@
 //! their eigenvector relation at the roots of the source polynomial.
 
 use hyperreal::{Rational, Real, RealSign};
+use hypersolve::classification::UncertaintyReason;
 use hypersolve::quotient_ring::*;
 use hypersolve::radical_expression::{SquareRootExpression, TwoSquareRootExpression};
 use hypersolve::tensor_support::*;
@@ -614,7 +615,7 @@ fn dense_two_root_reductions_preserve_values_at_selected_roots() {
             .clone()
             .reduced_at_source_tuple(std::slice::from_ref(&half))
             .unwrap_err(),
-        hypersolve::classification::UncertaintyReason::Unsupported
+        UncertaintyReason::Unsupported
     );
 
     // With no output axis, both source axes reduce to their selected values.
@@ -952,17 +953,18 @@ fn selected_root_tensor_reductions_preserve_values_at_the_root() {
         &tuple.coefficients()[0],
         &eval_dense(&pair, &[q(1, 2), r(-3)]),
     );
-    assert!(
-        dense_reduce_selected_tuple_relations(pair.clone(), std::slice::from_ref(&half)).is_none()
+    assert_eq!(
+        dense_reduce_selected_tuple_relations(pair.clone(), std::slice::from_ref(&half)),
+        Err(UncertaintyReason::Unsupported)
     );
 
     // A defining polynomial whose leading coefficient has no certified sign
     // admits no division, so neither reduction may claim a remainder.
     let mut undecided = half.clone();
     undecided.polynomial_coefficients = vec![r(-1), r(1), undecided_zero()];
-    assert!(
-        dense_reduce_selected_tuple_relations(pair.clone(), &[undecided.clone(), half.clone()])
-            .is_none()
+    assert_eq!(
+        dense_reduce_selected_tuple_relations(pair.clone(), &[undecided.clone(), half.clone()]),
+        Err(UncertaintyReason::RealSign)
     );
     assert!(dense_reduce_selected_root_relations(pair, std::slice::from_ref(&undecided)).is_none());
 }

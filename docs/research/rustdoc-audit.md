@@ -66033,6 +66033,124 @@ Local evidence branch `rustdoc-coefficient-maps-20261228` at
 `f04cb8b6e3247e771f330f30d84748b81d8ba45c` retains `docs/evidence/2026-12-28-coefficient-maps`
 (162 files, 760,333 bytes, digest `c8b138217d19aa811ac4ec3785f363f2837c32397adeac4d69c4ffa35260254c`).
 
+## Tuple remainders and trivariate grids (28 December 2026)
+
+At `acac9c4a01850ab25074fa9f0c38e17dcfb24481`, checked P4, P6, P8–P11,
+P18–P20 and P35–P37 on Hypersolve tuple remainders and their
+Hypercurve consumers. [Migrated both public operations](../MIGRATIONS.md#tuple-remainders-and-trivariate-grids-2026-12-28).
+The selected tuple has one axis per defining polynomial. A remainder
+agrees at the selected roots, including when several roots satisfy
+a reducible equation. It can be nonzero away from the selected tuple.
+
+### Failure and retry
+
+- At t² = 1/3, t positive, t⁶ − 1/27 is zero. The upper unit
+  semicircle with that center abscissa meets the vertical diameter
+  at (0,1). Initially the discriminant needs thirteen powers. The
+  cached field still needs a seven-entry numerator. On both policies,
+  refusing either grid correctly stopped the parent. Refusing its
+  division fiber silently declined the frame. All eight observations
+  now give storage uncertainty. Retry verifies the center, positive
+  weight and both homogeneous coordinates. At t² = 1/2, a separate
+  unit radical checks 1 − t¹⁰ = 31/32 after a refused branch scale
+  and a refused division. The parent lost both reasons.
+- The parent aborted on the 24-byte three-extent reservation after
+  padding a ragged polynomial to 2 × 3 × 2. Both buffers now use
+  checked reservations. Verify explicit zero padding and distinguish
+  an empty extent. On the parent a refused 27 × 27 × 26 grid for
+  the sign query and 3 × 1 × 2 grid for the bounded projection's
+  continuation both lost the storage reason. The tests retain
+  the original exact zero and cube-root image checks on retry.
+- Deny the second division of x²y¹⁰ at x² = y² = 2 and recover 64.
+  A cancelled scope must stop even a second pass that skips every
+  division. Wrong rank gives unsupported and a strict unresolved
+  leading term keeps its sign failure.
+- Followed the result through the four chord imports, represented
+  oblique coordinates, selected pair frame and displacement incidence.
+  Required projections retain the reason. Optional recursive images
+  may decline an unsupported representation. Resource failure must
+  stop the search. Pre-reduced rational coefficients in their own
+  field need only zero radical rows. The same guarantee need not
+  hold for arbitrary recursive input.
+
+### Whole-file review
+
+Read 2,271 lines across the three files identified by length and
+digest in `whole-files.txt`. Reviewed other edits along affected paths.
+
+- `crates/hypersolve/src/tensor_support.rs` distinguishes the final
+  free output axis from a selected coordinate. Checked row-major
+  ragged padding, exponent addition on identified axes, common-stride
+  coefficient packing, extraction, differentiation, specialization,
+  scalar ranks and the limits of stored-zero and rational witnesses.
+  The output-relation API still loses its reason.
+- `crates/hypersolve/src/trivariate_arithmetic.rs` distinguishes
+  stored extents from certified degree. Reviewed missing entries,
+  trailing zero planes, signed convolution, descending remainder
+  substitution, axis content, permutations, Horner specialization
+  and box restriction. Linear factor division requires an exact
+  slope division and zero remainder. Content removal follows the
+  raw attempt and decreases total storage bidegree. Quadratic and
+  multi-affine proposals still need whole-tensor division. The
+  4–25 power schedule bounds one axis alone. The sum and product
+  substitutions and defining-relation reducer still require work.
+  In scratch children a refused four-scalar relation allocation
+  (192 bytes) and a refused thirteen-row Pascal table (312 bytes)
+  each aborted. See `followup.sh` and `followup.log`. A separate
+  curve probe evaluated z¹² at (2,3,5) and (2,3,6). Refusing a
+  thirteen-entry coefficient row for either substitution yielded
+  `Ok(None)` in the sign query. Unrestricted retries gave positive
+  in both cases. Preserve these witnesses from `subprobe.sh`.
+  The arithmetic methods returning optional tensors also need
+  clearer failure docs.
+- `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_contact.rs`
+  checks tangency against descendant intervals and reversed endpoints,
+  inherited qualification on identity and bounds, strict rejection,
+  shared-work denial and retry, retained chord-normal orientation
+  and ordered interior cuts. The new imports test both field states.
+
+### Qualification
+
+Four dispatch snapshots match the parent including 13 then 7 exact
+rational comparisons and 64 then 43 zero constructions, with no
+approximation. The [cost record](feature-tradeoffs.md#tuple-remainders-and-trivariate-grids-28-december-2026)
+separates direct request counts from a six-step downstream control.
+
+Passed 4,195 Hypersolve test executions across default, all features
+and optimized all features, plus 42 Hypercurve doctests. The focused
+Hypercurve selections passed 214 default, 215 all features and 215
+optimized all features. The first optimized run failed one existing
+displaced chord assertion. On the parent, disabling debug assertions
+alone reproduced 108 exact rational comparisons instead of 143.
+With debug assertions each policy replays seven point witnesses,
+adding five comparisons each. Both paths require exactly 124
+multiplications. Pinned both comparison counts, retained the
+multiplication and approximation assertions, reran the two chord
+cases in both debug configurations and repeated the optimized selection.
+
+Verified 3,479 default and 3,581 all-feature expanded curve tests
+against discovery, plus solver library, storage, support algebra
+and trivariate targets. Checked Rustdoc JSON local fields, public
+and private derived members, sibling links and 18 rendered pages.
+An initial build crossed a source edit. Rebuilt both inventories
+and pages together and verified the three shifted derived members.
+Hidden output lacked prose only for generated Eq checks, 137 each
+for default and dispatch and 145 for all features. Verified annotated
+pages and indexes separately.
+
+Workspace formatting, both crates' all-feature all-target Clippy
+and focused tooling checks passed. Resolved 102,593 literal docs,
+1,818 child modules and three README inclusions among 104,414
+parsed declarations. Checked 1,265 block-local items and 115
+integration digests. Updated 44 locations among 4,931 local interval
+candidates. Full CI was waived. Other builds and whole-file reviews
+remain open. Verified the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved `e9b4e4af` failures and controls. No new upstream run or finding.
+
+Local evidence branch `rustdoc-cusp-tuple-20261228` at
+`22bc497ab2b1a1008c2ed780ad39ee606b29bb74` retains `docs/evidence/2026-12-28-cusp-tuple`
+(149 files, 817,368 bytes, digest `05dce9f1f7aa89f1495a964093ae7f46ff11b7dc6949fe548858a252524881c0`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66776,13 +66894,16 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [recursive coefficient transport](#recursive-coefficient-transport-28-december-2026),
-follow the remaining calls to `dense_reduce_selected_tuple_relations`
-through cusp contact frames and parameters. Test refusal on an
-otherwise available frame. Track missing arithmetic reasons through
-ordinary recursive lifts, field equivalence and extension candidates.
-Reconcile the tuple and output-axis interfaces with the typed reduction
-already used in proofs. Investigate the earlier downstream slowdown in
+After [tuple remainders and trivariate grids](#tuple-remainders-and-trivariate-grids-28-december-2026),
+promote both archived allocation aborts into tests. Follow
+`trivariate_reduce_axis_mod_defining` into projection and the
+selected parameter-pair and triple reductions. Follow sum and
+product substitution into `trivariate_binary_related_parameter_sign`.
+Keep ordinary declines distinct from denied resources. Audit
+recursive rational imports, lifts, equivalence and extension
+candidates for loss of arithmetic reasons.
+Preserve the reduction reason when the final axis is a free output.
+Check this separately from the selected tuple. Investigate the earlier downstream slowdown in
 the six extruded L cuts. Profile the [dense enclosure slowdown](#dense-enclosure-failures-28-december-2026)
 under both policies.
 Separate scalar payload allocation from matrix storage. Check Cramer
