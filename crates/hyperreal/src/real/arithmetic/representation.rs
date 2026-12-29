@@ -388,12 +388,14 @@ impl Real {
     }
 
     /// Zero, the additive identity, as an exact rational with no computable payload or signal.
+    /// The canonical zero payload is static even on the first use.
     pub fn zero() -> Real {
         crate::trace_dispatch!("real", "constructor", "zero");
         Self::exact_rational_unchecked(Rational::zero())
     }
 
     /// One, the multiplicative identity, as an exact rational with an empty primitive view.
+    /// Both signs have static payloads. Negating this unit needs no new owner.
     pub fn one() -> Real {
         crate::trace_dispatch!("real", "constructor", "one");
         Self::exact_rational_unchecked(Rational::one())

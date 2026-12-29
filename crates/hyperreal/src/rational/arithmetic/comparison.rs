@@ -19,7 +19,7 @@ impl Rational {
     /// arithmetic shortcuts rather than every successful identity/sign test.
     #[inline]
     pub(crate) fn immediate_equality(&self, other: &Self) -> Option<bool> {
-        if std::sync::Arc::ptr_eq(&self.0, &other.0) {
+        if Payload::ptr_eq(&self.0, &other.0) {
             Some(true)
         } else if self.sign != other.sign {
             Some(false)
@@ -107,7 +107,7 @@ impl PartialOrd for Rational {
     /// Unreachable zero-sign branches rely on the earlier zero return.
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         use std::cmp::Ordering::*;
-        if std::sync::Arc::ptr_eq(&self.0, &other.0) {
+        if Payload::ptr_eq(&self.0, &other.0) {
             return Some(Equal);
         }
         match self.sign.cmp(&other.sign) {

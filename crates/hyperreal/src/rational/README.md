@@ -21,6 +21,7 @@ text input ── arithmetic/format_parse.rs ── Rational ── Real / geome
 | [mod.rs](mod.rs) | Connect the private modules and re-export arithmetic items to the crate facade. |
 | [arithmetic.rs](arithmetic.rs) | Include implementation fragments into one module with shared representation and helper authority. |
 | [arithmetic/representation.rs](arithmetic/representation.rs) | Shared payload, retained facts, cache layouts and optional Serde interchange. |
+| [arithmetic/ownership.rs](arithmetic/ownership.rs) | Static identities, dynamically shared payloads and weak keys for retained arithmetic. |
 | [arithmetic/construction.rs](arithmetic/construction.rs) | Constructors, exact reduction, canonicalization and shared-value reuse. |
 | [arithmetic/ops.rs](arithmetic/ops.rs), [aggregate_products.rs](arithmetic/aggregate_products.rs) | Scalar operations, balanced iterator products and fused exact reductions. |
 | [arithmetic/comparison.rs](arithmetic/comparison.rs), [queries_conversion.rs](arithmetic/queries_conversion.rs) | Exact equality/order, hash, canonical observations and explicit float views. |
@@ -33,6 +34,16 @@ unreduced ratio with its exact value intact. Canonical observations such as
 numerator/denominator access, hashing and formatting obtain a shared reduced
 value; exact comparisons can also use the stored ratio directly. A cache entry
 or allocation identity is not the definition of rational equality.
+
+`Rational::zero()`, `Rational::one()` and their negations use three static
+payloads with independent caches. Even the first `-Real::one()` needs no
+heap storage for the signed unit. Arithmetic that uses the small-value pools
+stores signed integers of magnitude 2 through 64 and signed reciprocals of
+2^k for k from 1 through 63 directly in write-once slots. Other pooled
+fractions use boxed payloads. Integer limbs and optional caches can still
+allocate. Some constructors bypass the pools, and transient arithmetic skips
+uninitialized slots. A weak cache key can outlive an operand without keeping
+its dynamic value alive.
 
 ## Build and use
 

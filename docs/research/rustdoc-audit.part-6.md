@@ -4531,3 +4531,125 @@ failures in knot insertion and subdivision also remain open.
 Local evidence branch `rustdoc-control-reversal-20261229` at
 `fe42862442df6a54543a1d03a6b414f8f9fe29c0` retains `docs/evidence/2026-12-29-control-reversal`
 (258 files, 1,057,605 bytes, digest `947f735833e5c84653a4f735a24798e67ceaf1ce613cbf9dc96ab441503dcabc`).
+
+## Signed units and small rational owners (29 December 2026)
+
+On `0070734f9`, refusing the first 104-byte owner for
+`-Real::one()` aborted a fresh process. The same request preceded
+two other allocations in both cubic parallel reversal and native
+line construction. Separately, refusals 5 and 6 (zero based) in
+both quadratic NURBS insertion and subdivision aborted. The
+backtraces in `editframes.log` reach the first reduced dyadic
+one half during division and integer three in the dot product.
+
+For P1–P6, P14–P20 and P35–P37, reviewed the following changes
+through the exact scalar, cache and spline consumers.
+
+- Store canonical zero and the two units in three static payloads.
+  Keep ordinary signed integers of magnitude 2 through 64 and
+  reciprocal powers of two through exponent 63 in write-once
+  slots. These pools serve eligible construction paths. Transient
+  arithmetic can reuse a published slot and skips a cold one.
+  Wide limbs, other pooled fractions and optional caches can
+  still allocate. The general table pairs adjacent denominators.
+  For an even denominator only odd numerators can be reduced.
+- A single aligned pointer carries a static borrow or one standard
+  strong or weak count. Set the low bit only for static storage.
+  Preserve provenance when clearing it. Dereference dynamic weak
+  targets only after successful upgrade. Reconstitute the standard
+  owner before checking uniqueness or extracting limbs. Address
+  identity remains a shortcut. The exact signed ratio determines
+  equality. Tests cover all admitted signed keys, weak expiration,
+  cross-thread handoff, mutable exclusion and the table byte limit.
+- On Miri, `psm` omits the assembly stack switch even on Linux.
+  The measurement code now reports unavailable stack depth there.
+  The interpreter test checks one callback and its unchanged result.
+  Native Linux probing still runs in the ordinary suite.
+
+Changed Rust sources reviewed in this pass
+
+- `crates/hyperreal/src/rational/arithmetic.rs`
+- `crates/hyperreal/src/rational/arithmetic/comparison.rs`
+- `crates/hyperreal/src/rational/arithmetic/construction.rs`
+- `crates/hyperreal/src/rational/arithmetic/format_parse.rs`
+- `crates/hyperreal/src/rational/arithmetic/ops.rs`
+- `crates/hyperreal/src/rational/arithmetic/ownership.rs`
+- `crates/hyperreal/src/rational/arithmetic/queries_conversion.rs`
+- `crates/hyperreal/src/rational/arithmetic/representation.rs`
+- `crates/hyperreal/src/rational/arithmetic/retention_tests.rs`
+- `crates/hyperreal/src/rational/arithmetic/tests.rs`
+- `crates/hyperreal/src/real/arithmetic/add_sub.rs`
+- `crates/hyperreal/src/real/arithmetic/representation.rs`
+- `crates/perf-atlas/src/stack.rs`
+- `tests/scalar_identities.rs`
+- `tests/storage_failures.rs`
+
+**Allocation witnesses.** The separate identity test binary denies
+the first allocation while constructing and negating units. It
+also checks first publication of both signs of the inline integers
+and reciprocal powers fitting one native limb. The original
+failure and its positive allocator control are retained.
+The maintained spline test now selects every request in addition
+to the layout-specific denials. Fresh child processes in debug
+and release each returned `StorageUnavailable` at all seven
+insertion, eight removal and seventeen subdivision requests.
+They retained the operation and family, mapped the resource
+failure and succeeded on retry. Each first out-of-range denial
+completed without a refused request.
+
+**Validation.** On Linux x86-64, Hyperreal passed 1,244 all-feature
+and 1,117 default debug unit tests, 1,663 all-feature release unit
+and integration tests, and 47 and 40 doctests respectively. Four
+existing cases requiring more than two billion bits stayed ignored
+in each applicable run. The rational README example, allocation
+profile test, perf-atlas suite, formatting and targeted Clippy
+with warnings denied passed. The six root targets passed 97 tests
+in each profile. Hyperlimit passed 297 tests and the selected
+Hypersolve, Hypercurve and Hyperbrep runs passed 177, 89 and 11.
+Seven owner and layout tests passed on Rust 1.95. Miri with strict
+provenance passed nine cases each with the default alias model
+and Tree Borrows, plus the separate stack test. These checks
+exercise the unsafe conversions on specific paths.
+
+WASI passed thirteen downstream tests. The root Cargo test graph
+could not compile `wait-timeout` 0.2.1 on this target. Compiling
+the same identity test directly with the WASI Hyperreal library
+and host macro dependencies passed both tests under Node.
+
+**Documentation.** Hyperreal default and all-feature Rustdoc
+checked 465 and 538 fields, 717 and 788 private pages, and 112
+and 139 public pages. Links and derived method checks passed.
+Checked the rendered identity, pool, strong and weak owner entries
+and the [rational guide](../../crates/hyperreal/src/rational/README.md).
+Built both perf-atlas views with all features. Test JSON field
+checks passed for the four affected targets. Macro expansion and
+registration matched 1,248 Hyperreal, 33 perf-atlas, two scalar
+and 70 storage tests. The repository scan found literal docs for
+1,278 block-local declarations and 103,037 of 104,868 parsed
+declarations. The remainder resolved to 1,828 inner module docs
+and three README inclusions. Verified 115 integration digests.
+Refreshed local interval locations and preserved the 3,526-row
+suffix. These counts track inventory separately from prose review.
+
+**Cost and limits.** Under each of `STRICT` and `APPROXIMATE_512`
+the parent and candidate matched byte for byte across six cuts,
+240 points, 480 triangles, results, evidence, scalar statistics
+and 720 dispatch rows. The [tradeoff record](feature-tradeoffs.md#signed-units-and-small-rational-owners-29-december-2026)
+covers both 120-pair timing runs and the slower scalar paths.
+The 15 one-minus-operand cases matched results, traces and
+allocation counts in the standalone driver. Discarded timing
+runs inside the test harness because unrelated allocations
+entered the counters. This change extends completion under
+allocation refusal. No general speed or allocation bound follows.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still matches the archived source, 40 serial failures, four
+controls and separate quotient checks. No new CORE defect emerged.
+Fresh probes still abort at 288 and 88 bytes in cubic parallel
+reversal and at 120 and 552 bytes in initial native line wrapping,
+even after warming the negative unit. Keep those open separately
+from the successful cold spline fixture and from other warm edits.
+
+Local evidence branch `rustdoc-signed-unit-20261229` at
+`52c913b80a8d2431d455b08e56ef1ed8abbf872a` retains `docs/evidence/2026-12-29-signed-unit`
+(213 files, 1,151,073 bytes, digest `773b619ae4afdc96eb94fff3370280f15f2e18bdc7c6aeb08c2fd7171c1b651f`).

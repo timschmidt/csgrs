@@ -17,7 +17,7 @@ impl Rational {
     /// No pool lookup, GCD, typed error or resource check occurs here.
     #[inline]
     fn from_parts_raw(sign: Sign, numerator: BigUint, denominator: BigUint) -> Self {
-        Self(Arc::new(RationalData {
+        Self(Payload::new(RationalData {
             sign,
             numerator,
             denominator,
@@ -27,21 +27,11 @@ impl Rational {
         }))
     }
 
-    /// Allocate raw exact parts with empty caches and protected retention enabled.
-    ///
-    /// Pool initializers retain this payload for the process lifetime. The caller
-    /// must supply reduced parts, a positive denominator and a consistent sign;
-    /// this allocator does not validate, reduce or install the value in a pool.
-    /// Strong cache insertions subsequently use [`Rational::may_retain`].
+    /// Model protected cache admission with an independently droppable
+    /// owner so lifetime tests can observe expiration without a static root.
+    #[cfg(test)]
     fn with_protected_cache(sign: Sign, numerator: BigUint, denominator: BigUint) -> Self {
-        Self(Arc::new(RationalData {
-            sign,
-            numerator,
-            denominator,
-            product_cache: OnceLock::new(),
-            linear_cache: CompactOnceBox::new(),
-            retained_facts: std::sync::atomic::AtomicU32::new(RETAINED_CACHE_PROTECTED),
-        }))
+        Self(Payload::new(RationalData::protected(sign, numerator, denominator)))
     }
 
     /// Allocate exact parts with the explicit internal-unreduced marker.
@@ -57,7 +47,7 @@ impl Rational {
         numerator: BigUint,
         denominator: BigUint,
     ) -> Self {
-        Self(Arc::new(RationalData {
+        Self(Payload::new(RationalData {
             sign,
             numerator,
             denominator,
@@ -109,7 +99,7 @@ impl Rational {
 
     /// Consume a handle and return its stored sign, numerator and denominator.
     ///
-    /// With one strong owner, move the limbs out even if weak references exist;
+    /// With one dynamic strong owner, move the limbs out even if weak references exist;
     /// otherwise clone the limbs and release this handle. Caches and retained bits
     /// are not returned. This does not canonicalize marked unreduced input, so
     /// callers must establish any reduction invariant needed by their next operation.
@@ -121,7 +111,7 @@ impl Rational {
             product_cache: _,
             linear_cache: _,
             retained_facts: _,
-        } = Arc::try_unwrap(self.0).unwrap_or_else(|shared| RationalData {
+        } = Payload::try_unwrap(self.0).unwrap_or_else(|shared| RationalData {
             sign: shared.sign,
             numerator: shared.numerator.clone(),
             denominator: shared.denominator.clone(),
@@ -198,13 +188,13 @@ impl Rational {
     /// Cache rejection changes reuse opportunities, not the arithmetic value.
     #[cold]
     fn retain_inverse_pair(&self, inverse: &Self) {
-        let _ = inverse.retain_inverse_entry(CachedRationalUnary::Weak(Arc::downgrade(&self.0)));
+        let _ = inverse.retain_inverse_entry(CachedRationalUnary::Weak(Payload::downgrade(&self.0)));
         let _ = self.retain_inverse_entry(CachedRationalUnary::Strong(inverse.clone()));
     }
 
     /// Return shared canonical zero, the additive identity.
     ///
-    /// Clones the process-lifetime zero handle and emits a rational-temporary event
+    /// Copies the static zero handle and emits a rational-temporary event
     /// when tracing is enabled; that event is not evidence of a new allocation.
     pub fn zero() -> Self {
         trace_rational_temporary!();
@@ -213,15 +203,15 @@ impl Rational {
 
     /// Return shared canonical positive one, the multiplicative identity.
     ///
-    /// Clones the process-lifetime unit handle and emits the temporary event without
-    /// copying integer limbs. First access may initialize the static value.
+    /// Copies the static unit handle and emits the temporary event. Even the
+    /// first use requires no allocation for the rational.
     pub fn one() -> Self {
         trace_rational_temporary!();
         RATIONAL_ONE.clone()
     }
 
     /// Return the shared negative unit and submit a rational-temporary trace event.
-    /// No general fraction reduction or integer-limb clone is required.
+    /// Opposite units have separate static evidence and need no allocation.
     fn minus_one() -> Self {
         trace_rational_temporary!();
         RATIONAL_MINUS_ONE.clone()
@@ -231,9 +221,9 @@ impl Rational {
     /// leaves publication to an ordinary caller and uses the constructor's
     /// exact fallback. Only an ordinary miss constructs a protected owner.
     #[inline]
-    fn small_pool_entry(
-        slot: &OnceLock<Self>,
-        initialize: impl FnOnce() -> Self,
+    fn small_pool_entry<T: std::borrow::Borrow<RationalData>>(
+        slot: &'static OnceLock<T>,
+        initialize: impl FnOnce() -> T,
     ) -> Option<Self> {
         let value = match slot.get() {
             Some(value) => value,
@@ -241,7 +231,7 @@ impl Rational {
             None => slot.get_or_init(initialize),
         };
         trace_rational_temporary!();
-        Some(value.clone())
+        Some(Self(Payload::borrow(value.borrow())))
     }
 
     /// Locate a signed integer slot without reading or initializing its payload.
@@ -249,7 +239,7 @@ impl Rational {
     /// Only Plus and Minus with magnitude 2 through 64 have slots. Negation
     /// can inspect a published opposite without making a cold slot permanent.
     #[inline]
-    fn small_integer_slot(sign: Sign, magnitude: u128) -> Option<&'static OnceLock<Self>> {
+    fn small_integer_slot(sign: Sign, magnitude: u128) -> Option<&'static OnceLock<RationalData>> {
         let values = match sign {
             Plus => &SMALL_POSITIVE_RATIONALS,
             Minus => &SMALL_NEGATIVE_RATIONALS,
@@ -263,7 +253,7 @@ impl Rational {
     /// Requires magnitude >= 2 (debug-asserted); larger than 64 returns None. Index
     /// is magnitude minus two. Each sign uses a separate pool. A hit or
     /// insertion emits a temporary event. NoSign returns canonical zero.
-    /// Slots and their retained arithmetic evidence have no eviction.
+    /// Each slot stores the payload inline and keeps its evidence permanently.
     /// A cold slot in transient arithmetic returns `None` for exact fallback.
     fn small_integer(sign: Sign, magnitude: u128) -> Option<Self> {
         debug_assert!(magnitude >= 2);
@@ -271,7 +261,7 @@ impl Rational {
             return (magnitude <= 64).then(Self::zero);
         }
         Self::small_pool_entry(Self::small_integer_slot(sign, magnitude)?, || {
-            Self::with_protected_cache(sign, BigUint::from(magnitude as u8), BigUint::one())
+            RationalData::protected(sign, BigUint::from(magnitude as u8), BigUint::one())
         })
     }
 
@@ -279,9 +269,9 @@ impl Rational {
     ///
     /// Requires a nonzero numerator and a power-of-two denominator greater than one
     /// (debug assertions). Even or oversized numerators and s>63 return None. The
-    /// index is (s-1)*32 + (numerator>>1); signs use separate pools, and eligible
-    /// NoSign maps to zero. A hit clones the static handle and emits a temporary
-    /// event. These unchecked representation assumptions are essential to cache-key
+    /// unit numerator uses an inline slot for each sign and exponent. Larger
+    /// odd numerators use boxed rows. Eligible NoSign maps to zero. A hit
+    /// emits a temporary event. These assumptions are essential to cache-key
     /// correctness; arbitrary invalid denominators must not reach this helper.
     /// A cold slot in transient arithmetic returns `None` for exact fallback.
     fn small_reduced_dyadic(sign: Sign, magnitude: u128, denominator: u128) -> Option<Self> {
@@ -294,28 +284,31 @@ impl Rational {
         if shift > SMALL_DYADIC_MAX_SHIFT {
             return None;
         }
-        let magnitude_index = (magnitude >> 1) as usize;
-        let index = (shift - 1) * SMALL_DYADIC_ODD_MAGNITUDES + magnitude_index;
+        let make = || RationalData::protected(sign, magnitude.into(), denominator.into());
+        if magnitude == 1 {
+            let values = match sign {
+                Plus => &POSITIVE_UNIT_DYADICS,
+                Minus => &NEGATIVE_UNIT_DYADICS,
+                NoSign => return Some(Self::zero()),
+            };
+            return Self::small_pool_entry(&values[shift - 1], make);
+        }
+        let index = (shift - 1) * SMALL_DYADIC_ODD_MAGNITUDES + (magnitude as usize - 3) / 2;
         let values = match sign {
             Plus => &SMALL_POSITIVE_DYADICS,
             Minus => &SMALL_NEGATIVE_DYADICS,
             NoSign => return Some(Self::zero()),
         };
-        Self::small_pool_entry(values.get(index)?, || {
-            Self::with_protected_cache(
-                sign,
-                BigUint::from(magnitude),
-                BigUint::from(denominator),
-            )
-        })
+        Self::small_pool_entry(&values[index], || Box::new(make()))
     }
 
     /// Intern an already reduced, nonzero non-dyadic fraction within the 63 by 63 grid.
     ///
     /// Requires denominator>1, not a power of two, and gcd(magnitude,denominator)=1.
     /// Only the nonzero/denominator-shape conditions are debug-asserted; reduction
-    /// is trusted. Either component exceeding 63 returns None. Index is
-    /// (denominator-1)*63 + magnitude-1; signs select separate static pools, and
+    /// is trusted. Either component exceeding 63 returns None. Each pair of
+    /// rows holds every numerator for its odd denominator and only odd
+    /// numerators for its even denominator. Signs select separate pools, and
     /// eligible NoSign returns zero. Successful lookup emits a temporary event.
     /// There is no eviction, and invalid zero components can underflow indexing.
     /// A cold slot in transient arithmetic returns `None` for exact fallback.
@@ -331,20 +324,23 @@ impl Rational {
         {
             return None;
         }
-        let magnitude_index = magnitude as usize - 1;
-        let denominator_index = denominator as usize - 1;
-        let index = denominator_index * SMALL_GENERAL_MAX_MAGNITUDE + magnitude_index;
+        let pair = (denominator as usize - 3) / 2;
+        let offset = if denominator & 1 == 1 {
+            magnitude as usize - 1
+        } else if magnitude & 1 == 1 {
+            SMALL_GENERAL_MAX_MAGNITUDE + magnitude as usize / 2
+        } else {
+            // Never alias an odd numerator if an unreduced pair reaches this lookup.
+            return None;
+        };
+        let index = pair * GENERAL_PAIR_WIDTH + offset;
         let values = match sign {
             Plus => &SMALL_POSITIVE_GENERAL_RATIONALS,
             Minus => &SMALL_NEGATIVE_GENERAL_RATIONALS,
             NoSign => return Some(Self::zero()),
         };
         Self::small_pool_entry(&values[index], || {
-            Self::with_protected_cache(
-                sign,
-                BigUint::from(magnitude),
-                BigUint::from(denominator),
-            )
+            Box::new(RationalData::protected(sign, magnitude.into(), denominator.into()))
         })
     }
 
@@ -894,7 +890,7 @@ impl Rational {
         if self.numerator == BigUint::ZERO {
             return Err(Problem::DivideByZero);
         }
-        match Arc::try_unwrap(self.0) {
+        match Payload::try_unwrap(self.0) {
             Ok(data) => Ok(Self::from_parts_raw(
                 data.sign,
                 data.denominator,

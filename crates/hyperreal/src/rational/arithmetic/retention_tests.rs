@@ -65,11 +65,14 @@ fn initial_cache_kinds_preserve_two_linear_pairs_and_both_unary_results() {
         assert_eq!(inverse, Rational::fraction(1_i64, 5_000_000_000).unwrap());
         assert_eq!(negative, Rational::new(-5_000_000_000_i64));
         assert_eq!(square, (Rational::new(50_000), Rational::new(2)));
-        assert!(Arc::ptr_eq(&a.0, &(&left + &first_right).0));
-        assert!(Arc::ptr_eq(&b.0, &(&left + &second_right).0));
-        assert!(Arc::ptr_eq(&inverse.0, &left.clone().inverse().unwrap().0));
-        assert!(Arc::ptr_eq(&negative.0, &(-&left).0));
-        let owner = Arc::downgrade(&left.0);
+        assert!(Payload::ptr_eq(&a.0, &(&left + &first_right).0));
+        assert!(Payload::ptr_eq(&b.0, &(&left + &second_right).0));
+        assert!(Payload::ptr_eq(
+            &inverse.0,
+            &left.clone().inverse().unwrap().0
+        ));
+        assert!(Payload::ptr_eq(&negative.0, &(-&left).0));
+        let owner = Payload::downgrade(&left.0);
         drop(left);
         assert!(owner.upgrade().is_none());
         assert_eq!(&inverse * &negative, Rational::new(-1));
@@ -93,7 +96,7 @@ fn concurrent_late_unary_publication_preserves_values_and_source_lifetime() {
     let _ = &left + &one;
     let _ = &left + &two;
     let barrier = Arc::new(Barrier::new(5));
-    let owner = Arc::downgrade(&left.0);
+    let owner = Payload::downgrade(&left.0);
     let threads = (0..4)
         .map(|worker| {
             let value = left.clone();
@@ -134,12 +137,12 @@ fn wide_values_and_replaced_operands_keep_independent_exact_answers() {
     let denominator = (BigUint::one() << 257_usize) + 73_u8;
     let value = Rational::from_parts_raw(Plus, numerator.clone(), denominator.clone());
     let reference = num::BigRational::new(BigInt::from(numerator), BigInt::from(denominator));
-    let owner = Arc::downgrade(&value.0);
+    let owner = Payload::downgrade(&value.0);
     let mut retained = Vec::new();
     for index in 1..=24_i64 {
         let other = Rational::fraction(index, 97).unwrap();
         let other_reference = num::BigRational::new(BigInt::from(index), BigInt::from(97));
-        let weak_other = Arc::downgrade(&other.0);
+        let weak_other = Payload::downgrade(&other.0);
         for _ in 0..3 {
             assert_eq!(
                 exact_reference(&(&value + &other)),
@@ -187,7 +190,7 @@ fn interned_constants_do_not_pin_wide_results() {
     // for the whole process (simulation states start out this small).
     let pooled = |make: &dyn Fn() -> Rational| {
         let (a, b) = (make(), make());
-        assert!(Arc::ptr_eq(&a.0, &b.0), "{a:?} is not interned");
+        assert!(Payload::ptr_eq(&a.0, &b.0), "{a:?} is not interned");
         a
     };
     let third = Rational::fraction(1, 3).unwrap();
@@ -200,7 +203,7 @@ fn interned_constants_do_not_pin_wide_results() {
         Rational::minus_one(),
     ];
     for constant in &constants {
-        let pooled = Arc::downgrade(&constant.0);
+        let pooled = Payload::downgrade(&constant.0);
         // Wider than a word, so the interned owner may not keep the results.
         let value = wide(5_000_000_011, 1_000_000_007);
         // Fill the value's own write-once slots, so later results can only be
@@ -214,9 +217,9 @@ fn interned_constants_do_not_pin_wide_results() {
         let product = &value * constant;
         let sum = &value + constant;
         let difference = constant - &value;
-        let products = Arc::downgrade(&product.0);
-        let sums = Arc::downgrade(&sum.0);
-        let differences = Arc::downgrade(&difference.0);
+        let products = Payload::downgrade(&product.0);
+        let sums = Payload::downgrade(&sum.0);
+        let differences = Payload::downgrade(&difference.0);
         assert_eq!(
             exact_reference(&product),
             exact_reference(&value) * exact_reference(constant)
@@ -244,7 +247,7 @@ fn interned_constants_do_not_pin_wide_results() {
 fn small_results_kept_by_interned_constants_do_not_pin_wide_descendants() {
     let pooled = &Rational::fraction(3, 2).unwrap() * &Rational::new(2);
     let again = &Rational::fraction(3, 2).unwrap() * &Rational::new(2);
-    assert!(Arc::ptr_eq(&pooled.0, &again.0), "3 is interned");
+    assert!(Payload::ptr_eq(&pooled.0, &again.0), "3 is interned");
     // A word-sized result that the interned value may keep, and so lives as
     // long as the pool.
     let small = Rational::fraction(1_000_000_007, 1_000_000_009).unwrap();
@@ -264,8 +267,8 @@ fn small_results_kept_by_interned_constants_do_not_pin_wide_descendants() {
     }
     let product = &value * &kept;
     let sum = &value + &kept;
-    let products = Arc::downgrade(&product.0);
-    let sums = Arc::downgrade(&sum.0);
+    let products = Payload::downgrade(&product.0);
+    let sums = Payload::downgrade(&sum.0);
     drop((product, sum, value, small, kept));
     assert!(
         products.upgrade().is_none(),
@@ -285,7 +288,7 @@ fn assert_protected_graph(root: &Rational) -> usize {
     let mut pending = vec![root.clone()];
     let mut seen = std::collections::HashSet::new();
     while let Some(value) = pending.pop() {
-        if !seen.insert(Arc::as_ptr(&value.0)) {
+        if !seen.insert(Payload::as_ptr(&value.0)) {
             continue;
         }
         assert!(value.retained_fact(RETAINED_CACHE_PROTECTED));
@@ -374,13 +377,15 @@ fn protected_publication_preserves_transitive_word_limits() {
             ]) {
                 assert_eq!(exact_reference(actual), expected);
             }
-            let weak = descendants.each_ref().map(|value| Arc::downgrade(&value.0));
+            let weak = descendants
+                .each_ref()
+                .map(|value| Payload::downgrade(&value.0));
             drop((descendants, large));
             assert!(weak.iter().all(|value| value.upgrade().is_none()));
             assert_protected_graph(&result);
         }
         assert!(assert_protected_graph(&owner) > 1);
-        let weak = Arc::downgrade(&owner.0);
+        let weak = Payload::downgrade(&owner.0);
         drop(owner);
         assert!(weak.upgrade().is_none());
     }
@@ -425,7 +430,7 @@ fn concurrent_protected_publication_does_not_pin_wide_descendants() {
                             exact_reference(&product),
                             expected * num::BigRational::from_integer(BigInt::one() << 80_usize)
                         );
-                        let weak = Arc::downgrade(&product.0);
+                        let weak = Payload::downgrade(&product.0);
                         drop((product, large));
                         if !protected {
                             drop(result);
@@ -441,7 +446,7 @@ fn concurrent_protected_publication_does_not_pin_wide_descendants() {
         worker.join().unwrap();
     }
     assert!(assert_protected_graph(&owner) > 1);
-    let weak = Arc::downgrade(&owner.0);
+    let weak = Payload::downgrade(&owner.0);
     drop(owner);
     assert!(weak.upgrade().is_none());
 }
@@ -513,7 +518,7 @@ fn protected_small_product_chains_stop_at_the_first_wide_component() {
             assert_eq!(next.numerator(), &expected_num);
             assert_eq!(next.denominator(), &expected_den);
             if shift == 58 {
-                let wide = Arc::downgrade(&next.0);
+                let wide = Payload::downgrade(&next.0);
                 drop(next);
                 assert!(wide.upgrade().is_none());
             } else {
@@ -521,7 +526,7 @@ fn protected_small_product_chains_stop_at_the_first_wide_component() {
                 current = next;
             }
         }
-        let last_accepted = Arc::downgrade(&current.0);
+        let last_accepted = Payload::downgrade(&current.0);
         drop(current);
         assert!(last_accepted.upgrade().is_some());
         assert_eq!(assert_protected_graph(&root), 58);
@@ -560,7 +565,7 @@ fn transient_arithmetic_does_not_pin_cancelled_results() {
                 .into_iter()
                 .map(|(result, expected)| {
                     assert_eq!(exact_reference(&result), expected);
-                    Arc::downgrade(&result.0)
+                    Payload::downgrade(&result.0)
                 })
                 .collect::<Vec<_>>()
         });
@@ -588,7 +593,7 @@ fn transient_arithmetic_restores_nested_modes() {
                 Rational::with_transient_arithmetic(|| panic!("inner cancellation"))
             });
             assert!(inner.is_err());
-            assert!(Arc::ptr_eq(&negative.0, &(-&warm).0));
+            assert!(Payload::ptr_eq(&negative.0, &(-&warm).0));
             drop(-&cold);
             panic!("outer cancellation")
         })
@@ -599,7 +604,7 @@ fn transient_arithmetic_restores_nested_modes() {
     );
     assert!(cold.linear_cache.get().is_none());
     let negative = -&cold;
-    assert!(Arc::ptr_eq(&negative.0, &(-&cold).0));
+    assert!(Payload::ptr_eq(&negative.0, &(-&cold).0));
 }
 
 /// A private cold slot makes the no-publication check independent of
@@ -607,17 +612,18 @@ fn transient_arithmetic_restores_nested_modes() {
 /// subsequent transient lookups can reuse the same allocation.
 #[test]
 fn transient_arithmetic_keeps_cold_slots_empty() {
-    let slot = OnceLock::new();
+    /// Isolated process-lifetime entry, independent of ordinary pool use.
+    static SLOT: OnceLock<RationalData> = OnceLock::new();
     let read = || {
-        Rational::small_pool_entry(&slot, || {
-            Rational::with_protected_cache(Plus, 5_u8.into(), 7_u8.into())
+        Rational::small_pool_entry(&SLOT, || {
+            RationalData::protected(Plus, 5_u8.into(), 7_u8.into())
         })
     };
     assert!(Rational::with_transient_arithmetic(read).is_none());
-    assert!(slot.get().is_none());
+    assert!(SLOT.get().is_none());
     let normal = read().unwrap();
     let warm = Rational::with_transient_arithmetic(read).unwrap();
-    assert!(Arc::ptr_eq(&warm.0, &normal.0));
+    assert!(Payload::ptr_eq(&warm.0, &normal.0));
 }
 
 /// Install a weak relation in the tertiary slot and an independently owned
@@ -659,17 +665,17 @@ fn expired_unary_links_preserve_operation_specific_lookup_order() {
         };
         let first = make_target();
         let later = make_target();
-        let weak = Arc::downgrade(&first.0);
-        assert!(install(CachedRationalUnary::Weak(weak.clone())));
+        let weak = Payload::downgrade(&first.0);
+        assert!(install(CachedRationalUnary::Weak(first.0.downgrade())));
         assert!(install(CachedRationalUnary::Strong(later.clone())));
-        assert!(Arc::ptr_eq(&lookup().unwrap().0, &first.0));
+        assert!(Payload::ptr_eq(&lookup().unwrap().0, &first.0));
         drop(first);
         assert!(weak.upgrade().is_none());
         let result = if inverse {
             assert!(lookup().is_none());
             value.clone().inverse().unwrap()
         } else {
-            assert!(Arc::ptr_eq(&lookup().unwrap().0, &later.0));
+            assert!(Payload::ptr_eq(&lookup().unwrap().0, &later.0));
             -&value
         };
         let reference = exact_reference(&value);
@@ -679,7 +685,7 @@ fn expired_unary_links_preserve_operation_specific_lookup_order() {
             -reference
         };
         assert_eq!(exact_reference(&result), expected);
-        assert!(Arc::ptr_eq(&(&value + &other).0, &sum.0));
+        assert!(Payload::ptr_eq(&(&value + &other).0, &sum.0));
     }
 }
 
@@ -727,7 +733,7 @@ fn square_first_cache_preserves_late_relation_dispatch() {
             .iter()
             .zip([&product, &difference, &inverse, &negative, &value, &value])
     {
-        assert!(Arc::ptr_eq(&actual.0, &expected.0));
+        assert!(Payload::ptr_eq(&actual.0, &expected.0));
     }
     assert_eq!(
         trace.path_count("rational", "mul", "retained-secondary-product"),
@@ -761,7 +767,7 @@ fn pooled_integer_negation_respects_retained_and_lazy_storage() {
         assert_eq!(trace.operation_count("rational", "neg"), 1);
         assert_eq!(trace.rational.temporary_rationals, 0);
         assert_eq!(exact_reference(&result), -exact_reference(&axis));
-        assert!(Arc::ptr_eq(&result.0, &pooled.0));
+        assert!(Payload::ptr_eq(&result.0, &pooled.0));
         assert!(axis.linear_cache.get().is_none());
 
         let prior = Rational::from_parts_raw(-sign, 2_u8.into(), BigUint::one());
@@ -771,7 +777,7 @@ fn pooled_integer_negation_respects_retained_and_lazy_storage() {
         let trace = take_trace();
         assert_eq!(trace.path_count("rational", "neg", "retained"), 1);
         assert_eq!(trace.operation_count("rational", "neg"), 1);
-        assert!(Arc::ptr_eq(&result.0, &prior.0));
+        assert!(Payload::ptr_eq(&result.0, &prior.0));
 
         let lazy = Rational::from_parts_raw_unreduced(sign, 6_u8.into(), 3_u8.into());
         let reversed = -&lazy;
@@ -817,7 +823,7 @@ fn opposite_units_preserve_lazy_reduction_and_dispatch() {
                 exact_reference(&result),
                 exact_reference(left) - exact_reference(right)
             );
-            assert!(Arc::ptr_eq(&result.0, &pooled.0));
+            assert!(Payload::ptr_eq(&result.0, &pooled.0));
         }
     }
 }
@@ -835,14 +841,14 @@ fn midpoint_complement_shares_only_the_exact_fixed_point() {
         (Minus, 1, 2),
     ] {
         let value = Rational::from_parts_raw(sign, n.into(), d.into());
-        let witness = Arc::downgrade(&value.0);
+        let witness = Payload::downgrade(&value.0);
         let expected = exact_reference(&one) - exact_reference(&value);
         for result in [
             &one - &value,
             Rational::with_transient_arithmetic(|| &one - &value),
         ] {
             assert_eq!(exact_reference(&result), expected);
-            assert_eq!(Arc::ptr_eq(&value.0, &result.0), sign == Plus && d == 2);
+            assert_eq!(Payload::ptr_eq(&value.0, &result.0), sign == Plus && d == 2);
             let reversed = -result;
             assert_eq!(exact_reference(&reversed), -expected.clone());
             assert_eq!(exact_reference(&(&value - &one)), -expected.clone());
@@ -877,8 +883,8 @@ fn midpoint_complement_after_lazy_reduction() {
             exact_reference(&result),
             num::BigRational::new(1.into(), 2.into())
         );
-        assert!(Arc::ptr_eq(&result.0, &half.canonicalized_ref().0));
-        assert!(!Arc::ptr_eq(&result.0, &half.0));
+        assert!(Payload::ptr_eq(&result.0, &half.canonicalized_ref().0));
+        assert!(!Payload::ptr_eq(&result.0, &half.0));
     }
 }
 
@@ -890,7 +896,7 @@ fn transient_unit_difference_preserves_direction_and_lifetime() {
     let one = Rational::one();
     for n in (-66_i64..=66).chain([-256, -255, 255, 256, i64::MAX]) {
         let x = Rational::from_bigint(n.into());
-        let source = Arc::downgrade(&x.0);
+        let source = Payload::downgrade(&x.0);
         for (left, right, value) in [(&x, &one, n - 1), (&one, &x, 1 - n)] {
             let owner = Rational::new(value);
             let expected = exact_reference(left) - exact_reference(right);
@@ -901,10 +907,10 @@ fn transient_unit_difference_preserves_direction_and_lifetime() {
                 assert_eq!(exact_reference(result), expected);
             }
             if (2..=64).contains(&value.abs()) {
-                assert!(Arc::ptr_eq(&temporary.0, &owner.0), "{n} to {value}");
+                assert!(Payload::ptr_eq(&temporary.0, &owner.0), "{n} to {value}");
                 if n != -1 {
-                    assert!(!Arc::ptr_eq(&ordinary.0, &owner.0));
-                    assert!(!Arc::ptr_eq(&later.0, &owner.0));
+                    assert!(!Payload::ptr_eq(&ordinary.0, &owner.0));
+                    assert!(!Payload::ptr_eq(&later.0, &owner.0));
                 }
             }
         }
@@ -945,8 +951,153 @@ fn transient_unit_difference_after_lazy_reduction() {
                 assert_eq!(trace.rational.gcds, cold);
                 assert_eq!(trace.operation_count("rational", "neg"), 0);
                 assert_eq!(trace.operation_count("rational", "sub"), 0);
-                assert!(Arc::ptr_eq(&result.0, &owner.0));
+                assert!(Payload::ptr_eq(&result.0, &owner.0));
             }
         }
     }
+}
+
+/// A permanent payload has one stable key, never admits an exclusive
+/// edit, and cannot be consumed even after every local clone is dropped.
+#[test]
+fn identity_owners_are_permanently_shared() {
+    assert_eq!(size_of::<Rational>(), size_of::<usize>());
+    assert_eq!(size_of::<Option<WeakPayload>>(), size_of::<usize>());
+    for value in [Rational::zero(), Rational::one(), Rational::minus_one()] {
+        let key = value.0.downgrade();
+        let address = value.storage_identity();
+        let expected = exact_reference(&value);
+        assert!(value.0.clone().try_unwrap().is_err());
+        assert!(
+            value
+                .0
+                .clone()
+                .update_unique(|_| panic!("static edit"))
+                .is_err()
+        );
+        let (sign, n, d) = value.into_parts();
+        assert_eq!(
+            num::BigRational::new(BigInt::from_biguint(sign, n), d.into()),
+            expected
+        );
+        let recovered = Rational(key.upgrade().unwrap());
+        assert_eq!(recovered.storage_identity(), address);
+        assert_eq!(exact_reference(&recovered), expected);
+    }
+}
+
+/// A raw weak key prevents sign mutation but permits taking the limbs.
+/// Upgrades must keep the old sign and must stop after the last owner.
+#[test]
+fn dynamic_owners_preserve_weak_aliases() {
+    let source = Rational::new(257);
+    let key = source.0.downgrade();
+    let shared = source.clone();
+    assert!(shared.0.update_unique(|_| panic!("aliased edit")).is_err());
+    let negative = -source;
+    assert_eq!(negative, Rational::new(-257));
+    assert!(key.upgrade().is_none());
+
+    let other = Rational::new(257);
+    let address = other.storage_identity();
+    let negative = -other;
+    assert_eq!(negative.storage_identity(), address);
+    let key = negative.0.downgrade();
+    let alias = Rational(key.upgrade().unwrap());
+    let positive = -negative;
+    assert_eq!(positive, Rational::new(257));
+    assert_eq!(alias, Rational::new(-257));
+    assert_eq!(alias.storage_identity(), address);
+    drop(positive);
+    let (sign, numerator, denominator) = alias.into_parts();
+    assert_eq!(
+        (sign, numerator, denominator),
+        (Minus, 257_u32.into(), BigUint::one())
+    );
+    assert!(key.upgrade().is_none());
+}
+
+/// Transfer the last dynamic owner to a worker. An upgraded key may
+/// outlive it, but further upgrades must fail once both owners vanish.
+#[test]
+fn dynamic_owners_cross_thread_handoff() {
+    let source = Rational::new(257);
+    let key = source.0.downgrade();
+    std::thread::scope(|scope| {
+        let alias = Rational(key.upgrade().unwrap());
+        scope.spawn(move || drop(source)).join().unwrap();
+        assert!(key.upgrade().is_some());
+        assert_eq!(alias, Rational::new(257));
+    });
+    assert!(key.upgrade().is_none());
+}
+
+/// Every admitted signed key must identify its own reduced value, with
+/// the same payload on retry. Check both sign tables and the boundaries
+/// between integer, unit dyadic, other dyadic and non-dyadic rows.
+#[test]
+fn small_pool_keys_are_injective() {
+    use num::Integer;
+    let mut keys = std::collections::HashSet::new();
+    let mut check = |sign: Sign, numerator: u128, denominator: u128, value: Rational| {
+        assert_eq!(value.sign, sign);
+        assert_eq!(value.numerator, BigUint::from(numerator));
+        assert_eq!(value.denominator, BigUint::from(denominator));
+        assert!(keys.insert(value.storage_identity()));
+        let weak = value.0.downgrade();
+        let key = value.storage_identity();
+        drop(value);
+        assert_eq!(Rational(weak.upgrade().unwrap()).storage_identity(), key);
+    };
+    for sign in [Plus, Minus] {
+        for n in 2..=64 {
+            check(sign, n, 1, Rational::small_integer(sign, n).unwrap());
+        }
+        for shift in 1..=63 {
+            let d = 1_u128 << shift;
+            for n in (1..=63).step_by(2) {
+                check(
+                    sign,
+                    n,
+                    d,
+                    Rational::small_reduced_dyadic(sign, n, d).unwrap(),
+                );
+            }
+        }
+        for d in 3_u128..=63 {
+            if d.is_power_of_two() {
+                continue;
+            }
+            for n in 1_u128..=63 {
+                if n.gcd(&d) == 1 {
+                    let value = Rational::small_reduced_general_fraction(sign, n, d).unwrap();
+                    let warm = Rational::small_reduced_general_fraction(sign, n, d).unwrap();
+                    assert_eq!(value.storage_identity(), warm.storage_identity());
+                    check(sign, n, d, value);
+                }
+            }
+        }
+        assert!(Rational::small_integer(sign, 65).is_none());
+        assert!(Rational::small_reduced_dyadic(sign, 1, 1_u128 << 64).is_none());
+        assert!(Rational::small_reduced_dyadic(sign, 65, 2).is_none());
+        assert!(Rational::small_reduced_general_fraction(sign, 64, 3).is_none());
+        assert!(Rational::small_reduced_general_fraction(sign, 1, 65).is_none());
+    }
+}
+
+/// Bound static storage by the original six tables, including unused
+/// positions. The cap covers slots and inline payloads on the current
+/// target. It excludes retained graphs and any heap-backed entries.
+#[test]
+fn small_pool_tables_fit_previous_storage() {
+    let previous = 2 * (63 + 32 * 63 + 63 * 63) * size_of::<OnceLock<Rational>>();
+    let current = size_of_val(&SMALL_POSITIVE_RATIONALS)
+        + size_of_val(&SMALL_NEGATIVE_RATIONALS)
+        + size_of_val(&POSITIVE_UNIT_DYADICS)
+        + size_of_val(&NEGATIVE_UNIT_DYADICS)
+        + size_of_val(&SMALL_POSITIVE_DYADICS)
+        + size_of_val(&SMALL_NEGATIVE_DYADICS)
+        + size_of_val(&SMALL_POSITIVE_GENERAL_RATIONALS)
+        + size_of_val(&SMALL_NEGATIVE_GENERAL_RATIONALS);
+    assert!(current <= previous, "{current} > {previous}");
 }

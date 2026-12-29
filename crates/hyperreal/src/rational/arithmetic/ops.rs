@@ -845,7 +845,7 @@ impl Rational {
     fn retained_product(&self, other: &Self) -> Option<Self> {
         if let Some(cached) = self.product_cache.get()
             && cached.other.as_ref().is_some_and(|cached_other| {
-                std::ptr::eq(cached_other.as_ptr(), Arc::as_ptr(&other.0))
+                std::ptr::eq(cached_other.as_ptr(), Payload::as_ptr(&other.0))
             })
         {
             crate::trace_dispatch!("rational", "mul", "retained-product");
@@ -864,7 +864,7 @@ impl Rational {
     #[inline(never)]
     fn retained_secondary_product(&self, other: &Self) -> Option<Self> {
         let cached = self.linear_cache.get()?;
-        let other_ptr = Arc::as_ptr(&other.0);
+        let other_ptr = Payload::as_ptr(&other.0);
         let kind = CachedRationalLinearKind::Product;
         let result = cached.primary.binary_result(kind, other_ptr)
             .or_else(|| cached.secondary.get()?.binary_result(kind, other_ptr))
@@ -887,7 +887,7 @@ impl Rational {
         }
         let primary = self.product_cache.get()?;
         Some(primary.other.as_ref().is_some_and(|other| {
-            std::ptr::eq(other.as_ptr(), Arc::as_ptr(&self.0))
+            std::ptr::eq(other.as_ptr(), Payload::as_ptr(&self.0))
         }))
     }
 
@@ -905,7 +905,7 @@ impl Rational {
         let Some(primary) = self.product_cache.get() else {
             return false;
         };
-        let self_ptr = Arc::as_ptr(&self.0);
+        let self_ptr = Payload::as_ptr(&self.0);
         if primary
             .other
             .as_ref()
@@ -954,7 +954,7 @@ impl Rational {
             && self
                 .product_cache
                 .set(CachedRationalProduct {
-                    other: Some(Arc::downgrade(&other.0)),
+                    other: Some(Payload::downgrade(&other.0)),
                     result: result.clone(),
                 })
                 .is_ok()
@@ -966,7 +966,7 @@ impl Rational {
             && other
                 .product_cache
                 .set(CachedRationalProduct {
-                    other: Some(Arc::downgrade(&self.0)),
+                    other: Some(Payload::downgrade(&self.0)),
                     result: result.clone(),
                 })
                 .is_ok()
@@ -998,7 +998,7 @@ impl Rational {
         _path: &'static str,
     ) -> Option<Self> {
         let cached = owner.linear_cache.get()?;
-        let other_ptr = Arc::as_ptr(&other.0);
+        let other_ptr = Payload::as_ptr(&other.0);
         let result = cached.primary.binary_result(kind, other_ptr).or_else(|| {
             cached.secondary.get()?.binary_result(kind, other_ptr)
                 .or_else(|| cached.tertiary.get()?.binary_result(kind, other_ptr))
@@ -1071,7 +1071,7 @@ impl Rational {
             return false;
         }
         let entry = || CachedRationalLinearEntry::Binary {
-            other: Arc::downgrade(&other.0),
+            other: Payload::downgrade(&other.0),
             kind,
             result: result.clone(),
         };
@@ -1367,7 +1367,7 @@ impl Rational {
     #[cold]
     fn retain_negation_pair(&self, negation: &Self) {
         let _ = negation
-            .retain_negation_entry(CachedRationalUnary::Weak(Arc::downgrade(&self.0)));
+            .retain_negation_entry(CachedRationalUnary::Weak(Payload::downgrade(&self.0)));
         let _ = self.retain_negation_entry(CachedRationalUnary::Strong(negation.clone()));
     }
 
@@ -1384,7 +1384,7 @@ impl Rational {
             && let Some(opposite) = slot.get()
         {
             crate::trace_dispatch!("rational", "neg", "pooled-integer");
-            return opposite.clone();
+            return Self(Payload::borrow(opposite));
         }
         trace_rational_temporary!();
         let result = Self::from_parts_raw(
@@ -1449,7 +1449,7 @@ impl Neg for Rational {
     /// weak aliases prevent that mutation and route through borrowed negation.
     /// No arithmetic evidence for the old sign survives the in-place path.
     #[inline]
-    fn neg(mut self) -> Self {
+    fn neg(self) -> Self {
         if self.sign == NoSign {
             return self;
         }
@@ -1463,7 +1463,7 @@ impl Neg for Rational {
             crate::trace_dispatch!("rational", "neg", "retained");
             return result;
         }
-        if let Some(data) = Arc::get_mut(&mut self.0) {
+        match self.0.update_unique(|data| {
             data.sign = -data.sign;
             // Unary negation changes the cache key represented by this node.
             // A unique owner can reuse the BigUint allocation, but any locally
@@ -1474,9 +1474,10 @@ impl Neg for Rational {
                 !RETAINED_REUSE_MASK,
                 std::sync::atomic::Ordering::Relaxed,
             );
-            return self;
+        }) {
+            Ok(payload) => Self(payload),
+            Err(shared) => -&Self(shared),
         }
-        -&self
     }
 }
 
@@ -1501,7 +1502,7 @@ impl Rational {
         let sign = if reversed { -self.sign } else { self.sign };
         let value = Self::small_integer_slot(sign, magnitude)?.get()?;
         trace_rational_temporary!();
-        Some(value.clone())
+        Some(Self(Payload::borrow(value)))
     }
 
     // Keep generic operator adapters from cloning this exact core into every consumer.

@@ -1,4 +1,4 @@
-//! Estimate private-stack usage from resident pages on Linux x86_64 and aarch64.
+//! Estimate private-stack usage from resident pages on native Linux x86_64 and aarch64.
 //!
 //! Each successful measurement resets a descending anonymous stack above a
 //! guard page and runs the callback there. The deepest resident page after
@@ -10,10 +10,13 @@
 //! If reservation or calibration fails, the atlas runs on the calling thread.
 //! A failed reset or residency query yields an absent depth for that call.
 //! Overflowing the private stack can terminate the process.
+//! Miri disables stack switching. As on unsupported hosts, the callback
+//! runs on its caller and there is no stack measurement.
 #![allow(unsafe_code)]
 
 /// Own the guarded mapping, calibration and reusable residency buffer for one atlas.
 #[cfg(all(
+    not(miri),
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
@@ -31,6 +34,7 @@ pub(crate) struct Probe {
 }
 
 #[cfg(all(
+    not(miri),
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
@@ -132,6 +136,7 @@ impl Probe {
 }
 
 #[cfg(all(
+    not(miri),
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
@@ -146,12 +151,14 @@ impl Drop for Probe {
 
 /// Unsupported hosts report no stack depth.
 #[cfg(not(all(
+    not(miri),
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 )))]
 pub(crate) struct Probe;
 
 #[cfg(not(all(
+    not(miri),
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 )))]
@@ -170,6 +177,7 @@ impl Probe {
 /// Exercise native stack reservation and residency at the operating-system boundary.
 #[cfg(all(
     test,
+    not(miri),
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
@@ -210,4 +218,19 @@ mod tests {
         assert_eq!(value, 23);
         assert!(depth.is_some());
     }
+}
+
+/// The interpreter has no assembly stack switch. Preserve the callback
+/// result without claiming a measured depth of zero.
+#[cfg(miri)]
+#[test]
+fn interpreter_has_no_private_stack() {
+    assert!(Probe::new(1 << 20).is_none());
+    let mut calls = 0;
+    let measured = Probe.run(|| {
+        calls += 1;
+        23
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(measured, (23, None));
 }

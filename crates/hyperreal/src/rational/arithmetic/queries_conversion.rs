@@ -8,7 +8,7 @@ impl Rational {
     /// Borrow the process-lifetime shared rational one without cloning its handle.
     ///
     /// Borrowed exact kernels use this identity to avoid constructing a temporary
-    /// rational. First access initializes the shared value if necessary.
+    /// rational. The unit is available without initialization or allocation.
     #[inline]
     pub fn one_ref() -> &'static Self {
         &RATIONAL_ONE
@@ -23,7 +23,7 @@ impl Rational {
     /// canonicalization or numeric comparison.
     #[inline]
     pub fn storage_identity(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
+        Payload::as_ptr(&self.0) as usize
     }
 
     /// Classify stored magnitude widths for choosing exact arithmetic schedules.

@@ -8,6 +8,7 @@
 mod tests {
     use super::*;
     use std::mem::size_of;
+    use std::sync::Arc;
 
     /// Zero and one remain cheap exact values even when the retained determinant
     /// has a denominator exponent beyond i32. No enormous shifted integer is needed
@@ -5383,7 +5384,7 @@ mod tests {
         let one = Rational::one();
         let result = two - one;
         assert_eq!(result, Rational::one());
-        assert!(Arc::ptr_eq(&result.0, &Rational::one().0));
+        assert!(Payload::ptr_eq(&result.0, &Rational::one().0));
         let lazy = Rational::from_parts_raw_unreduced(Plus, 6_u8.into(), 3_u8.into());
         let one = Rational::one();
         for cold in [1, 0] {
@@ -5407,7 +5408,7 @@ mod tests {
                 let _ = cold;
                 &lazy - &one
             };
-            assert!(Arc::ptr_eq(&result.0, &one.0));
+            assert!(Payload::ptr_eq(&result.0, &one.0));
         }
         for (n, d, expected) in [(3, 1, 2), (2, 3, -1), (-2, 1, -3), (5, 3, 2)] {
             assert_eq!(
@@ -5568,12 +5569,12 @@ mod tests {
     fn clones_share_storage_without_sharing_arithmetic_results() {
         let value = Rational::fraction(7, 11).unwrap();
         let clone = value.clone();
-        assert!(Arc::ptr_eq(&value.0, &clone.0));
+        assert!(Payload::ptr_eq(&value.0, &clone.0));
 
         let negated = -clone;
         assert_eq!(value, Rational::fraction(7, 11).unwrap());
         assert_eq!(negated, Rational::fraction(-7, 11).unwrap());
-        assert!(!Arc::ptr_eq(&value.0, &negated.0));
+        assert!(!Payload::ptr_eq(&value.0, &negated.0));
     }
 
     /// Pin repeated zero and one construction to separate shared payloads.
@@ -5588,9 +5589,9 @@ mod tests {
         let one = Rational::one();
         let another_one = Rational::one();
 
-        assert!(Arc::ptr_eq(&zero.0, &another_zero.0));
-        assert!(Arc::ptr_eq(&one.0, &another_one.0));
-        assert!(!Arc::ptr_eq(&zero.0, &one.0));
+        assert!(Payload::ptr_eq(&zero.0, &another_zero.0));
+        assert!(Payload::ptr_eq(&one.0, &another_one.0));
+        assert!(!Payload::ptr_eq(&zero.0, &one.0));
     }
 
     /// Check cross-constructor interning for signed four and the positive boundary.
@@ -5609,15 +5610,15 @@ mod tests {
         let negative_i128 = Rational::from(-4_i128);
         let negative_new = Rational::new(-4);
 
-        assert!(Arc::ptr_eq(&positive_u8.0, &positive_u128.0));
-        assert!(Arc::ptr_eq(&positive_u8.0, &positive_new.0));
-        assert!(Arc::ptr_eq(&negative_i8.0, &negative_i128.0));
-        assert!(Arc::ptr_eq(&negative_i8.0, &negative_new.0));
-        assert!(!Arc::ptr_eq(&positive_u8.0, &negative_i8.0));
+        assert!(Payload::ptr_eq(&positive_u8.0, &positive_u128.0));
+        assert!(Payload::ptr_eq(&positive_u8.0, &positive_new.0));
+        assert!(Payload::ptr_eq(&negative_i8.0, &negative_i128.0));
+        assert!(Payload::ptr_eq(&negative_i8.0, &negative_new.0));
+        assert!(!Payload::ptr_eq(&positive_u8.0, &negative_i8.0));
 
         let upper_boundary = Rational::from(64_u128);
         let repeated_upper_boundary = Rational::new(64);
-        assert!(Arc::ptr_eq(
+        assert!(Payload::ptr_eq(
             &upper_boundary.0,
             &repeated_upper_boundary.0
         ));
@@ -5625,7 +5626,7 @@ mod tests {
         let outside_boundary = Rational::from(65_u128);
         let repeated_outside_boundary = Rational::new(65);
         assert_eq!(outside_boundary, repeated_outside_boundary);
-        assert!(!Arc::ptr_eq(
+        assert!(!Payload::ptr_eq(
             &outside_boundary.0,
             &repeated_outside_boundary.0
         ));
@@ -5651,13 +5652,13 @@ mod tests {
         let negative_dyadic = Rational::try_from(-0.375_f64).unwrap();
         let canonical_negative = Rational::from_reduced_word_parts(Minus, 3, 8);
 
-        assert!(Arc::ptr_eq(&positive_one.0, &Rational::one().0));
-        assert!(Arc::ptr_eq(&negative_one.0, &Rational::minus_one().0));
-        assert!(Arc::ptr_eq(&positive_integer.0, &canonical_integer.0));
-        assert!(Arc::ptr_eq(&positive_dyadic.0, &canonical_dyadic.0));
-        assert!(Arc::ptr_eq(&positive_dyadic_f32.0, &canonical_dyadic.0));
-        assert!(Arc::ptr_eq(&negative_dyadic.0, &canonical_negative.0));
-        assert!(!Arc::ptr_eq(&positive_dyadic.0, &negative_dyadic.0));
+        assert!(Payload::ptr_eq(&positive_one.0, &Rational::one().0));
+        assert!(Payload::ptr_eq(&negative_one.0, &Rational::minus_one().0));
+        assert!(Payload::ptr_eq(&positive_integer.0, &canonical_integer.0));
+        assert!(Payload::ptr_eq(&positive_dyadic.0, &canonical_dyadic.0));
+        assert!(Payload::ptr_eq(&positive_dyadic_f32.0, &canonical_dyadic.0));
+        assert!(Payload::ptr_eq(&negative_dyadic.0, &canonical_negative.0));
+        assert!(!Payload::ptr_eq(&positive_dyadic.0, &negative_dyadic.0));
         assert!(positive_integer.has_exact_f64_view());
         assert!(positive_dyadic.has_exact_f64_view());
 
@@ -5667,15 +5668,15 @@ mod tests {
         let repeated_outside_magnitude = Rational::try_from(32.5_f64).unwrap();
         let outside_shift = Rational::try_from(3.0_f64 * 2.0_f64.powi(-64)).unwrap();
         let repeated_outside_shift = Rational::try_from(3.0_f64 * 2.0_f64.powi(-64)).unwrap();
-        assert!(!Arc::ptr_eq(
+        assert!(!Payload::ptr_eq(
             &outside_integer.0,
             &repeated_outside_integer.0
         ));
-        assert!(!Arc::ptr_eq(
+        assert!(!Payload::ptr_eq(
             &outside_magnitude.0,
             &repeated_outside_magnitude.0
         ));
-        assert!(!Arc::ptr_eq(
+        assert!(!Payload::ptr_eq(
             &outside_shift.0,
             &repeated_outside_shift.0
         ));
@@ -5690,11 +5691,11 @@ mod tests {
     #[test]
     fn repeated_negation_reuses_exact_storage_without_a_cycle() {
         let value = Rational::fraction(5_000_000_003, 7_000_000_009).unwrap();
-        let owner = Arc::downgrade(&value.0);
+        let owner = Payload::downgrade(&value.0);
 
         let first = -&value;
         let second = -&value;
-        assert!(Arc::ptr_eq(&first.0, &second.0));
+        assert!(Payload::ptr_eq(&first.0, &second.0));
 
         drop(value);
         drop(first);
@@ -5714,7 +5715,7 @@ mod tests {
 
         let first = -value;
         let second = -shared;
-        assert!(Arc::ptr_eq(&first.0, &second.0));
+        assert!(Payload::ptr_eq(&first.0, &second.0));
     }
 
     /// Check coexistence when negation initializes an owner's arithmetic cache.
@@ -5740,10 +5741,10 @@ mod tests {
         let first_reused = &left + &first_right;
         let second_reused = &left + &second_right;
 
-        assert!(Arc::ptr_eq(&negation.0, &negation_reused.0));
-        assert!(Arc::ptr_eq(&inverse.0, &inverse_reused.0));
-        assert!(Arc::ptr_eq(&first.0, &first_reused.0));
-        assert!(Arc::ptr_eq(&second.0, &second_reused.0));
+        assert!(Payload::ptr_eq(&negation.0, &negation_reused.0));
+        assert!(Payload::ptr_eq(&inverse.0, &inverse_reused.0));
+        assert!(Payload::ptr_eq(&first.0, &first_reused.0));
+        assert!(Payload::ptr_eq(&second.0, &second_reused.0));
     }
 
     /// Guard against reusing a positive sum after consuming and negating its owner.
@@ -5760,7 +5761,7 @@ mod tests {
         let _cold = &left + &right;
         let retained = &left + &right;
         let reused = &left + &right;
-        assert!(Arc::ptr_eq(&retained.0, &reused.0));
+        assert!(Payload::ptr_eq(&retained.0, &reused.0));
 
         let negated = -left;
         assert_eq!(&negated + &right, Rational::fraction(-34_999_999_999_i64, 7).unwrap());
@@ -5783,7 +5784,7 @@ mod tests {
             let reused = base.powi_i64(exponent).unwrap();
 
             assert_eq!(cold, retained);
-            assert!(Arc::ptr_eq(&retained.0, &reused.0));
+            assert!(Payload::ptr_eq(&retained.0, &reused.0));
         }
     }
 
@@ -5797,15 +5798,15 @@ mod tests {
     #[test]
     fn repeated_square_reduction_reuses_exact_factors_without_a_cycle() {
         let value = Rational::fraction(90_000_000_054_i64, 49_000_000_063).unwrap();
-        let owner = Arc::downgrade(&value.0);
+        let owner = Payload::downgrade(&value.0);
 
         let cold = value.clone().extract_square_reduced_retained();
         let retained = value.clone().extract_square_reduced_retained();
         let reused = value.clone().extract_square_reduced_retained();
 
         assert_eq!(cold, retained);
-        assert!(Arc::ptr_eq(&retained.0.0, &reused.0.0));
-        assert!(Arc::ptr_eq(&retained.1.0, &reused.1.0));
+        assert!(Payload::ptr_eq(&retained.0.0, &reused.0.0));
+        assert!(Payload::ptr_eq(&retained.1.0, &reused.1.0));
 
         drop(value);
         drop(cold);
@@ -5840,12 +5841,12 @@ mod tests {
         let first_reused = &left + &first_right;
         let second_reused = &left + &second_right;
 
-        assert!(Arc::ptr_eq(&reduction.0.0, &reduction_reused.0.0));
-        assert!(Arc::ptr_eq(&reduction.1.0, &reduction_reused.1.0));
-        assert!(Arc::ptr_eq(&inverse.0, &inverse_reused.0));
-        assert!(Arc::ptr_eq(&negation.0, &negation_reused.0));
-        assert!(Arc::ptr_eq(&first.0, &first_reused.0));
-        assert!(Arc::ptr_eq(&second.0, &second_reused.0));
+        assert!(Payload::ptr_eq(&reduction.0.0, &reduction_reused.0.0));
+        assert!(Payload::ptr_eq(&reduction.1.0, &reduction_reused.1.0));
+        assert!(Payload::ptr_eq(&inverse.0, &inverse_reused.0));
+        assert!(Payload::ptr_eq(&negation.0, &negation_reused.0));
+        assert!(Payload::ptr_eq(&first.0, &first_reused.0));
+        assert!(Payload::ptr_eq(&second.0, &second_reused.0));
     }
 
     /// Pin two dyadic product values and repeated-result payload sharing.
@@ -5861,14 +5862,14 @@ mod tests {
         let first = &left * &right;
         let second = &left * &right;
         assert_eq!(first, Rational::fraction(25, 8).unwrap());
-        assert!(Arc::ptr_eq(&first.0, &second.0));
+        assert!(Payload::ptr_eq(&first.0, &second.0));
 
         let negative = -Rational::fraction(11, 4).unwrap();
         let eighth = Rational::fraction(1, 8).unwrap();
         let first = &negative * &eighth;
         let second = &negative * &eighth;
         assert_eq!(first, Rational::fraction(-11, 32).unwrap());
-        assert!(Arc::ptr_eq(&first.0, &second.0));
+        assert!(Payload::ptr_eq(&first.0, &second.0));
     }
 
     /// Check equal reduced results from different small non-dyadic products.
@@ -5884,21 +5885,21 @@ mod tests {
         let second =
             Rational::fraction(14, 3).unwrap() * Rational::fraction(3, 10).unwrap();
         assert_eq!(first, Rational::fraction(7, 5).unwrap());
-        assert!(Arc::ptr_eq(&first.0, &second.0));
+        assert!(Payload::ptr_eq(&first.0, &second.0));
 
         let first =
             Rational::fraction(-5, 3).unwrap() * Rational::fraction(3, 7).unwrap();
         let second =
             Rational::fraction(-5, 2).unwrap() * Rational::fraction(2, 7).unwrap();
         assert_eq!(first, Rational::fraction(-5, 7).unwrap());
-        assert!(Arc::ptr_eq(&first.0, &second.0));
+        assert!(Payload::ptr_eq(&first.0, &second.0));
 
         let first =
             Rational::fraction(63, 5).unwrap() * Rational::fraction(5, 62).unwrap();
         let second =
             Rational::fraction(63, 2).unwrap() * Rational::fraction(2, 62).unwrap();
         assert_eq!(first, Rational::fraction(63, 62).unwrap());
-        assert!(Arc::ptr_eq(&first.0, &second.0));
+        assert!(Payload::ptr_eq(&first.0, &second.0));
     }
 
     /// Check same-order and reversed-order reuse of nontrivial product payloads.
@@ -5912,15 +5913,15 @@ mod tests {
         let value = Rational::try_from(1.0e-12_f64).unwrap();
         let positive = &value * &value;
         let retained_positive = &value * &value;
-        assert!(Arc::ptr_eq(&positive.0, &retained_positive.0));
+        assert!(Payload::ptr_eq(&positive.0, &retained_positive.0));
 
         let left = Rational::new(1_000_000_000);
         let right = Rational::try_from(1.0e-9_f64).unwrap();
         let product = &left * &right;
         let retained = &left * &right;
         let reversed = &right * &left;
-        assert!(Arc::ptr_eq(&product.0, &retained.0));
-        assert!(Arc::ptr_eq(&product.0, &reversed.0));
+        assert!(Payload::ptr_eq(&product.0, &retained.0));
+        assert!(Payload::ptr_eq(&product.0, &reversed.0));
     }
 
     /// Inspect asymmetric primary retention and commutative lookup for one pair.
@@ -5938,7 +5939,7 @@ mod tests {
 
         assert!(left.product_cache.get().is_some());
         assert!(right.product_cache.get().is_none());
-        assert!(Arc::ptr_eq(&product.0, &(&right * &left).0));
+        assert!(Payload::ptr_eq(&product.0, &(&right * &left).0));
     }
 
     /// Check product reuse after priming both operands with different partners.
@@ -5960,8 +5961,8 @@ mod tests {
         let product = &left * &right;
         let retained = &left * &right;
         let reversed = &right * &left;
-        assert!(Arc::ptr_eq(&product.0, &retained.0));
-        assert!(Arc::ptr_eq(&product.0, &reversed.0));
+        assert!(Payload::ptr_eq(&product.0, &retained.0));
+        assert!(Payload::ptr_eq(&product.0, &reversed.0));
     }
 
     /// Check sum, directed-difference and product reuse on one operand pair.
@@ -5982,16 +5983,16 @@ mod tests {
         let retained_sum = &left + &right;
         let reversed_sum = &right + &left;
         assert_eq!(cold_sum, retained_sum);
-        assert!(!Arc::ptr_eq(&cold_sum.0, &retained_sum.0));
-        assert!(Arc::ptr_eq(&retained_sum.0, &reversed_sum.0));
+        assert!(!Payload::ptr_eq(&cold_sum.0, &retained_sum.0));
+        assert!(Payload::ptr_eq(&retained_sum.0, &reversed_sum.0));
 
         let difference = &left - &right;
         let retained_difference = &left - &right;
-        assert!(Arc::ptr_eq(&difference.0, &retained_difference.0));
+        assert!(Payload::ptr_eq(&difference.0, &retained_difference.0));
 
         let product = &left * &right;
         let retained_product = &left * &right;
-        assert!(Arc::ptr_eq(&product.0, &retained_product.0));
+        assert!(Payload::ptr_eq(&product.0, &retained_product.0));
     }
 
     /// Pin the cold/retained/reused transition for separate borrowed sums and differences.
@@ -6009,8 +6010,8 @@ mod tests {
         let retained_sum = &left + &right;
         let reused_sum = &left + &right;
         assert_eq!(cold_sum, retained_sum);
-        assert!(!Arc::ptr_eq(&cold_sum.0, &retained_sum.0));
-        assert!(Arc::ptr_eq(&retained_sum.0, &reused_sum.0));
+        assert!(!Payload::ptr_eq(&cold_sum.0, &retained_sum.0));
+        assert!(Payload::ptr_eq(&retained_sum.0, &reused_sum.0));
 
         let difference_left = Rational::new(2_000_000_000);
         let difference_right = Rational::try_from(3.0e-9_f64).unwrap();
@@ -6018,11 +6019,11 @@ mod tests {
         let retained_difference = &difference_left - &difference_right;
         let reused_difference = &difference_left - &difference_right;
         assert_eq!(cold_difference, retained_difference);
-        assert!(!Arc::ptr_eq(
+        assert!(!Payload::ptr_eq(
             &cold_difference.0,
             &retained_difference.0
         ));
-        assert!(Arc::ptr_eq(
+        assert!(Payload::ptr_eq(
             &retained_difference.0,
             &reused_difference.0
         ));
@@ -6044,8 +6045,8 @@ mod tests {
         let retained = &left - &right;
         let reused = &left - &right;
         assert_eq!(cold, retained);
-        assert!(!Arc::ptr_eq(&cold.0, &retained.0));
-        assert!(Arc::ptr_eq(&retained.0, &reused.0));
+        assert!(!Payload::ptr_eq(&cold.0, &retained.0));
+        assert!(Payload::ptr_eq(&retained.0, &reused.0));
     }
 
     /// Check two sum results retained around a shared large left operand.
@@ -6069,9 +6070,9 @@ mod tests {
         let first_retained = &left + &first_right;
 
         assert_eq!(first, first_reused);
-        assert!(!Arc::ptr_eq(&first.0, &first_reused.0));
-        assert!(Arc::ptr_eq(&first_reused.0, &first_retained.0));
-        assert!(Arc::ptr_eq(&second.0, &second_reused.0));
+        assert!(!Payload::ptr_eq(&first.0, &first_reused.0));
+        assert!(Payload::ptr_eq(&first_reused.0, &first_retained.0));
+        assert!(Payload::ptr_eq(&second.0, &second_reused.0));
     }
 
     /// Check reciprocal reuse, reverse identity and release while an inverse survives.
@@ -6088,12 +6089,12 @@ mod tests {
 
         let inverse = value.clone().inverse().unwrap();
         let reused = shared.clone().inverse().unwrap();
-        assert!(Arc::ptr_eq(&inverse.0, &reused.0));
+        assert!(Payload::ptr_eq(&inverse.0, &reused.0));
 
         let reversed = inverse.inverse().unwrap();
-        assert!(Arc::ptr_eq(&value.0, &reversed.0));
+        assert!(Payload::ptr_eq(&value.0, &reversed.0));
 
-        let owner = Arc::downgrade(&value.0);
+        let owner = Payload::downgrade(&value.0);
         drop(value);
         drop(shared);
         drop(reversed);
@@ -6120,8 +6121,8 @@ mod tests {
         let first_reused = &left + &first_right;
         let second_reused = &left + &second_right;
 
-        assert!(Arc::ptr_eq(&first.0, &first_reused.0));
-        assert!(Arc::ptr_eq(&second.0, &second_reused.0));
+        assert!(Payload::ptr_eq(&first.0, &first_reused.0));
+        assert!(Payload::ptr_eq(&second.0, &second_reused.0));
     }
 
     /// Pin three exact cube roots and three distinct reasons for declining a root.
@@ -7143,7 +7144,7 @@ mod tests {
         let refs = [&conflicted[0], &conflicted[1], &conflicted[2]];
         let admitted = Rational::self_dot_if_reused(refs).unwrap();
         let retained = Rational::self_dot_if_reused(refs).unwrap();
-        assert!(Arc::ptr_eq(&admitted.0, &retained.0));
+        assert!(Payload::ptr_eq(&admitted.0, &retained.0));
     }
 
     /// Compare a three-lane dot with common product denominators against expansion.

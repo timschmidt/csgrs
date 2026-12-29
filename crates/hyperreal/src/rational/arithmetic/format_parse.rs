@@ -41,7 +41,7 @@ impl fmt::Display for Rational {
     /// proper fraction. Alternate long division has its own aggregate event.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let canonical = self.canonicalized_ref();
-        if !std::sync::Arc::ptr_eq(&self.0, &canonical.0) {
+        if !Payload::ptr_eq(&self.0, &canonical.0) {
             return fmt::Display::fmt(canonical, f);
         }
         if self.denominator.is_one() {

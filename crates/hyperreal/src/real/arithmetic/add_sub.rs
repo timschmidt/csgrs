@@ -538,6 +538,8 @@ impl Neg for Real {
     ///
     /// The symbolic class and computable payload, including any attached signal,
     /// remain in place. This does not perform a sign decision or graph negation.
+    /// Canonical zero and both unit scales use static storage. Other shared
+    /// scales can require a new rational owner and integer limbs.
     #[inline]
     fn neg(mut self) -> Self {
         self.rational = -self.rational;
@@ -556,6 +558,8 @@ impl Neg for &Real {
     /// Otherwise clone the value, negate its rational scale and clear its primitive
     /// approximation cache. The class and cloned payload retain their basis and
     /// signal; no sign decision or new computable negation node is needed.
+    /// Borrowing a canonical unit reuses its static opposite. Other rational
+    /// scales may allocate even when the symbolic basis is already shared.
     #[inline]
     fn neg(self) -> Self::Output {
         if matches!(self.class, One) && self.computable.is_none() {

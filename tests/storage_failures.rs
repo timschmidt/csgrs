@@ -2825,7 +2825,8 @@ fn ring_recovery_dispatch() {
 /// Deny the actual public request, control and owner allocations. Each
 /// attempt uses a cold edit cache. Retry on that same source, and check
 /// that insertion no longer duplicates its single-scalar request.
-/// Deny every allocation of inverse blending and check exact recovery.
+/// Deny every request of insertion, inverse blending and subdivision
+/// and check exact recovery.
 #[test]
 fn nurbs_edits_recover_from_storage_refusal() {
     use hypercurve::{
@@ -2876,9 +2877,14 @@ fn nurbs_edits_recover_from_storage_refusal() {
     ]
     .map(|(operation, layout, count)| (operation, Some(layout), count));
     // Inverse blending uses the published 3 − 1 after copying the knot
-    // and control buffers. Deny all eight requests in order as well.
-    let removal = (CurveOperation2::KnotRemoval, None, 8);
-    for (operation, layout, count) in targeted.into_iter().chain([removal]) {
+    // and control buffers. The blend factor 1/2 and the integer result 3
+    // have inline slots, even on the first insertion or split.
+    let all_requests = [
+        (CurveOperation2::KnotInsertion, None, 7),
+        (CurveOperation2::KnotRemoval, None, 8),
+        (CurveOperation2::Subdivision, None, 17),
+    ];
+    for (operation, layout, count) in targeted.into_iter().chain(all_requests) {
         for skip in 0..=count {
             let source = source();
             let refined = (operation == CurveOperation2::KnotRemoval)

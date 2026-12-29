@@ -16,7 +16,10 @@ use num_bigint::{BigInt, BigUint};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::cmp::Ordering;
 use std::ops::Deref;
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{LazyLock, OnceLock};
+
+mod ownership;
+use ownership::{Payload, RATIONAL_MINUS_ONE, RATIONAL_ONE, RATIONAL_ZERO, WeakPayload};
 
 include!("arithmetic/representation.rs");
 include!("arithmetic/algorithm_dispatch.rs");

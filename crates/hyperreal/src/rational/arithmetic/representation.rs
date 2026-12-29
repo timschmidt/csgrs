@@ -1,5 +1,11 @@
 /// Exact signed ratio of arbitrary-width integers with shared arithmetic evidence.
 ///
+/// Canonical zero and both units use static storage. Constructing them with
+/// `zero`, `one` and unit negation does not allocate their payloads. Other
+/// rationals can require heap storage even for small magnitudes. Once
+/// published, the small-number pools own their entries permanently.
+/// Consumers borrow these payloads without reference counting.
+///
 /// The value is a sign times a nonnegative numerator divided by a positive
 /// denominator. Canonical zero has `NoSign`, numerator zero and denominator one.
 /// Most construction paths reduce the fraction; some internal paths retain
@@ -55,7 +61,7 @@
 pub struct Rational(
     /// Shared exact payload and its object-local caches; cloning this handle does
     /// not copy the integer limbs. Pointer identity is only a reuse shortcut.
-    Arc<RationalData>
+    Payload
 );
 
 /// Owning, write-once heap slot with a null pointer as its uninitialized state.
@@ -183,7 +189,7 @@ unsafe impl<T: Send + Sync> Sync for CompactOnceBox<T> {}
 struct CachedRationalProduct {
     /// Weak other-operand identity for a product; `None` reserves this slot
     /// for the owning unreduced fraction's canonical value.
-    other: Option<std::sync::Weak<RationalData>>,
+    other: Option<WeakPayload>,
     /// Exact product or canonical fraction, interpreted according to `other`.
     result: Rational,
 }
@@ -214,7 +220,7 @@ enum CachedRationalLinearEntry {
         /// Operation and operand order certified by the caller.
         kind: CachedRationalLinearKind,
         /// Allocation identity kept distinct until the weak key is dropped.
-        other: std::sync::Weak<RationalData>,
+        other: WeakPayload,
         /// Exact result shared by callers that match both kind and key.
         result: Rational,
     },
@@ -264,7 +270,7 @@ enum CachedRationalUnary {
     /// Refer back to the source without keeping its value alive.
     Weak(
         /// Upgradeable source identity; expiration means no retained result.
-        std::sync::Weak<RationalData>
+        WeakPayload
     ),
 }
 
@@ -428,6 +434,22 @@ pub struct RationalData {
     retained_facts: std::sync::atomic::AtomicU32,
 }
 
+/// Construct the protected payload common to static identities and pooled values.
+impl RationalData {
+    /// Start with empty caches and the process-lifetime retention restriction.
+    /// The caller establishes reduced parts, sign and positive denominator.
+    const fn protected(sign: Sign, numerator: BigUint, denominator: BigUint) -> Self {
+        Self {
+            sign,
+            numerator,
+            denominator,
+            product_cache: OnceLock::new(),
+            linear_cache: CompactOnceBox::new(),
+            retained_facts: std::sync::atomic::AtomicU32::new(RETAINED_CACHE_PROTECTED),
+        }
+    }
+}
+
 /// Format canonical mathematical parts, omitting caches and allocation identity.
 ///
 /// Formatting can initialize an unreduced value's canonicalization cache. Output
@@ -446,15 +468,15 @@ impl std::fmt::Debug for Rational {
     }
 }
 
-/// Share the same exact payload, learned facts and cached results through `Arc`.
+/// Share the same exact payload, learned facts and cached results through a shared owner.
 ///
 /// No integer limbs are copied. The default `clone_from` replaces the destination
 /// with a shared clone and releases its prior handle.
 impl Clone for Rational {
-    /// Increment the shared payload's strong reference count and return its handle.
+    /// Copy an identity handle or acquire a dynamic strong reference.
     #[inline]
     fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
+        Self(self.0.clone())
     }
 }
 
@@ -544,39 +566,34 @@ impl<'de> Deserialize<'de> for Rational {
 /// for the process lifetime. The backend clones a single limb for each
 /// power. Product-tree callers borrow the resulting powers within one parse.
 static TEN: LazyLock<BigUint> = LazyLock::new(|| BigUint::from(10_u8));
-/// Shared canonical zero (NoSign, 0/1), retained for the process lifetime.
-static RATIONAL_ZERO: LazyLock<Rational> = LazyLock::new(|| {
-    Rational::with_protected_cache(NoSign, BigUint::ZERO, BigUint::one())
-});
-/// Shared canonical positive unit (Plus, 1/1), retained for the process lifetime.
-static RATIONAL_ONE: LazyLock<Rational> =
-    LazyLock::new(|| Rational::with_protected_cache(Plus, BigUint::one(), BigUint::one()));
-/// Shared canonical negative unit, protected by the process-lifetime retention policy.
-static RATIONAL_MINUS_ONE: LazyLock<Rational> =
-    LazyLock::new(|| Rational::with_protected_cache(Minus, BigUint::one(), BigUint::one()));
-
 /// Lazy process-lifetime intern slots for positive integers 2 through 64.
 /// Index is magnitude minus two; cached results must pass may_retain.
-static SMALL_POSITIVE_RATIONALS: [OnceLock<Rational>; 63] =
+static SMALL_POSITIVE_RATIONALS: [OnceLock<RationalData>; 63] =
     [const { OnceLock::new() }; 63];
 /// Lazy process-lifetime intern slots for negative integers -2 through -64.
 /// Index is absolute magnitude minus two; there is no eviction or reset.
-static SMALL_NEGATIVE_RATIONALS: [OnceLock<Rational>; 63] =
+static SMALL_NEGATIVE_RATIONALS: [OnceLock<RationalData>; 63] =
     [const { OnceLock::new() }; 63];
-/// Number of positive odd magnitudes 1,3,...,63 eligible for each dyadic exponent.
-const SMALL_DYADIC_ODD_MAGNITUDES: usize = 32;
-/// Largest denominator exponent in the small dyadic intern pool, inclusive.
+/// Largest denominator exponent in the small dyadic pool, inclusive.
 const SMALL_DYADIC_MAX_SHIFT: usize = 63;
-/// 2,016 lazy slots per sign: 32 odd magnitudes times 63 exponents.
+/// Positive 1/2^s for s in 1..=63. The payload lives in slot s − 1.
+static POSITIVE_UNIT_DYADICS: [OnceLock<RationalData>; SMALL_DYADIC_MAX_SHIFT] =
+    [const { OnceLock::new() }; SMALL_DYADIC_MAX_SHIFT];
+/// Negative counterparts with independent signs, caches and publication.
+static NEGATIVE_UNIT_DYADICS: [OnceLock<RationalData>; SMALL_DYADIC_MAX_SHIFT] =
+    [const { OnceLock::new() }; SMALL_DYADIC_MAX_SHIFT];
+/// Odd magnitudes 3, 5, ..., 63 in each row after separating unit numerators.
+const SMALL_DYADIC_ODD_MAGNITUDES: usize = 31;
+/// Each exponent has one row of lazily boxed nonunit numerators.
 const SMALL_DYADIC_CACHE_LEN: usize =
     SMALL_DYADIC_ODD_MAGNITUDES * SMALL_DYADIC_MAX_SHIFT;
-/// Lazy process-lifetime positive fractions m/2^s for odd m in 1..=63, s in 1..=63.
-/// Index is (s-1)*32 + (m>>1); each populated slot retains its rational and caches.
-static SMALL_POSITIVE_DYADICS: [OnceLock<Rational>; SMALL_DYADIC_CACHE_LEN] =
+/// Positive m/2^s for odd m in 3..=63 and s in 1..=63.
+/// Each published slot owns its rational and caches for the process lifetime.
+static SMALL_POSITIVE_DYADICS: [OnceLock<Box<RationalData>>; SMALL_DYADIC_CACHE_LEN] =
     [const { OnceLock::new() }; SMALL_DYADIC_CACHE_LEN];
 /// Negative counterparts of the positive dyadic pool, with the same indexing
 /// and process-lifetime retention; signs occupy separate pools.
-static SMALL_NEGATIVE_DYADICS: [OnceLock<Rational>; SMALL_DYADIC_CACHE_LEN] =
+static SMALL_NEGATIVE_DYADICS: [OnceLock<Box<RationalData>>; SMALL_DYADIC_CACHE_LEN] =
     [const { OnceLock::new() }; SMALL_DYADIC_CACHE_LEN];
 // Geometry repeatedly produces reduced word-sized fractions with small
 // non-dyadic parts. Keep the same inclusive 63 boundary as the scalar and
@@ -585,17 +602,20 @@ static SMALL_NEGATIVE_DYADICS: [OnceLock<Rational>; SMALL_DYADIC_CACHE_LEN] =
 const SMALL_GENERAL_MAX_MAGNITUDE: usize = 63;
 /// Inclusive denominator bound for the reduced non-dyadic fraction pool.
 const SMALL_GENERAL_MAX_DENOMINATOR: usize = 63;
-/// 3,969 allocated slots per sign, including combinations never admitted.
+/// Width of an even-denominator row. Reduction excludes every even numerator.
+const ODD_NUMERATOR_COUNT: usize = SMALL_GENERAL_MAX_MAGNITUDE.div_ceil(2);
+/// Width of two adjacent denominator rows, odd then even.
+const GENERAL_PAIR_WIDTH: usize = SMALL_GENERAL_MAX_MAGNITUDE + ODD_NUMERATOR_COUNT;
+/// Reserve pairs starting at denominator 3, leaving the last even row unused.
 const SMALL_GENERAL_CACHE_LEN: usize =
-    SMALL_GENERAL_MAX_MAGNITUDE * SMALL_GENERAL_MAX_DENOMINATOR;
-/// Lazy positive reduced non-dyadic fractions with numerator/denominator <=63.
-/// Index is (denominator-1)*63 + numerator-1. Slots for unused or ineligible
-/// combinations remain empty; populated rationals and their caches do not evict.
-static SMALL_POSITIVE_GENERAL_RATIONALS: [OnceLock<Rational>; SMALL_GENERAL_CACHE_LEN] =
+    (SMALL_GENERAL_MAX_DENOMINATOR - 1) / 2 * GENERAL_PAIR_WIDTH;
+/// Positive reduced non-dyadic fractions with each component at most 63.
+/// Unused or ineligible slots remain empty. Published values never evict.
+static SMALL_POSITIVE_GENERAL_RATIONALS: [OnceLock<Box<RationalData>>; SMALL_GENERAL_CACHE_LEN] =
     [const { OnceLock::new() }; SMALL_GENERAL_CACHE_LEN];
 /// Negative counterparts of the general fraction pool, using the same index.
 /// The fixed slot count does not cap reachable arithmetic-cache memory.
-static SMALL_NEGATIVE_GENERAL_RATIONALS: [OnceLock<Rational>; SMALL_GENERAL_CACHE_LEN] =
+static SMALL_NEGATIVE_GENERAL_RATIONALS: [OnceLock<Box<RationalData>>; SMALL_GENERAL_CACHE_LEN] =
     [const { OnceLock::new() }; SMALL_GENERAL_CACHE_LEN];
 
 std::thread_local! {

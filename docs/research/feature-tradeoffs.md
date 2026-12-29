@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Signed units and small rational owners (29 December 2026)
+
+Keep [static signed units and inline pool entries](rustdoc-audit.md#signed-units-and-small-rational-owners-29-december-2026).
+The first negative unit and four cold spline requests used to abort
+under allocation refusal. Revisit the cost of discriminating static
+borrows from dynamic owners when addressing the remaining scalar
+allocations. Keep the one-word handle and check weak expiration and
+exclusive mutation again if that representation changes.
+
+On x86-64 Linux against `0070734f9`, the small pool tables fell from
+193,536 to 180,928 bytes, excluding heap payloads and the three
+identities. At 64 iterations, two of 20 allocation profiles (`PiPow`
+and `PiExp`) each saved one request and 104 bytes requested, peak
+and retained. The other rows matched. Six successive cuts saved 47
+requests and 8,888 requested bytes. Median paired time fell by
+1.101% and 1.033% across two series of 120 pairs.
+
+Scalar costs varied. Across 40 pairs per subtraction case, median
+paired times rose 1.51% to 8.45%. Across 18 Criterion rows the first
+run under concurrent load ranged from −38.51% to +64.06%. Two
+repeats in opposite orders put owned rational addition at +8.85%
+and +8.92%, subtraction at +9.85% and +9.80%, and borrowed
+multiplication at −10.06% and −10.19%. Development text grew
+22,044 bytes for the scalar driver, 23,664 for the arithmetic bench
+and 183,624 for successive cuts. Shipped sizes were not measured.
+
 ### Control reversal and native publication (29 December 2026)
 
 Keep [checked reversal and line evaluation](rustdoc-audit.md#control-reversal-and-native-publication-29-december-2026).
