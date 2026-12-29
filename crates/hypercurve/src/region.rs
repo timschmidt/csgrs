@@ -58,61 +58,10 @@ impl LineArcRegion2 {
         &self.hole_contours
     }
 
-    /// Collect references to the two contour bins for a point or structural query.
-    pub fn as_view(&self) -> RegionView2<'_> {
-        RegionView2::new(&self.material_contours, &self.hole_contours)
-    }
-
-    /// Classify through the borrowed view, preserving a boundary hit or undecided contour predicate.
-    pub fn classify_point(
-        &self,
-        point: &Point2,
-        policy: &CurveContext,
-    ) -> Classification<RegionPointLocation> {
-        self.as_view().classify_point(point, policy)
-    }
-
-    /// Compute the contour counts and availability of decided bounds through the borrowed view.
-    pub fn structural_facts(&self) -> crate::RegionFacts {
-        self.as_view().structural_facts()
-    }
-}
-
-/// Borrowed view over material and hole contours.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RegionView2<'a> {
-    /// Borrowed material contours in the caller’s iteration order.
-    material_contours: Vec<&'a Contour2>,
-    /// Borrowed holes, visited after all material contours.
-    hole_contours: Vec<&'a Contour2>,
-}
-
-impl<'a> RegionView2<'a> {
-    /// Constructs a borrowed view from explicit material and hole contour slices.
-    pub fn new(material_contours: &'a [Contour2], hole_contours: &'a [Contour2]) -> Self {
-        Self::from_contours(material_contours, hole_contours)
-    }
-
-    /// Collect each iterator once, retaining its order and any repeated contour references.
-    pub fn from_contours<I, J>(material_contours: I, hole_contours: J) -> Self
-    where
-        I: IntoIterator<Item = &'a Contour2>,
-        J: IntoIterator<Item = &'a Contour2>,
-    {
-        Self {
-            material_contours: material_contours.into_iter().collect(),
-            hole_contours: hole_contours.into_iter().collect(),
-        }
-    }
-
-    /// Returns material contours.
-    pub fn material_contours(&self) -> &[&'a Contour2] {
-        &self.material_contours
-    }
-
-    /// Returns hole contours.
-    pub fn hole_contours(&self) -> &[&'a Contour2] {
-        &self.hole_contours
+    /// Borrow material contours first and holes second. Repeating this
+    /// traversal preserves source order without collecting reference lists.
+    pub(crate) fn contours(&self) -> impl Iterator<Item = &Contour2> + Clone {
+        self.material_contours.iter().chain(&self.hole_contours)
     }
 
     /// Return Boundary for a boundary hit, Inside for positive depth, or Outside otherwise.
@@ -137,9 +86,10 @@ impl<'a> RegionView2<'a> {
         })
     }
 
-    /// Summarize native contour structure and whether every bounding box can be combined.
-    pub fn structural_facts(&self) -> crate::RegionFacts {
-        crate::prepared::region_view_facts(self)
+    /// Keep role counts even for empty regions. A missing geometric bound
+    /// leaves the box flag clear. Storage or work denial blocks the scan.
+    pub fn structural_facts(&self) -> Classification<crate::RegionFacts> {
+        crate::prepared::region_facts(self)
     }
 
     /// Returns signed containment depth for non-boundary points.
@@ -148,10 +98,10 @@ impl<'a> RegionView2<'a> {
     /// `Uncertain(Boundary)`. Each contour contributes at most one in magnitude,
     /// so the two addressable slices bound every intermediate signed count.
     /// Storage or work denial blocks even an otherwise decisive exclusion.
-    pub fn signed_depth(&self, point: &Point2, policy: &CurveContext) -> Classification<isize> {
+    fn signed_depth(&self, point: &Point2, policy: &CurveContext) -> Classification<isize> {
         crate::policy::classify_with_work(|| {
             if let Some(bounds) = decided!(crate::policy::optional_coordinate_proof(
-                Aabb2::from_region_view(self)
+                Aabb2::from_region(self)
             )) && aabb_decided_misses_point(&bounds, point, policy)
             {
                 return Classification::Decided(0);

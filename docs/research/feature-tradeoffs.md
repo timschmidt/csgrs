@@ -5420,6 +5420,42 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Native summary refusal and region borrowing (29 December 2026)
+
+The [square and hole tests](rustdoc-audit.part-6.md#native-summary-refusals-and-contour-borrowing-29-december-2026)
+show why this change is retained. Refusal used to abort or publish
+a partial summary as a success. It now blocks the operation. Borrowing
+the two native contour slices removes two pointer allocations from
+each measured two-contour region query on x86-64.
+
+Compared with `f0270ed2d`, the warmed debug summary of a square
+with one hole went from 49 requests for 4,752 bytes to 47 for
+4,736. Bounds, direct point classification, prepared classification
+and a one-point batch each saved the same 16 bytes. Separate
+square string and contour queries stayed at 21 requests for
+2,144 bytes each. The recorded values and dispatch traces matched
+under both policies.
+
+The shared-host release measurements below use alternating pairs
+pinned to a CPU per series. Positive changes indicate slower completion.
+
+| Workload | Pairs | Median time change | Median within-pair change |
+| --- | ---: | ---: | ---: |
+| 5,000 summaries of a 16-line string | 96 | +1.68% | +1.80% |
+| Same summaries, repeat | 160 | +1.51% | +1.55% |
+| Six successive extruded L cuts | 120 | +2.67% | +2.21% |
+| Same cuts, repeat | 240 | +0.81% | +1.00% |
+| Same cuts, longer repeat | 480 | +1.48% | +1.17% |
+
+The cuts kept identical certification, manifold status, counts,
+peak growth, live storage and 3,377,227 bytes in 19,300 requests.
+The development benchmark lost 1,296 bytes of text and gained
+1,280 bytes of BSS. These timings include the entire public calls.
+They do not isolate a cause or measure the size of a shipped binary.
+Recheck both slowdowns when revisiting the prepared winding index
+and batch results. Raw data and the comparison scripts are in
+`docs/evidence/2026-12-29-box-facts`.
+
 ### Cold quadratic endpoints and structural facts (29 December 2026)
 
 The [endpoint regression](rustdoc-audit.part-6.md#cold-quadratic-endpoints-and-structural-facts-29-december-2026)

@@ -1035,13 +1035,19 @@ impl CurveString2 {
         intersect_curve_strings_with_cached_aabbs(self, other, &self_boxes, &other_boxes, policy)
     }
 
-    /// Count available segment boxes and check whether their union is decided.
+    /// Count available segment boxes and test whether their union is decided.
     ///
-    /// The temporary box list grows with the segment count. Counts omit the
-    /// reasons for missing bounds. Separate scans read symbolic dependencies
-    /// and exact scalar facts, counting shared endpoints on both segments.
-    pub fn structural_facts(&self) -> crate::CurveStringFacts {
-        crate::prepared::curve_string_facts(self)
+    /// A geometric decline leaves that segment uncounted. Later segments
+    /// still contribute. Separate scans read symbolic dependencies and exact
+    /// scalar facts, counting shared endpoints on both segments.
+    ///
+    /// The temporary box row grows with the segment count. Refused storage
+    /// or exhausted work returns a classification blocker without a summary.
+    pub fn structural_facts(&self) -> crate::ExactCurveResult<crate::CurveStringFacts> {
+        crate::ExactCurveError::decided(
+            crate::CurveOperation2::Classification,
+            crate::prepared::curve_string_facts(self),
+        )
     }
 
     /// Borrow the selected outer vertex. An unchecked empty sequence has neither

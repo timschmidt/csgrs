@@ -469,10 +469,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 "boolean-native-query",
                                 "prepare",
                             );
-                            match crate::prepared::RegionQuery2::from_region_view(
-                                &region.as_view(),
-                                policy,
-                            ) {
+                            match crate::prepared::RegionQuery2::from_region(region, policy) {
                                 Classification::Decided(query) => crate::storage::share(query)
                                     .map_err(|_| UncertaintyReason::StorageUnavailable),
                                 Classification::Uncertain(reason) => Err(reason),

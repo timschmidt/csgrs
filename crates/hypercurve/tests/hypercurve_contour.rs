@@ -199,7 +199,7 @@ fn rectangle_classifies_inside_outside_and_boundary() {
 fn batched_contour_classification_matches_scalar_classification() {
     let contour = rectangle();
     let points = [p(1, 1), p(-1, 1), p(4, 2), p(0, 0), p(9, 2)];
-    let facts = hypercurve::Contour2::structural_facts(&contour);
+    let facts = hypercurve::Contour2::structural_facts(&contour).unwrap();
     assert_eq!(facts.segment_kinds, SegmentKindCounts { lines: 4, arcs: 0 });
     let batched = contour.classify_points(&points);
     assert_eq!(

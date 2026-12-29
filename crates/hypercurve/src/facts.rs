@@ -16,9 +16,9 @@
 
 use hyperreal::{Real, RealExactSetFacts, SymbolicDependencyMask, ZeroKnowledge};
 
-use crate::region::RegionView2;
+use crate::region::LineArcRegion2;
 use crate::{
-    CircularArc2, Contour2, CubicBezier2, CurveString2, LineSeg2, Point2, QuadraticBezier2,
+    CircularArc2, Contour2, CubicBezier2, LineSeg2, Point2, QuadraticBezier2,
     RationalQuadraticBezier2, Segment2,
 };
 
@@ -309,7 +309,7 @@ impl CurveStringFacts {
     }
 }
 
-/// Summary of a native region view. Both material and hole contours
+/// Summary of a native line/arc region. Both material and hole contours
 /// contribute to the scalar counts. An empty region has no decided box.
 /// Larger curve families require successful native lowering before this
 /// summary is available. This value alone carries no lowering receipt.
@@ -486,43 +486,10 @@ pub fn segment_facts(segment: &Segment2) -> Segment2Facts {
     }
 }
 
-/// Combine the source string with the box counts supplied by its query pass.
-pub(crate) fn curve_string_facts(
-    curve: &CurveString2,
-    decided_segment_box_count: usize,
-    has_decided_curve_box: bool,
-) -> CurveStringFacts {
-    segment_slice_facts(
-        curve.segments(),
-        decided_segment_box_count,
-        has_decided_curve_box,
-    )
-}
-
-/// Count a closed traversal as supplied, without repeating its first segment or checking closure.
-pub(crate) fn contour_facts(
-    contour: &Contour2,
-    decided_segment_box_count: usize,
-    has_decided_curve_box: bool,
-) -> CurveStringFacts {
-    segment_slice_facts(
-        contour.segments(),
-        decided_segment_box_count,
-        has_decided_curve_box,
-    )
-}
-
-/// Scan material then hole segments, keeping the two role counts and the supplied union-box result.
-pub(crate) fn region_view_facts(
-    region: &RegionView2<'_>,
-    has_decided_region_box: bool,
-) -> RegionFacts {
-    let contours = region
-        .material_contours()
-        .iter()
-        .chain(region.hole_contours().iter())
-        .copied();
-    let segments = contours.flat_map(Contour2::segments);
+/// Scan material then hole segments, retaining the caller’s union result.
+/// Both scalar passes borrow contours in the same order as the bounds pass.
+pub(crate) fn region_facts(region: &LineArcRegion2, has_decided_region_box: bool) -> RegionFacts {
+    let segments = region.contours().flat_map(Contour2::segments);
     let (segment_kinds, scalar_exact, symbolic_dependencies) =
         collect_segment_slice_facts(segments);
     RegionFacts {
@@ -536,7 +503,7 @@ pub(crate) fn region_view_facts(
 }
 
 /// Associate the ordered segment scan with the caller’s box evidence. The booleans do not validate the bounds.
-fn segment_slice_facts(
+pub(crate) fn segment_slice_facts(
     segments: &[Segment2],
     decided_segment_box_count: usize,
     has_decided_curve_box: bool,

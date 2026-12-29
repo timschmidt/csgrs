@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Structural facts for native paths (2026-12-29)
+
+Use `let facts = path.structural_facts()?;` for a `CurveString2` or
+`Contour2`. Both methods now return `ExactCurveResult<CurveStringFacts>`.
+`CurveRegion2::structural_facts` keeps its result type. All three report
+storage or work refusal as a blocker on `CurveOperation2::Classification`.
+Check the reason before retrying with more resources.
+
+An undecided geometric bound can still leave a successful summary
+without a complete box. A string or contour counts every available
+segment box, including those after a missing one. Use the exact query
+on the original geometry to decide containment. The summary alone
+cannot establish that a point is outside or that the region is empty.
+
 ## Selected-field certificates and residues (2026-12-29)
 
 Use `AlgebraicField::from_value(&saved)?` to reopen a certified

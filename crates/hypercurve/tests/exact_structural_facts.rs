@@ -119,7 +119,7 @@ fn curve_query_facts_summarize_segment_families_and_dependencies() {
     .unwrap();
     let curve = CurveString2::try_new(vec![line, arc]).unwrap();
 
-    let facts = hypercurve::CurveString2::structural_facts(&curve);
+    let facts = hypercurve::CurveString2::structural_facts(&curve).unwrap();
 
     assert_eq!(curve.segments().len(), 2);
     assert_eq!(facts.segment_kinds.lines, 1);

@@ -13,7 +13,7 @@ use crate::bbox::{
 use crate::events::SegmentAabbXIndex;
 use crate::facts::{CurveStringFacts, RegionFacts};
 use crate::policy::decided_after_work;
-use crate::region::RegionView2;
+use crate::region::LineArcRegion2;
 use crate::storage::workspace;
 use crate::{
     CircularArc2, Classification, Contour2, ContourPointLocation, CurveContext, CurveString2,
@@ -265,41 +265,34 @@ impl<'a> PreparedSegment2<'a> {
     }
 }
 
-/// Count available segment boxes and test whether all can form one curve box.
-pub(crate) fn curve_string_facts(curve: &CurveString2) -> CurveStringFacts {
-    let segment_boxes = observed_segment_boxes(curve.segments());
-    let curve_box = observed_union(segment_boxes.iter().map(Option::as_ref));
-    crate::facts::curve_string_facts(
-        curve,
-        segment_boxes.iter().filter(|bbox| bbox.is_some()).count(),
-        curve_box.is_some(),
-    )
+/// Collect all segment bounds before forming the union. Count later
+/// bounds even if an earlier geometric decline prevents a complete box.
+/// Refused workspace or work blocks publication of the entire summary.
+pub(crate) fn curve_string_facts(curve: &CurveString2) -> Classification<CurveStringFacts> {
+    let boxes = decided!(segment_query_bounds(curve.segments()));
+    let bounds = decided!(union_all_decided_boxes(boxes.iter().map(Option::as_ref)));
+    decided_after_work(crate::facts::segment_slice_facts(
+        curve.segments(),
+        boxes.iter().flatten().count(),
+        bounds.is_some(),
+    ))
 }
 
-/// Compute box coverage for the directed segments of the closed contour.
-pub(crate) fn contour_facts(contour: &Contour2) -> CurveStringFacts {
-    let segment_boxes = observed_segment_boxes(contour.segments());
-    let contour_box = observed_union(segment_boxes.iter().map(Option::as_ref));
-    crate::facts::contour_facts(
-        contour,
-        segment_boxes.iter().filter(|bbox| bbox.is_some()).count(),
-        contour_box.is_some(),
-    )
-}
-
-/// Check whether nested segment and contour unions yield a complete region box, then collect role and segment counts.
-pub(crate) fn region_view_facts(region: &RegionView2<'_>) -> RegionFacts {
-    let contour_boxes = region
-        .material_contours()
-        .iter()
-        .chain(region.hole_contours().iter())
-        .map(|contour| {
-            let segment_boxes = observed_segment_boxes(contour.segments());
-            observed_union(segment_boxes.iter().map(Option::as_ref))
-        })
-        .collect::<Vec<_>>();
-    let has_decided_region_box = observed_union(contour_boxes.iter().map(Option::as_ref)).is_some();
-    crate::facts::region_view_facts(region, has_decided_region_box)
+/// Form each contour box from its segment row before combining contours.
+/// Keep at most one segment row alongside the contour row. An unavailable
+/// geometric bound disables the union. Resource failure drops both rows.
+pub(crate) fn region_facts(region: &LineArcRegion2) -> Classification<RegionFacts> {
+    decided!(decided_after_work(()));
+    let count = region.material_contours().len() + region.hole_contours().len();
+    let mut contours = decided!(workspace(count));
+    for contour in region.contours() {
+        let boxes = decided!(segment_query_bounds(contour.segments()));
+        contours.push(decided!(union_all_decided_boxes(
+            boxes.iter().map(Option::as_ref)
+        )));
+    }
+    let bounds = decided!(union_all_decided_boxes(contours.iter().map(Option::as_ref)));
+    decided_after_work(crate::facts::region_facts(region, bounds.is_some()))
 }
 
 /// A borrowed contour with cached contour and segment bounding boxes.
@@ -439,7 +432,7 @@ impl<'a> ContourQuery2<'a> {
     }
 }
 
-/// A borrowed region view with cached contour and region bounding boxes.
+/// Cached contour and region bounds borrowing the native contour slices.
 ///
 /// Each contour keeps its role and its own boundary and winding predicates.
 /// A point outside the combined box has depth zero. An undecided geometric
@@ -457,11 +450,8 @@ pub(crate) struct RegionQuery2<'a> {
 impl<'a> RegionQuery2<'a> {
     /// Prepare every contour in role order and combine available boxes into a region bound.
     /// A refusal in either role or in the combined bound discards the entire prefix.
-    pub fn from_region_view(
-        region: &RegionView2<'a>,
-        policy: &CurveContext,
-    ) -> Classification<Self> {
-        let prepare = |contours: &[&'a Contour2]| {
+    pub fn from_region(region: &'a LineArcRegion2, policy: &CurveContext) -> Classification<Self> {
+        let prepare = |contours: &'a [Contour2]| {
             let mut result = decided!(workspace(contours.len()));
             for contour in contours {
                 result.push(decided!(ContourQuery2::from_contour(contour, policy)));
@@ -535,26 +525,6 @@ impl<'a> RegionQuery2<'a> {
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
             }
         })
-    }
-}
-
-/// Diagnostic facts count each successfully observed enclosure independently.
-/// These partial observations never supply predicates or query caches.
-fn observed_segment_boxes(segments: &[Segment2]) -> Vec<Option<Aabb2>> {
-    segments
-        .iter()
-        .map(|segment| match Aabb2::from_segment(segment) {
-            Ok(Classification::Decided(bbox)) => Some(bbox),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Report only complete unions to the infallible coverage counters.
-fn observed_union<'a>(boxes: impl Iterator<Item = Option<&'a Aabb2>>) -> Option<Aabb2> {
-    match union_all_decided_boxes(boxes) {
-        Classification::Decided(bbox) => bbox,
-        Classification::Uncertain(_) => None,
     }
 }
 
@@ -1144,3 +1114,6 @@ mod depth_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod summary_tests;

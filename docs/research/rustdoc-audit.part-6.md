@@ -1557,3 +1557,111 @@ five passes) agree. No new upstream finding or fresh C++ run.
 Local evidence branch `rustdoc-cold-tangents-20261229` at
 `858c94fa338425040bfd42df062014225a18d62c` retains `docs/evidence/2026-12-29-cold-tangents`
 (151 files, 1,094,055 bytes, digest `f063d755a7309b30e86d032c04756249c96ebcc51035a62d77284c3e386505f6`).
+
+## Native summary refusals and contour borrowing (29 December 2026)
+
+Checked `f0270ed2d6d8c3cfa3e9981398047443584c3811` for P6,
+P8–P11, P12–P20 and P35–P37. Hypercurve owns the native line
+and arc bounds used to summarize a path, contour or regularized
+region with material and hole roles. These summaries describe
+the stored segments. They do not validate connections, decide
+point inclusion or certify that a region is empty.
+
+### Refusal and ordinary missing bounds
+
+Reproduced all four [square failures](#cold-quadratic-endpoints-and-structural-facts-29-december-2026).
+The first two aborted on 64-byte segment rows, the third on a
+16-byte contour row and the fourth on an eight-byte list of
+contour references. Prior work denial produced zero available
+boxes on both the string and the contour. The native region
+reported no whole box. A separate test refused point owners in a
+square with a hole. The public region API still returned success
+after refusal, even at the last corner of the final union.
+
+The [migration](../MIGRATIONS.md#structural-facts-for-native-paths-2026-12-29)
+makes the string and contour methods return
+`ExactCurveResult<CurveStringFacts>`. The contour delegates to
+its stored string. Reused the checked segment row and box union
+from prepared classification. Segment bounds precede unions,
+each contour precedes the next and material precedes holes.
+A geometric decline can leave a missing entry. A later decided
+box still counts and a later resource failure still blocks the
+operation. Work is checked on entry and before publication.
+The public region API keeps its existing result type and
+policy route. Empty regions can succeed without a box.
+
+All callers of the internal `RegionView2` borrowed both role
+slices from one `LineArcRegion2`. Removed the reference lists
+and the view. Native bounds, direct point queries, prepared
+batch classification and Boolean location use the same slices.
+The summary still needs the contour row and one segment row at
+a time. Scalar storage and total cancellation latency during
+the dependency and exact-set scans remain separate concerns.
+
+### Regression evidence and open work
+
+`square_summaries` refuses the segment row and twenty corner
+owners for each path API. `perforated_summary` checks all 44
+owners, contour and segment reservations, interrupted work,
+cancellation accounting and retry under both policies.
+`partial_geometry_only` exercises an arc cardinal point and
+an unresolved trigonometric zero followed by a decided line.
+`borrowed_contours` checks the removed pointer layout, a
+refused contour row and empty-region work denial.
+`native_summary_dispatch` pins scalar scans, region bounds and
+direct and prepared point containment. All sixteen successful
+snapshots and their traces matched the parent. See the
+[measurements](feature-tradeoffs.md#native-summary-refusal-and-region-borrowing-29-december-2026)
+for two fewer allocations in the two-contour queries and the
+slower line and successive-operation samples.
+
+The separate `batches.log` witness uses 37 copies of (1,1) in
+the square [0,2]². Refusing the 74-byte classification row
+aborted both public point batches. This happened on ordinary
+success and when preparing a repeated error after segment row
+refusal. The contour also aborted on its 1,480-byte public
+result row. No separate 37-byte region output request occurred
+on this build. The batch output problem remains open.
+
+### Review and qualification
+
+Reviewed all of `crates/hypercurve/src/region.rs` and
+`crates/hypercurve/src/prepared/summary_tests.rs`. Rechecked the
+changed scans and bounds in `crates/hypercurve/src/facts.rs`,
+`crates/hypercurve/src/bbox.rs` and `crates/hypercurve/src/prepared.rs`,
+the summary and batch consumers in `crates/hypercurve/src/curve_string.rs`,
+`crates/hypercurve/src/contour.rs`, `crates/hypercurve/src/bezier_region.rs`
+and `crates/hypercurve/src/curve_region_boolean/fragment_location.rs`.
+Updated and exercised all four affected calls in
+`crates/hypercurve/tests/exact_structural_facts.rs`,
+`crates/hypercurve/tests/hypercurve_curve_string.rs` and
+`crates/hypercurve/tests/hypercurve_contour.rs`.
+
+Formatting, all-feature all-target Hypercurve Clippy, 92
+all-feature and 88 default focused unit cases passed. WASI
+Preview 1 passed the same 91 applicable cases, excluding only
+the 64-bit signed depth test. Twelve release targets passed
+213 and 190 cases respectively. The default SVG region replay
+target ran zero tests. Three downstream SVG replays and two
+csgrs storage cases passed. Full CI was waived for this session.
+
+Public and private Rustdoc builds, fields, links, derived members,
+42 doctests and expanded test membership (3,635 all features,
+3,532 default) passed. Checked all three rendered signatures.
+Hidden-item checks reported only generated
+`Eq::assert_fields_are_eq` entries. Verified the companion pages
+for 45 all-feature, 40 default and 40 dispatch entries.
+The source scan found 102,757 literal docs in 104,579 declarations,
+1,819 inner module docs and three README inclusions. Verified
+1,274 block-local declarations, 115 review digests, 4,938 local
+interval candidates and 3,526 external or historical records.
+These checks leave the broader semantic audit open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived C++ probes at `e9b4e4af`. The 20 IDs, 40 failed
+checks, four controls and separate R7 results (three failures,
+five passes) agree. No new upstream finding or fresh C++ run.
+
+Local evidence branch `rustdoc-box-facts-20261229` at
+`9334bf5fd240aad94fc814270a5fbbc2c3c48e01` retains `docs/evidence/2026-12-29-box-facts`
+(127 files, 662,425 bytes, digest `071284e22f12eed7032ab178273528135d98dbfc7394556e13bb6ca7414122e8`).

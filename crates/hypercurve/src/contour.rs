@@ -642,10 +642,12 @@ impl Contour2 {
             .collect()
     }
 
-    /// Count the available bounds for this contour. A missing enclosure
-    /// lowers the coverage count without deciding any geometric query.
-    pub fn structural_facts(&self) -> crate::CurveStringFacts {
-        crate::prepared::contour_facts(self)
+    /// Summarize each stored segment once per traversal, including the
+    /// closing segment. As for [`CurveString2::structural_facts`], unavailable
+    /// geometric bounds lower coverage. Work or storage refusal blocks the
+    /// entire query before any partial count can escape.
+    pub fn structural_facts(&self) -> crate::ExactCurveResult<crate::CurveStringFacts> {
+        self.curve_string().structural_facts()
     }
 
     /// Returns true when the point lies on any segment of the contour.

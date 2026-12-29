@@ -66207,6 +66207,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Endpoint refusal, structural snapshots and diagnostic box failures](rustdoc-audit.part-6.md#cold-quadratic-endpoints-and-structural-facts-29-december-2026)
 
+## Native summary refusals and contour borrowing (29 December 2026)
+
+[Structural coverage, borrowing and batch output failures](rustdoc-audit.part-6.md#native-summary-refusals-and-contour-borrowing-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66838,9 +66842,8 @@ sorting callbacks for partial comparisons, including those in
 storage in `crates/hypercurve/src/prepared.rs` and cancellation latency
 in long sweeps. Audit long-loop cancellation
 latency in `crates/hypercurve/src/self_intersect.rs`, the large string
-schedule in `crates/hypercurve/src/curve_string.rs`, borrowed role lists
-in `crates/hypercurve/src/region.rs` and output vectors on public batch
-paths. Review selected chord and
+schedule in `crates/hypercurve/src/curve_string.rs` and output vectors
+on public batch paths. Review selected chord and
 semicircle bounds internally, particularly corner construction and
 policy changes. Check mixed-net cancellation during control projection
 and the remaining affine weight composition and source allocations.
@@ -66950,12 +66953,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow the [square summary refusals](#cold-quadratic-endpoints-and-structural-facts-29-december-2026)
-in `crates/hypercurve/src/prepared.rs` through curve strings,
-contours and region views, including the borrowed contour list
-and prior work denial in `lostwork.log`. Preserve the order of segment bounds
-and unions and the distinction between unavailable geometry and
-resource errors. Recheck the cost of 16-line summaries.
+Follow the [batch allocation failures](#native-summary-refusals-and-contour-borrowing-29-december-2026)
+in `crates/hypercurve/src/contour.rs` and
+`crates/hypercurve/src/bezier_region.rs`. Use `batches.log` and
+`batch-callers.txt` to distinguish output denial, shared preparation
+failure and independent point errors. Preserve input order, empty
+batch semantics, policy qualification and retry. Recheck the cost
+of 16-line summaries and successive extruded L cuts.
 Check the cost of the original curve and parameter clones in
 `retained_algebraic_derivative_source`, native point construction
 and `negated_retained_expression` separately.

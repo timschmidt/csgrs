@@ -5981,10 +5981,7 @@ impl CurveRegion2 {
             {
                 match optional_query_evidence(self.native_line_arc_region(attempt)?) {
                     Classification::Decided(Some(region)) => {
-                        match crate::prepared::RegionQuery2::from_region_view(
-                            &region.as_view(),
-                            attempt,
-                        ) {
+                        match crate::prepared::RegionQuery2::from_region(region, attempt) {
                             Classification::Decided(query) => Some(query),
                             Classification::Uncertain(reason) => {
                                 return Ok(vec![Classification::Uncertain(reason); points.len()]);
@@ -6059,7 +6056,9 @@ impl CurveRegion2 {
     ///
     /// Higher-order retained carriers remain explicitly unsupported because
     /// [`crate::RegionFacts`] describes native segment-family facts and must not
-    /// silently flatten a curved boundary.
+    /// silently flatten a curved boundary. An empty native region has no
+    /// box. Missing geometric bounds clear the box flag. Work or storage
+    /// refusal blocks the query, including during contour and region unions.
     pub fn structural_facts(&self) -> crate::ExactCurveResult<crate::RegionFacts> {
         crate::ExactCurveError::principal_query(
             crate::CurveOperation2::Classification,
@@ -6074,9 +6073,7 @@ impl CurveRegion2 {
     ) -> CurveResult<CurveOutcome<Classification<crate::RegionFacts>>> {
         resolve_certified_operation(policy, |attempt| {
             Ok(match self.native_line_arc_region(attempt)? {
-                Classification::Decided(native) => {
-                    Classification::Decided(native.structural_facts())
-                }
+                Classification::Decided(native) => native.structural_facts(),
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
             })
         })
