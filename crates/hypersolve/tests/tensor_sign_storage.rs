@@ -2392,10 +2392,20 @@ fn ratio_relation_sturm_derivative() {
             AlgebraicFiberRootCountStatus::StorageUnavailable
         );
         assert_eq!(refused.distinct_root_count, None);
+        // The final Sturm row is constant. Refuse its numerator
+        // at the upper endpoint after evaluating the lower endpoint.
+        let stopped = refuse_final_row::<Real, _>(1, count);
+        assert_eq!(
+            stopped.status,
+            AlgebraicFiberRootCountStatus::StorageUnavailable
+        );
+        assert_eq!(stopped.distinct_root_count, None);
         let retry = count();
         assert_eq!(retry.status, AlgebraicFiberRootCountStatus::Counted);
         assert_eq!(retry.distinct_root_count, Some(2));
         assert_eq!(retry.certainty, hyperlimit::Certainty::Exact);
+        #[cfg(feature = "dispatch-trace")]
+        check_quotient_dispatch(count, 2, 54, 3);
     }
 }
 

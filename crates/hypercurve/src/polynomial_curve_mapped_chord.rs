@@ -45,20 +45,17 @@ struct Coefficients<'a> {
     /// Point that supplies the field for lifting real constants.
     origin: &'a CurvePoint2,
 }
-impl hypersolve::ordered_field_resultant::ResultantField<Form> for Coefficients<'_> {
-    /// Copy both original grids and retain the shared operand graph.
-    /// A refused nested row keeps its construction diagnostic.
-    fn copy_coefficient(&mut self, value: &Form) -> ExactCurveResult<Form> {
-        value.try_clone()
-    }
-}
-
 impl hypersolve::OrderedFieldPolynomialContext<Form> for Coefficients<'_> {
     /// Propagate geometry, field and resource failures through elimination.
     type Error = ExactCurveError;
     /// Attribute a refused workspace to the mapped chord operation.
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         blocked(UncertaintyReason::StorageUnavailable)
+    }
+    /// Copy both original grids and retain the shared operand graph.
+    /// A refused nested row keeps its construction diagnostic.
+    fn copy_coefficient(&mut self, value: &Form) -> ExactCurveResult<Form> {
+        value.try_clone()
     }
     /// Lift a real value to a constant query in the selected field.
     fn constant(&mut self, value: &Real) -> ExactCurveResult<Form> {

@@ -11,21 +11,6 @@ use crate::bareiss::{DeterminantArithmetic, pivot_free_determinant_with};
 use crate::integer_interpolation::array_row;
 use crate::{CurveResultantParameter, OrderedFieldPolynomialContext};
 
-/// An ordered coefficient field that can retain exact values during elimination.
-///
-/// Polynomial tails, repeated matrix entries and formal perturbations may
-/// need independent storage for a value. Copying must preserve the original
-/// selection, scale and denominator guards without arithmetic, validation
-/// or new sign decisions. A copy consumes no coefficient operation.
-///
-/// Shared immutable handles can be cloned directly. For an owned coefficient
-/// with nested buffers, propagate reservation failures through the field
-/// error before publishing the copy.
-pub trait ResultantField<C>: OrderedFieldPolynomialContext<C> {
-    /// Retain one coefficient or return the field's error for the failed copy.
-    fn copy_coefficient(&mut self, value: &C) -> std::result::Result<C, Self::Error>;
-}
-
 /// Failure before a complete exact elimination polynomial is available.
 #[derive(Debug)]
 pub enum OrderedFieldResultantError<E> {
@@ -68,7 +53,7 @@ fn reserve<T, E>(size: usize) -> Result<Vec<T>, E> {
 
 /// Retain a complete ascending row without invoking polynomial arithmetic.
 /// Check the work scope between entries even when copying shared handles.
-fn copy_polynomial<C, F: ResultantField<C>>(
+fn copy_polynomial<C, F: OrderedFieldPolynomialContext<C>>(
     values: &[C],
     field: &mut F,
 ) -> Result<Vec<C>, F::Error> {
@@ -86,7 +71,10 @@ fn copy_polynomial<C, F: ResultantField<C>>(
 }
 
 /// Remove trailing coefficients whose exact sign is zero. A failed sign decision stops the scan.
-fn trim<C, F: ResultantField<C>>(values: &mut Vec<C>, field: &mut F) -> Result<(), F::Error> {
+fn trim<C, F: OrderedFieldPolynomialContext<C>>(
+    values: &mut Vec<C>,
+    field: &mut F,
+) -> Result<(), F::Error> {
     while let Some(value) = values.last() {
         check()?;
         if field
@@ -102,7 +90,7 @@ fn trim<C, F: ResultantField<C>>(values: &mut Vec<C>, field: &mut F) -> Result<(
 }
 
 /// Ascending eliminated powers, whose entries are retained-axis polynomials.
-fn oriented<C: Clone, F: ResultantField<C>>(
+fn oriented<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     input: &[Vec<C>],
     retained: CurveResultantParameter,
     field: &mut F,
@@ -157,7 +145,9 @@ struct PolynomialArithmetic<'a, F>(
     /// The same base-field authority validates coefficients and performs arithmetic throughout elimination.
     &'a mut F,
 );
-impl<C: Clone, F: ResultantField<C>> DeterminantArithmetic<Vec<C>> for PolynomialArithmetic<'_, F> {
+impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>>
+    for PolynomialArithmetic<'_, F>
+{
     /// Propagate coefficient, checked storage and shared work failures through the determinant.
     type Error = OrderedFieldResultantError<F::Error>;
     /// Embed a scalar as a constant polynomial, using the empty representation for known zero.
@@ -245,7 +235,7 @@ impl<C: Clone, F: ResultantField<C>> DeterminantArithmetic<Vec<C>> for Polynomia
     }
 }
 
-impl<C: Clone, F: ResultantField<C>> crate::resultant::BezoutArithmetic<Vec<C>>
+impl<C: Clone, F: OrderedFieldPolynomialContext<C>> crate::resultant::BezoutArithmetic<Vec<C>>
     for PolynomialArithmetic<'_, F>
 {
     /// Form the Bézout entry difference by adding the negative of the second polynomial.
@@ -280,7 +270,7 @@ impl<F> PolynomialArithmetic<'_, F> {
         denominator: Vec<C>,
     ) -> Result<Vec<C>, F::Error>
     where
-        F: ResultantField<C>,
+        F: OrderedFieldPolynomialContext<C>,
     {
         let mut sum = coefficients.pop().expect("nonzero polynomial");
         let mut weight = self.constant(&Real::one())?;
@@ -299,7 +289,7 @@ impl<F> PolynomialArithmetic<'_, F> {
         mut exponent: usize,
     ) -> Result<Vec<C>, F::Error>
     where
-        F: ResultantField<C>,
+        F: OrderedFieldPolynomialContext<C>,
     {
         let mut product = self.constant(&Real::one())?;
         while exponent != 0 {
@@ -334,9 +324,9 @@ impl<F> PolynomialArithmetic<'_, F> {
 /// polynomial operations and multiplication rows, including coefficient scans.
 /// This does not bound one field operation, coefficient growth, total work,
 /// heap, or elapsed time. The solver reserves its rows before filling them.
-/// Nested coefficient storage belongs to [`ResultantField::copy_coefficient`].
+/// Nested coefficient storage belongs to [`OrderedFieldPolynomialContext::copy_coefficient`].
 /// A reported failure discards the entire polynomial.
-pub fn ordered_field_resultant_bivariate<C: Clone, F: ResultantField<C>>(
+pub fn ordered_field_resultant_bivariate<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     first: &[Vec<C>],
     second: &[Vec<C>],
     retained: CurveResultantParameter,

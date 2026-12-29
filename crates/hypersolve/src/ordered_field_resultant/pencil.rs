@@ -2,8 +2,8 @@
 use super::bounded::Counted;
 use super::{
     BoundedOrderedFieldResultantError as Error, OrderedFieldResultantConfig,
-    OrderedFieldResultantError as ArithmeticError, PolynomialArithmetic, ResultantField, check,
-    copy_polynomial, reserve, resultant_bivariate_ordered_field, trim,
+    OrderedFieldResultantError as ArithmeticError, PolynomialArithmetic, check, copy_polynomial,
+    reserve, resultant_bivariate_ordered_field, trim,
 };
 use crate::OrderedFieldPolynomialContext;
 use crate::bareiss::DeterminantArithmetic;
@@ -29,7 +29,7 @@ struct PolynomialField<'a, F>(
     /// Base field that performs and accounts for operations on coefficients of z.
     &'a mut F,
 );
-impl<C: Clone, F: ResultantField<C>> OrderedFieldPolynomialContext<Vec<C>>
+impl<C: Clone, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<Vec<C>>
     for PolynomialField<'_, F>
 {
     /// Wrap a base-field failure or an arithmetic storage or work-scope failure.
@@ -37,6 +37,10 @@ impl<C: Clone, F: ResultantField<C>> OrderedFieldPolynomialContext<Vec<C>>
     /// A denied workspace consumes no coefficient operation.
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         Self::Error::StorageUnavailable
+    }
+    /// Retain every stored power of z without trimming or charging a field operation.
+    fn copy_coefficient(&mut self, value: &Vec<C>) -> Result<Vec<C>, Self::Error> {
+        copy_polynomial(value, self.0)
     }
     /// Represent a known zero by the empty polynomial. Lift other scalars through the base context.
     fn constant(&mut self, value: &Real) -> Result<Vec<C>, Self::Error> {
@@ -85,13 +89,6 @@ impl<C: Clone, F: ResultantField<C>> OrderedFieldPolynomialContext<Vec<C>>
     }
 }
 
-impl<C: Clone, F: ResultantField<C>> ResultantField<Vec<C>> for PolynomialField<'_, F> {
-    /// Retain every stored power of z without trimming or charging a field operation.
-    fn copy_coefficient(&mut self, value: &Vec<C>) -> Result<Vec<C>, Self::Error> {
-        copy_polynomial(value, self.0)
-    }
-}
-
 /// Unwrap a counted field error and preserve storage or work-scope failures from polynomial arithmetic.
 fn arithmetic_error<E>(error: ArithmeticError<Error<E>>) -> Error<E> {
     match error {
@@ -136,7 +133,10 @@ fn nested_error<E>(error: Error<ArithmeticError<Error<E>>>) -> Error<E> {
 /// charge arithmetic. The original matrix admission limit
 /// applies. Neither limit bounds coefficient growth, total work, heap, or one
 /// caller-field operation; cancellation has the shared engine's contract.
-pub fn resultant_bivariate_perturbation_ordered_field<C: Clone, F: ResultantField<C>>(
+pub fn resultant_bivariate_perturbation_ordered_field<
+    C: Clone,
+    F: OrderedFieldPolynomialContext<C>,
+>(
     first: &[Vec<C>],
     second: &[Vec<C>],
     config: OrderedFieldResultantConfig,

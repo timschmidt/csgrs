@@ -7,7 +7,7 @@ pub(crate) struct PreparedSturmChain<C> {
     polynomials: Vec<Vec<C>>,
 }
 
-impl<C: Clone> PreparedSturmChain<C> {
+impl<C> PreparedSturmChain<C> {
     /// Prepares a chain after removing leading zeros. A nonzero constant needs one entry.
     /// An empty or zero equation, or a declined remainder sequence, returns `None`.
     /// Storage failure while preparing or retaining any row returns the
@@ -16,7 +16,7 @@ impl<C: Clone> PreparedSturmChain<C> {
         defining: &[C],
         field: &mut F,
     ) -> Result<Option<Self>, F::Error> {
-        let mut first = copy_row(defining).map_err(F::storage_error)?;
+        let mut first = copy_field_row(defining, field)?;
         field.normalize_positive_scale(&mut first)?;
         trim_polynomial(&mut first, field)?;
         let Some(leading) = first.last() else {
@@ -33,11 +33,11 @@ impl<C: Clone> PreparedSturmChain<C> {
         let second = field_derivative(&first, field)?;
         let budget = RemainderBudget::new(field.remainder_elimination_budget());
         let mut polynomials =
-            array_row([copy_row(&first).map_err(F::storage_error)?]).map_err(F::storage_error)?;
+            array_row([copy_field_row(&first, field)?]).map_err(F::storage_error)?;
         Ok(
-            visit_signed_remainders(first, second, budget, field, |polynomial, _| {
+            visit_signed_remainders(first, second, budget, field, |polynomial, field| {
                 polynomials.try_reserve(1).map_err(F::storage_error)?;
-                polynomials.push(copy_row(polynomial).map_err(F::storage_error)?);
+                polynomials.push(copy_field_row(polynomial, field)?);
                 Ok(())
             })?
             .map(|()| Self { polynomials }),

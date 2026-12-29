@@ -13,6 +13,10 @@ use std::{cell::Cell, cmp::Ordering};
 /// Exact real arithmetic with observable chain preparations and controllable sign callbacks.
 #[derive(Default)]
 struct Field {
+    /// Retentions attempted in this proof, including a refused copy.
+    copies: usize,
+    /// One-based copy to refuse independently of arithmetic or sign work.
+    refuse_copy: Option<usize>,
     /// Number of requests for a remainder-chain budget.
     preparations: Cell<usize>,
     /// Maximum eliminations for each requested chain.
@@ -23,10 +27,18 @@ struct Field {
     cancel_on_sign: Option<CancellationToken>,
 }
 impl OrderedFieldPolynomialContext<Real> for Field {
-    /// Represents an undecided scalar comparison.
+    /// Represents a declined comparison or unavailable storage.
     type Error = ();
     /// The fixture has a single failure outcome for uncompleted arithmetic.
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+    /// Retain the represented coefficient without invoking field arithmetic.
+    fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
+        self.copies += 1;
+        if self.refuse_copy == Some(self.copies) {
+            return Err(());
+        }
+        Ok(value.clone())
+    }
     /// Copies a represented real into the test field.
     fn constant(&mut self, x: &Real) -> Result<Real, ()> {
         Ok(x.clone())
@@ -406,5 +418,122 @@ fn ordered_field_partition_dispatch() {
         );
         assert_eq!(trace.path_count("real", "mul", "exact-rational"), products);
         assert_eq!(trace.path_count("real", "div", "same-class"), divisions);
+    }
+}
+
+/// Reject each retention on a successful path separately. Even a late
+/// refusal must reach the caller and leave the field reusable.
+fn refuse_each_copy<T: std::fmt::Debug + PartialEq>(
+    run: impl Fn(&mut Field) -> Result<T, ()>,
+) -> T {
+    let mut field = Field::default();
+    let expected = run(&mut field).unwrap();
+    let count = field.copies;
+    assert!(count > 0);
+    for index in 1..=count {
+        field.copies = 0;
+        field.refuse_copy = Some(index);
+        assert_eq!(run(&mut field), Err(()), "copy {index}/{count}");
+        assert_eq!(field.copies, index);
+        field.refuse_copy = None;
+        field.copies = 0;
+        assert_eq!(run(&mut field).unwrap(), expected);
+        assert_eq!(field.copies, count);
+    }
+    expected
+}
+
+/// Exercise both pseudo-division schedules, including a negative leading
+/// coefficient, and the initial coefficient of synthetic division.
+#[test]
+fn quotient_and_remainder_copy_failures() {
+    use hypersolve::{
+        ordered_field_polynomial_gcd as gcd, ordered_field_polynomial_linear_quotient as divide,
+        ordered_field_polynomial_sign_remainder as reduce,
+    };
+    let linear = polynomial(&[-3, 1]);
+    let quadratic = polynomial(&[2, -3, 1]);
+    assert_eq!(
+        refuse_each_copy(|f| divide(&linear, &3.into(), f)),
+        polynomial(&[1])
+    );
+    // The modulus has roots 1 and 2. At either root x² equals 3x−2
+    // and x⁵ equals 31x−30. Both leading signs have absolute value 1.
+    for modulus in [&quadratic, &polynomial(&[-2, 3, -1])] {
+        for (power, expected) in [(2, [-2, 3]), (5, [-30, 31])] {
+            let mut input = vec![Real::zero(); power + 1];
+            input[power] = Real::one();
+            assert_eq!(
+                refuse_each_copy(|f| reduce(&input, modulus, f)),
+                Some(polynomial(&expected))
+            );
+        }
+    }
+    assert_eq!(
+        refuse_each_copy(|f| gcd(&quadratic, &linear, f)),
+        polynomial(&[1])
+    );
+}
+
+/// The selected positive root of x²−2 strictly exceeds one. Losing
+/// any part of its derivative product or endpoint evaluation must
+/// yield an error even when a sign or zero would otherwise be proved.
+#[test]
+fn selected_sign_copy_failures() {
+    use hypersolve::{
+        IsolatedRootInterval, ordered_field_count_roots_between_values as count,
+        ordered_field_sign_at_selected_root as sign,
+        ordered_field_vanishes_at_selected_root as vanishes,
+    };
+    let equation = polynomial(&[-2, 0, 1]);
+    let predicate = polynomial(&[-1, 1]);
+    let interval = IsolatedRootInterval {
+        lower: Real::one(),
+        upper: 2.into(),
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    assert_eq!(
+        refuse_each_copy(|f| count(&equation, &interval.lower, &interval.upper, f)),
+        Some(1)
+    );
+    assert_eq!(
+        refuse_each_copy(|f| sign(&equation, &predicate, &interval, f)),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        refuse_each_copy(|f| vanishes(&equation, &equation, &interval, f)),
+        Some(true)
+    );
+}
+
+/// The endpoint zero survives a restart to separate the other two
+/// roots. Neither a partial partition nor a fallback status may mask
+/// refusal in a Bernstein tableau or prepared Sturm chain.
+#[test]
+fn isolation_copy_failures() {
+    let input = polynomial(&[0, 3, -16, 16]);
+    for complete in [false, true] {
+        let report = refuse_each_copy(|field| {
+            if complete {
+                isolate(input.clone(), &Real::zero(), &Real::one(), 4, field)
+            } else {
+                bernstein(
+                    input.clone(),
+                    &Real::zero(),
+                    &Real::one(),
+                    Default::default(),
+                    field,
+                )
+            }
+        });
+        assert_eq!(report.status, Status::Isolated);
+        assert_eq!(report.intervals.len(), 3);
+        for (root, n) in report.intervals.iter().zip([0, 1, 3]) {
+            let x = (Real::from(n) / Real::from(4)).unwrap();
+            assert_eq!(root.distinct_root_count, 1);
+            assert!(root.lower <= x && x <= root.upper);
+            assert_eq!(evaluate(&input, &x), Real::zero());
+        }
     }
 }

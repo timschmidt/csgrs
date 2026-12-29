@@ -284,8 +284,6 @@ fn mapped_common_level_retry() {
 /// adding z to the second equation is exactly z.
 #[test]
 fn mapped_perturbation_copies() {
-    use hypersolve::ordered_field_resultant::ResultantField;
-
     let origin = cube_root_half_point();
     let coefficient = origin
         .rational_form(p(&[&[0, 1], &[0, 2]]), p(&[&[1], &[2]]))

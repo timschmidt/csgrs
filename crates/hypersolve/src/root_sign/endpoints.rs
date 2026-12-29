@@ -16,7 +16,7 @@ pub(super) enum FieldEndpoint<'a, C> {
     ),
 }
 
-impl<C: Clone> FieldEndpoint<'_, C> {
+impl<C> FieldEndpoint<'_, C> {
     /// Return the sign at this endpoint, propagating the first field operation error.
     pub(super) fn sign_at<F: OrderedFieldPolynomialContext<C>>(
         &self,
@@ -32,9 +32,9 @@ impl<C: Clone> FieldEndpoint<'_, C> {
 
 /// Signs an ascending-coefficient polynomial at a retained field value.
 /// The context owns coefficient/argument compatibility and exact sign decisions.
-/// An empty polynomial returns zero without consulting the context. A constant
-/// needs only its own sign. Higher powers evaluate by Horner steps in the field.
-pub fn ordered_field_polynomial_sign_at_value<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+/// Empty input returns zero directly. Otherwise retain the leading coefficient,
+/// apply one Horner step per lower power and sign the result. Copy errors propagate.
+pub fn ordered_field_polynomial_sign_at_value<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     point: &C,
     field: &mut F,
@@ -42,7 +42,7 @@ pub fn ordered_field_polynomial_sign_at_value<C: Clone, F: OrderedFieldPolynomia
     let Some((leading, remaining)) = polynomial.split_last() else {
         return Ok(Ordering::Equal);
     };
-    let mut value = leading.clone();
+    let mut value = field.copy_coefficient(leading)?;
     for coefficient in remaining.iter().rev() {
         value = field.multiply(&value, point)?;
         value = field.add(&value, coefficient)?;
@@ -57,8 +57,8 @@ pub fn ordered_field_polynomial_sign_at_value<C: Clone, F: OrderedFieldPolynomia
 /// bounded-remainder refusal are identical to [`ordered_field_count_roots`].
 /// Reversed/zero-width intervals, endpoint roots, the zero polynomial and an
 /// unavailable bounded chain return `None`. Nonzero constants return `Some(0)`.
-/// Field incompatibility and undecided signs retain the context's error type.
-pub fn ordered_field_count_roots_between_values<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+/// Incompatible fields, undecided signs and failed copies retain the context error.
+pub fn ordered_field_count_roots_between_values<C, F: OrderedFieldPolynomialContext<C>>(
     defining: &[C],
     lower: &C,
     upper: &C,

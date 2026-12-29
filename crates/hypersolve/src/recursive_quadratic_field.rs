@@ -3095,19 +3095,6 @@ impl<C: SelectedAlgebraContext> RecursiveQuadraticOrderedFieldContext<C> {
     }
 }
 
-impl<C: SelectedAlgebraContext>
-    crate::ordered_field_resultant::ResultantField<RecursiveQuadraticValue>
-    for RecursiveQuadraticOrderedFieldContext<C>
-{
-    /// Retain the shared value and its defining field without copying coordinates.
-    fn copy_coefficient(
-        &mut self,
-        value: &RecursiveQuadraticValue,
-    ) -> Result<RecursiveQuadraticValue, Self::Error> {
-        Ok(value.clone())
-    }
-}
-
 impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadraticValue>
     for RecursiveQuadraticOrderedFieldContext<C>
 {
@@ -3116,6 +3103,13 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
     /// Terminate the selected proof if the polynomial workspace cannot be reserved.
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         Self::Error::Uncertain(UncertaintyReason::StorageUnavailable)
+    }
+    /// Retain the shared value and its defining field without copying coordinates.
+    fn copy_coefficient(
+        &mut self,
+        value: &RecursiveQuadraticValue,
+    ) -> Result<RecursiveQuadraticValue, Self::Error> {
+        Ok(value.clone())
     }
 
     /// Embed a scalar in the context tower and preserve arithmetic failures.

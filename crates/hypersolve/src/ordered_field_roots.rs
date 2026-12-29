@@ -18,7 +18,7 @@ use std::cmp::Ordering;
 use hyperreal::Real;
 
 use crate::integer_interpolation::{array_row, reserved_row};
-use crate::root_isolation::{IsolatedRootInterval, copy_row};
+use crate::root_isolation::IsolatedRootInterval;
 
 /// Arithmetic and sign authority for one exact ordered coefficient field.
 ///
@@ -35,8 +35,16 @@ pub trait OrderedFieldPolynomialContext<C> {
     /// justify a sign, a partial result or a retry on a fallback route.
     /// This conversion must not allocate or charge a field operation.
     /// It covers the solver's own rows and stacks. Allocations within
-    /// coefficient cloning and arithmetic remain the field's responsibility.
+    /// coefficient retention and arithmetic remain the field's responsibility.
     fn storage_error(error: std::collections::TryReserveError) -> Self::Error;
+
+    /// Retain one coefficient with its exact selection, scale and denominator guards.
+    ///
+    /// Root isolation, signed remainder chains and elimination may need a
+    /// second owner. Share immutable handles or reserve each owned buffer
+    /// fallibly and propagate refusal through the field error. This step
+    /// performs no validation, sign decision or charged arithmetic.
+    fn copy_coefficient(&mut self, value: &C) -> Result<C, Self::Error>;
 
     /// Embeds a represented exact real in this coefficient field.
     fn constant(&mut self, value: &Real) -> Result<C, Self::Error>;
@@ -178,8 +186,21 @@ fn midpoint(lower: &Real, upper: &Real) -> Option<Real> {
     ((lower + upper) / Real::from(2_u8)).ok()
 }
 
+/// Retain an ascending row, including any trailing zeros, before mutating it.
+/// A field refusal drops the partial row and leaves the source untouched.
+pub(crate) fn copy_field_row<C, F: OrderedFieldPolynomialContext<C>>(
+    values: &[C],
+    field: &mut F,
+) -> Result<Vec<C>, F::Error> {
+    let mut row = reserved_row(values.len()).map_err(F::storage_error)?;
+    for value in values {
+        row.push(field.copy_coefficient(value)?);
+    }
+    Ok(row)
+}
+
 /// Discards certified leading zeros while retaining the last coefficient of a nonempty input.
-pub(crate) fn trim_polynomial<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+pub(crate) fn trim_polynomial<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &mut Vec<C>,
     field: &mut F,
 ) -> Result<(), F::Error> {
@@ -196,7 +217,7 @@ pub(crate) fn trim_polynomial<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 }
 
 /// Evaluates by Horner substitution, retaining the field value for sign tests.
-fn polynomial_value_at<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+fn polynomial_value_at<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     parameter: &Real,
     field: &mut F,
@@ -204,7 +225,7 @@ fn polynomial_value_at<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     let Some((leading, remaining)) = polynomial.split_last() else {
         return field.constant(&Real::zero());
     };
-    let mut value = leading.clone();
+    let mut value = field.copy_coefficient(leading)?;
     for coefficient in remaining.iter().rev() {
         let scaled = field.scale(&value, parameter)?;
         value = field.add(&scaled, coefficient)?;
@@ -220,7 +241,7 @@ fn polynomial_value_at<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 /// rather than another evaluation of the polynomial. No division is required.
 /// The root belongs to the same field as the coefficients; no separate real
 /// representation, normalization or root reconstruction is needed.
-pub fn ordered_field_polynomial_linear_quotient<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+pub fn ordered_field_polynomial_linear_quotient<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     root: &C,
     field: &mut F,
@@ -230,7 +251,7 @@ pub fn ordered_field_polynomial_linear_quotient<C: Clone, F: OrderedFieldPolynom
         return Ok(Vec::new());
     }
     let mut quotient = reserved_row(degree).map_err(F::storage_error)?;
-    quotient.push(polynomial[degree].clone());
+    quotient.push(field.copy_coefficient(&polynomial[degree])?);
     for coefficient in polynomial[1..degree].iter().rev() {
         let product = field.multiply(
             quotient.last().expect("the quotient has a leading term"),
@@ -255,7 +276,7 @@ pub fn ordered_field_polynomial_linear_quotient<C: Clone, F: OrderedFieldPolynom
 /// An empty result represents zero. `None` means the modulus is identically
 /// zero and supplies no relation. The caller retains root selection and domain
 /// evidence; this reduction does not select or isolate a root.
-pub fn ordered_field_polynomial_sign_remainder<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+pub fn ordered_field_polynomial_sign_remainder<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     modulus: &[C],
     field: &mut F,
@@ -272,10 +293,12 @@ pub fn ordered_field_polynomial_sign_remainder<C: Clone, F: OrderedFieldPolynomi
         }
     };
     let negative_one = Real::from(-1_i8);
+    let negated;
     let positive_leading = if leading_sign == Ordering::Less {
-        field.scale(&modulus[degree], &negative_one)?
+        negated = field.scale(&modulus[degree], &negative_one)?;
+        &negated
     } else {
-        modulus[degree].clone()
+        &modulus[degree]
     };
     let schedule =
         if degree > 0 && polynomial.len().saturating_sub(degree) >= HORNER_REMAINDER_ELIMINATIONS {
@@ -286,7 +309,7 @@ pub fn ordered_field_polynomial_sign_remainder<C: Clone, F: OrderedFieldPolynomi
     schedule(
         polynomial,
         &modulus[..degree],
-        &positive_leading,
+        positive_leading,
         leading_sign,
         field,
     )
@@ -300,7 +323,7 @@ pub fn ordered_field_polynomial_sign_remainder<C: Clone, F: OrderedFieldPolynomi
 /// `positive_leading` is the absolute leading coefficient. `leading_sign` is
 /// the sign before taking that absolute value. Each elimination multiplies every remaining coefficient by
 /// `positive_leading`.
-fn eliminating_sign_remainder<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+fn eliminating_sign_remainder<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     lower_modulus: &[C],
     positive_leading: &C,
@@ -309,7 +332,7 @@ fn eliminating_sign_remainder<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 ) -> Result<Vec<C>, F::Error> {
     let degree = lower_modulus.len();
     let negative_one = Real::from(-1_i8);
-    let mut remainder = copy_row(polynomial).map_err(F::storage_error)?;
+    let mut remainder = copy_field_row(polynomial, field)?;
     while remainder.len() > degree {
         let leading = remainder.pop().expect("an elimination has a leading term");
         let shift = remainder.len() - degree;
@@ -357,7 +380,7 @@ const HORNER_REMAINDER_ELIMINATIONS: usize = 4;
 /// adjusted modulus, so they agree after any specialization. A coefficient
 /// context whose ring operations return canonical normal forms therefore
 /// receives an identical remainder; any other context receives an equal one.
-fn horner_sign_remainder<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+fn horner_sign_remainder<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     lower_modulus: &[C],
     positive_leading: &C,
@@ -367,17 +390,16 @@ fn horner_sign_remainder<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     let degree = lower_modulus.len();
     let negative_one = Real::from(-1_i8);
     let reduced = polynomial.len() - degree;
-    let mut remainder = copy_row(&polynomial[reduced..]).map_err(F::storage_error)?;
+    let mut remainder = copy_field_row(&polynomial[reduced..], field)?;
     let mut power: Option<C> = None;
     for coefficient in polynomial[..reduced].iter().rev() {
         let leading = remainder
             .last()
-            .expect("the running remainder has the modulus degree")
-            .clone();
+            .expect("the running remainder has the modulus degree");
         let subtract_leading = if leading_sign == Ordering::Greater {
-            field.scale(&leading, &negative_one)?
+            field.scale(leading, &negative_one)?
         } else {
-            leading
+            field.copy_coefficient(leading)?
         };
         for index in (1..degree).rev() {
             let scaled = field.multiply(&remainder[index - 1], positive_leading)?;
@@ -390,7 +412,7 @@ fn horner_sign_remainder<C: Clone, F: OrderedFieldPolynomialContext<C>>(
                 *power = field.multiply(power, positive_leading)?;
                 power
             }
-            None => power.insert(positive_leading.clone()),
+            None => power.insert(field.copy_coefficient(positive_leading)?),
         };
         let term = field.multiply(coefficient, power)?;
         remainder[0] = field.add(&remainder[0], &term)?;
@@ -406,7 +428,7 @@ fn horner_sign_remainder<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 /// prime inputs. Exact degree decisions and the shared division-free remainder
 /// preserve common roots and multiplicities without reconstructing field
 /// elements as independent real scalars.
-pub fn ordered_field_polynomial_gcd<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+pub fn ordered_field_polynomial_gcd<C, F: OrderedFieldPolynomialContext<C>>(
     left: &[C],
     right: &[C],
     field: &mut F,
@@ -419,8 +441,8 @@ pub fn ordered_field_polynomial_gcd<C: Clone, F: OrderedFieldPolynomialContext<C
         field.normalize_positive_scale(polynomial)?;
         Ok(())
     };
-    let mut left = copy_row(left).map_err(F::storage_error)?;
-    let mut right = copy_row(right).map_err(F::storage_error)?;
+    let mut left = copy_field_row(left, field)?;
+    let mut right = copy_field_row(right, field)?;
     trim(&mut left, field)?;
     trim(&mut right, field)?;
     while !right.is_empty() {
@@ -441,7 +463,7 @@ pub fn ordered_field_polynomial_gcd<C: Clone, F: OrderedFieldPolynomialContext<C
 
 /// Removes every certified occurrence of a represented root. An undecided sign
 /// retains the residual boundary value for a second check before publication.
-fn deflate_at_represented_root<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+fn deflate_at_represented_root<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &mut Vec<C>,
     root: &Real,
     pending: &mut Vec<C>,
@@ -473,7 +495,7 @@ fn deflate_at_represented_root<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 
 /// Converts ascending power coefficients to Bernstein controls on the affine image of [0, 1].
 /// Empty input or an unavailable exact binomial ratio yields `None`.
-pub(crate) fn power_to_bernstein_on_interval<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+pub(crate) fn power_to_bernstein_on_interval<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     lower: &Real,
     upper: &Real,
@@ -487,7 +509,7 @@ pub(crate) fn power_to_bernstein_on_interval<C: Clone, F: OrderedFieldPolynomial
     // Compose by `lower + width*x` using Horner form. Periodic recomposition
     // bounds expression depth even when field operations retain lazy nodes.
     let mut shifted_power = reserved_row(polynomial.len()).map_err(F::storage_error)?;
-    shifted_power.push(leading.clone());
+    shifted_power.push(field.copy_coefficient(leading)?);
     for coefficient in polynomial[..degree].iter().rev() {
         let old_len = shifted_power.len();
         let highest_power = field.scale(&shifted_power[old_len - 1], &width)?;
@@ -504,7 +526,7 @@ pub(crate) fn power_to_bernstein_on_interval<C: Clone, F: OrderedFieldPolynomial
     // x^j = sum_{i=j}^n C(i,j)/C(n,j) B_i^n(x).
     let mut controls = reserved_row(polynomial.len()).map_err(F::storage_error)?;
     for index in 0..=degree {
-        let mut control = shifted_power[0].clone();
+        let mut control = field.copy_coefficient(&shifted_power[0])?;
         let mut ratio = Real::one();
         if index != 0 {
             let (Ok(numerator), Ok(denominator)) = (u64::try_from(index), u64::try_from(degree))
@@ -537,7 +559,7 @@ pub(crate) fn power_to_bernstein_on_interval<C: Clone, F: OrderedFieldPolynomial
 }
 
 /// Splits nonempty controls by de Casteljau, scaling only the emitted edges of its tableau.
-pub(crate) fn midpoint_subdivide<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+pub(crate) fn midpoint_subdivide<C, F: OrderedFieldPolynomialContext<C>>(
     mut work: Vec<C>,
     field: &mut F,
 ) -> Result<(Vec<C>, Vec<C>), F::Error> {
@@ -545,8 +567,8 @@ pub(crate) fn midpoint_subdivide<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     let half = (Real::one() / Real::from(2_u8)).expect("two is nonzero");
     let mut left = reserved_row(work.len()).map_err(F::storage_error)?;
     let mut right = reserved_row(work.len()).map_err(F::storage_error)?;
-    left.push(work[0].clone());
-    right.push(work[degree].clone());
+    left.push(field.copy_coefficient(&work[0])?);
+    right.push(field.copy_coefficient(&work[degree])?);
     let mut scale = Real::one();
     for level in 1..=degree {
         // Unhalved sums are 2^level times the de Casteljau row. Scale
@@ -559,7 +581,7 @@ pub(crate) fn midpoint_subdivide<C: Clone, F: OrderedFieldPolynomialContext<C>>(
         scale = &scale * &half;
         let first = field.scale(&work[0], &scale)?;
         let last = if level == degree {
-            first.clone()
+            field.copy_coefficient(&first)?
         } else {
             field.scale(&work[degree - level], &scale)?
         };
@@ -656,7 +678,6 @@ pub fn isolate_ordered_field_polynomial_roots<C, F>(
     field: &mut F,
 ) -> Result<OrderedFieldRootIsolationReport, F::Error>
 where
-    C: Clone,
     F: OrderedFieldPolynomialContext<C>,
 {
     if crate::work_budget::exhaustion().is_some() {
@@ -919,7 +940,7 @@ where
                 Some(_) => {}
                 None => {
                     pending.try_reserve(1).map_err(F::storage_error)?;
-                    pending.push(split.clone());
+                    pending.push(field.copy_coefficient(split)?);
                 }
             }
             let left_variations = bernstein_sign_variations(&left, field)?;
@@ -1061,6 +1082,10 @@ mod tests {
         type Error = ();
         /// The fixture has a single failure outcome for uncompleted arithmetic.
         fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+        /// Retain the represented coefficient without invoking field arithmetic.
+        fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
+            Ok(value.clone())
+        }
 
         /// Copies a represented real as a field element.
         fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
@@ -1152,6 +1177,10 @@ mod tests {
             type Error = ();
             /// The fixture has a single failure outcome for uncompleted arithmetic.
             fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+            /// Retain the represented coefficient without invoking field arithmetic.
+            fn copy_coefficient(&mut self, value: &Quadratic) -> Result<Quadratic, Self::Error> {
+                Ok(value.clone())
+            }
             /// Embeds the scalar with zero generator coefficient.
             fn constant(&mut self, value: &Real) -> Result<Quadratic, ()> {
                 Ok(Quadratic([value.clone(), Real::zero()]))
@@ -1360,6 +1389,10 @@ mod tests {
             type Error = ();
             /// The fixture has a single failure outcome for uncompleted arithmetic.
             fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+            /// Retain the represented coefficient without invoking field arithmetic.
+            fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
+                Ok(value.clone())
+            }
             /// Copies a represented real as a field element.
             fn constant(&mut self, value: &Real) -> Result<Real, ()> {
                 Ok(value.clone())
@@ -1566,6 +1599,10 @@ mod tests {
             type Error = ();
             /// The fixture has a single failure outcome for uncompleted arithmetic.
             fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+            /// Retain the represented coefficient without invoking field arithmetic.
+            fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
+                Ok(value.clone())
+            }
             /// Panics if the quotient requests reconstruction from a scalar.
             fn constant(&mut self, _: &Real) -> Result<Real, ()> {
                 panic!("synthetic division does not reconstruct the zero remainder")
@@ -1656,6 +1693,10 @@ mod tests {
             type Error = ();
             /// The fixture has a single failure outcome for uncompleted arithmetic.
             fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+            /// Retain the represented coefficient without invoking field arithmetic.
+            fn copy_coefficient(&mut self, value: &Quadratic) -> Result<Quadratic, Self::Error> {
+                Ok(value.clone())
+            }
 
             /// Panics if the quotient requests reconstruction from a scalar.
             fn constant(&mut self, _: &Real) -> Result<Quadratic, ()> {
@@ -1773,6 +1814,10 @@ mod tests {
         type Error = ();
         /// The fixture has a single failure outcome for uncompleted arithmetic.
         fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+        /// Retain the represented coefficient without invoking field arithmetic.
+        fn copy_coefficient(&mut self, value: &DepthTracked) -> Result<DepthTracked, Self::Error> {
+            Ok(value.clone())
+        }
 
         /// Embeds a represented scalar at depth zero.
         fn constant(&mut self, value: &Real) -> Result<DepthTracked, Self::Error> {

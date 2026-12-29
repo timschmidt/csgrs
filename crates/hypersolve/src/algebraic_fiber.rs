@@ -1530,10 +1530,17 @@ impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> 
     fn storage_error(error: std::collections::TryReserveError) -> Self::Error {
         error.into()
     }
+    /// Reserve both residue rows, preserving the implicit unit and all denominator guards.
+    fn copy_coefficient(
+        &mut self,
+        value: &LocalFieldElement,
+    ) -> Result<LocalFieldElement, Self::Error> {
+        Ok(value.copy_coefficients()?)
+    }
 
     /// Embed a base scalar as a degree-zero coefficient.
     fn constant(&mut self, value: &Real) -> Result<LocalFieldElement, Self::Error> {
-        LocalFieldElement::from_polynomial(vec![value.clone()], self.field)
+        LocalFieldElement::from_polynomial(array_row([value.clone()])?, self.field)
     }
 
     /// Add two coefficients using the shared working modulus.
@@ -4461,8 +4468,12 @@ fn deflate_local_polynomial_at_point(
         && local_polynomial_sign_at(&polynomial, root, field)? == Ordering::Equal
     {
         let degree = polynomial.len() - 1;
-        let mut quotient = Vec::with_capacity(degree);
-        quotient.push(polynomial[degree].clone());
+        let mut quotient = reserved_row(degree)?;
+        quotient.push(
+            polynomial
+                .pop()
+                .expect("a nonconstant polynomial has a leading term"),
+        );
         for power in (1..degree).rev() {
             let coefficient = quotient
                 .last()
@@ -4684,14 +4695,7 @@ fn local_polynomial_sign_at(
     parameter: &Real,
     field: &mut LocalAlgebraicField,
 ) -> Result<Ordering, LocalFieldError> {
-    let Some((leading, remaining)) = polynomial.split_last() else {
-        return Ok(Ordering::Equal);
-    };
-    let mut value = leading.clone();
-    for coefficient in remaining.iter().rev() {
-        value = value.scale(parameter, field)?.add(coefficient, field)?;
-    }
-    value.sign(field)
+    crate::root_sign::field_polynomial_sign(polynomial, parameter, &mut LocalFieldContext { field })
 }
 
 /// Count sign changes at one fiber coordinate, skipping vanishing Sturm rows.
@@ -4733,7 +4737,7 @@ impl LocalFieldElement {
         })
     }
 
-    /// Duplicate the two polynomial rows for a matrix entry, retaining
+    /// Duplicate both rows for a second owner, retaining
     /// the implicit unit when the source has no stored denominator.
     fn copy_coefficients(&self) -> Result<Self, TryReserveError> {
         Ok(Self {
@@ -4788,21 +4792,21 @@ impl LocalFieldElement {
             {
                 (
                     field.add_polynomials(&self.numerator, &other.numerator, subtract)?,
-                    Some(left_denominator.clone()),
+                    Some(copy_row(left_denominator)?),
                 )
             }
             (Some(left_denominator), None) => {
                 let right = field.multiply_polynomials(&other.numerator, left_denominator)?;
                 (
                     field.add_polynomials(&self.numerator, &right, subtract)?,
-                    Some(left_denominator.clone()),
+                    Some(copy_row(left_denominator)?),
                 )
             }
             (None, Some(right_denominator)) => {
                 let left = field.multiply_polynomials(&self.numerator, right_denominator)?;
                 (
                     field.add_polynomials(&left, &other.numerator, subtract)?,
-                    Some(right_denominator.clone()),
+                    Some(copy_row(right_denominator)?),
                 )
             }
             (Some(left_denominator), Some(right_denominator)) => {
@@ -4824,7 +4828,7 @@ impl LocalFieldElement {
     fn multiply(&self, other: &Self, field: &LocalAlgebraicField) -> Result<Self, LocalFieldError> {
         let denominator = match (&self.denominator, &other.denominator) {
             (None, None) => None,
-            (Some(denominator), None) | (None, Some(denominator)) => Some(denominator.clone()),
+            (Some(denominator), None) | (None, Some(denominator)) => Some(copy_row(denominator)?),
             (Some(left), Some(right)) => Some(field.multiply_polynomials(left, right)?),
         };
         Ok(Self {
@@ -4875,14 +4879,11 @@ impl LocalFieldElement {
 
     /// Multiply each numerator coefficient by an exact scalar and reduce, preserving the denominator.
     fn scale(&self, scale: &Real, field: &LocalAlgebraicField) -> Result<Self, LocalFieldError> {
+        let mut numerator = reserved_row(self.numerator.len())?;
+        numerator.extend(self.numerator.iter().map(|coefficient| coefficient * scale));
         Ok(Self {
-            numerator: field.reduce(
-                self.numerator
-                    .iter()
-                    .map(|coefficient| coefficient * scale)
-                    .collect(),
-            )?,
-            denominator: self.denominator.clone(),
+            numerator: field.reduce(numerator)?,
+            denominator: self.denominator.as_deref().map(copy_row).transpose()?,
         })
     }
 

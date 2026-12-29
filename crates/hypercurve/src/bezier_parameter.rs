@@ -4974,6 +4974,10 @@ fn exact_nonrational_bernstein_interval_roots(
         fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
             UncertaintyReason::StorageUnavailable
         }
+        /// Retain the represented coefficient without invoking field arithmetic.
+        fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
+            Ok(value.clone())
+        }
         /// Keep the supplied scalar expression as the constant coefficient.
         fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
             Ok(value.clone())

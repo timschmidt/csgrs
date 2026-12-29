@@ -30,6 +30,10 @@ impl OrderedFieldPolynomialContext<Term> for Field {
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         "field storage"
     }
+    /// Copy an exact scalar without invoking a sign or product callback.
+    fn copy_coefficient(&mut self, value: &Term) -> Result<Term, Self::Error> {
+        Ok(value.clone())
+    }
     /// Embed a scalar without changing its value.
     fn constant(&mut self, value: &Real) -> Result<Term, Self::Error> {
         Ok(Term(value.clone()))
@@ -72,13 +76,6 @@ fn grid(rows: &[&[i64]]) -> Vec<Vec<Term>> {
     rows.iter()
         .map(|row| ints(row).into_iter().map(Term).collect())
         .collect()
-}
-
-impl hypersolve::ordered_field_resultant::ResultantField<Term> for Field {
-    /// Copy an exact scalar without invoking a sign or product callback.
-    fn copy_coefficient(&mut self, value: &Term) -> Result<Term, Self::Error> {
-        Ok(value.clone())
-    }
 }
 
 /// The final singleton is the only coefficient allocation on two empty

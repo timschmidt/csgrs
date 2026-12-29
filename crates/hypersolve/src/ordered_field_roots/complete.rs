@@ -23,7 +23,7 @@ struct Node {
 
 /// Removes all multiplicities of a certified root from the temporary counting polynomial.
 /// The caller retains the original equation for subsequent selected-field construction.
-fn deflate<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+fn deflate<C, F: OrderedFieldPolynomialContext<C>>(
     mut polynomial: Vec<C>,
     root: &Real,
     field: &mut F,
@@ -51,7 +51,7 @@ fn deflate<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 /// remainder-chain limit can still return `CompleteFallbackRequired`.
 /// A refused solver buffer returns the field's storage error. No partial
 /// partition escapes, even after a restart or a successful earlier segment.
-/// Coefficient copies and field operations can still allocate internally.
+/// Failed field copies also propagate, including during deflation and chain reuse.
 ///
 /// `refinement_steps` requests additional subdivisions after a singleton is
 /// found. Every subdivision consumes one shared root-refinement unit. These
@@ -68,7 +68,6 @@ pub fn isolate_ordered_field_polynomial_roots_complete<C, F>(
     field: &mut F,
 ) -> Result<OrderedFieldRootIsolationReport, F::Error>
 where
-    C: Clone,
     F: OrderedFieldPolynomialContext<C>,
 {
     isolate(polynomial, lower, upper, refinement_steps, None, field)
@@ -92,7 +91,6 @@ pub fn isolate_ordered_field_polynomial_roots_complete_with_config<C, F>(
     field: &mut F,
 ) -> Result<OrderedFieldRootIsolationReport, F::Error>
 where
-    C: Clone,
     F: OrderedFieldPolynomialContext<C>,
 {
     isolate(
@@ -116,7 +114,6 @@ fn isolate<C, F>(
     field: &mut F,
 ) -> Result<OrderedFieldRootIsolationReport, F::Error>
 where
-    C: Clone,
     F: OrderedFieldPolynomialContext<C>,
 {
     use OrderedFieldRootIsolationStatus as Status;

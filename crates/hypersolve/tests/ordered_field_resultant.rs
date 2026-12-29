@@ -355,19 +355,16 @@ struct CancellingContext<'a> {
     /// Select zero embedding as the trigger. Otherwise multiplication triggers cancellation.
     at_zero: bool,
 }
-impl hypersolve::ordered_field_resultant::ResultantField<Value> for CancellingContext<'_> {
-    /// Retain a coefficient without triggering arithmetic or cancellation hooks.
-    fn copy_coefficient(&mut self, value: &Value) -> Result<Value, Self::Error> {
-        Ok(value.clone())
-    }
-}
-
 impl OrderedFieldPolynomialContext<Value> for CancellingContext<'_> {
     /// Propagate the selected-field error with its test policy diagnostics.
     type Error = SelectedPolynomialError<support::TestError>;
     /// Terminate the selected proof if the polynomial workspace cannot be reserved.
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         Self::Error::Uncertain(hypersolve::classification::UncertaintyReason::StorageUnavailable)
+    }
+    /// Retain a coefficient without triggering arithmetic or cancellation hooks.
+    fn copy_coefficient(&mut self, value: &Value) -> Result<Value, Self::Error> {
+        Ok(value.clone())
     }
     /// Embed the scalar, then cancel on a successfully embedded zero when configured.
     fn constant(&mut self, v: &Real) -> Result<Value, Self::Error> {
@@ -826,19 +823,16 @@ impl CountedRationalField {
         Ok(())
     }
 }
-impl hypersolve::ordered_field_resultant::ResultantField<Real> for CountedRationalField {
-    /// Retain a coefficient without triggering arithmetic or cancellation hooks.
-    fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
-        Ok(value.clone())
-    }
-}
-
 impl OrderedFieldPolynomialContext<Real> for CountedRationalField {
     /// Identify a callback-limit refusal or an undecided sign.
     type Error = &'static str;
     /// Distinguish workspace refusal from injected operation failures.
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         "storage unavailable"
+    }
+    /// Retain a coefficient without triggering arithmetic or cancellation hooks.
+    fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
+        Ok(value.clone())
     }
     /// Charge one slot and clone the scalar into the coefficient sequence.
     fn constant(&mut self, v: &Real) -> Result<Real, Self::Error> {

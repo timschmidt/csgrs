@@ -5420,6 +5420,26 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Ordered-field coefficient ownership (29 December 2026)
+
+Keep [fallible field copies](rustdoc-audit.md#ordered-field-coefficient-ownership-29-december-2026).
+A refused residue could abort a public root count on `e717a910d`.
+The solver now returns an explicit storage failure and permits an
+exact retry. A single field method covers root work and elimination.
+Nonempty row copies reserve space before retaining their entries.
+A positive modulus leader can be borrowed, and local deflation
+moves the consumed leading coefficient.
+
+For the six certified extruded L profile cuts in `successive_operations`,
+all non-timing columns agreed, including 3,382,267 bytes in 19,426 calls.
+Summed step medians rose by 0.50%, 0.17% and 0.49% in 120, 240 and
+480 alternating pairs during other builds. Median paired changes
+were +0.15%, +0.15% and +0.22%. Keep the failure fix for correctness
+and revisit the small slowdown under isolated load. This chain
+does not isolate field-copy latency. The development executable’s
+text fell from 19,211,450 to 19,205,346 bytes and its section total
+from 19,617,618 to 19,609,418. Shipped size remains unmeasured.
+
 ### Ordered-field resultant storage (29 December 2026)
 
 Keep [checked resultant storage](rustdoc-audit.md#ordered-field-resultant-storage-29-december-2026).

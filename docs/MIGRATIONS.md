@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Ordered-field coefficient ownership (2026-12-29)
+
+Implement `copy_coefficient(&mut self, value: &C) -> Result<C, Self::Error>`
+on every `hypersolve::OrderedFieldPolynomialContext<C>`. Move the
+method from `ResultantField<C>` if present and replace that bound
+with `OrderedFieldPolynomialContext<C>`. The separate resultant
+trait has been removed. The resultant entry points still require
+`C: Clone`. Ordered-field root isolation, division, GCD, sign
+and root-count queries no longer require that bound.
+
+Share immutable handles or reserve all owned rows fallibly.
+Preserve the exact selection, scaling and denominator guards.
+Copying consumes no arithmetic operation. Forward the original
+failure through wrapped fields. A copy failure stops the proof
+even if earlier intervals were already isolated.
+
 ## Ordered-field resultant storage (2026-12-29)
 
 For custom fields passed to `ordered_field_resultant_bivariate`,

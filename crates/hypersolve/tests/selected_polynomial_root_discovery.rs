@@ -770,6 +770,10 @@ impl<C, F: hypersolve::OrderedFieldPolynomialContext<C>>
     fn storage_error(error: std::collections::TryReserveError) -> Self::Error {
         F::storage_error(error)
     }
+    /// Delegate retention without consuming a remainder elimination.
+    fn copy_coefficient(&mut self, value: &C) -> Result<C, Self::Error> {
+        self.0.copy_coefficient(value)
+    }
     /// Embeds the scalar through the wrapped field.
     fn constant(&mut self, value: &Real) -> Result<C, Self::Error> {
         self.0.constant(value)
