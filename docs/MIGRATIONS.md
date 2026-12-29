@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Winding of long circular arcs (2026-12-29)
+
+Recompute saved membership decisions that used major circular arcs.
+For example, the counterclockwise arc from (3,4) to (4,3) about
+the origin, closed by a straight chord, contains (4,−2). Winding
+could report zero there. Splitting the arc at the antipode (−3,−4)
+keeps both crossings within the half-turn limit of the ray test.
+
+The public signatures are unchanged. If chart storage is refused,
+check for `StorageUnavailable` on the classification blocker.
+This failure previously appeared as `Ordering`. A contour batch
+keeps the error in the affected point's slot. Retry when resources
+are available.
+
 ## Contour and region point batches (2026-12-29)
 
 Use `let results = contour.classify_points(&points)?;` before iterating.

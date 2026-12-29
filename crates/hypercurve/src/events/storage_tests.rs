@@ -15,7 +15,9 @@ fn refused(operation: CurveOperation2) -> ExactCurveError {
 #[test]
 fn winding_tables_reject_refusal() {
     for ctx in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        for (edges, rows) in [(8, 13), (128, 16)] {
+        // Segment boxes and predicates, three coordinate orders with previews,
+        // three inverse ranks and directions. The interval tree adds three.
+        for (edges, rows) in [(8, 12), (128, 15)] {
             let ring = star(edges, (0., 0.), (100., 100.), 0.);
             let points = [pt!(100, 0), pt!(0, 0), pt!(200, 0)];
             let batch = || ring.classify_points(&points);

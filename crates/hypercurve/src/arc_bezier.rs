@@ -226,6 +226,25 @@ fn build_arc_charts(
     }))
 }
 
+/// Split a major or full sweep into two sweeps of at most π for
+/// horizontal ray crossings. Native charts for both start with two
+/// directed quarter turns, so their second seam is the antipode.
+/// Half the global chart parameter need not bisect the angle.
+/// Shorter sweeps need no chart construction. Keep refusal distinct
+/// from an arc that needs no split.
+pub(crate) fn winding_split<'a>(
+    arc: &'a CircularArc2,
+    policy: &CurveContext,
+) -> ExactCurveResult<Classification<Option<&'a Point2>>> {
+    match decided!(classify_sweep_with_policy(arc, policy)?, Ok) {
+        ArcSweepKind::Minor | ArcSweepKind::Semicircle => Ok(Classification::Decided(None)),
+        ArcSweepKind::Major | ArcSweepKind::FullCircle => {
+            let charts = decided!(arc.rational_bezier_decomposition_raw(policy)?, Ok);
+            Ok(Classification::Decided(Some(charts.spans[1].curve.end())))
+        }
+    }
+}
+
 /// Find the containing closed chart interval and evaluate its local rational parameter.
 /// Reuse endpoint coordinates at seams and propagate undecided ordering.
 pub(crate) fn evaluate_decomposition(

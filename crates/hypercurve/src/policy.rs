@@ -1282,6 +1282,18 @@ pub(crate) fn classification_after_work<T>(value: Classification<T>) -> Classifi
     }
 }
 
+/// Poll a hot traversal that has no value to publish yet. The common
+/// unscoped case only reads the thread-local flag. An active scope uses
+/// the same cancellation and exhaustion check as final publication.
+#[inline]
+pub(crate) fn poll_work() -> Classification<()> {
+    if hypersolve::work_budget::is_active() {
+        decided_after_work(())
+    } else {
+        Classification::Decided(())
+    }
+}
+
 /// Check for denied work before invoking a classification and again before
 /// publishing its result. The callback can still poll inside a long loop.
 /// Neither check charges units or changes predicate policy.

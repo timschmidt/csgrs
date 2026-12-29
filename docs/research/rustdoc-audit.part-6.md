@@ -1748,3 +1748,99 @@ IDs, 40 failed checks, four controls and the separate R7 results
 Local evidence branch `rustdoc-point-batches-20261229` at
 `774a166458088e48ac792925707f6371c04b094e` retains `docs/evidence/2026-12-29-point-batches`
 (126 files, 685,671 bytes, digest `d7aa6f09418b9dbd494b4ee75326504c4cd7f7d4575f05ded59497f4a5a07561`).
+
+## Winding cancellation and major arcs (29 December 2026)
+
+Checked `0d54ca6091d85949f105fbcc6f6d41fd7f175f78` for P4, P6,
+P8–P11, P14, P18–P20 and P35–P37. Hypercurve owns native winding
+and its use by scalar, prepared and regularized region queries.
+The [migration](../MIGRATIONS.md#winding-of-long-circular-arcs-2026-12-29)
+identifies saved decisions to recompute.
+
+### Exact crossings and refusal
+
+The counterclockwise arc from (3,4) to (4,3) about the origin
+closed by a straight chord bounds the part of the radius-five
+disk with x+y ≤ 7. At (4,−2), the squared distance is 20 and
+x+y is 2. The parent reported winding zero instead of one.
+Its split at half the piecewise rational parameter left a sweep
+greater than π for the second minor-arc predicate. Native charts
+of a major arc or a full circle begin with two quarter turns.
+Borrow the endpoint of the second chart. Both resulting sweeps
+now satisfy the half-turn bound in either direction.
+
+The original point, reversed traversal, antipode, endpoints and an
+exterior point pass scalar, batch and filled queries. Seven disk
+and chord fixtures check the signed answer off both supports on
+the integer grid [−5,5]². Separate cold 270° and 360° fixtures
+refuse each point or span table on each of three public query paths
+under both policies. All 24 refusals produced `Ordering` on the
+parent. They now give `StorageUnavailable` and permit retry. The
+prepared batch preserves a later exterior point.
+
+Cold and warm quarter-circle and semicircle traces match the
+parent. For the three-quarter turn, the new antipode changed
+six orientation calls from five word-rational and one certified
+real filter to three of each on the four test points. Cold full
+circles also skip the former representative evaluation. All four
+fixtures preserved the recorded locations and warm allocation
+totals. The incorrect seven-fixture grid result is checked separately.
+
+### Cancellation and index storage
+
+At 4,096 edges, cancellation during first candidate growth still
+allowed 3,073 box tests. Private boundary and winding scans
+returned decisions after visiting all 4,096 ordinals. The outer
+query detected cancellation. The new interval walk stops after
+one box test. Each cancelled scan consumes one ordinal. Check
+work before crossings and during rejected rank runs. Preparation
+interrupted at the direction buffer skips all three rank rows.
+The same contour still winds 1,024 times around its center.
+
+The right-edge permutation now serves both the line and general
+winding paths. Refuse all 12 remaining edge-length rows at eight
+edges and all 15 at 128 edges. The layout count and inverse ranks
+independently check removal of the copy. Eight successful line
+snapshots including dispatch counts match the parent. See the
+[measurements](feature-tradeoffs.md#winding-splits-and-interrupted-scans-29-december-2026)
+for storage savings, polling limits and slower batch timings.
+
+### Review and checks
+
+Reviewed `crates/hypercurve/src/prepared.rs` and both new files
+`crates/hypercurve/src/prepared/winding_tests.rs` and
+`crates/hypercurve/src/contour/arc_winding_tests.rs`. Checked the
+affected chart construction in `crates/hypercurve/src/arc_bezier.rs`,
+the winding and query paths in `crates/hypercurve/src/contour.rs`,
+scope checks in `crates/hypercurve/src/policy.rs`, the interval
+tree and certified sort in `crates/hypercurve/src/events.rs`
+and table refusals in `crates/hypercurve/src/events/storage_tests.rs`.
+These targeted reads do not give additional whole-file credit.
+
+Formatting and all-target all-feature Hypercurve Clippy passed.
+Focused unit tests passed 156 all-feature, 150 default and 155 WASI
+cases. WASI omits the 64-bit depth fixture. Nine release integration
+targets passed 195 all-feature and 172 default cases, with no default
+SVG replay cases. The containment benchmark, 21 doctests per build,
+three downstream SVG and two downstream storage tests passed.
+Full CI was waived.
+
+Checked public and private pages, links, fields, new helper docs,
+removal of the duplicate order field and expanded descriptions for
+3,644 all-feature and 3,539 default tests. Raw hidden-item checks
+reported only `Eq::assert_fields_are_eq` without prose. Verified
+the companion entries for 45 all-feature, 40 default and 40 dispatch
+cases. Source checks counted 102,769 literal docs in 104,594
+declarations, 1,822 inner module docs and three README inclusions.
+Verified 1,274 block-local declarations, 115 integration digests,
+4,939 local interval candidates and 3,526 external or historical
+records. The repository-wide semantic review remains open.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived C++ probes at `e9b4e4af`. All 20 serial IDs,
+40 failed checks, four controls and separate R7 results (three
+failures and five passes) agree. No new upstream finding or C++ run.
+
+Local evidence branch `rustdoc-winding-index-20261229` at
+`c0e2b0b6b132e39d6f9bdbcd9016abad24504710` retains `docs/evidence/2026-12-29-winding-index`
+(186 files, 1,112,344 bytes, digest `f6e73eb4c976028b86e62cfaecf9ac5504f66255a1f7792949df4d8ba4acf4f5`).

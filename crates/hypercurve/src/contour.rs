@@ -549,7 +549,7 @@ impl Contour2 {
 
     /// Return the signed number of turns around a point off the boundary.
     ///
-    /// Refused bounds block the scan. A boundary hit returns a
+    /// Refused bounds or circular charts block the scan. A boundary hit returns a
     /// classification blocker with reason `Boundary`.
     /// An exact count outside the return type’s range gives `Unsupported`.
     /// For an off-boundary point, classification applies the fill rule to the
@@ -579,7 +579,7 @@ impl Contour2 {
     /// The query first uses the contour bounding box as a conservative rejection
     /// test, then checks the boundary explicitly before applying the fill rule
     /// to the winding number. Keeping those stages separate makes boundary
-    /// handling explicit. Refused box storage blocks the query.
+    /// handling explicit. Refused box or circular chart storage blocks the query.
     pub fn classify_point(&self, point: &Point2) -> crate::ExactCurveResult<ContourPointLocation> {
         self.require_connections(crate::CurveOperation2::Classification)?;
         crate::ExactCurveError::decided(
@@ -623,7 +623,7 @@ impl Contour2 {
                 let index = decided!(crate::prepared::ContourQuery2::from_contour(self, &policy));
                 let mut results = decided!(crate::storage::workspace(points.len()));
                 for point in points {
-                    decided!(crate::policy::decided_after_work(()));
+                    decided!(crate::policy::poll_work());
                     results.push(crate::ExactCurveError::decided(
                         operation,
                         index.classify_point(point, &policy),
@@ -933,6 +933,7 @@ fn contour_winding_number_unchecked_with_cached_aabb(
 
     let mut winding = 0;
     for (index, segment) in contour.segments().iter().enumerate() {
+        decided!(crate::policy::poll_work());
         let segment_box = segment_boxes.get(index).and_then(Option::as_ref);
         // Winding casts a horizontal ray toward positive x. A segment whose
         // certified maximum x is strictly left of the query cannot cross that
@@ -950,7 +951,7 @@ fn contour_winding_number_unchecked_with_cached_aabb(
             Segment2::Line(line) => {
                 process_line_winding(line.start(), line.end(), segment_box, point, policy)
             }
-            Segment2::Arc(arc) => process_arc_winding(arc, point, policy),
+            Segment2::Arc(arc) => Some(decided!(process_arc_winding(arc, point, policy))),
         };
         let Some(delta) = delta else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
@@ -1370,55 +1371,41 @@ fn process_line_winding(
     })
 }
 
-/// Split a major sweep or full circle at its interior representative before summing ray crossings. Unresolved sweep or ordering yields None.
+/// Count signed crossings only after boundary exclusion. Major and
+/// full turns use the antipode to keep both contributions within the
+/// half-turn domain. Preserve chart and sweep blockers. A missing
+/// chord, disk or endpoint comparison leaves the crossing unresolved.
 pub(crate) fn process_arc_winding(
     arc: &crate::CircularArc2,
     point: &Point2,
     policy: &CurveContext,
-) -> Option<i32> {
-    let Classification::Decided(sweep_kind) =
-        crate::arc_bezier::classify_sweep_with_policy(arc, policy).ok()?
-    else {
-        return None;
+) -> Classification<i32> {
+    let split = match crate::arc_bezier::winding_split(arc, policy) {
+        Ok(value) => decided!(value),
+        Err(crate::ExactCurveError::Blocked(blocker)) => {
+            return Classification::Uncertain(blocker.reason());
+        }
+        Err(crate::ExactCurveError::Invalid { cause, .. }) => {
+            return crate::policy::projection_failure(cause);
+        }
     };
-    if matches!(
-        sweep_kind,
-        crate::arc_bezier::ArcSweepKind::Major | crate::arc_bezier::ArcSweepKind::FullCircle
-    ) {
-        let midpoint = match arc.representative_point_with_policy(policy).ok()? {
-            Classification::Decided(midpoint) => midpoint,
-            Classification::Uncertain(_) => return None,
-        };
-        return Some(
-            process_minor_arc_winding(
-                arc.start(),
-                &midpoint,
-                arc.center(),
-                arc.radius_squared_ref(),
-                arc.is_clockwise(),
-                point,
-                policy,
-            )? + process_minor_arc_winding(
-                &midpoint,
-                arc.end(),
-                arc.center(),
-                arc.radius_squared_ref(),
-                arc.is_clockwise(),
-                point,
-                policy,
-            )?,
-        );
-    }
-
-    process_minor_arc_winding(
-        arc.start(),
-        arc.end(),
-        arc.center(),
-        arc.radius_squared_ref(),
-        arc.is_clockwise(),
-        point,
-        policy,
-    )
+    let crossings = |start, end| {
+        process_minor_arc_winding(
+            start,
+            end,
+            arc.center(),
+            arc.radius_squared_ref(),
+            arc.is_clockwise(),
+            point,
+            policy,
+        )
+    };
+    let delta = match split {
+        Some(opposite) => crossings(arc.start(), opposite)
+            .and_then(|first| crossings(opposite, arc.end()).map(|second| first + second)),
+        None => crossings(arc.start(), arc.end()),
+    };
+    Classification::from(delta.ok_or(UncertaintyReason::Ordering))
 }
 
 /// Combine chord side, strict disk membership and half-open heights for a sweep of at most π. Consult endpoint abscissas only for the remaining ambiguous crossings.
@@ -2071,3 +2058,6 @@ mod tests {
         assert_eq!(contour.signed_area().unwrap(), Some(expected));
     }
 }
+
+#[cfg(test)]
+mod arc_winding_tests;

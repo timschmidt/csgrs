@@ -902,11 +902,15 @@ impl SegmentAabbXIndex {
         segment_count: usize,
         policy: &CurveContext,
     ) -> Classification<Option<Self>> {
-        decided!(decided_after_work(()));
+        decided!(crate::policy::poll_work());
         let bounded = boxes.iter().take(segment_count).flatten().count();
         let mut ordered = decided!(workspace(bounded));
+        decided!(crate::policy::poll_work());
         let mut unknown = decided!(workspace(segment_count - bounded));
         for index in 0..segment_count {
+            if index.is_multiple_of(64) {
+                decided!(crate::policy::poll_work());
+            }
             if boxes.get(index).is_some_and(Option::is_some) {
                 ordered.push(index);
             } else {
@@ -936,9 +940,10 @@ impl SegmentAabbXIndex {
         boxes: &[Option<Aabb2>],
         policy: &CurveContext,
     ) -> Classification<bool> {
-        decided!(decided_after_work(()));
+        decided!(crate::policy::poll_work());
         let len = self.ordered.len();
         let mut maxima = decided!(workspace(len));
+        decided!(crate::policy::poll_work());
         maxima.resize(len, 0);
         if len != 0
             && build_x_interval_index(boxes, &self.ordered, &mut maxima, 0, len, policy).is_none()
@@ -975,17 +980,20 @@ impl SegmentAabbXIndex {
     /// Collect unknown segments first, then all known boxes without
     /// proved separation. Grow only for candidates. A refusal discards
     /// the prefix. Missing subtree witnesses select an ordered scan.
+    /// Poll shared work before visiting each subtree or scan entry.
     pub(crate) fn collect_overlapping(
         &self,
         boxes: &[Option<Aabb2>],
         query: &Aabb2,
         policy: &CurveContext,
     ) -> Classification<Vec<usize>> {
+        decided!(crate::policy::poll_work());
         let mut candidates = decided!(crate::storage::copy(&self.unknown));
         if self.supports_interval_queries() {
             decided!(self.collect(boxes, query, policy, &mut candidates));
         } else {
             for &index in &self.ordered {
+                decided!(crate::policy::poll_work());
                 if !aabbs_decided_disjoint(query, boxes[index].as_ref().unwrap(), policy) {
                     decided!(push(&mut candidates, index));
                 }
@@ -1006,6 +1014,7 @@ impl SegmentAabbXIndex {
         policy: &CurveContext,
         candidates: &mut Vec<usize>,
     ) -> Classification<()> {
+        decided!(crate::policy::poll_work());
         if start == end
             || matches!(
                 compare_box(
@@ -1033,6 +1042,7 @@ impl SegmentAabbXIndex {
             return Classification::Decided(());
         }
         decided!(self.collect_range(boxes, start, middle, query, policy, candidates));
+        decided!(crate::policy::poll_work());
         let index = self.ordered[middle];
         if !aabbs_decided_disjoint(query, boxes[index].as_ref().unwrap(), policy) {
             decided!(push(candidates, index));
@@ -1075,6 +1085,8 @@ fn compare_box(left: &Real, right: &Real, policy: &CurveContext) -> Option<Order
 /// proposes a permutation. Verify adjacent values and retry in scalar arithmetic if
 /// needed. False leaves the order unusable. Failed preview storage
 /// or denied shared work blocks the caller before a fallback scan.
+/// Poll while extracting and certifying keys. A library slice sort
+/// runs to completion before cancellation can stop certification.
 pub(crate) fn sort_segment_indices_by_certified_box_coordinate(
     ordered: &mut [usize],
     boxes: &[Option<Aabb2>],
@@ -1082,18 +1094,23 @@ pub(crate) fn sort_segment_indices_by_certified_box_coordinate(
     policy: &CurveContext,
     coordinate: BoxCoordinate,
 ) -> Classification<bool> {
+    decided!(crate::policy::poll_work());
     let mut preview = decided!(workspace(segment_count));
+    decided!(crate::policy::poll_work());
     preview.resize(segment_count, 0.0);
-    let used_preview = ordered.iter().all(|&index| {
+    let mut used_preview = true;
+    for &index in ordered.iter() {
+        decided!(crate::policy::poll_work());
         let Some(value) = coordinate(boxes[index].as_ref().unwrap())
             .to_f64_lossy()
             .filter(|value| value.is_finite())
         else {
-            return false;
+            used_preview = false;
+            break;
         };
         preview[index] = value;
-        true
-    });
+    }
+    decided!(crate::policy::poll_work());
     if used_preview {
         ordered.sort_unstable_by(|left, right| {
             preview[*left]
@@ -1107,7 +1124,7 @@ pub(crate) fn sort_segment_indices_by_certified_box_coordinate(
         return decided_after_work(true);
     }
 
-    decided!(decided_after_work(()));
+    decided!(crate::policy::poll_work());
     let sorted = sort_segment_indices_by_exact_box_coordinate(ordered, boxes, policy, coordinate);
     decided_after_work(
         sorted.is_some()
@@ -1143,6 +1160,9 @@ fn sort_segment_indices_by_exact_box_coordinate(
     // The children are already heaps. Move the smaller parent down
     // through the larger child until the root holds the subtree maximum.
     let sift = |heap: &mut [usize], mut root: usize| {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return None;
+        }
         while root < heap.len() / 2 {
             let mut child = 2 * root + 1;
             if child + 1 < heap.len() && compare(heap[child], heap[child + 1])?.is_lt() {
@@ -1175,14 +1195,15 @@ fn segment_box_coordinate_order_is_certified(
     coordinate: BoxCoordinate,
 ) -> bool {
     !ordered.windows(2).any(|window| {
-        !matches!(
-            compare_box(
-                coordinate(boxes[window[0]].as_ref().unwrap()),
-                coordinate(boxes[window[1]].as_ref().unwrap()),
-                policy,
-            ),
-            Some(Ordering::Less | Ordering::Equal)
-        )
+        hypersolve::work_budget::exhaustion().is_some()
+            || !matches!(
+                compare_box(
+                    coordinate(boxes[window[0]].as_ref().unwrap()),
+                    coordinate(boxes[window[1]].as_ref().unwrap()),
+                    policy,
+                ),
+                Some(Ordering::Less | Ordering::Equal)
+            )
     })
 }
 
@@ -1492,8 +1513,9 @@ fn sampled_x_overlap_is_dense(
 }
 
 /// For a nonempty half-open slice, combine the midpoint and child winners by maximum x.
-/// Store the winning ordered position at the midpoint or decline on unresolved
-/// comparison.
+/// Store the winning ordered position at the midpoint. Stop descending on
+/// cancellation. The caller checks work before accepting a missing witness
+/// as an ordinary comparison decline.
 fn build_x_interval_index(
     boxes: &[Option<Aabb2>],
     ordered: &[usize],
@@ -1502,6 +1524,9 @@ fn build_x_interval_index(
     end: usize,
     policy: &CurveContext,
 ) -> Option<usize> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return None;
+    }
     let middle = start + (end - start) / 2;
     let mut maximum = middle;
     for candidate in [

@@ -66215,6 +66215,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Checked reservations, shared failures and per-point results](rustdoc-audit.part-6.md#point-batch-results-and-refusals-29-december-2026)
 
+## Winding cancellation and major arcs (29 December 2026)
+
+[Antipodal splits, storage refusals and cancelled scans](rustdoc-audit.part-6.md#winding-cancellation-and-major-arcs-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66842,12 +66846,10 @@ radial tolerances and unresolved incidence at the full circle seam in
 `crates/hypercurve/src/fragment.rs`. Test work interruption within
 long event, marker and comparison loops. Check the remaining
 sorting callbacks for partial comparisons, including those in
-`crates/hypercurve/src/curve_string.rs`. Recheck repeated maximum-x order
-storage in `crates/hypercurve/src/prepared.rs` and cancellation latency
-in long sweeps. Audit long-loop cancellation
+`crates/hypercurve/src/curve_string.rs`. Check cancellation latency in dense rank schedules and long pair sweeps. Audit long-loop cancellation
 latency in `crates/hypercurve/src/self_intersect.rs`, the large string
-schedule in `crates/hypercurve/src/curve_string.rs` and prepared
-boundary scans on public batch paths. Review selected chord and
+schedule in `crates/hypercurve/src/curve_string.rs` and public batch
+preparation inside individual predicates and library sorts. Review selected chord and
 semicircle bounds internally, particularly corner construction and
 policy changes. Check mixed-net cancellation during control projection
 and the remaining affine weight composition and source allocations.
@@ -66957,10 +66959,11 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow the [batch measurements](#point-batch-results-and-refusals-29-december-2026)
-into cancellation latency and the cost of building large boundary
-indexes. Separate preparation, scanning and work polling under
-both policies. Keep the 37-point and 64-point witnesses.
+Follow [winding and arc results](#winding-cancellation-and-major-arcs-29-december-2026)
+into long arc splits in retained, generated and transformed paths.
+Check whether other consumers feed a representative point into a
+half-turn predicate. Revisit short unscoped batches against both
+measured versions. Preserve the cancellation and storage witnesses.
 Check the cost of the original curve and parameter clones in
 `retained_algebraic_derivative_source`, native point construction
 and `negated_retained_expression` separately.

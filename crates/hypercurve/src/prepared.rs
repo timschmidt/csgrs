@@ -312,7 +312,7 @@ pub(crate) struct ContourQuery2<'a> {
     segment_boxes: Vec<Option<Aabb2>>,
     /// Optional interval index for retrieving possible boundary segments.
     segment_x_index: Option<SegmentAabbXIndex>,
-    /// Optional permutation ordered by the right edge of each segment box.
+    /// Shared right-edge order for line ranks and the general winding fallback.
     winding_segment_indices_by_max_x: Option<Vec<usize>>,
     /// Optional half-open ray filter for all-line contours.
     line_winding_index: Option<PreparedLineWindingIndex>,
@@ -321,10 +321,9 @@ pub(crate) struct ContourQuery2<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-/// Coordinate permutations and inverse ranks for selecting upward and downward ray crossings.
+/// Height orders, ranks and directions for the half-open ray test.
+/// Maximum x ranks invert the order held by the enclosing contour.
 struct PreparedLineWindingIndex {
-    /// Segment ordinals in nondecreasing maximum x order.
-    segment_indices_by_max_x: Vec<usize>,
     /// Segment ordinals in nondecreasing minimum y order.
     segment_indices_by_min_y: Vec<usize>,
     /// Segment ordinals in nondecreasing maximum y order.
@@ -343,7 +342,8 @@ impl<'a> ContourQuery2<'a> {
     /// Cache segment predicates and available bounds, preparing indices where the
     /// size, segment families and available coordinate orders permit them.
     /// Missing geometric bounds disable pruning. Refused storage or shared
-    /// work prevents publication of the query.
+    /// work prevents publication of the query. Polling between segments
+    /// does not interrupt an individual predicate, allocation or slice sort.
     pub fn from_contour(contour: &'a Contour2, policy: &CurveContext) -> Classification<Self> {
         let segment_boxes = decided!(segment_query_bounds(contour.segments()));
         let segment_x_index = if segment_boxes.len() >= 128
@@ -370,12 +370,10 @@ impl<'a> ContourQuery2<'a> {
             segment_boxes.iter().map(Option::as_ref)
         ));
         let mut prepared_segments = decided!(workspace(contour.len()));
-        prepared_segments.extend(
-            contour
-                .segments()
-                .iter()
-                .map(PreparedSegment2::from_segment),
-        );
+        for segment in contour.segments() {
+            decided!(crate::policy::poll_work());
+            prepared_segments.push(PreparedSegment2::from_segment(segment));
+        }
 
         crate::policy::decided_after_work(Self {
             contour,
@@ -393,7 +391,10 @@ impl<'a> ContourQuery2<'a> {
         self.contour_box.as_ref()
     }
 
-    /// Classifies a point against this query contour.
+    /// Exclude a box miss, then test boundary incidence before winding.
+    /// Candidate and crossing scans poll shared work even on misses.
+    /// A refused candidate buffer blocks this point and leaves the index
+    /// available for a later query.
     pub fn classify_point(
         &self,
         point: &Point2,
@@ -566,6 +567,7 @@ fn prepared_point_on_contour_boundary_candidates(
 ) -> Classification<bool> {
     let mut blocker = None;
     for index in candidates {
+        decided!(crate::policy::poll_work());
         let segment = &contour.prepared_segments[index];
         if contour
             .segment_boxes
@@ -599,21 +601,16 @@ fn prepared_contour_winding_number_unchecked(
     policy: &CurveContext,
 ) -> Classification<i64> {
     if let Some(index) = contour.line_winding_index.as_ref()
-        && let Some((max_x_start, min_y_end, max_y_start)) =
-            line_winding_candidate_cuts(contour, index, point, policy)
+        && let Some(cuts) = line_winding_candidate_cuts(contour, index, point, policy)
     {
-        let candidates = (0..index.directions.len()).filter(|segment_index| {
-            index.max_x_ranks[*segment_index] >= max_x_start
-                && index.min_y_ranks[*segment_index] < min_y_end
-                && index.max_y_ranks[*segment_index] >= max_y_start
-        });
-        return accumulate_indexed_line_winding(contour, index, candidates, point, policy);
+        return accumulate_indexed_line_winding(contour, index, cuts, point, policy);
     }
 
     if let Some(candidate_indices) = sorted_winding_candidate_indices(contour, point, policy) {
         return accumulate_prepared_contour_winding(
             contour,
             candidate_indices.iter().copied(),
+            false,
             point,
             policy,
         );
@@ -621,42 +618,53 @@ fn prepared_contour_winding_number_unchecked(
 
     accumulate_prepared_contour_winding(
         contour,
-        (0..contour.prepared_segments.len()).filter(|index| {
-            !contour.segment_boxes[*index].as_ref().is_some_and(|bbox| {
-                matches!(
-                    crate::classify::compare_reals(bbox.max_x(), point.x(), policy),
-                    Some(Ordering::Less)
-                )
-            })
-        }),
+        0..contour.prepared_segments.len(),
+        true,
         point,
         policy,
     )
 }
 
-/// Sum signed line and arc contributions for the selected source indices. An unresolved crossing yields Ordering.
+/// Sum signed contributions. Only an unsorted scan still needs to
+/// test the right bound per segment. Poll before that test so even a
+/// run of rejected segments can be interrupted. A geometrically
+/// unresolved crossing yields Ordering.
 fn accumulate_prepared_contour_winding(
     contour: &ContourQuery2<'_>,
     segment_indices: impl Iterator<Item = usize>,
+    check_max_x: bool,
     point: &Point2,
     policy: &CurveContext,
 ) -> Classification<i64> {
     let mut winding = 0;
     for index in segment_indices {
+        decided!(crate::policy::poll_work());
+        let segment_box = contour.segment_boxes[index].as_ref();
+        if check_max_x
+            && segment_box.is_some_and(|bbox| {
+                matches!(
+                    crate::classify::compare_reals(bbox.max_x(), point.x(), policy),
+                    Some(Ordering::Less)
+                )
+            })
+        {
+            continue;
+        }
         let segment = &contour.prepared_segments[index];
-        let segment_box = contour.segment_boxes.get(index).and_then(Option::as_ref);
         let delta = match segment {
             PreparedSegment2::Line(line) => prepared_line_winding(line, segment_box, point, policy),
-            PreparedSegment2::Arc(arc) => {
-                crate::contour::process_arc_winding(arc.circular_arc(), point, policy)
-            }
+            PreparedSegment2::Arc(arc) => Some(decided!(crate::contour::process_arc_winding(
+                arc.circular_arc(),
+                point,
+                policy
+            ))),
         };
         let Some(delta) = delta else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         };
         winding += i64::from(delta);
     }
-    Classification::Decided(winding)
+    decided_after_work(winding)
 }
 
 /// Prepare the right-edge ordering outside edge preview when every comparison succeeds.
@@ -670,8 +678,9 @@ fn segment_indices_sorted_by_max_x(
     segment_indices_sorted_by_box_coordinate(segment_boxes, policy, Aabb2::max_x)
 }
 
-/// Build three coordinate orders and per-line directions. Small, mixed,
-/// preview or unordered inputs permit a scan. Denied work or storage
+/// Borrow the right-edge order and build both height orders, inverse
+/// ranks and line directions. Small, mixed, preview or
+/// unordered inputs permit a scan. Denied work or storage
 /// discards the entire index and stops preparation.
 fn prepared_line_winding_index(
     segments: &[Segment2],
@@ -687,7 +696,6 @@ fn prepared_line_winding_index(
     let Some(max_x) = segment_indices_by_max_x else {
         return decided_after_work(None);
     };
-    let segment_indices_by_max_x = decided!(crate::storage::copy(max_x));
     let Some(segment_indices_by_min_y) = decided!(segment_indices_sorted_by_box_coordinate(
         segment_boxes,
         policy,
@@ -704,6 +712,7 @@ fn prepared_line_winding_index(
     };
     let mut directions = decided!(workspace(segments.len()));
     for segment in segments {
+        decided!(crate::policy::poll_work());
         let Segment2::Line(line) = segment else {
             return decided_after_work(None);
         };
@@ -718,10 +727,9 @@ fn prepared_line_winding_index(
     }
 
     decided_after_work(Some(PreparedLineWindingIndex {
-        max_x_ranks: decided!(sorted_segment_ranks(&segment_indices_by_max_x)),
+        max_x_ranks: decided!(sorted_segment_ranks(max_x)),
         min_y_ranks: decided!(sorted_segment_ranks(&segment_indices_by_min_y)),
         max_y_ranks: decided!(sorted_segment_ranks(&segment_indices_by_max_y)),
-        segment_indices_by_max_x,
         segment_indices_by_min_y,
         segment_indices_by_max_y,
         directions,
@@ -739,6 +747,7 @@ fn segment_indices_sorted_by_box_coordinate(
         return decided_after_work(None);
     }
     let mut indices = decided!(workspace(segment_boxes.len()));
+    decided!(crate::policy::poll_work());
     indices.extend(0..segment_boxes.len());
     crate::events::sort_segment_indices_by_certified_box_coordinate(
         &mut indices,
@@ -753,8 +762,12 @@ fn segment_indices_sorted_by_box_coordinate(
 /// Reserve and invert a dense permutation for constant-time rank lookup.
 fn sorted_segment_ranks(indices: &[usize]) -> Classification<Vec<usize>> {
     let mut ranks = decided!(workspace(indices.len()));
+    decided!(crate::policy::poll_work());
     ranks.resize(indices.len(), 0);
     for (rank, segment_index) in indices.iter().copied().enumerate() {
+        if rank.is_multiple_of(64) {
+            decided!(crate::policy::poll_work());
+        }
         ranks[segment_index] = rank;
     }
     decided_after_work(ranks)
@@ -768,7 +781,7 @@ fn line_winding_candidate_cuts(
     policy: &CurveContext,
 ) -> Option<(usize, usize, usize)> {
     let max_x_start = sorted_box_coordinate_partition(
-        &index.segment_indices_by_max_x,
+        contour.winding_segment_indices_by_max_x.as_deref()?,
         &contour.segment_boxes,
         point.x(),
         policy,
@@ -968,16 +981,27 @@ fn prepared_line_crossing_winding(
     }
 }
 
-/// Sum y-straddling indexed lines, skipping horizontal edges and using the cached directions.
+/// Intersect three rank intervals in source order. Poll every 64
+/// ranks even if the intervals exclude every line, and before each
+/// crossing predicate. Horizontal lines cannot contribute.
 fn accumulate_indexed_line_winding(
     contour: &ContourQuery2<'_>,
     index: &PreparedLineWindingIndex,
-    segment_indices: impl Iterator<Item = usize>,
+    (max_x_start, min_y_end, max_y_start): (usize, usize, usize),
     point: &Point2,
     policy: &CurveContext,
 ) -> Classification<i64> {
     let mut winding = 0;
-    for segment_index in segment_indices {
+    for segment_index in 0..index.directions.len() {
+        if segment_index.is_multiple_of(64) {
+            decided!(crate::policy::poll_work());
+        }
+        if index.max_x_ranks[segment_index] < max_x_start
+            || index.min_y_ranks[segment_index] >= min_y_end
+            || index.max_y_ranks[segment_index] < max_y_start
+        {
+            continue;
+        }
         let PreparedSegment2::Line(line) = &contour.prepared_segments[segment_index] else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
@@ -985,6 +1009,7 @@ fn accumulate_indexed_line_winding(
         if direction == 0 {
             continue;
         }
+        decided!(crate::policy::poll_work());
         let Some(delta) = prepared_line_crossing_winding(
             line,
             contour.segment_boxes[segment_index].as_ref(),
@@ -996,7 +1021,7 @@ fn accumulate_indexed_line_winding(
         };
         winding += i64::from(delta);
     }
-    Classification::Decided(winding)
+    decided_after_work(winding)
 }
 
 /// Clone the exact coordinates into the predicate kernel’s planar point.
@@ -1063,6 +1088,7 @@ fn accumulate_depth(
     policy: &CurveContext,
 ) -> Classification<()> {
     for contour in contours {
+        decided!(crate::policy::poll_work());
         if contour
             .contour_box()
             .is_some_and(|bbox| aabb_decided_misses_point(bbox, point, policy))
@@ -1117,3 +1143,6 @@ mod depth_tests {
 
 #[cfg(test)]
 mod summary_tests;
+
+#[cfg(test)]
+mod winding_tests;

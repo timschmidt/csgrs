@@ -5420,6 +5420,59 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Winding splits and interrupted scans (29 December 2026)
+
+Keep the [winding fixes](rustdoc-audit.part-6.md#winding-cancellation-and-major-arcs-29-december-2026)
+for correct containment, resource reporting and cancellation.
+The prepared contour now owns one right-edge order for both the
+general scan and line ranks. Cancelling growth at the first vertex
+candidate on 4,096 repeated edges took one box test instead of 3,073.
+Boundary and winding scans each stopped at the first cancelled
+ordinal. A single predicate, allocation or standard sort can still
+run to completion between checks.
+
+For the square [0,2]² traversed repeatedly, a warm batch of center,
+vertex and exterior points requested the following storage under
+both policies. The four-edge case already used just one order.
+
+| Edges | Allocation calls before → after | Requested bytes before → after |
+| ---: | ---: | ---: |
+| 4 | 25 → 25 | 5,080 → 5,080 |
+| 8 | 58 → 57 | 10,976 → 10,912 |
+| 128 | 786 → 785 | 184,120 → 183,096 |
+| 4,096 | 24,599 → 24,598 | 5,902,008 → 5,869,240 |
+
+These are thread-local requests on x86-64. The removed permutation
+occupied one machine word per edge. The measurement excludes input
+construction and does not give peak live memory.
+
+Release pairs on a shared host alternated order on a fixed CPU.
+Every 64-point batch cycled through (1,1), (2,1), (3,1) and checked
+all answers. Positive changes mean slower completion. The first
+version polled through the general publication check. The final
+version also corrects arc winding and checks the active-scope flag
+inline before calling that check in hot loops. The timings cannot
+isolate an individual edit.
+
+| Completed work | First version, 96 pairs | Final, 96 pairs | Final repeat, 160 pairs |
+| --- | ---: | ---: | ---: |
+| 500 four-edge contour batches | +4.29% | +5.57% | +6.91% |
+| 500 four-edge region batches | +4.10% | +8.03% | +7.96% |
+| 300 eight-edge contour batches | +1.63% | +2.61% | +3.65% |
+| 40 batches on 128 edges | +4.96% | +1.86% | +2.37% |
+| Two batches on 4,096 edges | +5.61% | +0.73% | +1.38% |
+
+These median paired changes show a cost on small inputs. Revisit
+unscoped traversal while keeping the cancellation witnesses.
+For 5,000 summaries of a 16-line string the final paired change
+was −0.04%. Six successive extruded L cuts took +3.09%, +2.83%,
++2.93% and +0.35% across 120, 240, 480 and 240 pairs respectively.
+The cuts retained certification, manifold status, counts, peak
+growth, initial live bytes and 3,377,227 requested bytes in 19,300
+calls. The development executable gained 4,036 bytes of text,
+lost 120 bytes of initialized data and gained 184 bytes of BSS.
+No shipped binary size or general speed improvement is claimed.
+
 ### Point batch output and shared errors (29 December 2026)
 
 Keep the [checked result buffers](rustdoc-audit.part-6.md#point-batch-results-and-refusals-29-december-2026)
