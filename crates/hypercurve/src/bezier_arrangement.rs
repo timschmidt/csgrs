@@ -3205,10 +3205,12 @@ impl BezierSubcurve2 {
                 let (end_tangent, end_tangent_zero_status) = TangentVector::from_endpoint_tangent(
                     curve.endpoint_tangent(BezierEndpoint::End),
                 );
+                let acceleration = include_higher_derivatives
+                    .then(|| quadratic_second_derivative(curve, &start_tangent, &end_tangent));
                 (
                     start_tangent,
                     end_tangent,
-                    include_higher_derivatives.then(|| quadratic_second_derivative(curve)),
+                    acceleration,
                     include_higher_derivatives.then(|| TangentVector {
                         dx: Real::zero(),
                         dy: Real::zero(),
@@ -3542,9 +3544,25 @@ impl TangentVector {
     }
 }
 
-/// Twice the second control-point difference is the constant acceleration of the polynomial
-/// quadratic.
-fn quadratic_second_derivative(curve: &crate::QuadraticBezier2) -> TangentVector {
+/// A quadratic's velocity is affine on the unit parameter interval.
+/// Subtract its already computed endpoint velocities for rational data,
+/// avoiding the intermediate negated control and its cache entry. Keep
+/// the original Bernstein expression for symbolic components so their
+/// structural evidence and proof order survive unchanged.
+fn quadratic_second_derivative(
+    curve: &crate::QuadraticBezier2,
+    start: &TangentVector,
+    end: &TangentVector,
+) -> TangentVector {
+    if [&start.dx, &start.dy, &end.dx, &end.dy]
+        .into_iter()
+        .all(|component| component.exact_rational_ref().is_some())
+    {
+        return TangentVector {
+            dx: &end.dx - &start.dx,
+            dy: &end.dy - &start.dy,
+        };
+    }
     let two = Real::from(2_i8);
     let dx = &two * ((curve.start().x() - (&two * curve.control().x())) + curve.end().x());
     let dy = &two * ((curve.start().y() - (&two * curve.control().y())) + curve.end().y());

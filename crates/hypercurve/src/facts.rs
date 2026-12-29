@@ -9,7 +9,9 @@
 //!
 //! Bit zero denotes x and bit one y for two-component masks. A missing
 //! zero proof does not certify a nonzero coordinate. These hints do not
-//! decide topology. Scalar operations can allocate or reuse certified
+//! decide topology. Segment scans revisit borrowed coordinates in source
+//! order. Bernstein masks need at most three edges, two second differences
+//! and three determinants. Scalar operations can allocate or reuse certified
 //! facts. There is no total work or storage bound on collecting a summary.
 
 use hyperreal::{Real, RealExactSetFacts, SymbolicDependencyMask, ZeroKnowledge};
@@ -327,9 +329,19 @@ pub struct RegionFacts {
     pub has_decided_region_box: bool,
 }
 
-/// Preserve a squared-norm proof, then use component evidence when a
-/// symbolic sum obscures a nonzero term. Neither step refines a scalar.
+/// Over the reals a sum of squares vanishes precisely when both terms
+/// vanish. For two stored rationals their signs settle this without
+/// reduction, allocation or initializing a cached square. For symbolic
+/// inputs keep the squared-norm proof first, then consult the components
+/// if the sum is unresolved. Neither path requests scalar refinement.
 pub(crate) fn vector_zero_status(dx: &Real, dy: &Real) -> ZeroKnowledge {
+    if let (Some(x), Some(y)) = (dx.exact_rational_ref(), dy.exact_rational_ref()) {
+        return if x.is_zero() && y.is_zero() {
+            ZeroKnowledge::Zero
+        } else {
+            ZeroKnowledge::NonZero
+        };
+    }
     match (dx * dx + dy * dy).zero_status() {
         ZeroKnowledge::Unknown
             if dx.zero_status() == ZeroKnowledge::NonZero
@@ -388,22 +400,10 @@ pub fn circular_arc_facts(arc: &CircularArc2) -> CircularArc2Facts {
 
 /// Build the arc snapshot from the stored circle and endpoints, including a bulge only when present.
 pub(crate) fn compute_circular_arc_facts(arc: &CircularArc2) -> CircularArc2Facts {
-    let mut scalars = vec![
-        arc.start().x(),
-        arc.start().y(),
-        arc.end().x(),
-        arc.end().y(),
-        arc.center().x(),
-        arc.center().y(),
-        arc.radius_squared_ref(),
-    ];
-    if let Some(bulge) = arc.bulge() {
-        scalars.push(bulge);
-    }
-
+    let scalars = segment_scalars(arc.start(), arc.end(), Some(arc));
     CircularArc2Facts {
-        scalar_exact: Real::exact_set_facts(scalars.iter().copied()),
-        symbolic_dependencies: symbolic_dependencies(scalars.iter().copied()),
+        scalar_exact: Real::exact_set_facts(scalars.clone()),
+        symbolic_dependencies: symbolic_dependencies(scalars),
         has_source_bulge: arc.bulge().is_some(),
         radius_squared_exact_rational: arc.radius_squared_ref().structural_facts().exact_rational,
     }
@@ -411,22 +411,16 @@ pub(crate) fn compute_circular_arc_facts(arc: &CircularArc2) -> CircularArc2Fact
 
 /// Collect structural facts for a quadratic Bezier curve.
 pub fn quadratic_bezier_facts(bezier: &QuadraticBezier2) -> Bezier2Facts {
-    bezier_facts(
-        BezierDegree::Quadratic,
-        &[bezier.start(), bezier.control(), bezier.end()],
-    )
+    bezier_facts(bezier.start(), bezier.control(), bezier.end(), None)
 }
 
-/// Collect structural facts for a cubic Bezier curve.
+/// Scan the four controls and all three ordered edge pairs of the cubic.
 pub fn cubic_bezier_facts(bezier: &CubicBezier2) -> Bezier2Facts {
     bezier_facts(
-        BezierDegree::Cubic,
-        &[
-            bezier.start(),
-            bezier.control1(),
-            bezier.control2(),
-            bezier.end(),
-        ],
+        bezier.start(),
+        bezier.control1(),
+        bezier.control2(),
+        Some(bezier.end()),
     )
 }
 
@@ -529,12 +523,13 @@ pub(crate) fn region_view_facts(
         .chain(region.hole_contours().iter())
         .copied();
     let segments = contours.flat_map(Contour2::segments);
-    let (segment_kinds, scalars, symbolic_dependencies) = collect_segment_slice_facts(segments);
+    let (segment_kinds, scalar_exact, symbolic_dependencies) =
+        collect_segment_slice_facts(segments);
     RegionFacts {
         material_contour_count: region.material_contours().len(),
         hole_contour_count: region.hole_contours().len(),
         segment_kinds,
-        scalar_exact: Real::exact_set_facts(scalars.iter().copied()),
+        scalar_exact,
         symbolic_dependencies,
         has_decided_region_box,
     }
@@ -546,103 +541,100 @@ fn segment_slice_facts(
     decided_segment_box_count: usize,
     has_decided_curve_box: bool,
 ) -> CurveStringFacts {
-    let (segment_kinds, scalars, symbolic_dependencies) = collect_segment_slice_facts(segments);
+    let (segment_kinds, scalar_exact, symbolic_dependencies) =
+        collect_segment_slice_facts(segments);
     CurveStringFacts {
         segment_kinds,
-        scalar_exact: Real::exact_set_facts(scalars.iter().copied()),
+        scalar_exact,
         symbolic_dependencies,
         decided_segment_box_count,
         has_decided_curve_box,
     }
 }
 
-/// Count each segment occurrence and retain a linear buffer of borrowed scalars for the two summary scans.
-fn collect_segment_slice_facts<'a, I>(
-    segments: I,
-) -> (SegmentKindCounts, Vec<&'a Real>, SymbolicDependencyMask)
-where
-    I: IntoIterator<Item = &'a Segment2>,
-{
+/// Visit all dependencies before the exact-set scan. Both passes see
+/// identical segment occurrences, including both uses of shared endpoints.
+/// Cloning the borrowed traversal avoids a scalar list proportional to the
+/// contour length. Counts are updated only during the first pass.
+fn collect_segment_slice_facts<'a>(
+    segments: impl IntoIterator<Item = &'a Segment2, IntoIter: Clone>,
+) -> (SegmentKindCounts, RealExactSetFacts, SymbolicDependencyMask) {
     let mut kinds = SegmentKindCounts::default();
-    let mut scalars = Vec::new();
-
-    for segment in segments {
-        match segment {
-            Segment2::Line(line) => {
-                kinds.lines += 1;
-                append_line_scalars(&mut scalars, line);
-            }
-            Segment2::Arc(arc) => {
-                kinds.arcs += 1;
-                append_arc_scalars(&mut scalars, arc);
-            }
-        }
-    }
-
-    let dependencies = symbolic_dependencies(scalars.iter().copied());
-    (kinds, scalars, dependencies)
+    let segments = segments.into_iter();
+    let scalars = |segment: &'a Segment2| match segment {
+        Segment2::Line(line) => segment_scalars(line.start(), line.end(), None),
+        Segment2::Arc(arc) => segment_scalars(arc.start(), arc.end(), Some(arc)),
+    };
+    let counted = segments.clone().inspect(|segment| match segment {
+        Segment2::Line(_) => kinds.lines += 1,
+        Segment2::Arc(_) => kinds.arcs += 1,
+    });
+    let dependencies = symbolic_dependencies(counted.flat_map(scalars));
+    let exact = Real::exact_set_facts(segments.flat_map(scalars));
+    (kinds, exact, dependencies)
 }
 
-/// Append start and end coordinates in traversal order, excluding any retained support.
-fn append_line_scalars<'a>(scalars: &mut Vec<&'a Real>, line: &'a LineSeg2) {
-    scalars.extend([
-        line.start().x(),
-        line.start().y(),
-        line.end().x(),
-        line.end().y(),
-    ]);
+/// Borrow both endpoints in traversal order. Only an arc contributes
+/// a center, squared radius and possible bulge. Retained line supports
+/// are excluded from the coordinate summary.
+fn segment_scalars<'a>(
+    start: &'a Point2,
+    end: &'a Point2,
+    arc: Option<&'a CircularArc2>,
+) -> impl Iterator<Item = &'a Real> + Clone {
+    [start.x(), start.y(), end.x(), end.y()]
+        .into_iter()
+        .chain(arc.into_iter().flat_map(|arc| {
+            [arc.center().x(), arc.center().y(), arc.radius_squared_ref()]
+                .into_iter()
+                .chain(arc.bulge())
+        }))
 }
 
-/// Append both endpoints, center, squared radius and any stored bulge in the same order as the arc snapshot.
-fn append_arc_scalars<'a>(scalars: &mut Vec<&'a Real>, arc: &'a CircularArc2) {
-    scalars.extend([
-        arc.start().x(),
-        arc.start().y(),
-        arc.end().x(),
-        arc.end().y(),
-        arc.center().x(),
-        arc.center().y(),
-        arc.radius_squared_ref(),
-    ]);
-    if let Some(bulge) = arc.bulge() {
-        scalars.push(bulge);
-    }
-}
-
-/// Require the three or four controls of the given degree. Compute separate masks for derived expressions.
-fn bezier_facts(degree: BezierDegree, points: &[&Point2]) -> Bezier2Facts {
-    debug_assert_eq!(degree.control_point_count(), points.len());
-
-    let scalars = bezier_scalars(points);
-    let endpoint_delta = points[points.len() - 1].delta_from(points[0]);
+/// The optional fourth Bernstein control determines the degree. Form
+/// each complete group of differences or determinants before querying
+/// its zero masks, so earlier proofs remain available in the same order.
+fn bezier_facts(a: &Point2, b: &Point2, c: &Point2, d: Option<&Point2>) -> Bezier2Facts {
+    let degree = if d.is_some() {
+        BezierDegree::Cubic
+    } else {
+        BezierDegree::Quadratic
+    };
+    let scalars = [a, b, c].into_iter().chain(d).flat_map(|p| [p.x(), p.y()]);
+    let end = d.unwrap_or(c);
+    let endpoint_delta = end.delta_from(a);
     let (
         endpoint_delta_known_zero_mask,
         endpoint_delta_known_nonzero_mask,
         endpoint_delta_unknown_zero_mask,
     ) = zero_status_masks([&endpoint_delta.0, &endpoint_delta.1]);
-    let endpoint_coincidence = points[0]
-        .distance_squared(points[points.len() - 1])
-        .zero_status();
+    let endpoint_coincidence = a.distance_squared(end).zero_status();
 
-    let derivative_edges = derivative_edges(points);
+    let ab = b.delta_from(a);
+    let bc = c.delta_from(b);
+    let cd = d.map(|d| d.delta_from(c));
     let (derivative_known_zero_mask, derivative_known_nonzero_mask, derivative_unknown_zero_mask) =
-        packed_coordinate_zero_masks(&derivative_edges);
+        packed_coordinate_zero_masks([&ab, &bc].into_iter().chain(cd.as_ref()));
 
-    let second_differences = second_differences(points);
+    let abc = second_difference(a, b, c);
+    let bcd = d.map(|d| second_difference(b, c, d));
     let (
         second_difference_known_zero_mask,
         second_difference_known_nonzero_mask,
         second_difference_unknown_zero_mask,
-    ) = packed_coordinate_zero_masks(&second_differences);
+    ) = packed_coordinate_zero_masks(std::iter::once(&abc).chain(bcd.as_ref()));
 
-    let curvature_witnesses = curvature_witnesses(&derivative_edges);
+    let first = cross(&ab, &bc);
     let (curvature_known_zero_mask, curvature_known_nonzero_mask, curvature_unknown_zero_mask) =
-        packed_scalar_zero_masks(&curvature_witnesses);
+        match &cd {
+            Some(cd) => packed_scalar_zero_masks(&[first, cross(&ab, cd), cross(&bc, cd)]),
+            None => packed_scalar_zero_masks(&[first]),
+        };
 
     Bezier2Facts {
         degree,
-        coordinate_exact: Real::exact_set_facts(scalars.iter().copied()),
-        symbolic_dependencies: symbolic_dependencies(scalars.iter().copied()),
+        coordinate_exact: Real::exact_set_facts(scalars.clone()),
+        symbolic_dependencies: symbolic_dependencies(scalars),
         endpoint_coincidence,
         endpoint_delta_known_zero_mask,
         endpoint_delta_known_nonzero_mask,
@@ -659,47 +651,13 @@ fn bezier_facts(degree: BezierDegree, points: &[&Point2]) -> Bezier2Facts {
     }
 }
 
-/// Borrow x then y from each control, counting coincident controls separately.
-fn bezier_scalars<'a>(points: &[&'a Point2]) -> Vec<&'a Real> {
-    let mut scalars = Vec::with_capacity(points.len() * 2);
-    for point in points {
-        scalars.push(point.x());
-        scalars.push(point.y());
-    }
-    scalars
-}
-
-/// Return successive control differences before multiplication by the polynomial degree.
-fn derivative_edges(points: &[&Point2]) -> Vec<(Real, Real)> {
-    points
-        .windows(2)
-        .map(|window| window[1].delta_from(window[0]))
-        .collect()
-}
-
-/// Compute the unscaled second derivative controls from consecutive triples.
-fn second_differences(points: &[&Point2]) -> Vec<(Real, Real)> {
-    points
-        .windows(3)
-        .map(|window| {
-            let two = Real::from(2_i8);
-            (
-                window[0].x() - (&two * window[1].x()) + window[2].x(),
-                window[0].y() - (&two * window[1].y()) + window[2].y(),
-            )
-        })
-        .collect()
-}
-
-/// Take the determinant of each increasing pair of edges in lexicographic index order.
-fn curvature_witnesses(derivative_edges: &[(Real, Real)]) -> Vec<Real> {
-    let mut witnesses = Vec::new();
-    for left in 0..derivative_edges.len() {
-        for right in (left + 1)..derivative_edges.len() {
-            witnesses.push(cross(&derivative_edges[left], &derivative_edges[right]));
-        }
-    }
-    witnesses
+/// Unscaled second derivative control A − 2B + C in Bernstein order.
+fn second_difference(a: &Point2, b: &Point2, c: &Point2) -> (Real, Real) {
+    let two = Real::from(2_i8);
+    (
+        a.x() - (&two * b.x()) + c.x(),
+        a.y() - (&two * b.y()) + c.y(),
+    )
 }
 
 /// Form the signed planar determinant. Only its structural zero evidence is consumed here.
@@ -736,11 +694,13 @@ fn zero_status_masks<const N: usize>(values: [&Real; N]) -> (u8, u8, u8) {
 }
 
 /// Pack up to eight vectors into disjoint zero, nonzero and unknown masks with x in each even bit.
-fn packed_coordinate_zero_masks(values: &[(Real, Real)]) -> (u16, u16, u16) {
+fn packed_coordinate_zero_masks<'a>(
+    values: impl Iterator<Item = &'a (Real, Real)>,
+) -> (u16, u16, u16) {
     let mut known_zero_mask = 0_u16;
     let mut known_nonzero_mask = 0_u16;
     let mut unknown_zero_mask = 0_u16;
-    for (index, (x, y)) in values.iter().enumerate() {
+    for (index, (x, y)) in values.enumerate() {
         for (component, value) in [x, y].into_iter().enumerate() {
             let bit = 1_u16 << (2 * index + component);
             match value.structural_facts().zero {
@@ -767,4 +727,102 @@ fn packed_scalar_zero_masks(values: &[Real]) -> (u8, u8, u8) {
         }
     }
     (known_zero_mask, known_nonzero_mask, unknown_zero_mask)
+}
+
+/// Structural snapshots should spend no heap storage on borrowed
+/// component lists or on squaring two already represented rationals.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bezier_offset::allocations;
+    use crate::test_support::{check_rational_dispatch, point, ratio};
+
+    /// Both derivative carriers must decide even large coprime rational
+    /// components by sign alone, with no newly retained product or sum.
+    #[test]
+    fn rational_vector_storage() {
+        for (x, y, status) in [
+            (Real::zero(), Real::zero(), ZeroKnowledge::Zero),
+            (Real::from(2), Real::zero(), ZeroKnowledge::NonZero),
+            (Real::zero(), ratio(-89, 97), ZeroKnowledge::NonZero),
+            (
+                ratio(i64::MAX, 97),
+                ratio(i64::MIN, 101),
+                ZeroKnowledge::NonZero,
+            ),
+        ] {
+            let classify = || {
+                (
+                    crate::EndpointTangent2::new(x.clone(), y.clone()).zero_status(),
+                    crate::CurveDerivative2::new(x.clone(), y.clone()).zero_status(),
+                )
+            };
+            let before = allocations();
+            let result = classify();
+            assert_eq!(allocations(), before);
+            assert_eq!(result, (status, status));
+            assert_eq!(check_rational_dispatch((0, 0), classify), result);
+        }
+    }
+
+    /// The line and bulged semicircle share both endpoints. Each traversal
+    /// contributes twelve integers including seven zeros, regardless of
+    /// whether an arc snapshot was previously requested.
+    #[test]
+    fn repeated_segment_storage() {
+        let arc = CircularArc2::from_bulge(point(0, 0), point(2, 0), Real::one()).unwrap();
+        let line = LineSeg2::try_new(point(2, 0), point(0, 0)).unwrap();
+        let ring = [Segment2::Line(line), Segment2::Arc(arc.clone())];
+        let scan = || collect_segment_slice_facts(ring.iter().cycle().take(512));
+        for _ in 0..2 {
+            let before = allocations();
+            let (kinds, exact, dependencies) = scan();
+            let circle = compute_circular_arc_facts(&arc);
+            assert_eq!(allocations(), before);
+            assert_eq!(
+                kinds,
+                SegmentKindCounts {
+                    lines: 256,
+                    arcs: 256
+                }
+            );
+            assert_eq!(exact.len, 12 * 256);
+            assert_eq!(exact.exact_integer_count, exact.len);
+            assert_eq!(exact.known_zero_count, 7 * 256);
+            assert_eq!(exact.known_nonzero_count, 5 * 256);
+            assert_eq!(dependencies, SymbolicDependencyMask::NONE);
+            assert_eq!(circle.scalar_exact.len, 8);
+            assert!(circle.has_source_bulge);
+        }
+        let empty = segment_slice_facts(&[], 0, false);
+        assert_eq!(empty.segment_kinds.total(), 0);
+        assert!(!empty.all_exact_rational());
+    }
+
+    /// Control references previously occupied a separate row of six or
+    /// eight words. Test both degrees with a collinear polygon, keeping
+    /// the shared endpoints and every pair of edges in the mask.
+    #[test]
+    fn bernstein_control_storage() {
+        let q = QuadraticBezier2::new(point(0, 0), point(1, 0), point(2, 0));
+        let c = CubicBezier2::new(point(0, 0), point(1, 0), point(2, 0), point(0, 0));
+        for cubic in [false, true] {
+            let query = || {
+                if cubic {
+                    cubic_bezier_facts(&c)
+                } else {
+                    quadratic_bezier_facts(&q)
+                }
+            };
+            let count = if cubic { 8 } else { 6 };
+            let facts = query();
+            assert_eq!(facts.coordinate_exact.len, count);
+            assert_eq!(facts.curvature_known_zero_mask, if cubic { 7 } else { 1 });
+            assert_eq!(facts.endpoints_known_coincident(), cubic);
+            assert_eq!(
+                crate::bezier_offset::matching_rows::<&Real>(count, || assert_eq!(query(), facts)),
+                0
+            );
+        }
+    }
 }

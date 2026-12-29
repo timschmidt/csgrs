@@ -1035,11 +1035,11 @@ impl CurveString2 {
         intersect_curve_strings_with_cached_aabbs(self, other, &self_boxes, &other_boxes, policy)
     }
 
-    /// Returns conservative structural facts for this curve string immediately.
+    /// Count available segment boxes and check whether their union is decided.
     ///
-    /// The fact pass visits the segments once and does not expose its temporary
-    /// broad-phase storage. Exact predicates remain authoritative for later
-    /// topology operations.
+    /// The temporary box list grows with the segment count. Counts omit the
+    /// reasons for missing bounds. Separate scans read symbolic dependencies
+    /// and exact scalar facts, counting shared endpoints on both segments.
     pub fn structural_facts(&self) -> crate::CurveStringFacts {
         crate::prepared::curve_string_facts(self)
     }

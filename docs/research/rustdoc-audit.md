@@ -66203,6 +66203,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Endpoint storage, tangent comparisons and cold scalar failure](rustdoc-audit.part-6.md#retained-tangent-evidence-29-december-2026)
 
+## Cold quadratic endpoints and structural facts (29 December 2026)
+
+[Endpoint refusal, structural snapshots and diagnostic box failures](rustdoc-audit.part-6.md#cold-quadratic-endpoints-and-structural-facts-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66946,11 +66950,13 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow the [cold tangent failure](#retained-tangent-evidence-29-december-2026)
-into `crates/hyperreal/src/rational/arithmetic/construction.rs`.
-Reproduce the refused denominator in `small_integer` before
-the squared norm reaches the endpoint boxes. Check the cost of
-the original curve and parameter clones in
+Follow the [square summary refusals](#cold-quadratic-endpoints-and-structural-facts-29-december-2026)
+in `crates/hypercurve/src/prepared.rs` through curve strings,
+contours and region views, including the borrowed contour list
+and prior work denial in `lostwork.log`. Preserve the order of segment bounds
+and unions and the distinction between unavailable geometry and
+resource errors. Recheck the cost of 16-line summaries.
+Check the cost of the original curve and parameter clones in
 `retained_algebraic_derivative_source`, native point construction
 and `negated_retained_expression` separately.
 Check native authority and parameter allocations in

@@ -648,6 +648,8 @@ impl Rational {
     ///
     /// Canonicalizes marked input first. Zero returns the shared negative unit.
     /// Positive values compare numerator with denominator to decide the sign.
+    /// For positive two, reuse the unit without subtracting or copying
+    /// integer limbs. An internally unreduced two is canonicalized first.
     /// Negative values increase in magnitude, reusing a warm signed integer
     /// for -1 - 1. The identity gcd(n-d,d)=gcd(n,d) justifies omitting a GCD
     /// for reduced input. Cold construction and wider arithmetic can allocate.
@@ -660,6 +662,7 @@ impl Rational {
         }
 
         match self.sign {
+            Plus if self.is_two() => Self::one(),
             Plus => match self.numerator.cmp(&self.denominator) {
                 Ordering::Greater => Self::from_fraction_parts(
                     Plus,

@@ -5349,14 +5349,47 @@ mod tests {
         assert_eq!(one + two, three);
     }
 
-    /// Pin owned rational subtraction of one from two to canonical value one.
-    ///
-    /// Equality checks the value, not shared allocation identity.
+    /// Two minus one reuses the positive unit without copying either
+    /// magnitude. Canonicalize a marked 6/3 once, then subtract again.
+    /// Nearby fractions and negative two must keep their own values.
     #[test]
     fn two_minus_one() {
         let two = Rational::new(2);
         let one = Rational::one();
-        assert_eq!(two - one, Rational::one());
+        let result = two - one;
+        assert_eq!(result, Rational::one());
+        assert!(Arc::ptr_eq(&result.0, &Rational::one().0));
+        let lazy = Rational::from_parts_raw_unreduced(Plus, 6_u8.into(), 3_u8.into());
+        let one = Rational::one();
+        for cold in [1, 0] {
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                use crate::dispatch_trace::{reset, take_trace, with_recording};
+                reset();
+                let result = with_recording(|| &lazy - &one);
+                let trace = take_trace();
+                assert_eq!(
+                    trace.path_count("rational", "canonicalization", "lazy-internal-coordinate"),
+                    cold
+                );
+                assert_eq!(trace.rational.temporary_rationals, 1 + cold);
+                assert_eq!(trace.rational.reductions, cold);
+                assert_eq!(trace.operation_count("rational", "sub"), 0);
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = {
+                let _ = cold;
+                &lazy - &one
+            };
+            assert!(Arc::ptr_eq(&result.0, &one.0));
+        }
+        for (n, d, expected) in [(3, 1, 2), (2, 3, -1), (-2, 1, -3), (5, 3, 2)] {
+            assert_eq!(
+                Rational::fraction(n, d).unwrap() - &one,
+                Rational::fraction(expected, d).unwrap()
+            );
+        }
     }
 
     /// Pin owned rational multiplication of two by three to the integer six.

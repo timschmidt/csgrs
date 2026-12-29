@@ -18185,10 +18185,10 @@ mod regression_tests;
 #[cfg(test)]
 mod k06_selected_field_bench;
 
-/// Share the library test allocator with selected parameter proofs.
+/// Share per-thread request counts and targeted refusals with library tests.
 #[cfg(test)]
 pub(crate) use k06_selected_field_bench::{
-    matching_rows, refuse_comparison_row, refuse_matching_row,
+    allocations, matching_rows, refuse_comparison_row, refuse_matching_row,
 };
 
 /// Signs a two-term sum from the signs of its terms.

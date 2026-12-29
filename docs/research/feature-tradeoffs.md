@@ -5420,6 +5420,41 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Cold quadratic endpoints and structural facts (29 December 2026)
+
+The [endpoint regression](rustdoc-audit.part-6.md#cold-quadratic-endpoints-and-structural-facts-29-december-2026)
+now returns a storage failure on the first refused point allocation
+and succeeds on retry. Retain this resource fix. Revisit the cost of
+scanning borrowed coordinates when changing diagnostic box collection.
+
+Compared release builds against `77c731512` on the same shared x86-64
+host. The table gives changes in median elapsed time for alternating
+pairs pinned to one CPU. Each sample constructs 5,000 rational tangent
+and derivative pairs, reads 500 quadratic and cubic summary pairs and
+summarizes a 16-line curve 100 times (5,000 in the longer run).
+
+| Completed workload | 120 pairs | 480 pairs | 96 longer pairs |
+| --- | ---: | ---: | ---: |
+| Vector constructors | −67.91% | −58.64% | −58.77% |
+| Bézier summaries | −6.27% | −1.46% | −4.32% |
+| Line string summaries | +1.03% | +2.30% | +0.91% |
+
+The longer line sample rose from 103.859 to 104.803 ms. Its median
+within-pair change was +0.85%. The isolated two-segment scalar scan
+dropped from three requests for 296 bytes to zero. The public line
+workload also computes bounding boxes.
+
+For six successive extruded L cuts, median total times changed by
+−0.31%, −0.46% and −0.37% over 120, 240 and 480 pairs. The respective
+median within-pair changes were −0.25%, −0.32% and −0.38%. All six
+steps retained their certification, manifold result, output counts,
+peak growth and live storage. Allocation fell from 3,382,267 bytes in
+19,426 requests to 3,377,227 bytes in 19,300 requests, all at step two.
+The development benchmark grew by 400 bytes of text and 16 bytes
+overall. These samples establish neither shipped binary size nor a
+general speedup. See `docs/evidence/2026-12-29-cold-tangents` for
+the measured inputs, outputs, scripts and raw pairs.
+
 ### Retained tangent evidence (29 December 2026)
 
 Keep [checked tangent storage](rustdoc-audit.part-6.md#retained-tangent-evidence-29-december-2026).

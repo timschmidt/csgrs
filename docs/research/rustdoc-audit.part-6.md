@@ -1427,3 +1427,133 @@ five passes) agree. No new upstream finding or fresh C++ run.
 Local evidence branch `rustdoc-tangent-owners-20261229` at
 `e39a91c5336c861ce00bed06e7fa109f20ebf421` retains `docs/evidence/2026-12-29-tangent-owners`
 (125 files, 998,636 bytes, digest `0734788a23e82b4add7a0f4a66a86d9d3a14de0da44f0eaaa9540235bc3a2a3d`).
+
+## Cold quadratic endpoints and structural facts (29 December 2026)
+
+Checked `77c731512403929c25e148b6d1934dc1362499ec` for P1–P6,
+P8–P11, P14–P20 and P35–P37. Hyperreal owns integer reuse.
+Hypercurve owns zero evidence for derivatives, acceleration
+and structural snapshots. Counts describe scalar occurrences
+in the scanned representation. A missing proof of zero leaves
+that component unknown unless there is a nonzero proof.
+
+### From an abort to a recoverable endpoint refusal
+
+Reproduced the [cold endpoint failure](#retained-tangent-evidence-29-december-2026)
+in a new Linux process. The first refused eight-byte allocation
+aborted while forming a squared norm. Removing that allocation
+exposed another in two minus one. Reusing the unit then exposed
+negation in the quadratic's second difference. The three traces
+are in `red.log`, `tangent.log` and `unit.log`.
+
+* When both components expose rationals, read their zero flags.
+  The sum of two real squares vanishes exactly when both terms
+  vanish. A symbolic component retains the original norm test
+  and component order.
+* After canonicalization, `Rational::subtract_one` reuses the
+  shared one for positive two. `two_minus_one` checks storage
+  identity, unreduced 6/3 before and after reuse, the temporary
+  count and neighboring fractions of both signs.
+* For rational endpoint velocities the derivative is affine
+  in the unit parameter, so its end value minus its start value
+  gives constant acceleration. Other velocities keep the
+  Bernstein expression. On the straight quadratic the real
+  rational product count falls from twelve to four. Both policies
+  preserve the recorded endpoint data and the other four
+  snapshots per policy including their dispatch traces.
+
+`quadratic_endpoint_storage` checks the first refusal and retry
+under both policies, zero acceleration and the independent
+curved result (−12, −8). Linux starts this test in a fresh
+process to exclude unrelated cache warming. The recorded refusal
+now reaches the checked endpoint owner and returns
+`StorageUnavailable`. Arbitrary scalar allocation, nested
+sources and parameter copies remain outside this demonstration.
+
+### Structural summaries and the next failure
+
+The parent aborted on refused temporary lists of 32, 56 and
+48 bytes in the two-segment, bulged arc and quadratic scans.
+Borrowed segment traversal now visits dependencies first, then
+exact-set facts in the same order. Local arrays cover the
+bounded arc and Bernstein inputs. The twelve original summary
+values and all eight mixed-symbolic, segment, arc and polynomial
+traces matched. The fraction, arc and segment fixtures now make
+zero requests. The first quadratic still allocates 144 bytes
+in three requests. The repeat allocates nothing.
+
+`rational_vector_storage` checks both derivative carriers,
+`repeated_segment_storage` counts 3,072 coordinates with 1,792
+zeros and `bernstein_control_storage` checks both degrees.
+See the [timing and storage results](feature-tradeoffs.md#cold-quadratic-endpoints-and-structural-facts-29-december-2026)
+including a 0.91% slowdown for the longer line string sample.
+
+A separate square probe in `observed.log` still aborts when
+refusing the 64-byte segment box row of a curve string or
+contour, or the 16-byte contour box row of a one-contour region
+view. In `crates/hypercurve/src/prepared.rs` these infallible
+diagnostic paths also collapse unavailable proofs and resource
+errors into missing observations. This finding covers the
+summary builders. In `lostwork.log`, refusing the preceding
+eight-byte reference list also aborts in `LineArcRegion2::as_view`
+in `crates/hypercurve/src/region.rs`. After denied refinement
+the string and contour returned zero available boxes and all
+three summaries reported no complete box. The prepared segment
+bounds returned `BudgetExhausted`. A retry recovered all four
+boxes and the three complete unions. These probes call the
+native summaries directly. They do not establish that the
+outer `CurveRegion2` policy wrapper loses work errors.
+
+### Review and qualification
+
+Reviewed all of `crates/hypercurve/src/facts.rs` and refreshed
+the whole-file review of `crates/hypercurve/src/bezier_arrangement/work_tests.rs`.
+Checked the changed tangent and derivative constructors in
+`crates/hypercurve/src/bezier.rs` and `crates/hypercurve/src/curve.rs`,
+velocity use in `crates/hypercurve/src/bezier_arrangement.rs`,
+the separate dependency and exact-set scans described in
+`crates/hypercurve/src/curve_string.rs` and the test counter in
+`crates/hypercurve/src/bezier_offset.rs`
+and `crates/hypercurve/src/bezier_offset/k06_selected_field_bench.rs`.
+Rechecked unit reuse and arithmetic tests in
+`crates/hyperreal/src/rational/arithmetic/construction.rs` and
+`crates/hyperreal/src/rational/arithmetic/tests.rs`, the rational
+queries and operator callers, `crates/hyperreal/src/real/arithmetic/facts.rs`
+and the set traversal in `crates/hyperreal/src/real/exact_set.rs`.
+
+Formatting and both crates' all-feature all-target Clippy passed.
+The same 144 Hypercurve cases passed with defaults, all features,
+release all features and WASI Preview 1 all features. Also passed
+29 dispatch and storage cases, 236 all-feature and 204 default
+Hyperreal cases, 297 Hyperlimit and 443 Hypersolve cases.
+Thirteen release integration targets passed 191 Hypercurve
+cases with all features and 152 with defaults. The default
+build ran no cases in `svg_arrangement_errors`, `svg_chord_replay`
+or `svg_region_replay`. Three additional curve-string and contour
+caller cases passed under each configuration. Three downstream
+csgrs SVG cases passed and three exports matched the parent
+byte for byte. The owner's session waiver applies to full CI.
+
+The inventory found 102,766 literal docs among 104,587 parsed
+declarations, 1,818 module docs, three README inclusions and
+all 1,274 block-local docs. Verified 115 review digests, 4,938
+local interval candidates and 3,526 external or historical rows.
+Verified the corrected `CurveString2` description on the public
+re-export and both private pages plus the public module
+redirect in both builds.
+Default and all-feature private and public Rustdoc, field,
+derived member and link checks passed with 127 doctests.
+Expanded test membership matched Hypercurve (3,528 and 3,630)
+and Hyperreal (1,111 and 1,235). Verified companion documentation
+for all raw hidden-item failures, each an automatically generated
+`Eq::assert_fields_are_eq` (61 default, 75 all features, 70
+dispatch). Whole-repository semantic review continues.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived C++ probes at `e9b4e4af`. The 20 IDs, 40 failed
+checks, four controls and separate R7 results (three failures,
+five passes) agree. No new upstream finding or fresh C++ run.
+
+Local evidence branch `rustdoc-cold-tangents-20261229` at
+`858c94fa338425040bfd42df062014225a18d62c` retains `docs/evidence/2026-12-29-cold-tangents`
+(151 files, 1,094,055 bytes, digest `f063d755a7309b30e86d032c04756249c96ebcc51035a62d77284c3e386505f6`).

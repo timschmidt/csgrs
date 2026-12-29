@@ -423,7 +423,10 @@ impl<T> CurveCornerSolutions2<T> {
 }
 
 impl CurveDerivative2 {
-    /// Constructs an exact derivative vector.
+    /// Retain both components and classify the vector at construction.
+    /// Two stored rationals need only their signs, with no allocation.
+    /// Symbolic inputs can allocate while forming the squared norm and
+    /// may leave the zero status unknown. No scalar refinement is requested.
     pub fn new(dx: Real, dy: Real) -> Self {
         let zero_status = crate::facts::vector_zero_status(&dx, &dy);
         Self {
@@ -443,7 +446,7 @@ impl CurveDerivative2 {
         &self.dy
     }
 
-    /// Return the stored squared-length evidence. A proved nonzero
+    /// Return the stored zero evidence. A proved nonzero
     /// component also certifies a nonzero vector when the norm is unresolved.
     pub const fn zero_status(&self) -> hyperreal::ZeroKnowledge {
         self.zero_status

@@ -112,7 +112,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 /// Snapshot this thread's cumulative request count and bytes for differencing.
-fn allocations() -> (u64, u64) {
+pub(crate) fn allocations() -> (u64, u64) {
     (CALLS.with(Cell::get), BYTES.with(Cell::get))
 }
 

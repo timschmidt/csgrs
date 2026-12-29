@@ -44,7 +44,10 @@ pub struct EndpointTangent2 {
 }
 
 impl EndpointTangent2 {
-    /// Constructs endpoint derivative information from an exact vector.
+    /// Retain both components and classify the vector at construction.
+    /// Two stored rationals need only their signs, with no allocation.
+    /// Symbolic inputs can allocate while forming the squared norm and
+    /// may leave the zero status unknown. No scalar refinement is requested.
     pub fn new(dx: Real, dy: Real) -> Self {
         let zero_status = crate::facts::vector_zero_status(&dx, &dy);
         Self {

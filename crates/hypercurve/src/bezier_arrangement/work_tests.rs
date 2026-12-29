@@ -444,3 +444,57 @@ fn endpoint_storage() {
     assert_eq!(*x, root);
     assert_eq!(*y, root);
 }
+
+/// Exercise the original straight quadratic before other tests can warm
+/// the integer pool. A point-sized refusal must reach the first endpoint
+/// box. Retry and also check nonconstant velocity on a second quadratic.
+#[test]
+fn quadratic_endpoint_storage() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("HYPERCURVE_COLD_QUADRATIC").is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "bezier_arrangement::work_tests::quadratic_endpoint_storage",
+                "--nocapture",
+            ])
+            .env("HYPERCURVE_COLD_QUADRATIC", "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+        return;
+    }
+    let graph = two_edge_cycle();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            retained_endpoint_data(
+                &graph.fragments()[0],
+                RetainedEndpointScope::TangentOrder,
+                &policy,
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            crate::bezier_offset::refuse_matching_row::<Point2, _>(1, 0, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        let data = decided(crate::test_support::check_rational_dispatch((0, 4), query));
+        let Some(RetainedTangentVector::Native(acc)) = data.start_second_derivative else {
+            panic!("missing acceleration")
+        };
+        assert_eq!((acc.dx, acc.dy), (Real::zero(), Real::zero()));
+        let curve = BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+            pt!(1, 2),
+            pt!(3, 5),
+            pt!(-1, 4),
+        ));
+        let data = decided(curve.endpoint_data(&policy));
+        let acc = data.start_second_derivative.unwrap();
+        assert_eq!((acc.dx, acc.dy), (Real::from(-12), Real::from(-8)));
+    }
+}
