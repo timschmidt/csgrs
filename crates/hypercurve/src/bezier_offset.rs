@@ -7792,9 +7792,10 @@ fn selected_pair_square_root_expression_third_axis_parameters(
     let Some(projection) = expression.projection(radicand) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
-    let projection =
-        trivariate_reduce_parameter_pair_relations(&projection, first_parameter, second_parameter)
-            .unwrap_or(projection);
+    let projection = decided!(
+        trivariate_reduce_parameter_pair_relations(projection, first_parameter, second_parameter),
+        Ok
+    );
     selected_pair_square_root_expression_third_axis_parameters_from_projection(
         expression,
         radicand,
@@ -9275,10 +9276,10 @@ fn retain_projected_parameters(
     Ok(crate::policy::decided_after_work(candidates))
 }
 
-/// Pin the rational predicate and product counts of one completed chord
-/// query. Neither policy needs an approximation for these fixtures.
+/// Pin exact rational comparisons and products of one completed query.
+/// Neither policy needs an approximation for these fixtures.
 #[cfg(test)]
-fn check_chord_dispatch<T>(counts: (u64, u64), query: impl FnOnce() -> T) -> T {
+fn check_rational_dispatch<T>(counts: (u64, u64), query: impl FnOnce() -> T) -> T {
     #[cfg(feature = "dispatch-trace")]
     {
         use hyperreal::dispatch_trace as trace;

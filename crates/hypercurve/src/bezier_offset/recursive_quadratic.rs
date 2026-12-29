@@ -2917,6 +2917,8 @@ pub(super) fn selected_trivariate_third_axis_parameters_with_resultant_limit(
 /// a whole component from conjugate degeneracy. Isolated candidates still
 /// require replay in the original equation.
 /// A refused linear slice precludes a general projection retry.
+/// Refused equation or tensor copies, failed selected-axis reductions
+/// and refused slice or resultant storage stop before the dense continuation.
 /// Refused square-free storage stops independent-axis isolation.
 pub(super) fn selected_trivariate_third_axis_parameters_bounded(
     polynomial: &TrivariatePolynomial,
@@ -2926,17 +2928,22 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
     max_resultant_degree: usize,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
+    use hypersolve::radical_expression::ExactPolynomialRing;
     let defining = |parameter: &BezierParameter2| match parameter {
-        BezierParameter2::Exact(parameter) => vec![-parameter.clone(), Real::one()],
-        BezierParameter2::Algebraic(parameter) => parameter.polynomial().coefficients().to_vec(),
+        BezierParameter2::Exact(value) => crate::storage::copy(&[-value.clone(), Real::one()]),
+        BezierParameter2::Algebraic(root) => crate::storage::copy(root.polynomial().coefficients()),
     };
     // Resultants only need the quotient-ring representative at the two
     // already selected roots.  Reducing those axes before interpolation can
     // turn a high-degree squared geometric projection into a small tensor,
     // especially for the ubiquitous rational-line case.
-    let first_defining = defining(first_parameter);
-    let second_defining_coefficients = defining(second_parameter);
-    let mut reduced = polynomial.clone();
+    let first_defining = decided!(defining(first_parameter), Ok);
+    let second_defining_coefficients = decided!(defining(second_parameter), Ok);
+    let Some(mut reduced) = polynomial.checked_copy() else {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
+    };
     for (axis, coefficients) in [
         (0_usize, first_defining.as_slice()),
         (1_usize, second_defining_coefficients.as_slice()),
@@ -2945,11 +2952,10 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
         let count = [dimensions.0, dimensions.1, dimensions.2][axis];
         let degree = coefficients.len().saturating_sub(1);
         if count > degree {
-            let Some(next) = trivariate_reduce_axis_mod_defining(reduced, axis, coefficients)
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            reduced = match trivariate_reduce_axis_mod_defining(reduced, axis, coefficients) {
+                Ok(next) => next,
+                Err(reason) => return Ok(Classification::Uncertain(reason)),
             };
-            reduced = next;
         }
     }
     let polynomial = &reduced;
@@ -2967,22 +2973,24 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
         // The selected root remains valid evidence, but this relation no
         // longer depends on its axis. Eliminating it would only raise the
         // surviving polynomial to the constraint degree.
-        polynomial
-            .coefficients
-            .first()
-            .cloned()
-            .map(BivariatePolynomial::new)
+        let plane = &polynomial.coefficients[0];
+        Some(decided!(
+            crate::storage::bivariate_rows(plane.iter().map(Vec::as_slice)),
+            Ok
+        ))
     } else {
-        decided!(
+        match decided!(
             coefficient_storage(trivariate_linear_axis_coefficients(polynomial, 0)),
             Ok
-        )
-        .and_then(|(constant, linear, remaining)| {
-            (remaining == [1, 2]).then_some((constant, linear))
-        })
-        .and_then(|(constant, linear)| {
-            bivariate_linear_root_resultant(&constant, &linear, &first_defining)
-        })
+        ) {
+            Some((constant, linear, [1, 2])) => {
+                match bivariate_linear_root_resultant(&constant, &linear, &first_defining) {
+                    Ok(projection) => projection,
+                    Err(error) => return Ok(Classification::Uncertain(error.reason())),
+                }
+            }
+            _ => None,
+        }
     };
     let first_projection = if let Some(projection) = direct_first_projection {
         projection
@@ -3019,17 +3027,19 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
             }
         }
     };
-    let coefficients = if let Some(coefficients) =
-        bivariate_quadratic_constraint_resultant(&first_projection, &second_defining_coefficients)
-    {
+    let direct_second_projection = match bivariate_quadratic_constraint_resultant(
+        &first_projection,
+        &second_defining_coefficients,
+    ) {
+        Ok(projection) => projection,
+        Err(error) => return Ok(Classification::Uncertain(error.reason())),
+    };
+    let coefficients = if let Some(coefficients) = direct_second_projection {
         coefficients
     } else {
-        let second_defining = BivariatePolynomial::new(
-            second_defining_coefficients
-                .iter()
-                .cloned()
-                .map(|coefficient| vec![coefficient])
-                .collect(),
+        let second_defining = decided!(
+            crate::storage::first_variable(&second_defining_coefficients),
+            Ok
         );
         let projection = resultant_bivariate_polynomial_system(
             &first_projection,

@@ -8728,7 +8728,7 @@ fn displaced_chord_projection_keeps_endpoint_and_second_contact() {
                     ));
                 }
             }
-            let result = check_chord_dispatch(counts, run);
+            let result = check_rational_dispatch(counts, run);
             let Classification::Decided(parameters) = result else {
                 panic!("expected selected roots, got {result:?}")
             };
@@ -8787,7 +8787,7 @@ fn displaced_chord_projection_reuses_source_slots() {
         // Debug assertions replay seven canonical point witnesses, each
         // requiring five extra exact rational comparisons.
         let comparisons = if cfg!(debug_assertions) { 143 } else { 108 };
-        let roots = crate::test_support::decided(check_chord_dispatch((comparisons, 124), run));
+        let roots = crate::test_support::decided(check_rational_dispatch((comparisons, 124), run));
         assert_eq!(roots.len(), 2);
         for (parameter, value) in roots.iter().zip([Real::zero(), Real::from(2)]) {
             assert_eq!(

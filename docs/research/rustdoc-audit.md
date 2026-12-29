@@ -66151,6 +66151,109 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 `22bc497ab2b1a1008c2ed780ad39ee606b29bb74` retains `docs/evidence/2026-12-28-cusp-tuple`
 (149 files, 817,368 bytes, digest `05dce9f1f7aa89f1495a964093ae7f46ff11b7dc6949fe548858a252524881c0`).
 
+## Trivariate reductions and binary images (29 December 2026)
+
+On `f64cec50e94b6c7d7e44ecc3727d2cf2ed8e33ef`, checked P4, P6,
+P8–P11, P18–P20 and P35–P37 for finite ragged power tensors,
+selected real roots, exact arithmetic images and projection onto
+a free output. The [migration](../MIGRATIONS.md#trivariate-reductions-and-binary-images-2026-12-29)
+covers five Hypersolve entry points and their callers.
+
+### Failures and acceptance witnesses
+
+- Refusing the four-scalar power relation or thirteen-row Pascal
+  table aborted the solver. The linear Horner initializer and first
+  quadratic row also aborted (192, 312, 48 and 528 bytes respectively
+  on this host). Check row reservations, copies, products and work
+  status before publishing. Preserve invalid shapes, zero leading
+  coefficients and unresolved division as separate outcomes.
+- After refusing the output grid for z¹² at (2,3,5) and (2,3,6),
+  Hypercurve lost the sum and product witnesses. Refusing the
+  subsequent specialization also produced absence. The affine path
+  returned positive after the refusal. A stopped slope proof for
+  x−z at the same positive root of 2x²−1 lost the work failure.
+  Propagate these failures through sign selection. An ordinary
+  missing witness still permits another proof.
+- Six solver tests cover the four aborts, later refusals, stopped
+  work and retries. Reduce 1+x⁶ modulo x⁴−1 to 1+x². Check every
+  coefficient of (x+y)¹² and (xy)¹², including stored zeros. For
+  2x²=1 check 2(1+2t)²−(3+4t)² and all 21 coefficients of
+  4(P+1)²−2 for P=1+⋯+t¹⁰. Resultant zeros still need incidence
+  checks in the original equations.
+- Three curve tests exercise image grids, later sign proofs and
+  selected equations. For x positive with 2x⁴=1, reduce z−x⁴
+  to z−1/2 with z free and to zero with z selected at 1/2.
+  Deny equation, tensor and power rows independently. The bounded
+  projection with degree ceiling two recovers just 1/2 on retry
+  under both policies. Keep the original tensor for triple replay
+  and consume the owned one for a pair. A failed reduction cannot
+  trigger dense continuation or an approximate terminal.
+
+### Review and qualification
+
+Read all 4,204 lines of the three files identified in
+`whole-files.txt` on the patched tree.
+
+- `crates/hypercurve/src/bezier_offset/multivariate_sign.rs`
+  (1,521 lines). Followed the zero shortcut, box filters, affine and
+  binary image proofs, candidate order, linear endpoint signs,
+  repeated cubic roots and exact division. Checked the eight-corner
+  test for multi-affine boxes, Bernstein fallback, content removal,
+  selected relations, symbolic attempts at eight bisections,
+  factor depth, dense continuation and the policy receipt at
+  terminal zero. Followed rank-four specialization into this path.
+- `crates/hypersolve/tests/trivariate_arithmetic.rs` (1,551).
+  Checked the rational grid bounds, ragged convolution, axis
+  permutations, common factors and compositions. The reduction
+  fixture has degrees (3,2,3). Assert them and retain four nodes
+  on each free axis and both defining roots on the reduced axis.
+- `crates/hypersolve/tests/exact_factoring.rs` (1,132).
+  Checked trial limits, square roots, fourth-fiber rejection,
+  product identities, constraint formulas, Taylor derivatives,
+  anchor scaling and Pascal overflow. Bound the irrational square
+  root's support before comparing at three points, check both
+  bilinear degrees and enforce slice length and Taylor row bounds.
+  Other files received review of affected paths only.
+
+Hypersolve passed 4,273 runs across 18 test targets and doctests
+in default and all-feature debug and all-feature release. Hypercurve
+passed the same 169 selected tests in each configuration and 42
+default and all-feature doctest runs. Matched expanded tests against
+discovery for five solver targets and the two curve harnesses
+(3,584 all features and 3,482 default). Both crates passed
+all-target all-feature Clippy. Successful traces matched for four
+curve queries and both constraint formulas. See the
+[cost record](feature-tradeoffs.md#trivariate-reductions-and-binary-images-29-december-2026)
+for traffic and downstream timing limits.
+
+Built public and private docs with warnings denied under default
+and all features. Checked links, fields, visible derived members
+and 32 rendered pages. Paired hidden inventories still require
+the generated index for compiler-supplied
+`Eq::assert_fields_are_eq` (137 each for default and dispatch,
+145 all features). Verified those annotated pages and links.
+Formatting passed. Among 104,426 parsed declarations, found
+102,605 literal docs, 1,818 inner module docs and three README
+inclusions. Checked all 1,265 block-local declarations and 115
+integration digests. Updated 59 locations among 4,931 local
+interval candidates. Full CI was waived. Other builds and
+whole-file reviews remain open.
+
+Scalar payloads and earlier tensor construction remain outside
+these reservation checks. In the patched tree, refusing the
+coordinate lift in `selected_radial_rational_system` still gave
+`Unsupported` between successful calls. The ordinary harness
+reproduced it for the 13-entry x coordinate of (−2+4t¹²,0)
+and the first 25-entry square row under both policies
+(`exposed.sh`). This is a local issue. Verified the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against saved `e9b4e4af` failures and controls. No new upstream
+run or finding.
+
+Local evidence branch `rustdoc-trivariate-images-20261229` at
+`2795d85352f0c0205f549d460d584b63d76f4f12` retains `docs/evidence/2026-12-29-trivariate-images`
+(133 files, 762,888 bytes, digest `cccec89dc3072f72dff0ff5560a50e703f9d7e58c4240f382b0b2d61e1839c52`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66894,16 +66997,17 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [tuple remainders and trivariate grids](#tuple-remainders-and-trivariate-grids-28-december-2026),
-promote both archived allocation aborts into tests. Follow
-`trivariate_reduce_axis_mod_defining` into projection and the
-selected parameter-pair and triple reductions. Follow sum and
-product substitution into `trivariate_binary_related_parameter_sign`.
-Keep ordinary declines distinct from denied resources. Audit
-recursive rational imports, lifts, equivalence and extension
+After [trivariate reductions and binary images](#trivariate-reductions-and-binary-images-29-december-2026),
+promote the degree-12 circle target probe into denial and retry
+tests. Preserve storage and work failures through trivariate lifts,
+ragged normalization, signed products and radial construction.
+Follow the rational and parallel callers before recursive fallback.
+Audit recursive rational imports, lifts, equivalence and extension
 candidates for loss of arithmetic reasons.
-Preserve the reduction reason when the final axis is a free output.
-Check this separately from the selected tuple. Investigate the earlier downstream slowdown in
+In `dense_reduce_selected_root_relations`, retain the reason when
+the final axis stays free. Follow radical expressions and recursive
+quadratic fields separately from the selected tuple.
+Investigate the earlier downstream slowdown in
 the six extruded L cuts. Profile the [dense enclosure slowdown](#dense-enclosure-failures-28-december-2026)
 under both policies.
 Separate scalar payload allocation from matrix storage. Check Cramer

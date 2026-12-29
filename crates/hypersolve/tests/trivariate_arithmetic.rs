@@ -7,6 +7,7 @@
 //! evaluation provide independent expectations for products and substitutions.
 
 use hyperreal::{Rational, Real};
+use hypersolve::classification::UncertaintyReason;
 use hypersolve::trivariate_arithmetic::*;
 use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 use hypersolve::{BivariatePolynomial, CurveIntersectionResultantConfig, TrivariatePolynomial};
@@ -45,7 +46,7 @@ const NODES: [(i64, u64); 8] = [
     (-7, 4),
 ];
 
-/// Take a prefix of the eight distinct test nodes for one evaluation axis.
+/// Supply up to eight distinct nodes. Panic if a fixture needs a higher degree bound.
 fn nodes(count: usize) -> Vec<Real> {
     NODES[..count]
         .iter()
@@ -186,8 +187,9 @@ fn assert_polynomial2(
     assert_identity2(bounds, |s, t| eval2(polynomial, s, t), expected);
 }
 
-/// Proves `left * right == target`: over a field per-axis degrees add, and
-/// the product then agrees with the target on a grid of the target degree.
+/// Verify a product of two nonzero rational polynomials. Degrees add
+/// separately on each axis. Check those sums before using the target
+/// degrees to bound the evaluation grid.
 fn assert_product3(
     left: &TrivariatePolynomial,
     right: &TrivariatePolynomial,
@@ -316,7 +318,7 @@ fn undecided_zero() -> Real {
     zero
 }
 
-/// 1 + 2x - yz + 3x^2z + y^2/2.
+/// Provide 1 + 2x − yz + 3x²z + y²/2 for the ring and slice checks.
 fn sample_polynomial() -> TrivariatePolynomial {
     tri(&[
         (r(1), [0, 0, 0]),
@@ -562,7 +564,7 @@ fn axis_reduction_preserves_values_at_both_defining_roots() {
     // (2t - 1)(t + 3) = 2t^2 + 5t - 3 has the exact roots 1/2 and -3.
     let defining = [r(-3), r(5), r(2)];
     let roots = [q(1, 2), r(-3)];
-    // Degree three on every axis, stored raggedly.
+    // The middle axis stops at y². The x and z powers reach three.
     let polynomial = TrivariatePolynomial {
         coefficients: vec![
             vec![vec![r(1), r(0), r(2), r(-1)], vec![r(3)]],
@@ -571,11 +573,12 @@ fn axis_reduction_preserves_values_at_both_defining_roots() {
             vec![vec![r(-1), r(1)], vec![r(0)], vec![r(0), r(0), r(0), r(5)]],
         ],
     };
+    assert_eq!(degrees3(&polynomial), [3, 2, 3]);
     for axis in 0..3 {
         let reduced =
             trivariate_reduce_axis_mod_defining(polynomial.clone(), axis, &defining).unwrap();
         // A remainder of degree one on `axis` is determined by its values at
-        // the two roots, and degree three on the others by four nodes each.
+        // the two roots. Four nodes cover degree at most three on each other axis.
         let [first, second] = other_axes(axis);
         let found = degrees3(&reduced);
         assert!(found[axis] <= 1 && found[first] <= 3 && found[second] <= 3);
@@ -592,13 +595,28 @@ fn axis_reduction_preserves_values_at_both_defining_roots() {
             }
         }
     }
-    assert!(trivariate_reduce_axis_mod_defining(polynomial.clone(), 3, &defining).is_none());
-    assert!(trivariate_reduce_axis_mod_defining(polynomial.clone(), 0, &[]).is_none());
-    assert!(trivariate_reduce_axis_mod_defining(polynomial.clone(), 0, &[r(4)]).is_none());
+    assert_eq!(
+        trivariate_reduce_axis_mod_defining(polynomial.clone(), 3, &defining),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        trivariate_reduce_axis_mod_defining(polynomial.clone(), 0, &[]),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        trivariate_reduce_axis_mod_defining(polynomial.clone(), 0, &[r(4)]),
+        Err(UncertaintyReason::Unsupported)
+    );
     let linear = tri(&[(r(1), [1, 0, 0]), (r(1), [0, 2, 2])]);
-    assert!(trivariate_reduce_axis_mod_defining(linear, 0, &defining).is_none());
+    assert_eq!(
+        trivariate_reduce_axis_mod_defining(linear, 0, &defining),
+        Err(UncertaintyReason::Unsupported)
+    );
     // A vanishing leading coefficient defines no reduction relation.
-    assert!(trivariate_reduce_axis_mod_defining(polynomial, 0, &[r(1), r(1), r(0)]).is_none());
+    assert_eq!(
+        trivariate_reduce_axis_mod_defining(polynomial, 0, &[r(1), r(1), r(0)]),
+        Err(UncertaintyReason::Boundary)
+    );
 }
 
 /// Recover quadratic content by its degree and two roots, then recompose every coefficient through the quotient.
@@ -756,14 +774,17 @@ fn sum_product_and_affine_substitutions_match_composition() {
         [2, 1, 0],
     ];
     for [left, right, combined] in permutations {
-        let sum = trivariate_substitute_sum_axis(&polynomial, left, right, combined).unwrap();
+        let sum = trivariate_substitute_sum_axis(&polynomial, left, right, combined)
+            .unwrap()
+            .unwrap();
         assert_polynomial2(&sum, [4, 4], |u, w| {
             let total = u + w;
             let point = point_with([(left, u), (right, w), (combined, &total)]);
             eval3(&polynomial, refs(&point))
         });
-        let product =
-            trivariate_substitute_product_axis(&polynomial, left, right, combined).unwrap();
+        let product = trivariate_substitute_product_axis(&polynomial, left, right, combined)
+            .unwrap()
+            .unwrap();
         assert_polynomial2(&product, [4, 4], |u, w| {
             let total = u * w;
             let point = point_with([(left, u), (right, w), (combined, &total)]);
@@ -785,11 +806,27 @@ fn sum_product_and_affine_substitutions_match_composition() {
     let (scale, offset) = (r(1), r(0));
     for repeated in [[0, 0, 1], [0, 1, 1], [2, 1, 2], [0, 1, 3]] {
         let [left, right, combined] = repeated;
-        assert!(trivariate_substitute_sum_axis(&polynomial, left, right, combined).is_none());
-        assert!(trivariate_substitute_product_axis(&polynomial, left, right, combined).is_none());
+        assert!(
+            trivariate_substitute_sum_axis(&polynomial, left, right, combined)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            trivariate_substitute_product_axis(&polynomial, left, right, combined)
+                .unwrap()
+                .is_none()
+        );
     }
-    assert!(trivariate_substitute_sum_axis(&empty, 0, 1, 2).is_none());
-    assert!(trivariate_substitute_product_axis(&empty, 0, 1, 2).is_none());
+    assert!(
+        trivariate_substitute_sum_axis(&empty, 0, 1, 2)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        trivariate_substitute_product_axis(&empty, 0, 1, 2)
+            .unwrap()
+            .is_none()
+    );
     for (retained, substituted) in [(0, 0), (3, 0), (0, 3), (2, 2)] {
         assert!(
             trivariate_substitute_affine_axis(&polynomial, retained, substituted, &scale, &offset)
@@ -1101,7 +1138,7 @@ fn box_restriction_reparameterizes_ragged_tensors() {
     }
 }
 
-/// Shared fixture: P = F * Q along `axis`, with F = (1 + u) + (2 - uw) t and
+/// Form P = F * Q along `axis`, with F = (1 + u) + (2 - uw) t and
 /// Q = t^2 - u + 3w, together with F's bivariate coefficients.
 fn factored_fixture(axis: usize) -> ([BivariatePolynomial; 2], TrivariatePolynomial) {
     let factor = [

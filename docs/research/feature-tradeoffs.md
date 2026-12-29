@@ -5420,6 +5420,31 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Trivariate reductions and binary images (29 December 2026)
+
+Keep the [checked reductions, substitutions and resultants](rustdoc-audit.md#trivariate-reductions-and-binary-images-29-december-2026).
+On `f64cec50e`, refusing a defining row, Pascal table or either
+resultant initializer could abort the process. A later refused grid
+could lose the failure and let another sign proof win.
+
+Successful sum and product signs requested 36,000 bytes in 417 calls
+and 10,312 bytes in 39 calls respectively on both builds. Projecting
+the selected fourth power to 1/2 requested 10,972 bytes in 199 calls
+under strict policy and 9,436 bytes in 181 calls under the approximate
+policy. Compare each case with its parent in the same order, since
+scalar caches can warm. These totals exclude tracing and assertions.
+The four traces and both constraint resultant traces matched.
+
+All six certified extruded L cuts retained the same non-timing fields
+and requested 3,382,267 bytes in 19,426 calls. With concurrent jobs,
+median paired changes in summed step time were −1.59% and −1.12%
+over 120 and 240 alternating pairs. The separate sample medians moved
+by −1.13% and +6.25%. Timing is inconclusive. Development benchmark
+text grew from 19,111,806 to 19,114,306 bytes and the section sum
+from 19,515,206 to 19,519,306 bytes. No shipped image was measured.
+At phase close, remeasure deeper projections and higher-degree
+substitutions with isolated timing.
+
 ### Tuple remainders and trivariate grids (28 December 2026)
 
 Keep the [checked shape and coefficient paths](rustdoc-audit.md#tuple-remainders-and-trivariate-grids-28-december-2026).

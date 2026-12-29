@@ -2,6 +2,7 @@
 //! bivariate, trivariate and quadrivariate parameter polynomials.
 
 use super::*;
+use crate::policy::optional_projection;
 use hypersolve::PolynomialProofError;
 
 /// Test whether every stored coefficient signs as zero under the supplied policy.
@@ -23,86 +24,78 @@ pub(super) fn trivariate_coefficients_are_zero(
     true
 }
 
-/// Returns the quotient-ring representative at two retained selected roots.
-/// This is exact for every value of the untouched third axis and is therefore
-/// suitable for maps that must later evaluate many target parameters.
+/// Reduce the first two axes, leaving the result valid for every value
+/// of the third. Keep the original tensor only if no power needs reduction.
+/// A failed division, stopped work or refused row blocks the entire map.
 pub(super) fn trivariate_reduce_parameter_pair_relations(
-    polynomial: &TrivariatePolynomial,
+    polynomial: TrivariatePolynomial,
     first: &BezierParameter2,
     second: &BezierParameter2,
-) -> Option<TrivariatePolynomial> {
-    let parameters = [first, second];
-    let dimensions = polynomial.dimensions();
-    let counts = [dimensions.0, dimensions.1];
-    let degrees = parameters.map(|parameter| match parameter {
-        BezierParameter2::Exact(_) => 1,
-        BezierParameter2::Algebraic(parameter) => parameter.polynomial().degree(),
-    });
-    let reduce_axes: [bool; 2] = std::array::from_fn(|axis| counts[axis] > degrees[axis]);
-    if !reduce_axes.into_iter().any(std::convert::identity) {
-        return None;
-    }
-    let mut reduced = polynomial.clone();
-    for (axis, parameter) in parameters.into_iter().enumerate() {
-        if !reduce_axes[axis] {
-            continue;
-        }
-        match parameter {
-            BezierParameter2::Exact(parameter) => {
-                let defining = [-parameter.clone(), Real::one()];
-                reduced = trivariate_reduce_axis_mod_defining(reduced, axis, &defining)?;
-            }
-            BezierParameter2::Algebraic(parameter) => {
-                reduced = trivariate_reduce_axis_mod_defining(
-                    reduced,
-                    axis,
-                    parameter.polynomial().coefficients(),
-                )?;
-            }
-        }
-    }
-    Some(reduced)
+) -> Classification<TrivariatePolynomial> {
+    let axes = trivariate_reducible_axes(&polynomial, [Some(first), Some(second), None]);
+    trivariate_reduce_axes(polynomial, axes)
 }
 
-/// Returns a smaller tensor only when at least one selected-root relation
-/// removes powers. Sequential reductions commute at the selected root tuple.
+/// Keep exactly those selected axes with powers at or above the
+/// defining degree. An unselected output axis remains free.
+fn trivariate_reducible_axes<'a>(
+    polynomial: &TrivariatePolynomial,
+    mut parameters: [Option<&'a BezierParameter2>; 3],
+) -> [Option<&'a BezierParameter2>; 3] {
+    let (x, y, z) = polynomial.dimensions();
+    for (parameter, count) in parameters.iter_mut().zip([x, y, z]) {
+        let degree = match parameter {
+            Some(BezierParameter2::Exact(_)) => 1,
+            Some(BezierParameter2::Algebraic(root)) => root.polynomial().degree(),
+            None => continue,
+        };
+        if count <= degree {
+            *parameter = None;
+        }
+    }
+    parameters
+}
+
+/// Reduce a selected triple while retaining the original for replay.
+/// Return decided absence only if all powers already fit. Otherwise
+/// reserve a working copy before changing the first coefficient.
 pub(super) fn trivariate_reduce_selected_root_relations(
     polynomial: &TrivariatePolynomial,
-    first: &BezierParameter2,
-    second: &BezierParameter2,
-    third: &BezierParameter2,
-) -> Option<TrivariatePolynomial> {
-    let parameters = [first, second, third];
-    let dimensions = polynomial.dimensions();
-    let counts = [dimensions.0, dimensions.1, dimensions.2];
-    let degrees = parameters.map(|parameter| match parameter {
-        BezierParameter2::Exact(_) => 1,
-        BezierParameter2::Algebraic(parameter) => parameter.polynomial().degree(),
-    });
-    let reduce_axes: [bool; 3] = std::array::from_fn(|axis| counts[axis] > degrees[axis]);
-    if !reduce_axes.into_iter().any(std::convert::identity) {
-        return None;
+    parameters: [&BezierParameter2; 3],
+) -> Classification<Option<TrivariatePolynomial>> {
+    use hypersolve::radical_expression::ExactPolynomialRing;
+    let axes = trivariate_reducible_axes(polynomial, parameters.map(Some));
+    if axes.iter().all(Option::is_none) {
+        return crate::policy::classification_after_work(Classification::Decided(None));
     }
-    let mut reduced = polynomial.clone();
-    for (axis, parameter) in parameters.into_iter().enumerate() {
-        if !reduce_axes[axis] {
-            continue;
-        }
-        match parameter {
-            BezierParameter2::Exact(parameter) => {
-                let defining = [-parameter.clone(), Real::one()];
-                reduced = trivariate_reduce_axis_mod_defining(reduced, axis, &defining)?;
+    let Some(copy) = polynomial.checked_copy() else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    };
+    trivariate_reduce_axes(copy, axes).map(Some)
+}
+
+/// Eliminate powers in axis order at the supplied selected parameters.
+/// Stop on the first failed reduction. No partially reduced tensor escapes.
+fn trivariate_reduce_axes(
+    mut polynomial: TrivariatePolynomial,
+    axes: [Option<&BezierParameter2>; 3],
+) -> Classification<TrivariatePolynomial> {
+    for (axis, parameter) in axes.into_iter().enumerate() {
+        let Some(parameter) = parameter else { continue };
+        let linear;
+        let defining = match parameter {
+            BezierParameter2::Exact(value) => {
+                linear = [-value.clone(), Real::one()];
+                &linear[..]
             }
-            BezierParameter2::Algebraic(parameter) => {
-                reduced = trivariate_reduce_axis_mod_defining(
-                    reduced,
-                    axis,
-                    parameter.polynomial().coefficients(),
-                )?;
-            }
+            BezierParameter2::Algebraic(root) => root.polynomial().coefficients(),
+        };
+        match trivariate_reduce_axis_mod_defining(polynomial, axis, defining) {
+            Ok(next) => polynomial = next,
+            Err(reason) => return Classification::Uncertain(reason),
         }
     }
-    Some(reduced)
+    crate::policy::classification_after_work(Classification::Decided(polynomial))
 }
 
 /// Removes separable univariate tensor content and returns its selected sign.
@@ -315,9 +308,12 @@ pub(super) fn parameter_binary_relation_may_overlap(
             != Some(std::cmp::Ordering::Less)
 }
 
-/// Try each choice of result axis, first for addition and then for multiplication.
+/// Try retained pairs in order of defining degree product, breaking
+/// ties by estimated grid size. For each pair try addition before multiplication.
 /// Substitute only after proving the arithmetic image equals that selected root.
-/// Return the first decided bivariate sign, or no witness.
+/// Return the first decided bivariate sign, or no witness. Refused
+/// relation, substitution or sign work stops the search. An unresolved
+/// nonresource sign still permits the next candidate.
 pub(super) fn trivariate_binary_related_parameter_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -368,15 +364,17 @@ pub(super) fn trivariate_binary_related_parameter_sign(
                     right_axis,
                     result_axis,
                 ),
-            };
+            }?;
             let Some(reduced) = reduced else {
                 continue;
             };
-            if let Classification::Decided(sign) = signed_bivariate_at_parameter_pair_exact_first(
-                &reduced,
-                parameters[left_axis],
-                parameters[right_axis],
-            )? {
+            if let Some(sign) =
+                optional_projection(signed_bivariate_at_parameter_pair_exact_first(
+                    &reduced,
+                    parameters[left_axis],
+                    parameters[right_axis],
+                )?)?
+            {
                 return Ok(Some(sign));
             }
         }
@@ -387,7 +385,8 @@ pub(super) fn trivariate_binary_related_parameter_sign(
 /// Substitute a proved affine relation between a pair of axes and evaluate the
 /// remaining bivariate polynomial at its two selectors under the caller’s policy.
 /// Return no sign if every attempted relation or evaluation is inconclusive.
-/// A refused affine power or result grid stops before the next relation.
+/// A refused affine power, result grid or bivariate sign proof stops
+/// before the next relation.
 pub(super) fn trivariate_affinely_related_parameter_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -416,12 +415,12 @@ pub(super) fn trivariate_affinely_related_parameter_sign(
         else {
             continue;
         };
-        if let Classification::Decided(sign) = signed_bivariate_at_parameter_pair(
+        if let Some(sign) = optional_projection(signed_bivariate_at_parameter_pair(
             &reduced,
             parameters[retained_axis],
             parameters[remaining_axis],
             policy,
-        )? {
+        )?)? {
             return Ok(Some(sign));
         }
     }
@@ -606,7 +605,8 @@ pub(super) fn signed_bivariate_at_parameter_pair_refinement_first(
 /// A vanishing slope leaves the constant term. Otherwise a zero resultant and
 /// opposite endpoint signs identify the selected root of the defining equation.
 /// Without either witness this path contributes no sign.
-/// A refused slice returns a storage error before another axis is tried.
+/// A refused slice, resultant or endpoint grid returns an error
+/// before another axis is tried. Refused sign work also stops the search.
 pub(super) fn trivariate_linear_axis_resultant_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -634,19 +634,15 @@ pub(super) fn trivariate_linear_axis_resultant_sign(
 
         // If the linear coefficient itself vanishes at the retained pair, the
         // full trivariate value is exactly its constant coefficient.
-        if signed_bivariate_at_parameter_pair_refinement_first(
-            &linear,
-            first_remaining,
-            second_remaining,
-        )? == Classification::Decided(RealSign::Zero)
-        {
-            if let Classification::Decided(sign) =
-                signed_bivariate_at_parameter_pair_refinement_first(
-                    &constant,
-                    first_remaining,
-                    second_remaining,
-                )?
-            {
+        let sign = |value: &BivariatePolynomial| {
+            optional_projection(signed_bivariate_at_parameter_pair_refinement_first(
+                value,
+                first_remaining,
+                second_remaining,
+            )?)
+        };
+        if sign(&linear)? == Some(RealSign::Zero) {
+            if let Some(sign) = sign(&constant)? {
                 return Ok(Some(sign));
             }
             continue;
@@ -656,14 +652,15 @@ pub(super) fn trivariate_linear_axis_resultant_sign(
             &constant,
             &linear,
             axis_parameter.polynomial().coefficients(),
-        ) else {
+        )?
+        else {
             continue;
         };
-        if signed_bivariate_at_parameter_pair_exact_first(
+        if optional_projection(signed_bivariate_at_parameter_pair_exact_first(
             &resultant,
             first_remaining,
             second_remaining,
-        )? != Classification::Decided(RealSign::Zero)
+        )?)? != Some(RealSign::Zero)
         {
             continue;
         }
@@ -674,37 +671,17 @@ pub(super) fn trivariate_linear_axis_resultant_sign(
         // one-root isolator, proving it is the authored root rather than a
         // foreign conjugate.
         let (lower, upper) = parameter_bounds(parameters[axis]);
-        let lower_sign = {
-            let mut value = constant.clone();
-            if bivariate_add_scaled_assign(&mut value, &linear, lower).is_none() {
-                return Ok(None);
-            }
-            signed_bivariate_at_parameter_pair_refinement_first(
-                &value,
-                first_remaining,
-                second_remaining,
-            )?
-        };
-        let upper_sign = {
-            let mut value = constant.clone();
-            if bivariate_add_scaled_assign(&mut value, &linear, upper).is_none() {
-                return Ok(None);
-            }
-            signed_bivariate_at_parameter_pair_refinement_first(
-                &value,
-                first_remaining,
-                second_remaining,
-            )?
+        let endpoint_sign = |endpoint| {
+            let mut value =
+                crate::storage::require_slots(crate::storage::copy_bivariate(&constant))?;
+            bivariate_add_scaled_assign(&mut value, &linear, endpoint)
+                .ok_or(CurveError::StorageUnavailable)?;
+            sign(&value)
         };
         if matches!(
-            (lower_sign, upper_sign),
-            (
-                Classification::Decided(RealSign::Negative),
-                Classification::Decided(RealSign::Positive)
-            ) | (
-                Classification::Decided(RealSign::Positive),
-                Classification::Decided(RealSign::Negative)
-            )
+            (endpoint_sign(lower)?, endpoint_sign(upper)?),
+            (Some(RealSign::Negative), Some(RealSign::Positive))
+                | (Some(RealSign::Positive), Some(RealSign::Negative))
         ) {
             return Ok(Some(RealSign::Zero));
         }
@@ -1069,8 +1046,8 @@ pub(super) fn trivariate_bounded_factor_sign_with_budget(
 
 /// Replays the bounded exact quadratic, repeated-cubic, and rational
 /// multi-affine factor authorities. The tensor degree supplies the useful
-/// split budget, capped at the largest balanced multi-affine product admitted
-/// by the existing control-count ceiling.
+/// split depth, capped at 24. This limits recursive factorization,
+/// independently of shared work and storage refusals.
 #[cold]
 #[inline(never)]
 pub(super) fn trivariate_bounded_factor_sign(
@@ -1094,10 +1071,10 @@ pub(super) fn trivariate_bounded_factor_sign(
     )
 }
 
-/// Preserves authored products that quotient-ring reduction may expand across
-/// a defining-polynomial boundary. Separable contents and bounded coupled
-/// factors are both replayed on the original tensor before this path makes an
-/// exact claim.
+/// Try bounded factorization on the original tensor before quotient
+/// reduction can expand an authored product. If no sign follows, remove
+/// separable content and retry on the primitive part. A zero factor
+/// suffices even if the other signs remain unknown.
 #[cold]
 #[inline(never)]
 pub(super) fn trivariate_content_and_bounded_factor_sign(
@@ -1176,6 +1153,8 @@ pub(super) fn selected_parameter_representations<const N: usize>(
 /// reports uncertainty and the permitted terminal records an approximate zero.
 /// A previously exhausted scope declines even the constant-zero shortcut.
 /// A refused specialization or dense grid stops the sign query before refinement.
+/// At eight bisections, try symbolic witnesses on the selected roots.
+/// Failed axis reductions and denied sign proofs preclude the approximate terminal.
 #[cold]
 pub(super) fn trivariate_parameter_triple_sign_by_refinement(
     polynomial: &TrivariatePolynomial,
@@ -1297,8 +1276,10 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
                     }
                 }
             }
-            let reduced =
-                trivariate_reduce_selected_root_relations(polynomial, first, second, third);
+            let reduced = decided!(
+                trivariate_reduce_selected_root_relations(polynomial, [first, second, third]),
+                Ok
+            );
             if let Some(reduced) = reduced.as_ref() {
                 // Quotient-ring reduction changes the tensor away from the
                 // roots, but preserves its value at this selected root tuple

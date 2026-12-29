@@ -2718,6 +2718,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Resolves the compact pair-field frame behind a selected-radial circle,
     /// including exact similarity transport. Recursively authored source maps
     /// deliberately fall through to the represented frame authority.
+    /// Failed reductions of the selected pair stop before publishing
+    /// any of the center or radial coordinates.
     pub(super) fn selected_radial_frame_system(
         &self,
         policy: &CurveContext,
@@ -2833,42 +2835,67 @@ impl BezierAlgebraicCuspSemicircle2 {
             let radial_x_rational = support_line.multiply(&dx)?;
             let radial_y_rational = support_line.multiply(&dy)?;
 
-            let reduce = |polynomial: TrivariatePolynomial| {
-                trivariate_reduce_parameter_pair_relations(
-                    &polynomial,
-                    &first_cusp_parameter,
-                    &second_cusp_parameter,
-                )
-                .unwrap_or(polynomial)
-            };
-            Some(BezierSelectedRadialCircleFrameSystem2 {
+            Some((
+                discriminant,
+                denominator,
+                center_x_rational,
+                center_y_rational,
+                center_x_radical,
+                center_y_radical,
+                radial_x_rational,
+                radial_y_rational,
+            ))
+        })();
+        let Some((
+            discriminant,
+            denominator,
+            center_x_rational,
+            center_y_rational,
+            center_x_radical,
+            center_y_radical,
+            radial_x_rational,
+            radial_y_rational,
+        )) = system
+        else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        };
+        use hypersolve::radical_expression::ExactPolynomialRing;
+        let reduce = |polynomial| {
+            trivariate_reduce_parameter_pair_relations(
+                polynomial,
+                &first_cusp_parameter,
+                &second_cusp_parameter,
+            )
+        };
+        let reduce_copy = |p: &TrivariatePolynomial| match p.checked_copy() {
+            Some(copy) => reduce(copy),
+            None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+        };
+        Ok(Classification::Decided(
+            BezierSelectedRadialCircleFrameSystem2 {
                 canonical_pair_field: combined_similarity.is_none(),
                 branch,
-                discriminant: reduce(discriminant),
-                denominator: reduce(denominator),
+                discriminant: decided!(reduce(discriminant), Ok),
+                denominator: decided!(reduce(denominator), Ok),
                 center_x: SquareRootExpression {
-                    rational: reduce(center_x_rational),
-                    radical: reduce(center_x_radical.clone()),
+                    rational: decided!(reduce(center_x_rational), Ok),
+                    radical: decided!(reduce_copy(&center_x_radical), Ok),
                 },
                 center_y: SquareRootExpression {
-                    rational: reduce(center_y_rational),
-                    radical: reduce(center_y_radical.clone()),
+                    rational: decided!(reduce(center_y_rational), Ok),
+                    radical: decided!(reduce_copy(&center_y_radical), Ok),
                 },
                 radial_x: SquareRootExpression {
-                    rational: reduce(radial_x_rational),
-                    radical: reduce(center_x_radical),
+                    rational: decided!(reduce(radial_x_rational), Ok),
+                    radical: decided!(reduce(center_x_radical), Ok),
                 },
                 radial_y: SquareRootExpression {
-                    rational: reduce(radial_y_rational),
-                    radical: reduce(center_y_radical),
+                    rational: decided!(reduce(radial_y_rational), Ok),
+                    radical: decided!(reduce(center_y_radical), Ok),
                 },
                 normal_denominator,
                 pair_map,
-            })
-        })();
-        Ok(system.map_or(
-            Classification::Uncertain(UncertaintyReason::Unsupported),
-            Classification::Decided,
+            },
         ))
     }
 }

@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Trivariate reductions and binary images (2026-12-29)
+
+In `hypersolve::trivariate_arithmetic`, propagate the error from
+`trivariate_substitute_sum_axis` and `trivariate_substitute_product_axis`
+before testing whether a substitution applies. Both now return
+`Result<Option<BivariatePolynomial>, PolynomialProofError>`.
+Only a missing extent or invalid axis permutation gives `Ok(None)`.
+A failed reservation or stopped work ends the proof.
+
+`trivariate_reduce_axis_mod_defining` returns
+`Result<TrivariatePolynomial, UncertaintyReason>`. Call it when
+a stored power reaches the degree of the defining equation. To
+retain a lower-degree input, skip that axis before moving the tensor.
+An axis with nothing to eliminate, invalid axes, missing extents
+and equations of degree below one give `Unsupported`. A zero
+leading coefficient gives `Boundary`. An unresolved divisor gives
+`RealSign`. Propagate `StorageUnavailable` and `BudgetExhausted`
+without trying a different projection.
+
+In `hypersolve::exact_factor`, `bivariate_linear_root_resultant`
+and `bivariate_quadratic_constraint_resultant` now return
+`Result<Option<T>, PolynomialProofError>`. The linear formula
+requires at least two defining entries. The quadratic formula
+requires exactly three and at most three input rows. Only these
+shape checks may give `Ok(None)`. A successfully computed zero
+still requires replay on the selected roots.
+
 ## Tuple remainders and trivariate grids (2026-12-28)
 
 `TrivariatePolynomial::to_dense_polynomial` and

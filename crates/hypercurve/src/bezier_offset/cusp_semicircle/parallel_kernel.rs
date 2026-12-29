@@ -3,11 +3,24 @@
 use super::*;
 use crate::policy::{classification_after_work, optional_predicate, optional_specialization};
 
+/// Reduce the rational term before its branch coefficient. Either
+/// failure stops assembly of the selected circle system.
+fn reduce_radical_coefficients(
+    reduce: impl Fn(TrivariatePolynomial) -> Classification<TrivariatePolynomial>,
+    expression: SquareRootExpression<TrivariatePolynomial>,
+) -> Classification<SquareRootExpression<TrivariatePolynomial>> {
+    Classification::Decided(SquareRootExpression {
+        rational: decided!(reduce(expression.rational)),
+        radical: decided!(reduce(expression.radical)),
+    })
+}
+
 impl BezierAlgebraicCuspSemicircle2 {
     /// Builds the exact three-root equations for a pair-radial circle against
     /// one rational Bezier.  The original circle-pair square root remains the
     /// only radical; the target parameter is a third independent selected
     /// axis and its point image stays on the target curve.
+    /// A refused selected-axis reduction stops before any system is returned.
     pub(in crate::bezier_offset) fn selected_radial_rational_system(
         &self,
         other: &RationalBezier2,
@@ -196,53 +209,59 @@ impl BezierAlgebraicCuspSemicircle2 {
                     (&source_y_radical, &tangent_x, true),
                 ])?,
             };
-            let reduce = |polynomial: TrivariatePolynomial| {
-                trivariate_reduce_parameter_pair_relations(
-                    &polynomial,
-                    &first_cusp_parameter,
-                    &second_cusp_parameter,
-                )
-                .unwrap_or(polynomial)
-            };
-            let discriminant = reduce(discriminant);
-            let incidence = SquareRootExpression {
-                rational: reduce(incidence_rational),
-                radical: reduce(incidence_radical),
-            };
-            let incidence_projection = reduce(incidence_projection);
-            let selected_half_plane = SquareRootExpression {
-                rational: reduce(selected_half_plane.rational),
-                radical: reduce(selected_half_plane.radical),
-            };
-            let diameter = SquareRootExpression {
-                rational: reduce(diameter.rational),
-                radical: reduce(diameter.radical),
-            };
-            let radius_squared_denominator = reduce(radius_squared_denominator);
-            let tangent_cross = SquareRootExpression {
-                rational: reduce(tangent_cross.rational),
-                radical: reduce(tangent_cross.radical),
-            };
-            let angular_tangent = SquareRootExpression {
-                rational: reduce(angular_tangent.rational),
-                radical: reduce(angular_tangent.radical),
-            };
-            Some(BezierSelectedRadialCircleRationalSystem2 {
-                pair_map,
-                branch,
+            Some((
                 discriminant,
-                incidence,
+                incidence_rational,
+                incidence_radical,
                 incidence_projection,
                 selected_half_plane,
                 diameter,
                 radius_squared_denominator,
                 tangent_cross,
                 angular_tangent,
-            })
+            ))
         })();
-        Ok(system.map_or(
-            Classification::Uncertain(UncertaintyReason::Unsupported),
-            Classification::Decided,
+        let Some((
+            discriminant,
+            incidence_rational,
+            incidence_radical,
+            incidence_projection,
+            selected_half_plane,
+            diameter,
+            radius_squared_denominator,
+            tangent_cross,
+            angular_tangent,
+        )) = system
+        else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        };
+        let reduce = |polynomial| {
+            trivariate_reduce_parameter_pair_relations(
+                polynomial,
+                &first_cusp_parameter,
+                &second_cusp_parameter,
+            )
+        };
+
+        Ok(Classification::Decided(
+            BezierSelectedRadialCircleRationalSystem2 {
+                pair_map,
+                branch,
+                discriminant: decided!(reduce(discriminant), Ok),
+                incidence: SquareRootExpression {
+                    rational: decided!(reduce(incidence_rational), Ok),
+                    radical: decided!(reduce(incidence_radical), Ok),
+                },
+                incidence_projection: decided!(reduce(incidence_projection), Ok),
+                selected_half_plane: decided!(
+                    reduce_radical_coefficients(reduce, selected_half_plane),
+                    Ok
+                ),
+                diameter: decided!(reduce_radical_coefficients(reduce, diameter), Ok),
+                radius_squared_denominator: decided!(reduce(radius_squared_denominator), Ok),
+                tangent_cross: decided!(reduce_radical_coefficients(reduce, tangent_cross), Ok),
+                angular_tangent: decided!(reduce_radical_coefficients(reduce, angular_tangent), Ok),
+            },
         ))
     }
 
@@ -260,6 +279,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Both vector terms remain affine in the authored pair radical `k`.
     /// Thus every predicate fits the shared two-square-root expression and
     /// avoids independently eliminating center and radial coordinates.
+    /// Reduce both selected axes before taking each norm. A failed
+    /// reduction blocks the candidate even if the raw equations fit.
     pub(in crate::bezier_offset) fn direct_pair_radial_parallel_fast_path(
         &self,
         other: &BezierParallel2,
@@ -430,35 +451,59 @@ impl BezierAlgebraicCuspSemicircle2 {
                 rational: normal_cross_tangent.multiply(&weight)?.scale(&turn)?,
             };
 
-            let reduce = |polynomial: TrivariatePolynomial| {
-                trivariate_reduce_parameter_pair_relations(
-                    &polynomial,
-                    &first_parameter,
-                    &second_parameter,
-                )
-                .unwrap_or(polynomial)
-            };
-            let reduce_pair =
-                |expression: SquareRootExpression<TrivariatePolynomial>| SquareRootExpression {
-                    rational: reduce(expression.rational),
-                    radical: reduce(expression.radical),
-                };
-            let reduce_two = |expression: TwoSquareRootExpression<TrivariatePolynomial>| {
-                TwoSquareRootExpression {
-                    product: reduce(expression.product),
-                    first: reduce(expression.first),
-                    second: reduce(expression.second),
-                    rational: reduce(expression.rational),
-                }
-            };
-            let pair_discriminant = reduce(pair_discriminant);
-            let candidate_speed_squared = reduce(candidate_speed_squared);
-            let incidence = reduce_two(incidence);
-            let incidence_candidate_norm =
-                reduce_pair(incidence.second_norm(&pair_discriminant, &candidate_speed_squared)?);
-            let incidence_projection =
-                reduce(incidence_candidate_norm.projection(&pair_discriminant)?);
-            Some(Arc::new(BezierDirectPairRadialParallelFastPath2 {
+            Some((
+                pair_discriminant,
+                candidate_speed_squared,
+                incidence,
+                selected_half_plane,
+                diameter,
+                radius_squared_denominator,
+                tangent_cross_source,
+                tangent_dot_source,
+            ))
+        })();
+        let Some((
+            pair_discriminant,
+            candidate_speed_squared,
+            incidence,
+            selected_half_plane,
+            diameter,
+            radius_squared_denominator,
+            tangent_cross_source,
+            tangent_dot_source,
+        )) = system
+        else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        };
+        let reduce = |polynomial| {
+            trivariate_reduce_parameter_pair_relations(
+                polynomial,
+                &first_parameter,
+                &second_parameter,
+            )
+        };
+
+        let reduce_two = |expression: TwoSquareRootExpression<TrivariatePolynomial>| {
+            Classification::Decided(TwoSquareRootExpression {
+                product: decided!(reduce(expression.product)),
+                first: decided!(reduce(expression.first)),
+                second: decided!(reduce(expression.second)),
+                rational: decided!(reduce(expression.rational)),
+            })
+        };
+        let pair_discriminant = decided!(reduce(pair_discriminant), Ok);
+        let candidate_speed_squared = decided!(reduce(candidate_speed_squared), Ok);
+        let incidence = decided!(reduce_two(incidence), Ok);
+        let Some(norm) = incidence.second_norm(&pair_discriminant, &candidate_speed_squared) else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        };
+        let incidence_candidate_norm = decided!(reduce_radical_coefficients(reduce, norm), Ok);
+        let Some(projection) = incidence_candidate_norm.projection(&pair_discriminant) else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        };
+        let incidence_projection = decided!(reduce(projection), Ok);
+        Ok(Classification::Decided(Arc::new(
+            BezierDirectPairRadialParallelFastPath2 {
                 pair_map,
                 branch,
                 pair_discriminant,
@@ -466,19 +511,18 @@ impl BezierAlgebraicCuspSemicircle2 {
                 incidence,
                 incidence_candidate_norm,
                 incidence_projection,
-                selected_half_plane: reduce_two(selected_half_plane),
-                diameter: reduce_two(diameter),
-                radius_squared_denominator: reduce_two(radius_squared_denominator),
-                tangent_cross_source: reduce_pair(tangent_cross_source),
-                tangent_dot_source: reduce_two(tangent_dot_source),
+                selected_half_plane: decided!(reduce_two(selected_half_plane), Ok),
+                diameter: decided!(reduce_two(diameter), Ok),
+                radius_squared_denominator: decided!(reduce_two(radius_squared_denominator), Ok),
+                tangent_cross_source: decided!(
+                    reduce_radical_coefficients(reduce, tangent_cross_source),
+                    Ok
+                ),
+                tangent_dot_source: decided!(reduce_two(tangent_dot_source), Ok),
                 target_weight,
                 target_speed_squared,
-            }))
-        })();
-        Ok(system.map_or(
-            Classification::Uncertain(UncertaintyReason::Unsupported),
-            Classification::Decided,
-        ))
+            },
+        )))
     }
 
     /// Builds the exact equations needed to intersect this selected half circle

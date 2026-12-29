@@ -716,7 +716,7 @@ pub fn polynomial_product_difference(
 
 /// Subtract equally indexed powers, supplying exact zeros on either side.
 /// The left buffer must already have room for the longer product.
-fn subtract_products(mut result: Vec<Real>, right: Vec<Real>) -> Vec<Real> {
+pub(crate) fn subtract_products(mut result: Vec<Real>, right: Vec<Real>) -> Vec<Real> {
     debug_assert!(result.capacity() >= right.len());
     let mut terms = right.into_iter();
     for coefficient in &mut result {

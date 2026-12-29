@@ -385,6 +385,9 @@ fn bivariate_square_roots_square_back_and_non_squares_are_rejected() {
     // 2s^2 = (sqrt(2) s)^2 has an irrational square root.
     let doubled = bi(&[(r(2), [2, 0])]);
     let root = bivariate_exact_square_root(&doubled).unwrap().unwrap();
+    // The square has degree at most two in s and is independent of t,
+    // so three distinct s values determine it even with irrational coefficients.
+    assert!(root.coefficients.len() <= 2 && root.coefficients.iter().all(|row| row.len() <= 1));
     for (s, t) in [(r(1), r(0)), (r(3), r(-2)), (q(1, 2), r(5))] {
         let value = eval2(&root, &s, &t);
         assert_zero(&(&value * &value - eval2(&doubled, &s, &t)));
@@ -546,6 +549,7 @@ fn bounded_bilinear_factorizations_multiply_back() {
                  polynomial: &BivariatePolynomial| {
         for (factor, quotient) in factorizations {
             assert!(factor.coefficients.len() <= 2);
+            assert!(degrees2(factor)[1] <= 1);
             assert_product2(factor, quotient, polynomial);
         }
     };
@@ -650,14 +654,17 @@ fn linear_root_resultant_matches_the_homogenized_constraint() {
     let linear = bi(&[(r(2), [0, 0]), (r(-1), [1, 0]), (r(1), [0, 1])]);
     // defining = 2x^2 + 5x - 3: l^2 * defining(-c/l) = 2c^2 - 5cl - 3l^2.
     let defining = [r(-3), r(5), r(2)];
-    let resultant = bivariate_linear_root_resultant(&constant, &linear, &defining).unwrap();
+    let resultant = bivariate_linear_root_resultant(&constant, &linear, &defining)
+        .unwrap()
+        .unwrap();
     assert_polynomial2(&resultant, [2, 2], |s, t| {
         let (c, l) = (eval2(&constant, s, t), eval2(&linear, s, t));
         r(2) * &c * &c - r(5) * &c * &l - r(3) * &l * &l
     });
     // x^3 - 2: l^3 * ((-c/l)^3 - 2) = -c^3 - 2l^3.
-    let cubic =
-        bivariate_linear_root_resultant(&constant, &linear, &[r(-2), r(0), r(0), r(1)]).unwrap();
+    let cubic = bivariate_linear_root_resultant(&constant, &linear, &[r(-2), r(0), r(0), r(1)])
+        .unwrap()
+        .unwrap();
     assert_polynomial2(&cubic, [3, 3], |s, t| {
         let (c, l) = (eval2(&constant, s, t), eval2(&linear, s, t));
         -(&c * &c * &c) - r(2) * &l * &l * &l
@@ -666,10 +673,20 @@ fn linear_root_resultant_matches_the_homogenized_constraint() {
     // leading coefficient in the defining constraint makes the padded
     // resultant vanish here even though there is no common affine root.
     assert_equal(&eval2(&resultant, &r(2), &r(0)), &r(2));
-    let padded = bivariate_linear_root_resultant(&constant, &linear, &[r(-3), r(5), r(0)]).unwrap();
+    let padded = bivariate_linear_root_resultant(&constant, &linear, &[r(-3), r(5), r(0)])
+        .unwrap()
+        .unwrap();
     assert_zero(&eval2(&padded, &r(2), &r(0)));
-    assert!(bivariate_linear_root_resultant(&constant, &linear, &[r(3)]).is_none());
-    assert!(bivariate_linear_root_resultant(&constant, &linear, &[]).is_none());
+    assert!(
+        bivariate_linear_root_resultant(&constant, &linear, &[r(3)])
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        bivariate_linear_root_resultant(&constant, &linear, &[])
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Verify the padded quadratic norm using two known rational roots and the square of the constraint's leading coefficient.
@@ -679,7 +696,9 @@ fn quadratic_constraint_resultant_matches_the_root_product() {
     let defining = [r(-2), r(-5), r(3)];
     let roots = [r(2), q(-1, 3)];
     let check = |polynomial: &BivariatePolynomial, bound: usize| {
-        let resultant = bivariate_quadratic_constraint_resultant(polynomial, &defining).unwrap();
+        let resultant = bivariate_quadratic_constraint_resultant(polynomial, &defining)
+            .unwrap()
+            .unwrap();
         assert_polynomial1(&resultant, bound, |t| {
             r(9) * eval2(polynomial, &roots[0], t) * eval2(polynomial, &roots[1], t)
         });
@@ -695,9 +714,17 @@ fn quadratic_constraint_resultant_matches_the_root_product() {
         2,
     );
     let cubic = BivariatePolynomial::new(vec![vec![r(1)], vec![r(0)], vec![r(0)], vec![r(1)]]);
-    assert!(bivariate_quadratic_constraint_resultant(&cubic, &defining).is_none());
+    assert!(
+        bivariate_quadratic_constraint_resultant(&cubic, &defining)
+            .unwrap()
+            .is_none()
+    );
     let unit = BivariatePolynomial::new(vec![vec![r(1)]]);
-    assert!(bivariate_quadratic_constraint_resultant(&unit, &[r(1), r(1)]).is_none());
+    assert!(
+        bivariate_quadratic_constraint_resultant(&unit, &[r(1), r(1)])
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Check affine interval substitution, division by an authored linear factor, and conversion from the quadratic Bernstein basis.
@@ -802,6 +829,7 @@ fn axis_lift_slices_read_powers_values_and_derivatives() {
         let slice = trivariate_axis_lift_power_slice(&coefficients, 1, power_index)
             .unwrap()
             .unwrap();
+        assert_eq!(slice.coefficients.len(), coefficients.len());
         for (axis_power, row) in slice.coefficients.iter().enumerate() {
             assert_eq!(row.len(), 3);
             for (retained, value) in row.iter().enumerate() {
@@ -855,6 +883,7 @@ fn axis_lift_slices_read_powers_values_and_derivatives() {
                 .unwrap();
             assert_eq!(slice.coefficients.len(), coefficients.len());
             for (k, row) in slice.coefficients.iter().enumerate() {
+                assert!(degree1(row) <= if lift == 0 { 1 } else { 2 });
                 for other in nodes(4) {
                     let found = eval1(row, &other);
                     let expected = match (lift, derivative) {

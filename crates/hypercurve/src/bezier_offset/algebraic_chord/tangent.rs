@@ -1557,12 +1557,14 @@ impl BezierAlgebraicChord2 {
         else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        let relation = trivariate_reduce_parameter_pair_relations(
-            &relation,
-            &support.first_parameter,
-            &support.second_parameter,
-        )
-        .unwrap_or(relation);
+        let relation = decided!(
+            trivariate_reduce_parameter_pair_relations(
+                relation,
+                &support.first_parameter,
+                &support.second_parameter,
+            ),
+            Ok
+        );
         let source_sign = match trivariate_parameter_triple_sign_by_refinement(
             &relation,
             &support.first_parameter,

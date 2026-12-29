@@ -778,27 +778,43 @@ pub fn bivariate_add_scaled_assign(
 /// At zero it is the leading coefficient times `(-constant)^n`. No
 /// division occurs. If both leading coefficients vanish, a zero can
 /// reflect degree loss. Check candidate roots in the original equations.
-/// Fewer than two defining entries or a failed grid operation gives `None`.
+/// Fewer than two defining entries give `Ok(None)`. Refused constant
+/// rows, grid copies or intermediate products stop the proof. Poll
+/// shared work before construction and before returning the result.
 pub fn bivariate_linear_root_resultant(
     constant: &BivariatePolynomial,
     linear: &BivariatePolynomial,
     defining: &[Real],
-) -> Option<BivariatePolynomial> {
-    let degree = defining.len().checked_sub(1)?;
-    if degree == 0 {
-        return None;
+) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
+    check_work()?;
+    if defining.len() < 2 {
+        return Ok(None);
     }
-    // Homogeneous Horner evaluation retains only the current result and power
-    // of `linear`; no table of every bivariate power is materialized.
-    let mut result = BivariatePolynomial::new(vec![vec![defining[degree].clone()]]);
-    let mut linear_power = BivariatePolynomial::new(vec![vec![Real::one()]]);
-    let negative_constant = bivariate_scale(constant.clone(), &(-Real::one()));
+    let degree = defining.len() - 1;
+    // Homogeneous Horner evaluation retains only the current result and
+    // the current power of the slope.
+    let singleton = |value: &Real| -> Result<_, TryReserveError> {
+        let row = copy_row(std::slice::from_ref(value))?;
+        let mut grid = reserved_row(1)?;
+        grid.push(row);
+        Ok(BivariatePolynomial::new(grid))
+    };
+    let mut result = singleton(&defining[degree])?;
+    let mut linear_power = singleton(&Real::one())?;
+    let negative_constant = bivariate_scale(
+        BivariatePolynomial::new(constant.copy_coefficients()?),
+        &(-Real::one()),
+    );
     for coefficient in defining[..degree].iter().rev() {
-        linear_power = try_bivariate_multiply(&linear_power, linear)?;
-        result = try_bivariate_multiply(&negative_constant, &result)?;
-        bivariate_add_scaled_assign(&mut result, &linear_power, coefficient)?;
+        linear_power = try_bivariate_multiply(&linear_power, linear)
+            .ok_or(PolynomialProofError::StorageUnavailable)?;
+        result = try_bivariate_multiply(&negative_constant, &result)
+            .ok_or(PolynomialProofError::StorageUnavailable)?;
+        bivariate_add_scaled_assign(&mut result, &linear_power, coefficient)
+            .ok_or(PolynomialProofError::StorageUnavailable)?;
     }
-    Some(result)
+    check_work()?;
+    Ok(Some(result))
 }
 
 /// Returns the target-axis coefficients of the exact resultant between one
@@ -815,42 +831,45 @@ pub fn bivariate_linear_root_resultant(
 /// coefficients may already be large exact rationals.
 ///
 /// Supply at most three stored rows and exactly three entries for
-/// `G`. Other shapes return `None`. Missing rows count as zero.
+/// `G`. Other shapes return `Ok(None)`. Missing rows count as zero.
 /// The determinant retains the quadratic padding even when a leading
 /// coefficient vanishes. Its zeros require the original incidence checks.
+/// A refused row or stopped shared work returns an error. Individual
+/// scalar operations can allocate separately.
 pub fn bivariate_quadratic_constraint_resultant(
     polynomial: &BivariatePolynomial,
     defining: &[Real],
-) -> Option<Vec<Real>> {
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
+    use crate::curve_resultant::scale_exact_polynomial;
+    check_work()?;
     if polynomial.coefficients.len() > 3 || defining.len() != 3 {
-        return None;
+        return Ok(None);
     }
-    let coefficient = |power: usize| {
-        polynomial
-            .coefficients
-            .get(power)
-            .cloned()
-            .unwrap_or_else(|| vec![Real::zero()])
+    let coefficient = |power: usize| match polynomial.coefficients.get(power) {
+        Some(row) => copy_row(row),
+        None => copy_row(&[Real::zero()]),
     };
-    let c = coefficient(0);
-    let b = coefficient(1);
-    let a = coefficient(2);
-    let af_minus_cd = polynomial_subtract(
-        &polynomial_scale(&a, &defining[0]),
-        &polynomial_scale(&c, &defining[2]),
-    );
-    let ae_minus_bd = polynomial_subtract(
-        &polynomial_scale(&a, &defining[1]),
-        &polynomial_scale(&b, &defining[2]),
-    );
-    let bf_minus_ce = polynomial_subtract(
-        &polynomial_scale(&b, &defining[0]),
-        &polynomial_scale(&c, &defining[1]),
-    );
-    Some(polynomial_subtract(
-        &polynomial_multiply(&af_minus_cd, &af_minus_cd),
-        &polynomial_multiply(&ae_minus_bd, &bf_minus_ce),
-    ))
+    let c = coefficient(0)?;
+    let b = coefficient(1)?;
+    let a = coefficient(2)?;
+    let minor = |first: &[Real],
+                 left: &Real,
+                 second: &[Real],
+                 right: &Real|
+     -> Result<_, TryReserveError> {
+        let mut product = scale_exact_polynomial(first, left)?;
+        let other = scale_exact_polynomial(second, right)?;
+        product.try_reserve_exact(other.len().saturating_sub(product.len()))?;
+        Ok(subtract_products(product, other))
+    };
+    let af_minus_cd = minor(&a, &defining[0], &c, &defining[2])?;
+    let ae_minus_bd = minor(&a, &defining[1], &b, &defining[2])?;
+    let bf_minus_ce = minor(&b, &defining[0], &c, &defining[1])?;
+    let determinant =
+        polynomial_product_difference(&af_minus_cd, &af_minus_cd, &ae_minus_bd, &bf_minus_ce)
+            .ok_or(PolynomialProofError::StorageUnavailable)?;
+    check_work()?;
+    Ok(Some(determinant))
 }
 
 /// Compose `p(start + (end - start) * u)` in ascending powers of `u`.

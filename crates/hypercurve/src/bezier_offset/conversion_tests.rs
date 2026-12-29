@@ -23114,7 +23114,7 @@ fn parallel_chord_keeps_both_near_tangent_circle_contacts() {
                     ));
                     let (comparisons, products) = if n == 10 { (8, 93) } else { (88, 99) };
                     let Classification::Decided(Some(contacts)) =
-                        check_chord_dispatch((comparisons, products + reversed as u64), query)
+                        check_rational_dispatch((comparisons, products + reversed as u64), query)
                     else {
                         panic!("the horizontal secant must decide")
                     };
@@ -24401,6 +24401,150 @@ fn trivariate_affine_axis_substitution_preserves_all_axis_orders() {
     }
 }
 
+/// z¹² is positive on (2,3,5) and (2,3,6). Once the sum or product
+/// is proved, a refused grid cannot turn either into a missing witness.
+#[test]
+fn trivariate_binary_sign_refusal() {
+    let mut row = vec![Real::zero(); 13];
+    row[12] = Real::one();
+    let p = TrivariatePolynomial::from_axis_polynomial(&row, 2).unwrap();
+    for z in [5, 6] {
+        let [first, second, third] = [2, 3, z].map(|v| BezierParameter2::Exact(Real::from(v)));
+        let run = || trivariate_binary_related_parameter_sign(&p, &first, &second, &third);
+        // The sum alone builds a thirteen-entry Pascal row first.
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(13, usize::from(z == 5), run),
+            Err(CurveError::StorageUnavailable)
+        ));
+        // After the thirteen grid rows, refuse the specialization
+        // used to sign the bivariate image.
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(13, 13 + usize::from(z == 5), run),
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::StorageUnavailable
+            })
+        ));
+        let products = if z == 5 { 264 } else { 176 };
+        assert_eq!(
+            check_rational_dispatch((0, products), run).unwrap(),
+            Some(RealSign::Positive)
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let affine =
+                || trivariate_affinely_related_parameter_sign(&p, &first, &second, &third, &policy);
+            // One row holds the image before the first specialization.
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(13, 1, affine),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::StorageUnavailable
+                })
+            ));
+            assert_eq!(affine().unwrap(), Some(RealSign::Positive));
+        }
+    }
+}
+
+/// The two occurrences of the same positive root certify x−z=0.
+/// A denied slope proof must stop before the resultant or another axis.
+#[test]
+fn trivariate_linear_sign_work_refusal() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let x = algebraic_parameter(vec![r!(-1), r!(0), r!(2)]);
+    let y = BezierParameter2::Exact(Real::zero());
+    let p = TrivariatePolynomial {
+        coefficients: vec![vec![vec![r!(0), r!(-1)]], vec![vec![r!(1)]]],
+    };
+    let run = || trivariate_linear_axis_resultant_sign(&p, &x, &y, &x);
+    let stopped = with_budget(WorkBudget::ZERO, || {
+        assert!(consume(WorkKind::RootRefinement, 1).is_err());
+        assert!(matches!(
+            run(),
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted
+            })
+        ));
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(run().unwrap(), Some(RealSign::Zero));
+}
+
+/// For the positive root x⁴=1/2, z−x⁴ has the sole image z=1/2.
+/// A refused equation, working copy or power relation must stop both
+/// the bounded proof and its caller before any alternative projection.
+#[test]
+fn trivariate_selected_relation_refusal() {
+    let x = algebraic_parameter(vec![r!(-1), r!(0), r!(0), r!(0), r!(2)]);
+    let y = BezierParameter2::Exact(Real::zero());
+    let z = BezierParameter2::Exact(r!(1 / 2));
+    let p = TrivariatePolynomial {
+        coefficients: vec![
+            vec![vec![r!(0), r!(1)]],
+            vec![],
+            vec![],
+            vec![],
+            vec![vec![r!(-1)]],
+        ],
+    };
+    let reduce = || trivariate_reduce_selected_root_relations(&p, [&x, &y, &z]);
+    let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    assert_eq!(
+        refuse_matching_row::<Vec<Vec<Real>>, _>(5, 0, reduce),
+        refused
+    );
+    assert_eq!(refuse_matching_row::<Real, _>(4, 0, reduce), refused);
+    let triple = crate::test_support::decided(reduce()).unwrap();
+    assert!(trivariate_coefficients_are_zero(
+        &triple,
+        &CurveContext::STRICT
+    ));
+    let owned = p.clone();
+    assert_eq!(
+        refuse_matching_row::<Real, _>(4, 0, || trivariate_reduce_parameter_pair_relations(
+            owned, &x, &y
+        )),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let pair = crate::test_support::decided(trivariate_reduce_parameter_pair_relations(
+        p.clone(),
+        &x,
+        &y,
+    ));
+    assert_eq!(pair.coefficients[0][0], [r!(-1 / 2), r!(1)]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let domain = CurveParameterRange2::unit();
+        let run = || {
+            selected_trivariate_third_axis_parameters_with_resultant_limit(
+                &p,
+                &x,
+                &y,
+                SelectedThirdAxisDomain2::Finite(&domain),
+                2,
+                &policy,
+            )
+        };
+        for n in [5, 4] {
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(n, 0, run),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
+        let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(parameters)) =
+            check_rational_dispatch((15, 14), run).unwrap()
+        else {
+            panic!("expected one selected image")
+        };
+        let [image] = parameters.as_slice() else {
+            panic!("expected one root")
+        };
+        assert_eq!(
+            image.cmp_by_refinement_with_policy(&z, &policy).unwrap(),
+            Classification::Decided(std::cmp::Ordering::Equal)
+        );
+    }
+}
+
 /// Eliminate the sum or product axis and verify direct evaluation for every
 /// permutation of the three coordinates.
 #[test]
@@ -24446,7 +24590,8 @@ fn trivariate_binary_axis_substitutions_preserve_all_axis_orders() {
     ] {
         let reduced =
             trivariate_substitute_product_axis(&polynomial, left_axis, right_axis, result_axis)
-                .expect("the bounded product substitution must fit");
+                .expect("the bounded product substitution must fit")
+                .expect("the axes form a permutation");
         let mut values = std::array::from_fn(|_| Real::zero());
         values[left_axis] = left_value.clone();
         values[right_axis] = right_value.clone();
@@ -24459,7 +24604,8 @@ fn trivariate_binary_axis_substitutions_preserve_all_axis_orders() {
 
         let reduced =
             trivariate_substitute_sum_axis(&polynomial, left_axis, right_axis, result_axis)
-                .expect("the bounded sum substitution must fit");
+                .expect("the bounded sum substitution must fit")
+                .expect("the axes form a permutation");
         values[result_axis] = &left_value + &right_value;
         let reduced_value = Real::eval_poly(
             &bivariate_specialize_second(&reduced, &right_value).unwrap(),
@@ -28099,7 +28245,7 @@ fn chord_normal_dense_sheet_replay_rejects_conjugate_roots() {
     };
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(roots)) =
-            check_chord_dispatch((86, 224), || {
+            check_rational_dispatch((86, 224), || {
                 chord_normal_dense_expression_parameters(
                     &map,
                     &expression,
@@ -28147,7 +28293,7 @@ fn chord_normal_dense_sheet_replay_keeps_even_roots_and_zero_components() {
     };
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(roots)) =
-            check_chord_dispatch((12, 126), || {
+            check_rational_dispatch((12, 126), || {
                 chord_normal_dense_expression_parameters(
                     &map,
                     &even,
@@ -32261,12 +32407,10 @@ fn multiplicative_cubic_three_field_zero_is_exact_in_every_axis_order() {
                 trivariate_multiply_axis_linear(polynomial, axis, &Real::one(), &Real::one());
         }
         assert!(
-            trivariate_reduce_selected_root_relations(
+            crate::test_support::decided(trivariate_reduce_selected_root_relations(
                 &polynomial,
-                &parameters[0],
-                &parameters[1],
-                &parameters[2],
-            )
+                parameters.each_ref()
+            ))
             .is_none()
         );
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -32477,12 +32621,10 @@ fn additive_cubic_three_field_zero_is_exact_in_every_axis_order() {
                 trivariate_multiply_axis_linear(polynomial, axis, &Real::one(), &Real::one());
         }
         assert!(
-            trivariate_reduce_selected_root_relations(
+            crate::test_support::decided(trivariate_reduce_selected_root_relations(
                 &polynomial,
-                &parameters[0],
-                &parameters[1],
-                &parameters[2],
-            )
+                parameters.each_ref()
+            ))
             .is_none()
         );
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -38162,12 +38304,10 @@ fn separable_axis_content_exposes_rational_three_field_zero_exactly() {
         polynomial = trivariate_multiply_axis_linear(polynomial, axis, &Real::one(), &Real::one());
     }
     assert!(
-        trivariate_reduce_selected_root_relations(
+        crate::test_support::decided(trivariate_reduce_selected_root_relations(
             &polynomial,
-            &parameters[0],
-            &parameters[1],
-            &parameters[2],
-        )
+            parameters.each_ref()
+        ))
         .is_none()
     );
     assert!(
@@ -38229,12 +38369,10 @@ fn quadratic_coupled_factor_rational_three_field_zero_is_exact() {
         },
     );
     assert!(
-        trivariate_reduce_selected_root_relations(
+        crate::test_support::decided(trivariate_reduce_selected_root_relations(
             &polynomial,
-            &parameters[0],
-            &parameters[1],
-            &parameters[2],
-        )
+            parameters.each_ref()
+        ))
         .is_none()
     );
     assert!(
@@ -38652,12 +38790,10 @@ fn rank_independent_projection_crosses_the_dense_trivariate_boundary_exactly() {
     assert!(dimensions.0 * dimensions.1 * dimensions.2 > MAX_TRIVARIATE_BOUNDED_FAST_PATH_CONTROLS);
     let polynomial = TrivariatePolynomial::from_coefficients(polynomial.coefficients)
         .expect("a host-representable exact tensor must not hit an artificial control cap");
-    let reduced = trivariate_reduce_selected_root_relations(
+    let reduced = crate::test_support::decided(trivariate_reduce_selected_root_relations(
         &polynomial,
-        &parameters[0],
-        &parameters[1],
-        &parameters[2],
-    )
+        parameters.each_ref(),
+    ))
     .expect("the large tensor must reduce in each selected quotient ring");
     assert!(!trivariate_coefficients_are_zero(
         &reduced,

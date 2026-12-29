@@ -402,47 +402,55 @@ impl TrivariatePolynomial {
     }
 }
 
-/// Reduce powers along `axis` modulo the supplied defining polynomial in
-/// ascending order. The returned tensor agrees with the input at each root.
-/// The caller supplies any particular root selection. An empty tensor, invalid
-/// axis, constant relation, unavailable leading division, or an axis already
-/// below the supplied degree gives `None`.
+/// Eliminate high powers of `axis` modulo a nonconstant equation
+/// in ascending powers. At each root the remainder agrees with the
+/// input for every choice of the other coordinates. The caller retains
+/// the root selection. A nonzero remainder can vanish at one such root.
 ///
-/// The source tensor is rectangularized once, then high powers are consumed
-/// in descending order. Each source slice is moved rather than cloned, keeping
-/// the cold quotient-ring simplification bounded by the tensor itself.
+/// This step requires an occupied extent above the equation degree.
+/// An invalid axis, empty tensor, constant or missing equation, or
+/// no high powers to eliminate gives [`UncertaintyReason::Unsupported`].
+/// A zero leading coefficient gives [`UncertaintyReason::Boundary`],
+/// an unresolved divisor gives [`UncertaintyReason::RealSign`].
+/// Check the relation row and all ragged padding before descending
+/// through the powers. Refused storage or stopped work publishes no
+/// partial tensor. Scalar payloads can allocate separately.
 pub fn trivariate_reduce_axis_mod_defining(
     mut polynomial: TrivariatePolynomial,
     axis: usize,
     defining: &[Real],
-) -> Option<TrivariatePolynomial> {
-    let degree = defining.len().checked_sub(1)?;
+) -> Result<TrivariatePolynomial, UncertaintyReason> {
+    use UncertaintyReason::{BudgetExhausted, StorageUnavailable, Unsupported};
+    check_work().map_err(|_| BudgetExhausted)?;
+    let (leading, lower) = defining.split_last().ok_or(Unsupported)?;
+    let degree = lower.len();
     if axis >= 3 || degree == 0 {
-        return None;
+        return Err(Unsupported);
     }
     let (first_count, second_count, third_count) = polynomial.dimensions();
     let counts = [first_count, second_count, third_count];
-    if counts.into_iter().any(|count| count == 0) || counts[axis] <= degree {
-        return None;
+    if counts.contains(&0) || counts[axis] <= degree {
+        return Err(Unsupported);
     }
 
-    let leading = defining.last()?;
-    let relation = defining[..degree]
-        .iter()
-        .map(|coefficient| ((-coefficient.clone()) / leading.clone()).ok())
-        .collect::<Option<Vec<_>>>()?;
+    let mut relation = reserved_row(degree).map_err(|_| StorageUnavailable)?;
+    for coefficient in lower {
+        relation.push(
+            ((-coefficient.clone()) / leading.clone())
+                .map_err(UncertaintyReason::from_real_division)?,
+        );
+    }
     for rows in &mut polynomial.coefficients {
         rows.try_reserve(second_count.saturating_sub(rows.len()))
-            .ok()?;
+            .map_err(|_| StorageUnavailable)?;
         while rows.len() < second_count {
-            let mut row = Vec::new();
-            row.try_reserve_exact(third_count).ok()?;
+            let mut row = reserved_row(third_count).map_err(|_| StorageUnavailable)?;
             row.resize_with(third_count, Real::zero);
             rows.push(row);
         }
         for row in rows {
             row.try_reserve(third_count.saturating_sub(row.len()))
-                .ok()?;
+                .map_err(|_| StorageUnavailable)?;
             row.resize(third_count, Real::zero());
         }
     }
@@ -490,7 +498,8 @@ pub fn trivariate_reduce_axis_mod_defining(
         }
         _ => unreachable!(),
     }
-    Some(polynomial)
+    check_work().map_err(|_| BudgetExhausted)?;
+    Ok(polynomial)
 }
 
 /// Extract one ascending fiber at two fixed powers. The caller
@@ -643,18 +652,23 @@ fn other_tensor_axes(axis: usize) -> Option<[usize; 2]> {
     }
 }
 
-/// Substitutes `sum = left + right`, leaving a bivariate polynomial in
-/// `(left, right)`.
+/// Substitute `sum = left + right` in a trivariate polynomial.
+/// The result has ascending powers of `left` in rows and `right` in
+/// columns. Preserve stored degrees, including explicit high zeros.
+/// An empty extent or axes other than a permutation of 0, 1, 2 gives
+/// `Ok(None)`. Refused Pascal rows or grid storage and stopped work
+/// return a proof error. Scalar payloads can allocate separately.
 pub fn trivariate_substitute_sum_axis(
     polynomial: &TrivariatePolynomial,
     left_axis: usize,
     right_axis: usize,
     sum_axis: usize,
-) -> Option<BivariatePolynomial> {
+) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
+    check_work()?;
     let mut axes = [left_axis, right_axis, sum_axis];
     axes.sort_unstable();
     if axes != [0, 1, 2] {
-        return None;
+        return Ok(None);
     }
     let dimensions = polynomial.dimensions();
     let counts = [dimensions.0, dimensions.1, dimensions.2];
@@ -662,21 +676,22 @@ pub fn trivariate_substitute_sum_axis(
     let right_count = counts[right_axis];
     let sum_count = counts[sum_axis];
     if left_count == 0 || right_count == 0 || sum_count == 0 {
-        return None;
+        return Ok(None);
     }
-    let first_count = left_count.checked_add(sum_count)?.checked_sub(1)?;
-    let second_count = right_count.checked_add(sum_count)?.checked_sub(1)?;
-    let mut binomials = Vec::with_capacity(sum_count);
-    binomials.push(vec![Real::one()]);
-    for power in 1..sum_count {
-        let previous = &binomials[power - 1];
-        let mut row = vec![Real::one(); power + 1];
+    // Each extent is bounded by a live vector of nonzero-sized elements.
+    let first_count = left_count + sum_count - 1;
+    let second_count = right_count + sum_count - 1;
+    let mut binomials: Vec<Vec<Real>> = reserved_row(sum_count)?;
+    for power in 0..sum_count {
+        let mut row = reserved_row(power + 1)?;
+        row.resize(power + 1, Real::one());
         for index in 1..power {
+            let previous = &binomials[power - 1];
             row[index] = &previous[index - 1] + &previous[index];
         }
         binomials.push(row);
     }
-    let mut reduced = try_zero_bivariate_coefficients(first_count, second_count)?;
+    let mut reduced = independent_zero_grid(first_count, second_count)?;
     for (first, rows) in polynomial.coefficients.iter().enumerate() {
         for (second, row) in rows.iter().enumerate() {
             for (third, coefficient) in row.iter().enumerate() {
@@ -689,21 +704,27 @@ pub fn trivariate_substitute_sum_axis(
             }
         }
     }
-    Some(BivariatePolynomial::new(reduced))
+    check_work()?;
+    Ok(Some(BivariatePolynomial::new(reduced)))
 }
 
-/// Substitutes `product = left * right`, leaving a bivariate polynomial in
-/// `(left, right)`.
+/// Substitute `product = left * right` in a trivariate polynomial.
+/// The result has ascending powers of `left` in rows and `right` in
+/// columns. Preserve stored degrees, including explicit high zeros.
+/// An empty extent or axes other than a permutation of 0, 1, 2 gives
+/// `Ok(None)`. Refused grid storage and stopped work
+/// return a proof error. Scalar payloads can allocate separately.
 pub fn trivariate_substitute_product_axis(
     polynomial: &TrivariatePolynomial,
     left_axis: usize,
     right_axis: usize,
     product_axis: usize,
-) -> Option<BivariatePolynomial> {
+) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
+    check_work()?;
     let mut axes = [left_axis, right_axis, product_axis];
     axes.sort_unstable();
     if axes != [0, 1, 2] {
-        return None;
+        return Ok(None);
     }
     let dimensions = polynomial.dimensions();
     let counts = [dimensions.0, dimensions.1, dimensions.2];
@@ -711,11 +732,12 @@ pub fn trivariate_substitute_product_axis(
     let right_count = counts[right_axis];
     let product_count = counts[product_axis];
     if left_count == 0 || right_count == 0 || product_count == 0 {
-        return None;
+        return Ok(None);
     }
-    let first_count = left_count.checked_add(product_count)?.checked_sub(1)?;
-    let second_count = right_count.checked_add(product_count)?.checked_sub(1)?;
-    let mut reduced = try_zero_bivariate_coefficients(first_count, second_count)?;
+    // Each extent is bounded by a live vector of nonzero-sized elements.
+    let first_count = left_count + product_count - 1;
+    let second_count = right_count + product_count - 1;
+    let mut reduced = independent_zero_grid(first_count, second_count)?;
     for (first, rows) in polynomial.coefficients.iter().enumerate() {
         for (second, row) in rows.iter().enumerate() {
             for (third, coefficient) in row.iter().enumerate() {
@@ -726,7 +748,8 @@ pub fn trivariate_substitute_product_axis(
             }
         }
     }
-    Some(BivariatePolynomial::new(reduced))
+    check_work()?;
+    Ok(Some(BivariatePolynomial::new(reduced)))
 }
 
 /// Substitutes `substituted = scale * retained + offset`, returning a bivariate polynomial in the retained and remaining axes.
