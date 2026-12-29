@@ -8756,6 +8756,20 @@ fn optional_enclosure<T>(bounds: Result<T, UncertaintyReason>) -> Classification
     }
 }
 
+/// Keep the original source order and reserve the final slot for the
+/// caller's target. Zero steps copy selectors without narrowing them.
+/// Refusal drops the prefix before the target or its proof is evaluated.
+fn refined_sources_for_target(
+    sources: &[AlgebraicRootRepresentation],
+    steps: usize,
+) -> Classification<Vec<AlgebraicRootRepresentation>> {
+    let mut roots = decided!(crate::storage::workspace(sources.len().saturating_add(1)));
+    for source in sources {
+        roots.push(decided!(hypersolve::refine_source_bounds(source, steps)));
+    }
+    crate::policy::decided_after_work(roots)
+}
+
 /// Retain each selected source in order and append one target visit.
 /// Zero refinement steps copy the original selectors. If a source or
 /// target cannot be retained, discard the prefix before signing a tensor.
@@ -8766,10 +8780,7 @@ fn sources_with_target<T: std::borrow::Borrow<BezierParameter2>>(
     steps: usize,
     target: impl FnOnce() -> Classification<T>,
 ) -> Classification<Vec<AlgebraicRootRepresentation>> {
-    let mut roots = decided!(crate::storage::workspace(sources.len().saturating_add(1)));
-    for source in sources {
-        roots.push(decided!(hypersolve::refine_source_bounds(source, steps)));
-    }
+    let mut roots = decided!(refined_sources_for_target(sources, steps));
     let target = decided!(crate::policy::classification_after_work(target()));
     roots.push(decided!(
         bezier_parameter_root_representation(target.borrow())
@@ -9192,18 +9203,20 @@ fn chord_normal_dense_expression_is_identically_zero(
     Ok(Classification::Decided(true))
 }
 
-/// Test a projected root on the two positive speed sheets. A separated
-/// interval excludes the candidate. Opposite endpoint signs in its
-/// isolator certify a crossing. Otherwise leave the candidate open for
-/// a full sign decision, including possible tangencies.
-/// A refused selector or interval row stops the test before the full sign fallback.
-fn dense_two_positive_square_root_transverse_root(
-    expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
-    first_speed_squared: &DenseTensorPolynomial,
-    second_speed_squared: &DenseTensorPolynomial,
+/// Test one isolated norm root against the continuous positive speed
+/// sheet supplied by the caller. Strict separation excludes it. Opposite
+/// signs on the two faces certify a crossing because the isolator contains
+/// only one projected zero. A point interval or an even contact can require
+/// exact replay after the last refinement. Refused work stops both paths.
+fn dense_transverse_root(
     source_representations: &[AlgebraicRootRepresentation],
     target_parameter: &BezierParameter2,
+    enclosure: impl Fn(&[AlgebraicRootRepresentation]) -> Result<RealInterval, UncertaintyReason>,
 ) -> Classification<Option<bool>> {
+    let sign = |tuple: &[AlgebraicRootRepresentation]| {
+        optional_enclosure(enclosure(tuple))
+            .map(|bounds| bounds.as_ref().and_then(dense_strict_interval_sign))
+    };
     let strict = &CurveContext::STRICT;
     let mut target_refinement = BezierParameterRefinement2::new(target_parameter, strict);
     for target_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
@@ -9215,15 +9228,8 @@ fn dense_two_positive_square_root_transverse_root(
                 .refine_to(target_steps)
                 .unwrap_or_else(crate::policy::projection_failure)
         ));
-        let value = decided!(optional_enclosure(dense_two_positive_square_root_interval(
-            expression,
-            first_speed_squared,
-            second_speed_squared,
-            &sources,
-            Default::default()
-        )));
         if matches!(
-            value.as_ref().and_then(dense_strict_interval_sign),
+            decided!(sign(&sources)),
             Some(RealSign::Negative | RealSign::Positive)
         ) {
             return Classification::Decided(Some(false));
@@ -9236,103 +9242,65 @@ fn dense_two_positive_square_root_transverse_root(
             AlgebraicRootRepresentation::from_exact_value(&last.interval.upper)
         ));
         *last = lower_root;
-        let lower = decided!(optional_enclosure(dense_two_positive_square_root_interval(
-            expression,
-            first_speed_squared,
-            second_speed_squared,
-            &sources,
-            Default::default()
-        )))
-        .as_ref()
-        .and_then(dense_strict_interval_sign);
+        let lower = decided!(sign(&sources));
         *sources
             .last_mut()
             .expect("the lower face replaced the target") = upper_root;
-        let upper = decided!(optional_enclosure(dense_two_positive_square_root_interval(
-            expression,
-            first_speed_squared,
-            second_speed_squared,
-            &sources,
-            Default::default()
-        )))
-        .as_ref()
-        .and_then(dense_strict_interval_sign);
+        let upper = decided!(sign(&sources));
         if strict_signs_are_opposite(lower, upper) {
-            return Classification::Decided(Some(true));
+            return crate::policy::decided_after_work(Some(true));
         }
     }
-    Classification::Decided(None)
+    crate::policy::decided_after_work(None)
 }
 
-/// Check a single positive radical on a projected isolator. Return false
-/// for strict separation, true for opposite endpoint signs and no decision
-/// when refinement cannot certify either case.
-/// A refused selector or interval row stops the test before the full sign fallback.
-fn dense_positive_square_root_transverse_root(
-    rational: &DenseTensorPolynomial,
-    radical: &DenseTensorPolynomial,
-    radicand: &DenseTensorPolynomial,
-    source_representations: &[AlgebraicRootRepresentation],
-    target_parameter: &BezierParameter2,
-) -> Classification<Option<bool>> {
-    let strict = &CurveContext::STRICT;
-    let mut target_refinement = BezierParameterRefinement2::new(target_parameter, strict);
-    for target_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-        let source_steps = target_steps.saturating_add(64);
-        let mut sources = decided!(sources_with_target(
-            source_representations,
-            source_steps,
-            || target_refinement
-                .refine_to(target_steps)
-                .unwrap_or_else(crate::policy::projection_failure)
-        ));
-        let value = decided!(optional_enclosure(dense_positive_square_root_interval(
-            rational,
-            radical,
-            radicand,
-            &sources,
-            Default::default()
-        )));
-        if matches!(
-            value.as_ref().and_then(dense_strict_interval_sign),
-            Some(RealSign::Negative | RealSign::Positive)
+/// Replay projected candidates in isolation order, keeping the selected
+/// visits and their multiplicities in the original buffer. On error,
+/// cancellation or an undecided sign, discard the entire partial result.
+fn retain_projected_parameters(
+    mut candidates: Vec<BezierParameter2>,
+    mut belongs: impl FnMut(&BezierParameter2) -> CurveResult<Classification<bool>>,
+) -> CurveResult<Classification<Vec<BezierParameter2>>> {
+    let mut retained = 0;
+    for index in 0..candidates.len() {
+        if decided!(
+            crate::policy::classify_result_with_work(|| belongs(&candidates[index]))?,
+            Ok
         ) {
-            return Classification::Decided(Some(false));
-        }
-        let last = sources.last_mut().expect("target follows all sources");
-        let lower_root = decided!(coefficient_storage(
-            AlgebraicRootRepresentation::from_exact_value(&last.interval.lower)
-        ));
-        let upper_root = decided!(coefficient_storage(
-            AlgebraicRootRepresentation::from_exact_value(&last.interval.upper)
-        ));
-        *last = lower_root;
-        let lower = decided!(optional_enclosure(dense_positive_square_root_interval(
-            rational,
-            radical,
-            radicand,
-            &sources,
-            Default::default()
-        )))
-        .as_ref()
-        .and_then(dense_strict_interval_sign);
-        *sources
-            .last_mut()
-            .expect("the lower face replaced the target") = upper_root;
-        let upper = decided!(optional_enclosure(dense_positive_square_root_interval(
-            rational,
-            radical,
-            radicand,
-            &sources,
-            Default::default()
-        )))
-        .as_ref()
-        .and_then(dense_strict_interval_sign);
-        if strict_signs_are_opposite(lower, upper) {
-            return Classification::Decided(Some(true));
+            candidates.swap(retained, index);
+            retained += 1;
         }
     }
-    Classification::Decided(None)
+    candidates.truncate(retained);
+    Ok(crate::policy::decided_after_work(candidates))
+}
+
+/// Pin the rational predicate and product counts of one completed chord
+/// query. Neither policy needs an approximation for these fixtures.
+#[cfg(test)]
+fn check_chord_dispatch<T>(counts: (u64, u64), query: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace as trace;
+        trace::reset();
+        let result = trace::with_recording(query);
+        let snapshot = trace::take_trace();
+        assert_eq!(
+            snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            counts.0
+        );
+        assert_eq!(
+            snapshot.path_count("real", "mul", "exact-rational"),
+            counts.1
+        );
+        assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+        result
+    }
+    #[cfg(not(feature = "dispatch-trace"))]
+    {
+        let _ = counts;
+        query()
+    }
 }
 
 /// Project over both radical signs, then filter isolated candidates on
@@ -9382,36 +9350,27 @@ fn chord_normal_dense_expression_parameters(
             return Ok(Classification::Uncertain(reason));
         }
     };
-    let mut retained = Vec::with_capacity(candidates.len());
-    for candidate in candidates {
+    let retained = retain_projected_parameters(candidates, |candidate| {
         let transverse = decided!(
-            dense_two_positive_square_root_transverse_root(
-                expression,
-                &map.first_speed_squared,
-                &map.second_speed_squared,
-                &map.source_representations,
-                &candidate,
-            ),
+            dense_transverse_root(&map.source_representations, candidate, |tuple| {
+                dense_two_positive_square_root_interval(
+                    expression,
+                    &map.first_speed_squared,
+                    &map.second_speed_squared,
+                    tuple,
+                    Default::default(),
+                )
+            }),
             Ok
         );
-        match transverse {
-            Some(true) => retained.push(candidate),
-            Some(false) => {}
-            None => {
-                let sign = map.expression_sign(expression, &candidate, policy)?;
-                match sign {
-                    Classification::Decided(RealSign::Zero) => retained.push(candidate),
-                    Classification::Decided(RealSign::Negative | RealSign::Positive) => {}
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                }
-            }
+        if let Some(accepted) = transverse {
+            return Ok(Classification::Decided(accepted));
         }
-    }
-    Ok(Classification::Decided(
-        BezierAlgebraicFiberProjection2::Parameters(retained),
-    ))
+        Ok(map
+            .expression_sign(expression, candidate, policy)?
+            .map(|sign| sign == RealSign::Zero))
+    })?;
+    Ok(retained.map(BezierAlgebraicFiberProjection2::Parameters))
 }
 
 /// Order the selected roots as the pair's two source choices followed by

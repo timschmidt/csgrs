@@ -697,7 +697,7 @@ pub(super) fn selected_dense_last_axis_active_degree(
 /// preserving the last axis and its stored high zeros. These numbers
 /// can only propose intervals. Missing or nonfinite conversions decline
 /// the guide, while denied source refinement or storage stops it.
-fn guide_coefficients(
+pub(super) fn guide_coefficients(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Classification<Option<Vec<f64>>> {
@@ -748,6 +748,23 @@ fn guide_coefficients(
     )
 }
 
+/// Combine the two approximate rows as P + speed R, treating missing
+/// high coefficients as zero. The caller checks the numerical proposal
+/// before exact replay. A refused guide row stops the projection.
+pub(super) fn positive_speed_guide(
+    rational: &[f64],
+    radical: &[f64],
+    speed: f64,
+) -> Classification<Vec<f64>> {
+    let coefficient_count = rational.len().max(radical.len());
+    let mut coefficients = decided!(crate::storage::workspace(coefficient_count));
+    coefficients.extend((0..coefficient_count).map(|index| {
+        rational.get(index).copied().unwrap_or(0.0)
+            + speed * radical.get(index).copied().unwrap_or(0.0)
+    }));
+    crate::policy::decided_after_work(coefficients)
+}
+
 /// Propose one or two finite parameters for the selected quadratic.
 /// Scale-relative thresholds only choose guesses. A nonpositive speed
 /// or a numerically degenerate equation can decline the shortcut.
@@ -772,12 +789,7 @@ fn quadratic_guide_roots(
         return crate::policy::decided_after_work(None);
     }
     let speed = speed_squared.sqrt();
-    let coefficient_count = rational.len().max(radical.len());
-    let mut coefficients = decided!(crate::storage::workspace(coefficient_count));
-    coefficients.extend((0..coefficient_count).map(|index| {
-        rational.get(index).copied().unwrap_or(0.0)
-            + speed * radical.get(index).copied().unwrap_or(0.0)
-    }));
+    let mut coefficients = decided!(positive_speed_guide(&rational, &radical, speed));
     let mut roots = decided!(crate::storage::workspace(2));
     while coefficients.len() > 1
         && coefficients

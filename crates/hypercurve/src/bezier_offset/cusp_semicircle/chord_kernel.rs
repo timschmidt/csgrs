@@ -16,6 +16,24 @@ fn represented_chord_parameter_difference_sign(
     represented_policy_sign(&difference, &CurveContext::STRICT)
 }
 
+/// Check a norm root on the original P + √q R sheet, including contacts
+/// without a sign change. Keep target validation errors distinct from
+/// unavailable source storage and unresolved strict signs.
+fn displaced_chord_contains_parameter(
+    rational: &DenseTensorPolynomial,
+    radical: &DenseTensorPolynomial,
+    q: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+    candidate: &BezierParameter2,
+) -> CurveResult<Classification<bool>> {
+    let mut tuple = decided!(refined_sources_for_target(sources, 0), Ok);
+    tuple.push(bezier_parameter_root_representation(candidate)?);
+    Ok(
+        dense_positive_square_root_sum_sign(rational, radical, q, &tuple, &CurveContext::STRICT)?
+            .map(|sign| sign == RealSign::Zero),
+    )
+}
+
 impl BezierAlgebraicCuspSemicircle2 {
     /// Express the rational cusp frame over a common denominator positive at the selected root.
     /// Propagates an undecided denominator sign and rejects a zero denominator.
@@ -4035,11 +4053,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     Ok
                 );
                 let select = |steps| {
-                    let mut tuple =
-                        decided!(crate::storage::workspace(sources.len().saturating_add(1)));
-                    for source in sources {
-                        tuple.push(decided!(refine_source_bounds(source, steps)));
-                    }
+                    let mut tuple = decided!(refined_sources_for_target(sources, steps));
                     tuple.push(decided!(refine_source_bounds(&exact_parameter, 0)));
                     Classification::Decided(tuple)
                 };
@@ -4078,20 +4092,22 @@ impl BezierAlgebraicCuspSemicircle2 {
             // With an exterior endpoint a second crossing remains possible.
             match (lower_sign, upper_sign) {
                 (RealSign::Zero, RealSign::Zero) => {
-                    return Ok(Classification::Decided(vec![
+                    let mut ends = decided!(crate::storage::workspace(2), Ok);
+                    ends.extend([
                         BezierParameter2::Exact(lower),
                         BezierParameter2::Exact(upper),
-                    ]));
+                    ]);
+                    return Ok(crate::policy::decided_after_work(ends));
                 }
-                (RealSign::Zero, RealSign::Negative) => {
-                    return Ok(Classification::Decided(vec![BezierParameter2::Exact(
-                        lower,
-                    )]));
-                }
-                (RealSign::Negative, RealSign::Zero) => {
-                    return Ok(Classification::Decided(vec![BezierParameter2::Exact(
-                        upper,
-                    )]));
+                (RealSign::Zero, RealSign::Negative) | (RealSign::Negative, RealSign::Zero) => {
+                    let end = if lower_sign == RealSign::Zero {
+                        lower
+                    } else {
+                        upper
+                    };
+                    return Ok(crate::policy::classification_after_work(
+                        crate::storage::singleton(BezierParameter2::Exact(end)),
+                    ));
                 }
                 _ => {}
             }
@@ -4100,83 +4116,34 @@ impl BezierAlgebraicCuspSemicircle2 {
                 // bracket.  Both chosen endpoints are replayed through the
                 // exact expression below before the interval can become
                 // construction evidence.
-                let approximate_last_axis_coefficients =
-                    |polynomial: &DenseTensorPolynomial| -> Classification<Option<Vec<f64>>> {
-                        let dimensions = polynomial.dimensions();
-                        let Some(&target_count) = dimensions.last() else {
-                            return Classification::Decided(None);
-                        };
-                        let mut source_values = decided!(crate::storage::workspace(sources.len()));
-                        for source in sources {
-                            let source = decided!(refine_source_bounds(source, 64));
-                            let (Some(lower), Some(upper)) = (
-                                source.interval.lower.to_f64_lossy(),
-                                source.interval.upper.to_f64_lossy(),
-                            ) else {
-                                return Classification::Decided(None);
-                            };
-                            source_values.push((lower + upper) * 0.5);
-                        }
-                        let mut result = decided!(crate::storage::workspace(target_count));
-                        result.resize(target_count, 0.0_f64);
-                        let mut exponents = decided!(crate::storage::workspace(dimensions.len()));
-                        exponents.resize(dimensions.len(), 0_usize);
-                        for (flat_index, coefficient) in
-                            polynomial.coefficients().iter().enumerate()
-                        {
-                            let mut remaining = flat_index;
-                            for axis in (0..dimensions.len()).rev() {
-                                exponents[axis] = remaining % dimensions[axis];
-                                remaining /= dimensions[axis];
-                            }
-                            let Some(mut value) = coefficient.to_f64_lossy() else {
-                                return Classification::Decided(None);
-                            };
-                            for (source, exponent) in
-                                source_values.iter().zip(&exponents[..sources.len()])
-                            {
-                                let Ok(exponent) = i32::try_from(*exponent) else {
-                                    return Classification::Decided(None);
-                                };
-                                value *= source.powi(exponent);
-                            }
-                            result[exponents[sources.len()]] += value;
-                        }
-                        Classification::Decided(
-                            result
-                                .iter()
-                                .all(|value| value.is_finite())
-                                .then_some(result),
-                        )
-                    };
                 let approximate = (|| -> CurveResult<Option<f64>> {
-                    let Some(rational) = crate::policy::require_projection(
-                        approximate_last_axis_coefficients(incidence_rational),
-                    )?
+                    let Some(rational) = crate::policy::require_projection(guide_coefficients(
+                        incidence_rational,
+                        sources,
+                    ))?
                     else {
                         return Ok(None);
                     };
-                    let Some(radical) = crate::policy::require_projection(
-                        approximate_last_axis_coefficients(incidence_radical),
-                    )?
+                    let Some(radical) = crate::policy::require_projection(guide_coefficients(
+                        incidence_radical,
+                        sources,
+                    ))?
                     else {
                         return Ok(None);
                     };
                     let Some(speed_squared) =
-                        crate::policy::require_projection(approximate_last_axis_coefficients(q))?
+                        crate::policy::require_projection(guide_coefficients(q, sources))?
                     else {
                         return Ok(None);
                     };
+                    let speed = speed_squared[0].sqrt();
+                    if !speed.is_finite() {
+                        return Ok(None);
+                    }
+                    let coefficients = crate::policy::require_projection(positive_speed_guide(
+                        &rational, &radical, speed,
+                    ))?;
                     Ok((|| {
-                        let speed = speed_squared.first()?.sqrt();
-                        speed.is_finite().then_some(())?;
-                        let coefficient_count = rational.len().max(radical.len());
-                        let coefficients = (0..coefficient_count)
-                            .map(|index| {
-                                rational.get(index).copied().unwrap_or(0.0)
-                                    + speed * radical.get(index).copied().unwrap_or(0.0)
-                            })
-                            .collect::<Vec<_>>();
                         let evaluate = |parameter: f64| {
                             coefficients
                                 .iter()
@@ -4344,7 +4311,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         // quadratic. Either a midpoint hit it exactly or the norm has a
         // unique simple root in that bracket.
         if let Some(candidate) = direct_candidate {
-            return Ok(Classification::Decided(vec![candidate]));
+            return Ok(crate::policy::classification_after_work(
+                crate::storage::singleton(candidate),
+            ));
         }
         // Otherwise enumerate the full norm and reject conjugate roots
         // by replaying each candidate on the positive speed sheet.
@@ -4365,26 +4334,15 @@ impl BezierAlgebraicCuspSemicircle2 {
                     return Ok(Classification::Uncertain(reason));
                 }
             };
-        let mut authored_candidates = Vec::with_capacity(candidates.len());
-        for candidate in candidates {
-            let mut selected_tuple = sources.to_vec();
-            selected_tuple.push(bezier_parameter_root_representation(&candidate)?);
-            match dense_positive_square_root_sum_sign(
+        retain_projected_parameters(candidates, |candidate| {
+            displaced_chord_contains_parameter(
                 incidence_rational,
                 incidence_radical,
                 q,
-                &selected_tuple,
-                &CurveContext::STRICT,
-            )? {
-                Classification::Decided(RealSign::Zero) => {}
-                Classification::Decided(RealSign::Negative | RealSign::Positive) => continue,
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            }
-            authored_candidates.push(candidate);
-        }
-        Ok(Classification::Decided(authored_candidates))
+                sources,
+                candidate,
+            )
+        })
     }
 
     /// Exact circle incidence against a finite procedural parallel whose trim
@@ -4438,14 +4396,15 @@ impl BezierAlgebraicCuspSemicircle2 {
             direction,
             ..
         } = structural;
-        let incidence_represented = source_start
-            .iter()
-            .cloned()
-            .chain(source_end.iter().cloned())
-            .chain(frame.center.iter().cloned())
-            .collect::<Vec<_>>();
+        // Project with the first six coordinates. Only the final frame
+        // replay needs the unit radial. Keep both tuples in the same order.
+        let mut represented = decided!(crate::storage::workspace(8), Ok);
+        represented.extend(source_start);
+        represented.extend(source_end);
+        represented.extend(frame.center);
+        represented.extend(frame.unit_radial);
         let (incidence_sources, incidence_coordinates) =
-            decided!(represented_tensor_coordinates(&incidence_represented), Ok);
+            decided!(represented_tensor_coordinates(&represented[..6]), Ok);
         let [
             incidence_start_x,
             incidence_start_y,
@@ -4566,7 +4525,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        let mut candidate_q_sources = incidence_sources.clone();
+        let mut candidate_q_sources =
+            decided!(refined_sources_for_target(&incidence_sources, 0), Ok);
         candidate_q_sources.push(AlgebraicRootRepresentation::from_exact_value(&Real::zero())?);
         match dense_polynomial_tuple_sign(
             &candidate_q,
@@ -4651,41 +4611,33 @@ impl BezierAlgebraicCuspSemicircle2 {
                     }
                 }
             };
-            let mut authored_candidates = Vec::with_capacity(candidates.len());
-            for candidate in candidates {
-                match decided!(
-                    dense_positive_square_root_transverse_root(
+            let authored_candidates = decided!(
+                retain_projected_parameters(candidates, |candidate| {
+                    let transverse = decided!(
+                        dense_transverse_root(&incidence_sources, candidate, |tuple| {
+                            dense_positive_square_root_interval(
+                                &candidate_rational,
+                                &candidate_radical,
+                                &candidate_q,
+                                tuple,
+                                Default::default(),
+                            )
+                        }),
+                        Ok
+                    );
+                    if let Some(accepted) = transverse {
+                        return Ok(Classification::Decided(accepted));
+                    }
+                    displaced_chord_contains_parameter(
                         &candidate_rational,
                         &candidate_radical,
                         &candidate_q,
                         &incidence_sources,
-                        &candidate,
-                    ),
-                    Ok
-                ) {
-                    Some(true) => authored_candidates.push(candidate),
-                    Some(false) => {}
-                    None => {
-                        let mut selected_tuple = incidence_sources.clone();
-                        selected_tuple.push(bezier_parameter_root_representation(&candidate)?);
-                        match dense_positive_square_root_sum_sign(
-                            &candidate_rational,
-                            &candidate_radical,
-                            &candidate_q,
-                            &selected_tuple,
-                            &CurveContext::STRICT,
-                        )? {
-                            Classification::Decided(RealSign::Zero) => {
-                                authored_candidates.push(candidate);
-                            }
-                            Classification::Decided(RealSign::Negative | RealSign::Positive) => {}
-                            Classification::Uncertain(reason) => {
-                                return Ok(Classification::Uncertain(reason));
-                            }
-                        }
-                    }
-                }
-            }
+                        candidate,
+                    )
+                })?,
+                Ok
+            );
             if authored_candidates.len() == expected {
                 break authored_candidates;
             }
@@ -4698,12 +4650,6 @@ impl BezierAlgebraicCuspSemicircle2 {
                 ));
             }
         };
-        let represented = source_start
-            .into_iter()
-            .chain(source_end)
-            .chain(frame.center.iter().cloned())
-            .chain(frame.unit_radial.iter().cloned())
-            .collect::<Vec<_>>();
         let (sources, coordinates) = decided!(represented_tensor_coordinates(&represented), Ok);
         let [
             source_start_x,
@@ -8666,38 +8612,56 @@ impl BezierAlgebraicCuspSemicircle2 {
     }
 }
 
+/// Embed a test equation in the chord parameter after the fixed source axes.
+#[cfg(test)]
+fn chord_test_axis(sources: usize, coefficients: &[i32]) -> DenseTensorPolynomial {
+    DenseTensorPolynomial::from_axis_polynomial(
+        sources + 1,
+        sources,
+        &coefficients
+            .iter()
+            .copied()
+            .map(Real::from)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap()
+}
+
 /// For a unit circle and Q(u) = (1−2u, 2u) + (0, −u)/√1, the
 /// selected equation is u(5u−4) = 0. The conjugate adds 4/13.
 /// An endpoint must survive alongside the other selected root, in
 /// either traversal. A diameter has both endpoints on the circle.
 #[test]
 fn displaced_chord_projection_keeps_endpoint_and_second_contact() {
-    let axis = |coefficients: &[i32]| {
-        DenseTensorPolynomial::from_axis_polynomial(
-            1,
-            0,
-            &coefficients
-                .iter()
-                .copied()
-                .map(Real::from)
-                .collect::<Vec<_>>(),
-        )
-        .unwrap()
-    };
+    let axis = |v: &[i32]| chord_test_axis(0, v);
     let q = axis(&[1]);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        for (p, r, finite, expected) in [
-            ([0, -4, 9], [0, 0, -4], true, vec![r!(0), r!(4 / 5)]),
-            ([5, -14, 9], [-4, 8, -4], true, vec![r!(1 / 5), r!(1)]),
-            ([0, -4, 6], [0, 0, -2], true, vec![r!(0), r!(1)]),
+        for (p, r, finite, expected, counts) in [
+            (
+                [0, -4, 9],
+                [0, 0, -4],
+                true,
+                vec![r!(0), r!(4 / 5)],
+                (74, 30),
+            ),
+            (
+                [5, -14, 9],
+                [-4, 8, -4],
+                true,
+                vec![r!(1 / 5), r!(1)],
+                (74, 30),
+            ),
+            ([0, -4, 6], [0, 0, -2], true, vec![r!(0), r!(1)], (0, 20)),
             // Radius in both directions, then its unbounded support.
-            ([0, -2, 3], [0, 0, -2], true, vec![r!(0)]),
-            ([1, -4, 3], [-2, 4, -2], true, vec![r!(1)]),
-            ([0, -2, 3], [0, 0, -2], false, vec![r!(0), r!(2)]),
+            ([0, -2, 3], [0, 0, -2], true, vec![r!(0)], (0, 20)),
+            ([1, -4, 3], [-2, 4, -2], true, vec![r!(1)], (0, 20)),
+            ([0, -2, 3], [0, 0, -2], false, vec![r!(0), r!(2)], (68, 12)),
             // Endpoint tangency and one transverse interior crossing.
-            ([0, 0, 5], [0, 0, -4], true, vec![r!(0)]),
-            ([-1, 0, 6], [0, 0, -2], true, vec![r!(1 / 2)]),
+            ([0, 0, 5], [0, 0, -4], true, vec![r!(0)], (7, 24)),
+            ([-1, 0, 6], [0, 0, -2], true, vec![r!(1 / 2)], (0, 54)),
         ] {
+            let crossing = p == [-1, 0, 6];
+            let direct = finite && (crossing || matches!(p, [0, -4, 6] | [0, -2, 3] | [1, -4, 3]));
             let p = axis(&p);
             let r = axis(&r);
             let projection = p
@@ -8705,16 +8669,51 @@ fn displaced_chord_projection_keeps_endpoint_and_second_contact() {
                 .unwrap()
                 .subtract(&r.multiply(&r).unwrap())
                 .unwrap();
-            let result = BezierAlgebraicCuspSemicircle2::project_displaced_chord_parameters(
-                &p,
-                &r,
-                &q,
-                &projection,
-                &[],
-                finite,
-                &policy,
-            )
-            .unwrap();
+            let project = || {
+                BezierAlgebraicCuspSemicircle2::project_displaced_chord_parameters(
+                    &p,
+                    &r,
+                    &q,
+                    &projection,
+                    &[],
+                    finite,
+                    &policy,
+                )
+            };
+            let run = || project().unwrap();
+            if direct {
+                use hypersolve::work_budget::{
+                    CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+                };
+                let slots = expected.len();
+                assert_eq!(
+                    crate::storage::refuse_workspace_for::<BezierParameter2, _>(slots, run),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                let token = CancellationToken::new();
+                let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                    assert_eq!(
+                        crate::storage::interrupt_workspace_for::<BezierParameter2, _>(
+                            slots,
+                            0,
+                            Some(token.clone()),
+                            run
+                        ),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+                if crossing {
+                    // The third quadratic row combines the two guide polynomials.
+                    assert!(matches!(
+                        crate::storage::interrupt_workspace_for::<f64, _>(3, 2, None, project),
+                        Err(CurveError::UncertainFiniteCurveProjection {
+                            reason: UncertaintyReason::StorageUnavailable
+                        })
+                    ));
+                }
+            }
+            let result = check_chord_dispatch(counts, run);
             let Classification::Decided(parameters) = result else {
                 panic!("expected selected roots, got {result:?}")
             };
@@ -8727,6 +8726,58 @@ fn displaced_chord_projection_keeps_endpoint_and_second_contact() {
                     Classification::Decided(std::cmp::Ordering::Equal)
                 );
             }
+        }
+    }
+}
+
+/// On the full line the positive sheet u(u−2) keeps 0 and 2, while
+/// the conjugate also proposes 2/5. Five fixed sources distinguish a
+/// source-only copy from the six-slot tuple used by exact replay.
+#[test]
+fn displaced_chord_projection_reuses_source_slots() {
+    use crate::bezier_offset::k06_selected_field_bench::matching_rows;
+    let sources = vec![AlgebraicRootRepresentation::from_exact_value(&Real::from(3)).unwrap(); 5];
+    let axis = |v: &[i32]| chord_test_axis(sources.len(), v);
+    let p = axis(&[0, -2, 3]);
+    let r = axis(&[0, 0, -2]);
+    let q = axis(&[1]);
+    let projection = p
+        .multiply(&p)
+        .unwrap()
+        .subtract(&r.multiply(&r).unwrap())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || {
+            BezierAlgebraicCuspSemicircle2::project_displaced_chord_parameters(
+                &p,
+                &r,
+                &q,
+                &projection,
+                &sources,
+                false,
+                &policy,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<AlgebraicRootRepresentation, _>(6, run),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            matching_rows::<AlgebraicRootRepresentation>(5, || {
+                let _ = run();
+            }),
+            0
+        );
+        let roots = crate::test_support::decided(check_chord_dispatch((143, 124), run));
+        assert_eq!(roots.len(), 2);
+        for (parameter, value) in roots.iter().zip([Real::zero(), Real::from(2)]) {
+            assert_eq!(
+                parameter
+                    .cmp_by_refinement_with_policy(&BezierParameter2::Exact(value), &policy)
+                    .unwrap(),
+                Classification::Decided(std::cmp::Ordering::Equal)
+            );
         }
     }
 }

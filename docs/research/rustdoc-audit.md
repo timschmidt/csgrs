@@ -65733,6 +65733,79 @@ Local evidence branch `rustdoc-dense-enclosures-20261228` at
 `68f828b8848fd92977cfad7606010e86dadfb5dd` retains `docs/evidence/2026-12-28-dense-enclosures`
 (136 files, 774,453 bytes, digest `c66a9d206d6e4137214ade1c6769ef5ca37282cc3ef93e93a1a844453ea6ff33`).
 
+## Chord sheet selection (28 December 2026)
+
+At `dc5308bb3d47ba8a72c236ed94660cf75099caa5`, reviewed P4, P6,
+P8–P10, P17–P20 and P35–P37 for displaced affine lines, finite
+chords and projected parameters over one or two positive speed
+radicals. Review covers these paths and their tests, not whole files.
+
+* In `crates/hypercurve/src/bezier_offset.rs`, traced ordered source
+  refinement, strict face signs, exact replay and the zero projection
+  distinction. A continuous selected sheet and a unique norm root in
+  the isolator justify accepting a sign change. Strict separation
+  excludes a conjugate. Unresolved point or even roots need full
+  replay. The shared test keeps source refinement 64 steps ahead of
+  the target, compares the whole box before its lower and upper faces
+  and stops after 512 target steps. These are refinement schedules,
+  not total work bounds.
+* In `crates/hypercurve/src/bezier_offset/selected_dense.rs` and
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`,
+  reviewed source midpoint substitution, coefficient order, dyadic
+  proposals, bracket certification, direct endpoint results and the
+  exhaustive retry against the exact discriminant. The numerical
+  guide cannot select a branch. A finite endpoint plus an exterior
+  endpoint can still give a second contact. The affine case must
+  also retain contacts outside the chord.
+* In that kernel and `crates/hypercurve/src/bezier_offset/conversion_tests.rs`,
+  checked the two directions, near tangencies, isolated double roots,
+  conjugate rejection, whole components and the positive sheet
+  u(u−2) over five fixed sources. Regression tests cover stable
+  duplicate visits, failure after a retained visit, exact slot
+  refusal, cancellation and recovery on the same inputs.
+
+On the parent, rejecting the endpoint, diameter, interior crossing,
+combined guide, five-source copy or two-radical output row aborted
+the process. A separate refusal hit the one-radical output row.
+Checked storage now protects direct results, guide coefficients and
+the eight frame coordinates. The six-coordinate prefix suffices for
+incidence. The exact tuple reserves its target with the sources.
+All three selectors keep the projection buffer and drop any partial
+selection on failure. A rejected guide allocation propagates as a
+finite projection error, a rejected result list as an uncertain
+classification. See [measurements](feature-tradeoffs.md#chord-sheet-selection-28-december-2026).
+
+A further parent sweep of the secant u(5u−4) found six unchecked
+dense input copies and six refusals misreported as `Unsupported`.
+The stacks reach `dense_positive_square_root_sum_sign` in
+`crates/hypersolve/src/represented_root.rs` through the untyped
+reduction in `crates/hypersolve/src/tensor_support.rs`. These
+solver failures remain open independently of candidate storage.
+
+Passed 63 focused Hypercurve tests with all features, 62 by default
+and 21 all-feature doctests. Checked all targets with all features
+under Clippy with warnings denied, workspace formatting and the
+Rustdoc tooling tests. Matched all 3,577 and 3,475 expanded test
+registrations respectively. Checked 3,476 fields with tests enabled.
+Public and private documentation passed field, derived member and
+link checks with both builds. The raw hidden pages lack prose for
+40 generated Eq checks on dispatch and default, 45 with all features.
+Verified each annotated page and its index. Checked 16 private pages
+for the selection and guide contracts.
+
+The source inventory found literal prose on 102,566 of 104,387
+declarations. Resolved 1,818 inner module docs and three README
+inclusions. Checked 1,266 block locals and 115 integration digests.
+Refreshed the 4,931 local interval candidates while preserving the
+other 3,526 rows. Other builds, whole-file coverage and full CI
+remain outside this focused run under the owner's waiver. Rechecked
+the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived `e9b4e4af` results. No new upstream finding or run.
+
+Local evidence branch `rustdoc-chord-sheets-20261228` at
+`ffc0d2dd69e9b2ba902df4763aca4eca709bc2f1` retains `docs/evidence/2026-12-28-chord-sheets`
+(120 files, 558,543 bytes, digest `666ed2226fe15624ae4105a8ed63cfa4c70e020d0edbadaaf82020b9d3f65b60`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66476,13 +66549,15 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [dense enclosure failures](#dense-enclosure-failures-28-december-2026),
-test the remaining unchecked candidate buffers in
-`chord_normal_dense_expression_parameters` and the semicircle chord
-kernel, including `incidence_sources.clone()` on the unresolved sheet.
-Check whether the two transverse face schedules can share one proof
-without changing predicate order, crossings, exclusions or tangencies.
-Profile the measured enclosure slowdown under both policies.
+After [chord sheet selection](#chord-sheet-selection-28-december-2026),
+replay the secant allocation sweep through the one- and two-radical
+input reductions, including the projected-zero sign. Check tensor
+copies, source remainders, work denial and cancellation. Preserve
+typed reasons separately from unsupported ranks and negative domains.
+Follow into magnitude products, the norm and the remaining tuple
+reduction callers. Investigate the measured downstream slowdown in
+the six extruded L cuts. Profile the [dense enclosure slowdown](#dense-enclosure-failures-28-december-2026)
+under both policies.
 Separate scalar payload allocation from matrix storage. Check Cramer
 replacement columns and dense solve workspaces outside determinant
 construction. Follow the original denominator guard into endpoint subtraction.

@@ -23097,12 +23097,24 @@ fn parallel_chord_keeps_both_near_tangent_circle_contacts() {
                 let x = (Real::from(2 * n) / Real::from(n * n + 1)).unwrap();
                 let y = (Real::from(n * n - 1) / Real::from(n * n + 1)).unwrap();
                 let target = source.parallel_left_retained(y.clone(), attempt).unwrap();
-                for chord in [target.clone(), target.reversed()] {
-                    let Classification::Decided(Some(contacts)) = circle
-                        .represented_parallel_support_chord_intersections_in_domain(
-                            &chord, true, attempt,
-                        )
-                        .unwrap()
+                for (reversed, chord) in [target.clone(), target.reversed()].into_iter().enumerate()
+                {
+                    let query = || {
+                        circle
+                            .represented_parallel_support_chord_intersections_in_domain(
+                                &chord, true, attempt,
+                            )
+                            .unwrap()
+                    };
+                    assert!(matches!(
+                        crate::storage::refuse_workspace_for::<AlgebraicRootRepresentation, _>(
+                            8, query
+                        ),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    ));
+                    let (comparisons, products) = if n == 10 { (8, 93) } else { (88, 99) };
+                    let Classification::Decided(Some(contacts)) =
+                        check_chord_dispatch((comparisons, products + reversed as u64), query)
                     else {
                         panic!("the horizontal secant must decide")
                     };
@@ -28022,6 +28034,51 @@ fn recursive_polynomial_crossing_signs_survive_exact_midpoint_collapse() {
     }
 }
 
+/// Retaining visits preserves their order, duplicates and allocation.
+/// A later failure must discard the earlier accepted visit and stop replay.
+#[test]
+fn retain_projected_parameters_is_stable_and_atomic() {
+    let candidates = || {
+        [0, 3, 0, 1, 3]
+            .map(|n| BezierParameter2::Exact(Real::from(n)))
+            .to_vec()
+    };
+    let visits = candidates();
+    let original = visits.as_ptr();
+    let zero = BezierParameter2::Exact(Real::zero());
+    let kept = crate::test_support::decided(
+        retain_projected_parameters(visits, |p| Ok(Classification::Decided(p != &zero))).unwrap(),
+    );
+    assert_eq!(kept.as_ptr(), original);
+    assert_eq!(
+        kept,
+        [3, 1, 3].map(|n| BezierParameter2::Exact(Real::from(n)))
+    );
+    for error in [true, false] {
+        let mut visits = 0;
+        let result = retain_projected_parameters(candidates(), |_| {
+            visits += 1;
+            match visits {
+                1 => Ok(Classification::Decided(true)),
+                2 if error => Err(CurveError::Topology("invalid selection".into())),
+                2 => Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                )),
+                _ => panic!("replay continued after a failed selection"),
+            }
+        });
+        if error {
+            assert!(matches!(result, Err(CurveError::Topology(_))));
+        } else {
+            assert_eq!(
+                result.unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(visits, 2);
+    }
+}
+
 /// Keep `3/10` on the positive radical sheets. Reject `1/2` and `7/10` introduced by the
 /// norm of the two-radical incidence.
 #[test]
@@ -28042,13 +28099,15 @@ fn chord_normal_dense_sheet_replay_rejects_conjugate_roots() {
     };
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(roots)) =
-            chord_normal_dense_expression_parameters(
-                &map,
-                &expression,
-                SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
-                &policy,
-            )
-            .unwrap()
+            check_chord_dispatch((86, 224), || {
+                chord_normal_dense_expression_parameters(
+                    &map,
+                    &expression,
+                    SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
+                    &policy,
+                )
+                .unwrap()
+            })
         else {
             panic!("the authored two-radical sheet must project exactly")
         };
@@ -28088,13 +28147,15 @@ fn chord_normal_dense_sheet_replay_keeps_even_roots_and_zero_components() {
     };
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(roots)) =
-            chord_normal_dense_expression_parameters(
-                &map,
-                &even,
-                SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
-                &policy,
-            )
-            .unwrap()
+            check_chord_dispatch((12, 126), || {
+                chord_normal_dense_expression_parameters(
+                    &map,
+                    &even,
+                    SelectedThirdAxisDomain2::Finite(&CurveParameterRange2::unit()),
+                    &policy,
+                )
+                .unwrap()
+            })
         else {
             panic!("the even authored root must survive exact replay")
         };
@@ -64538,11 +64599,19 @@ fn point_equation_faces() {
     for (target, expected) in [(crossing, true), (BezierParameter2::Exact(1.into()), false)] {
         for two in [false, true] {
             let run = || {
-                if two {
-                    dense_two_positive_square_root_transverse_root(&pair, &a, &b, &sources, &target)
-                } else {
-                    dense_positive_square_root_transverse_root(&m, &t, &a, &sources, &target)
-                }
+                dense_transverse_root(&sources, &target, |tuple| {
+                    if two {
+                        dense_two_positive_square_root_interval(
+                            &pair,
+                            &a,
+                            &b,
+                            tuple,
+                            Default::default(),
+                        )
+                    } else {
+                        dense_positive_square_root_interval(&m, &t, &a, tuple, Default::default())
+                    }
+                })
             };
             let stopped = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
             assert_eq!(refuse_matching_row::<RealInterval, _>(2, 0, run), stopped);

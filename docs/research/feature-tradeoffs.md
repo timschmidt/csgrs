@@ -5420,6 +5420,40 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Chord sheet selection (28 December 2026)
+
+Keep [checked chord selection](rustdoc-audit.md#chord-sheet-selection-28-december-2026).
+Refusing a direct result, combined guide row, source copy or a
+second candidate list aborted the parent process. Reusing the
+ordered candidate list and assembling the frame once remove those
+copies. The shared face test keeps the same strict refinement order.
+All 30 captured result and dispatch records matched under the two
+policies, including eight near-tangent contact queries.
+
+On x86-64 Linux the warm debug probe with five fixed sources went
+from 71,132 bytes in 1,445 allocation requests to 64,724 in 1,441
+under either policy. The selected secant saved 2,232 requested bytes
+and the two-speed conjugate filter saved 144. Totals include resizes.
+Peak use is unmeasured. The five-source and unrestricted line results
+retain capacity four instead of three for two visits. Revisit spare
+capacity on large projections with few retained visits.
+
+For six extruded L cuts, every step kept the same certified output
+and checks. Each chain requested 3,382,267 bytes in 19,426 calls.
+Median summed step time on CPU 3 moved from 19.82 to 20.06 ms in
+120 alternating pairs during builds and 21.63 to 21.97 ms in 240
+pairs afterwards. Rebuilding in the parent directory and
+target gave 19.65 to 19.85 ms in 240 pairs and 21.66 to 21.90 ms
+in another 240 with the original output filename length. A five-byte
+change in filename length affected only starting live bytes on both
+builds. This polygon workload measures downstream cost outside the
+affected radical queries. Track the repeatable 1.03–1.56% increase
+and profile the linked benchmark before assigning a cause.
+Keep the resource fixes for correctness.
+GNU text for the development benchmark moved from 19,119,338 to
+19,114,114 bytes in both edited builds. Shipped size and
+end-to-end radical throughput remain unmeasured.
+
 ### Dense enclosure failures (28 December 2026)
 
 Keep [typed enclosure failures](rustdoc-audit.md#dense-enclosure-failures-28-december-2026)
