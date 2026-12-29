@@ -821,3 +821,63 @@ fn opposite_units_preserve_lazy_reduction_and_dispatch() {
         }
     }
 }
+
+/// The fixed point of the unit complement is exactly one half. Reusing
+/// its owner must preserve the input's lifetime and directed subtraction
+/// on both sides of the midpoint, including when the result is negated.
+#[test]
+fn midpoint_complement_shares_only_the_exact_fixed_point() {
+    let one = Rational::one();
+    for (sign, n, d) in [
+        (Plus, 1_u8, 2_u8),
+        (Plus, 63, 127),
+        (Plus, 64, 127),
+        (Minus, 1, 2),
+    ] {
+        let value = Rational::from_parts_raw(sign, n.into(), d.into());
+        let witness = Arc::downgrade(&value.0);
+        let expected = exact_reference(&one) - exact_reference(&value);
+        for result in [
+            &one - &value,
+            Rational::with_transient_arithmetic(|| &one - &value),
+        ] {
+            assert_eq!(exact_reference(&result), expected);
+            assert_eq!(Arc::ptr_eq(&value.0, &result.0), sign == Plus && d == 2);
+            let reversed = -result;
+            assert_eq!(exact_reference(&reversed), -expected.clone());
+            assert_eq!(exact_reference(&(&value - &one)), -expected.clone());
+        }
+        drop(value);
+        assert!(witness.upgrade().is_none());
+    }
+}
+
+/// A marked half must be reduced once. Replaying its complement shares
+/// the canonical value and still counts one logical rational temporary.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn midpoint_complement_after_lazy_reduction() {
+    use crate::dispatch_trace::{reset, take_trace, with_recording};
+    let one = Rational::one();
+    let half = Rational::from_parts_raw_unreduced(Plus, 5_u8.into(), 10_u8.into());
+    for cold in [1, 0] {
+        reset();
+        let result = with_recording(|| &one - &half);
+        let trace = take_trace();
+        assert_eq!(
+            trace.path_count("rational", "canonicalization", "lazy-internal-coordinate"),
+            cold
+        );
+        assert_eq!(trace.rational.temporary_rationals, 1 + cold);
+        assert_eq!(trace.rational.reductions, cold);
+        assert_eq!(trace.rational.gcds, cold);
+        assert_eq!(trace.operation_count("rational", "neg"), 0);
+        assert_eq!(trace.operation_count("rational", "sub"), 0);
+        assert_eq!(
+            exact_reference(&result),
+            num::BigRational::new(1.into(), 2.into())
+        );
+        assert!(Arc::ptr_eq(&result.0, &half.canonicalized_ref().0));
+        assert!(!Arc::ptr_eq(&result.0, &half.0));
+    }
+}

@@ -3137,3 +3137,95 @@ still returned `InvalidSimilarityTransform` on the parent.
 Local evidence branch `rustdoc-nurbs-insertion-20261229` at
 `823e86cbea613bf4e33561a817f250b982fa6893` retains `docs/evidence/2026-12-29-nurbs-insertion`
 (120 files, 551,149 bytes, digest `a039f1383882450e76a3e1c9eaf493e14b12db233a5b20003e858156475c2bfc`).
+
+## Rational midpoint complement (29 December 2026)
+
+On `0583a4302c459dcda3cfdd1ea80835b24056bbba`, an exact
+`1 − 1/2` built and negated an intermediate negative half.
+Refusing its allocation could abort a NURBS edit. In Hyperreal
+`rational/arithmetic/ops.rs`, the existing exact positive-half
+predicate now identifies the unique fixed point of `1 − x`
+after zero identities and lazy reduction. Share the canonical
+operand, record one logical temporary and add no cache link.
+The guard uses integer data only. Both ordinary and transient
+subtraction retain the direction of every other difference.
+No caller, policy or public type changed (P1, P3–6, P8–10,
+P14–20 and P35–37).
+
+Reviewed the changed lines of that kernel,
+`rational/arithmetic/retention_tests.rs` and
+`examples/allocation_profile.rs` against the construction,
+query and retention paths, Real subtraction, homogeneous
+blending and inverse knot refinement. This supplements prior
+file reviews. The new ownership and allocation assertions
+failed on the parent. The independent BigRational checks cover
+`63/127`, `64/127`, negative half, reversal, negation and weak
+release. Unreduced `5/10` requires one reduction on first use
+and none on reuse. The allocator example checks shared storage without
+new allocations for Rational, transient Rational and Real.
+
+### Allocation refusal and exact replay
+
+Each child process refused one successive request during
+insertion at 1, its inverse or subdivision. The quadratic
+has controls (0,0), (2,4), (4,0), unit weights and knots
+`[0,0,0,2,2,2]`. Every typed storage failure identified the
+operation and family, mapped to resource unavailability and
+allowed retry. The counts exclude the first unrefused success.
+
+| Operation | Requests before → after | Aborts before → after | Typed failures after |
+| --- | ---: | ---: | ---: |
+| Insert | 11 → 9 | 4 → 2 | 7 |
+| Remove | 16 → 10 | 7 → 1 | 8 |
+| Subdivide | 22 → 19 | 5 → 2 | 17 |
+
+One further removal denial in each version skipped the optional
+176-byte linear memo and recovered the original curve exactly.
+The exploratory harness expected an error there and exited 101.
+Five 104-byte aborts remain. Insertion and subdivision each
+initialize a small dyadic and a small integer. Inverse blending
+still allocates for `3 − 1`. Archived stacks distinguish these
+sites from checked owners of equal size. Ungated `Arc::try_new`
+failed with E0658 on Rust 1.95, 1.100, the installed nightly
+and an isolated 1.101 trial. No toolchain requirement changed.
+
+Under STRICT and APPROXIMATE_512, the spline probe matched
+12 path records, two jets, two receipts, 52 dispatch rows
+and two rational snapshots. Native SVG export and exact import
+of source, insertion and both split halves matched under each
+policy. Six successive cuts retained all positions, triangle
+indices, exact volume checks, paired edges and construction
+evidence. The first cut reused more sums and products.
+See [cost and rejected integer reuse](feature-tradeoffs.md#rational-midpoint-complement-29-december-2026)
+for changed counts and measurements.
+
+### Checks on the retained change
+
+- All-feature and default Hyperreal library runs passed
+  1,236 and 1,110 tests with four ignored in each. Doctests
+  passed 46 and 39. Release tests passed 1,655 with four
+  ignored. The two focused tests and allocator example also
+  passed on Rust 1.95. Hypercurve passed 301 selected units
+  and 39 integrations. Hyperinterval and Hyperlimit passed
+  303 library tests together. The three root release storage
+  and failure suites passed 59 tests.
+- Warning-denied all-target, all-feature Clippy passed for
+  Hyperreal and Hypercurve. Default and all-feature public
+  and private Hyperreal docs passed field, generated member,
+  link and public API checks. The separate paired default,
+  all-feature and dispatch runs exposed 21, 30 and 30 raw
+  compiler Eq marker gaps. All annotated pages and indexes
+  verified. Expanded inventories matched 1,114 and 1,240
+  registered tests and the example's single test.
+- Formatting, 15 registration tests, 14 interval tests,
+  115 integration digests and 1,275 block-local declarations
+  checked. Of 104,696 parsed declarations, 102,867 had literal
+  docs. The remainder used 1,826 inner docs and three README
+  inclusions. These counts do not certify all configurations.
+- The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  matched the archived 40 failures, four controls and R7's
+  three failures and five passes. No new CORE run or full CI.
+
+Local evidence branch `rustdoc-rational-owners-20261229` at
+`e30a66d48f8c616811a9f1f327d4d06fe014e894` retains `docs/evidence/2026-12-29-rational-owners`
+(255 files, 1,507,987 bytes, digest `ca1357f0299f5f0c081b8d8980b806832ad4a09110387feba941415a23050c94`).

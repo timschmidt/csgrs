@@ -66271,13 +66271,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Insertion, inverse refinement and subdivision](rustdoc-audit.part-6.md#nurbs-knot-edits-29-december-2026)
 
+## Rational midpoint complement (29 December 2026)
+
+[Exact half reuse and cold scalar refusals](rustdoc-audit.part-6.md#rational-midpoint-complement-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Follow [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
-into the 16 scalar allocation aborts, degree elevation, clamping,
+paired entry points. Follow the [midpoint complement](#rational-midpoint-complement-29-december-2026)
+into five scalar aborts in cold dyadic and integer initialization
+and inverse subtraction. Continue [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
+through degree elevation, clamping,
 denied full-domain trim, weight materialization, transformations
 and derivative rows. Separate symbolic similarity uncertainty
 from invalid input and audit curve-string and contour storage.

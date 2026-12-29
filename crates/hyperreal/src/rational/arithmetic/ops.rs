@@ -1487,6 +1487,9 @@ impl Rational {
     ///
     /// Zero identities precede lazy canonicalization. Unit shortcuts precede
     /// retained differences, word arithmetic, wide dyadics and general alignment.
+    /// The complement of a positive half shares its canonical owner,
+    /// including in transient arithmetic. No intermediate negative half
+    /// or additional cache link is needed for this fixed point.
     /// Opposite units select the signed integer directly. A transient lookup
     /// reuses a warm slot but keeps a cold result private to the caller.
     /// For canonical inputs, only the denominator GCD can cancel from the final
@@ -1514,6 +1517,12 @@ impl Rational {
         if self.is_one() {
             if other.is_minus_one() {
                 return Self::new(2);
+            }
+            if other.is_one_half() {
+                // 1 - x = x exactly at x = 1/2. Count the result as a
+                // logical temporary, just as for a pooled constant.
+                trace_rational_temporary!();
+                return other.clone();
             }
             return -other.subtract_one();
         }

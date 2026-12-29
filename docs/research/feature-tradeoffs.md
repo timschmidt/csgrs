@@ -14,6 +14,58 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational midpoint complement (29 December 2026)
+
+Keep [exact half reuse](rustdoc-audit.md#rational-midpoint-complement-29-december-2026).
+The cold NURBS sweep went from 16 allocation aborts to five. For each of ordinary Rational, transient Rational
+and Real, 50,000 complements of a half went from 50,000
+allocations and 5,200,000 requested bytes to zero. With 24
+alternating pairs on CPU 8, paired median times fell by 73.65%,
+73.26% and 62.33% respectively.
+The other four fractions retained one allocation per call.
+Their paired median times rose 2.81–5.25%. Recheck this cost
+when changing the unit shortcuts. The separate Criterion
+owned Real subtraction control also ran slower. Four
+alternating pairs estimated 59.66–62.97 ns before and
+61.44–78.14 ns after. Neither operand there is one.
+Recheck code layout and the owned adapter before attributing
+this difference to the new branch.
+
+Twenty spline edit chains typically used 1,960 requests and
+611,520 bytes, down from 2,060 and 621,920. Some batches
+on both builds included four additional requests and 900
+bytes. Two series of 40 alternating pairs on CPU 7 had
+paired median changes of −2.92% and −2.56% under STRICT,
+−3.45% and −2.89% under APPROXIMATE_512. The spline
+probe preserved dispatch counts and rational statistics.
+In two sets of 12 pairs on CPU 6, all 18 loops through
+removal retained their checksums. Cold batch refinement
+took 8.38% and 7.85% less time, sequential refinement
+8.20% and 6.71% less. Cached derivatives through order
+three took 0.97% and 1.45% more.
+
+Six cuts used 15,506 requests and 3,266,307 bytes, down
+four requests and 416 bytes. The two series of 180 pairs
+on CPU 4 took 0.57% and 0.34% longer by paired median. In the
+first cut, four more retained sums and four more retained
+products replaced four word additions and four word products.
+First observations fell by two, cached integer and unit
+results by four each and temporary rationals from 3,430 to
+3,422. All other steps matched. Across twenty complete driver calls, including
+setup and teardown, requested peak and return live bytes
+matched on every call. The twentieth peaked at 343,453 and
+returned to 129,732. These counts exclude stack and RSS.
+
+Reject general reuse of published signed integers in both
+orders of unit subtraction. It avoided one additional abort
+but raised live and peak bytes by 176 on the cold call and
+104 after warmup. Revisit with a scoped solution for
+inverse blending. The retained patch adds nine kernel lines
+and 76 test and example lines. Development binaries grew
+376 bytes for the filtered spline benchmark, 448 for the
+probe and 432 for the cuts. Their text sections grew 304,
+332 and 304 bytes respectively. No shipped size claim.
+
 ### NURBS knot edits (29 December 2026)
 
 Keep [checked knot editing](rustdoc-audit.md#nurbs-knot-edits-29-december-2026).

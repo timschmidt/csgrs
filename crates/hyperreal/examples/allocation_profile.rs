@@ -466,6 +466,8 @@ fn main() {
 /// For a wider denominator, extra digits must reuse the remainder storage.
 /// Refusing a long decimal parser's first cache request must return typed
 /// exhaustion before any limb work. Retrying must preserve every digit.
+/// Form the unit complement of a half through both scalar layers
+/// without allocating an intermediate numerator or owner.
 /// Finally compare peak live storage during exact wide cancellation without
 /// running a second allocator-sensitive test in parallel.
 #[test]
@@ -688,6 +690,20 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
                 assert_eq!(result.storage_identity(), opposite.storage_identity());
             }
         }
+    }
+
+    let one = Rational::one();
+    let half = Rational::fraction(1, 2).unwrap();
+    let unit = Real::new(one.clone());
+    let midpoint = Real::new(half.clone());
+    let before = snapshot();
+    let ordinary = black_box(&one) - black_box(&half);
+    let transient = Rational::with_transient_arithmetic(|| black_box(&one) - black_box(&half));
+    let scalar = black_box(&unit) - black_box(&midpoint);
+    assert_eq!(snapshot().allocations, before.allocations);
+    for result in [&ordinary, &transient, scalar.exact_rational_ref().unwrap()] {
+        assert_eq!(result, &half);
+        assert_eq!(result.storage_identity(), half.storage_identity());
     }
 
     wide_product_storage();
