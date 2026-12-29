@@ -189,7 +189,7 @@ impl CircularArc2 {
             scale_from_center(self.end(), self.center(), &radius_scale),
             self.center().clone(),
             self.is_clockwise(),
-            self.bulge().cloned(),
+            self.bulge(),
         )?;
         Ok(Classification::Decided(offset))
     }

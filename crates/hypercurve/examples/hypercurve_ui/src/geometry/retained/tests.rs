@@ -480,7 +480,10 @@ fn raw_offset_reports_an_unrepresentable_arc_after_a_valid_line() {
         (&Point2::from_values(-1, 0), &Point2::from_values(0, 0))
     );
     assert_eq!(arc.center(), &Point2::from_values(1, 0));
-    assert_eq!(arc.bulge(), Some(&Real::one()));
+    assert_eq!(
+        arc.bulge().map(|view| view.value().into_owned()),
+        Some(Real::one())
+    );
     // The line's zero offset records its source and signed distance.
     let expected: Vec<_> = segments
         .iter()
@@ -658,4 +661,19 @@ fn flattened_loops_keep_their_assigned_roles() {
     let rebuilt = Shape::from_marked_loops(shape.into_polylines());
     assert_eq!(rebuilt.materials[0].to_curve_path().unwrap(), outer);
     assert_eq!(rebuilt.holes[0].to_curve_path().unwrap(), inner);
+}
+
+/// The editor must project the directed coefficient after reversal,
+/// even when the exact arc still borrows the original positive source.
+#[test]
+fn directed_bulge_reverses_in_the_editor() {
+    let arc = hypercurve::CircularArc2::from_bulge(
+        Point2::from_values(1, 0),
+        Point2::from_values(4, 0),
+        fraction(7, 11),
+    )
+    .unwrap();
+    let reversed = arc.reversed().unwrap();
+    assert_eq!(bulge_for_arc(&arc), 7.0 / 11.0);
+    assert_eq!(bulge_for_arc(&reversed), -7.0 / 11.0);
 }

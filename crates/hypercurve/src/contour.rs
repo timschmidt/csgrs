@@ -1206,9 +1206,11 @@ fn compute_contour_signed_x_first_moment(segments: &[Segment2]) -> CurveResult<O
 }
 
 /// Add the chord determinant and the signed circular segment area. Use a retained bulge or recover the directed central angle.
+/// Materializing a reversed coefficient can allocate its negative rational scale.
 pub(crate) fn arc_signed_area_contribution(arc: &crate::CircularArc2) -> CurveResult<Option<Real>> {
     let chord = line_signed_area_contribution(arc.start(), arc.end())?;
-    let segment = match arc.bulge() {
+    let bulge = arc.bulge().map(|view| view.value());
+    let segment = match bulge.as_deref() {
         Some(bulge) => {
             let b2 = bulge * bulge;
             let one_plus_b2 = Real::one() + &b2;

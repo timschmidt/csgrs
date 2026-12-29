@@ -73,7 +73,10 @@ mod tests {
                 panic!("nonzero bulge requires a circular arc")
             };
             assert_eq!(arc.is_clockwise(), sign < 0);
-            assert_eq!(arc.bulge(), Some(&bulge));
+            assert_eq!(
+                arc.bulge().map(|view| view.value().into_owned()),
+                Some(bulge)
+            );
         }
         let undecided = BulgeVertex2::new(Point2::from_values(-1, 0), hidden);
         assert_eq!(
@@ -88,5 +91,95 @@ mod tests {
             panic!("a proved zero bulge must produce a line")
         };
         assert_eq!((line.start(), line.end()), (straight.point(), end.point()));
+    }
+
+    /// Compare traversal changes with independently constructed minor,
+    /// semicircular and major arcs. A concentric parallel keeps the sweep.
+    #[test]
+    fn signed_bulge_survives_reversal_reflection_and_offset() {
+        use crate::{CircularArc2, CurveString2, PredicatePolicy, Similarity2};
+        let p = Point2::from_values;
+        let reflection = Similarity2::try_from_real_affine(
+            1.into(),
+            0.into(),
+            0.into(),
+            (-1).into(),
+            0.into(),
+            0.into(),
+        )
+        .unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            crate::evaluate_under(policy, || {
+                for b in [
+                    (Real::from(7) / Real::from(11)).unwrap(),
+                    Real::one(),
+                    Real::from(2),
+                ] {
+                    let arc = CircularArc2::from_bulge(p(1, 0), p(4, 0), b.clone()).unwrap();
+                    let reverse = arc.reversed().unwrap();
+                    let reflected = arc.transform_similarity(&reflection).unwrap();
+                    assert_eq!(reverse.reversed().unwrap(), arc);
+                    assert_eq!(reflected.transform_similarity(&reflection).unwrap(), arc);
+                    for (actual, start, end) in [(reverse, 4, 1), (reflected, 1, 4)] {
+                        let authored =
+                            CircularArc2::from_bulge(p(start, 0), p(end, 0), -&b).unwrap();
+                        assert_eq!(actual, authored);
+                        assert_eq!(actual.bulge().unwrap().source(), &b);
+                        assert_eq!(actual.structural_facts(), authored.structural_facts());
+                        let facts = |a| {
+                            CurveString2::try_new(vec![Segment2::Arc(a)])
+                                .unwrap()
+                                .structural_facts()
+                                .unwrap()
+                        };
+                        assert_eq!(facts(actual.clone()), facts(authored.clone()));
+                        let area = crate::contour::arc_signed_area_contribution;
+                        assert_eq!(
+                            area(&actual).unwrap().unwrap(),
+                            area(&authored).unwrap().unwrap()
+                        );
+                        let outer = actual.offset_left(Real::one()).unwrap();
+                        assert_eq!(outer.center(), actual.center());
+                        assert_eq!(outer.bulge(), authored.bulge());
+                        assert_eq!(outer.bulge().unwrap().source(), &b);
+                        assert_eq!(outer.offset_left((-1).into()).unwrap(), actual);
+                    }
+                }
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+
+    /// Neither a cold reversal nor a repeat may construct a scalar inverse.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn signed_bulge_reversal_dispatch() {
+        use hyperreal::dispatch_trace;
+        let p = Point2::from_values;
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let arc = crate::CircularArc2::from_bulge(
+                p(1, 0),
+                p(4, 0),
+                (Real::from(7) / Real::from(11)).unwrap(),
+            )
+            .unwrap();
+            for _ in 0..2 {
+                dispatch_trace::reset();
+                let reverse = dispatch_trace::with_recording(|| {
+                    crate::evaluate_under(policy, || arc.reversed().unwrap())
+                });
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(trace.operation_count("rational", "neg"), 0);
+                assert_eq!(trace.rational.temporary_rationals, 0);
+                assert_eq!(
+                    reverse.certified().unwrap().bulge(),
+                    arc.bulge().map(|v| -v)
+                );
+            }
+        }
     }
 }

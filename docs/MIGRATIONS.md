@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Directed arc bulges (2026-12-29)
+
+`CircularArc2::bulge()` returns `Option<SignedRealRef<'_>>`.
+Reversal and reflection change the sign of the view. A concentric
+offset that preserves the sweep keeps its sign. For example, compare
+`reversed.bulge() == arc.bulge().map(|b| -b)` for structural equality.
+A mismatch can leave mathematical equality undecided.
+
+Use `arc.bulge().map(|b| b.value())` for the directed coefficient.
+The result borrows a direct value and owns a materialized inverse.
+Use `b.value().into_owned()` when a caller needs a `Real`.
+Materialization can allocate. Use `b.source()` only for the underlying
+definition, whose sign can differ. Native replay writes the directed
+value and reads it back as a direct coefficient. The wire format is
+unchanged. `BulgeVertex2::bulge()` still borrows its authored `Real`.
+
+`Real::exact_set_facts` and `RealExactSetFacts::from_reals` accept
+iterators of borrowed scalars or signed views. For an empty iterator
+with no other type context, specify the item type as in
+`Real::exact_set_facts(std::iter::empty::<&Real>())`.
+
 ## Native reversal and affine line evidence (2026-12-29)
 
 Handle the `CurveResult` from `CircularArc2::reversed`,

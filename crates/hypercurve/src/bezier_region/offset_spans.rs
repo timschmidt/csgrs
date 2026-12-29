@@ -1133,7 +1133,7 @@ pub(super) fn exact_offset_span_from_native_arc(
                 scale_point(arc.end()),
                 arc.center().clone(),
                 arc.is_clockwise(),
-                arc.bulge().cloned(),
+                arc.bulge(),
             )?
             .with_retained_circular_conic(Some(crate::arc_bezier::concentric_image(
                 arc,

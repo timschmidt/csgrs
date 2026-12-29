@@ -1071,6 +1071,9 @@ pub use hyperreal::Real;
 /// predicate or operation supplies the qualification of that decision.
 ///
 pub use hyperreal::RealSign;
+/// Borrow a directed scalar such as a retained CAD bulge.
+///
+pub use hyperreal::SignedRealRef;
 /// Bitset of symbolic families retained by a scalar representation, used to schedule proofs.
 ///
 pub use hyperreal::SymbolicDependencyMask;
@@ -1135,7 +1138,10 @@ mod tests {
         assert_eq!(arc.center(), &p(1, 0));
         assert_eq!(arc.radius_squared(), s(1));
         assert!(!arc.is_clockwise());
-        assert_eq!(arc.bulge(), Some(&s(1)));
+        assert_eq!(
+            arc.bulge().map(|view| view.value().into_owned()),
+            Some(s(1))
+        );
     }
 
     /// Negating the unit bulge keeps the diameter midpoint and records clockwise
@@ -1149,7 +1155,10 @@ mod tests {
 
         assert_eq!(arc.center(), &p(1, 0));
         assert!(arc.is_clockwise());
-        assert_eq!(arc.bulge(), Some(&s(-1)));
+        assert_eq!(
+            arc.bulge().map(|view| view.value().into_owned()),
+            Some(s(-1))
+        );
     }
 
     /// Split a quarter turn at 30°, then bisect the remaining sweep. Check both joins

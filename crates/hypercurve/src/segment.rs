@@ -1,6 +1,6 @@
 //! Line and circular-arc segment primitives.
 
-use hyperreal::{Real, RealSign, ZeroKnowledge};
+use hyperreal::{Real, RealSign, SignedRealRef, ZeroKnowledge};
 use once_cell::sync::OnceCell;
 use std::sync::{Mutex, OnceLock};
 use triomphe::Arc;
@@ -673,8 +673,11 @@ pub(crate) struct CircularArcRetainedFacts2 {
     endpoints_on_stored_circle: bool,
     /// Increasing traversal fraction turns clockwise around the center when set.
     clockwise: bool,
-    /// Original signed CAD bulge when retained by construction.
+    /// Original signed CAD coefficient, independent of later changes of traversal.
     source_bulge: Option<Real>,
+    /// Whether to negate the stored coefficient for this traversal.
+    /// Absent coefficients always have this bit clear.
+    bulge_negated: bool,
     /// Proved rational quadratic circle support carrying reusable contact witnesses.
     circular_conic: Option<triomphe::Arc<crate::rational_bezier::RationalQuadraticCircle2>>,
     /// Lazily computed structural facts shared across clones.
@@ -706,7 +709,7 @@ impl CircularArcRetainedFacts2 {
         radius_squared: Real,
         endpoints_on_stored_circle: bool,
         clockwise: bool,
-        source_bulge: Option<Real>,
+        source_bulge: Option<SignedRealRef<'_>>,
     ) -> Self {
         Self {
             start,
@@ -715,7 +718,8 @@ impl CircularArcRetainedFacts2 {
             radius_squared,
             endpoints_on_stored_circle,
             clockwise,
-            source_bulge,
+            source_bulge: source_bulge.map(|view| view.source().clone()),
+            bulge_negated: matches!(source_bulge, Some(SignedRealRef::Negated(_))),
             circular_conic: None,
             structural_facts: OnceLock::new(),
             sweep_kind: crate::policy::PolicyEvaluationCache::new(),
@@ -766,7 +770,8 @@ struct CircularArcFragmentWitness2 {
 const MAX_RETAINED_ARC_FRAGMENTS: usize = 8;
 
 impl PartialEq for CircularArc2 {
-    /// Compare stored endpoints, center, squared radius, orientation and source bulge.
+    /// Compare endpoints, center, squared radius, orientation and directed bulge.
+    /// The backing sign before reversal or reflection does not affect equality.
     fn eq(&self, other: &Self) -> bool {
         self.start() == other.start()
             && self.end() == other.end()
@@ -816,7 +821,7 @@ impl CircularArc2 {
         radius_squared: Real,
         endpoints_on_stored_circle: bool,
         clockwise: bool,
-        source_bulge: Option<Real>,
+        source_bulge: Option<SignedRealRef<'_>>,
     ) -> CurveResult<Self> {
         Ok(Self {
             retained_facts: storage::share(CircularArcRetainedFacts2::new(
@@ -842,28 +847,7 @@ impl CircularArc2 {
         center: Point2,
         clockwise: bool,
     ) -> CurveResult<Self> {
-        let start_radius_squared = start.distance_squared(&center);
-        if start_radius_squared.zero_status() == ZeroKnowledge::Zero {
-            return Err(CurveError::ZeroRadiusArc);
-        }
-
-        let end_radius_squared = end.distance_squared(&center);
-        let mismatch = &start_radius_squared - &end_radius_squared;
-        let endpoints_on_stored_circle = match mismatch.zero_status() {
-            ZeroKnowledge::Zero => true,
-            ZeroKnowledge::NonZero => return Err(CurveError::RadiusMismatch),
-            ZeroKnowledge::Unknown => false,
-        };
-
-        Self::from_geometry(
-            start,
-            end,
-            center,
-            start_radius_squared,
-            endpoints_on_stored_circle,
-            clockwise,
-            None,
-        )
+        Self::try_from_center_with_bulge(start, end, center, clockwise, None)
     }
 
     /// Store an explicit squared radius without checking positivity or endpoint incidence.
@@ -873,7 +857,7 @@ impl CircularArc2 {
         center: Point2,
         radius_squared: Real,
         clockwise: bool,
-        bulge: Option<Real>,
+        bulge: Option<SignedRealRef<'_>>,
     ) -> CurveResult<Self> {
         Self::from_geometry(start, end, center, radius_squared, false, clockwise, bulge)
     }
@@ -886,7 +870,7 @@ impl CircularArc2 {
         center: Point2,
         radius_squared: Real,
         clockwise: bool,
-        bulge: Option<Real>,
+        bulge: Option<SignedRealRef<'_>>,
     ) -> CurveResult<Self> {
         Self::from_geometry(start, end, center, radius_squared, true, clockwise, bulge)
     }
@@ -915,13 +899,30 @@ impl CircularArc2 {
         end: Point2,
         center: Point2,
         clockwise: bool,
-        bulge: Option<Real>,
+        bulge: Option<SignedRealRef<'_>>,
     ) -> CurveResult<Self> {
-        let mut arc = Self::try_from_center(start, end, center, clockwise)?;
-        Arc::get_mut(&mut arc.retained_facts)
-            .expect("new arc retained facts are uniquely owned")
-            .source_bulge = bulge;
-        Ok(arc)
+        let start_radius_squared = start.distance_squared(&center);
+        if start_radius_squared.zero_status() == ZeroKnowledge::Zero {
+            return Err(CurveError::ZeroRadiusArc);
+        }
+
+        let end_radius_squared = end.distance_squared(&center);
+        let mismatch = &start_radius_squared - &end_radius_squared;
+        let endpoints_on_stored_circle = match mismatch.zero_status() {
+            ZeroKnowledge::Zero => true,
+            ZeroKnowledge::NonZero => return Err(CurveError::RadiusMismatch),
+            ZeroKnowledge::Unknown => false,
+        };
+
+        Self::from_geometry(
+            start,
+            end,
+            center,
+            start_radius_squared,
+            endpoints_on_stored_circle,
+            clockwise,
+            bulge,
+        )
     }
 
     /// Construct a directed arc from CAD bulge geometry. A positive bulge selects
@@ -1070,9 +1071,19 @@ impl CircularArc2 {
         self.data().clockwise
     }
 
-    /// Returns the source bulge when this arc was constructed from one.
-    pub fn bulge(&self) -> Option<&Real> {
-        self.retained_facts.source_bulge.as_ref()
+    /// Borrow the CAD bulge for this traversal, if retained.
+    ///
+    /// Reversing the arc or reflecting it reverses the sign. Reading the
+    /// view and reversing it do not allocate a negative scalar. Use
+    /// [`SignedRealRef::value`] for the signed coefficient. The
+    /// source alone can have the opposite sign from the current bulge.
+    pub fn bulge(&self) -> Option<SignedRealRef<'_>> {
+        let source = self.data().source_bulge.as_ref()?;
+        Some(if self.data().bulge_negated {
+            SignedRealRef::Negated(source)
+        } else {
+            SignedRealRef::Direct(source)
+        })
     }
 
     /// Classifies whether a point lies inside this arc's angular sweep.
@@ -2015,8 +2026,8 @@ impl CircularArc2 {
     /// A certified sweep class or positive angular magnitude applies in either
     /// direction. Rational charts and local parameters follow the new traversal.
     /// A refused facts owner returns [`CurveError::StorageUnavailable`]
-    /// without changing the source. Scalar negation of a retained CAD bulge
-    /// has its own allocation requirements.
+    /// without changing the source. Flip the retained CAD bulge view
+    /// without negating its scalar. Cloning symbolic definitions may allocate.
     pub fn reversed(&self) -> CurveResult<Self> {
         let reversed = Self::from_geometry(
             self.end().clone(),
@@ -2025,7 +2036,7 @@ impl CircularArc2 {
             self.radius_squared(),
             self.endpoints_on_stored_circle_are_certified(),
             !self.is_clockwise(),
-            self.bulge().map(|bulge| -bulge.clone()),
+            self.bulge().map(|bulge| -bulge),
         )?
         .with_retained_circular_conic(self.retained_circular_conic().cloned());
         if let Some(&kind) = self.retained_facts.sweep_kind.certified() {
@@ -2194,7 +2205,7 @@ impl Segment2 {
     }
 
     /// Structural equality against the opposite traversal, without creating
-    /// a fresh arc cache for a comparison. Include the signed source bulge
+    /// a fresh arc cache for a comparison. Include the directed bulge
     /// just as in [`CircularArc2`] equality.
     pub(crate) fn is_reverse_of(&self, other: &Self) -> bool {
         match (self, other) {
@@ -2205,7 +2216,7 @@ impl Segment2 {
                     && a.center() == b.center()
                     && a.radius_squared_ref() == b.radius_squared_ref()
                     && a.is_clockwise() != b.is_clockwise()
-                    && a.bulge() == b.bulge().map(|value| -value.clone()).as_ref()
+                    && a.bulge() == b.bulge().map(|value| -value)
             }
             _ => false,
         }

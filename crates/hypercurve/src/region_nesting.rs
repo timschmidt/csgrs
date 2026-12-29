@@ -216,7 +216,10 @@ mod tests {
                 for segment in &rings[0] {
                     match segment {
                         Segment2::Arc(arc) => {
-                            assert_eq!(arc.bulge(), Some(&Real::one()));
+                            assert_eq!(
+                                arc.bulge().map(|view| view.value().into_owned()),
+                                Some(Real::one())
+                            );
                             assert!(arc.endpoints_on_stored_circle_are_certified());
                         }
                         Segment2::Line(chord) => {

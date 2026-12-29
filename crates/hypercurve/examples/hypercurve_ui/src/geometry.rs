@@ -2081,7 +2081,10 @@ fn vertex_for_segment_start(segment: &HSegment) -> Vertex {
 /// Project the retained bulge when available. Otherwise estimate the signed quarter-sweep tangent from the displayed center and endpoints.
 fn bulge_for_arc(arc: &hypercurve::CircularArc2) -> f64 {
     if let Some(bulge) = arc.bulge() {
-        return real_to_f64(bulge);
+        return match bulge {
+            hypercurve::SignedRealRef::Direct(value) => real_to_f64(value),
+            hypercurve::SignedRealRef::Negated(value) => -real_to_f64(value),
+        };
     }
 
     let (sx, sy) = hpoint_xy(arc.start());

@@ -3148,3 +3148,44 @@ fn arc_reversal_storage_is_retryable() {
     assert_eq!(retry.start(), curve.end());
     assert_eq!(retry.end(), curve.start());
 }
+
+/// A nonunit CAD coefficient can require a new scalar allocation on
+/// negation. Comparing opposite boundaries and reversing traversal must
+/// leave the coefficient alone, including on the first cold call.
+#[test]
+fn retained_bulge_orientation_storage() {
+    use hypercurve::{CircularArc2, Contour2, LineSeg2, Point2, Real, Segment2};
+    let p = Point2::from_values;
+    let arc = |n: i32, d: i32| {
+        let (a, b) = if n > 0 { (1, 4) } else { (4, 1) };
+        CircularArc2::from_bulge(p(a, 0), p(b, 0), (Real::from(n) / Real::from(d)).unwrap())
+            .unwrap()
+    };
+    let contour = |a: CircularArc2| {
+        let chord = LineSeg2::try_new(a.end().clone(), a.start().clone()).unwrap();
+        Contour2::try_new(vec![Segment2::Arc(a), Segment2::Line(chord)]).unwrap()
+    };
+    let first = contour(arc(7, 11));
+    let other = contour(arc(-7, 11));
+    let compare = || first.has_same_exact_boundary(&other);
+    assert_eq!(test_allocation::try_refuse(None, 0, compare), (true, None));
+
+    let a = arc(13, 17);
+    let expected = arc(-13, 17);
+    let run = || a.reversed();
+    assert!(matches!(
+        refuse(None, 0, run),
+        Err(CurveError::StorageUnavailable)
+    ));
+    let (reversed, extra) = test_allocation::try_refuse(None, 1, run);
+    assert!(extra.is_none());
+    let reversed = reversed.unwrap();
+    let compare_sign =
+        || reversed.bulge() == expected.bulge() && reversed.bulge() == a.bulge().map(|v| -v);
+    assert_eq!(
+        test_allocation::try_refuse(None, 0, compare_sign),
+        (true, None)
+    );
+    assert_eq!(reversed, expected);
+    assert_eq!(reversed.reversed().unwrap(), a);
+}

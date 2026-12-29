@@ -1,4 +1,4 @@
-//! Exact-rational facts for borrowed sets of [`Real`] values.
+//! Exact-rational facts for borrowed sets of [`crate::Real`] values.
 //!
 //! These facts sit in `hyperreal` because they are about scalar representation,
 //! not about any particular vector, matrix, or predicate object. Geometry crates
@@ -12,7 +12,7 @@
 //! policy or certainty receipt. Consumers must keep it associated with the values
 //! that were scanned and obtain new facts when that association changes.
 
-use crate::{Rational, RationalStorageClass, Real, RealSign, ZeroKnowledge};
+use crate::{Rational, RationalStorageClass, RealSign, ZeroKnowledge};
 
 /// Coarse denominator class for an exact borrowed set with a shared scale.
 ///
@@ -45,7 +45,7 @@ pub enum RealExactSetDyadicExponentClass {
     Large,
 }
 
-/// Conservative sign pattern for a borrowed set of [`Real`] values.
+/// Conservative sign pattern for a borrowed set of [`crate::Real`] values.
 ///
 /// This is a scheduling hint, not a predicate result. It lets vector, matrix,
 /// and predicate code select sparse or same-sign arithmetic packages when the
@@ -68,7 +68,7 @@ pub enum RealExactSetSignPattern {
     Unknown,
 }
 
-/// Exact-rational structure shared by a borrowed set of [`Real`] values.
+/// Exact-rational structure shared by a borrowed set of [`crate::Real`] values.
 ///
 /// This type deliberately exposes facts rather than numerator or denominator
 /// storage. Higher crates can choose dyadic or shared-denominator exact
@@ -76,7 +76,7 @@ pub enum RealExactSetSignPattern {
 /// and reduction policy, preserving object-level rational structure before
 /// scalar expansion.
 ///
-/// Use [`Self::from_reals`] or [`Real::exact_set_facts`] to obtain coherent facts.
+/// Use [`Self::from_reals`] or [`crate::Real::exact_set_facts`] to obtain coherent facts.
 /// Fields are public and query methods trust them: manually assembled or edited
 /// counts/flags are not revalidated against each other or against any source.
 /// Equality compares these summary fields, not the scanned values or their order.
@@ -182,9 +182,12 @@ impl RealExactSetFacts {
     /// by a caller budget here. Iterator/scalar panics propagate; this API has no
     /// typed exhaustion or partial-result contract. Counter overflow is not checked
     /// separately from ordinary usize arithmetic.
+    /// Borrowed scalars and [`crate::SignedRealRef`] views are accepted.
+    /// Sign and unit counts reflect the view without constructing a negation.
     pub fn from_reals<'a, I>(values: I) -> Self
     where
-        I: IntoIterator<Item = &'a Real>,
+        I: IntoIterator,
+        I::Item: Into<crate::SignedRealRef<'a>>,
     {
         crate::trace_dispatch!("real", "exact_set_facts", "scan");
         let mut len = 0_usize;
@@ -204,7 +207,10 @@ impl RealExactSetFacts {
         let mut known_positive_count = 0_usize;
         let mut known_negative_count = 0_usize;
 
-        for value in values {
+        for item in values {
+            let view = item.into();
+            let value = view.source();
+            let negated = matches!(view, crate::SignedRealRef::Negated(_));
             len += 1;
             let structural = value.structural_facts();
             match structural.zero {
@@ -212,10 +218,14 @@ impl RealExactSetFacts {
                 ZeroKnowledge::NonZero => known_nonzero_count += 1,
                 ZeroKnowledge::Unknown => unknown_zero_count += 1,
             }
-            match structural.sign {
-                Some(RealSign::Positive) => known_positive_count += 1,
-                Some(RealSign::Negative) => known_negative_count += 1,
-                Some(RealSign::Zero) | None => {}
+            match (structural.sign, negated) {
+                (Some(RealSign::Positive), false) | (Some(RealSign::Negative), true) => {
+                    known_positive_count += 1;
+                }
+                (Some(RealSign::Negative), false) | (Some(RealSign::Positive), true) => {
+                    known_negative_count += 1;
+                }
+                (Some(RealSign::Zero) | None, _) => {}
             }
 
             let Some(rational) = value.exact_rational_ref() else {
@@ -233,12 +243,10 @@ impl RealExactSetFacts {
             if rational_facts.power_of_two {
                 exact_power_of_two_count += 1;
             }
-            if rational.is_one() {
-                known_one_count += 1;
-            }
-            if rational.is_minus_one() {
-                known_minus_one_count += 1;
-            }
+            let one = rational.is_one();
+            let minus_one = rational.is_minus_one();
+            known_one_count += usize::from(if negated { minus_one } else { one });
+            known_minus_one_count += usize::from(if negated { one } else { minus_one });
             let dyadic_shift = rational.dyadic_denominator_shift();
             all_dyadic &= dyadic_shift.is_some();
             max_dyadic_shift = match (max_dyadic_shift, dyadic_shift) {

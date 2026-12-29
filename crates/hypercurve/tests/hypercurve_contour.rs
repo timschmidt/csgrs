@@ -461,7 +461,10 @@ fn reflected_bulge_keeps_directed_area_and_primitive_provenance() {
     let Segment2::Arc(arc) = &direct else {
         panic!("expected reflected arc");
     };
-    assert_eq!(arc.bulge(), Some(&s(-1)));
+    assert_eq!(
+        arc.bulge().map(|view| view.value().into_owned()),
+        Some(s(-1))
+    );
     assert_eq!(reflected.segments()[0], direct);
     assert_eq!(reflected.transform_similarity(&mirror).unwrap(), source);
     assert_eq!(source.signed_area().unwrap(), Some(half_pi));

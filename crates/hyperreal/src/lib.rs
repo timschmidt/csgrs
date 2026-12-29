@@ -256,6 +256,9 @@ pub use crate::real::RealExactSetSignPattern;
 /// Selects a lowercase or uppercase exponent marker when formatting a real.
 ///
 pub use crate::real::ScientificCase;
+/// Borrow a scalar directly or with its sign reversed without constructing a new scale.
+///
+pub use crate::real::SignedRealRef;
 
 #[cfg(feature = "simple")]
 mod simple;

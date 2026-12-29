@@ -3553,3 +3553,105 @@ covers all three public return changes. Callers migrated directly.
 Local evidence branch `rustdoc-reversal-20261229` at
 `93ddbb8c2df1a9e22073062f4534e425b6b2ff8b` retains `docs/evidence/2026-12-29-reversal`
 (218 files, 819,738 bytes, digest `c93cab069277162077fdc399c804eb57c7a6083e4a5e9933be5a7fd8b1263e40`).
+
+## Signed bulge views (29 December 2026)
+
+On `c10730028` a directed arc with endpoints (1,0) and (4,0)
+and bulge 7/11 reversed twice successfully. On Linux the first
+allocation refusal during reversal aborted at 104 bytes. Comparing
+its closed arc-and-chord boundary with an independently authored
+opposite traversal also aborted at 104 bytes. A third process
+reproduced the same failure negating the cloned coefficient alone.
+The latter remains open in Hyperreal (P1–P6, P8–P10, P12–P20,
+P30, P35–P37).
+
+Reviewed `crates/hyperreal/src/real/arithmetic/comparison.rs`,
+`crates/hyperreal/src/real/exact_set.rs` and
+`crates/hyperreal/src/real/immediate_equality_tests.rs` throughout.
+Compared the new view with scalar negation, the existing basis
+and opposite-scale query, rational retention and the set scan in
+`crates/hyperreal/src/real/arithmetic/facts.rs`. Negating a
+`SignedRealRef` exchanges variants. Its source keeps its sign.
+Reading the directed value borrows a direct source or constructs
+an owned inverse. The latter can allocate. Equality follows the
+same structural test as the signed coefficients, including the
+shared basis requirement. A failed comparison leaves possible
+mathematical equality open. Inspection can still canonicalize
+lazy ratios or traverse symbolic graphs.
+
+Sign and signed-unit counts follow traversal. Zero status,
+signed-power-of-two eligibility, denominator buckets, maximum
+storage and dependency masks follow the original representation.
+The test checks the individual and combined summaries and all
+ordered comparisons of 18 views, including both views of zero,
+a 522-bit scale and symbolic near cancellation.
+
+Reviewed `crates/hypercurve/src/bulge.rs`, the directed arc
+paths in `crates/hypercurve/src/segment.rs` and the affected
+callers. Arc equality, reversed boundary comparison, reflections,
+concentric offsets, aggregate facts and the editor projection
+consume the sign. Signed area and native SVG metadata use the
+directed coefficient. Native replay validates it against the
+support and sweep and can store it directly. The
+[migration](../MIGRATIONS.md#directed-arc-bulges-2026-12-29)
+covers both library exports, owned materialization and inference
+for empty iterators.
+
+- Under both policies tested minor, semicircular and major arcs
+  against independently constructed opposites. Checked repeated
+  reflection and reversal, signed areas, string and arc facts,
+  parallel composition and a second reversal after exact replay.
+  The reversed 7/11 arc and authored opposite gave identical
+  metadata. Re-encoding the decoded path preserved those bytes.
+- Reapplied the patch to an archived parent tree. Comparing
+  the closed boundaries needed no allocation. Refusal of the
+  directed arc owner returned `StorageUnavailable` and retry
+  succeeded. The permanent test in `tests/storage_failures.rs`
+  also checks 13/17 and rejects an extra allocation. Explicit
+  scalar negation still exited 134. In the parent trace the
+  first policy made one temporary and the second recorded one
+  rational negation. The revised first and repeat reversals
+  recorded neither under both policies. For 128 warm debug
+  reversals through drop each policy on both revisions kept
+  128 allocations, 44,032 requested bytes, 344 peak additional
+  bytes and zero live delta. No throughput or general bound
+  follows from this measurement.
+- Formatting and warning-denied Clippy passed for the affected
+  libraries and targets, selected csgrs targets and the editor
+  on Linux and browser WASM. Passed 341 broader Hyperreal tests,
+  68 doctests and, in debug and release, 64 Hypercurve units,
+  157 Hypercurve integration tests, 66 csgrs tests and 87 native
+  editor tests. Selections overlap. The direct Hyperreal WASI
+  test build hit the GMP test dependency's cross-compilation
+  guard. On WASI 64 Hypercurve tests and the same signed scalar
+  matrix as a downstream test passed. Browser validation covered
+  compilation and docs only.
+- Verified default and all-feature private and public Rustdoc
+  for both libraries. Corrected the export summary paragraph and
+  repeated the page checks after source positions stabilized.
+  The raw paired runs identified 30 Hyperreal and 45 Hypercurve
+  compiler `Eq::assert_fields_are_eq` entries. The generated
+  member index and annotated pages passed. Checked private
+  editor links on both targets. Expansion matched registration
+  across six binaries, including 1,241 Hyperreal, 3,726 Hypercurve
+  and 87 editor tests. All 1,275 block-local declarations and
+  102,921 of 104,750 parsed declarations had literal docs.
+  Another 1,826 used inner module docs and three included a
+  README. All 115 integration digests matched. Updated seven
+  interval locations. A ledger reference for each of 3,562 Rust
+  files does not establish complete manual review.
+- Isolated two further allocation failures in
+  `crates/hypercurve/src/bezier.rs`. After warming midpoint
+  arithmetic on (0,0) to (2,0), refusing the 72-byte quadratic
+  line owner aborted. With two tangent parabolas at the line
+  ends, refusing the separate 136-byte contact slice also
+  aborted. Both controls passed. The contact fixture was
+  exposed only in the scratch copy. Follow caller storage in
+  `crates/hypercurve/src/bezier_region/offset_joins.rs` and
+  `crates/hypercurve/src/curve_corner_cuts.rs`. Rechecked the
+  [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived evidence. No new CORE run or full CI.
+
+Local evidence branch `rustdoc-bulge-20261229` at
+`7677bcf0c219213c97d61e1efba65c5d85ff99c1` retains `docs/evidence/2026-12-29-bulge`
+(155 files, 561,818 bytes, digest `f9a1dbb8c946bf9e6755fad03542e1f8524e0c87527a117d2eefd66b0aa9d796`).

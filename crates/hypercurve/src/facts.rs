@@ -14,7 +14,7 @@
 //! and three determinants. Scalar operations can allocate or reuse certified
 //! facts. There is no total work or storage bound on collecting a summary.
 
-use hyperreal::{Real, RealExactSetFacts, SymbolicDependencyMask, ZeroKnowledge};
+use hyperreal::{Real, RealExactSetFacts, SignedRealRef, SymbolicDependencyMask, ZeroKnowledge};
 
 use crate::region::LineArcRegion2;
 use crate::{
@@ -92,7 +92,7 @@ impl LineSeg2Facts {
 /// cannot establish endpoint incidence, traversal or sweep membership.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CircularArc2Facts {
-    /// Exact-rational facts for endpoint, center, squared radius and optional bulge scalars.
+    /// Exact-rational facts for endpoints, center, squared radius and optional directed bulge.
     pub scalar_exact: RealExactSetFacts,
     /// Coarse symbolic dependency families present in arc scalars.
     pub symbolic_dependencies: SymbolicDependencyMask,
@@ -403,7 +403,7 @@ pub(crate) fn compute_circular_arc_facts(arc: &CircularArc2) -> CircularArc2Fact
     let scalars = segment_scalars(arc.start(), arc.end(), Some(arc));
     CircularArc2Facts {
         scalar_exact: Real::exact_set_facts(scalars.clone()),
-        symbolic_dependencies: symbolic_dependencies(scalars),
+        symbolic_dependencies: symbolic_dependencies(scalars.map(SignedRealRef::source)),
         has_source_bulge: arc.bulge().is_some(),
         radius_squared_exact_rational: arc.radius_squared_ref().structural_facts().exact_rational,
     }
@@ -536,24 +536,27 @@ fn collect_segment_slice_facts<'a>(
         Segment2::Line(_) => kinds.lines += 1,
         Segment2::Arc(_) => kinds.arcs += 1,
     });
-    let dependencies = symbolic_dependencies(counted.flat_map(scalars));
+    let dependencies = symbolic_dependencies(counted.flat_map(scalars).map(SignedRealRef::source));
     let exact = Real::exact_set_facts(segments.flat_map(scalars));
     (kinds, exact, dependencies)
 }
 
 /// Borrow both endpoints in traversal order. Only an arc contributes
-/// a center, squared radius and possible bulge. Retained line supports
+/// a center, squared radius and possible signed bulge. Its sign affects
+/// unit and sign counts but leaves symbolic dependencies unchanged. Line supports
 /// are excluded from the coordinate summary.
 fn segment_scalars<'a>(
     start: &'a Point2,
     end: &'a Point2,
     arc: Option<&'a CircularArc2>,
-) -> impl Iterator<Item = &'a Real> + Clone {
+) -> impl Iterator<Item = SignedRealRef<'a>> + Clone {
     [start.x(), start.y(), end.x(), end.y()]
         .into_iter()
+        .map(SignedRealRef::Direct)
         .chain(arc.into_iter().flat_map(|arc| {
             [arc.center().x(), arc.center().y(), arc.radius_squared_ref()]
                 .into_iter()
+                .map(SignedRealRef::Direct)
                 .chain(arc.bulge())
         }))
 }

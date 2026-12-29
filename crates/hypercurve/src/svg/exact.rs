@@ -300,6 +300,7 @@ impl ExactWriter {
     }
 
     /// Write the native family tag and its authoring data. Selected carriers need the graph encoder.
+    /// Write the directed bulge. A sign change can allocate a scalar before encoding.
     fn write_curve(&mut self, curve: &Curve2) -> SvgResult<()> {
         match curve.geometry() {
             None => Err(SvgError::Geometry(
@@ -318,7 +319,7 @@ impl ExactWriter {
                 self.write_bool(arc.is_clockwise())?;
                 self.write_bool(arc.bulge().is_some())?;
                 if let Some(bulge) = arc.bulge() {
-                    self.write_real(bulge)?;
+                    self.write_real(&bulge.value())?;
                 }
                 Ok(())
             }
@@ -543,8 +544,14 @@ impl<'a> ExactReader<'a> {
                     validate_arc_bulge(&start, &end, &center, clockwise, bulge)?;
                 }
                 Curve2::from(
-                    CircularArc2::try_from_center_with_bulge(start, end, center, clockwise, bulge)
-                        .map_err(|cause| native_error(CurveFamily2::CircularArc, cause))?,
+                    CircularArc2::try_from_center_with_bulge(
+                        start,
+                        end,
+                        center,
+                        clockwise,
+                        bulge.as_ref().map(Into::into),
+                    )
+                    .map_err(|cause| native_error(CurveFamily2::CircularArc, cause))?,
                 )
             }
             2 => Curve2::from(QuadraticBezier2::new(
@@ -752,6 +759,35 @@ mod tests {
                     .len(),
                 2
             );
+        }
+    }
+
+    /// Native metadata records the directed coefficient independently
+    /// of how many reversals preceded export. Reuse the decoded arc.
+    #[test]
+    fn signed_bulge_replay_preserves_direction() {
+        let p = Point2::from_values;
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            crate::evaluate_under(policy, || {
+                let b = (Real::from(7) / Real::from(11)).unwrap();
+                let arc = CircularArc2::from_bulge(p(1, 0), p(4, 0), b.clone()).unwrap();
+                let expected = CircularArc2::from_bulge(p(4, 0), p(1, 0), -b).unwrap();
+                let encode = |a: CircularArc2| {
+                    let path = CurvePath2::try_new(vec![Curve2::from(a)]).unwrap();
+                    encode_path(&path, 1_048_576, 64).unwrap()
+                };
+                let encoded = encode(arc.reversed().unwrap());
+                assert_eq!(encoded, encode(expected.clone()));
+                let path = decode_path(&encoded, 1_048_576, 256, 64).unwrap();
+                let Some(CurveGeometry2::CircularArc(decoded)) = path.curves()[0].geometry() else {
+                    panic!("expected a native arc")
+                };
+                assert_eq!(decoded, &expected);
+                assert_eq!(decoded.reversed().unwrap(), arc);
+                assert_eq!(encode_path(&path, 1_048_576, 64).unwrap(), encoded);
+            })
+            .certified()
+            .unwrap();
         }
     }
 

@@ -147,3 +147,88 @@ impl PartialEq<Real> for Rational {
         other.class == Class::One && *self == other.rational
     }
 }
+
+/// A borrowed scalar with an optional change of sign.
+///
+/// Negating the view only changes its direction. This preserves the source
+/// definition, including a symbolic basis and its shared precision evidence.
+/// Use [`Self::value`] when an operation needs the signed scalar.
+///
+/// ```
+/// use hyperreal::{Real, SignedRealRef};
+/// let x = Real::from(7);
+/// let opposite = -SignedRealRef::from(&x);
+/// assert_eq!(opposite.source(), &x);
+/// assert_eq!(*opposite.value(), Real::from(-7));
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub enum SignedRealRef<'a> {
+    /// Use the source as given, including its sign.
+    Direct(
+        /// Exact scalar borrowed for the lifetime of this view.
+        &'a Real,
+    ),
+    /// Use the additive inverse of the source, which may itself be negative.
+    Negated(
+        /// Exact scalar before the sign change.
+        &'a Real,
+    ),
+}
+
+/// Interpret an ordinary borrow without changing its sign.
+impl<'a> From<&'a Real> for SignedRealRef<'a> {
+    /// Borrow the original definition without cloning or evaluating it.
+    fn from(value: &'a Real) -> Self {
+        Self::Direct(value)
+    }
+}
+
+/// Inspect the defining scalar or evaluate the indicated change of sign.
+impl<'a> SignedRealRef<'a> {
+    /// Return the original scalar, before any sign change.
+    pub const fn source(self) -> &'a Real {
+        match self {
+            Self::Direct(value) | Self::Negated(value) => value,
+        }
+    }
+
+    /// Borrow a direct coefficient or construct its additive inverse.
+    /// Negation can allocate a rational scale and has no fallible
+    /// allocation or work budget contract. Call `into_owned()` on the
+    /// result to take the inverse or clone the borrowed value.
+    pub fn value(self) -> std::borrow::Cow<'a, Real> {
+        match self {
+            Self::Direct(value) => std::borrow::Cow::Borrowed(value),
+            Self::Negated(value) => std::borrow::Cow::Owned(-value),
+        }
+    }
+}
+
+/// Reverse the view without allocating or inspecting the scalar.
+impl std::ops::Neg for SignedRealRef<'_> {
+    /// The same source with opposite sign convention.
+    type Output = Self;
+
+    /// Two negations restore the original variant even for zero.
+    fn neg(self) -> Self {
+        match self {
+            Self::Direct(value) => Self::Negated(value),
+            Self::Negated(value) => Self::Direct(value),
+        }
+    }
+}
+
+/// Compare the signed values using [`Real`] structural equality.
+/// Distinct symbolic bases may represent equal numbers. As for the
+/// source queries, inspecting a lazy rational can require reduction.
+impl PartialEq for SignedRealRef<'_> {
+    /// Compare scales on the same basis without constructing an inverse.
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Direct(a), Self::Direct(b)) | (Self::Negated(a), Self::Negated(b)) => a == b,
+            (Self::Direct(a), Self::Negated(b)) | (Self::Negated(a), Self::Direct(b)) => {
+                a.is_structural_negation_of(b)
+            }
+        }
+    }
+}

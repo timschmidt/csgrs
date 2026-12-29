@@ -76,3 +76,50 @@ fn immediate_equality_does_not_turn_symbolic_uncertainty_into_inequality() {
         assert_ne!(origin.immediate_equality(&zero), Some(false));
     }
 }
+
+/// Signed views must preserve the original handle and match structural
+/// comparison and aggregate facts for each independently materialized sign.
+/// Include units, signed zero, a wide scale and an opaque near cancellation.
+#[test]
+fn signed_real_views_preserve_structure_and_facts() {
+    use crate::SignedRealRef;
+    let wide = Rational::from_bigint((BigInt::one() << 521usize) + 1);
+    let values = [
+        Real::zero(),
+        Real::one(),
+        Real::from(-1),
+        Real::new(wide),
+        Real::new(Rational::fraction(7, 11).unwrap()),
+        Real::new(Rational::fraction(-7, 11).unwrap()),
+        Real::pi(),
+        -Real::pi(),
+        Real::pi() - Real::new(Rational::fraction(103_993, 33_102).unwrap()),
+    ];
+    let views = values
+        .iter()
+        .flat_map(|x| {
+            let direct = SignedRealRef::from(x);
+            assert!(std::ptr::eq((-direct).source(), x));
+            assert!(matches!(-(-direct), SignedRealRef::Direct(_)));
+            [direct, -direct]
+        })
+        .collect::<Vec<_>>();
+    let expected = values
+        .iter()
+        .flat_map(|x| [x.clone(), -x])
+        .collect::<Vec<_>>();
+    for (view, value) in views.iter().zip(&expected) {
+        assert_eq!(*view.value(), *value);
+        assert_eq!(
+            Real::exact_set_facts([*view]),
+            Real::exact_set_facts([value])
+        );
+        for (other, rhs) in views.iter().zip(&expected) {
+            assert_eq!(view == other, value == rhs);
+        }
+    }
+    assert_eq!(
+        Real::exact_set_facts(views),
+        Real::exact_set_facts(&expected)
+    );
+}

@@ -490,9 +490,13 @@ impl Real {
     /// the aggregate helper. The snapshot is not bound to source identity or lifetime
     /// and carries no geometry/predicate-policy receipt. Recompute it when associated
     /// values change. No total iterator work or memory budget is imposed here.
+    /// Borrowed scalars and [`crate::SignedRealRef`] views are accepted.
+    /// Sign and unit counts reflect the view without constructing a negation.
+    /// An empty iterator may need an explicit type, such as `std::iter::empty::<&Real>()`.
     pub fn exact_set_facts<'a, I>(values: I) -> crate::real::RealExactSetFacts
     where
-        I: IntoIterator<Item = &'a Real>,
+        I: IntoIterator,
+        I::Item: Into<crate::SignedRealRef<'a>>,
     {
         crate::real::RealExactSetFacts::from_reals(values)
     }

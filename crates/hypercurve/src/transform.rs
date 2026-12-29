@@ -385,7 +385,7 @@ impl CircularArc2 {
         let clockwise = self.is_clockwise() ^ reflected;
         let bulge = self
             .bulge()
-            .map(|value| if reflected { -value } else { value.clone() });
+            .map(|value| if reflected { -value } else { value });
         if let Some(circle) = self.retained_circular_conic() {
             let circle = crate::storage::share(circle.transform_similarity(transform)?)?;
             let constructor = if self.endpoints_on_stored_circle_are_certified() {
