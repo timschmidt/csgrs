@@ -5913,7 +5913,14 @@ pub(crate) enum BezierAlgebraicCuspSemicircleIncidentLocation2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChord2 {
     /// Shared endpoints, traversal chart and retained construction evidence.
-    data: Arc<BezierAlgebraicChordData2>,
+    data: triomphe::Arc<BezierAlgebraicChordData2>,
+}
+
+/// Deny a specified chord record in a consumer without exposing its
+/// private layout. The skipped records must still be completely built.
+#[cfg(test)]
+pub(crate) fn refuse_chord<T>(skip: usize, query: impl FnOnce() -> T) -> T {
+    crate::storage::interrupt_owner::<BezierAlgebraicChordData2, _>(skip, None, query)
 }
 
 /// An endpoint or contact displaced along an exact unit direction of a retained chord.
@@ -6226,7 +6233,7 @@ enum BezierAlgebraicChordParameterStorage2 {
     /// Store an incident point with its monotone coordinate.
     Interior(
         /// Shared point, chart and any strict containment proof.
-        Arc<BezierAlgebraicChordParameterData2>,
+        triomphe::Arc<BezierAlgebraicChordParameterData2>,
     ),
 }
 
@@ -6655,7 +6662,7 @@ impl PartialEq for BezierAlgebraicChord2 {
     /// unless both endpoints already have exact Cartesian coordinates. Ignore derived
     /// line and tangent caches.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
             || (self.data.start == other.data.start
                 && self.data.end == other.data.end
                 && self.data.reversed == other.data.reversed
@@ -6881,7 +6888,7 @@ struct BezierAlgebraicChordData2 {
     /// Exact unit traversal tangent retained when a certified chord is mapped
     /// away from a cardinal direction. Axis-aligned chords derive the same
     /// evidence without this allocation.
-    certified_unit_tangent: Option<Arc<[Real; 2]>>,
+    certified_unit_tangent: Option<triomphe::Arc<[Real; 2]>>,
     /// Bit 0/1 proves that the traversal start/end direction is transverse to
     /// the retained circle tangent carried by that endpoint. The two bits fit
     /// existing alignment padding and avoid replaying a multi-field predicate
@@ -6890,7 +6897,8 @@ struct BezierAlgebraicChordData2 {
     /// Authored exact endpoint tangencies to analytic parallels. Straight
     /// offset joins use these to deflate known double roots while retaining
     /// the complete residual supporting-line solve.
-    parallel_tangent_contacts: Option<Arc<[crate::bezier::BezierParallelLineTangentContact2]>>,
+    parallel_tangent_contacts:
+        Option<triomphe::Arc<[crate::bezier::BezierParallelLineTangentContact2]>>,
     /// Immediate line witness for replaying incidence and direction.
     /// Its finite extent need not contain this segment.
     source: Option<BezierAlgebraicChord2>,
@@ -6916,11 +6924,11 @@ impl PartialEq for BezierAlgebraicChordParameter2 {
                     chord: second,
                     at_end: second_at_end,
                 },
-            ) if Arc::ptr_eq(&first.data, &second.data) => first_at_end == second_at_end,
+            ) if triomphe::Arc::ptr_eq(&first.data, &second.data) => first_at_end == second_at_end,
             (
                 BezierAlgebraicChordParameterStorage2::Interior(first),
                 BezierAlgebraicChordParameterStorage2::Interior(second),
-            ) if Arc::ptr_eq(first, second) => true,
+            ) if triomphe::Arc::ptr_eq(first, second) => true,
             _ => self.axis() == other.axis() && self.point() == other.point(),
         }
     }
@@ -9780,7 +9788,7 @@ impl BezierAlgebraicChordParameter2 {
             BezierAlgebraicChordParameterStorage2::Endpoint {
                 chord: endpoint_chord,
                 at_end,
-            } if Arc::ptr_eq(&endpoint_chord.data, &chord.data) => Some(*at_end),
+            } if triomphe::Arc::ptr_eq(&endpoint_chord.data, &chord.data) => Some(*at_end),
             _ => None,
         }
     }
@@ -9794,7 +9802,7 @@ impl BezierAlgebraicChordParameter2 {
             BezierAlgebraicChordParameterStorage2::Endpoint {
                 chord: parameter_chord,
                 at_end,
-            } if Arc::ptr_eq(&parameter_chord.data, &chord.data) && *at_end != at_start
+            } if triomphe::Arc::ptr_eq(&parameter_chord.data, &chord.data) && *at_end != at_start
         )
     }
 
@@ -9824,7 +9832,7 @@ impl BezierAlgebraicChordParameter2 {
         matches!(
             &self.data,
             BezierAlgebraicChordParameterStorage2::Interior(data)
-                if data.certified_strict_interior && Arc::ptr_eq(&data.chord.data, &chord.data)
+                if data.certified_strict_interior && triomphe::Arc::ptr_eq(&data.chord.data, &chord.data)
         )
     }
 
@@ -9890,7 +9898,7 @@ impl BezierAlgebraicChordParameter2 {
         }
         if let CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) = self.point() {
             let (map, contact) = point.map_contact();
-            if Arc::ptr_eq(&map.data.chord.data, &self.chord().data)
+            if triomphe::Arc::ptr_eq(&map.data.chord.data, &self.chord().data)
                 && let Some(system) = map.recursive_quadratic_line_system()
             {
                 return Ok(Classification::Decided(
@@ -9926,7 +9934,7 @@ impl BezierAlgebraicChordParameter2 {
                 at_end: second_at_end,
             },
         ) = (&self.data, &other.data)
-            && Arc::ptr_eq(&first.data, &second.data)
+            && triomphe::Arc::ptr_eq(&first.data, &second.data)
         {
             return Ok(Classification::Decided(first_at_end.cmp(second_at_end)));
         }
@@ -10510,7 +10518,7 @@ impl BezierAlgebraicChordRationalOverlap2 {
         // independent Cartesian fields to rediscover finite membership.
         self.chord.validate_policy(policy)?;
         Ok(Classification::Decided(Some(
-            self.chord.parameter_at_certified_interior_point(point),
+            self.chord.parameter_at_certified_interior_point(point)?,
         )))
     }
 }
@@ -12159,7 +12167,8 @@ fn represented_chord_support_direction_speed(
     let support = chord.retained_support();
     let ([mut dx, mut dy], speed) =
         decided!(represented_chord_direction_speed(support, policy)?, Ok);
-    if !Arc::ptr_eq(&support.data, &chord.data) && chord.retained_support_orientation_is_reversed()
+    if !triomphe::Arc::ptr_eq(&support.data, &chord.data)
+        && chord.retained_support_orientation_is_reversed()
     {
         let negate = |coordinate: &AlgebraicRootRepresentation| {
             represented_affine_coordinate(&[(coordinate, &Real::from(-1_i8))], &Real::zero())
@@ -12238,7 +12247,7 @@ fn represented_chord_direction_tensor(
                 .subtract(&start_y)
                 .ok_or_else(dense_operation_failure)?,
         )?;
-        if !Arc::ptr_eq(&support.data, &chord.data)
+        if !triomphe::Arc::ptr_eq(&support.data, &chord.data)
             && chord.retained_support_orientation_is_reversed()
         {
             dx = reduce(

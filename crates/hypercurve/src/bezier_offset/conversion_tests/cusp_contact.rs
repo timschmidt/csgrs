@@ -15,7 +15,8 @@ pub(super) fn vertical_contact(end: i32, policy: &CurveContext) -> BezierAlgebra
         Point2::new(Real::zero(), Real::from(end)).into(),
         BezierAlgebraicChordAxisDirection2::PositiveY,
         policy,
-    );
+    )
+    .unwrap();
     let BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
         contacts,
         parameter_map,
@@ -52,7 +53,10 @@ fn finite_contact_order_tracks_descendant_endpoints() {
                 .unwrap();
             for (segment, expected) in [
                 (piece.clone(), orders),
-                (piece.reversed(), [orders[1].reverse(), orders[0].reverse()]),
+                (
+                    piece.reversed().unwrap(),
+                    [orders[1].reverse(), orders[0].reverse()],
+                ),
             ] {
                 let cut = segment
                     .parameter_at_certified_support_point(contact.clone().into(), &policy)
@@ -89,7 +93,7 @@ fn finite_contact_on_endpoint_keeps_equality() {
         );
         for (chord, at_start) in [
             (map.data.chord.clone(), false),
-            (map.data.chord.reversed(), true),
+            (map.data.chord.reversed().unwrap(), true),
         ] {
             let cut = chord
                 .parameter_at_certified_support_point(point.clone().into(), &policy)
@@ -280,6 +284,7 @@ fn chord_normal_replays_qualified_anchor() {
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
         )
+        .unwrap()
     })
     .into_unverified();
     assert_eq!(anchor.policy(), policy);
@@ -330,7 +335,9 @@ fn interior_cut_replays_construction_before_endpoint_shortcut() {
     })
     .into_unverified();
     let chord = point.map_contact().0.data.chord.clone();
-    let cut = chord.parameter_at_certified_interior_point(point.into());
+    let cut = chord
+        .parameter_at_certified_interior_point(point.into())
+        .unwrap();
     for (endpoint, expected) in [
         (chord.start_parameter(), Greater),
         (chord.end_parameter(), Less),
@@ -367,7 +374,8 @@ fn chord_tuple_retry() {
             pt!(0, 2).into(),
             BezierAlgebraicChordAxisDirection2::PositiveY,
             &policy,
-        );
+        )
+        .unwrap();
         let BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
             contacts,
             parameter_map: map,

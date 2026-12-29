@@ -3893,7 +3893,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             };
             if !start.shares_carrier(end)
                 || start.data.direction != BezierAlgebraicChordUnitDisplacement2::LeftNormal
-                || !(start.data.source == *source || start.data.source == source.reversed())
+                || !(start.data.source == *source || start.data.source == source.reversed()?)
                 || ![chord.start(), chord.end()]
                     .into_iter()
                     .any(|endpoint| endpoint == point)

@@ -195,7 +195,7 @@ fn normal_images(
             CurveContext::APPROXIMATE_512.observe_approximate_512();
         }
         let (chord, distance) = if reversed {
-            (chord.reversed(), -distance)
+            (chord.reversed().unwrap(), -distance)
         } else {
             (chord, distance)
         };

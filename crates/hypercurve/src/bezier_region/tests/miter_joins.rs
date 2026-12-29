@@ -575,3 +575,45 @@ fn circle_setback_replays_qualification() {
         Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
     ));
 }
+
+/// Refusing a retained leg or the first output slot
+/// must roll back the first leg, keeping the prefix reusable.
+#[test]
+fn retained_miter_storage_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (previous, next) = outer(true);
+        let append = |out: &mut Vec<_>| {
+            append_exact_miter_join(
+                out,
+                &previous,
+                &next,
+                &Real::one(),
+                None,
+                RealSign::Negative,
+                RealSign::Positive,
+                &policy,
+            )
+        };
+        let mut fragments = previous.fragments.clone();
+        let prefix = fragments.clone();
+        for skip in 0..2 {
+            assert_eq!(
+                crate::bezier_offset::refuse_chord(skip, || append(&mut fragments)),
+                Err(CurveError::StorageUnavailable)
+            );
+            assert_eq!(fragments, prefix);
+        }
+        let mut empty = Vec::new();
+        assert_eq!(
+            crate::storage::interrupt_growth::<BezierSplitFragment2, _>(0, None, || append(
+                &mut empty
+            )),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        assert!(empty.is_empty());
+        decided_ok(append(&mut fragments));
+        assert_chain(&fragments[prefix.len()..], &[p(0, 1), p(1, 1), p(1, 0)]);
+    }
+}

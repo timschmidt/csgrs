@@ -3008,7 +3008,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             )
                         {
                             retained_parameters[slot] = CurveParameter2::from_algebraic_chord(
-                                chord.parameter_at_certified_interior_point(representative.clone()),
+                                chord
+                                    .parameter_at_certified_interior_point(representative.clone())
+                                    .map_err(|cause| self.invalid(carrier_index, cause))?,
                             );
                         }
                     }
@@ -5241,25 +5243,31 @@ fn exact_axis_aligned_line_direction(
     }
 }
 
-/// Recover a chord only from a quadratic with a retained line witness and a strictly
-/// certified axis direction. Preserve the two exact endpoints.
+/// Recover the axis chart of a promoted quadratic. Carry its endpoint
+/// contacts to the chord. Absent proof declines the shortcut, while a
+/// refused chord interrupts carrier construction.
 fn retained_axis_aligned_line_chord(
     curve: &BezierSubcurve2,
     policy: &CurveContext,
-) -> Option<crate::BezierAlgebraicChord2> {
+) -> CurveResult<Option<crate::BezierAlgebraicChord2>> {
     let BezierSubcurve2::Quadratic(curve) = curve else {
-        return None;
+        return Ok(None);
     };
-    let line = curve.retained_exact_line_image()?;
-    let direction = exact_axis_aligned_line_direction(line)?;
-    Some(
-        crate::BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
-            CurvePoint2::from(line.start().clone()),
-            CurvePoint2::from(line.end().clone()),
-            direction,
-            policy,
-        ),
-    )
+    let Some(line) = curve.retained_exact_line_image() else {
+        return Ok(None);
+    };
+    let Some(direction) = exact_axis_aligned_line_direction(line) else {
+        return Ok(None);
+    };
+    let chord = crate::BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+        CurvePoint2::from(line.start().clone()),
+        CurvePoint2::from(line.end().clone()),
+        direction,
+        policy,
+    )?;
+    chord
+        .with_parallel_tangent_contacts(curve.shared_line_contacts().cloned())
+        .map(Some)
 }
 
 /// Replay both operands before applying empty or identical operand identities. Return
@@ -5503,6 +5511,7 @@ fn build_region_carrier(
     // queries retain the authored chart through build_parameterized_carrier.
     if let BezierSplitFragment2::Materialized { curve, .. } = fragment
         && let Some(chord) = retained_axis_aligned_line_chord(curve, policy)
+            .map_err(|cause| ExactCurveError::invalid(operation, carrier.family, cause))?
     {
         carrier.start = CurveParameter2::from_algebraic_chord(chord.start_parameter());
         carrier.end = CurveParameter2::from_algebraic_chord(chord.end_parameter());
@@ -5976,7 +5985,7 @@ fn split_algebraic_chord_carrier(
         if let (Some(start), Some(end)) = (start, end) {
             let (fragment, start_topology_vertex, end_topology_vertex) = if carrier.reversed {
                 (
-                    BezierSplitFragment2::AlgebraicChord(chord.reversed()),
+                    BezierSplitFragment2::AlgebraicChord(chord.reversed()?),
                     end.topology_vertex,
                     start.topology_vertex,
                 )

@@ -164,12 +164,12 @@ fn reversed_support_intersections_keep_positive_recursive_weights() {
             for reverse_first in [false, true] {
                 for reverse_second in [false, true] {
                     let first = if reverse_first {
-                        horizontal.reversed()
+                        horizontal.reversed().unwrap()
                     } else {
                         horizontal.clone()
                     };
                     let second = if reverse_second {
-                        vertical.reversed()
+                        vertical.reversed().unwrap()
                     } else {
                         vertical.clone()
                     };

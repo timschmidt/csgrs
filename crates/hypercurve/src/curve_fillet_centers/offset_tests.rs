@@ -127,6 +127,7 @@ fn qualified_line_offset() {
             crate::bezier_offset::BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
         )
+        .unwrap()
     })
     .into_unverified();
     let family = CurveFamily2::Line;

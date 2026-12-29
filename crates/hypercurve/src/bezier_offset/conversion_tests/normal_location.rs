@@ -19,7 +19,8 @@ fn normal_pair(policy: &CurveContext) -> (BezierAlgebraicCuspSemicircle2, Bezier
         pt!(1, 0).into(),
         BezierAlgebraicChordAxisDirection2::PositiveX,
         policy,
-    );
+    )
+    .unwrap();
     let circle = decided_ok(
         BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
             center.into(),

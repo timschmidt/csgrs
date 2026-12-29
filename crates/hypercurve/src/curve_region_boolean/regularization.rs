@@ -2556,9 +2556,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
             // construction is a stronger finite-domain certificate than
             // independently reordering the transformed endpoint fields.
             let parameter = CurveParameter2::from_algebraic_chord(
-                source_chord.parameter_at_certified_interior_point(CurvePoint2::from(
-                    representative.clone(),
-                )),
+                source_chord
+                    .parameter_at_certified_interior_point(CurvePoint2::from(
+                        representative.clone(),
+                    ))
+                    .map_err(|cause| self.invalid(carrier_index, cause))?,
             );
             let classify = |left| {
                 self.fragment_side_classification(

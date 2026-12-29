@@ -4024,7 +4024,10 @@ mod tests {
                             [previous.clone(), next.clone()]
                         };
                         let chords = if reversed {
-                            [next_chord.reversed(), previous_chord.reversed()]
+                            [
+                                next_chord.reversed().unwrap(),
+                                previous_chord.reversed().unwrap(),
+                            ]
                         } else {
                             [previous_chord.clone(), next_chord.clone()]
                         };
@@ -4169,7 +4172,8 @@ mod tests {
             let next = previous
                 .parallel_left_retained(Real::from(2), &policy)
                 .unwrap()
-                .reversed();
+                .reversed()
+                .unwrap();
             let Classification::Decided(first_contact) = previous
                 .endpoint_at_signed_tangent_distance(false, q(1, 4), &policy)
                 .unwrap()
@@ -4185,7 +4189,7 @@ mod tests {
             assert!(center.coordinates().is_none());
             for reversed in [false, true] {
                 let chords = if reversed {
-                    [next.reversed(), previous.reversed()]
+                    [next.reversed().unwrap(), previous.reversed().unwrap()]
                 } else {
                     [previous.clone(), next.clone()]
                 };

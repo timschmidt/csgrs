@@ -3222,3 +3222,32 @@ fn quadratic_line_owner_storage() {
         assert_eq!(right.end(), line.end());
     }
 }
+
+/// Deny the first chord owner after warming the exact point comparisons.
+/// Reversal must report the same refused layout and keep both endpoints.
+#[test]
+fn retained_chord_owner_storage() {
+    use hypercurve::{Curve2, CurveOperation2, ExactCurveError, Point2};
+    let p = Point2::from_values;
+    let a = p(0, 0);
+    let b = p(2, 0);
+    let line = || Curve2::try_line(a.clone().into(), b.clone().into());
+    let warm = line().unwrap();
+    let reversed = warm.reversed().unwrap();
+    assert_eq!(reversed.start().coordinates(), Some(&b));
+    let (result, layout) = test_allocation::try_refuse(None, 0, line);
+    assert!(
+        matches!(result,Err(ExactCurveError::Blocked(blocker)) if blocker.operation()==CurveOperation2::Construction && blocker.reason()==UncertaintyReason::StorageUnavailable)
+    );
+    let source = line().unwrap();
+    assert_eq!(source.start().coordinates(), Some(&a));
+    assert_eq!(source.end().coordinates(), Some(&b));
+    let result = refuse(Some(layout.unwrap()), 0, || source.reversed());
+    assert!(
+        matches!(result,Err(ExactCurveError::Blocked(blocker)) if blocker.operation()==CurveOperation2::Reversal && blocker.reason()==UncertaintyReason::StorageUnavailable)
+    );
+    let retry = source.reversed().unwrap();
+    assert_eq!(retry.start().coordinates(), Some(&b));
+    assert_eq!(retry.end().coordinates(), Some(&a));
+    assert_eq!(retry.reversed().unwrap(), source);
+}

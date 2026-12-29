@@ -612,7 +612,7 @@ impl BezierAlgebraicChord2 {
         if let (Some(first), Some(second)) = (
             self.data.certified_unit_tangent.as_ref(),
             other.data.certified_unit_tangent.as_ref(),
-        ) && Arc::ptr_eq(first, second)
+        ) && triomphe::Arc::ptr_eq(first, second)
         {
             return Some(Ok(Classification::Decided(RealSign::Zero)));
         }
@@ -666,8 +666,8 @@ impl BezierAlgebraicChord2 {
         // ancestor's tangent.
         let (first_authority, first_reversed) = self.tangent_authority();
         let (second_authority, second_reversed) = other.tangent_authority();
-        if !Arc::ptr_eq(&first_authority.data, &self.data)
-            || !Arc::ptr_eq(&second_authority.data, &other.data)
+        if !triomphe::Arc::ptr_eq(&first_authority.data, &self.data)
+            || !triomphe::Arc::ptr_eq(&second_authority.data, &other.data)
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -739,7 +739,7 @@ impl BezierAlgebraicChord2 {
         if let (Some(first), Some(second)) = (
             self.data.certified_unit_tangent.as_ref(),
             other.data.certified_unit_tangent.as_ref(),
-        ) && Arc::ptr_eq(first, second)
+        ) && triomphe::Arc::ptr_eq(first, second)
         {
             // Exact parallel translations clone this shared construction
             // authority.  Its vector is certified unit length, so the cross
@@ -2339,7 +2339,7 @@ impl BezierAlgebraicChord2 {
                     kind(chord.end()),
                     kind(support.start()),
                     kind(support.end()),
-                    Arc::ptr_eq(&chord.data, &support.data),
+                    triomphe::Arc::ptr_eq(&chord.data, &support.data),
                     chord.retained_support_orientation_is_reversed(),
                     chord.certified_axis_direction(),
                     chord.certified_unit_tangent().is_some(),

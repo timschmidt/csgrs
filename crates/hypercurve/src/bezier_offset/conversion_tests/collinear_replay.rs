@@ -22,8 +22,10 @@ fn partial_overlap() {
     let a = qualified_horizontal();
     let b = horizontal(-1, 5);
     for (first, second) in [(&a, &b), (&b, &a)] {
-        for (first, reverse_first) in [(first.clone(), false), (first.reversed(), true)] {
-            for (second, reverse_second) in [(second.clone(), false), (second.reversed(), true)] {
+        for (first, reverse_first) in [(first.clone(), false), (first.reversed().unwrap(), true)] {
+            for (second, reverse_second) in
+                [(second.clone(), false), (second.reversed().unwrap(), true)]
+            {
                 let result = qualified_replay(|| first.chord_intersections(&second, &policy));
                 let BezierAlgebraicChordPairIntersection2::Overlap(overlap) = result else {
                     panic!("expected overlap")
@@ -73,7 +75,8 @@ fn transverse_pair() {
         pt!(0, 2).into(),
         BezierAlgebraicChordAxisDirection2::PositiveY,
         &CurveContext::STRICT,
-    );
+    )
+    .unwrap();
     for (first, second, expected) in [(&a, &b, RealSign::Positive), (&b, &a, RealSign::Negative)] {
         let result =
             qualified_replay(|| first.chord_intersections(second, &CurveContext::APPROXIMATE_512));
@@ -88,7 +91,7 @@ fn transverse_pair() {
 #[test]
 fn shared_support() {
     let a = qualified_horizontal();
-    let b = a.reversed();
+    let b = a.reversed().unwrap();
     let result =
         qualified_replay(|| a.collinear_chord_intersections(&b, &CurveContext::APPROXIMATE_512));
     assert!(
@@ -191,7 +194,7 @@ fn parameter_order() {
     let a = qualified_horizontal();
     for (chord, expected) in [
         (a.clone(), std::cmp::Ordering::Less),
-        (a.reversed(), std::cmp::Ordering::Greater),
+        (a.reversed().unwrap(), std::cmp::Ordering::Greater),
     ] {
         assert_eq!(
             qualified_replay(|| chord.point_parameter_order(
@@ -322,6 +325,7 @@ fn slanted() -> (
             true,
             &policy,
         )
+        .unwrap()
     })
     .into_unverified();
     (chord, source, root)
@@ -357,7 +361,7 @@ fn source_system() {
 #[test]
 fn collinear_orientation() {
     let a = qualified_horizontal();
-    let b = horizontal(-1, 5).reversed();
+    let b = horizontal(-1, 5).reversed().unwrap();
     for (first, second) in [(&a, &b), (&b, &a)] {
         assert!(qualified_replay(|| first.collinear_traversal_reversed(
             second,
@@ -465,7 +469,7 @@ fn finite_pair_dispatch() {
                 vertical,
                 horizontal(3, 6),
                 horizontal(4, 6),
-                horizontal(0, 5).reversed(),
+                horizontal(0, 5).reversed().unwrap(),
             ]
             .map(|other| decided_ok(base.chord_intersections(&other, &policy)))
         });

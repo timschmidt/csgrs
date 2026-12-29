@@ -4671,7 +4671,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                         end,
                         BezierAlgebraicChordAxisDirection2::PositiveY,
                         policy,
-                    ),
+                    )?,
                     point,
                 ))));
             }
@@ -4683,7 +4683,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                     end,
                     BezierAlgebraicChordAxisDirection2::PositiveY,
                     policy,
-                ),
+                )?,
                 point,
             ))));
         }

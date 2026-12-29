@@ -2848,7 +2848,7 @@ fn selected_chord_subdivision_reuses_incidence_and_traversal() {
         .unwrap();
         for reversed in [false, true] {
             let chord = if reversed {
-                chord.reversed()
+                chord.reversed().unwrap()
             } else {
                 chord.clone()
             };
@@ -2860,7 +2860,7 @@ fn selected_chord_subdivision_reuses_incidence_and_traversal() {
                     .unwrap()
                     .value;
                 CurveParameter2::from_algebraic_chord(
-                    chord.parameter_at_certified_interior_point(point),
+                    chord.parameter_at_certified_interior_point(point).unwrap(),
                 )
             });
             let (start, end) = if reversed { (end, start) } else { (start, end) };

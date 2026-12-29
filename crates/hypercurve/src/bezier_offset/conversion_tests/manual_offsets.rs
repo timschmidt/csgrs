@@ -256,7 +256,8 @@ pub(super) fn nonendpoint_rational_mapped_cap() {
         chord_end,
         BezierAlgebraicChordAxisDirection2::PositiveX,
         &policy,
-    );
+    )
+    .unwrap();
     let boundary = CurveRegionBoundaryLoop2::new(
         vec![
             BezierSplitFragment2::AlgebraicCuspSemicircle(arc),
@@ -673,7 +674,8 @@ pub(super) fn nested_chord_mapped_cap() {
             endpoint(1, 2, &end_parameter)?,
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
             contacts,
             parameter_map,

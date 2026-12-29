@@ -115,6 +115,7 @@ pub(super) fn qualified_chord() -> BezierAlgebraicChord2 {
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
         )
+        .unwrap()
     })
     .into_unverified()
 }

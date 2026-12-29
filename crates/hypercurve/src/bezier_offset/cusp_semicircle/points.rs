@@ -526,7 +526,7 @@ impl BezierAlgebraicCuspChordPoint2 {
                 // A support may have been trimmed or extended. Only the original
                 // finite chart owns this location, including endpoint equality.
                 if map.data.finite_chord_domain
-                    && Arc::ptr_eq(&map.data.chord.data, &chord.data)
+                    && triomphe::Arc::ptr_eq(&map.data.chord.data, &chord.data)
                     && let Some(at_end) = other.endpoint_of(chord)
                 {
                     use BezierAlgebraicCuspSemicircleContactLocation2::{End, Start};

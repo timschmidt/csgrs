@@ -7603,7 +7603,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
         if let Some(transformed) = self
             .chords
             .iter()
-            .find(|(cached, _)| Arc::ptr_eq(&cached.data, &source.data))
+            .find(|(cached, _)| triomphe::Arc::ptr_eq(&cached.data, &source.data))
             .map(|(_, transformed)| transformed.clone())
         {
             return Ok(Classification::Decided(transformed));

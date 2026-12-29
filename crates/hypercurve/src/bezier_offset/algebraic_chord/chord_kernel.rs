@@ -369,20 +369,10 @@ impl BezierAlgebraicChord2 {
                 policy,
             );
             let point = CurvePoint2::from(point);
-            let parameter = |chord: &BezierAlgebraicChord2| BezierAlgebraicChordParameter2 {
-                data: BezierAlgebraicChordParameterStorage2::Interior(Arc::new(
-                    BezierAlgebraicChordParameterData2 {
-                        chord: chord.clone(),
-                        point: point.clone(),
-                        axis: chord.data.parameter_axis,
-                        certified_strict_interior: true,
-                    },
-                )),
-            };
             return Ok(Classification::Decided(
                 BezierAlgebraicChordPairIntersection2::Contact(BezierAlgebraicChordPairContact2 {
-                    first_parameter: parameter(self),
-                    second_parameter: parameter(other),
+                    first_parameter: self.parameter_at_certified_interior_point(point.clone())?,
+                    second_parameter: other.parameter_at_certified_interior_point(point.clone())?,
                     point,
                     tangent_cross_sign,
                 }),
@@ -397,7 +387,7 @@ impl BezierAlgebraicChord2 {
         } else if perpendicular_axis_certificate {
             // The coordinate-side certificate already proved that this
             // unique support intersection lies inside the finite chord.
-            self.parameter_at_certified_interior_point(point.clone())
+            self.parameter_at_certified_interior_point(point.clone())?
         } else {
             let parameter = self.parameter_at_certified_point(point.clone(), policy)?;
             match parameter {
@@ -422,7 +412,7 @@ impl BezierAlgebraicChord2 {
                 other.end_parameter()
             }
         } else if perpendicular_axis_certificate {
-            other.parameter_at_certified_interior_point(point.clone())
+            other.parameter_at_certified_interior_point(point.clone())?
         } else {
             let parameter = other.parameter_at_certified_point(point.clone(), policy)?;
             match parameter {
@@ -599,8 +589,8 @@ impl BezierAlgebraicChord2 {
                 // on a different collinear descendant.
                 return Self::point_axis_order(first, second, axis, policy);
             }
-            let first = self.parameter_on_retained_support(first.clone());
-            let second = self.parameter_on_retained_support(second.clone());
+            let first = self.parameter_on_retained_support(first.clone())?;
+            let second = self.parameter_on_retained_support(second.clone())?;
             first
                 .cmp_by_refinement(&second, policy)
                 .map(|classification| {
@@ -804,11 +794,11 @@ impl BezierAlgebraicChord2 {
                 // returned.  The interval proof is the finite-range
                 // certificate; do not repeat it in another algebraic field.
                 boundary.first_parameter =
-                    Some(self.parameter_at_certified_interior_point(boundary.point.clone()));
+                    Some(self.parameter_at_certified_interior_point(boundary.point.clone())?);
             }
             if boundary.second_parameter.is_none() {
                 boundary.second_parameter =
-                    Some(other.parameter_at_certified_interior_point(boundary.point.clone()));
+                    Some(other.parameter_at_certified_interior_point(boundary.point.clone())?);
             }
         }
         let first_low = low

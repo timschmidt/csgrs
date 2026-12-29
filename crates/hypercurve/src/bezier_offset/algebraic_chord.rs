@@ -1,6 +1,8 @@
 //! Selected algebraic chord carrier: construction, retained parallels, incidence, contacts and parameters.
 
 use super::*;
+use crate::bezier::BezierParallelLineTangentContact2;
+use crate::storage;
 
 mod chord_kernel;
 mod parallel_kernel;
@@ -225,7 +227,7 @@ impl BezierAlgebraicChord2 {
             ),
         );
         Ok(Classification::Decided(Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start,
                 end,
                 parameter_axis,
@@ -236,7 +238,7 @@ impl BezierAlgebraicChord2 {
                 source: None,
                 reversed: false,
                 policy: policy.retained_object_policy(),
-            }),
+            })?,
         }))
     }
 
@@ -278,9 +280,9 @@ impl BezierAlgebraicChord2 {
             )?,
             Ok
         );
-        Arc::get_mut(&mut chord.data)
+        triomphe::Arc::get_mut(&mut chord.data)
             .expect("a newly constructed direction chord has unique ownership")
-            .certified_unit_tangent = Some(Arc::new([x.clone(), y.clone()]));
+            .certified_unit_tangent = Some(storage::share([x.clone(), y.clone()])?);
         Ok(Classification::Decided(chord))
     }
 
@@ -430,7 +432,9 @@ impl BezierAlgebraicChord2 {
         let certified_unit_tangent = if certified_axis_aligned {
             None
         } else {
-            pair_unit_tangent.map(|(x, y)| Arc::new([x, y]))
+            pair_unit_tangent
+                .map(|(x, y)| storage::share([x, y]))
+                .transpose()?
         };
         let retained_contact_support = if let (
             CurvePoint2(CurvePointData2::AlgebraicCuspChord(first)),
@@ -485,7 +489,7 @@ impl BezierAlgebraicChord2 {
         // generic two-coordinate equality predicate may be unavailable even
         // though one exact coordinate comparison already separates them.
         Ok(crate::policy::decided_after_work(Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start,
                 end,
                 parameter_axis,
@@ -496,11 +500,12 @@ impl BezierAlgebraicChord2 {
                 source: retained_contact_support,
                 reversed: false,
                 policy: policy.retained_object_policy(),
-            }),
+            })?,
         }))
     }
 
-    /// Builds an axis-aligned chord from a construction certificate.
+    /// Build an axis-aligned chord from a certificate. A refused record
+    /// returns [`CurveError::StorageUnavailable`].
     ///
     /// The caller must have proved that the endpoints are distinct, have the
     /// supplied direction, and belong to `policy`. This is reserved for exact
@@ -511,9 +516,9 @@ impl BezierAlgebraicChord2 {
         end: CurvePoint2,
         direction: BezierAlgebraicChordAxisDirection2,
         policy: &CurveContext,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+    ) -> CurveResult<Self> {
+        Ok(Self {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start,
                 end,
                 parameter_axis: direction.parameter_axis(),
@@ -524,12 +529,13 @@ impl BezierAlgebraicChord2 {
                 source: None,
                 reversed: false,
                 policy: policy.retained_object_policy(),
-            }),
-        }
+            })?,
+        })
     }
 
     /// Builds a non-axis-aligned chord after the caller has certified one
-    /// strictly monotone Cartesian component of `end - start`.
+    /// strictly monotone Cartesian component of `end - start`. A refused
+    /// record returns [`CurveError::StorageUnavailable`].
     ///
     /// Offset bevel construction derives this proof from separated signs of
     /// the two incident unit-tangent components. It is the same affine
@@ -542,9 +548,9 @@ impl BezierAlgebraicChord2 {
         axis: Axis2,
         coordinate_increases: bool,
         policy: &CurveContext,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+    ) -> CurveResult<Self> {
+        Ok(Self {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start,
                 end,
                 parameter_axis: BezierAlgebraicChordParameterAxis2 {
@@ -558,8 +564,8 @@ impl BezierAlgebraicChord2 {
                 source: None,
                 reversed: false,
                 policy: policy.retained_object_policy(),
-            }),
-        }
+            })?,
+        })
     }
 
     /// Returns a traversal-component sign already certified by this chord's
@@ -620,7 +626,7 @@ impl BezierAlgebraicChord2 {
         self.validate_policy(policy)?;
         require_projection(self.consume_policy(policy))?;
         Ok(Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start: CurvePoint2::from(line.start().clone()),
                 end: CurvePoint2::from(line.end().clone()),
                 parameter_axis: self.data.parameter_axis,
@@ -631,7 +637,7 @@ impl BezierAlgebraicChord2 {
                 source: None,
                 reversed: false,
                 policy: policy.retained_object_policy(),
-            }),
+            })?,
         })
     }
 
@@ -654,14 +660,29 @@ impl BezierAlgebraicChord2 {
         if self.data.parameter_axis != other.data.parameter_axis {
             return Ok(None);
         }
-        let mut contacts = self.parallel_tangent_contacts().to_vec();
-        for contact in other.parallel_tangent_contacts() {
-            if !contacts.contains(contact) {
-                contacts.push(contact.clone());
+        let parallel_tangent_contacts = match (
+            &self.data.parallel_tangent_contacts,
+            &other.data.parallel_tangent_contacts,
+        ) {
+            (Some(first), Some(second)) => {
+                let capacity = first
+                    .len()
+                    .checked_add(second.len())
+                    .ok_or(CurveError::StorageUnavailable)?;
+                let mut contacts = storage::require_slots(storage::workspace(capacity))?;
+                contacts.extend(first.iter().cloned());
+                for contact in second.iter() {
+                    if !contacts.contains(contact) {
+                        contacts.push(contact.clone());
+                    }
+                }
+                BezierParallelLineTangentContact2::share(contacts)?
             }
-        }
+            (contacts, None) => contacts.clone(),
+            (None, contacts) => contacts.clone(),
+        };
         Ok(Some(Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start: self.start().clone(),
                 end: other.end().clone(),
                 parameter_axis: self.data.parameter_axis,
@@ -677,13 +698,13 @@ impl BezierAlgebraicChord2 {
                 ) | (u8::from(
                     other.certified_circle_transverse_endpoint(true),
                 ) << 1),
-                parallel_tangent_contacts: (!contacts.is_empty()).then(|| Arc::from(contacts)),
+                parallel_tangent_contacts,
                 source: self
                     .shares_retained_support(other)
                     .then(|| self.retained_support().clone()),
                 reversed: false,
                 policy: policy.retained_object_policy(),
-            }),
+            })?,
         }))
     }
 
@@ -755,10 +776,13 @@ impl BezierAlgebraicChord2 {
         [start, end]
     }
 
-    /// Returns the same exact chord in the opposite traversal direction.
-    pub fn reversed(&self) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+    /// Reverse traversal while retaining the supporting chord. Reverse the
+    /// unit tangent, swap transverse ends and redirect each tangent contact.
+    /// Refused tangent, contact or chord storage fails the whole reversal.
+    /// Materializing negative scalar components has separate resource limits.
+    pub fn reversed(&self) -> CurveResult<Self> {
+        Ok(Self {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start: self.data.start.clone(),
                 end: self.data.end.clone(),
                 parameter_axis: BezierAlgebraicChordParameterAxis2 {
@@ -770,23 +794,19 @@ impl BezierAlgebraicChord2 {
                     .data
                     .certified_unit_tangent
                     .as_ref()
-                    .map(|tangent| Arc::new([-tangent[0].clone(), -tangent[1].clone()])),
+                    .map(|tangent| storage::share([-tangent[0].clone(), -tangent[1].clone()]))
+                    .transpose()?,
                 certified_circle_transverse_endpoints: ((self
                     .data
                     .certified_circle_transverse_endpoints
                     & 1)
                     << 1)
                     | ((self.data.certified_circle_transverse_endpoints & 2) >> 1),
-                parallel_tangent_contacts: self.data.parallel_tangent_contacts.as_deref().map(
-                    |contacts| {
-                        Arc::from(
-                            contacts
-                                .iter()
-                                .map(crate::bezier::BezierParallelLineTangentContact2::reversed)
-                                .collect::<Vec<_>>(),
-                        )
-                    },
-                ),
+                parallel_tangent_contacts: BezierParallelLineTangentContact2::share(
+                    self.parallel_tangent_contacts()
+                        .iter()
+                        .map(BezierParallelLineTangentContact2::reversed),
+                )?,
                 // Preserve one stable support identity even when the root
                 // chord itself is reversed.  Correlated intersection points
                 // use this identity to replay incidence after later splits
@@ -794,8 +814,8 @@ impl BezierAlgebraicChord2 {
                 source: Some(self.retained_support().clone()),
                 reversed: !self.data.reversed,
                 policy: self.data.policy,
-            }),
-        }
+            })?,
+        })
     }
 
     /// Return the immediate supporting chord, or this chord at a root.
@@ -956,7 +976,7 @@ impl BezierAlgebraicChord2 {
     pub(crate) fn shares_retained_support(&self, other: &Self) -> bool {
         let first = self.retained_support();
         let second = other.retained_support();
-        Arc::ptr_eq(&first.data, &second.data)
+        triomphe::Arc::ptr_eq(&first.data, &second.data)
             || first == second
             || (first.start() == second.end() && first.end() == second.start())
             || matches!(
@@ -1340,8 +1360,8 @@ impl BezierAlgebraicChord2 {
         Ok(Classification::Decided(
             Self::from_certified_ordered_parameter_range(
                 &source,
-                &source.parameter_on_retained_support(start),
-                &source.parameter_on_retained_support(end),
+                &source.parameter_on_retained_support(start)?,
+                &source.parameter_on_retained_support(end)?,
                 policy,
             )?,
         ))
@@ -1373,12 +1393,12 @@ impl BezierAlgebraicChord2 {
             // Its finite-span interior certificate belongs to the original chord.
             let on_source = |cut: &BezierAlgebraicChordParameter2| {
                 if cut.axis() == axis {
-                    cut.clone()
+                    Ok(cut.clone())
                 } else {
                     source.parameter_on_retained_support(cut.point().clone())
                 }
             };
-            on_source(start).cmp_by_refinement(&on_source(end), policy)?
+            on_source(start)?.cmp_by_refinement(&on_source(end)?, policy)?
         };
         match crate::policy::classification_after_work(order) {
             Classification::Decided(std::cmp::Ordering::Less) => {}
@@ -1394,7 +1414,7 @@ impl BezierAlgebraicChord2 {
                 return Err(CurveError::UncertainFiniteCurveProjection { reason });
             }
         }
-        Ok(source.chord_with_ordered_cuts(start, end, policy))
+        source.chord_with_ordered_cuts(start, end, policy)
     }
 
     /// Builds a subchord after the calling topology operation has already
@@ -1413,7 +1433,7 @@ impl BezierAlgebraicChord2 {
         policy: &CurveContext,
     ) -> CurveResult<Self> {
         source.validate_range_evidence(start, end, policy)?;
-        Ok(source.chord_with_ordered_cuts(start, end, policy))
+        source.chord_with_ordered_cuts(start, end, policy)
     }
 
     /// Check support identity and replay the certainty of the source traversal
@@ -1448,9 +1468,9 @@ impl BezierAlgebraicChord2 {
         start: &BezierAlgebraicChordParameter2,
         end: &BezierAlgebraicChordParameter2,
         policy: &CurveContext,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+    ) -> CurveResult<Self> {
+        Ok(Self {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start: start.point().clone(),
                 end: end.point().clone(),
                 parameter_axis: self.data.parameter_axis,
@@ -1461,8 +1481,8 @@ impl BezierAlgebraicChord2 {
                 source: Some(self.retained_support().clone()),
                 reversed: false,
                 policy: policy.retained_object_policy(),
-            }),
-        }
+            })?,
+        })
     }
 
     /// Name the traversal start by retaining this chord and its start tag.
@@ -1486,22 +1506,23 @@ impl BezierAlgebraicChord2 {
     }
 
     /// Store the point, support and monotone axis together. The flag records a prior
-    /// strict containment proof for this particular finite chord.
-    pub(super) fn parameter_on_retained_support_with_interior_certificate(
+    /// strict containment proof for this particular finite chord. Refusing the shared
+    /// record fails the selection without substituting an endpoint.
+    fn parameter_on_retained_support_with_interior_certificate(
         &self,
         point: CurvePoint2,
         certified_strict_interior: bool,
-    ) -> BezierAlgebraicChordParameter2 {
-        BezierAlgebraicChordParameter2 {
-            data: BezierAlgebraicChordParameterStorage2::Interior(Arc::new(
+    ) -> CurveResult<BezierAlgebraicChordParameter2> {
+        Ok(BezierAlgebraicChordParameter2 {
+            data: BezierAlgebraicChordParameterStorage2::Interior(storage::share(
                 BezierAlgebraicChordParameterData2 {
                     chord: self.clone(),
                     point,
                     axis: self.data.parameter_axis,
                     certified_strict_interior,
                 },
-            )),
-        }
+            )?),
+        })
     }
 
     /// Name a point on the retained line using the chord’s injective coordinate.
@@ -1509,7 +1530,7 @@ impl BezierAlgebraicChord2 {
     pub(super) fn parameter_on_retained_support(
         &self,
         point: CurvePoint2,
-    ) -> BezierAlgebraicChordParameter2 {
+    ) -> CurveResult<BezierAlgebraicChordParameter2> {
         self.parameter_on_retained_support_with_interior_certificate(point, false)
     }
 
@@ -1518,7 +1539,7 @@ impl BezierAlgebraicChord2 {
     pub(crate) fn parameter_at_certified_interior_point(
         &self,
         point: CurvePoint2,
-    ) -> BezierAlgebraicChordParameter2 {
+    ) -> CurveResult<BezierAlgebraicChordParameter2> {
         self.parameter_on_retained_support_with_interior_certificate(point, true)
     }
 
@@ -1535,7 +1556,7 @@ impl BezierAlgebraicChord2 {
         self.validate_policy(policy)?;
         require_projection(self.consume_policy(policy))?;
         require_projection(point.validate_image(policy)?)?;
-        Ok(self.parameter_on_retained_support(point))
+        self.parameter_on_retained_support(point)
     }
 
     /// Locates a point on this finite chord: `None` when it is off the
@@ -1570,7 +1591,7 @@ impl BezierAlgebraicChord2 {
         self.validate_policy(policy)?;
         decided!(self.consume_policy(policy), Ok);
         decided!(point.validate_image(policy)?, Ok);
-        let parameter = self.parameter_on_retained_support(point.clone());
+        let parameter = self.parameter_on_retained_support(point.clone())?;
         let start = self.start_parameter();
         let end = self.end_parameter();
         let retained_endpoint = |parameter| {
@@ -1675,7 +1696,7 @@ impl BezierAlgebraicChord2 {
             (std::cmp::Ordering::Equal, _) => retained_endpoint(start),
             (_, std::cmp::Ordering::Equal) => retained_endpoint(end),
             (std::cmp::Ordering::Greater, std::cmp::Ordering::Less) => {
-                Some(self.parameter_at_certified_interior_point(point))
+                Some(self.parameter_at_certified_interior_point(point)?)
             }
             _ => None,
         }))
@@ -1759,7 +1780,7 @@ impl BezierAlgebraicChord2 {
             let before_high = decided!(strictly_before(&point_max, &high_min), Ok);
             if after_low && before_high {
                 return Ok(Classification::Decided(Some(
-                    self.parameter_at_certified_interior_point(point),
+                    self.parameter_at_certified_interior_point(point)?,
                 )));
             }
             let before_low = decided!(strictly_before(&point_max, &low_min), Ok);
@@ -2107,7 +2128,7 @@ impl BezierAlgebraicChord2 {
                 CurvePoint2::from(transverse_end),
                 direction,
                 policy,
-            );
+            )?;
             // `coordinate` is strictly between the endpoint coordinates on
             // the certified injective axis. The positive cardinal transverse
             // extends strictly beyond a conservative box in the other axis,
@@ -3185,8 +3206,8 @@ impl BezierAlgebraicChord2 {
     ) -> CurveResult<Classification<Option<Self>>> {
         self.validate_policy(policy)?;
         decided!(self.consume_policy(policy), Ok);
-        let start_parameter = self.parameter_on_retained_support(start);
-        let end_parameter = self.parameter_on_retained_support(end);
+        let start_parameter = self.parameter_on_retained_support(start)?;
+        let end_parameter = self.parameter_on_retained_support(end)?;
         let order = decided!(
             start_parameter.cmp_by_refinement(&end_parameter, policy)?,
             Ok
@@ -3199,15 +3220,20 @@ impl BezierAlgebraicChord2 {
         if !forward {
             parameter_axis.coordinate_increases = !parameter_axis.coordinate_increases;
         }
-        let certified_unit_tangent = self.data.certified_unit_tangent.as_ref().map(|tangent| {
-            if forward {
-                tangent.clone()
-            } else {
-                Arc::new([-tangent[0].clone(), -tangent[1].clone()])
-            }
-        });
+        let certified_unit_tangent = self
+            .data
+            .certified_unit_tangent
+            .as_ref()
+            .map(|tangent| {
+                if forward {
+                    Ok(tangent.clone())
+                } else {
+                    storage::share([-tangent[0].clone(), -tangent[1].clone()])
+                }
+            })
+            .transpose()?;
         let chord = Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start: start_parameter.point().clone(),
                 end: end_parameter.point().clone(),
                 parameter_axis,
@@ -3223,7 +3249,7 @@ impl BezierAlgebraicChord2 {
                 source: Some(self.clone()),
                 reversed: false,
                 policy: policy.retained_object_policy(),
-            }),
+            })?,
         };
         Ok(Classification::Decided(Some(chord)))
     }
@@ -3245,7 +3271,7 @@ impl BezierAlgebraicChord2 {
         require_projection(start.validate_image(policy)?)?;
         require_projection(end.validate_image(policy)?)?;
         Ok(Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start,
                 end,
                 parameter_axis: self.data.parameter_axis,
@@ -3256,7 +3282,7 @@ impl BezierAlgebraicChord2 {
                 source: Some(self.clone()),
                 reversed: false,
                 policy: policy.retained_object_policy(),
-            }),
+            })?,
         })
     }
 
@@ -3296,7 +3322,7 @@ impl BezierAlgebraicChord2 {
             None
         };
         Ok(crate::policy::decided_after_work(Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start,
                 end,
                 parameter_axis: self.data.parameter_axis,
@@ -3307,7 +3333,7 @@ impl BezierAlgebraicChord2 {
                 source,
                 reversed: self.data.reversed,
                 policy: policy.retained_object_policy(),
-            }),
+            })?,
         }))
     }
 
@@ -3613,17 +3639,17 @@ impl BezierAlgebraicChord2 {
         m01: &Real,
         m10: &Real,
         m11: &Real,
-    ) -> CurveResult<Option<Arc<[Real; 2]>>> {
+    ) -> CurveResult<Option<triomphe::Arc<[Real; 2]>>> {
         let Some((x, y)) = self.certified_unit_tangent() else {
             return Ok(None);
         };
         let transformed_x = m00 * &x + m01 * &y;
         let transformed_y = m10 * x + m11 * y;
         let length = (&transformed_x * &transformed_x + &transformed_y * &transformed_y).sqrt()?;
-        Ok(Some(Arc::new([
+        Ok(Some(storage::share([
             (transformed_x / &length)?,
             (transformed_y / length)?,
-        ])))
+        ])?))
     }
 
     /// Transform the two endpoints of a root support. Reuse a transported
@@ -3683,7 +3709,7 @@ impl BezierAlgebraicChord2 {
             None => decided!(algebraic_chord_parameter_axis(&start, &end, policy)?, Ok),
         };
         Ok(crate::policy::decided_after_work(Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start,
                 end,
                 parameter_axis,
@@ -3694,7 +3720,7 @@ impl BezierAlgebraicChord2 {
                 source: None,
                 reversed: self.data.reversed,
                 policy: policy.retained_object_policy(),
-            }),
+            })?,
         }))
     }
 
@@ -3798,7 +3824,7 @@ impl BezierAlgebraicChord2 {
             self.affine_transformed_unit_tangent(m00, m01, m10, m11)?
         };
         Ok(crate::policy::decided_after_work(Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start,
                 end,
                 parameter_axis,
@@ -3809,12 +3835,14 @@ impl BezierAlgebraicChord2 {
                 source: Some(transformed_support),
                 reversed: self.data.reversed,
                 policy: policy.retained_object_policy(),
-            }),
+            })?,
         }))
     }
 
     /// Apply the similarity's affine entries to this chord. Reuse images of
     /// supporting chords and displaced endpoints from the same immutable map.
+    /// Transport each tangent witness before the image can enter the cache.
+    /// A refused row, contact owner or chord fails the entire image.
     pub(super) fn transform_similarity_cached<'a>(
         &self,
         transform: &'a Similarity2,
@@ -3822,17 +3850,34 @@ impl BezierAlgebraicChord2 {
         cache: &mut BezierAlgebraicCuspSemicircleSimilarityCache2<'a>,
     ) -> CurveResult<Classification<Self>> {
         let (m00, m01, m10, m11, tx, ty) = transform.affine_components();
-        self.transform_affine_with_similarity(
-            m00,
-            m01,
-            m10,
-            m11,
-            tx,
-            ty,
-            Some(transform),
-            Some(cache),
-            policy,
-        )
+        let mut image = decided!(
+            self.transform_affine_with_similarity(
+                m00,
+                m01,
+                m10,
+                m11,
+                tx,
+                ty,
+                Some(transform),
+                Some(cache),
+                policy,
+            )?,
+            Ok
+        );
+        if !self.parallel_tangent_contacts().is_empty() {
+            let contacts = decided!(
+                storage::collect_exact(
+                    self.parallel_tangent_contacts()
+                        .iter()
+                        .map(|contact| contact.transform_similarity(transform)),
+                )?,
+                Ok
+            );
+            image = image.with_parallel_tangent_contacts(
+                BezierParallelLineTangentContact2::share(contacts)?,
+            )?;
+        }
+        Ok(crate::policy::decided_after_work(image))
     }
 
     /// Check the work scope and replay the construction before a
@@ -3847,27 +3892,36 @@ impl BezierAlgebraicChord2 {
         policy.validate_retained_policy(self.data.policy)
     }
 
-    /// Retains construction-time transversality for a newly authored bevel.
-    /// The flags refer to traversal start/end and survive only transformations
-    /// that preserve the same endpoint tangent relationship.
+    /// Detach a shared record before editing evidence. The existing
+    /// chord and all other witnesses survive a refused copy unchanged.
+    fn exclusive_data(&mut self) -> CurveResult<&mut BezierAlgebraicChordData2> {
+        if !self.data.is_unique() {
+            self.data = storage::share((*self.data).clone())?;
+        }
+        Ok(triomphe::Arc::get_mut(&mut self.data).expect("exclusive chord record"))
+    }
+
+    /// Replace the traversal start and end transversality bits. The caller
+    /// proves each set bit against the incident circle. Propagate a refused
+    /// copy when another chord still shares this record.
     pub(crate) fn with_certified_circle_transverse_endpoints(
         mut self,
         endpoints: [bool; 2],
-    ) -> Self {
-        Arc::make_mut(&mut self.data).certified_circle_transverse_endpoints =
+    ) -> CurveResult<Self> {
+        self.exclusive_data()?.certified_circle_transverse_endpoints =
             u8::from(endpoints[0]) | (u8::from(endpoints[1]) << 1);
-        self
+        Ok(self)
     }
 
-    /// Replace the construction's parallel-line tangency witnesses on this
-    /// chord. An empty collection releases any previous contact list.
+    /// Replace the supporting line's tangent witnesses after their incidence
+    /// is proved. Absent evidence clears the list. A refused private
+    /// record interrupts construction without changing any shared chord.
     pub(crate) fn with_parallel_tangent_contacts(
         mut self,
-        contacts: Vec<crate::bezier::BezierParallelLineTangentContact2>,
-    ) -> Self {
-        Arc::make_mut(&mut self.data).parallel_tangent_contacts =
-            (!contacts.is_empty()).then(|| Arc::from(contacts));
-        self
+        contacts: Option<triomphe::Arc<[BezierParallelLineTangentContact2]>>,
+    ) -> CurveResult<Self> {
+        self.exclusive_data()?.parallel_tangent_contacts = contacts;
+        Ok(self)
     }
 
     /// Borrow recorded parallel-line contacts for transport and incidence.
@@ -5469,9 +5523,9 @@ impl BezierAlgebraicChord2 {
             // preserve this finite interval: a clipped or extended descendant
             // need not have the same endpoints as its retained support.
             return self
-                .reversed()
+                .reversed()?
                 .parallel_left_retained(-distance, policy)
-                .map(|parallel| parallel.reversed());
+                .and_then(|parallel| parallel.reversed());
         }
         let (source, distance, translation_x, translation_y) = match (self.start(), self.end()) {
             (
@@ -5483,7 +5537,7 @@ impl BezierAlgebraicChord2 {
             {
                 if start.at_end {
                     (
-                        start.data.source.reversed(),
+                        start.data.source.reversed()?,
                         &distance - &start.data.distance,
                         start.data.translation_x.clone(),
                         start.data.translation_y.clone(),
@@ -5507,7 +5561,7 @@ impl BezierAlgebraicChord2 {
             policy,
         );
         Ok(Self {
-            data: Arc::new(BezierAlgebraicChordData2 {
+            data: storage::share(BezierAlgebraicChordData2 {
                 start: CurvePoint2::from(start),
                 end: CurvePoint2::from(end),
                 parameter_axis: self.data.parameter_axis,
@@ -5518,7 +5572,7 @@ impl BezierAlgebraicChord2 {
                 source: None,
                 reversed: false,
                 policy: policy.retained_object_policy(),
-            }),
+            })?,
         })
     }
 }

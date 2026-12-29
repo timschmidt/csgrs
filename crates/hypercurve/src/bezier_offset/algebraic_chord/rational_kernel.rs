@@ -97,7 +97,7 @@ impl BezierAlgebraicChord2 {
                 self.data.source.is_some(),
             );
         }
-        let retained_tangent_line = if Arc::ptr_eq(&self.data, &support.data) {
+        let retained_tangent_line = if triomphe::Arc::ptr_eq(&self.data, &support.data) {
             None
         } else {
             match (support.start(), support.end()) {
@@ -111,17 +111,18 @@ impl BezierAlgebraicChord2 {
                 _ => None,
             }
         };
-        let retained_frame =
-            if Arc::ptr_eq(&self.data, &support.data) || retained_tangent_line.is_some() {
-                None
-            } else {
-                decided!(
-                    optional_support_evidence(
-                        support.recursive_projective_endpoints_with_direction(policy)
-                    )?,
-                    Ok
-                )
-            };
+        let retained_frame = if triomphe::Arc::ptr_eq(&self.data, &support.data)
+            || retained_tangent_line.is_some()
+        {
+            None
+        } else {
+            decided!(
+                optional_support_evidence(
+                    support.recursive_projective_endpoints_with_direction(policy)
+                )?,
+                Ok
+            )
+        };
         let (
             support_line,
             support_anchor,
@@ -980,7 +981,7 @@ impl BezierAlgebraicChord2 {
                 BezierRecursiveChordContactLocation2::Start => self.start_parameter(),
                 BezierRecursiveChordContactLocation2::End => self.end_parameter(),
                 BezierRecursiveChordContactLocation2::Interior => {
-                    self.parameter_at_certified_interior_point(point_evidence.clone())
+                    self.parameter_at_certified_interior_point(point_evidence.clone())?
                 }
             };
             contacts.push(BezierAlgebraicChordRationalContact2 {

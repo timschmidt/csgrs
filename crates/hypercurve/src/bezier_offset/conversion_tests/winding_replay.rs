@@ -22,6 +22,7 @@ fn east(qualified: bool) -> BezierAlgebraicChord2 {
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
         )
+        .unwrap()
     })
     .into_unverified()
 }
@@ -107,7 +108,7 @@ fn selected_crossing() {
     let policy = CurveContext::APPROXIMATE_512;
     let origin = image(0);
     let query = decided_ok(origin.predicate_evaluator(&policy));
-    for (line, expected) in [(&chord, -1), (&chord.reversed(), 1)] {
+    for (line, expected) in [(&chord, -1), (&chord.reversed().unwrap(), 1)] {
         assert_eq!(
             qualified_replay(|| line.algebraic_forward_ray_winding_delta(
                 &query,
@@ -224,7 +225,9 @@ fn foreign_support() {
         pt!(3, 0).into(),
         &CurveContext::STRICT,
     ));
-    let parameter = other.parameter_at_certified_interior_point(pt!(0, 0).into());
+    let parameter = other
+        .parameter_at_certified_interior_point(pt!(0, 0).into())
+        .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         assert_eq!(
             decided_ok(target.forward_ray_winding_delta(
@@ -254,7 +257,9 @@ fn foreign_support() {
 #[test]
 fn foreign_policy() {
     let target = horizontal(-2, 2);
-    let parameter = qualified_horizontal().parameter_at_certified_interior_point(pt!(0, 1).into());
+    let parameter = qualified_horizontal()
+        .parameter_at_certified_interior_point(pt!(0, 1).into())
+        .unwrap();
     let query = |policy| {
         target.forward_ray_winding_delta_skipping_origin(
             &pt!(0, 1),
@@ -279,7 +284,9 @@ fn foreign_policy() {
 #[test]
 fn origin_denial() {
     let chord = horizontal(-3, 3);
-    let parameter = chord.parameter_at_certified_interior_point(pt!(0, 1).into());
+    let parameter = chord
+        .parameter_at_certified_interior_point(pt!(0, 1).into())
+        .unwrap();
     let query = || {
         chord.forward_ray_winding_delta_skipping_origin(
             &pt!(1, 1),
@@ -355,8 +362,9 @@ fn fallback_separation() {
 fn reclip_contact() {
     let base = horizontal(-3, 3);
     for x in [0, 2] {
-        let parameter =
-            base.parameter_at_certified_interior_point(Point2::from_values(x, 1).into());
+        let parameter = base
+            .parameter_at_certified_interior_point(Point2::from_values(x, 1).into())
+            .unwrap();
         let target = horizontal(-1, 1);
         let result = target.forward_ray_winding_delta_skipping_origin(
             &Point2::from_values(x, 1),
@@ -393,8 +401,8 @@ fn shared_vertex() {
         for (line, expected) in [
             (&left, -1),
             (&right, 0),
-            (&left.reversed(), 1),
-            (&right.reversed(), 0),
+            (&left.reversed().unwrap(), 1),
+            (&right.reversed().unwrap(), 0),
         ] {
             assert_eq!(
                 decided_ok(line.algebraic_forward_ray_winding_delta(

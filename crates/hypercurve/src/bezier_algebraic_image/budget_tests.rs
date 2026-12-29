@@ -57,7 +57,8 @@ fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retrie
             pt!(1, 0).into(),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let circle = crate::test_support::decided_ok(
             BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
                 source.clone().into(),

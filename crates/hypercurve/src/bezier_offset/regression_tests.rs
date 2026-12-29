@@ -2850,7 +2850,8 @@ fn collinear_chords_on_distinct_parameter_axes_compare_traversal_exactly() {
         Axis2::Y,
         true,
         &policy,
-    );
+    )
+    .unwrap();
     // The same support traversed toward +x (and -y).
     let opposite = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
         point(-4, 6),
@@ -2858,7 +2859,8 @@ fn collinear_chords_on_distinct_parameter_axes_compare_traversal_exactly() {
         Axis2::X,
         true,
         &policy,
-    );
+    )
+    .unwrap();
     // The same support traversed toward -x (and +y).
     let along = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
         point(2, -3),
@@ -2866,7 +2868,8 @@ fn collinear_chords_on_distinct_parameter_axes_compare_traversal_exactly() {
         Axis2::X,
         false,
         &policy,
-    );
+    )
+    .unwrap();
     let reversed = |first: &BezierAlgebraicChord2, second: &BezierAlgebraicChord2| match first
         .collinear_traversal_reversed(second, &policy)
         .unwrap()

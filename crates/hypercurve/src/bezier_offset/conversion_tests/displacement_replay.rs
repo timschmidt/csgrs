@@ -19,7 +19,8 @@ fn horizontal_offset(
         pt!(3, 0).into(),
         BezierAlgebraicChordAxisDirection2::PositiveX,
         &CurveContext::STRICT,
-    );
+    )
+    .unwrap();
     let policy = CurveContext::APPROXIMATE_512;
     evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         if qualified {
@@ -269,7 +270,7 @@ fn displacement_keeps_trimmed_origin() {
                 let distance = Real::from(2).sqrt().unwrap();
                 let (a, b) = BezierAlgebraicChordParallelPoint2::new_pair(
                     if reversed {
-                        suffix.reversed()
+                        suffix.reversed().unwrap()
                     } else {
                         suffix.clone()
                     },

@@ -40,7 +40,7 @@ fn homogeneous_scale() {
         for (y, forward, reverse) in [(2, Left, Right), (0, Right, Left), (1, On, On)] {
             let point = signed_point(scale, y);
             for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-                for (support, side) in [(&line, forward), (&line.reversed(), reverse)] {
+                for (support, side) in [(&line, forward), (&line.reversed().unwrap(), reverse)] {
                     assert_eq!(
                         support
                             .recursive_support_line_oriented_side(&point, &policy)
@@ -176,7 +176,7 @@ fn compact_cross() {
         for (first, second, expected) in [
             (&a, &b, RealSign::Positive),
             (&b, &a, RealSign::Negative),
-            (&a.reversed(), &b, RealSign::Negative),
+            (&a.reversed().unwrap(), &b, RealSign::Negative),
         ] {
             check_optional_contact(
                 || {
@@ -443,13 +443,14 @@ fn generated_crossing_scale() {
         Axis2::Y,
         false,
         &CurveContext::STRICT,
-    );
+    )
+    .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for (first, second, sign) in [
             (&a, &b, RealSign::Negative),
             (&b, &a, RealSign::Positive),
-            (&a.reversed(), &b, RealSign::Positive),
-            (&b.reversed(), &a, RealSign::Negative),
+            (&a.reversed().unwrap(), &b, RealSign::Positive),
+            (&b.reversed().unwrap(), &a, RealSign::Negative),
         ] {
             let BezierAlgebraicChordPairIntersection2::Contact(contact) =
                 decided_ok(first.chord_intersections(second, &policy))
@@ -473,7 +474,7 @@ fn generated_crossing_scale() {
 fn positive_frame() {
     let (_, chord) = signed_crossing();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        for support in [&chord, &chord.reversed()] {
+        for support in [&chord, &chord.reversed().unwrap()] {
             let points = decided_ok(support.recursive_projective_endpoints(&policy)).unwrap();
             for p in points {
                 assert_eq!(
@@ -608,11 +609,15 @@ fn center_frame() {
             BezierAlgebraicChordAxisDirection2::PositiveY,
             &policy,
         )
+        .unwrap()
     })
     .into_unverified();
     for (line, expected) in [
         (&chord, [Some(pt!(0, 0)), Some(pt!(0, 1))]),
-        (&chord.reversed(), [Some(pt!(0, 1)), Some(pt!(0, 0))]),
+        (
+            &chord.reversed().unwrap(),
+            [Some(pt!(0, 1)), Some(pt!(0, 0))],
+        ),
     ] {
         check_optional_contact(
             || {
@@ -731,7 +736,7 @@ fn missing_clip() {
 #[test]
 fn tangent_setback() {
     let a = qualified_horizontal();
-    for (line, x) in [(&a, 2), (&a.reversed(), -2)] {
+    for (line, x) in [(&a, 2), (&a.reversed().unwrap(), -2)] {
         let point = qualified_replay(|| {
             line.endpoint_at_signed_tangent_distance(
                 true,
@@ -761,7 +766,10 @@ fn check_arch_contacts(range: CurveParameterRange2, path: (&str, &str)) {
             .unwrap();
             for (chord, signs) in [
                 (forward.clone(), [RealSign::Positive, RealSign::Negative]),
-                (forward.reversed(), [RealSign::Negative, RealSign::Positive]),
+                (
+                    forward.reversed().unwrap(),
+                    [RealSign::Negative, RealSign::Positive],
+                ),
             ] {
                 let query = || chord.rational_intersections(&source, &range, None, &policy);
                 let refused = crate::storage::refuse_workspace_for::<
@@ -944,7 +952,10 @@ fn chord_parallel_replay_storage() {
         let parallel = vertical_source().parallel_left(Real::one()).unwrap();
         for (chord, expected) in [
             (horizontal(-3, 3), Some(RealSign::Positive)),
-            (horizontal(-3, 3).reversed(), Some(RealSign::Negative)),
+            (
+                horizontal(-3, 3).reversed().unwrap(),
+                Some(RealSign::Negative),
+            ),
             (horizontal(0, 3), None),
         ] {
             let query = || chord.parallel_intersections(&parallel, &policy);
@@ -1016,7 +1027,7 @@ fn chord_parallel_clipping_retains_the_later_root() {
         let chord = horizontal(0, 3);
         for (chord, sign) in [
             (&chord, RealSign::Negative),
-            (&chord.reversed(), RealSign::Positive),
+            (&chord.reversed().unwrap(), RealSign::Positive),
         ] {
             let query = || chord.parallel_intersections(&arch, &policy);
             #[cfg(feature = "dispatch-trace")]

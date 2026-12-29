@@ -1223,7 +1223,9 @@ impl FilletOffsetCarrier2<'_, '_> {
                         .or(signed_radius_sign);
                     let anchor = match source_direction {
                         Some(RealSign::Positive) => anchor,
-                        Some(RealSign::Negative) => anchor.reversed(),
+                        Some(RealSign::Negative) => anchor.reversed().map_err(|cause| {
+                            ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                        })?,
                         Some(RealSign::Zero) => {
                             return Err(ExactCurveError::invalid(
                                 CurveOperation2::Fillet,
@@ -4902,7 +4904,9 @@ pub(super) fn fillet_offset_centers(
 
             let canonical_chord;
             let (intersection_chord, chord_tangent_reversed) = if chord_support.is_reversed() {
-                canonical_chord = chord_support.reversed();
+                canonical_chord = chord_support.reversed().map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Fillet, chord_family, cause)
+                })?;
                 (&canonical_chord, true)
             } else {
                 (chord_support, false)

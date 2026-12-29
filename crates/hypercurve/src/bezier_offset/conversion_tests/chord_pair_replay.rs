@@ -16,13 +16,15 @@ pub(super) fn crossing(h: i32, reversed: bool, qualified: bool) -> BezierAlgebra
         Point2::from_values(3, h).into(),
         BezierAlgebraicChordAxisDirection2::PositiveX,
         &CurveContext::STRICT,
-    );
+    )
+    .unwrap();
     let vertical = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
         pt!(0, -3).into(),
         pt!(0, 3).into(),
         BezierAlgebraicChordAxisDirection2::PositiveY,
         &CurveContext::STRICT,
-    );
+    )
+    .unwrap();
     let policy = CurveContext::APPROXIMATE_512;
     evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         if qualified {
@@ -30,7 +32,7 @@ pub(super) fn crossing(h: i32, reversed: bool, qualified: bool) -> BezierAlgebra
         }
         BezierAlgebraicChordPairPoint2::new_with_anchor_orders(
             if reversed {
-                horizontal.reversed()
+                horizontal.reversed().unwrap()
             } else {
                 horizontal
             },
@@ -60,6 +62,7 @@ fn query_at(h: i32) -> BezierAlgebraicChord2 {
         BezierAlgebraicChordAxisDirection2::PositiveX,
         &CurveContext::STRICT,
     )
+    .unwrap()
 }
 
 /// A nested endpoint classified against the root of a reversed
@@ -71,7 +74,8 @@ fn nested_endpoint_keeps_support_orientation() {
             let origin = crossing(0, reversed, false);
             for (h, forward, backward) in [(1, Right, Left), (-1, Left, Right)] {
                 let query = query_at(h);
-                for (line, expected) in [(&query, forward), (&query.reversed(), backward)] {
+                for (line, expected) in [(&query, forward), (&query.reversed().unwrap(), backward)]
+                {
                     let (side, signs) = origin
                         .endpoint_incidence_oriented_side_to_chord(line, &policy)
                         .unwrap()
@@ -95,7 +99,7 @@ fn nested_support_side_at_origin() {
             Right
         );
         assert_eq!(
-            decided_ok(origin.oriented_side_to_chord(&query.reversed(), &policy)),
+            decided_ok(origin.oriented_side_to_chord(&query.reversed().unwrap(), &policy)),
             Left
         );
     }
@@ -209,7 +213,7 @@ fn pair_common_order_replays_selection() {
 fn pair_anchor_order_replays_selection() {
     let pair = crossing(1, false, true);
     let owner = &pair.data.first;
-    for (chord, expected) in [(owner, Greater), (&owner.reversed(), Less)] {
+    for (chord, expected) in [(owner, Greater), (&owner.reversed().unwrap(), Less)] {
         assert_eq!(
             qualified_replay(|| pair.cmp_on_chord_to_evidence(
                 chord,
@@ -293,6 +297,7 @@ pub(super) fn qualified_horizontal() -> BezierAlgebraicChord2 {
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
         )
+        .unwrap()
     })
     .into_unverified()
 }
@@ -404,7 +409,9 @@ fn pair_parallel_visit_replays_selection() {
 fn pair_interior_tag_replays_selection() {
     let pair = crossing(1, false, true);
     let line = &pair.data.first;
-    let cut = line.parameter_at_certified_interior_point(pair.clone().into());
+    let cut = line
+        .parameter_at_certified_interior_point(pair.clone().into())
+        .unwrap();
     let policy = CurveContext::APPROXIMATE_512;
     for (end, order) in [
         (line.start_parameter(), Greater),
@@ -602,7 +609,8 @@ fn pair_refinement_preserves_exhaustion() {
                 pt!(1, 2).into(),
                 BezierAlgebraicChordAxisDirection2::PositiveY,
                 &policy,
-            );
+            )
+            .unwrap();
             let left = BezierAlgebraicChordPairPoint2::new(
                 second.clone(),
                 vertical,
@@ -659,7 +667,8 @@ fn descending_secant(policy: &CurveContext) -> (BezierAlgebraicChord2, [CurvePoi
         Axis2::X,
         true,
         policy,
-    );
+    )
+    .unwrap();
     let BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
         contacts,
         parameter_map,
@@ -703,12 +712,15 @@ fn oblique_cut_traversal_follows_the_attached_support() {
             assert!(piece.shares_retained_support(&base));
             assert_eq!(piece.retained_support_orientation_is_reversed(), reversed);
             assert_eq!(
-                piece.reversed().retained_support_orientation_is_reversed(),
+                piece
+                    .reversed()
+                    .unwrap()
+                    .retained_support_orientation_is_reversed(),
                 !reversed
             );
             assert_eq!(piece.shared_tangent_orientation(&base), Some(reversed));
             assert_eq!(
-                piece.shared_tangent_orientation(&base.reversed()),
+                piece.shared_tangent_orientation(&base.reversed().unwrap()),
                 Some(!reversed)
             );
         }
@@ -726,7 +738,7 @@ fn oblique_cut_tangent_dot_preserves_traversal() {
         );
         for (line, expected) in [
             (&piece, RealSign::Positive),
-            (&piece.reversed(), RealSign::Negative),
+            (&piece.reversed().unwrap(), RealSign::Negative),
         ] {
             assert_eq!(decided_ok(line.tangent_dot_sign(&base, &policy)), expected);
             assert_eq!(decided_ok(base.tangent_dot_sign(line, &policy)), expected);

@@ -446,7 +446,7 @@ pub(super) fn append_exact_algebraic_line_join(
                     to.clone(),
                     direction,
                     policy,
-                )
+                )?
             } else if let Some((axis, coordinate_increases)) = certified_parameter_axis {
                 crate::BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
                     from.clone(),
@@ -454,7 +454,7 @@ pub(super) fn append_exact_algebraic_line_join(
                     axis,
                     coordinate_increases,
                     policy,
-                )
+                )?
             } else {
                 let chord = if certified_distinct {
                     crate::BezierAlgebraicChord2::try_new_from_certified_distinct_endpoints(
@@ -467,8 +467,9 @@ pub(super) fn append_exact_algebraic_line_join(
                 };
                 decided!(chord, Ok)
             };
-            let chord = chord
-                .with_certified_circle_transverse_endpoints(certified_circle_transverse_endpoints);
+            let chord = chord.with_certified_circle_transverse_endpoints(
+                certified_circle_transverse_endpoints,
+            )?;
             decided!(crate::policy::decided_after_work(()), Ok);
             Ok(storage::push(fragments, retained_chord_fragment(chord)))
         }

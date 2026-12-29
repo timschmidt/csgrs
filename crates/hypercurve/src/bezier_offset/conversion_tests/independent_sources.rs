@@ -75,7 +75,7 @@ fn independent_source_chord_replays_cubic_contact() {
                         BezierParameter2::Exact(r!(1)).into(),
                     )
                     .unwrap();
-                    let line = chord.reversed();
+                    let line = chord.reversed().unwrap();
                     let visits = decided_ok(
                         line.parallel_intersections_on_regular_range(&parallel, &range, &policy),
                     );
@@ -146,7 +146,10 @@ fn independent_source_chord_replays_cubic_contact() {
                         ))
                     });
                 }
-                for (line, expected) in [(chord.clone(), forward), (chord.reversed(), reversed)] {
+                for (line, expected) in [
+                    (chord.clone(), forward),
+                    (chord.reversed().unwrap(), reversed),
+                ] {
                     let outcome = crate::policy::resolve_certified_value(&policy, |attempt| {
                         point
                             .retained_parameter_oriented_side_to_chord(&line, attempt)

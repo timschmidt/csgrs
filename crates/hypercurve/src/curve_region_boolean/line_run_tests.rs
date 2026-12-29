@@ -601,3 +601,63 @@ fn retained_line_carrier_storage_retry() {
         }
     }
 }
+
+/// Conversion to an axis chart must carry the exact parallel contact,
+/// including its parameter and orientation, through the Boolean carrier.
+#[test]
+fn axis_chord_retains_parallel_contact() {
+    use crate::bezier::BezierParallelLineTangentContact2 as Contact;
+    use crate::{BezierEndpoint, LineSeg2};
+    let p = Point2::from_values;
+    let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1));
+    let parallel = source.parallel_left(Real::zero()).unwrap();
+    let contact = Contact::new(parallel, Real::zero(), BezierEndpoint::Start, false);
+    let q = QuadraticBezier2::from_line_and_contacts(
+        LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap(),
+        [contact.clone()],
+    )
+    .unwrap();
+    let fragment = BezierSplitFragment2::Materialized {
+        start: BezierParameter2::Exact(Real::zero()),
+        end: BezierParameter2::Exact(Real::one()),
+        curve: BezierSubcurve2::Quadratic(q),
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for operation in [CurveOperation2::Boolean, CurveOperation2::Classification] {
+            let build = || {
+                build_region_carrier(
+                    operation,
+                    &fragment,
+                    CurveRegionBooleanOperand2::First,
+                    0,
+                    0,
+                    true,
+                    &policy,
+                )
+            };
+            crate::test_support::assert_storage_blocker(
+                crate::bezier_offset::refuse_chord(0, build),
+                operation,
+            );
+            let carrier = build().unwrap();
+            let CurveSupport2::Line(chord) = carrier.geometry else {
+                panic!("missing axis chord")
+            };
+            let BezierSplitFragment2::Materialized {
+                curve: BezierSubcurve2::Quadratic(curve),
+                ..
+            } = &fragment
+            else {
+                unreachable!()
+            };
+            assert!(std::ptr::eq(
+                curve.retained_parallel_line_tangent_contacts(),
+                chord.parallel_tangent_contacts()
+            ));
+            assert_eq!(
+                chord.parallel_tangent_contacts(),
+                std::slice::from_ref(&contact)
+            );
+        }
+    }
+}

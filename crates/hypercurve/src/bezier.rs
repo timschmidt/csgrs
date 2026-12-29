@@ -123,12 +123,7 @@ impl ExactQuadraticLineImage2 {
             IntoIter: ExactSizeIterator,
         >,
     ) -> CurveResult<Arc<Self>> {
-        let contacts = contacts.into_iter();
-        let parallel_tangent_contacts = if contacts.len() == 0 {
-            None
-        } else {
-            Some(storage::require_slots(storage::share_slice(contacts))?)
-        };
+        let parallel_tangent_contacts = BezierParallelLineTangentContact2::share(contacts)?;
         storage::share(Self {
             line,
             parallel_tangent_contacts,
@@ -156,6 +151,18 @@ pub(crate) struct BezierParallelLineTangentContact2 {
 }
 
 impl BezierParallelLineTangentContact2 {
+    /// Share the ordered contacts of a chord or promoted line. Empty input
+    /// needs no owner. A refused slice or interrupted work publishes no prefix.
+    pub(crate) fn share(
+        contacts: impl IntoIterator<Item = Self, IntoIter: ExactSizeIterator>,
+    ) -> CurveResult<Option<Arc<[Self]>>> {
+        let contacts = contacts.into_iter();
+        if contacts.len() == 0 {
+            return Ok(None);
+        }
+        storage::require_slots(storage::share_slice(contacts)).map(Some)
+    }
+
     /// Record a caller-proved contact. No tangency predicate is rerun.
     pub(crate) fn new(
         parallel: crate::BezierParallel2,
@@ -386,10 +393,17 @@ impl QuadraticBezier2 {
     pub(crate) fn retained_parallel_line_tangent_contacts(
         &self,
     ) -> &[BezierParallelLineTangentContact2] {
+        self.shared_line_contacts()
+            .map_or(&[], |contacts| &**contacts)
+    }
+
+    /// Borrow the immutable witness owner for a change of storage chart
+    /// that preserves both line endpoints and traversal.
+    pub(crate) fn shared_line_contacts(&self) -> Option<&Arc<[BezierParallelLineTangentContact2]>> {
         self.exact_line_image
-            .as_deref()
-            .and_then(|evidence| evidence.parallel_tangent_contacts.as_deref())
-            .unwrap_or_default()
+            .as_ref()?
+            .parallel_tangent_contacts
+            .as_ref()
     }
 
     /// Reverse controls, directed support and endpoint incidences. A
@@ -402,17 +416,11 @@ impl QuadraticBezier2 {
                 self.start.clone(),
             ));
         };
-        let contacts = evidence
-            .parallel_tangent_contacts
-            .as_ref()
-            .map(|contacts| {
-                storage::require_slots(storage::share_slice(
-                    contacts
-                        .iter()
-                        .map(BezierParallelLineTangentContact2::reversed),
-                ))
-            })
-            .transpose()?;
+        let contacts = BezierParallelLineTangentContact2::share(
+            self.retained_parallel_line_tangent_contacts()
+                .iter()
+                .map(BezierParallelLineTangentContact2::reversed),
+        )?;
         // Reverse the retained image itself: rebuilding it from the swapped
         // endpoints would drop its exact support and offset provenance, and a
         // fragment cut at algebraic points would then test parallelism

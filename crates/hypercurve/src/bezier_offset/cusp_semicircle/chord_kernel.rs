@@ -5044,7 +5044,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     match contact.chord_location {
                         Location::Start => chord.start_parameter(),
                         Location::End => chord.end_parameter(),
-                        Location::Interior => chord.parameter_at_certified_interior_point(point),
+                        Location::Interior => chord.parameter_at_certified_interior_point(point)?,
                     }
                 } else {
                     match chord.parameter_at_certified_point(point, policy)? {
@@ -6089,7 +6089,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     Some(std::cmp::Ordering::Equal) => chord.start_parameter(),
                     Some(_) => match compare_reals(&line_parameter, &one, policy) {
                         Some(std::cmp::Ordering::Equal) => chord.end_parameter(),
-                        Some(_) => chord.parameter_at_certified_interior_point(point.clone()),
+                        Some(_) => chord.parameter_at_certified_interior_point(point.clone())?,
                         None => {
                             return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
                         }
@@ -7142,11 +7142,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                     if finite_chord_domain {
                         // The exact finite-domain kernel has already proved
                         // incidence and both strict boundary inequalities.
-                        chord.parameter_at_certified_interior_point(point.clone())
+                        chord.parameter_at_certified_interior_point(point.clone())?
                     } else {
                         // A complete-support solve intentionally admits both
                         // exterior rays; retain no finite placement claim.
-                        chord.parameter_on_retained_support(point.clone())
+                        chord.parameter_on_retained_support(point.clone())?
                     }
                 }
             };
@@ -7892,7 +7892,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             && self
                 .selected_frame_parameter()
                 .is_some_and(|parameter| parameter.scalar().is_none());
-        if !prefer_authored_exact_line && !Arc::ptr_eq(&retained_support.data, &chord.data) {
+        if !prefer_authored_exact_line
+            && !triomphe::Arc::ptr_eq(&retained_support.data, &chord.data)
+        {
             match self.chord_intersections_in_domain(retained_support, false, policy)? {
                 Classification::Decided(intersections) => {
                     #[cfg(feature = "dispatch-trace")]
@@ -8117,7 +8119,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             && certified_support_line.is_none()
             && self.data.frame.rational().is_some()
             && let Some((ancestor, descendant_reversed)) = chord.retained_normal_offset_ancestor()
-            && !Arc::ptr_eq(&ancestor.data, &chord.data)
+            && !triomphe::Arc::ptr_eq(&ancestor.data, &chord.data)
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(

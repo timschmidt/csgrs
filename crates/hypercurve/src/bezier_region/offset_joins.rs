@@ -2311,16 +2311,14 @@ pub(super) fn append_retained_support_miter_join(
                 }
             }
         }
-        let previous_contacts: Vec<_> =
-            exact_offset_parallel_line_tangent_contact(previous, false, BezierEndpoint::Start)
-                .into_iter()
-                .collect();
+        let previous_contact =
+            exact_offset_parallel_line_tangent_contact(previous, false, BezierEndpoint::Start);
         let previous_leg = match append_retained_support_miter_leg(
             fragments,
             &previous_support,
             previous.offset_end.clone(),
             miter.clone(),
-            previous_contacts,
+            previous_contact,
             policy,
         ) {
             Ok(classification) => classification,
@@ -2346,16 +2344,14 @@ pub(super) fn append_retained_support_miter_join(
                 return Ok(Classification::Uncertain(reason));
             }
         }
-        let next_contacts: Vec<_> =
-            exact_offset_parallel_line_tangent_contact(next, true, BezierEndpoint::End)
-                .into_iter()
-                .collect();
+        let next_contact =
+            exact_offset_parallel_line_tangent_contact(next, true, BezierEndpoint::End);
         let next_leg = match append_retained_support_miter_leg(
             fragments,
             &next_support,
             miter,
             next.offset_start.clone(),
-            next_contacts,
+            next_contact,
             policy,
         ) {
             Ok(classification) => classification,
@@ -2382,21 +2378,23 @@ pub(super) fn append_retained_support_miter_join(
 }
 
 /// Order certified points on the infinite support, allowing extension past
-/// the witness segment. Only a nonempty oriented leg takes the contact list.
-/// An equal pair emits nothing and an uncertain comparison blocks the join.
+/// the witness segment. Only a nonempty oriented leg takes the contact.
+/// An equal pair emits nothing. Refused evidence or output storage and
+/// an uncertain comparison leave the prefix unchanged.
 pub(super) fn append_retained_support_miter_leg(
     fragments: &mut Vec<BezierSplitFragment2>,
     support: &crate::BezierAlgebraicChord2,
     from: CurvePoint2,
     to: CurvePoint2,
-    parallel_tangent_contacts: Vec<BezierParallelLineTangentContact2>,
+    contact: Option<BezierParallelLineTangentContact2>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<()>> {
     match support.chord_between_certified_support_points(from, to, policy)? {
         Classification::Decided(Some(chord)) => {
-            let chord = chord.with_parallel_tangent_contacts(parallel_tangent_contacts);
-            fragments.push(retained_chord_fragment(chord));
-            Ok(Classification::Decided(()))
+            let chord = chord.with_parallel_tangent_contacts(
+                BezierParallelLineTangentContact2::share(contact)?,
+            )?;
+            Ok(storage::push(fragments, retained_chord_fragment(chord)))
         }
         Classification::Decided(None) => Ok(Classification::Decided(())),
         Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),

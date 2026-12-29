@@ -7983,7 +7983,8 @@ mod tests {
                 corner,
                 crate::bezier_offset::BezierAlgebraicChordAxisDirection2::PositiveY,
                 &policy,
-            );
+            )
+            .unwrap();
             let half = r!(1 / 2);
             let selected_coordinate = half.sqrt().unwrap();
             let arc_start = Point2::new(selected_coordinate.clone(), selected_coordinate.clone());
@@ -8014,7 +8015,7 @@ mod tests {
             assert!(closing.certified_unit_tangent().is_none());
 
             for reversed in [false, true] {
-                let constraint_reversed_closing = closing.reversed();
+                let constraint_reversed_closing = closing.reversed().unwrap();
                 let constraint_reversed_arc = arc.reversed().unwrap();
                 let solve = |mode| {
                     if reversed {

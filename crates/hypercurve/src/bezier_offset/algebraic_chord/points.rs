@@ -1644,7 +1644,7 @@ impl BezierAlgebraicChordPairPoint2 {
         // opposite-product case exactly; only equal-signed products require
         // the magnitude-bearing determinant below.
         let retained = chord.retained_support();
-        if !Arc::ptr_eq(&chord.data, &retained.data)
+        if !triomphe::Arc::ptr_eq(&chord.data, &retained.data)
             && let Some((Some(mut side), _)) =
                 self.endpoint_incidence_oriented_side_to_chord(retained, policy)?
         {

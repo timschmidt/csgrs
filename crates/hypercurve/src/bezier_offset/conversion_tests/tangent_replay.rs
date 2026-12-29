@@ -11,6 +11,7 @@ fn north() -> BezierAlgebraicChord2 {
         BezierAlgebraicChordAxisDirection2::PositiveY,
         &CurveContext::STRICT,
     )
+    .unwrap()
 }
 
 /// Swapping east and north reverses the turn but preserves qualification.
@@ -82,7 +83,10 @@ fn shared_authority() {
     let x = qualified_horizontal();
     assert_eq!(
         qualified_replay(|| x
-            .tangent_cross_sign_with_shared_endpoint(&x.reversed(), &CurveContext::APPROXIMATE_512)
+            .tangent_cross_sign_with_shared_endpoint(
+                &x.reversed().unwrap(),
+                &CurveContext::APPROXIMATE_512
+            )
             .unwrap()),
         RealSign::Zero
     );

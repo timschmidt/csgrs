@@ -23,7 +23,8 @@ fn scalar_circle(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
         pt!(1, 0).into(),
         BezierAlgebraicChordAxisDirection2::PositiveX,
         policy,
-    );
+    )
+    .unwrap();
     decided_ok(
         BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
             pt!(3, -2).into(),
@@ -257,7 +258,8 @@ fn disjoint_circle_queries_preserve_refusal() {
             pt!(2, 8).into(),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let parallel = QuadraticBezier2::new(pt!(0, 8), pt!(1, 8), pt!(2, 8))
             .parallel_left(Real::zero())
             .unwrap();
@@ -301,7 +303,8 @@ fn disjoint_circle_queries_keep_qualification() {
         pt!(2, 8).into(),
         BezierAlgebraicChordAxisDirection2::PositiveX,
         &policy,
-    );
+    )
+    .unwrap();
     let parallel = QuadraticBezier2::new(pt!(0, 8), pt!(1, 8), pt!(2, 8))
         .parallel_left(Real::zero())
         .unwrap();

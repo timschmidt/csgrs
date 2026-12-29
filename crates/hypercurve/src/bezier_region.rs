@@ -7086,16 +7086,7 @@ fn transform_retained_region_fragment<'a>(
             }
             .map_err(affine_region_error)?
             {
-                Classification::Decided(mut transformed) => {
-                    if let Some(similarity) = similarity {
-                        let contacts = chord
-                            .parallel_tangent_contacts()
-                            .iter()
-                            .map(|contact| contact.transform_similarity(similarity))
-                            .collect::<CurveResult<Vec<_>>>()
-                            .map_err(affine_region_error)?;
-                        transformed = transformed.with_parallel_tangent_contacts(contacts);
-                    }
+                Classification::Decided(transformed) => {
                     Ok(BezierSplitFragment2::AlgebraicChord(transformed))
                 }
                 Classification::Uncertain(reason) => Err(ExactCurveError::blocked(

@@ -238,6 +238,7 @@ fn shared_endpoint_replays_branch_policy() {
             BezierAlgebraicChordAxisDirection2::PositiveY,
             &policy,
         )
+        .unwrap()
     })
     .into_unverified();
     assert_eq!(
@@ -453,13 +454,15 @@ fn axis_clip_replays_pair_policy() {
         pt!(0, 2).into(),
         direction,
         &strict,
-    );
+    )
+    .unwrap();
     let horizontal = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
         pt!(-2, 0).into(),
         pt!(2, 0).into(),
         BezierAlgebraicChordAxisDirection2::PositiveX,
         &strict,
-    );
+    )
+    .unwrap();
     let endpoint = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();
         CurvePoint2::from(BezierAlgebraicChordPairPoint2::new(
@@ -532,7 +535,7 @@ fn finite_line_contact_keeps_its_own_recursive_parameter() {
             .unwrap();
         for (finite, polynomial) in [
             (line.clone(), [r!(-1), r!(2), r!(1)]),
-            (line.reversed(), [r!(2), r!(-4), r!(1)]),
+            (line.reversed().unwrap(), [r!(2), r!(-4), r!(1)]),
         ] {
             let solve = || circle.chord_intersections_prefer_exact_line(&finite, true, &policy);
             after_denial(|| {

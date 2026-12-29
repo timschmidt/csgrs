@@ -1196,7 +1196,7 @@ fn isolated_circle_endpoint_contacts_retain_transverse_signs() {
             for fragment in [fragment.clone(), fragment.reversed()] {
                 for reversed_chord in [false, true] {
                     let chord = if reversed_chord {
-                        chord.reversed()
+                        chord.reversed().unwrap()
                     } else {
                         chord.clone()
                     };
@@ -1263,7 +1263,8 @@ fn cusp_chord_pair_retains_an_interior_axis_contact() {
             point(vec![Real::zero(), Real::one()], vec![Real::from(3_i8)]),
             BezierAlgebraicChordAxisDirection2::PositiveY,
             &policy,
-        );
+        )
+        .unwrap();
         let cusp = cusp_test_carrier(
             semicircle,
             Real::zero(),
@@ -1624,7 +1625,8 @@ fn shared_chord_splits_contacts_from_independent_selected_circles_in_order() {
             CurvePoint2::from(pt!(3, 1)),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let contacts = |circle: &BezierAlgebraicCuspSemicircle2| -> [CurveParameter2; 2] {
             let Classification::Decided(contacts) =
                 circle.chord_intersections(&chord, &policy).unwrap()
@@ -3723,7 +3725,7 @@ fn chord_parallel_odd_crossing_preserves_the_horizontal_tangent() {
                     BezierLineCrossingDirection::NegativeToPositive,
                 ),
                 (
-                    chord.reversed(),
+                    chord.reversed().unwrap(),
                     BezierLineCrossingDirection::PositiveToNegative,
                 ),
             ] {

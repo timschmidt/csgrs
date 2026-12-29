@@ -42,6 +42,7 @@ fn east(qualified: bool) -> BezierAlgebraicChord2 {
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
         )
+        .unwrap()
     })
     .into_unverified()
 }
@@ -56,7 +57,7 @@ fn check_side(
 ) {
     let image = CurvePoint2::from(point.clone());
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        for (support, expected) in [(support, forward), (&support.reversed(), backward)] {
+        for (support, expected) in [(support, forward), (&support.reversed().unwrap(), backward)] {
             assert_eq!(
                 decided_ok(point.normal_offset_oriented_side_to_chord(support, &policy)),
                 Some(expected)
@@ -96,17 +97,19 @@ fn cut_origin() {
         pt!(1, 4).into(),
         BezierAlgebraicChordAxisDirection2::PositiveY,
         &policy,
-    );
+    )
+    .unwrap();
     let (a, b) = displaced(north, 1, &policy);
     let support = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
         a.into(),
         b.into(),
         BezierAlgebraicChordAxisDirection2::PositiveY,
         &policy,
-    );
+    )
+    .unwrap();
     for query in [
         displaced(suffix.clone(), 2, &policy).0,
-        displaced(suffix.reversed(), -2, &policy).1,
+        displaced(suffix.reversed().unwrap(), -2, &policy).1,
     ] {
         check_side(&query, &support, Right, Left);
     }
@@ -116,7 +119,7 @@ fn cut_origin() {
 #[test]
 fn reversed_query() {
     let base = horizontal(-3, 3);
-    let (a, b) = displaced(base.reversed(), -3, &CurveContext::STRICT);
+    let (a, b) = displaced(base.reversed().unwrap(), -3, &CurveContext::STRICT);
     for point in [a, b] {
         check_side(&point, &east(false), Left, Right);
     }
@@ -127,13 +130,14 @@ fn reversed_query() {
 #[test]
 fn reversed_source() {
     let policy = CurveContext::STRICT;
-    let (a, b) = displaced(horizontal(-3, 3).reversed(), -2, &policy);
+    let (a, b) = displaced(horizontal(-3, 3).reversed().unwrap(), -2, &policy);
     let support = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
         a.into(),
         b.into(),
         BezierAlgebraicChordAxisDirection2::NegativeX,
         &policy,
-    );
+    )
+    .unwrap();
     let point = displaced(horizontal(0, 2), 1, &policy).0;
     check_side(&point, &support, Left, Right);
 }
@@ -172,7 +176,8 @@ fn signed_support() {
             b.into(),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let point = displaced(horizontal(0, 2), 3, &policy).0;
         check_side(&point, &support, Left, Right);
     }
@@ -304,7 +309,11 @@ fn secant(trim: bool, reverse: bool, finite: bool) {
             diameter
         };
         let chord = source.parallel_left_retained(r!(3 / 5), &policy).unwrap();
-        let chord = if reverse { chord.reversed() } else { chord };
+        let chord = if reverse {
+            chord.reversed().unwrap()
+        } else {
+            chord
+        };
         let contacts = decided_ok(
             circle.represented_parallel_support_chord_intersections_in_domain(
                 &chord, finite, &policy,
@@ -406,7 +415,7 @@ fn interpolate_before_displacement() {
 /// The quarter points of the segment from (1,3) to (3,3) are at x=3/2 and 5/2.
 fn check_interpolation(chord: &BezierAlgebraicChord2) {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        for (line, expected) in [(chord, r!(3 / 2)), (&chord.reversed(), r!(5 / 2))] {
+        for (line, expected) in [(chord, r!(3 / 2)), (&chord.reversed().unwrap(), r!(5 / 2))] {
             let coordinates = decided_ok(represented_chord_parameter_coordinates(
                 line,
                 &BezierParameter2::Exact(r!(1 / 4)),
@@ -462,7 +471,8 @@ fn reversed_endpoint_aliases() {
         let line = base
             .parallel_left_retained(r!(3 / 5), &policy)
             .unwrap()
-            .reversed();
+            .reversed()
+            .unwrap();
         let contacts = decided_ok(
             circle.represented_parallel_support_chord_intersections_in_domain(&line, true, &policy),
         )
@@ -507,8 +517,12 @@ fn dispatched_radius() {
         let expected = Point2::new(r!(4 / 5), r!(3 / 5)).into();
         for (arc, support, sign) in [
             (&circle, &chord, RealSign::Negative),
-            (&circle, &chord.reversed(), RealSign::Positive),
-            (&circle.reversed(), &chord.reversed(), RealSign::Negative),
+            (&circle, &chord.reversed().unwrap(), RealSign::Positive),
+            (
+                &circle.reversed(),
+                &chord.reversed().unwrap(),
+                RealSign::Negative,
+            ),
         ] {
             let contacts = decided_ok(arc.chord_intersections(support, &policy));
             assert_eq!(contacts.len(), 1);
@@ -552,8 +566,9 @@ fn support_speed() {
         .unwrap()
     })
     .into_unverified();
-    let ([dx, _], speed) =
-        qualified_replay(|| represented_chord_support_direction_speed(&cut.reversed(), &policy));
+    let ([dx, _], speed) = qualified_replay(|| {
+        represented_chord_support_direction_speed(&cut.reversed().unwrap(), &policy)
+    });
     for (component, value) in [(dx, -6), (speed, 6)] {
         assert_eq!(
             represented_order(
@@ -658,7 +673,7 @@ fn exterior_parameter() {
 #[test]
 fn ray_crossing() {
     let chord = qualified_horizontal();
-    for (support, expected) in [(&chord, -1), (&chord.reversed(), 1)] {
+    for (support, expected) in [(&chord, -1), (&chord.reversed().unwrap(), 1)] {
         assert_eq!(
             qualified_replay(|| support.forward_ray_winding_delta(
                 &pt!(0, 0),
@@ -676,7 +691,12 @@ fn ray_crossing() {
 #[test]
 fn opposite_normals() {
     let support = east(false);
-    let point = displaced(horizontal(-3, 3).reversed(), 2, &CurveContext::STRICT).0;
+    let point = displaced(
+        horizontal(-3, 3).reversed().unwrap(),
+        2,
+        &CurveContext::STRICT,
+    )
+    .0;
     assert!(!support.retains_normal_offset_point_incidence(&point.clone().into()));
     check_side(&point, &support, Right, Left);
 }
@@ -685,7 +705,12 @@ fn opposite_normals() {
 #[test]
 fn equivalent_normals() {
     let support = east(false);
-    let point = displaced(horizontal(-3, 3).reversed(), -2, &CurveContext::STRICT).1;
+    let point = displaced(
+        horizontal(-3, 3).reversed().unwrap(),
+        -2,
+        &CurveContext::STRICT,
+    )
+    .1;
     assert!(support.retains_normal_offset_point_incidence(&point.clone().into()));
     check_side(&point, &support, On, On);
 }
@@ -713,7 +738,7 @@ fn trimmed_anchor() {
         for (anchor, projection) in [
             (frame.anchor.clone(), 1),
             (short.clone(), 1),
-            (short.reversed(), -1),
+            (short.reversed().unwrap(), -1),
         ] {
             let circle = decided_ok(
                 BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
@@ -780,7 +805,7 @@ fn qualified_midpoint() {
 /// after a work refusal. The opposite axis order has the same midpoint.
 #[test]
 fn interior_coordinate_denial() {
-    for chord in [horizontal(-3, 3), horizontal(-3, 3).reversed()] {
+    for chord in [horizontal(-3, 3), horizontal(-3, 3).reversed().unwrap()] {
         let query = || {
             algebraic_chord_strict_coordinate_between(
                 chord.start(),

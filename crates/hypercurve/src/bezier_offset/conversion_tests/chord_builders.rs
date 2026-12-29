@@ -25,6 +25,7 @@ pub(super) fn horizontal(lo: i32, hi: i32) -> BezierAlgebraicChord2 {
         BezierAlgebraicChordAxisDirection2::PositiveX,
         &CurveContext::STRICT,
     )
+    .unwrap()
 }
 
 /// Reflect x across the y axis, then add a horizontal translation.
@@ -57,7 +58,7 @@ fn cardinal_sign_replays_source() {
 fn chart_comparison_replays_source() {
     let qualified = qualified_horizontal();
     let exact = horizontal(-3, 3);
-    for (other, expected) in [(&exact, true), (&exact.reversed(), false)] {
+    for (other, expected) in [(&exact, true), (&exact.reversed().unwrap(), false)] {
         for (a, b) in [(&qualified, other), (other, &qualified)] {
             assert_eq!(
                 qualified_replay(|| a.same_point_order_chart(b, &CurveContext::APPROXIMATE_512)),
@@ -72,7 +73,7 @@ fn chart_comparison_replays_source() {
 fn collinearity_replays_support() {
     let source = qualified_horizontal();
     assert!(qualified_replay(|| source.support_collinearity(
-        &source.reversed(),
+        &source.reversed().unwrap(),
         &CurveContext::APPROXIMATE_512
     )));
 }
@@ -143,7 +144,9 @@ fn ordered_piece_replays_cut() {
 #[test]
 fn ordered_range_replays_cut() {
     let source = horizontal(-3, 3);
-    let cut = source.parameter_on_retained_support(crossing(1, false, true).into());
+    let cut = source
+        .parameter_on_retained_support(crossing(1, false, true).into())
+        .unwrap();
     for (start, end) in [
         (&source.start_parameter(), &cut),
         (&cut, &source.end_parameter()),
@@ -199,7 +202,8 @@ fn affine_transports_nested_supports() {
                 &policy,
             )
             .unwrap()
-            .reversed();
+            .reversed()
+            .unwrap();
         let inner = outer
             .chord_between_certified_ordered_support_points(
                 pt!(3, 1).into(),
@@ -309,7 +313,7 @@ fn cached_similarity_rebuilds_strict_image() {
     let strict = decided_ok(cache.chord(&source, &transform, &CurveContext::STRICT));
     assert_eq!(strict.policy(), CurveContext::STRICT);
     assert_eq!(strict.start().coordinates(), Some(&pt!(3, 1)));
-    assert!(Arc::ptr_eq(
+    assert!(triomphe::Arc::ptr_eq(
         &strict.data,
         &decided_ok(cache.chord(&source, &transform, &CurveContext::STRICT)).data
     ));
@@ -331,7 +335,10 @@ fn cached_similarity_refuses_denied_work() {
             ))
         ))
     });
-    assert!(Arc::ptr_eq(&first.data, &decided_ok(query()).data));
+    assert!(triomphe::Arc::ptr_eq(
+        &first.data,
+        &decided_ok(query()).data
+    ));
 }
 
 /// A different translation must invalidate every transported chord.
@@ -512,7 +519,7 @@ fn scaled_endpoint_replays_cut() {
 #[test]
 fn parallel_replays_support() {
     let source = qualified_horizontal();
-    for chord in [&source, &source.reversed()] {
+    for chord in [&source, &source.reversed().unwrap()] {
         for distance in [Real::one(), Real::zero()] {
             let parallel = required_replay(|| {
                 chord.parallel_left_retained(distance.clone(), &CurveContext::APPROXIMATE_512)
@@ -647,4 +654,179 @@ fn similarity_mapped_growth() {
         )),
         std::cmp::Ordering::Equal
     );
+}
+
+/// Merging two incident tangents preserves both original endpoint
+/// parameters and orientations. Every failed attempt leaves both sources
+/// intact. Reversal must swap their incident ends without losing the chart.
+#[test]
+fn chord_evidence_storage_retry() {
+    use crate::BezierEndpoint::{End, Start};
+    use crate::bezier::BezierParallelLineTangentContact2 as Contact;
+    use crate::storage::{interrupt_owner, refuse_workspace_for};
+    let p = Point2::from_values;
+    let start = QuadraticBezier2::new(p(0, 1), p(1, 1), p(2, 2))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let end = QuadraticBezier2::new(p(0, 2), p(1, 1), p(2, 1))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let a = Contact::new(start, Real::zero(), Start, false);
+    let b = Contact::new(end, Real::one(), End, false);
+    let bare = horizontal(0, 1);
+    let attach = || {
+        bare.clone()
+            .with_parallel_tangent_contacts(Contact::share([a.clone()])?)
+    };
+    assert_eq!(
+        interrupt_owner::<[Contact], _>(0, None, attach),
+        Err(CurveError::StorageUnavailable)
+    );
+    assert_eq!(refuse_chord(0, attach), Err(CurveError::StorageUnavailable));
+    let left = attach().unwrap();
+    assert!(bare.parallel_tangent_contacts().is_empty());
+    let right = horizontal(1, 2)
+        .with_parallel_tangent_contacts(Contact::share([b.clone()]).unwrap())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let merge = || left.merge_certified_collinear_forward(&right, &policy);
+        assert_eq!(
+            refuse_workspace_for::<Contact, _>(2, merge),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(
+            interrupt_owner::<[Contact], _>(0, None, merge),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(refuse_chord(0, merge), Err(CurveError::StorageUnavailable));
+        let merged = merge().unwrap().unwrap();
+        assert_eq!(merged.start(), left.start());
+        assert_eq!(merged.end(), right.end());
+        assert_eq!(merged.parallel_tangent_contacts(), &[a.clone(), b.clone()]);
+        let reverse = || merged.reversed();
+        assert_eq!(
+            interrupt_owner::<[Contact], _>(0, None, reverse),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(
+            refuse_chord(0, reverse),
+            Err(CurveError::StorageUnavailable)
+        );
+        let reversed = crate::test_support::check_rational_dispatch((0, 0), || {
+            evaluate_under(policy.predicate_policy(), || reverse().unwrap())
+        })
+        .certified()
+        .unwrap();
+        assert!(reversed.shares_retained_support(&merged));
+        assert_eq!(reversed.start(), right.end());
+        assert_eq!(reversed.end(), left.start());
+        let [first, last] = reversed.parallel_tangent_contacts() else {
+            panic!("expected two witnesses")
+        };
+        assert_eq!(first.line_endpoint(), End);
+        assert_eq!(last.line_endpoint(), Start);
+        assert_eq!(first.parameter(), &Real::zero());
+        assert_eq!(last.parameter(), &Real::one());
+        assert!(first.parallel_fragment_reversed() && last.parallel_fragment_reversed());
+        assert_eq!(
+            reversed.reversed().unwrap().parallel_tangent_contacts(),
+            merged.parallel_tangent_contacts()
+        );
+        assert_eq!(left.parallel_tangent_contacts(), std::slice::from_ref(&a));
+        assert_eq!(right.parallel_tangent_contacts(), std::slice::from_ref(&b));
+    }
+}
+
+/// A failed parameter, directed tangent or child chord cannot replace
+/// an exterior support interval by a clipped, empty or forward one.
+#[test]
+fn chord_cut_storage_retry() {
+    use crate::storage::interrupt_owner;
+    let unit = crate::direction::UnitDirection2::from_certified_components((r!(3 / 5), r!(4 / 5)));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let build = || BezierAlgebraicChord2::from_unit_direction(&unit, &policy);
+        assert_eq!(refuse_chord(0, build), Err(CurveError::StorageUnavailable));
+        assert_eq!(
+            interrupt_owner::<[Real; 2], _>(0, None, build),
+            Err(CurveError::StorageUnavailable)
+        );
+        let chord = decided_ok(build());
+        let cut = || {
+            chord.chord_between_certified_support_points(
+                pt!(3, 4).into(),
+                pt!(0, 0).into(),
+                &policy,
+            )
+        };
+        for skip in 0..2 {
+            assert_eq!(
+                interrupt_owner::<BezierAlgebraicChordParameterData2, _>(skip, None, cut),
+                Err(CurveError::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            interrupt_owner::<[Real; 2], _>(0, None, cut),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(refuse_chord(0, cut), Err(CurveError::StorageUnavailable));
+        assert_eq!(
+            interrupt_owner::<[Real; 2], _>(0, None, || chord.reversed()),
+            Err(CurveError::StorageUnavailable)
+        );
+        let piece = decided_ok(cut()).unwrap();
+        assert_eq!(piece.start().coordinates(), Some(&pt!(3, 4)));
+        assert_eq!(piece.end().coordinates(), Some(&pt!(0, 0)));
+        assert!(piece.shares_retained_support(&chord));
+        assert_eq!(
+            piece.certified_unit_tangent(),
+            Some((r!(-3 / 5), r!(-4 / 5)))
+        );
+        assert_eq!(chord.certified_unit_tangent(), Some((r!(3 / 5), r!(4 / 5))));
+    }
+}
+
+/// A cached reflection keeps both the transformed limiting tangent and
+/// the certified traversal-end relation on subsequent lookups.
+#[test]
+fn cached_chord_contact_reflection() {
+    use crate::bezier::BezierParallelLineTangentContact2 as Contact;
+    let p = Point2::from_values;
+    let parallel = QuadraticBezier2::new(p(0, 1), p(1, 1), p(2, 2))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let contact = Contact::new(parallel, Real::zero(), crate::BezierEndpoint::Start, false);
+    let source = horizontal(0, 2)
+        .with_parallel_tangent_contacts(Contact::share([contact.clone()]).unwrap())
+        .unwrap();
+    let reflection = reflect(5);
+    let expected = contact.transform_similarity(&reflection).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
+        let mut query = || cache.chord(&source, &reflection, &policy);
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Contact, _>(1, &mut query),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        assert_eq!(
+            crate::storage::interrupt_owner::<[Contact], _>(0, None, &mut query),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(
+            refuse_chord(0, &mut query),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert!(cache.chords.is_empty());
+        for _ in 0..2 {
+            let image = decided_ok(cache.chord(&source, &reflection, &policy));
+            assert_eq!(cache.chords.len(), 1);
+            assert_eq!(image.start().coordinates(), Some(&p(5, 1)));
+            assert_eq!(image.end().coordinates(), Some(&p(3, 1)));
+            assert_eq!(
+                image.parallel_tangent_contacts(),
+                std::slice::from_ref(&expected)
+            );
+        }
+    }
 }

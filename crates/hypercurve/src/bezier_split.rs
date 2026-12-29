@@ -562,7 +562,7 @@ impl CurveParameter2 {
             {
                 // Negation is the order-dual chart on the identical selected
                 // support point, not an independently materialized coordinate.
-                let reversed = parameter.chord().reversed();
+                let reversed = parameter.chord().reversed()?;
                 Ok(Classification::Decided(Self::from_algebraic_chord(
                     reversed
                         .parameter_at_certified_support_point(parameter.point().clone(), policy)?,
@@ -2114,7 +2114,7 @@ impl BezierSplitFragment2 {
                 end_image: end_image.clone(),
             }),
             Self::AnalyticParallel(fragment) => Ok(Self::AnalyticParallel(fragment.reversed())),
-            Self::AlgebraicChord(chord) => Ok(Self::AlgebraicChord(chord.reversed())),
+            Self::AlgebraicChord(chord) => Ok(Self::AlgebraicChord(chord.reversed()?)),
             Self::AlgebraicCuspSemicircle(fragment) => {
                 Ok(Self::AlgebraicCuspSemicircle(fragment.reversed()))
             }

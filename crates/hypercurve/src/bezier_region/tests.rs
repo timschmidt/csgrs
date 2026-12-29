@@ -3343,7 +3343,8 @@ fn resource_blocked_selected_corner_chamfers_in_its_affine_fiber() {
                 apex.clone(),
                 crate::bezier_offset::BezierAlgebraicChordAxisDirection2::PositiveY,
                 &policy,
-            ),
+            )
+            .unwrap(),
         );
         let closing =
             match crate::BezierAlgebraicChord2::try_new(apex, start_point, &policy).unwrap() {
@@ -3495,7 +3496,8 @@ fn nonlinear_selected_corner_chamfers_through_retained_fixed_distance_image() {
                 apex.clone(),
                 crate::bezier_offset::BezierAlgebraicChordAxisDirection2::PositiveY,
                 &policy,
-            ),
+            )
+            .unwrap(),
         );
         let closing =
             match crate::BezierAlgebraicChord2::try_new(apex, start_point, &policy).unwrap() {
@@ -6573,7 +6575,8 @@ fn selected_chord_normal_circle(
         center.clone(),
         crate::bezier_offset::BezierAlgebraicChordAxisDirection2::NegativeY,
         policy,
-    );
+    )
+    .unwrap();
     match crate::bezier_offset::BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
         center,
         anchor,
@@ -13711,7 +13714,7 @@ fn independent_field_chord_replays_a_genuine_parallel_endpoint_contact() {
 
         for reversed in [false, true] {
             let chord = if reversed {
-                chord.reversed()
+                chord.reversed().unwrap()
             } else {
                 chord.clone()
             };
@@ -13957,7 +13960,8 @@ fn nonrepresented_cardinal_chord_pair_corner_region(
     let chord = |start, end, direction| {
         let chord = crate::BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
             start, end, direction, policy,
-        );
+        )
+        .unwrap();
         assert!(chord.exact_line().is_none());
         assert!(chord.strict_provenance_support_line(policy).is_none());
         assert!(chord.certified_unit_tangent().is_some());
@@ -14111,7 +14115,8 @@ fn nonrepresented_chord_rational_arc_corner_region(
         corner,
         crate::bezier_offset::BezierAlgebraicChordAxisDirection2::PositiveY,
         policy,
-    );
+    )
+    .unwrap();
     assert!(previous.exact_line().is_none());
     assert!(previous.strict_provenance_support_line(policy).is_none());
 
@@ -14739,7 +14744,7 @@ fn independent_oblique_chord_pair_fillet_crosses_algebraic_chords_exactly() {
                 assert!(chord.exact_line().is_none());
                 assert!(chord.strict_provenance_support_line(&policy).is_none());
                 let carrier = if policy == CurveContext::APPROXIMATE_512 {
-                    chord.reversed()
+                    chord.reversed().unwrap()
                 } else {
                     chord
                 };
@@ -15813,7 +15818,7 @@ fn retained_offset_independent_chord_crosses_a_genuine_analytic_parallel() {
             Classification::Decided(None)
         ));
 
-        for offset in [offset.clone(), offset.reversed()] {
+        for offset in [offset.clone(), offset.reversed().unwrap()] {
             let contacts = match offset.parallel_intersections(&parallel, &policy).unwrap() {
                 Classification::Decided(
                     crate::bezier_offset::BezierAlgebraicChordParallelIntersections2::Contacts(

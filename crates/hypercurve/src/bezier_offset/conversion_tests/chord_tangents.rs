@@ -79,7 +79,7 @@ fn check_secant(pair: bool) {
                     dot
                 );
                 assert_eq!(
-                    decided_ok(cut.tangent_dot_sign(circle, &chord.reversed(), &policy)),
+                    decided_ok(cut.tangent_dot_sign(circle, &chord.reversed().unwrap(), &policy)),
                     opposite
                 );
                 for (weight, expected) in [
@@ -296,7 +296,7 @@ fn vertical_tangent_refusal_and_retry() {
         ));
         for (chord, sign) in [
             (up.clone(), RealSign::Positive),
-            (up.reversed(), RealSign::Negative),
+            (up.reversed().unwrap(), RealSign::Negative),
         ] {
             let dot = || arc.endpoint_tangent_dot_algebraic_chord(true, &chord, &policy);
             let replay = || {

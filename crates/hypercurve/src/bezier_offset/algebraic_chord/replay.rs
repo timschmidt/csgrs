@@ -67,7 +67,7 @@ impl BezierAlgebraicChord2 {
             }
         }
         let mut chord = self.clone();
-        Arc::make_mut(&mut chord.data).certified_unit_tangent = Some(Arc::new(tangent));
+        chord.exclusive_data()?.certified_unit_tangent = Some(storage::share(tangent)?);
         Ok(Classification::Decided(chord))
     }
 
@@ -101,13 +101,12 @@ impl BezierAlgebraicChord2 {
             Classification::Decided(_) => return Err(CurveError::InvalidCurveParameter),
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
-        Ok(Self::try_new(start, end, policy)?.map(|mut chord| {
-            Arc::make_mut(&mut chord.data).parameter_axis = BezierAlgebraicChordParameterAxis2 {
-                axis,
-                coordinate_increases,
-            };
-            chord
-        }))
+        let mut chord = decided!(Self::try_new(start, end, policy)?, Ok);
+        chord.exclusive_data()?.parameter_axis = BezierAlgebraicChordParameterAxis2 {
+            axis,
+            coordinate_increases,
+        };
+        Ok(Classification::Decided(chord))
     }
 
     /// The support witness supplies an infinite line chart. Endpoint points
@@ -143,7 +142,7 @@ impl BezierAlgebraicChord2 {
         };
         let (start, end) = if reversed { (end, start) } else { (start, end) };
         let chord = Self::from_certified_ordered_parameter_range(self, &start, &end, policy)?;
-        let mut chord = if reversed { chord.reversed() } else { chord };
+        let mut chord = if reversed { chord.reversed()? } else { chord };
         let expected = if coordinate_increases {
             std::cmp::Ordering::Less
         } else {
@@ -154,7 +153,7 @@ impl BezierAlgebraicChord2 {
             Classification::Decided(_) => return Err(CurveError::InvalidCurveParameter),
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
-        Arc::make_mut(&mut chord.data).parameter_axis = BezierAlgebraicChordParameterAxis2 {
+        chord.exclusive_data()?.parameter_axis = BezierAlgebraicChordParameterAxis2 {
             axis,
             coordinate_increases,
         };

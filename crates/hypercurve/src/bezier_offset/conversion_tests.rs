@@ -543,7 +543,7 @@ fn independent_oblique_offset_coordinates_replay_exact_equalities_and_separation
         ];
         for reversed in [false, true] {
             let source = if reversed {
-                chord.reversed()
+                chord.reversed().unwrap()
             } else {
                 chord.clone()
             };
@@ -609,7 +609,7 @@ fn independent_chord_linear_forms_replay_exact_coefficient_relations() {
             assert!(source.certified_unit_tangent().is_none());
             for reversed in [false, true] {
                 let chord = if reversed {
-                    source.reversed()
+                    source.reversed().unwrap()
                 } else {
                     source.clone()
                 };
@@ -1151,7 +1151,7 @@ fn chord_parallel_monotonicity_rejects_opposed_endpoint_signs() {
         };
         for (chord, orientation) in [
             (chord.clone(), RealSign::Positive),
-            (chord.reversed(), RealSign::Negative),
+            (chord.reversed().unwrap(), RealSign::Negative),
         ] {
             for parallel in &parallels {
                 for (lower, upper, sign) in [
@@ -1231,7 +1231,7 @@ fn chord_parallel_monotonicity_covers_the_retained_parameter_range() {
         );
         for (chord, orientation) in [
             (chord.clone(), RealSign::Positive),
-            (chord.reversed(), RealSign::Negative),
+            (chord.reversed().unwrap(), RealSign::Negative),
         ] {
             for parallel in &parallels {
                 for (lower, upper, expected) in [
@@ -1321,13 +1321,15 @@ pub(crate) fn selected_fiber_chord_pair(
         Axis2::X,
         true,
         policy,
-    );
+    )
+    .unwrap();
     let second = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
         Point2::new(Real::zero(), height.clone()).into(),
         Point2::new(Real::from(4_i8), height).into(),
         BezierAlgebraicChordAxisDirection2::PositiveX,
         policy,
-    );
+    )
+    .unwrap();
     (first, second, selected)
 }
 
@@ -1344,7 +1346,8 @@ fn finite_chord_parameter_preserves_work_refusal_and_retries_each_location() {
             pt!(2, 0).into(),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         for clip in [
             BezierAlgebraicChord2::parameter_at_certified_point,
             BezierAlgebraicChord2::parameter_at_certified_support_point_by_local_evidence,
@@ -1615,7 +1618,7 @@ fn conic_owned_endpoint_reuses_local_evidence_on_finite_ranges() {
                     else {
                         panic!("the incident chord must construct");
                     };
-                    for chord in [chord.clone(), chord.reversed()] {
+                    for chord in [chord.clone(), chord.reversed().unwrap()] {
                         for (start, end) in [
                             (BezierParameter2::Exact(Real::zero()).into(), owned.clone()),
                             (owned.clone(), BezierParameter2::Exact(Real::zero()).into()),
@@ -1674,7 +1677,7 @@ fn conic_owned_endpoint_preserves_a_second_interior_contact() {
             .unwrap() else {
                 panic!("the crossing chord must construct");
             };
-            for chord in [chord.clone(), chord.reversed()] {
+            for chord in [chord.clone(), chord.reversed().unwrap()] {
                 for (start, end) in [
                     (BezierParameter2::Exact(Real::zero()).into(), owned.clone()),
                     (owned.clone(), BezierParameter2::Exact(Real::zero()).into()),
@@ -1769,7 +1772,7 @@ fn conic_owned_endpoint_degree_guard_preserves_cubic_crossings() {
                     crate::classify::LineSide::Right,
                 ),
                 (
-                    chord.reversed(),
+                    chord.reversed().unwrap(),
                     RealSign::Negative,
                     crate::classify::LineSide::Left,
                 ),
@@ -1903,7 +1906,7 @@ fn chord_rational_contact_ownership_preserves_selected_fiber_parameters() {
                 vec![Real::from(gauge); 3],
             )
             .unwrap();
-            for chord in [chord.clone(), chord.reversed()] {
+            for chord in [chord.clone(), chord.reversed().unwrap()] {
                 for (lower, upper, remaining) in [
                     (Real::zero(), half.clone(), &half * (Real::one() + &radius)),
                     (half.clone(), Real::one(), &half * (Real::one() - &radius)),
@@ -3173,7 +3176,7 @@ fn exterior_chord_contact_deflation_preserves_other_contacts() {
             };
             for reversed in [false, true] {
                 let chord = if reversed {
-                    chord.reversed()
+                    chord.reversed().unwrap()
                 } else {
                     chord.clone()
                 };
@@ -8263,12 +8266,12 @@ fn algebraic_chord_is_one_word_and_reverses_without_rounding() {
     assert_eq!(chord.policy(), policy);
 
     let clone = chord.clone();
-    assert!(Arc::ptr_eq(&chord.data, &clone.data));
-    let reversed = chord.reversed();
+    assert!(triomphe::Arc::ptr_eq(&chord.data, &clone.data));
+    let reversed = chord.reversed().unwrap();
     assert_eq!(reversed.start(), &end);
     assert_eq!(reversed.end(), &start);
     assert!(reversed.is_reversed());
-    assert_eq!(reversed.reversed(), chord);
+    assert_eq!(reversed.reversed().unwrap(), chord);
 }
 
 /// Remove the normalized tangent shortcut and repeatedly split the retained chord.
@@ -8290,7 +8293,9 @@ fn split_chord_linear_tangents_reuse_the_oriented_support() {
         };
         // Remove the optional normalized-direction shortcut so this
         // query must use the retained straight support's endpoints.
-        Arc::get_mut(&mut base.data).unwrap().certified_unit_tangent = None;
+        triomphe::Arc::get_mut(&mut base.data)
+            .unwrap()
+            .certified_unit_tangent = None;
         assert!(base.certified_unit_tangent().is_none());
         let point = |square: &Real| {
             CurvePoint2::from(BezierAnalyticParallelPoint2::new(
@@ -8302,7 +8307,7 @@ fn split_chord_linear_tangents_reuse_the_oriented_support() {
         let points = [point(&half), point(&three_quarters)];
         for reversed in [false, true] {
             let mut chord = if reversed {
-                base.reversed()
+                base.reversed().unwrap()
             } else {
                 base.clone()
             };
@@ -8368,12 +8373,12 @@ fn nested_procedural_chord_reversals_match_exact_side_and_winding() {
             let parallel = base.parallel_left_retained(Real::one(), &policy).unwrap();
             for reverse in [false, true] {
                 let mut retained = if reverse {
-                    parallel.reversed()
+                    parallel.reversed().unwrap()
                 } else {
                     parallel.clone()
                 };
                 let oracle = if reverse {
-                    exact.reversed()
+                    exact.reversed().unwrap()
                 } else {
                     exact.clone()
                 };
@@ -8645,7 +8650,7 @@ fn retained_parallel_preserves_reversed_finite_chord_domains() {
                         .unwrap();
                     for reverse in [false, true] {
                         let finite = if reverse {
-                            finite.reversed()
+                            finite.reversed().unwrap()
                         } else {
                             finite.clone()
                         };
@@ -8755,13 +8760,15 @@ fn chord_pair_orders_support_intersections_beyond_a_finite_witness() {
             pt!(1, 0).into(),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let opposite = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
             pt!(2, 1).into(),
             pt!(2, 2).into(),
             BezierAlgebraicChordAxisDirection2::PositiveY,
             &policy,
-        );
+        )
+        .unwrap();
         let intersection = BezierAlgebraicChordPairPoint2::new(
             owner.clone(),
             opposite,
@@ -8779,7 +8786,7 @@ fn chord_pair_orders_support_intersections_beyond_a_finite_witness() {
                 std::cmp::Ordering::Less,
             ),
             (
-                owner.reversed(),
+                owner.reversed().unwrap(),
                 std::cmp::Ordering::Less,
                 std::cmp::Ordering::Greater,
             ),
@@ -8812,14 +8819,16 @@ fn provenance_support_represents_a_chord_between_correlated_cuts() {
             pt!(4, 0).into(),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let cut = |x| {
             let transverse = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
                 pt!(x, -1).into(),
                 pt!(x, 1).into(),
                 BezierAlgebraicChordAxisDirection2::PositiveY,
                 &policy,
-            );
+            )
+            .unwrap();
             CurvePoint2::from(BezierAlgebraicChordPairPoint2::new(
                 owner.clone(),
                 transverse,
@@ -8943,12 +8952,13 @@ fn conservative_chord_envelopes_preserve_requested_refinement() {
                             direction,
                             &policy,
                         )
+                        .unwrap()
                     };
                     let first = chord(coordinate.clone());
                     let second = chord(&coordinate + &gap);
                     for reversed in [false, true] {
                         let chords = if reversed {
-                            [first.reversed(), second.reversed()]
+                            [first.reversed().unwrap(), second.reversed().unwrap()]
                         } else {
                             [first.clone(), second.clone()]
                         };
@@ -9123,7 +9133,7 @@ fn algebraic_chord_retains_independent_endpoint_fields_under_both_policies() {
         // the extrapolated point is collinear but outside the segment.
         let a = half.clone().sqrt().unwrap();
         let b = third.clone().sqrt().unwrap();
-        for query_chord in [chord.clone(), chord.reversed()] {
+        for query_chord in [chord.clone(), chord.reversed().unwrap()] {
             for (query, expected) in [
                 (start.clone(), true),
                 (end.clone(), true),
@@ -9166,6 +9176,7 @@ fn algebraic_chord_retains_independent_endpoint_fields_under_both_policies() {
         assert_eq!(
             chord
                 .reversed()
+                .unwrap()
                 .forward_ray_winding_delta(&pt!(0, 0), &Real::one(), &Real::zero(), &policy,)
                 .unwrap(),
             Classification::Decided(-1)
@@ -9806,7 +9817,7 @@ fn retained_offset_chord_rational_intersections_select_the_physical_support() {
                 CurveOverlapOrientation2::Same,
             ),
             (
-                offset.reversed(),
+                offset.reversed().unwrap(),
                 RealSign::Negative,
                 CurveOverlapOrientation2::Reversed,
             ),
@@ -10485,7 +10496,10 @@ fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
         };
         for (other, orientation) in [
             (partial.clone(), CurveOverlapOrientation2::Same),
-            (partial.reversed(), CurveOverlapOrientation2::Reversed),
+            (
+                partial.reversed().unwrap(),
+                CurveOverlapOrientation2::Reversed,
+            ),
         ] {
             let overlap_result = first.chord_intersections(&other, &policy).unwrap();
             let Classification::Decided(BezierAlgebraicChordPairIntersection2::Overlap(overlap)) =
@@ -10571,7 +10585,8 @@ fn chord_pair_axis_order_reuses_analytic_support_coordinates() {
                     CurvePoint2::from(analytic.translated(&dx, &dy, &policy).unwrap()),
                     direction,
                     &policy,
-                );
+                )
+                .unwrap();
                 let transverse = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
                     CurvePoint2::from(Point2::new(-&dy, -&dx)),
                     CurvePoint2::from(Point2::new(dy, dx)),
@@ -10580,7 +10595,8 @@ fn chord_pair_axis_order_reuses_analytic_support_coordinates() {
                         Axis2::Y => BezierAlgebraicChordAxisDirection2::PositiveY,
                     },
                     &policy,
-                );
+                )
+                .unwrap();
                 // At t=sqrt(1/2), both coordinates of the offset point
                 // are strictly between 0 and 1. Its support intersects
                 // the other coordinate axis before the finite anchor.
@@ -10667,14 +10683,16 @@ fn mixed_chord_pair_axis_order_keeps_oblique_supports_in_the_retained_field() {
                     Axis2::X,
                     true,
                     &policy,
-                ),
+                )
+                .unwrap(),
                 BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
                     translated(-1, 1),
                     translated(1, -1),
                     Axis2::X,
                     true,
                     &policy,
-                ),
+                )
+                .unwrap(),
                 false,
                 std::cmp::Ordering::Greater,
                 false,
@@ -10816,6 +10834,7 @@ fn cardinal_algebraic_parallel_projects_source_coordinates_exactly() {
                 .unwrap();
             let reversed_replay = vertical
                 .reversed()
+                .unwrap()
                 .parallel_left_retained(Real::one(), policy)
                 .unwrap();
             for point in [replay.start(), replay.end(), reversed_replay.start()] {
@@ -10947,7 +10966,10 @@ fn retained_offset_chord_pair_intersects_the_physical_supports() {
             .unwrap();
         for (other, orientation) in [
             (overlapping.clone(), CurveOverlapOrientation2::Same),
-            (overlapping.reversed(), CurveOverlapOrientation2::Reversed),
+            (
+                overlapping.reversed().unwrap(),
+                CurveOverlapOrientation2::Reversed,
+            ),
         ] {
             let result = horizontal.chord_intersections(&other, &policy).unwrap();
             let Classification::Decided(BezierAlgebraicChordPairIntersection2::Overlap(overlap)) =
@@ -11011,7 +11033,10 @@ fn retained_offset_chord_pair_intersects_the_physical_supports() {
         );
         for (first, second) in [
             (independent_horizontal.clone(), independent_vertical.clone()),
-            (independent_horizontal.reversed(), independent_vertical),
+            (
+                independent_horizontal.reversed().unwrap(),
+                independent_vertical,
+            ),
         ] {
             let result = first.chord_intersections(&second, &policy).unwrap();
             let Classification::Decided(BezierAlgebraicChordPairIntersection2::Contact(contact)) =
@@ -12602,8 +12627,9 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
                 translated,
                 direction,
                 &policy,
-            );
-            for support in [chord.clone(), chord.reversed()] {
+            )
+            .unwrap();
+            for support in [chord.clone(), chord.reversed().unwrap()] {
                 assert_eq!(
                     support
                         .constant_axis_coordinate(direction.axis(), &policy)
@@ -12655,7 +12681,8 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
             point(vec![Real::zero(), Real::one()], vec![Real::from(3_i8)]),
             BezierAlgebraicChordAxisDirection2::PositiveY,
             &policy,
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
             contacts,
             parameter_map,
@@ -12751,7 +12778,8 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
             point(vec![Real::from(3_i8), Real::one()], vec![Real::one()]),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
             contacts,
             parameter_map,
@@ -12776,7 +12804,8 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
             CurvePoint2::from(pt!(3, 1)),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         assert_eq!(
             exact_horizontal
                 .constant_axis_coordinate(Axis2::Y, &policy)
@@ -12842,7 +12871,7 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
         .unwrap();
         for (carrier, tangent_cross_sign) in [
             (retained.clone(), RealSign::Positive),
-            (retained.reversed(), RealSign::Negative),
+            (retained.reversed().unwrap(), RealSign::Negative),
         ] {
             let Classification::Decided(BezierAlgebraicChordRationalIntersections2::Contacts(
                 contacts,
@@ -12889,7 +12918,10 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
         .unwrap();
         for (carrier, orientation) in [
             (retained.clone(), CurveOverlapOrientation2::Same),
-            (retained.reversed(), CurveOverlapOrientation2::Reversed),
+            (
+                retained.reversed().unwrap(),
+                CurveOverlapOrientation2::Reversed,
+            ),
         ] {
             let overlap_result = carrier
                 .rational_intersections(&spanning, &CurveParameterRange2::unit(), None, &policy)
@@ -13000,7 +13032,8 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
             point(vec![Real::from(2_i8)], vec![Real::zero()]),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
             contacts,
             parameter_map,
@@ -13048,7 +13081,10 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
             &policy,
         )
         .unwrap();
-        for carrier in [point_touch_carrier.clone(), point_touch_carrier.reversed()] {
+        for carrier in [
+            point_touch_carrier.clone(),
+            point_touch_carrier.reversed().unwrap(),
+        ] {
             let Classification::Decided(representative) =
                 carrier.representative_point(&policy).unwrap()
             else {
@@ -13091,7 +13127,10 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
                 Classification::Decided(false),
             );
         }
-        for carrier in [point_touch_carrier.clone(), point_touch_carrier.reversed()] {
+        for carrier in [
+            point_touch_carrier.clone(),
+            point_touch_carrier.reversed().unwrap(),
+        ] {
             let result = rational_contact_circle
                 .axis_chord_intersections_in_domain(&carrier, true, &policy)
                 .unwrap();
@@ -13115,7 +13154,7 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
         .unwrap();
         for (carrier, at_start) in [
             (point_touch_carrier.clone(), true),
-            (point_touch_carrier.reversed(), false),
+            (point_touch_carrier.reversed().unwrap(), false),
         ] {
             let touch_result = carrier
                 .rational_intersections(&touching, &CurveParameterRange2::unit(), None, &policy)
@@ -13165,7 +13204,8 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
             point(vec![Real::one(), Real::one()], vec![Real::from(2_i8)]),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
             contacts,
             ..
@@ -13203,7 +13243,7 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
                 BezierAlgebraicCuspSemicircleContactLocation2::End,
             ),
             (
-                tangent_to_crossing.reversed(),
+                tangent_to_crossing.reversed().unwrap(),
                 BezierAlgebraicCuspSemicircleContactLocation2::Start,
             ),
         ] {
@@ -13231,7 +13271,8 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
             point(vec![Real::zero(), Real::one()], vec![Real::from(-1_i8)]),
             BezierAlgebraicChordAxisDirection2::PositiveY,
             &policy,
-        );
+        )
+        .unwrap();
         assert!(matches!(
             semicircle
                 .axis_chord_intersections_in_domain(&clipped, true, &policy)
@@ -13318,7 +13359,7 @@ fn algebraic_cusp_semicircle_intersects_exact_oblique_chords_exactly() {
 
         for (carrier, expected_tangent_sign) in [
             (chord.clone(), RealSign::Negative),
-            (chord.reversed(), RealSign::Positive),
+            (chord.reversed().unwrap(), RealSign::Positive),
         ] {
             let result = semicircle.chord_intersections(&carrier, &policy).unwrap();
             let Classification::Decided(contacts) = result else {
@@ -13449,7 +13490,7 @@ fn algebraic_cusp_semicircle_intersects_independent_field_oblique_chords_exactly
 
         for (carrier, expected_tangent_sign) in [
             (chord.clone(), RealSign::Negative),
-            (chord.reversed(), RealSign::Positive),
+            (chord.reversed().unwrap(), RealSign::Positive),
         ] {
             let result = semicircle.chord_intersections(&carrier, &policy).unwrap();
             let Classification::Decided(contacts) = result else {
@@ -13586,7 +13627,7 @@ fn algebraic_cusp_semicircle_intersects_independent_field_oblique_chords_exactly
             "independent tangent chord start",
             "independent tangent chord end",
         );
-        for carrier in [tangent.clone(), tangent.reversed()] {
+        for carrier in [tangent.clone(), tangent.reversed().unwrap()] {
             let Classification::Decided(contacts) =
                 semicircle.chord_intersections(&carrier, &policy).unwrap()
             else {
@@ -13712,7 +13753,8 @@ fn independent_cusp_chord_contacts_order_on_the_shared_axis() {
             ),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         let circle = |parameter: &BezierAlgebraicParameter2, label| {
             let center = point(
                 parameter,
@@ -13784,7 +13826,7 @@ fn independent_cusp_chord_contacts_order_on_the_shared_axis() {
             );
         }
 
-        let reversed = chord.reversed();
+        let reversed = chord.reversed().unwrap();
         let reversed_parameter = |parameter: &BezierAlgebraicChordParameter2| {
             let Classification::Decided(Some(reversed_parameter)) = reversed
                 .parameter_at_certified_point(parameter.point().clone(), &policy)
@@ -20191,7 +20233,7 @@ fn algebraic_cusp_semicircle_reoffsets_nested_chord_mapped_cap() {
                     endpoint(1, 2, &end_parameter)?,
                     BezierAlgebraicChordAxisDirection2::PositiveX,
                     &policy,
-                );
+                ).unwrap();
                 let Classification::Decided(
                     BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
                         contacts,
@@ -23246,7 +23288,9 @@ fn parallel_chord_keeps_both_near_tangent_circle_contacts() {
                 let x = (Real::from(2 * n) / Real::from(n * n + 1)).unwrap();
                 let y = (Real::from(n * n - 1) / Real::from(n * n + 1)).unwrap();
                 let target = source.parallel_left_retained(y.clone(), attempt).unwrap();
-                for (reversed, chord) in [target.clone(), target.reversed()].into_iter().enumerate()
+                for (reversed, chord) in [target.clone(), target.reversed().unwrap()]
+                    .into_iter()
+                    .enumerate()
                 {
                     let query = || {
                         circle
@@ -25293,8 +25337,10 @@ fn retained_chord_incidence_replays_independently_allocated_coefficient_fields()
                     crate::classify::LineSide::Right => crate::classify::LineSide::Left,
                     crate::classify::LineSide::On => crate::classify::LineSide::On,
                 };
-                for (chord, expected) in [(chord.clone(), side), (chord.reversed(), reversed_side)]
-                {
+                for (chord, expected) in [
+                    (chord.clone(), side),
+                    (chord.reversed().unwrap(), reversed_side),
+                ] {
                     let outcome = crate::policy::resolve_certified_value(&policy, |attempt| {
                         attempt
                             .bounded_exact_predicate_pass(|| {
@@ -26274,7 +26320,7 @@ fn recursive_chord_parallel_retains_owned_roots_across_exterior_ranges() {
             };
             for reversed in [false, true] {
                 let chord = if reversed {
-                    chord.reversed()
+                    chord.reversed().unwrap()
                 } else {
                     chord.clone()
                 };
@@ -26358,7 +26404,7 @@ fn translated_parallel_endpoint_does_not_certify_source_incidence() {
         else {
             panic!("the translated horizontal chord must construct")
         };
-        for chord in [chord.clone(), chord.reversed()] {
+        for chord in [chord.clone(), chord.reversed().unwrap()] {
             let Classification::Decided(Some(system)) = chord
                 .recursive_projective_parallel_system_with_frame(&parallel, None, true, &policy)
                 .unwrap()
@@ -26419,7 +26465,7 @@ fn recursive_chord_parallel_local_roots_reject_conjugates_and_clip_exactly() {
             };
             for reversed in [false, true] {
                 let chord = if reversed {
-                    chord.reversed()
+                    chord.reversed().unwrap()
                 } else {
                     chord.clone()
                 };
@@ -30555,7 +30601,7 @@ fn dense_chord_normal_tangency_retains_a_finite_endpoint() {
         assert!(target.strict_retained_support_line(&policy).is_none());
         for reversed in [false, true] {
             let target = if reversed {
-                target.reversed()
+                target.reversed().unwrap()
             } else {
                 target.clone()
             };
@@ -31118,14 +31164,14 @@ fn dense_chord_normal_rejects_disjoint_and_finitely_clipped_chords() {
                     .unwrap(),
                 Classification::Decided(Some(_))
             ));
-            for carrier in [chord.clone(), chord.reversed()] {
+            for carrier in [chord.clone(), chord.reversed().unwrap()] {
                 assert!(matches!(
                     circle.chord_intersections(&carrier, &policy).unwrap(),
                     Classification::Decided(contacts) if contacts.is_empty()
                 ));
             }
         }
-        for carrier in [clipped.clone(), clipped.reversed()] {
+        for carrier in [clipped.clone(), clipped.reversed().unwrap()] {
             let result = circle
                 .chord_support_intersections(&carrier, &policy)
                 .unwrap();
@@ -34272,7 +34318,9 @@ fn chord_order_refusal_precedes_endpoint_and_interior_certificates() {
             &policy,
         ));
         let start = chord.start_parameter();
-        let middle = chord.parameter_at_certified_interior_point(pt!(2, 0).into());
+        let middle = chord
+            .parameter_at_certified_interior_point(pt!(2, 0).into())
+            .unwrap();
         let end = chord.end_parameter();
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
@@ -34325,7 +34373,9 @@ fn trimmed_chord_order_preserves_refusal_and_retries() {
             panic!("the endpoints are distinct");
         };
         let start = chord.start_parameter();
-        let end = chord.parameter_at_certified_interior_point(pt!(2, 0).into());
+        let end = chord
+            .parameter_at_certified_interior_point(pt!(2, 0).into())
+            .unwrap();
         let trim =
             || BezierAlgebraicChord2::from_ordered_parameter_range(&chord, &start, &end, &policy);
         let certified_trim = || {
@@ -34362,8 +34412,8 @@ fn trimmed_chord_orders_cuts_in_the_requested_source_chart() {
         else {
             panic!("the horizontal line has distinct endpoints");
         };
-        for source in [line.clone(), line.reversed()] {
-            let opposite = source.reversed();
+        for source in [line.clone(), line.reversed().unwrap()] {
+            let opposite = source.reversed().unwrap();
             let restrict = |start: &BezierAlgebraicChordParameter2,
                             end: &BezierAlgebraicChordParameter2| {
                 BezierAlgebraicChord2::from_ordered_parameter_range(&source, start, end, &policy)
@@ -34406,14 +34456,16 @@ fn trimmed_chord_orders_cuts_in_the_requested_source_chart() {
             Axis2::X,
             true,
             &policy,
-        );
+        )
+        .unwrap();
         let replay = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
             pt!(4, 0).into(),
             pt!(0, 4).into(),
             Axis2::Y,
             true,
             &policy,
-        );
+        )
+        .unwrap();
         let cut = replay
             .parameter_at_certified_support_point(pt!(3, 1).into(), &policy)
             .unwrap();
@@ -34443,6 +34495,7 @@ fn trimmed_chord_replays_source_and_cut_certainty() {
             BezierAlgebraicChordAxisDirection2::PositiveX,
             policy,
         )
+        .unwrap()
     };
     let exact = make(&CurveContext::STRICT);
     let qualified = resolve_certified_value(&approximate, |policy| {
@@ -34534,7 +34587,7 @@ fn trimmed_chord_rational_system_preserves_refusal_and_retries() {
                     .unwrap();
             for (chord, expected_cross) in [
                 (trimmed.clone(), RealSign::Positive),
-                (trimmed.reversed(), RealSign::Negative),
+                (trimmed.reversed().unwrap(), RealSign::Negative),
             ] {
                 let prepare = || {
                     chord
@@ -34721,7 +34774,7 @@ fn recursive_chord_side_accepts_rational_images_as_endpoints_and_queries() {
             Classification::Decided(LineSide::On)
         );
         assert_eq!(
-            query(&chord.reversed(), &pt!(1, 1).into()),
+            query(&chord.reversed().unwrap(), &pt!(1, 1).into()),
             Classification::Decided(LineSide::Right)
         );
     }
@@ -34741,6 +34794,7 @@ fn recursive_chord_side_replays_qualified_support() {
             BezierAlgebraicChordAxisDirection2::PositiveX,
             policy,
         )
+        .unwrap()
     })
     .value;
     let predicate = crate::tests::decided(
@@ -34828,7 +34882,7 @@ fn recursive_chord_side_predicate_respects_work_refusal_and_retries() {
         else {
             panic!("distinct endpoints");
         };
-        for chord in [line.clone(), line.reversed()] {
+        for chord in [line.clone(), line.reversed().unwrap()] {
             let prepare =
                 || BezierAlgebraicChordSupportPredicate2::try_new(&chord, &policy).unwrap();
             let Classification::Decided(predicate) = prepare() else {
@@ -34896,7 +34950,7 @@ fn recursive_chord_mixed_weights_keep_contacts_outside_the_affine_hull() {
                 for (chord, left_in_range) in [
                     (support.clone(), true),
                     (trimmed.clone(), false),
-                    (trimmed.reversed(), false),
+                    (trimmed.reversed().unwrap(), false),
                 ] {
                     let expected = if tangent {
                         vec![(r!(1 / 2), r!(0), RealSign::Zero)]
@@ -37780,7 +37834,7 @@ fn pair_radial_circle_intersects_independent_field_chord_exactly() {
 
         for (carrier, expected_tangent_sign) in [
             (chord.clone(), RealSign::Positive),
-            (chord.reversed(), RealSign::Negative),
+            (chord.reversed().unwrap(), RealSign::Negative),
         ] {
             let result = circle.chord_intersections(&carrier, &policy).unwrap();
             let Classification::Decided(contacts) = result else {
@@ -38085,7 +38139,7 @@ fn pair_radial_circle_retains_independent_field_chord_tangency() {
             -(Real::from(7_i8).sqrt().unwrap() / Real::from(3_i8)).unwrap(),
         );
 
-        for carrier in [chord.clone(), chord.reversed()] {
+        for carrier in [chord.clone(), chord.reversed().unwrap()] {
             let result = circle.chord_intersections(&carrier, &policy).unwrap();
             let Classification::Decided(contacts) = result else {
                 panic!("the exact four-field tangency must complete: {result:?}");
@@ -38194,9 +38248,9 @@ fn pair_radial_circle_rejects_disjoint_and_finitely_clipped_four_field_chords() 
         let circle = independent_pair_radial_unit_circle(&policy);
         for carrier in [
             disjoint.clone(),
-            disjoint.reversed(),
+            disjoint.reversed().unwrap(),
             clipped.clone(),
-            clipped.reversed(),
+            clipped.reversed().unwrap(),
         ] {
             assert!(matches!(
                 circle.chord_intersections(&carrier, &policy).unwrap(),
@@ -40026,7 +40080,7 @@ fn procedural_endpoint_chord_replays_complete_parallel_contacts() {
                 panic!("the procedural endpoint chord must construct: {reason:?}")
             }
         };
-        for chord in [chord.clone(), chord.reversed()] {
+        for chord in [chord.clone(), chord.reversed().unwrap()] {
             let contacts = match chord.parallel_intersections(&parallel, &policy).unwrap() {
                 Classification::Decided(BezierAlgebraicChordParallelIntersections2::Contacts(
                     contacts,
@@ -40060,7 +40114,7 @@ fn recursive_projective_chord_replays_nonzero_analytic_parallel() {
             &policy,
             "recursive projective chord/parallel support",
         );
-        for chord in [chord.clone(), chord.reversed()] {
+        for chord in [chord.clone(), chord.reversed().unwrap()] {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::reset();
             let work = || {
@@ -40141,7 +40195,7 @@ fn recursive_projective_chord_rejects_constant_conjugate_norm_component() {
                 panic!("the independent diagonal chord must construct: {reason:?}")
             }
         };
-        for chord in [chord.clone(), chord.reversed()] {
+        for chord in [chord.clone(), chord.reversed().unwrap()] {
             assert!(matches!(
                 chord.parallel_intersections(&parallel, &policy).unwrap(),
                 Classification::Decided(
@@ -40197,7 +40251,7 @@ fn recursive_projective_chord_retains_positive_degree_selected_conjugate_fiber()
                 panic!("the independent diagonal chord must construct: {reason:?}")
             }
         };
-        for chord in [chord.clone(), chord.reversed()] {
+        for chord in [chord.clone(), chord.reversed().unwrap()] {
             for (parallel, expected) in [
                 (
                     horizontal_parallel(half.clone(), Real::zero()),
@@ -40448,7 +40502,7 @@ fn recursive_chord_parallel_zero_norm_midpoint_is_not_a_component() {
         else {
             panic!("the vertical finite chord must construct")
         };
-        for chord in [chord.clone(), chord.reversed()] {
+        for chord in [chord.clone(), chord.reversed().unwrap()] {
             let Classification::Decided(Some(system)) = chord
                 .recursive_projective_parallel_system_with_frame(&parallel, None, true, &policy)
                 .unwrap()
@@ -41517,7 +41571,7 @@ fn chord_parallel_extension_keeps_target_and_chord_domains_independent() {
         else {
             panic!("the independent horizontal chord must construct");
         };
-        for chord in [chord.clone(), chord.reversed()] {
+        for chord in [chord.clone(), chord.reversed().unwrap()] {
             let finite = match chord.parallel_intersections(&parallel, &policy).unwrap() {
                 Classification::Decided(BezierAlgebraicChordParallelIntersections2::Contacts(
                     finite,
@@ -42292,7 +42346,8 @@ fn regular_parallel_orientation_reuse_rejects_ranges_crossing_cusps() {
                         .unwrap(),
                     sign,
                 );
-                for (chord, reversed) in [(chord.clone(), false), (chord.reversed(), true)] {
+                for (chord, reversed) in [(chord.clone(), false), (chord.reversed().unwrap(), true)]
+                {
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::reset();
                     let work = || {
@@ -42588,7 +42643,8 @@ fn closed_parallel_secants_retain_endpoints_and_both_seam_parameters() {
                 else {
                     panic!("the secant endpoints are distinct");
                 };
-                for (chord, swapped) in [(chord.clone(), false), (chord.reversed(), true)] {
+                for (chord, swapped) in [(chord.clone(), false), (chord.reversed().unwrap(), true)]
+                {
                     let (dx, dy) = if swapped {
                         coordinates[0].delta_from(&coordinates[1])
                     } else {
@@ -45414,7 +45470,7 @@ fn analytic_tangent_unit_direction_cancels_shared_point_fields() {
             };
             for reversed in [false, true] {
                 let chord = if reversed {
-                    chord.reversed()
+                    chord.reversed().unwrap()
                 } else {
                     chord.clone()
                 };
@@ -46439,7 +46495,7 @@ fn chord_normal_recursive_frame_retains_center_and_oriented_unit_normal() {
                     BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
                         source.center.clone(),
                         if reversed {
-                            source.anchor.reversed()
+                            source.anchor.reversed().unwrap()
                         } else {
                             source.anchor.clone()
                         },
@@ -51435,7 +51491,7 @@ fn local_parallel_endpoint_clipping_reuses_a_coefficient_root() {
                 Classification::Decided((index == 1).then_some(true))
             );
             if index == 1 {
-                for (chord, at_end) in [(chord.clone(), false), (chord.reversed(), true)] {
+                for (chord, at_end) in [(chord.clone(), false), (chord.reversed().unwrap(), true)] {
                     let outcome = crate::policy::resolve_certified_operation(&policy, |attempt| {
                         attempt.bounded_exact_predicate_pass(|| {
                             chord.parameter_at_certified_support_point_by_local_evidence(
@@ -63789,7 +63845,7 @@ fn qualified_chord_displacement_retains_direction_dependency() {
             .unwrap(),
         );
         assert!(chord.certified_unit_tangent().is_some());
-        Arc::make_mut(&mut chord.data).policy = CurveContext::APPROXIMATE_512;
+        triomphe::Arc::make_mut(&mut chord.data).policy = CurveContext::APPROXIMATE_512;
         let origin = CurvePoint2::from(pt!(2, 2));
         for normal in [false, true] {
             let point = if normal {
@@ -65337,7 +65393,7 @@ fn cubic_chord_crossing_preserves_parallel_tangents() {
                 vec![gauge; 4],
             )
             .unwrap();
-            for chord in [chord.clone(), chord.reversed()] {
+            for chord in [chord.clone(), chord.reversed().unwrap()] {
                 let intersections = crate::test_support::decided_ok(chord.rational_intersections(
                     &source,
                     &CurveParameterRange2::unit(),

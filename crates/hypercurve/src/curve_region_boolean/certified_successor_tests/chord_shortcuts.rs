@@ -146,7 +146,8 @@ fn adjacent_straight_supports_preserve_refusal_and_retry() {
             pt!(2, 0).into(),
             BezierAlgebraicChordAxisDirection2::PositiveX,
             &policy,
-        );
+        )
+        .unwrap();
         for neighbor in [
             BezierSplitFragment2::AlgebraicChord(decided_ok(
                 crate::BezierAlgebraicChord2::try_new(pt!(2, 0).into(), pt!(1, 1).into(), &policy),
@@ -240,7 +241,8 @@ fn finite_radius_does_not_certify_a_tangent_support() {
             pt!(0, 2).into(),
             BezierAlgebraicChordAxisDirection2::PositiveY,
             &policy,
-        );
+        )
+        .unwrap();
         let radius = through
             .chord_between_certified_ordered_support_points(
                 pt!(0, -1).into(),

@@ -72,7 +72,7 @@ impl BezierAlgebraicChord2 {
             // tangent-cross predicate.
             let (direction_authority, direction_reversed) = self.tangent_authority();
             #[cfg(feature = "dispatch-trace")]
-            if !Arc::ptr_eq(&self.data, &direction_authority.data) {
+            if !triomphe::Arc::ptr_eq(&self.data, &direction_authority.data) {
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
                     "algebraic-chord-parallel-monotonicity",
@@ -844,7 +844,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             // from its smallest retained affine support.
             let (support, support_reversed) = self.smallest_incidence_support();
             #[cfg(feature = "dispatch-trace")]
-            if !Arc::ptr_eq(&self.data, &support.data) {
+            if !triomphe::Arc::ptr_eq(&self.data, &support.data) {
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
                     "algebraic-chord-parallel-monotone",
@@ -1183,7 +1183,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             }
             point = point_at(&parameter)?;
             chord_parameter = match finite_location {
-                Some(true) => Some(self.parameter_at_certified_interior_point(point.clone())),
+                Some(true) => Some(self.parameter_at_certified_interior_point(point.clone())?),
                 Some(false) => return Ok(Classification::Decided(None)),
                 None => match self.parameter_at_certified_point(point.clone(), policy)? {
                     Classification::Decided(Some(parameter)) => Some(parameter),
@@ -1937,7 +1937,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     [RealSign::Zero, _] => self.start_parameter(),
                     [_, RealSign::Zero] => self.end_parameter(),
                     [RealSign::Positive, RealSign::Negative] => {
-                        self.parameter_at_certified_interior_point(point.clone())
+                        self.parameter_at_certified_interior_point(point.clone())?
                     }
                     [RealSign::Negative, _] | [_, RealSign::Positive] => continue,
                 }

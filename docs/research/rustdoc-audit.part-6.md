@@ -3729,3 +3729,86 @@ a fresh chord check and cannot certify directed contacts.
 Local evidence branch `rustdoc-promotion-20261229` at
 `f2820736bcafce168ef615964590e51b8f6d2db1` retains `docs/evidence/2026-12-29-promotion`
 (127 files, 378,081 bytes, digest `54a263ff521545c35af53a16317984d1cbdc402291ad38b3a690ced08fe0cc54`).
+
+## Algebraic chord storage and contacts (29 December 2026)
+
+On `b2394694f` two exact zero-distance parabolic parallels have
+horizontal limiting tangents at (0,0) and (2,0). In separate
+processes the chord between those points constructed normally.
+Refusing storage for its contact slice or a private copy of a shared
+chord aborted. So did denial during reversal and forward collinear
+merge. After moving point construction outside the refusal window,
+the 88-byte chord record itself aborted during construction,
+restriction and merge on x86-64 Linux. The initial probes that
+included point construction also reached a 104-byte refusal.
+These sizes describe individual allocations on this build.
+
+Two directly observed losses of incidence had the same symptom.
+An axis-aligned quadratic with a tangent witness yielded a Boolean
+carrier with no contacts. A cached reflection of a chord tangent
+at (0,1) also returned an empty list. The region caller had been
+adding contacts to its own copy after caching. Added both failures
+as tests alongside storage, traversal and retry cases (P4, P6,
+P8–P10, P12–P20, P30, P35–P37).
+
+Reviewed the chord data and selected parameter records in
+`crates/hypercurve/src/bezier_offset.rs`, their builders, cuts,
+joins, reversals and transforms in
+`crates/hypercurve/src/bezier_offset/algebraic_chord.rs`, the
+native chord replay module and the affected paths in the archived
+file list. Checked their Boolean, intersection, offset, fillet and
+point-order consumers. The point-ordered support can extend past
+the original segment. Only a certified interior cut gets that
+additional fact. A reversed cut negates a retained unit tangent
+and changes the monotone coordinate direction. A refused proof
+cannot publish a different cut.
+
+- Shared chord records, tangents, interior parameters and contact
+  slices use fallible storage. The Boolean axis shortcut shares
+  the promoted line's original contacts. Similarity transport
+  transforms them before cache insertion, including on a supporting
+  chord. A general affine map carries no such similarity guarantee.
+  Checked both policies, merged contacts, reverse and double reverse,
+  exterior cuts of the (3/5,4/5) direction, a reflected parallel,
+  denied work and miter rollback. The real allocator test in
+  `tests/storage_failures.rs` denies the first chord record in
+  public construction and reversal, verifies the operation and
+  storage blocker, then retries.
+- Reapplied the patch to a clean parent. The six chord fixtures
+  passed ten targeted denials and retries. Over 128 warm debug
+  iterations of all six cases through drop, both policies retained
+  certified results and identical operation summaries. Allocation
+  calls changed from 28,032 to 27,904, reallocations from 128 to
+  zero, requested bytes from 3,122,176 to 3,022,848, and peak
+  additional live bytes from 3,688 to 3,616. Both live deltas
+  were zero. This is a fixture measurement only.
+- Formatting and warning-denied Clippy passed for all Hypercurve
+  targets with all features and the selected csgrs targets. Passed
+  112 focused Hypercurve cases on Linux with default and all features
+  and on WASI with all features, 22 doctests and 68 downstream tests in debug
+  and release. The overlapping Hypercurve release selection passed
+  447 unit tests including all 143 selected names, and 265
+  integrations across nine binaries.
+- Default and all-feature public and private Rustdoc passed.
+  The all-feature run checked 3,452 fields, 4,168 private pages and
+  601 public pages. The raw hidden-item check flagged 45 compiler
+  `Eq::assert_fields_are_eq` methods. Verified the generated member
+  index and annotated pages. All 3,804 test registrations matched
+  documented source across three binaries. All 1,275 block locals
+  and 102,940 of 104,769 parsed declarations had literal docs.
+  Another 1,826 used inner module docs and three included a README.
+  Verified 115 integration digests and refreshed 123 interval
+  entries. Manual review remains partial.
+- On the revised code, the first public chord refusal returned
+  the typed blocker. Continuing past it in `Curve2::try_line` and
+  `Curve2::reversed` reached three further aborts in each operation.
+  Refusal indices one, two and three targeted 328, 56 and 552 bytes
+  respectively. Follow the shared fragment, boxed restricted
+  carrier and curve record in `crates/hypercurve/src/curve.rs`.
+  Scalar allocation limits are separate. Rechecked the
+  [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived evidence. No new CORE run or full CI.
+
+Local evidence branch `rustdoc-chords-20261229` at
+`b2e3807d918cd66d6ac37270895297e8a2f2f2b4` retains `docs/evidence/2026-12-29-chords`
+(113 files, 387,357 bytes, digest `5a35b29d63ee752fde15f331eb4cbf32426957939e98799611a8f5d2ea8b71f6`).
