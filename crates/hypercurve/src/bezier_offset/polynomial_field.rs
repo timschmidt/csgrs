@@ -19,23 +19,29 @@ pub(crate) fn selected_field_bezier(
         ))?,
     };
     let native = field::available(field::decided(recursive_rational_base(sources))?)?;
-    let field = Field::from_recursive(native.clone());
     match parameter {
-        BezierParameter2::Exact(value) => Ok(field.constant(value.clone())?),
-        BezierParameter2::Algebraic(_) => {
-            let RecursiveQuadraticField::Base(base) = native else {
-                unreachable!("native base")
-            };
-            let axis = field::available(DenseTensorPolynomial::from_axis_polynomial(
-                1,
-                0,
-                &[Real::zero(), Real::one()],
-            ))?;
-            let value = recursive_quadratic_rational_value(&base, axis)
-                .map_err(field::FieldError::Uncertain)?;
-            Ok(field.import_recursive(&value)?)
+        BezierParameter2::Exact(value) => {
+            Ok(Field::from_recursive(native).constant(value.clone())?)
         }
+        BezierParameter2::Algebraic(_) => import_native_root(native),
     }
+}
+
+/// Embed t from a single certified root in its native field. The axis
+/// has rank one and two powers, so only a storage refusal can prevent
+/// constructing its tensor. Propagate any subsequent reduction failure.
+fn import_native_root(native: RecursiveQuadraticField) -> field::Result<Value> {
+    let field = Field::from_recursive(native.clone());
+    let RecursiveQuadraticField::Base(base) = native else {
+        unreachable!("native base")
+    };
+    let axis = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::zero(), Real::one()])
+        .ok_or(field::FieldError::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ))?;
+    let value =
+        recursive_quadratic_rational_value(&base, axis).map_err(field::FieldError::Uncertain)?;
+    Ok(field.import_recursive(&value)?)
 }
 
 /// Import both coordinates of a selected fiber into one field. Validate the
@@ -273,5 +279,57 @@ mod tests {
             field::decided(retained.sign(&policy).unwrap()).unwrap(),
             RealSign::Positive
         );
+    }
+
+    /// Refuse both buffers after selecting the positive solution of
+    /// 2t² = 1. Check the uncertainty through the curve boundary and
+    /// verify the equation and sheet when importing the same root again.
+    #[test]
+    fn selected_axis_import_refusal() {
+        use crate::bezier_offset::refuse_matching_row;
+        use crate::test_support::{after_denial, sqrt_half_parameter};
+
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let root = sqrt_half_parameter();
+            let source = certified_parameter_representation(&root, &policy).unwrap();
+            let native = field::decided(recursive_rational_base(vec![source]))
+                .unwrap()
+                .unwrap();
+            let import = || field::finish(|| import_native_root(native.clone())).unwrap();
+            for attempt in [
+                refuse_matching_row::<usize, _>(1, 0, import),
+                refuse_matching_row::<Real, _>(2, 0, import),
+            ] {
+                assert!(
+                    matches!(
+                        attempt,
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    ),
+                    "{attempt:?}"
+                );
+            }
+            after_denial(|| {
+                assert!(matches!(
+                    import(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            let parameter = BezierParameter2::Algebraic(root);
+            for value in [
+                field::decided(import()).unwrap(),
+                selected_field_bezier(&parameter, &policy).unwrap(),
+            ] {
+                let residual =
+                    field::polynomial(&[(-1).into(), Real::zero(), 2.into()], &value).unwrap();
+                assert_eq!(
+                    field::decided(residual.sign(&policy).unwrap()).unwrap(),
+                    RealSign::Zero
+                );
+                assert_eq!(
+                    field::decided(value.sign(&policy).unwrap()).unwrap(),
+                    RealSign::Positive
+                );
+            }
+        }
     }
 }

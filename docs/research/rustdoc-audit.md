@@ -66513,6 +66513,82 @@ Local evidence branch `rustdoc-recursive-projection-20261229` at
 `b703dc210e6c57fd02e04270ff6504253479c2c6` retains `docs/evidence/2026-12-29-recursive-projection`
 (141 files, 1,011,499 bytes, digest `833e523c7431dcf7c01593cbe4d22ae98acc4053e35d12daea37d464bc705e5a`).
 
+## Selected native root import (29 December 2026)
+
+At `a77057cd900b832ae5d8b5be58bfeccecc116472`, Hypercurve imported the positive
+root of 2t²−1 into a selected polynomial field by constructing
+the rank-one tensor [0, 1]. This fixed shape has one valid axis
+and nonempty coefficients. A failed reservation cannot indicate
+an unsupported geometric input. P6, P8–P11, P19–P20 and P35–P37
+require an explicit reason and a retryable source.
+
+The [projection observation](#recursive-quadratic-projection-29-december-2026)
+reached `Unsupported` under both policies. Isolated the import
+after source selection so the test can refuse the one-word extent
+and the two-scalar coefficient row directly. Counting all prior
+one-word allocations through selection was unstable as caches
+warmed. The first test with the old conversion in the isolated
+import failed with `Uncertain(Unsupported)`. The wider pre-fix
+selection had 83 passes and that one failure.
+
+`selected_axis_import_refusal` now requires `StorageUnavailable`
+for each row and `BudgetExhausted` for stopped work. Check the
+defining equation and the sign separately under both policies
+after importing the same base again and after returning through
+the parameter entry point. The typed conversion is specific to
+the fixed axis. An arbitrary axis call can still have an invalid
+rank, axis index or coefficient row.
+
+### Whole-file review
+
+Rechecked 726 lines in three files. The last three hashes in
+`axisverify.log` identify the reviewed source.
+
+- `crates/hypercurve/src/bezier_offset/polynomial_field.rs` keeps
+  the root attached to the native field. Traced the singleton
+  import into both fiber coordinates and the scalar fallback
+  after projective promotion. Only successful paired values
+  populate the selected fiber cache.
+- `crates/hypercurve/src/selected_field.rs` evaluates rows by
+  Horner steps, checks the original denominator, joins values
+  in operand order and gives stopped work precedence at the
+  curve boundary. The optional constructor adapter maps absence
+  to unsupported input, which made it unsuitable here.
+- `crates/hypercurve/src/polynomial_point/selected_root.rs`
+  checks every coefficient query including trailing zeros.
+  A singleton selector must agree with both bounds and satisfy a
+  nonzero equation. Both empty and explicit zero substitutions
+  pass through chart validation before reporting a component.
+  Candidate and coefficient copies still need a storage review.
+
+### Qualification
+
+The focused groups passed 84 all-feature debug, 83 default debug
+and 84 all-feature release tests. Repeated the broader projection
+selections on the same binaries. The 406, 405 and 406 passing
+cases respectively include all prior cases and the new refusal
+test. The focused and broader groups overlap. Also checked the
+field adapter and zero chart tests in all three builds, 42 release
+doctest runs, the analytic contact region Boolean, center imports
+and all five oblique chord cap driver modes. The separate K06
+route comparison belongs to the preceding projection build.
+
+Hypercurve all-target all-feature Clippy and public and private
+Rustdoc passed with warnings denied. Checked the new private
+page in both configurations and verified fields, links, exports,
+derived members and discovery against all 3,587 all-feature and
+3,485 default expanded tests. Formatting and the source scan
+passed. Of 104,435 declarations, 102,614 had literal comments,
+1,818 had inner module docs and three included READMEs. All
+1,265 block-local declarations had docs. Checked 115 integration
+digests and the unchanged 4,931 local interval candidates. Full
+CI was waived. This is a local import fix with no upstream CORE
+finding.
+
+Local evidence branch `rustdoc-native-axis-20261229` at
+`3fdde5cce385f12c3aca15fdbd4ead240165289f` retains `docs/evidence/2026-12-29-native-axis`
+(56 files, 395,609 bytes, digest `bb3a6b9435cfcf2a6a378ed53d0740a9b96d0e41015a4f14badb17fe5bd336e2`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67256,10 +67332,11 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [recursive quadratic projection](#recursive-quadratic-projection-29-december-2026),
-test both buffers of the selected native axis. Keep storage refusal
-distinct from unsupported input. Check the positive root and its
-equation after retry. Review the allocation of extension paths
+After [selected native root import](#selected-native-root-import-29-december-2026),
+check coefficient transport and output storage for selected root
+candidates, including the original point queries and their pole
+guards. Check the selected fiber equation and candidate rows.
+Review the allocation of extension paths
 and work checks in shared and mismatched native field joins.
 Follow dense construction before
 `reduce_aligned_output`, inherent dense arithmetic, copies of
