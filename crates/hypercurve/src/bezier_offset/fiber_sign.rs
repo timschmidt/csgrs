@@ -681,8 +681,9 @@ pub(super) fn selected_fiber_root_intervals_in_interval(
 /// counterpart of [`selected_fiber_parameters_on_incident_ray`]; together the
 /// two cover a ray whose authored endpoint is itself algebraic without ever
 /// turning an isolating bound into construction evidence. Refusal while
-/// copying the incidence or reserving the result list blocks all roots.
-/// Recheck cancellation before publishing the shared selections.
+/// copying the incidence, reserving the result list or allocating a
+/// shared owner blocks all roots. Poll after reservation and before
+/// publishing the shared selections.
 pub(super) fn selected_fiber_parameters_in_interval(
     incidence: &BivariatePolynomial,
     retained_parameter: &BezierAlgebraicParameter2,
@@ -705,9 +706,12 @@ pub(super) fn selected_fiber_parameters_in_interval(
         decided!(crate::storage::copy_bivariate(incidence), Ok),
         retained_parameter.clone(),
         policy,
-    );
+    )?;
     let mut parameters = decided!(crate::storage::workspace(roots.len()), Ok);
-    parameters.extend(roots.into_iter().map(|root| authority.parameter(root)));
+    decided!(crate::policy::poll_work(), Ok);
+    for root in roots {
+        parameters.push(authority.parameter(root)?);
+    }
     Ok(crate::policy::decided_after_work(Some(parameters)))
 }
 
@@ -723,9 +727,11 @@ pub(super) fn selected_fiber_parameters_in_range(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<BezierAlgebraicSelectedFiberParameter2>>>> {
-    let projection = selected_fiber::with_admitted_fibers(range, None, policy, || {
-        isolate_fiber_candidates(incidence, retained_parameter, range, policy)
-    })?;
+    let projection = crate::policy::classify_resource_errors(
+        selected_fiber::with_admitted_fibers(range, None, policy, || {
+            isolate_fiber_candidates(incidence, retained_parameter, range, policy)
+        }),
+    )?;
     // The univariate path already checked the exact boundaries.
     if incidence.coefficients.len() == 1 {
         return Ok(projection);
@@ -777,10 +783,11 @@ fn isolate_fiber_candidates(
                 decided!(crate::storage::copy_bivariate(incidence), Ok),
                 retained_parameter.clone(),
                 policy,
-            );
+            )?;
             let mut parameters = decided!(crate::storage::workspace(roots.len()), Ok);
-            parameters.extend(roots.into_iter().map(|root| {
-                authority.parameter(match root {
+            decided!(crate::policy::poll_work(), Ok);
+            for root in roots {
+                parameters.push(authority.parameter(match root {
                     BezierParameter2::Exact(root) => IsolatedRootInterval {
                         lower: root.clone(),
                         upper: root.clone(),
@@ -793,8 +800,8 @@ fn isolate_fiber_candidates(
                         exact_root: None,
                         distinct_root_count: 1,
                     },
-                })
-            }));
+                })?);
+            }
             return Ok(crate::policy::decided_after_work(Some(parameters)));
         }
         let (_, [lower, upper]) = decided!(domain.finite_envelope(policy)?, Ok);
@@ -881,12 +888,12 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
         compact_incidence,
         retained_parameter.clone(),
         policy,
-    );
+    )?;
     let authority = BezierAlgebraicSelectedFiberAuthority2::new(
         decided!(crate::storage::copy_bivariate(incidence), Ok),
         retained_parameter.clone(),
         policy,
-    );
+    )?;
     let zero = Real::zero();
     let one = Real::one();
     let map = |compact: &Real| -> CurveResult<Real> {
@@ -897,6 +904,7 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
         })
     };
     let mut parameters = decided!(crate::storage::workspace(roots.len()), Ok);
+    decided!(crate::policy::poll_work(), Ok);
     for root in roots {
         // Both closed-interval isolation paths deflate endpoint roots and return
         // their represented values. Every other singleton is strictly interior,
@@ -904,7 +912,7 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
         if root.exact_root.as_ref() == Some(&zero) || root.exact_root.as_ref() == Some(&one) {
             continue;
         }
-        let compact = compact_authority.parameter(root);
+        let compact = compact_authority.parameter(root)?;
         let mut refinement_steps = 0_usize;
         let compact = loop {
             let refined = decided!(compact.refined(refinement_steps, policy)?, Ok);
@@ -931,7 +939,7 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
             upper,
             exact_root: compact.root().exact_root.as_ref().map(map).transpose()?,
             distinct_root_count: compact.root().distinct_root_count,
-        });
+        })?;
         if let Some(barrier) = barrier {
             let ordering = decided!(mapped.cmp_bezier_parameter(barrier, policy)?, Ok);
             let before = match direction {
@@ -2506,16 +2514,16 @@ pub(super) fn selected_fiber_rebind_incidence(
     let retained = &parameter.data.authority.data.retained_parameter;
     if parameter.data.root.exact_root.is_some() {
         return Ok(Classification::Decided(
-            BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained.clone(), strict)
-                .parameter(parameter.data.root.clone()),
+            BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained.clone(), strict)?
+                .parameter(parameter.data.root.clone())?,
         ));
     }
     for steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let trusted = decided!(parameter.refined(steps, strict)?, Ok);
         if trusted.data.root.exact_root.is_some() {
             return Ok(Classification::Decided(
-                BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained.clone(), strict)
-                    .parameter(trusted.data.root.clone()),
+                BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained.clone(), strict)?
+                    .parameter(trusted.data.root.clone())?,
             ));
         }
         let retained_refined = decided!(
@@ -2548,14 +2556,14 @@ pub(super) fn selected_fiber_rebind_incidence(
                         incidence,
                         retained.clone(),
                         strict,
-                    )
+                    )?
                     .parameter(
                         report
                             .intervals
                             .into_iter()
                             .next()
                             .expect("a singleton deflated fiber has one isolator"),
-                    ),
+                    )?,
                 ));
             }
             AlgebraicFiberRootIsolationStatus::Isolated => {}
@@ -2636,8 +2644,8 @@ pub(super) fn selected_fiber_simple_parameter(
         incidence,
         parameter.data.authority.data.retained_parameter.clone(),
         &strict,
-    )
-    .parameter(parameter.data.root.clone());
+    )?
+    .parameter(parameter.data.root.clone())?;
     loop {
         let derivative = bivariate_parameter_derivative(
             &parameter.data.authority.data.incidence,

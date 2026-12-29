@@ -14,6 +14,51 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native selected-fiber ownership (29 December 2026)
+
+Keep checked allocation for the shared equation, alternate proofs,
+selected root, affine definition and selected rational contact map.
+On `de0eac560`, refusing the 104-byte equation owner in isolation
+aborted the process. The [revised construction](rustdoc-audit.md#native-selected-fiber-ownership-29-december-2026)
+returned `StorageUnavailable` on refusal of the corresponding
+96-byte owner. A second candidate can no longer conceal a refused
+projective comparison. Separate tests exercise cancellation and retry.
+
+The release probe constructs 1/2 over the positive root of
+2α² = 1, attaches the affine source x/2 at (1, 2) to a shared
+handle, takes the unit complement twice and checks the resulting
+value, affine coefficients and equality before dropping both
+selections. Both policies certified the result. The instrumented
+observations agreed on dispatch counts and rational statistics.
+Requests remained at 47 per cycle, falling from 5,024 to 4,920
+bytes in total. These counts cover the calling thread.
+
+| Test executable | Policy | Parent ns | Revised ns | Paired change |
+| --- | --- | ---: | ---: | ---: |
+| Initial | `STRICT` | 8,517 | 9,130 | +6.88% |
+| Initial | `APPROXIMATE_512` | 8,443 | 8,850 | +4.55% |
+| Final | `STRICT` | 8,532 | 8,857 | +3.83% |
+| Final | `APPROXIMATE_512` | 8,438 | 8,574 | +1.35% |
+
+These are separate medians and median paired changes over 40
+alternating pairs of processes per build on shared CPU 7. Each
+policy had 50 warmups and 1,500 timed cycles per process. Only
+an unrelated test changed between builds. The direction persisted
+but the magnitude varied. Profile the construction, detachment
+and work checks independently before changing them.
+
+The six extruded L cuts are a downstream control. They do not
+measure this particular selection. In 120 alternating pairs on CPU 3
+during builds and 180 on CPU 4 after builds, the median paired
+changes were −1.51% and −0.75%. The latter series measured
+19.162 → 19.022 ms by separate medians. All per-step allocation
+and retained growth records matched. The development benchmark
+grew by 18,560 file bytes and 14,748 text bytes. The instrumented
+release library test executable, including the added regressions,
+grew by 80,280 file bytes and 63,424 text bytes in the first
+build and 81,584 file bytes and 65,020 text bytes in the final
+build. No shipped size or general performance change is inferred.
+
 ### Checked homogeneous coordinates (29 December 2026)
 
 Keep the [rational conversion change](rustdoc-audit.md#checked-homogeneous-coordinates-29-december-2026).

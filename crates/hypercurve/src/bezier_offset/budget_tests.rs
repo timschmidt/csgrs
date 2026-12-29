@@ -358,14 +358,17 @@ fn selected_pair_subresultant_storage_preserves_the_selected_conjugate() {
             ]),
             alpha,
             &policy,
-        );
+        )
+        .unwrap();
         let select = |lower: i32| {
-            authority.parameter(IsolatedRootInterval {
-                lower: Real::from(lower),
-                upper: Real::from(lower + 1),
-                exact_root: None,
-                distinct_root_count: 1,
-            })
+            authority
+                .parameter(IsolatedRootInterval {
+                    lower: Real::from(lower),
+                    upper: Real::from(lower + 1),
+                    exact_root: None,
+                    distinct_root_count: 1,
+                })
+                .unwrap()
         };
         let source = select(0);
         for (image, expected) in [(select(-1), false), (select(0), true)] {

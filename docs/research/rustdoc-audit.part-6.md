@@ -2318,3 +2318,124 @@ run or finding.
 Local evidence branch `rustdoc-small-cost-20261229` at
 `8c07d7017cecc822a16f5985ab1cb1cb8a1208d2` retains `docs/evidence/2026-12-29-small-cost`
 (141 files, 1,516,488 bytes, digest `79bdde060c3129d2415fab17dce42ae5a88a2a6a202a02fa308a05cbb93d91b4`).
+
+## Native selected-fiber ownership (29 December 2026)
+
+Reviewed P14–P20 and P35–P37 against
+`de0eac560acf1cd4f72c7b402cb4ac8c246da198`. A selected fiber
+keeps the equation in two parameters, the retained base root
+and an isolator for a root over that base. Its users must be able
+to refine, compare, transform and reconstruct that selection
+without dropping the defining relation or the consumed policy.
+
+### Selection and sharing
+
+On the parent the four new owner tests missed the intended
+reservations. A separate release process returned a null allocation
+for the actual 104-byte incidence owner and aborted with status 134.
+The same injection for the revised 96-byte owner returned
+`Err(StorageUnavailable)` and the test exited normally. The probe
+accounts for the different reference count headers. It covers one
+allocation on this host.
+
+In `bezier_offset/selected_fiber.rs` use checked shared storage
+for the authority, alternate proofs, isolator and affine form.
+The constructors and affine attachment return `CurveResult`.
+Updated all callers including splitting, affine projection, chord
+and semicircle construction. Refinement replaces the isolator and
+shares proof slots. Attaching a canonical affine definition to a
+clone detaches only its root record. Pointer equality can establish
+reuse of a receipt. Independently allocated roots still have to be
+comparable by value.
+
+Replayed 0 and 1 of u² − u over the positive root of 2t² − 1.
+Refusal of the second set of proof slots or cancellation at the
+second root discarded the batch. Retry checked the shared authority,
+independent proof slots, isolators and strict ordering. The affine
+case preserves the original handle across refusal of either owner.
+Other cases retry refinement, both translations, a finite interval
+and a ray. Two existing tests caught an intermediate change from
+budget uncertainty to an outer error on cancellation. Poll after
+reserving the list, before constructing any roots.
+
+### Projection and contact evidence
+
+In `cusp_semicircle/parallel_kernel.rs` the parent returned a
+decided absence of diagonal candidates on denied work. Preserve
+the refusal through diagonal substitution, sign evaluation,
+construction and insertion. On retry the residual 4u − 1 gives
+1/4, then the diagonal gives the positive root of 2t² − 1.
+An inconclusive geometric proof still permits full isolation.
+
+In `selected_fiber.rs` a checked chart row exposed a second
+problem. After comparison against the first candidate failed for
+storage, the scan accepted a later zero. Stop on a resource
+failure before another candidate, chart or global fallback.
+The new test checks that the cache stays cold. Replay signed
+denominators and keep the independent exact coefficient fallback
+for a genuinely inconclusive chart. Reviewed the work checks
+around cached and cold projective points in `parallel/point.rs`.
+
+In `cusp_semicircle/rational_kernel.rs` reserve retained roots,
+component boundaries including both ends, distinct and covered
+entries, the shared map and contact and overlap lists. Exercise
+coverage, map and publication refusals on the rational quarter
+circle and reuse the result. Individual mapped parameters in
+`cusp_semicircle.rs`, cloned source data and scalar payloads
+can still allocate independently. This review does not bound
+the complete operation.
+
+### Replay scopes and checks
+
+On one WASI thread a qualified coordinate or tangent replay in
+`selected_parallel_normal_circle_keeps_contacts_when_center_refines_to_exact`
+affected the next independent rational contact. The latter passed
+alone. Of five preceding fixtures only this pair failed on both
+the parent and the revision. The new native assertion saw the
+retained policy change from `STRICT` to `APPROXIMATE_512`.
+Observe each replay separately and check its certainty and the surrounding context. Preserve the
+strict rejection of qualified input and the original contact,
+orientation and reversal assertions.
+
+- Native debug passed 142 default and 149 all-feature tests before
+  the fixture edit. Repeated the pair in both builds. Release
+  passed all 163 selected tests including the long analytic region
+  Boolean, both before and after the edit. The corresponding
+  parent suite passed 158. Final WASI release passed 149 on one
+  thread. The debug and WASI runs leave the long Boolean ignored.
+  The archive distinguishes the earlier stopped runs and a parent
+  suite attempt which selected the deliberately aborting scratch
+  probe. The corrected suites exclude only the two scratch probes.
+- Passed 17 projection consumer checks, 14 polynomial query fiber
+  tests and 21 doctests. The 311 tensor tests checked the dependency
+  before the Hypercurve edits. Formatting, all-feature library
+  and test Clippy with warnings denied, 15 Rustdoc tooling tests
+  and 14 interval inventory tests passed.
+- The [tradeoff ledger](feature-tradeoffs.md#native-selected-fiber-ownership-29-december-2026)
+  records both release timing series. The owner probe requested
+  104 fewer bytes per cycle with the same 47 requests. Both builds
+  were slower. Dispatch counts, rational statistics and certified
+  outcomes matched under both policies. The six-cut control matched
+  on 240 exact positions, 480 oriented triangles, six results and
+  receipts, paired edges, volume oracles and 720 dispatch records.
+  These are diagnostic snapshots, with no native serialization claim.
+- Checked nightly default and all-feature public and private
+  Hypercurve documentation and links. The raw hidden pages lacked
+  descriptions for 40 default, 40 dispatch and 45 all-feature
+  `Eq::assert_fields_are_eq` methods. Verified the corresponding
+  annotated companions. Checked 3,473 fields in all-feature test
+  JSON and the expanded tests, 3,564 default and 3,669 all-feature.
+- Of 104,640 parsed declarations, 102,813 have literal documentation,
+  1,824 use module prose and three include READMEs. All 1,274
+  block-local declarations have literal prose. Refreshed 105 local
+  interval candidates and verified all 115 integration digests.
+  The wider semantic review remains open.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived C++ and Bash reproducer, 20 serial IDs,
+40 failures, four controls and the separate R7 results. No new
+upstream run or finding.
+
+Local evidence branch `rustdoc-native-fiber-20261229` at
+`5853b142e48abf3a5819b5fa12cc60a1cbba9584` retains `docs/evidence/2026-12-29-native-fiber`
+(205 files, 911,543 bytes, digest `9f43c224ff304f3bf6131769a960f581d56eda66b00cf13ff07659d25dc86fff`).

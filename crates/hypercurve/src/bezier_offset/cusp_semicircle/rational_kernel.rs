@@ -327,6 +327,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// candidates against the original radial and speed conditions and keep only the
     /// selected half. For a vanishing norm distinguish an authored component from a
     /// conjugate component before retaining the residual roots.
+    /// Refusing a selection, the shared map or either contact list
+    /// stops publication. Individual mapped contacts allocate separately.
     pub(in crate::bezier_offset) fn selected_parallel_normal_rational_selected_fiber_intersections(
         &self,
         other: &RationalBezier2,
@@ -432,7 +434,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 .map(|parameter| parameter.data.authority.clone())
         };
 
-        let mut retained = Vec::with_capacity(parameters.len());
+        let mut retained = decided!(crate::storage::workspace(parameters.len()), Ok);
         for other_parameter in parameters {
             if let Some((radial_alignment, radial_dot, speed_squared, expected_dot_sign)) =
                 &tangent_certificate
@@ -511,7 +513,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
 
         let map = BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
-            data: Arc::new(
+            data: crate::storage::share(
                 BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2 {
                     semicircle: self.clone(),
                     curve: other.clone(),
@@ -524,16 +526,15 @@ impl BezierAlgebraicCuspSemicircle2 {
                     policy: policy.retained_object_policy(),
                     parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
                 },
-            ),
+            )?,
         };
-        Ok(Classification::Decided(
+        let mut contacts = decided!(crate::storage::workspace(retained.len()), Ok);
+        for (parameter, location, tangent) in retained {
+            contacts.push(map.contact(parameter, location, tangent));
+        }
+        Ok(crate::policy::decided_after_work(
             BezierAlgebraicCuspSemicircleRationalIntersections2::SelectedFiber {
-                contacts: retained
-                    .into_iter()
-                    .map(|(other_parameter, location, tangent_cross_sign)| {
-                        map.contact(other_parameter, location, tangent_cross_sign)
-                    })
-                    .collect(),
+                contacts,
                 overlaps: Vec::new(),
             },
         ))
@@ -542,6 +543,9 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Replays a rational carrier whose complete image lies on this selected
     /// supporting circle. Diameter and angular-stationary roots partition the
     /// source into regular monotone cells, all retained in one selected field.
+    /// Keep both visits to a fold. Refusing boundary storage, the shared
+    /// map or output rows discards every cell. Mapped parameter records
+    /// and the underlying scalar arithmetic can still allocate separately.
     pub(in crate::bezier_offset) fn selected_parallel_normal_replay_rational_circle_component(
         &self,
         other: &RationalBezier2,
@@ -628,7 +632,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             boundary_incidence,
             center_parameter.clone(),
             policy,
-        );
+        )?;
         let exact_boundary = |value: Real| -> CurveResult<_> {
             Ok(Boundary {
                 parameter: BezierAlgebraicSelectedFiberAuthority2::exact_parameter(
@@ -639,12 +643,18 @@ impl BezierAlgebraicCuspSemicircle2 {
                 represented_endpoint: true,
             })
         };
-        let mut boundaries = Vec::with_capacity(roots.len() + 2);
+        let count = roots
+            .len()
+            .checked_add(2)
+            .ok_or(CurveError::StorageUnavailable)?;
+        let mut boundaries = decided!(crate::storage::workspace(count), Ok);
         boundaries.push(exact_boundary(lower.clone())?);
-        boundaries.extend(roots.into_iter().map(|root| Boundary {
-            parameter: authority.parameter(root),
-            represented_endpoint: false,
-        }));
+        for root in roots {
+            boundaries.push(Boundary {
+                parameter: authority.parameter(root)?,
+                represented_endpoint: false,
+            });
+        }
         boundaries.push(exact_boundary(upper.clone())?);
         for index in 1..boundaries.len() {
             let mut cursor = index;
@@ -662,7 +672,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 cursor -= 1;
             }
         }
-        let mut distinct: Vec<Boundary> = Vec::with_capacity(boundaries.len());
+        let mut distinct: Vec<Boundary> = decided!(crate::storage::workspace(boundaries.len()), Ok);
         for boundary in boundaries {
             if let Some(previous) = distinct.last_mut() {
                 match previous
@@ -733,7 +743,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             RealSign::Positive
         };
         let mut overlaps = Vec::new();
-        let mut covered_boundaries = vec![false; boundaries.len()];
+        let mut covered_boundaries = decided!(crate::storage::defaults(boundaries.len()), Ok);
         for (index, pair) in boundaries.windows(2).enumerate() {
             let sample = match pair[0]
                 .parameter
@@ -789,7 +799,10 @@ impl BezierAlgebraicCuspSemicircle2 {
             // Defer the shared map until every publication predicate has run.
             covered_boundaries[index] = true;
             covered_boundaries[index + 1] = true;
-            overlaps.push((pair, first, second, orientation));
+            decided!(
+                crate::storage::push(&mut overlaps, (pair, first, second, orientation)),
+                Ok
+            );
         }
 
         let mut contacts = Vec::new();
@@ -805,11 +818,14 @@ impl BezierAlgebraicCuspSemicircle2 {
                 }
             };
             if location != BezierAlgebraicCuspSemicircleContactLocation2::Interior {
-                contacts.push((boundary.parameter.clone(), location));
+                decided!(
+                    crate::storage::push(&mut contacts, (boundary.parameter.clone(), location)),
+                    Ok
+                );
             }
         }
         let map = BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
-            data: Arc::new(
+            data: crate::storage::share(
                 BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2 {
                     semicircle: self.clone(),
                     curve: other.clone(),
@@ -822,37 +838,34 @@ impl BezierAlgebraicCuspSemicircle2 {
                     policy: policy.retained_object_policy(),
                     parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
                 },
-            ),
+            )?,
         };
-        Ok(Classification::Decided(
+        let mut published_contacts = decided!(crate::storage::workspace(contacts.len()), Ok);
+        let mut published_overlaps = decided!(crate::storage::workspace(overlaps.len()), Ok);
+        for (parameter, location) in contacts {
+            published_contacts.push(map.contact(parameter, location, RealSign::Zero));
+        }
+        for (pair, first, second, orientation) in overlaps {
+            let first = map.mapped_parameter(pair[0].parameter.clone(), first, RealSign::Zero);
+            let second = map.mapped_parameter(pair[1].parameter.clone(), second, RealSign::Zero);
+            let (cusp_start, cusp_end) = if orientation == CurveOverlapOrientation2::Same {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            published_overlaps.push(BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
+                other_start: pair[0].parameter.clone(),
+                other_end: pair[1].parameter.clone(),
+                cusp_start,
+                cusp_end,
+                orientation,
+                map: map.clone(),
+            });
+        }
+        Ok(crate::policy::decided_after_work(
             BezierAlgebraicCuspSemicircleRationalIntersections2::SelectedFiber {
-                contacts: contacts
-                    .into_iter()
-                    .map(|(parameter, location)| map.contact(parameter, location, RealSign::Zero))
-                    .collect(),
-                overlaps: overlaps
-                    .into_iter()
-                    .map(|(pair, first, second, orientation)| {
-                        let first =
-                            map.mapped_parameter(pair[0].parameter.clone(), first, RealSign::Zero);
-                        let second =
-                            map.mapped_parameter(pair[1].parameter.clone(), second, RealSign::Zero);
-                        let (cusp_start, cusp_end) =
-                            if orientation == CurveOverlapOrientation2::Same {
-                                (first, second)
-                            } else {
-                                (second, first)
-                            };
-                        BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
-                            other_start: pair[0].parameter.clone(),
-                            other_end: pair[1].parameter.clone(),
-                            cusp_start,
-                            cusp_end,
-                            orientation,
-                            map: map.clone(),
-                        }
-                    })
-                    .collect(),
+                contacts: published_contacts,
+                overlaps: published_overlaps,
             },
         ))
     }

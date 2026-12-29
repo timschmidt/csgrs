@@ -4493,30 +4493,24 @@ impl BezierAlgebraicCuspSemicircle2 {
 /// incidence's roots in `range` are exactly the residual's roots there plus
 /// the simple diagonal root, which is retained over the linear diagonal
 /// factor itself. Returns `None` when that certificate is unavailable, so
-/// the caller isolates the full incidence.
+/// the caller isolates the full incidence. Storage refusal or exhaustion
+/// stops the query before fallback or publication of the residual roots.
 fn selected_normal_deflated_diagonal_candidates(
     residual: &BivariatePolynomial,
     center: &BezierAlgebraicParameter2,
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<BezierAlgebraicSelectedFiberParameter2>>>> {
-    // residual(s, s), in ascending powers of the shared parameter.
-    let mut on_diagonal = Vec::new();
-    for (row_power, row) in residual.coefficients.iter().enumerate() {
-        for (column_power, coefficient) in row.iter().enumerate() {
-            let power = row_power + column_power;
-            if on_diagonal.len() <= power {
-                on_diagonal.resize(power + 1, Real::zero());
-            }
-            on_diagonal[power] = &on_diagonal[power] + coefficient;
-        }
-    }
+    decided!(crate::policy::poll_work(), Ok);
+    let on_diagonal = decided!(
+        coefficient_storage(bivariate_substitute_second_equal_first(residual)),
+        Ok
+    );
     let center_parameter = BezierParameter2::Algebraic(center.clone());
-    match signed_coefficients_at_parameter(&on_diagonal, &center_parameter, policy)? {
-        Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
-        Classification::Decided(RealSign::Zero) | Classification::Uncertain(_) => {
-            return Ok(Classification::Decided(None));
-        }
+    let sign = signed_coefficients_at_parameter(&on_diagonal, &center_parameter, policy)?;
+    match decided!(optional_predicate(sign), Ok) {
+        Some(RealSign::Positive | RealSign::Negative) => {}
+        Some(RealSign::Zero) | None => return Ok(Classification::Decided(None)),
     }
     let mut candidates = match selected_fiber_parameters_in_range(residual, center, range, policy)?
     {
@@ -4531,17 +4525,17 @@ fn selected_normal_deflated_diagonal_candidates(
         Classification::Decided(false) => return Ok(Classification::Decided(Some(candidates))),
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     }
-    let diagonal = BivariatePolynomial::new(vec![
-        vec![Real::zero(), Real::from(-1_i8)],
-        vec![Real::one()],
-    ]);
-    let authority = BezierAlgebraicSelectedFiberAuthority2::new(diagonal, center.clone(), policy);
+    let diagonal = decided!(
+        crate::storage::affine_grid(&Real::one(), &(-Real::one()), &Real::zero()),
+        Ok
+    );
+    let authority = BezierAlgebraicSelectedFiberAuthority2::new(diagonal, center.clone(), policy)?;
     let diagonal_root = authority.parameter(IsolatedRootInterval {
         lower: center.interval().start().clone(),
         upper: center.interval().end().clone(),
         exact_root: None,
         distinct_root_count: 1,
-    });
+    })?;
     // Keep the isolator's ascending order. The residual is nonzero at the
     // center, so each comparison separates distinct values.
     let diagonal_curve_parameter = CurveParameter2::from_selected_fiber(diagonal_root.clone());
@@ -4560,6 +4554,59 @@ fn selected_normal_deflated_diagonal_candidates(
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
     }
-    candidates.insert(index, diagonal_root);
-    Ok(Classification::Decided(Some(candidates)))
+    decided!(
+        crate::storage::insert(&mut candidates, index, diagonal_root),
+        Ok
+    );
+    Ok(crate::policy::decided_after_work(Some(candidates)))
+}
+
+/// The residual 4u−1 has one unit root below the positive root of
+/// 2t²−1. Only a proved nonzero residual at t permits insertion of t.
+/// Refusing the proof or list growth cannot authorize another solver.
+#[test]
+fn selected_normal_diagonal_resources() {
+    use crate::test_support::{after_denial, decided_ok, sqrt_half_parameter};
+    let center = sqrt_half_parameter();
+    let residual = BivariatePolynomial::new(vec![vec![Real::from(-1), Real::from(4)]]);
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run =
+            || selected_normal_deflated_diagonal_candidates(&residual, &center, &range, &policy);
+        after_denial(|| {
+            assert_eq!(
+                run().unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(
+            crate::bezier_offset::refuse_matching_row::<Real, _>(2, 0, run).unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let blocked = crate::storage::interrupt_growth::<BezierAlgebraicSelectedFiberParameter2, _>(
+            0, None, run,
+        );
+        assert_eq!(
+            blocked.unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let roots = decided_ok(run()).unwrap();
+        assert_eq!(roots.len(), 2);
+        let quarter = (Real::one() / Real::from(4)).unwrap();
+        assert_eq!(
+            decided_ok(roots[0].order_to_real(&quarter, &policy)),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(
+            decided_ok(
+                roots[1]
+                    .cmp_bezier_parameter(&BezierParameter2::Algebraic(center.clone()), &policy,)
+            ),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(
+            decided_ok(roots[0].cmp_by_refinement(&roots[1], &policy)),
+            std::cmp::Ordering::Less
+        );
+    }
 }

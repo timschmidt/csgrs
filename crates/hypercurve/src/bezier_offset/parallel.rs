@@ -2040,7 +2040,7 @@ impl BezierParallel2 {
                     decided!(crate::storage::copy_bivariate(incidence), Ok),
                     retained.clone(),
                     policy,
-                );
+                )?;
                 let retained_parameter = BezierParameter2::Algebraic(retained.clone());
                 let mut selected = decided!(crate::storage::workspace(schedule.len()), Ok);
                 for candidate in schedule {
@@ -2065,7 +2065,7 @@ impl BezierParallel2 {
                                                 upper: candidate.clone(),
                                                 exact_root: Some(candidate),
                                                 distinct_root_count: 1,
-                                            },)
+                                            },)?
                                         ),
                                         Ok
                                     );
@@ -2468,9 +2468,15 @@ impl BezierParallel2 {
                     None
                 };
                 let mut retained = decided!(crate::storage::workspace(2), Ok);
+                decided!(crate::policy::poll_work(), Ok);
+                let translate = |offset: &Real| {
+                    crate::policy::classify_resource_errors(
+                        center.translated(offset).map(Classification::Decided),
+                    )
+                };
                 for candidate in [
-                    center.translated(&(-delta.clone()))?,
-                    center.translated(&delta)?,
+                    decided!(translate(&(-delta.clone()))?, Ok),
+                    decided!(translate(&delta)?, Ok),
                 ] {
                     let candidate = CurveParameter2::from_selected_fiber(candidate);
                     match CurveParameterDomain2::new(isolation_range, None)

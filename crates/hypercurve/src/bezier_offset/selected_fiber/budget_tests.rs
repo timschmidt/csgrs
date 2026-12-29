@@ -41,7 +41,9 @@ fn selected_parameter(policy: &CurveContext) -> BezierAlgebraicSelectedFiberPara
         alpha,
         policy,
     )
+    .unwrap()
     .parameter(interval)
+    .unwrap()
 }
 
 /// (u + 1)(z − u) vanishes for every z at the foreign double root.
@@ -70,12 +72,14 @@ fn selected_image_storage_ratio() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let selected =
             BezierAlgebraicSelectedFiberAuthority2::new(relation.clone(), alpha.clone(), &policy)
+                .unwrap()
                 .parameter(IsolatedRootInterval {
                     lower: Real::zero(),
                     upper: Real::one(),
                     exact_root: None,
                     distinct_root_count: 1,
-                });
+                })
+                .unwrap();
         let materialize = |attempt: &CurveContext| {
             selected
                 .represented_retained_field_rational_value(
@@ -118,12 +122,16 @@ fn selected_image_storage_saturation() {
     let image = saturated_image();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let source = selected_parameter(&policy);
-        let root = source.data.authority.parameter(IsolatedRootInterval {
-            lower: Real::from(-2),
-            upper: Real::zero(),
-            exact_root: None,
-            distinct_root_count: 1,
-        });
+        let root = source
+            .data
+            .authority
+            .parameter(IsolatedRootInterval {
+                lower: Real::from(-2),
+                upper: Real::zero(),
+                exact_root: None,
+                distinct_root_count: 1,
+            })
+            .unwrap();
         let run = || {
             root.represented_polynomial_image_eliminant(&image, &policy)
                 .unwrap()
@@ -543,12 +551,14 @@ fn shared_base_orders_distinct_roots_beyond_the_projection_schedule() {
                     source.defining_fiber().1.clone(),
                     policy,
                 )
+                .unwrap()
                 .parameter(IsolatedRootInterval {
                     lower: Real::zero(),
                     upper: Real::one(),
                     exact_root: None,
                     distinct_root_count: 1,
                 })
+                .unwrap()
             };
             let first = select(2);
             let second = select(3);
@@ -632,7 +642,7 @@ fn selected_fiber_queries_replay_construction_certainty() {
         }
         let refined = resolve_certified_value(&policy, |attempt| selected.refined(2, attempt));
         let refined_root = crate::tests::decided(refined.value.unwrap());
-        assert!(Arc::ptr_eq(
+        assert!(triomphe::Arc::ptr_eq(
             &selected.data.authority.data,
             &refined_root.data.authority.data
         ));
@@ -749,6 +759,16 @@ fn selected_fiber_order_shortcuts_preserve_shared_refusal() {
         let selected = selected_parameter(&policy);
         let tower = fraction(1, 2).sqrt().unwrap().sqrt().unwrap();
         assert!(tower.quadratic_tower_positive_rational_branch().is_some());
+        let len = tower
+            .quadratic_tower_annihilating_polynomial()
+            .unwrap()
+            .len();
+        let compare = || selected.order_positive_rational_tower_branch(&tower, &policy);
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Real, _>(len, compare).unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(compare().unwrap(), Classification::Decided(None));
         let orders = || -> CurveResult<_> {
             Ok([
                 selected.order_to_real(&Real::from(2), &policy)?,
@@ -802,13 +822,16 @@ fn selected_fiber_diagonal_cache_requires_a_coefficient_proof() {
             incidence,
             base.clone(),
             &CurveContext::STRICT,
-        );
-        let root = authority.parameter(IsolatedRootInterval {
-            lower: fraction(1, 2),
-            upper: fraction(3, 4),
-            exact_root: None,
-            distinct_root_count: 1,
-        });
+        )
+        .unwrap();
+        let root = authority
+            .parameter(IsolatedRootInterval {
+                lower: fraction(1, 2),
+                upper: fraction(3, 4),
+                exact_root: None,
+                distinct_root_count: 1,
+            })
+            .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             #[cfg(feature = "dispatch-trace")]
             let _recording = hyperreal::dispatch_trace::recording_scope();
@@ -1162,7 +1185,8 @@ fn native_refinement_fiber_cache_requires_completion() {
             BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![-Real::one()]]),
             repeated_half_parameter(),
             &policy,
-        );
+        )
+        .unwrap();
         let refine = || authority.retained_parameter_refined(64).unwrap();
         let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         assert_eq!(refuse_comparison_row(refine), refused);
@@ -1207,7 +1231,9 @@ fn selected_fiber_projective_column_storage() {
             alpha,
             &policy,
         )
-        .parameter(interval);
+        .unwrap()
+        .parameter(interval)
+        .unwrap();
         let project = || selected.recursive_projective_parameter(&policy);
         for skip in 0..=1 {
             assert!(matches!(
@@ -1229,5 +1255,158 @@ fn selected_fiber_projective_column_storage() {
             Classification::Decided(std::cmp::Ordering::Greater)
         );
         assert!(Arc::ptr_eq(&retry.data, &project().unwrap().unwrap().data));
+    }
+}
+
+/// The defining incidence must be owned before a scalar can be returned.
+/// Retry on the same base and compare with the original rational input.
+#[test]
+fn native_fiber_authority_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let base = selected_base();
+        let half = fraction(1, 2);
+        let select = || {
+            BezierAlgebraicSelectedFiberAuthority2::exact_parameter(
+                base.clone(),
+                half.clone(),
+                &policy,
+            )
+        };
+        assert!(matches!(
+            crate::storage::interrupt_owner::<BezierAlgebraicSelectedFiberAuthorityData2, _>(
+                0, None, select
+            ),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert_eq!(select().unwrap().represented_value(), Some(&half));
+    }
+}
+
+/// A failed second selection must discard the entire replay batch.
+/// Retry on two distinct simple roots and verify their order and common base.
+#[test]
+fn native_fiber_representation_storage() {
+    use crate::test_support::decided_ok;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let base = selected_base();
+        let roots = [Real::zero(), Real::one()].map(|value| IsolatedRootInterval {
+            lower: value.clone(),
+            upper: value.clone(),
+            exact_root: Some(value),
+            distinct_root_count: 1,
+        });
+        let replay = || {
+            BezierAlgebraicSelectedFiberParameter2::from_checked_roots(
+                BivariatePolynomial::new(vec![vec![Real::zero(), -Real::one(), Real::one()]]),
+                base.clone(),
+                &roots,
+                &policy,
+            )
+        };
+        assert!(matches!(
+            crate::storage::interrupt_owner::<BezierSelectedFiberRepresentations2, _>(
+                1, None, replay
+            ),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let token = crate::CancellationToken::new();
+        let stop =
+            hypersolve::work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                let interrupted = crate::storage::interrupt_owner::<
+                    BezierAlgebraicSelectedFiberParameterData2,
+                    _,
+                >(1, Some(token.clone()), replay);
+                assert!(matches!(
+                    interrupted,
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            });
+        assert_eq!(stop.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let selected = decided_ok(replay());
+        assert_eq!(selected.len(), 2);
+        assert!(triomphe::Arc::ptr_eq(
+            &selected[0].data.authority.data,
+            &selected[1].data.authority.data
+        ));
+        assert!(!triomphe::Arc::ptr_eq(
+            &selected[0].data.representations,
+            &selected[1].data.representations
+        ));
+        for (parameter, root) in selected.iter().zip(&roots) {
+            assert_eq!(parameter.root(), root);
+            assert_eq!(parameter.defining_fiber().1, &base);
+        }
+        assert_eq!(
+            decided_ok(selected[0].cmp_by_refinement(&selected[1], &policy)),
+            std::cmp::Ordering::Less
+        );
+    }
+}
+
+/// Refinement allocates a new isolator record only. A refusal leaves
+/// the old selection available for exact comparison after retry.
+#[test]
+fn native_fiber_refinement_storage() {
+    use crate::test_support::decided_ok;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = selected_parameter(&policy);
+        let refine = || source.refined(2, &policy);
+        assert!(matches!(
+            crate::storage::interrupt_owner::<BezierAlgebraicSelectedFiberParameterData2, _>(
+                0, None, refine
+            ),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let refined = decided_ok(refine());
+        assert_eq!(
+            decided_ok(source.cmp_by_refinement(&refined, &policy)),
+            std::cmp::Ordering::Equal
+        );
+    }
+}
+
+/// Attaching a definition to one clone must preserve the source record
+/// and the proof slots, including after refusal during detachment.
+#[test]
+fn native_fiber_affine_storage() {
+    use crate::test_support::{decided_ok, point};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let value = fraction(1, 2);
+        let source = BezierAlgebraicSelectedFiberAuthority2::exact_parameter(
+            selected_base(),
+            value.clone(),
+            &policy,
+        )
+        .unwrap();
+        let form = CurvePoint2::from(point(1, 2)).affine_form(value, Real::zero(), Real::zero());
+        let attach = || source.clone().with_affine_form_identity(form.clone());
+        for failure in [
+            crate::storage::interrupt_owner::<crate::CurvePointAffineForm2, _>(0, None, attach),
+            crate::storage::interrupt_owner::<BezierAlgebraicSelectedFiberParameterData2, _>(
+                0, None, attach,
+            ),
+        ] {
+            assert!(matches!(failure, Err(CurveError::StorageUnavailable)));
+        }
+        assert!(source.affine_form_source().is_none());
+        let attached = attach().unwrap();
+        assert!(triomphe::Arc::ptr_eq(
+            &attached.data.representations,
+            &source.data.representations
+        ));
+        let retained = attached.affine_form_source().unwrap();
+        assert_eq!(retained.source(), form.source());
+        assert_eq!(retained.coefficients(), form.coefficients());
+        assert!(source.affine_form_source().is_none());
+        assert_eq!(
+            decided_ok(attached.cmp_by_refinement(&source, &policy)),
+            std::cmp::Ordering::Equal
+        );
     }
 }

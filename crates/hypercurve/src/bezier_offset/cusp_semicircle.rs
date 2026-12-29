@@ -7843,7 +7843,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
                     };
                 let transformed_map =
                     BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
-                        data: Arc::new(
+                        data: crate::storage::share(
                             BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2 {
                                 semicircle: self.semicircle(&map.data.semicircle, transform)?,
                                 curve: transformed_curve,
@@ -7859,7 +7859,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
                                 policy: map.data.policy,
                                 parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2::default(),
                             },
-                        ),
+                        )?,
                     };
                 Some(BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
                     BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedFiberRational {

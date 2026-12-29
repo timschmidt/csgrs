@@ -149,15 +149,19 @@ pub(crate) fn point_affine_form_parameter(
             );
         }
         CurvePointData2::Polynomial(point) => {
-            return Ok(point
-                .affine_parameter(&[a.clone(), b.clone(), c.clone()], policy)?
-                .map(|parameter| {
-                    parameter.with_selected_fiber_affine_form(source.affine_form(
+            let parameter = decided!(
+                point.affine_parameter(&[a.clone(), b.clone(), c.clone()], policy)?,
+                Ok
+            );
+            return crate::policy::classify_resource_errors(
+                parameter
+                    .with_selected_fiber_affine_form(source.affine_form(
                         a.clone(),
                         b.clone(),
                         c.clone(),
                     ))
-                }));
+                    .map(Classification::Decided),
+            );
         }
         CurvePointData2::Algebraic(point) => {
             if let Some((x, y, w)) = point.retained_coordinate_polynomials() {

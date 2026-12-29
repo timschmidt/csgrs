@@ -1711,13 +1711,13 @@ impl BezierAlgebraicChord2 {
             &bivariate_outer_product(point_axis, &source_power.weight)?,
         );
         let selected =
-            BezierAlgebraicSelectedFiberAuthority2::new(incidence, parameter.clone(), &strict)
+            BezierAlgebraicSelectedFiberAuthority2::new(incidence, parameter.clone(), &strict)?
                 .parameter(IsolatedRootInterval {
                     lower: lower_bracket,
                     upper: upper_bracket,
                     exact_root: None,
                     distinct_root_count: 1,
-                });
+                })?;
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",

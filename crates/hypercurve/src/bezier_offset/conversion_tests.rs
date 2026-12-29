@@ -1289,12 +1289,14 @@ pub(crate) fn selected_fiber_chord_pair(
         seed.data.authority.data.retained_parameter.clone(),
         policy,
     )
+    .unwrap()
     .parameter(IsolatedRootInterval {
         lower: Real::zero(),
         upper: Real::one(),
         exact_root: None,
         distinct_root_count: 1,
-    });
+    })
+    .unwrap();
     let parallel = QuadraticBezier2::new(
         pt!(0, 0),
         Point2::new(Real::zero(), half.clone()),
@@ -1881,7 +1883,8 @@ fn chord_rational_contact_ownership_preserves_selected_fiber_parameters() {
             ]),
             retained.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
             Point2::new(Real::zero(), beta.clone()).into(),
             Point2::new(Real::one(), beta.clone()).into(),
@@ -1905,14 +1908,16 @@ fn chord_rational_contact_ownership_preserves_selected_fiber_parameters() {
                     (Real::zero(), half.clone(), &half * (Real::one() + &radius)),
                     (half.clone(), Real::one(), &half * (Real::one() - &radius)),
                 ] {
-                    let owned = CurveParameter2::from_selected_fiber(authority.parameter(
-                        IsolatedRootInterval {
-                            lower,
-                            upper,
-                            exact_root: None,
-                            distinct_root_count: 1,
-                        },
-                    ));
+                    let owned = CurveParameter2::from_selected_fiber(
+                        authority
+                            .parameter(IsolatedRootInterval {
+                                lower,
+                                upper,
+                                exact_root: None,
+                                distinct_root_count: 1,
+                            })
+                            .unwrap(),
+                    );
                     assert!(owned.as_bezier_parameter().is_none());
                     let Classification::Decided(
                         BezierAlgebraicChordRationalIntersections2::Contacts(contacts),
@@ -2071,12 +2076,14 @@ fn regularized_vector_tangent_owns_selected_stationary_endpoints() {
                 seed.data.authority.data.retained_parameter.clone(),
                 &policy,
             )
+            .unwrap()
             .parameter(IsolatedRootInterval {
                 lower: &endpoint - Real::one(),
                 upper: &endpoint + Real::one(),
                 exact_root: Some(endpoint),
                 distinct_root_count: 1,
-            });
+            })
+            .unwrap();
             let parameter = CurveParameter2::from_selected_fiber(selected.clone());
             let parallel = source.parallel_left(Real::one()).unwrap();
             let parallel = if reversed {
@@ -2216,12 +2223,14 @@ fn bounded_point_import_reuses_certified_native_fiber_parameters() {
                     seed.data.authority.data.retained_parameter.clone(),
                     &policy,
                 )
+                .unwrap()
                 .parameter(IsolatedRootInterval {
                     lower: half.clone(),
                     upper: Real::one(),
                     exact_root: (representation == 0).then(|| expected_parameter.clone()),
                     distinct_root_count: 1,
-                });
+                })
+                .unwrap();
                 if representation != 0 {
                     selected.retain_certified_parameter(if representation == 1 {
                         BezierParameter2::Exact(expected_parameter.clone())
@@ -2312,12 +2321,14 @@ fn selected_fiber_points_reuse_projective_roots_without_global_promotion() {
                     seed.data.authority.data.retained_parameter.clone(),
                     &policy,
                 )
+                .unwrap()
                 .parameter(IsolatedRootInterval {
                     lower,
                     upper,
                     exact_root: None,
                     distinct_root_count: 1,
-                });
+                })
+                .unwrap();
                 // A refused source tuple must leave both representations cold.
                 let refused = crate::storage::refuse_workspace_for::<AlgebraicRootRepresentation, _>(
                     1,
@@ -2350,7 +2361,7 @@ fn selected_fiber_points_reuse_projective_roots_without_global_promotion() {
                     .unwrap()
                     .expect("refinement must preserve the cached representation");
                 assert!(Arc::ptr_eq(&first.data, &second.data));
-                assert!(Arc::ptr_eq(
+                assert!(triomphe::Arc::ptr_eq(
                     &selected.data.representations,
                     &refined.data.representations,
                 ));
@@ -2425,12 +2436,14 @@ fn nonquadratic_selected_fiber_keeps_its_defining_authority() {
             seed.data.authority.data.retained_parameter.clone(),
             &policy,
         )
+        .unwrap()
         .parameter(IsolatedRootInterval {
             lower: half.clone(),
             upper: Real::one(),
             exact_root: None,
             distinct_root_count: 1,
-        });
+        })
+        .unwrap();
         assert!(
             selected
                 .recursive_projective_parameter(&policy)
@@ -6145,12 +6158,14 @@ fn selected_fiber_circle_overlap_does_not_prove_source_parameter_identity() {
             retained.clone(),
             &policy,
         )
+        .unwrap()
         .parameter(IsolatedRootInterval {
             lower: Real::zero(),
             upper: Real::one(),
             exact_root: None,
             distinct_root_count: 1,
-        });
+        })
+        .unwrap();
         let second = BezierAlgebraicSelectedFiberAuthority2::exact_parameter(
             retained,
             half.clone(),
@@ -7669,11 +7684,12 @@ fn selected_fiber_quartile_parameters(
         hypersolve::PredicatePolicy::STRICT,
     );
     assert_eq!(report.status, AlgebraicFiberRootIsolationStatus::Isolated);
-    let authority = BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained, policy);
+    let authority =
+        BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained, policy).unwrap();
     let mut parameters = report
         .intervals
         .into_iter()
-        .map(|root| authority.parameter(root))
+        .map(|root| authority.parameter(root).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(parameters.len(), 2);
     let second = parameters.pop().unwrap();
@@ -7915,12 +7931,16 @@ fn selected_projection_replays_selected_boundaries_under_the_original_policy() {
                     .into_iter()
                     .zip([[Real::zero(), half.clone()], [half, Real::one()]])
                 {
-                    let parameter = parameter.data.authority.parameter(IsolatedRootInterval {
-                        lower,
-                        upper,
-                        exact_root: None,
-                        distinct_root_count: 1,
-                    });
+                    let parameter = parameter
+                        .data
+                        .authority
+                        .parameter(IsolatedRootInterval {
+                            lower,
+                            upper,
+                            exact_root: None,
+                            distinct_root_count: 1,
+                        })
+                        .unwrap();
                     let Classification::Decided(parameter) = parameter
                         .affine_image_unbounded(&Real::from(4), &Real::one(), attempt)
                         .unwrap()
@@ -29876,12 +29896,14 @@ fn retained_point_membership_preserves_domains_and_regular_barriers() {
                 alpha.clone(),
                 &policy,
             )
+            .unwrap()
             .parameter(IsolatedRootInterval {
                 lower: alpha.interval().start() + Real::one(),
                 upper: alpha.interval().end() + Real::one(),
                 exact_root: None,
                 distinct_root_count: 1,
-            }),
+            })
+            .unwrap(),
         );
         for reversed in [false, true] {
             for (start, end, expected) in [
@@ -40594,12 +40616,14 @@ fn regular_rational_parallel_components_retain_exterior_collinear_bounds() {
                                     retained.clone(),
                                     &policy,
                                 )
+                                .unwrap()
                                 .parameter(IsolatedRootInterval {
                                     lower,
                                     upper,
                                     exact_root: None,
                                     distinct_root_count: 1,
-                                }),
+                                })
+                                .unwrap(),
                             )
                         } else if selected != 0 {
                             CurveParameter2::from_selected_fiber(
@@ -47082,12 +47106,14 @@ fn selected_scalar_promotion_uses_its_finite_isolator() {
             ]);
             let selected =
                 BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained.clone(), &policy)
+                    .unwrap()
                     .parameter(IsolatedRootInterval {
                         lower: Real::from(lower),
                         upper: Real::from(upper),
                         exact_root: None,
                         distinct_root_count: 1,
-                    });
+                    })
+                    .unwrap();
             let expected =
                 BezierParameter2::Exact(half.clone().sqrt().unwrap() + Real::from(shift));
             let outcome = crate::policy::resolve_certified_value(&policy, |attempt| {
@@ -48635,12 +48661,14 @@ fn denominator_sign_excludes_a_pole_outside_selected_bounds() {
                         retained.clone(),
                         &policy,
                     )
+                    .unwrap()
                     .parameter(IsolatedRootInterval {
                         lower: Real::from(shift),
                         upper: Real::from(shift + 1),
                         exact_root: None,
                         distinct_root_count: 1,
-                    }),
+                    })
+                    .unwrap(),
                 )
             })
             .collect();
@@ -48730,12 +48758,14 @@ fn finite_fiber_roots_keep_selected_boundary_ownership() {
                 retained.clone(),
                 &policy,
             )
+            .unwrap()
             .parameter(IsolatedRootInterval {
                 lower: Real::from(shift),
                 upper: Real::from(shift + 1),
                 exact_root: None,
                 distinct_root_count: 1,
-            });
+            })
+            .unwrap();
             relations.push(relation);
             endpoints.push(CurveParameter2::from_selected_fiber(parameter));
         }
@@ -48876,13 +48906,15 @@ fn selected_fiber_root_isolation_rejoins_uncapped_depth() {
                     retained.clone(),
                     attempt,
                 )
+                .unwrap()
                 .parameter(
                     report
                         .intervals
                         .into_iter()
                         .next()
                         .expect("one isolated selected root"),
-                );
+                )
+                .unwrap();
                 candidate
                     .cmp_bezier_parameter(&BezierParameter2::Algebraic(retained.clone()), attempt)
                     .unwrap()
@@ -49042,12 +49074,14 @@ fn selected_fiber_comparison_reuses_high_degree_affine_root_identity() {
                 retained.clone(),
                 attempt,
             )
+            .unwrap()
             .parameter(IsolatedRootInterval {
                 lower: r!(1 / 2),
                 upper: Real::one(),
                 exact_root: None,
                 distinct_root_count: 1,
             })
+            .unwrap()
         });
         assert_eq!(construction.certainty, crate::CurveCertainty::Certified);
         let selected = construction.value;
@@ -49113,12 +49147,22 @@ fn selected_fiber_comparison_replays_composed_projective_charts_with_signed_deno
             );
             let selected =
                 BezierAlgebraicSelectedFiberAuthority2::new(relation, retained.clone(), &policy)
+                    .unwrap()
                     .parameter(IsolatedRootInterval {
                         lower: other_root.interval().start().clone(),
                         upper: other_root.interval().end().clone(),
                         exact_root: None,
                         distinct_root_count: 1,
-                    });
+                    })
+                    .unwrap();
+            for skip in 0..2 {
+                let compare = || selected.cmp_bezier_parameter(&other, &policy);
+                assert_eq!(
+                    crate::storage::interrupt_workspace_for::<Real, _>(2, skip, None, compare)
+                        .unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+            }
             assert_eq!(
                 policy
                     .bounded_exact_predicate_pass(|| selected.cmp_bezier_parameter(&other, &policy))
@@ -49132,12 +49176,27 @@ fn selected_fiber_comparison_replays_composed_projective_charts_with_signed_deno
             retained.clone(),
             &policy,
         )
+        .unwrap()
         .parameter(IsolatedRootInterval {
             lower: Real::from(-8),
             upper: Real::one(),
             exact_root: None,
             distinct_root_count: 1,
-        });
+        })
+        .unwrap();
+        // Losing the comparison against beta must stop the candidate
+        // scan before the later exact zero can be selected or cached.
+        let scan = || {
+            selected.select_promoted_bezier_parameter(
+                vec![beta.clone(), BezierParameter2::Exact(Real::zero())],
+                &policy,
+            )
+        };
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Vec<Real>, _>(2, scan).unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert!(selected.retained_bezier_parameter().is_none());
         assert_eq!(
             selected.cmp_bezier_parameter(&beta, &policy).unwrap(),
             Classification::Decided(std::cmp::Ordering::Greater)
@@ -49171,12 +49230,14 @@ fn selected_fiber_chart_uncertainty_preserves_exact_coefficient_replay() {
             retained.clone(),
             &policy,
         )
+        .unwrap()
         .parameter(IsolatedRootInterval {
             lower: Real::zero(),
             upper: Real::from(2),
             exact_root: None,
             distinct_root_count: 1,
-        });
+        })
+        .unwrap();
         let outcome = crate::policy::resolve_certified_value(&policy, |attempt| {
             attempt.bounded_exact_predicate_pass(|| selected.cmp_bezier_parameter(&mapped, attempt))
         });
@@ -49233,12 +49294,14 @@ fn selected_fiber_comparison_accepts_a_newly_represented_root() {
                 retained.clone(),
                 &policy,
             )
+            .unwrap()
             .parameter(IsolatedRootInterval {
                 lower: Real::zero(),
                 upper: Real::one(),
                 exact_root: None,
                 distinct_root_count: 1,
-            });
+            })
+            .unwrap();
             assert_eq!(
                 selected.cmp_bezier_parameter(&other, &policy).unwrap(),
                 Classification::Decided(expected),
@@ -49269,7 +49332,11 @@ fn selected_fiber_import_and_refinement_retain_the_known_scalar_representation()
         });
         assert_eq!(construction.certainty, CurveCertainty::Certified);
         let selected = construction.value;
-        let uncached = selected.data.authority.parameter(selected.root().clone());
+        let uncached = selected
+            .data
+            .authority
+            .parameter(selected.root().clone())
+            .unwrap();
         assert_eq!(
             selected, uncached,
             "representation caches cannot affect root equality"
@@ -49281,7 +49348,7 @@ fn selected_fiber_import_and_refinement_retain_the_known_scalar_representation()
         let Classification::Decided(refined) = selected.refined(4, &policy).unwrap() else {
             panic!("the imported singleton must refine");
         };
-        assert!(Arc::ptr_eq(
+        assert!(triomphe::Arc::ptr_eq(
             &selected.data.representations,
             &refined.data.representations,
         ));
@@ -49348,13 +49415,15 @@ fn selected_fiber_equality_requires_selected_root_containment() {
             diagonal.clone(),
             retained.clone(),
             &policy,
-        );
+        )
+        .unwrap();
         let second_authority =
-            BezierAlgebraicSelectedFiberAuthority2::new(both.clone(), retained.clone(), &policy);
+            BezierAlgebraicSelectedFiberAuthority2::new(both.clone(), retained.clone(), &policy)
+                .unwrap();
         // alpha in (0,2) also solves the second polynomial, but its
         // selected root in (1,3) is alpha+1. The isolators overlap.
-        let first = first_authority.parameter(interval(0_i32, 2_i32));
-        let second = second_authority.parameter(interval(1_i32, 3_i32));
+        let first = first_authority.parameter(interval(0_i32, 2_i32)).unwrap();
+        let second = second_authority.parameter(interval(1_i32, 3_i32)).unwrap();
         assert_eq!(
             first.cmp_by_refinement(&second, &policy).unwrap(),
             Classification::Decided(std::cmp::Ordering::Less)
@@ -49366,8 +49435,8 @@ fn selected_fiber_equality_requires_selected_root_containment() {
         // The same root, represented by different authorities and by
         // independently refined intervals, must still compare equal.
         for equal in [
-            first_authority.parameter(interval(0_i32, 1_i32)),
-            second_authority.parameter(interval(0_i32, 1_i32)),
+            first_authority.parameter(interval(0_i32, 1_i32)).unwrap(),
+            second_authority.parameter(interval(0_i32, 1_i32)).unwrap(),
         ] {
             assert_eq!(
                 first.cmp_by_refinement(&equal, &policy).unwrap(),
@@ -49474,12 +49543,14 @@ fn selected_fiber_predicate_sign_refines_past_the_policy_terminal_under_strict()
         retained.clone(),
         &CurveContext::STRICT,
     )
+    .unwrap()
     .parameter(IsolatedRootInterval {
         lower: Real::zero(),
         upper: Real::one(),
         exact_root: None,
         distinct_root_count: 1,
-    });
+    })
+    .unwrap();
     // At the selected root u^2=alpha this is the positive value 2^-600.
     // A product box cannot expose that sign on the 512-step schedule, but
     // exact common-root counting proves it is nonzero and STRICT must
@@ -51682,12 +51753,14 @@ fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries(
                 alpha.clone(),
                 &policy,
             )
+            .unwrap()
             .parameter(IsolatedRootInterval {
                 lower: half.clone(),
                 upper: Real::one(),
                 exact_root: None,
                 distinct_root_count: 1,
-            });
+            })
+            .unwrap();
             let fiber = CurveParameter2::from_selected_fiber(fiber);
             for (first, second, expected) in [
                 (&fiber, &roots[0], expected),
@@ -51946,9 +52019,12 @@ fn selected_parallel_normal_circle_intersects_rational_curves_exactly() {
 }
 
 /// Refine the center parameter to the exact value `1/2`. Recover both irrational
-/// contacts with `x=0` on the selected half under reversal.
+/// contacts with `x=0` on the selected half under reversal. Observe each
+/// coordinate and tangent replay separately so consuming a qualified contact
+/// cannot qualify an independent selection on the same thread.
 #[test]
 fn selected_parallel_normal_circle_keeps_contacts_when_center_refines_to_exact() {
+    let prior = CurveContext::APPROXIMATE_512.retained_object_policy();
     let half = r!(1 / 2);
     let root_three_half = (Real::from(3_i8).sqrt().unwrap() / Real::from(2_i8)).unwrap();
     let support =
@@ -52063,24 +52139,29 @@ fn selected_parallel_normal_circle_keeps_contacts_when_center_refines_to_exact()
                 );
                 for (axis, coordinate) in [(Axis2::X, Real::zero()), (Axis2::Y, y)] {
                     for replay_policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-                        let replay = contact.point_coordinate_order_to_real(
-                            axis,
-                            &coordinate,
-                            &replay_policy,
-                        );
+                        let replay =
+                            crate::policy::resolve_certified_value(&replay_policy, |attempt| {
+                                contact.point_coordinate_order_to_real(axis, &coordinate, attempt)
+                            });
                         if consume_terminal && replay_policy == CurveContext::STRICT {
                             assert!(matches!(
-                                replay,
+                                replay.value,
                                 Err(CurveError::IncompatiblePredicatePolicy)
                             ));
                             continue;
                         }
+                        assert_eq!(replay.certainty, outcome.certainty);
                         assert_eq!(
-                            replay.unwrap(),
+                            replay.value.unwrap(),
                             Classification::Decided(std::cmp::Ordering::Equal),
                         );
+                        let tangent =
+                            crate::policy::resolve_certified_value(&replay_policy, |attempt| {
+                                contact.tangent_dot_sign(attempt)
+                            });
+                        assert_eq!(tangent.certainty, outcome.certainty);
                         assert_eq!(
-                            contact.tangent_dot_sign(&replay_policy).unwrap(),
+                            tangent.value.unwrap(),
                             Classification::Decided(if circle.is_clockwise() {
                                 RealSign::Positive
                             } else {
@@ -52092,6 +52173,10 @@ fn selected_parallel_normal_circle_keeps_contacts_when_center_refines_to_exact()
             }
         }
     }
+    assert_eq!(
+        CurveContext::APPROXIMATE_512.retained_object_policy(),
+        prior
+    );
 }
 
 /// Keep general rational contacts in the selected center fiber with compact contact
@@ -53141,6 +53226,37 @@ fn selected_parallel_normal_circle_retains_general_rational_overlaps_in_one_fibe
         else {
             panic!("the algebraic selected circle must construct");
         };
+        // This monotone quarter needs a coverage flag for each endpoint.
+        // No contact or overlap may escape before the cell partition is complete.
+        let replay = || {
+            circle.rational_intersections(
+                &quarter_circle,
+                &crate::CurveParameterRange2::unit(),
+                &policy,
+            )
+        };
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<bool, _>(2, replay),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert!(matches!(
+            crate::storage::interrupt_owner::<
+                BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2,
+                _,
+            >(0, None, replay),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<
+                BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2,
+                _,
+            >(1, replay),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
         let Classification::Decided(
             BezierAlgebraicCuspSemicircleRationalIntersections2::SelectedFiber {
                 overlaps,
@@ -54304,12 +54420,14 @@ fn selected_polynomial_image_saturates_a_foreign_repeated_source_component() {
             alpha.clone(),
             &policy,
         )
+        .unwrap()
         .parameter(IsolatedRootInterval {
             lower: alpha.interval().start().clone(),
             upper: alpha.interval().end().clone(),
             exact_root: None,
             distinct_root_count: 1,
-        });
+        })
+        .unwrap();
         let Classification::Decided(Some(image)) = center
             .retained_polynomial_image_relation(&image, &policy)
             .unwrap()
@@ -54518,12 +54636,14 @@ fn selected_fiber_positive_dimensional_projection_reports_authored_continuum() {
             alpha.clone(),
             &policy,
         )
+        .unwrap()
         .parameter(IsolatedRootInterval {
             lower: alpha.interval().start().clone(),
             upper: alpha.interval().end().clone(),
             exact_root: None,
             distinct_root_count: 1,
-        });
+        })
+        .unwrap();
         crate::test_support::after_denial(|| {
             assert!(matches!(
                 target
@@ -54816,12 +54936,14 @@ fn selected_fiber_center_retains_nonlinear_fixed_distance_incident_cut() {
             alpha.clone(),
             &policy,
         )
+        .unwrap()
         .parameter(IsolatedRootInterval {
             lower: alpha.interval().start().clone(),
             upper: alpha.interval().end().clone(),
             exact_root: None,
             distinct_root_count: 1,
-        });
+        })
+        .unwrap();
         let Classification::Decided(expected) = center
             .affine_image_unbounded(&Real::from(-1_i8), &Real::zero(), &policy)
             .unwrap()
@@ -54924,7 +55046,9 @@ fn selected_fiber_pair_tangent_correlation_stays_in_degree_130_local_field() {
             source.data.authority.data.retained_parameter.clone(),
             &policy,
         )
-        .parameter(source.root().clone());
+        .unwrap()
+        .parameter(source.root().clone())
+        .unwrap();
 
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
@@ -54987,19 +55111,24 @@ fn selected_fiber_pair_subresultant_rejects_foreign_image_conjugate() {
             vec![Real::zero(), Real::zero(), Real::from(4_i8)],
             vec![Real::from(-1_i8)],
         ]);
-        let authority = BezierAlgebraicSelectedFiberAuthority2::new(incidence, alpha, &policy);
-        let source = authority.parameter(IsolatedRootInterval {
-            lower: Real::zero(),
-            upper: Real::one(),
-            exact_root: None,
-            distinct_root_count: 1,
-        });
-        let image = authority.parameter(IsolatedRootInterval {
-            lower: Real::from(-1_i8),
-            upper: Real::zero(),
-            exact_root: None,
-            distinct_root_count: 1,
-        });
+        let authority =
+            BezierAlgebraicSelectedFiberAuthority2::new(incidence, alpha, &policy).unwrap();
+        let source = authority
+            .parameter(IsolatedRootInterval {
+                lower: Real::zero(),
+                upper: Real::one(),
+                exact_root: None,
+                distinct_root_count: 1,
+            })
+            .unwrap();
+        let image = authority
+            .parameter(IsolatedRootInterval {
+                lower: Real::from(-1_i8),
+                upper: Real::zero(),
+                exact_root: None,
+                distinct_root_count: 1,
+            })
+            .unwrap();
 
         // The authored equation shares the positive conjugate of the
         // image polynomial, but not the selected negative image root.
@@ -55066,7 +55195,9 @@ fn selected_fiber_pair_correlation_deflates_repeated_fibers() {
             alpha.clone(),
             &policy,
         )
-        .parameter(root.clone());
+        .unwrap()
+        .parameter(root.clone())
+        .unwrap();
         let image = BezierAlgebraicSelectedFiberAuthority2::new(
             BivariatePolynomial::new(vec![
                 vec![
@@ -55082,7 +55213,9 @@ fn selected_fiber_pair_correlation_deflates_repeated_fibers() {
             alpha,
             &policy,
         )
-        .parameter(root);
+        .unwrap()
+        .parameter(root)
+        .unwrap();
 
         assert_eq!(
             algebraic_selected_fiber_pair_projected_root(&source, &image, &tangent, &policy,)
@@ -55114,12 +55247,14 @@ fn selected_fiber_deflation_excludes_foreign_critical_roots() {
     ]]);
     let parameter =
         BezierAlgebraicSelectedFiberAuthority2::new(incidence, alpha, &CurveContext::STRICT)
+            .unwrap()
             .parameter(IsolatedRootInterval {
                 lower: Real::from(-1_i8),
                 upper: Real::from(2_i8),
                 exact_root: None,
                 distinct_root_count: 1,
-            });
+            })
+            .unwrap();
 
     let Classification::Decided(simple) =
         selected_fiber_simple_parameter(&parameter, &CurveContext::STRICT).unwrap()
@@ -55170,12 +55305,14 @@ fn selected_fiber_center_replays_nonlinear_two_normal_fixed_distance() {
             alpha.clone(),
             &policy,
         )
+        .unwrap()
         .parameter(IsolatedRootInterval {
             lower: alpha.interval().start().clone(),
             upper: alpha.interval().end().clone(),
             exact_root: None,
             distinct_root_count: 1,
-        });
+        })
+        .unwrap();
         let Classification::Decided(candidates) = parallel
             .fixed_distance_incidence_from_selected_parameter(
                 &parallel,
@@ -55250,12 +55387,14 @@ fn selected_fiber_fixed_distance_descends_from_conjugate_circle_component() {
             alpha.clone(),
             &policy,
         )
+        .unwrap()
         .parameter(IsolatedRootInterval {
             lower: alpha.interval().start().clone(),
             upper: alpha.interval().end().clone(),
             exact_root: None,
             distinct_root_count: 1,
-        });
+        })
+        .unwrap();
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
         #[cfg(feature = "dispatch-trace")]

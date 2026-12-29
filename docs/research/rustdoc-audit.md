@@ -66239,6 +66239,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Word limits, reduction order and geometry replay](rustdoc-audit.part-6.md#checked-homogeneous-coordinates-29-december-2026)
 
+## Native selected-fiber ownership (29 December 2026)
+
+[Root owners, refusals, contact replay and certainty](rustdoc-audit.part-6.md#native-selected-fiber-ownership-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66989,9 +66993,12 @@ Preserve the cancellation and storage witnesses.
 Check the cost of the original curve and parameter clones in
 `retained_algebraic_derivative_source`, native point construction
 and `negated_retained_expression` separately.
-Check native authority and parameter allocations in
-`crates/hypercurve/src/bezier_offset/selected_fiber.rs`, including
-shared representations and affine forms.
+Follow [native fiber ownership](#native-selected-fiber-ownership-29-december-2026)
+through individual mapped contacts and their transforms in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`. Check
+boundary rotation, affine source copies and scalar storage.
+Measure the cost of detaching shared roots and polling work
+separately from the other construction costs.
 Trace the axis conversions in
 `crates/hypercurve/src/bezier_offset/parallel/point.rs` through
 projection and promotion with nonempty and empty inputs.

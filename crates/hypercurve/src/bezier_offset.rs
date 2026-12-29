@@ -817,7 +817,7 @@ pub(crate) struct BezierAlgebraicCuspSemicircleRationalParameterMap2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
     /// Shared incidence evidence for all contacts in the selected center field.
-    data: Arc<BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2>,
+    data: triomphe::Arc<BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2>,
 }
 
 /// Equations evaluated at a selected center root and a rational curve parameter.
@@ -2349,7 +2349,7 @@ enum BezierRepresentedCircleChordAngularParameter2 {
 #[derive(Clone, Debug)]
 struct BezierAlgebraicSelectedFiberAuthority2 {
     /// Immutable incidence and base, with proof state shared across this fiber.
-    data: Arc<BezierAlgebraicSelectedFiberAuthorityData2>,
+    data: triomphe::Arc<BezierAlgebraicSelectedFiberAuthorityData2>,
 }
 
 /// Source equation, selected base and shared work for isolating or comparing its fiber roots.
@@ -2382,7 +2382,7 @@ impl PartialEq for BezierAlgebraicSelectedFiberAuthorityData2 {
 impl PartialEq for BezierAlgebraicSelectedFiberAuthority2 {
     /// Recognize shared storage, then compare defining data.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
+        triomphe::Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
     }
 }
 
@@ -2394,7 +2394,7 @@ impl PartialEq for BezierAlgebraicSelectedFiberAuthority2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicSelectedFiberParameter2 {
     /// Shared definition and alternate proofs of this scalar.
-    data: Arc<BezierAlgebraicSelectedFiberParameterData2>,
+    data: triomphe::Arc<BezierAlgebraicSelectedFiberParameterData2>,
 }
 
 /// Exact local image of one selected-fiber scalar.
@@ -2449,9 +2449,9 @@ struct BezierAlgebraicSelectedFiberParameterData2 {
     /// Isolating interval for the selected root, with its optional exact value.
     root: IsolatedRootInterval,
     /// Alternate scalar proofs shared by clones and certified refinements.
-    representations: Arc<BezierSelectedFiberRepresentations2>,
+    representations: triomphe::Arc<BezierSelectedFiberRepresentations2>,
     /// Optional retained affine definition used for subsequent exact comparisons.
-    affine_form: Option<Arc<crate::CurvePointAffineForm2>>,
+    affine_form: Option<triomphe::Arc<crate::CurvePointAffineForm2>>,
 }
 
 impl PartialEq for BezierAlgebraicSelectedFiberParameterData2 {
@@ -2464,7 +2464,7 @@ impl PartialEq for BezierAlgebraicSelectedFiberParameterData2 {
 impl PartialEq for BezierAlgebraicSelectedFiberParameter2 {
     /// Recognize shared storage, then compare the fiber definition and selection.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
+        triomphe::Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
     }
 }
 
@@ -2535,7 +2535,10 @@ pub(crate) fn degree_nine_selected_fiber_parameter_for_test(
     let [root] = report.intervals.as_slice() else {
         panic!("the odd local fiber must have one unit-interval root");
     };
-    BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained, policy).parameter(root.clone())
+    BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained, policy)
+        .unwrap()
+        .parameter(root.clone())
+        .unwrap()
 }
 
 /// Select `α⁶⁵ = retained_constant` on `[0,1]` and retain `4u² = α`. The fixture supplies
@@ -2572,12 +2575,14 @@ pub(crate) fn high_degree_quadratic_selected_fiber_parameter_for_test(
         retained.clone(),
         policy,
     )
+    .unwrap()
     .parameter(IsolatedRootInterval {
         lower: Real::zero(),
         upper: (Real::one() / Real::from(2_i8)).unwrap(),
         exact_root: None,
         distinct_root_count: 1,
     })
+    .unwrap()
 }
 
 /// Replay data for a selected circle cut by a horizontal or vertical

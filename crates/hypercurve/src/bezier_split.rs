@@ -185,17 +185,18 @@ impl CurveParameter2 {
     }
 
     /// Attach the caller’s affine identity to a selected fiber. Other
-    /// parameter kinds pass through unchanged.
+    /// parameter kinds pass through unchanged. Failure to own the
+    /// affine source or detach a shared selection stops the conversion.
     pub(crate) fn with_selected_fiber_affine_form(
         self,
         form: crate::CurvePointAffineForm2,
-    ) -> Self {
-        match self.data {
+    ) -> CurveResult<Self> {
+        Ok(match self.data {
             CurveParameterData2::Scalar(SelectedScalar2::SelectedFiber(parameter)) => {
-                Self::from_selected_fiber(parameter.with_affine_form_identity(form))
+                Self::from_selected_fiber(parameter.with_affine_form_identity(form)?)
             }
             data => Self { data },
-        }
+        })
     }
 
     /// Retain a parameter defined over a recursive field in its original chart.

@@ -41,21 +41,24 @@ fn selected(
         incidence,
         alpha.clone(),
         &CurveContext::STRICT,
-    );
-    let parameter = authority.parameter(IsolatedRootInterval {
-        lower: if upper_branch {
-            fraction(1, 2)
-        } else {
-            fraction(1, 4)
-        },
-        upper: if upper_branch {
-            fraction(3, 4)
-        } else {
-            fraction(1, 2)
-        },
-        exact_root: None,
-        distinct_root_count: 1,
-    });
+    )
+    .unwrap();
+    let parameter = authority
+        .parameter(IsolatedRootInterval {
+            lower: if upper_branch {
+                fraction(1, 2)
+            } else {
+                fraction(1, 4)
+            },
+            upper: if upper_branch {
+                fraction(3, 4)
+            } else {
+                fraction(1, 2)
+            },
+            exact_root: None,
+            distinct_root_count: 1,
+        })
+        .unwrap();
     drop(authority);
     drop(alpha);
     parameter
@@ -204,12 +207,14 @@ fn reducible_base_and_specialized_degree_drop_keep_exact_selection() {
         ],
     ]);
     let point = BezierAlgebraicSelectedFiberAuthority2::new(equation, alpha, &CurveContext::STRICT)
+        .unwrap()
         .parameter(IsolatedRootInterval {
             lower: fraction(1, 2),
             upper: Real::one(),
             exact_root: None,
             distinct_root_count: 1,
-        });
+        })
+        .unwrap();
     let query = BivariatePolynomial::new(vec![vec![-fraction(1, 2), Real::zero(), Real::one()]]);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         assert_sign(&point, &query, RealSign::Zero, &policy);
@@ -390,17 +395,20 @@ fn represented_base_refinement_keeps_the_native_work_denial() {
         ]),
         base,
         &CurveContext::STRICT,
-    );
+    )
+    .unwrap();
     assert_eq!(
         crate::test_support::decided_ok(authority.retained_parameter_refined(64)),
         BezierParameter2::Exact(half.clone())
     );
-    let selected = authority.parameter(IsolatedRootInterval {
-        lower: Real::zero(),
-        upper: Real::one(),
-        exact_root: None,
-        distinct_root_count: 1,
-    });
+    let selected = authority
+        .parameter(IsolatedRootInterval {
+            lower: Real::zero(),
+            upper: Real::one(),
+            exact_root: None,
+            distinct_root_count: 1,
+        })
+        .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let reference = with_budget(WorkBudget::UNLIMITED, || {
             selected.refined(8, &policy).unwrap()

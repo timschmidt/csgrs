@@ -23,7 +23,9 @@ fn diagonal(policy: &CurveContext) -> BezierAlgebraicSelectedFiberParameter2 {
         distinct_root_count: 1,
     };
     BezierAlgebraicSelectedFiberAuthority2::new(bivariate(&[&[0, 1], &[-1]]), base, policy)
+        .unwrap()
         .parameter(root)
+        .unwrap()
 }
 
 /// For a quarter-unit setback the two roots are c±1/8. Each lies
@@ -276,6 +278,18 @@ fn selected_affine_cancel() {
                 &policy,
             )
         };
+        for skip in 0..2 {
+            let blocked = crate::storage::interrupt_owner::<
+                BezierAlgebraicSelectedFiberParameterData2,
+                _,
+            >(skip, None, run);
+            assert!(matches!(
+                blocked,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
         let token = crate::CancellationToken::new();
         let cancelled = crate::evaluate_with_cancellable_budget(
             policy.predicate_policy(),
