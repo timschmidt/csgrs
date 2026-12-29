@@ -35,6 +35,8 @@ impl Default for SimplexProjectionConfig {
 /// An input or resource failure that prevents simplex projection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SimplexProjectionError {
+    /// A determinant workspace was refused during a face solve.
+    StorageUnavailable,
     /// Active work denial during face enumeration or its dense Gram solve.
     WorkDenied(
         /// Original solver budget receipt.
@@ -248,6 +250,9 @@ fn solve_face(
         Ok(report) => report.solution,
         Err(BareissError::WorkDenied(error)) => {
             return Err(SimplexProjectionError::WorkDenied(error));
+        }
+        Err(BareissError::StorageUnavailable) => {
+            return Err(SimplexProjectionError::StorageUnavailable);
         }
         Err(BareissError::Singular { .. }) => return Ok(FaceSolve::Singular),
         Err(

@@ -780,23 +780,22 @@ pub(super) fn rational_map_image_polynomial(
         for (index, coefficient) in relation.iter_mut().enumerate() {
             *coefficient = numerator.get(index).cloned().unwrap_or_else(Real::zero) - &*coefficient;
         }
-        let Ok(report) = resultant_univariate_polynomials(
+        let report = match resultant_univariate_polynomials(
             source_polynomial,
             &relation,
             RATIONAL_INTERSECTION_RESULTANT_PRECISION,
-        ) else {
+        ) {
+            Ok(report) => report,
+            Err(hypersolve::UnivariateResultantError::StorageUnavailable) => {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            }
+            Err(_) => return decided_after_work(None),
+        };
+        // Cancellation of high powers changes the trimmed resultant's
+        // scale. Every node must use the same nominal relation degree.
+        let Some(resultant) = report.into_resultant_with_right_degree(width - 1) else {
             return decided_after_work(None);
         };
-        // For a source with lead a the trimmed Sylvester determinant
-        // scales the product over roots by a^deg(relation). A sample can
-        // cancel several high terms. Restore the same a^(width−1) at
-        // every node before interpolating the polynomial in the image.
-        let lost = width - 1 - report.right_degree;
-        let mut resultant = report.resultant;
-        if lost != 0 {
-            resultant *=
-                real_nonnegative_integer_power(&report.left_coefficients[report.left_degree], lost);
-        }
         samples.push(resultant);
     }
     let coefficients =

@@ -470,10 +470,10 @@ fn resultant_polynomial_for_image(
             shifted_image[0] = shifted_image[0].clone() - y;
             let resultant =
                 resultant_exact_rational_polynomials_value(&source_polynomial, &shifted_image, -64)
-                    .map_err(|_| SturmError::Undecided)?;
+                    .map_err(crate::UnivariateResultantError::image_error)?;
             samples.push(resultant);
         }
-        interpolate_integer_samples_up_to_scale(&samples).ok_or(SturmError::Undecided)?
+        interpolate_integer_samples_up_to_scale(&samples)?.ok_or(SturmError::Undecided)?
     };
     if source_degree % 2 == 1 {
         for coefficient in &mut polynomial {

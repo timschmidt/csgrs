@@ -872,9 +872,9 @@ pub enum TensorConstraintResultantStatus {
     InvalidConstraint,
     /// Retained tensor dimensions overflowed the host index type.
     DimensionOverflow,
-    /// A required dense tensor or quotient matrix could not be reserved.
+    /// A checked tensor, quotient, or sampled elimination workspace could not be reserved.
     AllocationFailed,
-    /// One sampled exact univariate resultant failed.
+    /// A sampled resultant failed for a reason other than storage refusal.
     ResultantError,
     /// A sampled line could not be converted to the power basis, including when
     /// trailing-coefficient classification during interpolation remained undecided.
@@ -909,7 +909,7 @@ pub struct TensorConstraintResultantReport {
 /// eliminated axis, use the two coefficient fibers directly. The compact
 /// output shape is checked before convolution. An extent product outside
 /// `usize` gives [`TensorConstraintResultantStatus::DimensionOverflow`].
-/// A refused fiber, quotient matrix or product row gives [`TensorConstraintResultantStatus::AllocationFailed`].
+/// A refused fiber, quotient matrix, product row or sampled Sylvester workspace gives [`TensorConstraintResultantStatus::AllocationFailed`].
 /// Scalar internals, diagnostics and the general interpolation path can
 /// still allocate independently.
 /// A work budget charges one promotion before constraint normalization or
@@ -1229,7 +1229,12 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
             Ok(resultant) => resultant.resultant,
             Err(error) => {
                 return report(
-                    TensorConstraintResultantStatus::ResultantError,
+                    match error {
+                        UnivariateResultantError::StorageUnavailable => {
+                            TensorConstraintResultantStatus::AllocationFailed
+                        }
+                        _ => TensorConstraintResultantStatus::ResultantError,
+                    },
                     degree_bounds,
                     None,
                     Some(error),

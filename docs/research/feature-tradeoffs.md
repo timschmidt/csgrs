@@ -5420,6 +5420,32 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Sylvester workspaces and signed minors (28 December 2026)
+
+Keep checked elimination rows and borrowed pivots. On `d23c9e8fb`
+the [allocation witnesses](rustdoc-audit.md#sylvester-workspaces-and-signed-minors-28-december-2026)
+aborted before a caller could retry. Compare exact reports and full
+dispatch snapshots before looking at allocation requests. Both matched
+on four cases. In the debug client the cubic resultant went from
+53 calls and 5,136 requested bytes to 49 and 4,176. The row-scaled
+determinant went from 43 and 1,968 to 41 and 1,656. The common-factor
+chain went from 12 and 1,520 to 11 and 1,472. A coprime chain stayed
+at 15 and 2,240. These counts exclude tracing and input construction.
+
+Two runs per build on CPU 3 gave Criterion point estimates of 0.957–1.596
+to 0.819–0.951 µs for the small determinant and 3.103–3.158 to
+2.737–2.803 µs for the resultant. The signed remainder chain overlapped
+at 2.537–2.592 and 2.541–2.569 µs. The Hypersolve certification
+development executable grew four bytes in combined text, data and BSS.
+
+The successive-operations development executable shrank by 12,284
+bytes on that measure. For 120 alternating pairs of extruded L profile
+cuts, the six certified steps retained their shape, 19,426 calls and
+3,382,267 requested bytes. Median totals went from 37.47 to 37.05 ms.
+Concurrent builds and the spread between repeated runs limit timing
+conclusions. Recheck larger systems, scalar payload costs and shipped
+artifacts separately.
+
 ### Quotient norms and sampled images (28 December 2026)
 
 Keep the [image corrections](rustdoc-audit.md#quotient-norms-and-sampled-images-28-december-2026).

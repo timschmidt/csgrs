@@ -915,7 +915,7 @@ proptest! {
             &polynomial,
             constant.clone(),
             negative_linear,
-        );
+        ).unwrap();
         let evaluate = |polynomial: &[Real], argument: &Real| {
             polynomial.iter().rev().fold(Real::zero(), |value, coefficient| {
                 value * argument.clone() + coefficient.clone()

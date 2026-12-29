@@ -29,11 +29,11 @@ use crate::algebraic::{
     AlgebraicRootValidationStatus, transform_input_failure, validate_algebraic_root_representation,
 };
 use crate::integer_interpolation::{
-    interpolate_integer_samples_up_to_scale, primitive_integer_polynomial,
+    array_row, interpolate_integer_samples_up_to_scale, reserved_row, sturm_primitive_row,
 };
 use crate::resultant::resultant_exact_rational_polynomials_value;
 use crate::root_isolation::{
-    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
+    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
     refine_isolated_univariate_polynomial_interval, square_free_part,
 };
 
@@ -68,7 +68,7 @@ pub enum AlgebraicRootBinaryTransformStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
-    /// A source reduction or selected image interval proof row was refused.
+    /// A source, elimination, interpolation or selected interval proof row was refused.
     StorageUnavailable,
 }
 
@@ -261,18 +261,29 @@ pub fn transform_algebraic_roots_binary(
             Some(error.to_string()),
         );
     }
-    let Some(mut polynomial_coefficients) = resultant_polynomial_for_binary_image(
+    let mut polynomial_coefficients = match resultant_polynomial_for_binary_image(
         &left_polynomial,
         &right_polynomial,
         operation,
         resultant_degree,
-    ) else {
-        return binary_report(
-            operation,
-            AlgebraicRootBinaryTransformStatus::Undecided,
-            None,
-            Some("could not construct binary resultant polynomial exactly".to_owned()),
-        );
+    ) {
+        Ok(row) => row,
+        Err(SturmError::StorageUnavailable) => {
+            return binary_report(
+                operation,
+                AlgebraicRootBinaryTransformStatus::StorageUnavailable,
+                None,
+                Some("could not reserve binary image workspace".to_owned()),
+            );
+        }
+        Err(_) => {
+            return binary_report(
+                operation,
+                AlgebraicRootBinaryTransformStatus::Undecided,
+                None,
+                Some("could not construct binary resultant polynomial exactly".to_owned()),
+            );
+        }
     };
     // Res(P, x^k S) = ((-1)^deg(P) P(0))^k Res(P, S). Positive content
     // normalization removes the magnitude, not this sign. If P(0) = 0 the
@@ -385,20 +396,22 @@ pub fn transform_algebraic_roots_binary(
 }
 
 /// Interpolate the eliminant from exact integer samples of the operation-specific resultant and discard a constant carrier.
+/// Refused relation, Sylvester or interpolation rows stop the proof
+/// before root selection. Equal source polynomials share one cleared row.
 fn resultant_polynomial_for_binary_image(
     left_polynomial: &[Real],
     right_polynomial: &[Real],
     operation: AlgebraicRootArithmeticOp,
     resultant_degree: usize,
-) -> Option<Vec<Real>> {
+) -> Result<Vec<Real>, SturmError> {
     let shared_polynomial = left_polynomial == right_polynomial;
-    let left_polynomial = primitive_integer_polynomial(left_polynomial)?;
+    let left_polynomial = sturm_primitive_row(left_polynomial)?.ok_or(SturmError::Undecided)?;
     let right_polynomial: Cow<'_, [Real]> = if shared_polynomial {
         Cow::Borrowed(&left_polynomial)
     } else {
-        Cow::Owned(primitive_integer_polynomial(right_polynomial)?)
+        Cow::Owned(sturm_primitive_row(right_polynomial)?.ok_or(SturmError::Undecided)?)
     };
-    let mut samples = Vec::with_capacity(resultant_degree + 1);
+    let mut samples = reserved_row(resultant_degree + 1)?;
     for sample in 0..=resultant_degree {
         let y = Real::from(sample as i64);
         let right_in_x = match operation {
@@ -412,14 +425,16 @@ fn resultant_polynomial_for_binary_image(
                 reciprocal_product_polynomial(&right_polynomial, &y)
             }
             AlgebraicRootArithmeticOp::Divide => quotient_product_polynomial(&right_polynomial, &y),
-            AlgebraicRootArithmeticOp::Negate => return None,
-        };
+            AlgebraicRootArithmeticOp::Negate => return Err(SturmError::Undecided),
+        }?;
         let resultant =
-            resultant_exact_rational_polynomials_value(&left_polynomial, &right_in_x, -64).ok()?;
+            resultant_exact_rational_polynomials_value(&left_polynomial, &right_in_x, -64)
+                .map_err(crate::UnivariateResultantError::image_error)?;
         samples.push(resultant);
     }
-    let polynomial = interpolate_integer_samples_up_to_scale(&samples)?;
-    trim_exact_rational_polynomial(polynomial)
+    let polynomial =
+        interpolate_integer_samples_up_to_scale(&samples)?.ok_or(SturmError::Undecided)?;
+    trim_exact_rational_polynomial(polynomial).ok_or(SturmError::Undecided)
 }
 
 /// Enclose the binary operation on two operand boxes, using the supplied policy to select product or quotient extrema.
@@ -502,12 +517,18 @@ fn certified_binary_point_witness(
 }
 
 /// Write xⁿQ(y/x) as ascending coefficients in x for a sampled product image y.
-fn reciprocal_product_polynomial(right_polynomial: &[Real], y: &Real) -> Vec<Real> {
+fn reciprocal_product_polynomial(
+    right_polynomial: &[Real],
+    y: &Real,
+) -> Result<Vec<Real>, std::collections::TryReserveError> {
     reversed_ascending_power_products(right_polynomial.iter(), y)
 }
 
 /// Write the cross-multiplied relation for x/y as an ascending polynomial in x, up to the common y scale.
-fn quotient_product_polynomial(right_polynomial: &[Real], y: &Real) -> Vec<Real> {
+fn quotient_product_polynomial(
+    right_polynomial: &[Real],
+    y: &Real,
+) -> Result<Vec<Real>, std::collections::TryReserveError> {
     reversed_ascending_power_products(right_polynomial.iter().rev(), y)
 }
 
@@ -515,8 +536,8 @@ fn quotient_product_polynomial(right_polynomial: &[Real], y: &Real) -> Vec<Real>
 fn reversed_ascending_power_products<'a>(
     coefficients: impl ExactSizeIterator<Item = &'a Real>,
     y: &Real,
-) -> Vec<Real> {
-    let mut result = Vec::with_capacity(coefficients.len());
+) -> Result<Vec<Real>, std::collections::TryReserveError> {
+    let mut result = reserved_row(coefficients.len())?;
     let mut y_power = Real::one();
     for (power, coefficient) in coefficients.enumerate() {
         if power == 0 {
@@ -527,7 +548,7 @@ fn reversed_ascending_power_products<'a>(
         }
     }
     result.reverse();
-    result
+    Ok(result)
 }
 
 /// Substitute c+x or c−x by Horner composition with the indicated linear sign.
@@ -535,16 +556,16 @@ fn compose_with_signed_unit_linear(
     polynomial: &[Real],
     constant: Real,
     negative_linear: bool,
-) -> Vec<Real> {
+) -> Result<Vec<Real>, std::collections::TryReserveError> {
     let Some((leading, lower_coefficients)) = polynomial.split_last() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let mut result = vec![leading.clone()];
+    let mut result = array_row([leading.clone()])?;
     for coefficient in lower_coefficients.iter().rev() {
-        result = multiply_by_signed_unit_linear_factor(&result, constant.clone(), negative_linear);
+        result = multiply_by_signed_unit_linear_factor(&result, constant.clone(), negative_linear)?;
         result[0] = result[0].clone() + coefficient.clone();
     }
-    result
+    Ok(result)
 }
 
 /// Convolve one coefficient row with c+x or c−x for the next Horner step.
@@ -552,11 +573,11 @@ fn multiply_by_signed_unit_linear_factor(
     polynomial: &[Real],
     constant: Real,
     negative_linear: bool,
-) -> Vec<Real> {
+) -> Result<Vec<Real>, std::collections::TryReserveError> {
     let Some((first, coefficients)) = polynomial.split_first() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let mut result = Vec::with_capacity(polynomial.len() + 1);
+    let mut result = reserved_row(polynomial.len() + 1)?;
     result.push(first.clone() * constant.clone());
     let mut previous = first;
     for coefficient in coefficients {
@@ -573,7 +594,7 @@ fn multiply_by_signed_unit_linear_factor(
     } else {
         previous.clone()
     });
-    result
+    Ok(result)
 }
 
 /// Order the four exact endpoint products under the caller’s policy to bound all products.

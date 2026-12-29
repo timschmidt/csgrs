@@ -760,9 +760,14 @@ fn interpolation_span(
     Err(invalid_interpolation())
 }
 
-/// Map dense solver failures to the interpolation operation, preserving pivot or division indices.
+/// Keep the index for singularity and unsupported division. An undecided
+/// pivot blocks on its sign. A refused determinant workspace blocks on
+/// storage even when the caller can still afford more refinement.
 fn interpolation_solve_error(error: BareissError) -> ExactCurveError {
     match error {
+        BareissError::StorageUnavailable => {
+            blocked_interpolation(UncertaintyReason::StorageUnavailable)
+        }
         BareissError::WorkDenied(_) => blocked_interpolation(UncertaintyReason::BudgetExhausted),
         BareissError::DimensionMismatch => invalid_interpolation(),
         BareissError::UndecidedPivot { .. } => blocked_interpolation(UncertaintyReason::RealSign),

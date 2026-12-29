@@ -26,6 +26,13 @@ pub enum OrderedFieldResultantError<E> {
     BudgetExhausted,
 }
 
+impl<E> From<std::collections::TryReserveError> for OrderedFieldResultantError<E> {
+    /// Preserve matrix and coefficient reservation failures across field operations.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
 /// Result of a working polynomial operation, preserving the original field error type.
 type Result<T, E> = std::result::Result<T, OrderedFieldResultantError<E>>;
 
@@ -40,11 +47,7 @@ fn check<E>() -> Result<(), E> {
 
 /// Reserve capacity for the requested entries. Return a storage error on a capacity or allocation failure.
 fn reserve<T, E>(size: usize) -> Result<Vec<T>, E> {
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(size)
-        .map_err(|_| OrderedFieldResultantError::StorageUnavailable)?;
-    Ok(values)
+    Ok(crate::integer_interpolation::reserved_row(size)?)
 }
 
 /// Remove trailing coefficients whose exact sign is zero. A failed sign decision stops the scan.
@@ -133,11 +136,10 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
         if value.definitely_zero() {
             Ok(Vec::new())
         } else {
-            Ok(vec![
-                self.0
-                    .constant(value)
-                    .map_err(OrderedFieldResultantError::Context)?,
-            ])
+            Ok(crate::integer_interpolation::array_row([self
+                .0
+                .constant(value)
+                .map_err(OrderedFieldResultantError::Context)?])?)
         }
     }
     /// Add overlapping coefficients in the field and copy the longer operand’s remaining terms.

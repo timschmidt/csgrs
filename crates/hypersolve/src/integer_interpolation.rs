@@ -1174,20 +1174,39 @@ fn is_zero_integer_polynomial(polynomial: &[BigInt]) -> bool {
     polynomial.iter().all(BigInt::is_zero)
 }
 
+/// Copy only stored integral values, preserving signs, padding and the
+/// shared relation scale. Clearing each relation independently would
+/// change the roots of the image polynomial.
+pub(crate) fn integer_coefficients(row: &[Real]) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+    let mut output = reserved_row(row.len())?;
+    for value in row {
+        let Some(integer) = value
+            .exact_rational_ref()
+            .and_then(Rational::to_big_integer)
+        else {
+            return Ok(None);
+        };
+        output.push(integer);
+    }
+    Ok(Some(output))
+}
+
 /// Interpolate values at consecutive integers starting at zero by forward differences. Multiply
 /// through by the degree factorial and remove positive common content. Preserve sample count as
 /// output length, including padding and empty input. Noninteger samples decline this path.
-/// The differences and basis rows can allocate infallibly. Their lengths
-/// grow linearly with the number of samples, while integer sizes can grow faster.
-pub(crate) fn interpolate_integer_samples_up_to_scale(samples: &[Real]) -> Option<Vec<Real>> {
+/// Return a refused reservation before publishing any coefficients. The
+/// work rows grow linearly with the number of samples. Integer payloads
+/// grow independently and can allocate additional digits.
+pub(crate) fn interpolate_integer_samples_up_to_scale(
+    samples: &[Real],
+) -> Result<Option<Vec<Real>>, TryReserveError> {
     if samples.is_empty() {
-        return Some(Vec::new());
+        return Ok(Some(Vec::new()));
     }
-    let mut differences = samples
-        .iter()
-        .map(|sample| sample.exact_rational_ref()?.to_big_integer())
-        .collect::<Option<Vec<_>>>()?;
-    let mut forward_differences = Vec::with_capacity(samples.len());
+    let Some(mut differences) = integer_coefficients(samples)? else {
+        return Ok(None);
+    };
+    let mut forward_differences = reserved_row(samples.len())?;
     while !differences.is_empty() {
         forward_differences.push(differences[0].clone());
         for index in 0..differences.len().saturating_sub(1) {
@@ -1202,8 +1221,10 @@ pub(crate) fn interpolate_integer_samples_up_to_scale(samples: &[Real]) -> Optio
     // A defining polynomial is invariant under one nonzero scale, so build
     // n! * p(x) using integers throughout and remove its common content once.
     let degree = samples.len() - 1;
-    let mut result = vec![BigInt::zero(); samples.len()];
-    let mut falling_factorial = vec![BigInt::one()];
+    let mut result = reserved_row(samples.len())?;
+    result.resize(samples.len(), BigInt::zero());
+    let mut falling_factorial = reserved_row(samples.len())?;
+    falling_factorial.push(BigInt::one());
     let mut factorial_scale = (1..=degree).map(BigInt::from).product::<BigInt>();
     for (order, difference) in forward_differences.into_iter().enumerate() {
         let scale = difference * &factorial_scale;
@@ -1230,13 +1251,7 @@ pub(crate) fn interpolate_integer_samples_up_to_scale(samples: &[Real]) -> Optio
             }
         }
     }
-    Some(
-        result
-            .into_iter()
-            .map(Rational::from_bigint)
-            .map(Real::from)
-            .collect(),
-    )
+    real_row(result).map(Some)
 }
 
 /// Independent coefficient and divisibility oracles for the integer kernels.
@@ -1834,11 +1849,15 @@ mod tests {
     #[test]
     fn scaled_integer_interpolation_preserves_primitive_power_basis() {
         let samples = [real(5), real(4), real(15), real(50)];
-        let scaled = interpolate_integer_samples_up_to_scale(&samples).unwrap();
+        let scaled = interpolate_integer_samples_up_to_scale(&samples)
+            .unwrap()
+            .unwrap();
         assert_eq!(scaled, vec![real(5), real(-3), Real::zero(), real(2)]);
 
         let integer_valued_samples = [Real::zero(), Real::zero(), Real::one()];
-        let scaled = interpolate_integer_samples_up_to_scale(&integer_valued_samples).unwrap();
+        let scaled = interpolate_integer_samples_up_to_scale(&integer_valued_samples)
+            .unwrap()
+            .unwrap();
         assert_eq!(scaled, vec![Real::zero(), real(-1), Real::one()]);
     }
 
@@ -1846,7 +1865,9 @@ mod tests {
     #[test]
     fn scaled_integer_interpolation_supports_factorials_beyond_i64() {
         let samples = vec![Real::one(); 23];
-        let scaled = interpolate_integer_samples_up_to_scale(&samples).unwrap();
+        let scaled = interpolate_integer_samples_up_to_scale(&samples)
+            .unwrap()
+            .unwrap();
 
         assert_eq!(scaled[0], Real::one());
         assert!(
@@ -1860,6 +1881,10 @@ mod tests {
     #[test]
     fn scaled_integer_interpolation_rejects_fractional_samples() {
         let fractional = Real::from(Rational::fraction(1, 2).unwrap());
-        assert!(interpolate_integer_samples_up_to_scale(&[fractional]).is_none());
+        assert!(
+            interpolate_integer_samples_up_to_scale(&[fractional])
+                .unwrap()
+                .is_none()
+        );
     }
 }

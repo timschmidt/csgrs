@@ -18,7 +18,7 @@ use hyperreal::{CertifiedRealSign, Rational, Real, RealSign};
 use num::{BigInt, One, Zero};
 
 use crate::integer_interpolation::{
-    divide_integer_row, integer_polynomial_product, primitive_integer_polynomial, reserved_row,
+    divide_integer_row, integer_polynomial_product, reserved_row, sturm_primitive_row,
 };
 use crate::residual_replay::{
     DenseResidualReplayReport, SparseResidualReplayError, SparseResidualReplayReport,
@@ -33,6 +33,8 @@ use crate::sparse_pattern::{
 /// Failure mode for exact Bareiss-style dense linear algebra.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BareissError {
+    /// A determinant matrix, normalization row or pivot list could not be reserved.
+    StorageUnavailable,
     /// The active work scope refused further computation.
     WorkDenied(
         /// Original denial from the solver budget, including cancellation.
@@ -65,6 +67,13 @@ pub enum BareissError {
     },
     /// Exact residual replay of the solved candidate could not decide a row.
     UnknownResidual,
+}
+
+impl From<TryReserveError> for BareissError {
+    /// Refused storage cannot justify switching to another determinant algorithm.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
 }
 
 /// Failure mode for exact sparse-input Bareiss solving.
@@ -303,38 +312,67 @@ pub(crate) fn bareiss_update(
     bareiss_quotient(numerator, previous_pivot)
 }
 
-/// Clears rational denominators once per row. The positive row scales are
-/// retained separately so integer Bareiss updates can use exact division
-/// without normalizing a rational fraction at every matrix entry.
-fn integer_scaled_rational_matrix(matrix: &[Vec<Real>]) -> Option<(Vec<Vec<Real>>, Vec<Real>)> {
+/// Preserve the original scale of each row during integer elimination.
+type ScaledMatrix = (Vec<Vec<Real>>, Vec<Real>);
+
+/// Clear denominators only for rational matrices of order at least three
+/// containing fractions. A geometric decline permits a direct copy.
+/// Refused storage stops before any retry with unscaled coefficients.
+fn integer_scaled_rational_matrix(
+    matrix: &[Vec<Real>],
+) -> Result<Option<ScaledMatrix>, TryReserveError> {
     if matrix.len() < 3 {
-        return None;
+        return Ok(None);
     }
     let mut has_fraction = false;
     for value in matrix.iter().flatten() {
-        has_fraction |= !value.exact_rational_ref()?.is_integer();
+        let Some(rational) = value.exact_rational_ref() else {
+            return Ok(None);
+        };
+        has_fraction |= !rational.is_integer();
     }
     if !has_fraction {
-        return None;
+        return Ok(None);
     }
-    let mut work = Vec::with_capacity(matrix.len());
-    let mut scales = Vec::with_capacity(matrix.len());
+    let mut work = reserved_row(matrix.len())?;
+    let mut scales = reserved_row(matrix.len())?;
     for row in matrix {
-        let integers = primitive_integer_polynomial(row)?;
+        let Some(integers) = sturm_primitive_row(row)? else {
+            return Ok(None);
+        };
         let scale = if let Some(index) = integers.iter().position(|value| {
             !value
                 .exact_rational_ref()
                 .expect("primitive integer entry")
                 .is_zero()
         }) {
-            (&row[index] / &integers[index]).ok()?
+            let Ok(scale) = &row[index] / &integers[index] else {
+                return Ok(None);
+            };
+            scale
         } else {
             Real::one()
         };
         work.push(integers);
         scales.push(scale);
     }
-    Some((work, scales))
+    Ok(Some((work, scales)))
+}
+
+/// Reserve each row of a rectangular matrix before cloning its initial
+/// value. Element storage, if any, is separate from the row reservations.
+pub(crate) fn filled_grid<T: Clone>(
+    rows: usize,
+    columns: usize,
+    value: T,
+) -> Result<Vec<Vec<T>>, TryReserveError> {
+    let mut grid = reserved_row(rows)?;
+    for _ in 0..rows {
+        let mut row = reserved_row(columns)?;
+        row.resize(columns, value.clone());
+        grid.push(row);
+    }
+    Ok(grid)
 }
 
 /// Ring operations used by the one pivot-free determinant recurrence.
@@ -360,11 +398,14 @@ pub(crate) trait DeterminantArithmetic<V> {
 }
 
 /// Evaluate a square determinant by Faddeev–LeVerrier using exact rational scalings.
-/// The empty determinant is one. Arithmetic failures propagate from the supplied coefficient domain.
+/// The empty determinant is one. A refused recurrence row or an arithmetic failure returns the coefficient domain’s error.
 pub(crate) fn pivot_free_determinant_with<V: Clone, A: DeterminantArithmetic<V>>(
     matrix: &[Vec<V>],
     arithmetic: &mut A,
-) -> Result<V, A::Error> {
+) -> Result<V, A::Error>
+where
+    A::Error: From<TryReserveError>,
+{
     let n = matrix.len();
     debug_assert!(matrix.iter().all(|row| row.len() == n));
     if n == 0 {
@@ -373,12 +414,12 @@ pub(crate) fn pivot_free_determinant_with<V: Clone, A: DeterminantArithmetic<V>>
     // Faddeev-LeVerrier constructs the characteristic coefficients without a
     // data-dependent division. Its only scale is the exact rational -1/k.
     let zero = arithmetic.constant(&Real::zero())?;
-    let mut coefficient_matrix = vec![vec![zero.clone(); n]; n];
+    let mut coefficient_matrix = filled_grid(n, n, zero.clone())?;
     for (index, row) in coefficient_matrix.iter_mut().enumerate() {
         row[index] = arithmetic.constant(&Real::one())?;
     }
     for step in 1..=n {
-        let mut product = vec![vec![arithmetic.constant(&Real::zero())?; n]; n];
+        let mut product = filled_grid(n, n, arithmetic.constant(&Real::zero())?)?;
         for (row_index, row) in product.iter_mut().enumerate() {
             for (column, value) in row.iter_mut().enumerate() {
                 let mut sum = arithmetic.constant(&Real::zero())?;
@@ -429,7 +470,7 @@ fn check_dense_work() -> Result<(), BareissError> {
 /// Scalar implementation of the pivot-free recurrence with exact Real expressions.
 struct RealDeterminantArithmetic;
 impl DeterminantArithmetic<Real> for RealDeterminantArithmetic {
-    /// A work denial can interrupt construction of the recurrence matrix.
+    /// A storage or work denial can interrupt construction of the recurrence matrix.
     type Error = BareissError;
     /// Poll before starting each recurrence cell, then share its initial scalar.
     fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
@@ -486,6 +527,8 @@ fn pivot_free_determinant(matrix: &[Vec<Real>]) -> Result<BareissDeterminantRepo
 /// A nonsquare matrix returns a shape error. The empty determinant is one.
 /// For a valid shape, an active work denial blocks even an empty or scalar
 /// determinant. Fraction-free rows and pivot-free cells poll for cancellation.
+/// A refused matrix row, scale or pivot table returns [`BareissError::StorageUnavailable`].
+/// This check covers collection slots. Exact scalar payloads can allocate separately.
 pub fn determinant_bareiss(
     matrix: &[Vec<Real>],
     min_precision: i32,
@@ -513,13 +556,19 @@ pub fn determinant_bareiss(
         });
     }
 
-    let (mut work, mut row_scales) = match integer_scaled_rational_matrix(matrix) {
+    let (mut work, mut row_scales) = match integer_scaled_rational_matrix(matrix)? {
         Some((work, scales)) => (work, Some(scales)),
-        None => (matrix.to_vec(), None),
+        None => {
+            let mut work = reserved_row(n)?;
+            for row in matrix {
+                work.push(crate::root_isolation::copy_row(row)?);
+            }
+            (work, None)
+        }
     };
     let mut pivot_scale = Real::one();
     let mut swaps = 0;
-    let mut pivots = Vec::with_capacity(n - 1);
+    let mut pivots = reserved_row(n - 1)?;
     let mut previous_pivot = Real::one();
 
     for pivot in 0..(n - 1) {
@@ -549,7 +598,7 @@ pub fn determinant_bareiss(
         }
 
         let pivot_value = work[pivot][pivot].clone();
-        let pivot_work_row = work[pivot].clone();
+
         // A Bareiss pivot is the leading minor of the currently permuted
         // matrix. Its original scale is the product of selected row scales,
         // including the row just brought in by this pivot's swap.
@@ -565,7 +614,9 @@ pub fn determinant_bareiss(
             value: reported_pivot,
         });
 
-        for row in work.iter_mut().take(n).skip(pivot + 1) {
+        let (prefix, remaining) = work.split_at_mut(pivot + 1);
+        let pivot_work_row = &prefix[pivot];
+        for row in remaining {
             check_dense_work()?;
             for column in (pivot + 1)..n {
                 let Some(updated) = bareiss_update(
@@ -1896,14 +1947,14 @@ mod tests {
     #[test]
     fn integer_and_arbitrary_real_matrices_keep_their_native_determinant_path() {
         let integers = vec![vec![real(1), real(2), real(3)]; 3];
-        assert!(integer_scaled_rational_matrix(&integers).is_none());
+        assert!(integer_scaled_rational_matrix(&integers).unwrap().is_none());
         let root = real(2).sqrt().unwrap();
         let exact = vec![
             vec![fraction(1, 3), real(1), real(2)],
             vec![real(0), root.clone(), real(1)],
             vec![real(0), real(0), real(3)],
         ];
-        assert!(integer_scaled_rational_matrix(&exact).is_none());
+        assert!(integer_scaled_rational_matrix(&exact).unwrap().is_none());
         assert_eq!(determinant_bareiss(&exact, -64).unwrap().determinant, root);
     }
 

@@ -1000,7 +1000,12 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
                     Ok(resultant) => resultant.resultant,
                     Err(error) => {
                         return report(
-                            TrivariateConstraintResultantStatus::ResultantError,
+                            match error {
+                                UnivariateResultantError::StorageUnavailable => {
+                                    TrivariateConstraintResultantStatus::StorageUnavailable
+                                }
+                                _ => TrivariateConstraintResultantStatus::ResultantError,
+                            },
                             degree_bounds,
                             None,
                             Some(error),
@@ -1476,14 +1481,34 @@ pub fn subresultant_trivariate_polynomial_system(
             second_fiber.resize(second_degree + 1, Real::zero());
             second_fiber.truncate(second_degree + 1);
             let coefficients = if order == 0 {
-                match determinant_bareiss(
-                    &sylvester_matrix(&first_fiber, &second_fiber),
-                    config.min_precision,
-                ) {
-                    Ok(result) => vec![result.determinant],
+                let Ok(matrix) = sylvester_matrix(&first_fiber, &second_fiber) else {
+                    return report(
+                        TrivariatePolynomialSystemSubresultantStatus::StorageUnavailable,
+                        degree_bounds,
+                        Vec::new(),
+                        None,
+                    );
+                };
+                match determinant_bareiss(&matrix, config.min_precision) {
+                    Ok(result) => {
+                        match crate::integer_interpolation::array_row([result.determinant]) {
+                            Ok(row) => row,
+                            Err(_) => return report(
+                                TrivariatePolynomialSystemSubresultantStatus::StorageUnavailable,
+                                degree_bounds,
+                                Vec::new(),
+                                None,
+                            ),
+                        }
+                    }
                     Err(error) => {
                         return report(
-                            TrivariatePolynomialSystemSubresultantStatus::DeterminantError,
+                            match error {
+                                BareissError::StorageUnavailable => {
+                                    TrivariatePolynomialSystemSubresultantStatus::StorageUnavailable
+                                }
+                                _ => TrivariatePolynomialSystemSubresultantStatus::DeterminantError,
+                            },
                             degree_bounds,
                             Vec::new(),
                             Some(error),
@@ -1682,7 +1707,12 @@ pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
                         Ok(resultant) => resultant.resultant,
                         Err(error) => {
                             return report(
-                                TrivariateConstraintResultantStatus::ResultantError,
+                                match error {
+                                    UnivariateResultantError::StorageUnavailable => {
+                                        TrivariateConstraintResultantStatus::StorageUnavailable
+                                    }
+                                    _ => TrivariateConstraintResultantStatus::ResultantError,
+                                },
                                 degree_bounds,
                                 None,
                                 Some(error),
@@ -2392,7 +2422,12 @@ pub fn resultant_bivariate_polynomial_system(
             Ok(value) => value,
             Err(error) => {
                 return curve_resultant_report(
-                    CurveIntersectionResultantStatus::ResultantError,
+                    match error {
+                        UnivariateResultantError::StorageUnavailable => {
+                            CurveIntersectionResultantStatus::StorageUnavailable
+                        }
+                        _ => CurveIntersectionResultantStatus::ResultantError,
+                    },
                     retained_parameter,
                     eliminated_parameter,
                     degree_bound,
@@ -2802,7 +2837,9 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
         {
             continue;
         }
-        let sylvester = sylvester_matrix(&first, &second);
+        let Ok(sylvester) = sylvester_matrix(&first, &second) else {
+            return storage();
+        };
         for cofactor_row in 0..sylvester_dimension {
             let numerator = match signed_cofactor(
                 &sylvester,
@@ -2813,7 +2850,12 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
                 Ok(value) => value,
                 Err(error) => {
                     return parameter_lift_report(
-                        CurveIntersectionParameterLiftStatus::DeterminantError,
+                        match error {
+                            BareissError::StorageUnavailable => {
+                                CurveIntersectionParameterLiftStatus::StorageUnavailable
+                            }
+                            _ => CurveIntersectionParameterLiftStatus::DeterminantError,
+                        },
                         retained_parameter,
                         lifted_parameter,
                         degree_bound,
@@ -2831,7 +2873,12 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
                 Ok(value) => value,
                 Err(error) => {
                     return parameter_lift_report(
-                        CurveIntersectionParameterLiftStatus::DeterminantError,
+                        match error {
+                            BareissError::StorageUnavailable => {
+                                CurveIntersectionParameterLiftStatus::StorageUnavailable
+                            }
+                            _ => CurveIntersectionParameterLiftStatus::DeterminantError,
+                        },
                         retained_parameter,
                         lifted_parameter,
                         degree_bound,
@@ -3770,14 +3817,7 @@ fn collect_row<T>(values: impl ExactSizeIterator<Item = T>) -> Result<Vec<T>, Tr
 /// Keep the same scalar construction as the dense nested vector
 /// initialization and check every row independently.
 pub(crate) fn zero_grid(rows: usize, columns: usize) -> Result<Vec<Vec<Real>>, TryReserveError> {
-    let mut grid = reserved_row(rows)?;
-    let zero = Real::zero();
-    for _ in 0..rows {
-        let mut row = reserved_row(columns)?;
-        row.resize(columns, zero.clone());
-        grid.push(row);
-    }
-    Ok(grid)
+    crate::bareiss::filled_grid(rows, columns, Real::zero())
 }
 
 /// Regroup a ragged bivariate power basis by fiber power. Missing coefficients on transposition are exact zeros.
@@ -4162,7 +4202,10 @@ fn subresultant_coefficients(
             minor.push(entries);
         }
         *coefficient = determinant_bareiss(&minor, min_precision)
-            .map_err(MinorFailure::Determinant)?
+            .map_err(|error| match error {
+                BareissError::StorageUnavailable => MinorFailure::StorageUnavailable,
+                error => MinorFailure::Determinant(error),
+            })?
             .determinant;
     }
     Ok(coefficients)
@@ -4176,18 +4219,17 @@ fn signed_cofactor(
     removed_column: usize,
     min_precision: i32,
 ) -> Result<Real, BareissError> {
-    let minor = matrix
-        .iter()
-        .enumerate()
-        .filter(|(row, _)| *row != removed_row)
-        .map(|(_, row)| {
-            row.iter()
-                .enumerate()
-                .filter(|(column, _)| *column != removed_column)
-                .map(|(_, coefficient)| coefficient.clone())
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    let size = matrix.len() - 1;
+    let mut minor = reserved_row(size)?;
+    for (index, row) in matrix.iter().enumerate() {
+        if index == removed_row {
+            continue;
+        }
+        let mut entries = reserved_row(size)?;
+        entries.extend_from_slice(&row[..removed_column]);
+        entries.extend_from_slice(&row[removed_column + 1..]);
+        minor.push(entries);
+    }
     let determinant = determinant_bareiss(&minor, min_precision)?.determinant;
     Ok(if (removed_row + removed_column).is_multiple_of(2) {
         determinant

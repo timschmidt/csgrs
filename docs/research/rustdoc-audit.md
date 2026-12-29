@@ -66775,6 +66775,80 @@ Local evidence branch `rustdoc-quotient-storage-20261228` at
 `86fdec2304a789f2f5e1485ca7f1be3de491aa03` retains `docs/evidence/2026-12-28-quotient-storage`
 (130 files, 656,690 bytes, digest `5a304be8e63de9443f7aedf222cafcd93b36d8d5eb4f02cffa0a359e58a22412`).
 
+## Sylvester workspaces and signed minors (28 December 2026)
+
+Reviewed exact elimination on `d23c9e8fb` for P4, P6, P8–10,
+P14–20 and P35–37. The inputs here are two nonempty ascending
+coefficient rows, or a square scalar matrix. A certified leading
+zero changes the degree. An unknown sign or refused allocation
+cannot establish a lower degree, a common factor or a missing map.
+
+In `crates/hypersolve/src/resultant.rs` the parent aborted for
+each of seven separately refused allocations on x³−2 and x²−1.
+The first two copied the operands. Two more built the Sylvester
+matrix. The remaining three belonged to the determinant workspace
+and pivot history. Each refusal now returns `StorageUnavailable`.
+The product at ±1 is 3 with the same sign in both orders. Each
+retry restored both rows and the complete four-pivot report.
+Checked the constant branches, nominal degree correction, integer
+matrix, trimming, pseudo-division and error projection.
+
+In `crates/hypersolve/src/bareiss.rs` checked row normalization,
+swaps, restored minors, borrowed pivot rows and the pivot-free
+recurrence shared with `ordered_field_resultant.rs`. A diagonal
+matrix with entries 1/2, 2 and 3 retains pivots 1/2 and 1 and
+determinant 3. An unresolved positive pivot exercises the separate
+Faddeev–LeVerrier workspace. The test checks the retry enclosure
+after all refusals because a finer cached sign can change dispatch.
+Checked the status propagation through `simplex_projection.rs`
+and `crates/hypercurve/src/nurbs_interpolation.rs`.
+
+Reviewed signed cofactor tables and sampled elimination failures
+in `crates/hypersolve/src/curve_resultant.rs` and the monic
+constraint path in `tensor_resultant.rs`. For u=t² and u²=t, a
+refused matrix or minor leaves no lift maps. A failed minor retains
+the nested determinant error. A refused remainder on x²−1 and x−1
+must propagate before the exact common factor can be reported.
+
+Traced checked integer samples and Newton rows through
+`crates/hypersolve/src/integer_interpolation.rs`, `algebraic_binary.rs`,
+`algebraic_binary/tests.rs`, `algebraic_polynomial_image.rs` and
+`algebraic_rational_image.rs`. With roots 1,2 and 3,4 the sum
+eliminant is (y−4)(y−5)²(y−6). Refusal withholds the representation.
+Both policies selected 4 after retry and retained the repeated 5.
+In `crates/hypercurve/src/rational_bezier_general/parameter_images.rs`
+the shared sample conversion restores one factor of the fixed
+source lead per cancelled power. Checked 9 versus 36 for 2x²−1
+and a quadratic specializing to 3. The [migration example](../MIGRATIONS.md#retrying-elimination-after-storage-refusal-2026-12-28)
+ran in both configurations. See [development measurements](feature-tradeoffs.md#sylvester-workspaces-and-signed-minors-28-december-2026).
+
+The seven new tests in `crates/hypersolve/tests/tensor_sign_storage.rs`
+include dispatch checks against the parent. Passed 1,099 Hypersolve
+tests with all features, 1,067 with defaults and 655 selected in
+release. Hypercurve passed 402 selected tests with all features
+in debug and release and 397 with defaults. Matched the 37 extra
+tests to compiled lists. Passed 26 Hyperbrep and eight Hyperphysics
+tests. After final comment edits rechecked all 264 storage tests,
+60 doctests, formatting and both crates' all-target all-feature
+Clippy. Public and private documentation, links, fields, derived
+methods, private JSON and expanded test registrations passed for
+the checked targets. The final expansions supersede intermediate
+lists with stale source positions. The owner waived full CI.
+
+The source scan counted 102,521 literal docs among 104,342 parsed
+declarations, 1,818 inner module docs, three README inclusions and
+1,266 documented block locals. All 115 integration digests matched.
+The interval inventory retained 4,931 local candidates. These are
+inventories. Line-by-line review remains open. Verified the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) against
+the archived upstream reproducer and logs at `e9b4e4af`. The 40
+failed serial checks cover 20 IDs with four passing controls.
+No new upstream execution or finding.
+
+Local evidence branch `rustdoc-sylvester-20261228` at
+`7e1337fb051a71e8647ad76bb3316c6c0b84e1f6` retains `docs/evidence/2026-12-28-sylvester`
+(142 files, 579,046 bytes, digest `10789ea6a57e8cf55e63b311167b4c79e6b93e4d1921e0f5e58c26c72f2e0814`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67505,7 +67579,7 @@ Follow [selected inverse storage](#selected-inverse-storage-26-december-2026)
 into sign caches, recursive expression copies, positive scaling and
 higher extension inverses. Follow [component division and interpolation](#component-division-and-interpolation-26-december-2026)
 into the raw trivariate and quadrivariate sample tensors, axis
-factor division and the scalar cofactor matrix in `curve_resultant.rs`.
+factor division and residual interpolation in `curve_resultant.rs`.
 Follow [polynomial identity certificates](#polynomial-identity-certificates-26-december-2026)
 into joint point proof copies and remaining mapped chord and
 pair products. Measure repeated affine proofs across long image
@@ -67518,12 +67592,11 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [quotient norms and sampled images](#quotient-norms-and-sampled-images-28-december-2026),
-follow the global samples into `resultant_univariate_polynomials`
-in Hypersolve. Its trimmed operand copies, Sylvester matrix, Bareiss
-workspace and scalar allocations still need separate resource review.
-Check other fiber sampling paths for degree-dependent scale. Follow
-the original denominator guard into endpoint subtraction.
+After [Sylvester workspaces and signed minors](#sylvester-workspaces-and-signed-minors-28-december-2026),
+follow the unchecked outer pair schedule and tensor fiber scratch.
+Separate scalar payload allocation from matrix storage. Check Cramer
+replacement columns and dense solve workspaces outside determinant
+construction. Follow the original denominator guard into endpoint subtraction.
 Track the initial preimage accumulator, conic coordinate buffers
 and the `polynomial_subtract` square-edge difference.
 Check the temporary polynomial arithmetic before the monotone lift

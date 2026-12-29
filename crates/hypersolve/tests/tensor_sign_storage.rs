@@ -9076,3 +9076,212 @@ fn quotient_norm_storage() {
         ))
     );
 }
+
+/// For x³−2 and x²−1 the product at ±1 is (−1)(−3) = 3.
+/// Reject an input copy, the Sylvester matrix and its determinant
+/// workspace separately. A new call must retain the signed result,
+/// original degrees and pivot evidence.
+#[test]
+fn sylvester_workspace() {
+    use hypersolve::{BareissPivot, resultant_univariate_polynomials};
+    let left = ints(&[-2, 0, 0, 1]);
+    let right = ints(&[-1, 0, 1]);
+    let run = || resultant_univariate_polynomials(&left, &right, -64);
+    let expected = run().unwrap();
+    assert_eq!(expected.resultant, Real::from(3));
+    assert_eq!(expected.left_coefficients, left);
+    assert_eq!(expected.right_coefficients, right);
+    assert_eq!(expected.sylvester_dimension, 5);
+    let proof = expected.determinant.as_ref().unwrap();
+    assert_eq!(proof.determinant, expected.resultant);
+    assert_eq!(proof.pivots.len(), 4);
+    for attempt in 0..7 {
+        let failure = match attempt {
+            0 => refuse_row::<Real, _>(4, run),
+            1 => refuse_row::<Real, _>(3, run),
+            2 => refuse_row::<Vec<Real>, _>(5, run),
+            3 => refuse_row::<Real, _>(5, run),
+            4 => refuse_matching_row::<Vec<Real>, _>(5, 1, run),
+            5 => refuse_matching_row::<Real, _>(5, 9, run),
+            _ => refuse_row::<BareissPivot, _>(4, run),
+        };
+        assert_eq!(
+            failure.unwrap_err(),
+            hypersolve::UnivariateResultantError::StorageUnavailable
+        );
+        assert_eq!(run().unwrap(), expected);
+    }
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(run, 0, 11, 2);
+}
+
+/// A row scale of two must be undone for both the determinant and its
+/// pivot minors. Lose each kind of normalization row before retrying.
+#[test]
+fn sylvester_scaled_pivots() {
+    use hypersolve::{BareissError, determinant_bareiss};
+    let half = support::q(1, 2);
+    let matrix = [
+        vec![half.clone(), Real::zero(), Real::zero()],
+        ints(&[0, 2, 0]),
+        ints(&[0, 0, 3]),
+    ];
+    let run = || determinant_bareiss(&matrix, -64);
+    for denied in [
+        refuse_row::<&hyperreal::Rational, _>(3, run),
+        refuse_row::<num::BigInt, _>(3, run),
+        refuse_row::<Real, _>(3, run),
+    ] {
+        assert_eq!(denied.unwrap_err(), BareissError::StorageUnavailable);
+    }
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(run, 3, 3, 2);
+    let report = run().unwrap();
+    assert_eq!(report.determinant, Real::from(3));
+    assert_eq!(report.pivots[0].value, half);
+    assert_eq!(report.pivots[1].value, Real::one());
+}
+
+/// A diagonal pivot whose sign is unresolved at the requested precision
+/// requires the pivot-free determinant. Refuse its identity and each
+/// product grid separately. Retrying must still avoid a sign decision.
+#[test]
+fn sylvester_pivot_free_products() {
+    use hypersolve::{BareissDeterminantMethod, BareissError, determinant_bareiss};
+    let [_, upper] = Real::pi().certified_rational_interval(-256).unwrap();
+    let delta = Real::from(upper) - Real::pi();
+    let matrix = [vec![delta.clone(), Real::zero()], ints(&[0, 1])];
+    let run = || determinant_bareiss(&matrix, -128);
+    for skip in [2, 4, 6] {
+        let denied = refuse_matching_row::<Real, _>(2, skip, run);
+        assert_eq!(denied.unwrap_err(), BareissError::StorageUnavailable);
+    }
+    // Refine only after retry. A finer cached sign would bypass the fallback.
+    let report = run().unwrap();
+    assert_eq!(
+        report.method,
+        BareissDeterminantMethod::PivotFreeFaddeevLeverrier
+    );
+    let [lower, upper] = delta.certified_rational_interval(-300).unwrap();
+    assert!(lower > hyperreal::Rational::new(0));
+    let [lo, hi] = report
+        .determinant
+        .certified_rational_interval(-384)
+        .unwrap();
+    assert!(lower <= lo && hi <= upper);
+}
+
+/// A refused pseudo-division row cannot stand for zero remainder.
+/// Replay (x²−1)/(x−1) and certify the common factor explicitly.
+#[test]
+fn sylvester_common_factor() {
+    use hypersolve::{UnivariateSubresultantChainError, subresultant_chain_univariate_polynomials};
+    let left = ints(&[-1, 0, 1]);
+    let right = ints(&[-1, 1]);
+    let run = || subresultant_chain_univariate_polynomials(&left, &right, -64);
+    for skip in 0..4 {
+        let denied = refuse_matching_row::<Real, _>(3, skip, run);
+        assert_eq!(
+            denied.unwrap_err(),
+            UnivariateSubresultantChainError::StorageUnavailable
+        );
+    }
+    let report = run().unwrap();
+    assert_eq!(report.last_nonzero, right);
+    assert!(report.has_nonconstant_common_factor);
+    assert_eq!(report.steps.len(), 1);
+    assert!(report.steps[0].zero_remainder);
+    #[cfg(feature = "dispatch-trace")]
+    check_quotient_dispatch(run, 0, 5, 0);
+}
+
+/// At a sample where Q drops from quadratic to 3, the fixed-size
+/// determinant for 2x²−1 is 2² · 3². Reject a smaller declared degree
+/// or an absent leading coefficient instead of inventing a scale.
+#[test]
+fn sylvester_degree_continuation() {
+    use hypersolve::resultant_univariate_polynomials;
+    let left = ints(&[-1, 0, 2]);
+    let mut report = resultant_univariate_polynomials(&left, &ints(&[3, 0, 0]), -64).unwrap();
+    assert_eq!(report.resultant, Real::from(9));
+    assert_eq!(
+        report.clone().into_resultant_with_right_degree(2),
+        Some(Real::from(36))
+    );
+    report.left_coefficients.clear();
+    assert_eq!(report.into_resultant_with_right_degree(2), None);
+    let linear = resultant_univariate_polynomials(&left, &ints(&[3, 1]), -64).unwrap();
+    assert_eq!(linear.into_resultant_with_right_degree(0), None);
+}
+
+/// Eliminate two quadratics with roots {1,2} and {3,4}. Losing the
+/// 4×4 determinant or any Newton row must stop the image. The complete
+/// eliminant retains both occurrences of the sum 5 and selects 1+3.
+#[test]
+fn sylvester_binary_sum() {
+    use hypersolve::{
+        AlgebraicRootArithmeticOp, AlgebraicRootBinaryTransformStatus as Status,
+        transform_algebraic_roots_binary,
+    };
+    let f = support::point_isolator(&[2, -3, 1], Real::one());
+    let g = support::point_isolator(&[12, -7, 1], Real::from(3));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run =
+            || transform_algebraic_roots_binary(&f, &g, AlgebraicRootArithmeticOp::Add, policy);
+        for attempt in 0..5 {
+            let denied = if attempt == 0 {
+                refuse_row::<num::BigInt, _>(16, run)
+            } else {
+                refuse_matching_row::<num::BigInt, _>(5, attempt - 1, run)
+            };
+            assert_eq!(denied.status, Status::StorageUnavailable);
+            assert!(denied.representation.is_none());
+        }
+        let report = run();
+        assert_eq!(report.status, Status::Transformed);
+        let image = report.representation.unwrap();
+        assert_eq!(image.exact_point_witness(), Some(&Real::from(4)));
+        assert_eq!(
+            image.polynomial_coefficients,
+            ints(&[600, -490, 149, -20, 1])
+        );
+    }
+}
+
+/// For u=t² and u²=t, losing either the full Sylvester matrix or
+/// its first numerator or denominator minor must withhold every map.
+/// A refused minor retains the determinant error for the caller.
+#[test]
+fn sylvester_cofactor_lifts() {
+    use hypersolve::{
+        BareissError, BivariatePolynomial, CurveIntersectionParameterLiftStatus as Status,
+        CurveResultantParameter, linear_parameter_lifts_bivariate_polynomial_system,
+    };
+    let p = BivariatePolynomial::new(vec![ints(&[0, 0, 1]), ints(&[-1])]);
+    let q = BivariatePolynomial::new(vec![ints(&[0, 1]), vec![], ints(&[-1])]);
+    let run = || {
+        linear_parameter_lifts_bivariate_polynomial_system(
+            &p,
+            &q,
+            CurveResultantParameter::First,
+            Default::default(),
+        )
+    };
+    let expected = run();
+    assert_eq!(expected.status, Status::Constructed);
+    assert!(!expected.maps.is_empty());
+    let matrix = refuse_matching_row::<Vec<Real>, _>(3, 2, run);
+    assert_eq!(matrix.status, Status::StorageUnavailable);
+    assert!(matrix.maps.is_empty());
+    assert!(matrix.determinant_error.is_none());
+    for skip in [0, 2] {
+        let minor = refuse_matching_row::<Vec<Real>, _>(2, skip, run);
+        assert_eq!(minor.status, Status::StorageUnavailable);
+        assert!(minor.maps.is_empty());
+        assert_eq!(
+            minor.determinant_error,
+            Some(BareissError::StorageUnavailable)
+        );
+        assert_eq!(run(), expected);
+    }
+}

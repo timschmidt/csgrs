@@ -1575,12 +1575,15 @@ fn resultant_polynomial_for_rational_image(
         for sample in 0..=source_degree {
             let y = Real::from(sample as i64);
             let relation = polynomial_sub(numerator, &polynomial_scale(denominator, &y)?)?;
+            // A cancelled high term at one node must not rescale only
+            // that sample of the image polynomial.
             let resultant = resultant_univariate_polynomials(source_polynomial, &relation, -64)
-                .map_err(|_| SturmError::Undecided)?
-                .resultant;
+                .map_err(crate::UnivariateResultantError::image_error)?
+                .into_resultant_with_right_degree(relation.len() - 1)
+                .ok_or(SturmError::Undecided)?;
             samples.push(resultant);
         }
-        interpolate_integer_samples_up_to_scale(&samples).ok_or(SturmError::Undecided)?
+        interpolate_integer_samples_up_to_scale(&samples)?.ok_or(SturmError::Undecided)?
     };
     let primitive = sturm_primitive_row(&polynomial)?.ok_or(SturmError::Undecided)?;
     trim_real_polynomial(primitive, policy).ok_or(SturmError::Undecided)

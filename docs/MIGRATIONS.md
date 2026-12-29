@@ -5,6 +5,40 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retrying elimination after storage refusal (2026-12-28)
+
+Handle `StorageUnavailable` in `BareissError`, `UnivariateResultantError`,
+`UnivariateSubresultantChainError` and `SimplexProjectionError`.
+A refused Sylvester row or determinant workspace stops the operation.
+Keep the original inputs for a retry. Increasing sign precision alone
+cannot supply storage. A failed cofactor lift returns no maps. Check
+its status even when it has no nested determinant error.
+
+When interpolating samples of Res(P, Q) with P fixed, pass the degree
+of Q **before** specialization to `into_resultant_with_right_degree`.
+The raw report uses the actual trimmed degree. For example, if a
+quadratic Q specializes to 3, the missing powers each contribute one
+factor of the leading coefficient of P. The method consumes the report.
+Keep it instead when the pivot evidence or trimmed coefficients are needed.
+
+```rust
+use hyperreal::Real;
+use hypersolve::{UnivariateResultantError, resultant_univariate_polynomials};
+
+let p = [-1, 0, 2].map(Real::from);
+let q = [3, 0, 0].map(Real::from);
+match resultant_univariate_polynomials(&p, &q, -64) {
+    Ok(report) => {
+        assert_eq!(report.resultant, Real::from(9));
+        assert_eq!(report.into_resultant_with_right_degree(2), Some(Real::from(36)));
+    }
+    Err(UnivariateResultantError::StorageUnavailable) => {
+        eprintln!("Keep p and q and retry when storage is available");
+    }
+    Err(error) => panic!("unexpected elimination error {error:?}"),
+}
+```
+
 ## Handling rational image workspace failures (2026-12-28)
 
 Match the outer result from `quotient_ring_rational_map_matrices` and

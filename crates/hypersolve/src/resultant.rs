@@ -18,12 +18,18 @@ use crate::bareiss::{
     BareissDeterminantReport, BareissError, determinant_bareiss,
     determinant_integer_polynomial_matrix,
 };
-use crate::integer_interpolation::{real_row, reserved_row, sturm_primitive_row};
+use crate::integer_interpolation::{
+    array_row, integer_coefficients, rational_integer_row, real_row, reserved_row,
+    sturm_primitive_row,
+};
 use crate::policy_division::strict_exact_zero_for_storage;
+use crate::root_isolation::copy_row;
 
 /// Failure mode for exact univariate resultant construction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UnivariateResultantError {
+    /// A trimmed row, Sylvester matrix or determinant workspace could not be reserved.
+    StorageUnavailable,
     /// One of the input coefficient slices was empty.
     EmptyPolynomial,
     /// A coefficient needed for degree trimming remained unknown after the
@@ -41,9 +47,41 @@ pub enum UnivariateResultantError {
     ),
 }
 
+impl UnivariateResultantError {
+    /// Project a failed elimination into the selected-root proof channel.
+    /// Work denial remains in the enclosing operation's work receipt.
+    pub(crate) fn image_error(self) -> crate::root_isolation::SturmError {
+        use crate::root_isolation::SturmError;
+        match self {
+            Self::StorageUnavailable => SturmError::StorageUnavailable,
+            _ => SturmError::Undecided,
+        }
+    }
+}
+
+impl From<BareissError> for UnivariateResultantError {
+    /// Preserve the determinant cause, exposing storage refusal at the same
+    /// level as failure to allocate the original Sylvester matrix.
+    fn from(error: BareissError) -> Self {
+        match error {
+            BareissError::StorageUnavailable => Self::StorageUnavailable,
+            error => Self::Determinant(error),
+        }
+    }
+}
+
+impl From<TryReserveError> for UnivariateResultantError {
+    /// Keep a refused reservation distinct from an undecided coefficient.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
 /// Failure mode for exact univariate pseudo-remainder chain construction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UnivariateSubresultantChainError {
+    /// A coefficient row or an entry of the signed remainder chain could not be reserved.
+    StorageUnavailable,
     /// One of the input coefficient slices was empty.
     EmptyPolynomial,
     /// Neither input supplies a last nonzero member of a pseudo-remainder chain.
@@ -61,6 +99,13 @@ pub enum UnivariateSubresultantChainError {
         /// Coefficient index in ascending power order.
         index: usize,
     },
+}
+
+impl From<TryReserveError> for UnivariateSubresultantChainError {
+    /// Keep a refused reservation distinct from an undecided coefficient.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
 }
 
 /// Identifies the input polynomial that produced a resultant error.
@@ -89,6 +134,27 @@ pub struct UnivariateResultantReport {
     pub resultant: Real,
     /// Determinant report for nonconstant/nonconstant inputs.
     pub determinant: Option<BareissDeterminantReport>,
+}
+
+impl UnivariateResultantReport {
+    /// Consume the trimmed resultant as a sample of Res(P, Q) with a
+    /// fixed nominal degree for Q. A specialization that cancels k
+    /// leading powers needs k factors of the leading coefficient of P.
+    /// Use this only when P keeps its degree across samples. For a constant
+    /// P the same rule raises its value to the nominal degree of Q,
+    /// including the empty determinant one when both degrees are zero.
+    /// Exponentiation uses repeated squaring. The size of the resulting
+    /// coefficients is independent of the original precision limit.
+    /// Return `None` for a smaller nominal degree or a missing left lead.
+    pub fn into_resultant_with_right_degree(self, degree: usize) -> Option<Real> {
+        let lost = degree.checked_sub(self.right_degree)?;
+        let leading = self.left_coefficients.get(self.left_degree)?;
+        let mut value = self.resultant;
+        if lost != 0 {
+            value *= real_pow(leading, lost);
+        }
+        Some(value)
+    }
 }
 
 /// One step in the exact pseudo-remainder chain.
@@ -208,6 +274,9 @@ impl UnivariateResultantScheduleReport {
 /// For two positive degrees, matrix storage is quadratic in their sum.
 /// `min_precision` sets the initial scalar refinement limit before strict
 /// predicate fallback. It places no bound on matrix size or coefficient growth.
+/// A refused coefficient row, matrix or pivot list returns
+/// [`UnivariateResultantError::StorageUnavailable`]. Scalar arithmetic
+/// and the digits of large coefficients can allocate independently.
 pub fn resultant_univariate_polynomials(
     left: &[Real],
     right: &[Real],
@@ -217,13 +286,13 @@ pub fn resultant_univariate_polynomials(
         return Err(UnivariateResultantError::EmptyPolynomial);
     }
 
-    let left = trim_coefficients(left, min_precision).map_err(|index| {
+    let left = trim_coefficients(left, min_precision, |index| {
         UnivariateResultantError::UndecidedCoefficient {
             side: ResultantInputSide::Left,
             index,
         }
     })?;
-    let right = trim_coefficients(right, min_precision).map_err(|index| {
+    let right = trim_coefficients(right, min_precision, |index| {
         UnivariateResultantError::UndecidedCoefficient {
             side: ResultantInputSide::Right,
             index,
@@ -244,9 +313,8 @@ pub fn resultant_univariate_polynomials(
         return Ok(resultant_report(left, right, resultant, None));
     }
 
-    let sylvester = sylvester_matrix(&left, &right);
-    let determinant = determinant_bareiss(&sylvester, min_precision)
-        .map_err(UnivariateResultantError::Determinant)?;
+    let sylvester = sylvester_matrix(&left, &right)?;
+    let determinant = determinant_bareiss(&sylvester, min_precision)?;
     Ok(resultant_report(
         left,
         right,
@@ -289,33 +357,27 @@ pub(crate) fn resultant_exact_rational_polynomials_value(
     // denominators independently in every Sylvester row. Restore both signed
     // contents to their resultant homogeneity powers after integer elimination.
     let integer_content = |coefficients: &[Real]| {
-        let rational = coefficients
-            .iter()
-            .map(Real::exact_rational_ref)
-            .collect::<Option<Vec<_>>>()?;
-        let integers = Rational::primitive_bigint_ratio(&rational);
-        let index = rational
-            .iter()
-            .position(|coefficient| !coefficient.is_zero())?;
-        let scale = rational[index] / Rational::from_bigint(integers[index].clone());
-        Some((integers, scale))
+        let Some(integers) = rational_integer_row(coefficients)? else {
+            return Ok::<_, TryReserveError>(None);
+        };
+        let Some(index) = integers.iter().position(|value| !value.is_zero()) else {
+            return Ok(None);
+        };
+        let scale = coefficients[index]
+            .exact_rational_ref()
+            .expect("cleared rational row")
+            / Rational::from_bigint(integers[index].clone());
+        Ok(Some((integers, scale)))
     };
     if let (Some((left_integers, left_scale)), Some((right_integers, right_scale))) =
-        (integer_content(left), integer_content(right))
+        (integer_content(left)?, integer_content(right)?)
     {
-        let dimension =
-            left_degree
-                .checked_add(right_degree)
-                .ok_or(UnivariateResultantError::Determinant(
-                    BareissError::DimensionMismatch,
-                ))?;
-        let entries =
-            dimension
-                .checked_mul(dimension)
-                .ok_or(UnivariateResultantError::Determinant(
-                    BareissError::DimensionMismatch,
-                ))?;
-        let mut sylvester = vec![BigInt::zero(); entries];
+        // Both source slices fit in isize::MAX bytes. Saturate an
+        // unaddressable square so the checked reservation rejects it.
+        let dimension = left_degree + right_degree;
+        let entries = dimension.saturating_mul(dimension);
+        let mut sylvester = reserved_row(entries)?;
+        sylvester.resize(entries, BigInt::zero());
         for row in 0..right_degree {
             for (degree, coefficient) in left_integers.iter().enumerate() {
                 sylvester[row * dimension + row + left_degree - degree] = coefficient.clone();
@@ -338,10 +400,10 @@ pub(crate) fn resultant_exact_rational_polynomials_value(
         }
     }
 
-    let sylvester = sylvester_matrix(left, right);
+    let sylvester = sylvester_matrix(left, right)?;
     determinant_bareiss(&sylvester, min_precision)
         .map(|report| report.determinant)
-        .map_err(UnivariateResultantError::Determinant)
+        .map_err(UnivariateResultantError::from)
 }
 
 /// Constructs `Res_x(P(x), N(x) - y D(x))` up to one shared nonzero scale.
@@ -803,23 +865,6 @@ fn pseudo_quotient_multiplication_matrices(
     Ok(Some([left, right]))
 }
 
-/// Copy only stored integral values, preserving signs, padding and the
-/// shared relation scale. Clearing each relation independently would
-/// change the roots of the image polynomial.
-fn integer_coefficients(row: &[Real]) -> Result<Option<Vec<BigInt>>, TryReserveError> {
-    let mut output = reserved_row(row.len())?;
-    for value in row {
-        let Some(integer) = value
-            .exact_rational_ref()
-            .and_then(Rational::to_big_integer)
-        else {
-            return Ok(None);
-        };
-        output.push(integer);
-    }
-    Ok(Some(output))
-}
-
 /// For each source-basis power, pseudo-reduce its product with the relation into a matrix
 /// column. Use the common relation degree to scale constant and nonconstant relations
 /// consistently. Observe integer coefficient size when a work budget is active.
@@ -971,7 +1016,9 @@ fn pseudo_quotient_multiplication_matrix_real(
 /// report always contains a last nonzero polynomial. Two zero inputs give
 /// [`UnivariateSubresultantChainError::BothPolynomialsZero`]. The report retains
 /// every signed remainder. Fraction-free scaling can increase coefficient size
-/// even when successive degrees decrease.
+/// even when successive degrees decrease. A refused row or step list
+/// returns [`UnivariateSubresultantChainError::StorageUnavailable`] without
+/// publishing a prefix.
 pub fn subresultant_chain_univariate_polynomials(
     left: &[Real],
     right: &[Real],
@@ -981,13 +1028,13 @@ pub fn subresultant_chain_univariate_polynomials(
         return Err(UnivariateSubresultantChainError::EmptyPolynomial);
     }
 
-    let left = trim_coefficients(left, min_precision).map_err(|index| {
+    let left = trim_coefficients(left, min_precision, |index| {
         UnivariateSubresultantChainError::UndecidedCoefficient {
             side: ResultantInputSide::Left,
             index,
         }
     })?;
-    let right = trim_coefficients(right, min_precision).map_err(|index| {
+    let right = trim_coefficients(right, min_precision, |index| {
         UnivariateSubresultantChainError::UndecidedCoefficient {
             side: ResultantInputSide::Right,
             index,
@@ -998,8 +1045,8 @@ pub fn subresultant_chain_univariate_polynomials(
         return Err(UnivariateSubresultantChainError::BothPolynomialsZero);
     }
 
-    let mut previous = left.clone();
-    let mut current = right.clone();
+    let mut previous = copy_row(&left)?;
+    let mut current = copy_row(&right)?;
     if degree(&previous) < degree(&current) {
         std::mem::swap(&mut previous, &mut current);
     }
@@ -1014,20 +1061,22 @@ pub fn subresultant_chain_univariate_polynomials(
         let zero_remainder = is_zero_polynomial(&remainder, min_precision).map_err(|index| {
             UnivariateSubresultantChainError::UndecidedChainCoefficient { index }
         })?;
-        let signed_remainder = if zero_remainder {
-            vec![Real::zero()]
+        let mut signed_remainder = remainder;
+        if zero_remainder {
+            signed_remainder[0] = Real::zero();
+            signed_remainder.truncate(1);
         } else {
-            remainder
-                .into_iter()
-                .map(|value| -value)
-                .collect::<Vec<_>>()
-        };
+            for value in &mut signed_remainder {
+                *value = -value.clone();
+            }
+        }
+        steps.try_reserve(1)?;
         let remainder_degree = degree(&signed_remainder);
         steps.push(UnivariateSubresultantChainStep {
             dividend_degree: degree(&previous),
             divisor_degree: degree(&current),
             divisor_leading_coefficient,
-            remainder: signed_remainder.clone(),
+            remainder: copy_row(&signed_remainder)?,
             remainder_degree,
             zero_remainder,
         });
@@ -1209,7 +1258,11 @@ fn schedule_one_resultant_pair(
 /// leading nonzero coefficient. Canonicalize an all-zero sequence to one zero and return the
 /// blocking power if degree is undecidable.
 #[inline]
-fn trim_coefficients(coefficients: &[Real], min_precision: i32) -> Result<Vec<Real>, usize> {
+fn trim_coefficients<E: From<TryReserveError>>(
+    coefficients: &[Real],
+    min_precision: i32,
+    undecided: impl FnOnce(usize) -> E,
+) -> Result<Vec<Real>, E> {
     let mut last_nonzero = None;
     for (index, coefficient) in coefficients.iter().enumerate().rev() {
         match coefficient.certified_sign_until(min_precision) {
@@ -1222,15 +1275,18 @@ fn trim_coefficients(coefficients: &[Real], min_precision: i32) -> Result<Vec<Re
                 break;
             }
             CertifiedRealSign::Unknown { .. } => {
-                return trim_coefficients_strict_fallback(coefficients, index, min_precision);
+                last_nonzero =
+                    trim_coefficients_strict_fallback(coefficients, index, min_precision)
+                        .map_err(undecided)?;
+                break;
             }
         }
     }
 
     let Some(last_nonzero) = last_nonzero else {
-        return Ok(vec![Real::zero()]);
+        return Ok(array_row([Real::zero()])?);
     };
-    Ok(coefficients[..=last_nonzero].to_vec())
+    Ok(copy_row(&coefficients[..=last_nonzero])?)
 }
 
 /// Return a borrowed prefix for a nonempty exact-rational input. Keep one zero slot for a
@@ -1258,19 +1314,19 @@ fn trim_coefficients_strict_fallback(
     coefficients: &[Real],
     start: usize,
     min_precision: i32,
-) -> Result<Vec<Real>, usize> {
+) -> Result<Option<usize>, usize> {
     for (index, coefficient) in coefficients[..=start].iter().enumerate().rev() {
         match crate::policy_division::strict_sign_after_refinement(coefficient, min_precision) {
             Some(RealSign::Zero) => {}
             Some(RealSign::Negative | RealSign::Positive) => {
-                return Ok(coefficients[..=index].to_vec());
+                return Ok(Some(index));
             }
             None => {
                 return Err(index);
             }
         }
     }
-    Ok(vec![Real::zero()])
+    Ok(None)
 }
 
 /// Recognize the canonical one-coefficient zeros returned by certified trimming.
@@ -1286,7 +1342,7 @@ fn pseudo_remainder(
     divisor: &[Real],
     min_precision: i32,
 ) -> Result<Vec<Real>, UnivariateSubresultantChainError> {
-    let mut remainder = dividend.to_vec();
+    let mut remainder = copy_row(dividend)?;
     let divisor_degree = degree(divisor);
     let divisor_leading = divisor[divisor_degree].clone();
 
@@ -1298,15 +1354,17 @@ fn pseudo_remainder(
         let remainder_degree = degree(&remainder);
         let shift = remainder_degree - divisor_degree;
         let remainder_leading = remainder[remainder_degree].clone();
-        let mut next = remainder
-            .iter()
-            .map(|coefficient| divisor_leading.clone() * coefficient.clone())
-            .collect::<Vec<_>>();
+        let mut next = reserved_row(remainder.len())?;
+        next.extend(
+            remainder
+                .iter()
+                .map(|coefficient| divisor_leading.clone() * coefficient.clone()),
+        );
         for (index, coefficient) in divisor.iter().enumerate() {
             let target = index + shift;
             next[target] = next[target].clone() - remainder_leading.clone() * coefficient.clone();
         }
-        remainder = trim_coefficients(&next, min_precision).map_err(|index| {
+        remainder = trim_coefficients(&next, min_precision, |index| {
             UnivariateSubresultantChainError::UndecidedChainCoefficient { index }
         })?;
     }
@@ -1380,11 +1438,15 @@ fn is_zero_polynomial_strict_fallback(
 /// Arrange shifted copies of two nonempty ascending-power inputs as descending-power
 /// coefficient rows. Supplied lengths determine the nominal degrees, including zeros
 /// deliberately retained after specialization.
-pub(crate) fn sylvester_matrix(left: &[Real], right: &[Real]) -> Vec<Vec<Real>> {
+/// Refusal of the table or any row drops the unfinished matrix.
+pub(crate) fn sylvester_matrix(
+    left: &[Real],
+    right: &[Real],
+) -> Result<Vec<Vec<Real>>, TryReserveError> {
     let left_degree = left.len() - 1;
     let right_degree = right.len() - 1;
     let dimension = left_degree + right_degree;
-    let mut matrix = vec![vec![Real::zero(); dimension]; dimension];
+    let mut matrix = crate::curve_resultant::zero_grid(dimension, dimension)?;
 
     for row in 0..right_degree {
         for (degree, coefficient) in left.iter().enumerate() {
@@ -1397,7 +1459,7 @@ pub(crate) fn sylvester_matrix(left: &[Real], right: &[Real]) -> Vec<Vec<Real>> 
         }
     }
 
-    matrix
+    Ok(matrix)
 }
 
 /// Raise an exact scalar to a nonnegative degree by squaring, including the
