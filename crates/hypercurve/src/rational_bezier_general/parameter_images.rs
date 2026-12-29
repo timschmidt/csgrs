@@ -341,13 +341,12 @@ pub(super) fn overlap_parameter_through_injective_axis(
         Axis2::Y => &source_basis.y_numerator,
     };
     let source_root = parameter_root_representation(source_parameter, policy)?;
-    let coordinate_map = AlgebraicRootRationalMap::new(
-        &source_root.polynomial_coefficients,
+    let coordinate_image = hypersolve::transform_algebraic_root_rational_image(
+        &source_root,
         source_coordinate,
         &source_basis.weight,
         policy.predicate_policy(),
     );
-    let coordinate_image = coordinate_map.transform(&source_root);
     if coordinate_image.status != AlgebraicRootRationalImageStatus::Transformed {
         return Ok(Classification::Uncertain(rational_image_blocker(
             &coordinate_image.status,
@@ -470,14 +469,20 @@ pub(super) struct ConicParameterMap2 {
 pub(super) struct ConicParameterCandidate2 {
     /// Retained solver map for constructing an image or excluding a target interval.
     pub(super) map: AlgebraicRootRationalMap,
-    /// Ascending numerator coefficients after any common exact scalar normalization.
-    pub(super) numerator: Vec<Real>,
-    /// Ascending denominator coefficients whose vanishing excludes this chart.
-    pub(super) denominator: Vec<Real>,
-    /// Lazy resultant defining candidate image values for this chart.
-    pub(super) image_polynomial: OnceLock<Option<BezierParameterPolynomial>>,
-    /// Cached result of isolating the candidate image roots in the closed unit interval.
-    pub(super) image_parameters: OnceLock<CurveResult<Classification<Vec<BezierParameter2>>>>,
+    /// Image equations and isolators for the source row owned by the map.
+    pub(super) cache: ConicImageCache2,
+}
+
+/// Proofs shared by selections of one source polynomial under a fixed
+/// rational chart. A different equation needs an independent cache even
+/// if its isolating interval overlaps a previous one.
+#[derive(Default)]
+pub(super) struct ConicImageCache2 {
+    /// A completed equation for the candidate images before selecting a root.
+    pub(super) image_polynomial: OnceLock<BezierParameterPolynomial>,
+    /// A completed unit-root inventory, possibly empty. A failed isolation
+    /// leaves this slot available for another attempt with more resources.
+    pub(super) image_parameters: OnceLock<Vec<BezierParameter2>>,
     /// Optional multiplication matrices for the numerator and denominator in the source
     /// quotient ring.
     pub(super) quotient_matrices: OnceLock<Option<QuotientRingRationalMapMatrices>>,
@@ -864,10 +869,11 @@ pub(super) fn determinant_linear_power_polynomial(
 /// None leaves the general image search available.
 pub(super) fn locally_certified_rational_image_parameter(
     source_parameter: &BezierParameter2,
-    candidate: &ConicParameterCandidate2,
+    map: &AlgebraicRootRationalMap,
+    cache: &ConicImageCache2,
     policy: &CurveContext,
 ) -> CurveResult<Option<Classification<Option<BezierParameter2>>>> {
-    let Some(matrices) = candidate
+    let Some(matrices) = cache
         .quotient_matrices
         .get_or_init(|| {
             let BezierParameter2::Algebraic(source) = source_parameter else {
@@ -875,8 +881,8 @@ pub(super) fn locally_certified_rational_image_parameter(
             };
             quotient_ring_rational_map_matrices(
                 source.polynomial().coefficients(),
-                &candidate.numerator,
-                &candidate.denominator,
+                map.numerator_coefficients(),
+                map.denominator_coefficients(),
             )
         })
         .as_ref()
@@ -904,11 +910,14 @@ pub(super) fn locally_certified_rational_image_parameter(
                 lower: interval.start().clone(),
                 upper: interval.end().clone(),
             },
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
             Classification::Uncertain(_) => continue,
         };
         let Some(image_interval) = evaluate_rational_map_interval(
-            &candidate.numerator,
-            &candidate.denominator,
+            map.numerator_coefficients(),
+            map.denominator_coefficients(),
             &source_interval,
         ) else {
             continue;
@@ -1005,9 +1014,12 @@ pub(super) fn locally_certified_rational_image_parameter(
             policy,
         )? {
             Classification::Decided(interval) => interval,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
             Classification::Uncertain(_) => continue,
         };
-        let Some(global_power) = candidate
+        let Some(global_power) = cache
             .quotient_power
             .get_or_init(|| {
                 determinant_linear_power_polynomial(
@@ -1043,16 +1055,18 @@ pub(super) fn locally_certified_rational_image_parameter(
 /// Select the finite unit image under strict policy. After the local certificate path,
 /// isolate all unit roots of the image equation and refine competing candidates. A proved
 /// pole or out-of-range image gives no parameter. The doubling schedule can exceed the
-/// initial 64 steps.
+/// initial 64 steps. A different source equation uses fresh local proofs.
+/// Only successful image construction and isolation populate their slots.
 pub(super) fn real_coefficient_rational_image_parameter(
     source_parameter: &BezierParameter2,
     candidate: &ConicParameterCandidate2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<BezierParameter2>>> {
     let strict = policy.strict_counterpart();
+    let map = &candidate.map;
     if let Some(source) = source_parameter.scalar() {
-        let numerator = Real::eval_poly(&candidate.numerator, source);
-        let denominator = Real::eval_poly(&candidate.denominator, source);
+        let numerator = Real::eval_poly(map.numerator_coefficients(), source);
+        let denominator = Real::eval_poly(map.denominator_coefficients(), source);
         match is_zero(&denominator, &strict) {
             Some(true) => return Ok(Classification::Decided(None)),
             Some(false) => {}
@@ -1071,46 +1085,64 @@ pub(super) fn real_coefficient_rational_image_parameter(
     let BezierParameter2::Algebraic(source_algebraic) = source_parameter else {
         return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
     };
+    let equation = source_algebraic.polynomial().coefficients();
+    let temporary;
+    let cache = if equation == map.source_polynomial_coefficients() {
+        &candidate.cache
+    } else {
+        temporary = ConicImageCache2::default();
+        &temporary
+    };
     if let Some(result) =
-        locally_certified_rational_image_parameter(source_parameter, candidate, &strict)?
+        locally_certified_rational_image_parameter(source_parameter, map, cache, &strict)?
     {
         return Ok(result);
     }
-    let Some(image_polynomial) = candidate.image_polynomial.get_or_init(|| {
+    let image_polynomial = if let Some(polynomial) = cache.image_polynomial.get() {
+        polynomial
+    } else {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",
             "conic-rational-image-fallback",
             "construct-image-polynomial",
         );
-        rational_map_image_polynomial(
-            source_algebraic.polynomial().coefficients(),
-            &candidate.numerator,
-            &candidate.denominator,
-            &strict,
-        )
-    }) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+        let polynomial = decided!(
+            decided_after_work(rational_map_image_polynomial(
+                equation,
+                map.numerator_coefficients(),
+                map.denominator_coefficients(),
+                &strict,
+            )),
+            Ok
+        );
+        let Some(polynomial) = polynomial else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+        };
+        cache.image_polynomial.get_or_init(|| polynomial)
     };
-    let image_parameters = match candidate
-        .image_parameters
-        .get_or_init(|| image_polynomial.isolate_unit_interval_roots_with_policy(&strict))
-    {
-        Ok(Classification::Decided(parameters)) => parameters,
-        Ok(Classification::Uncertain(reason)) => {
-            return Ok(Classification::Uncertain(*reason));
-        }
-        Err(error) => return Err(error.clone()),
+    let image_parameters = if let Some(parameters) = cache.image_parameters.get() {
+        parameters
+    } else {
+        let parameters = decided!(
+            crate::policy::classification_after_work(
+                image_polynomial.isolate_unit_interval_roots_with_policy(&strict)?
+            ),
+            Ok
+        );
+        cache.image_parameters.get_or_init(|| parameters)
     };
     if image_parameters.is_empty() {
         return Ok(Classification::Decided(None));
     }
 
     let mut refinement = BezierParameterRefinement2::new(source_parameter, &strict);
-    let mut image_refinements = image_parameters
-        .iter()
-        .map(|parameter| BezierParameterRefinement2::new(parameter, &strict))
-        .collect::<Vec<_>>();
+    let mut image_refinements = decided!(crate::storage::workspace(image_parameters.len()), Ok);
+    image_refinements.extend(
+        image_parameters
+            .iter()
+            .map(|parameter| BezierParameterRefinement2::new(parameter, &strict)),
+    );
     let mut refinement_steps = 0_usize;
     let mut denominator_sign = None;
     let mut excluded_endpoints = [false; 2];
@@ -1126,8 +1158,8 @@ pub(super) fn real_coefficient_rational_image_parameter(
             }
         };
         let image_interval = evaluate_rational_map_interval(
-            &candidate.numerator,
-            &candidate.denominator,
+            map.numerator_coefficients(),
+            map.denominator_coefficients(),
             &source_interval,
         );
         if let Some(image_interval) = image_interval {
@@ -1186,16 +1218,18 @@ pub(super) fn real_coefficient_rational_image_parameter(
                     if inside[endpoint] || excluded_endpoints[endpoint] {
                         continue;
                     }
+                    let difference;
                     let coefficients = if endpoint == 0 {
-                        candidate.numerator.clone()
+                        map.numerator_coefficients()
                     } else {
-                        subtract_power_polynomials(&candidate.numerator, &candidate.denominator)
+                        difference = subtract_power_polynomials(
+                            map.numerator_coefficients(),
+                            map.denominator_coefficients(),
+                        );
+                        &difference
                     };
-                    match signed_coefficients_at_parameter(
-                        &coefficients,
-                        source_parameter,
-                        &strict,
-                    )? {
+                    match signed_coefficients_at_parameter(coefficients, source_parameter, &strict)?
+                    {
                         Classification::Decided(RealSign::Zero) => {
                             return Ok(Classification::Decided(Some(BezierParameter2::Exact(
                                 Real::from(endpoint as i8),
@@ -1203,6 +1237,9 @@ pub(super) fn real_coefficient_rational_image_parameter(
                         }
                         Classification::Decided(RealSign::Positive | RealSign::Negative) => {
                             excluded_endpoints[endpoint] = true
+                        }
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
                         }
                         Classification::Uncertain(_) => {}
                     }
@@ -1213,7 +1250,7 @@ pub(super) fn real_coefficient_rational_image_parameter(
         if next > 64 {
             if denominator_sign.is_none() {
                 denominator_sign = Some(signed_coefficients_at_parameter(
-                    &candidate.denominator,
+                    map.denominator_coefficients(),
                     source_parameter,
                     &strict,
                 )?);
@@ -1226,9 +1263,7 @@ pub(super) fn real_coefficient_rational_image_parameter(
                     return Ok(Classification::Decided(None));
                 }
                 Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
-                Classification::Uncertain(_) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-                }
+                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(*reason)),
             }
             #[cfg(feature = "dispatch-trace")]
             if refinement_steps <= 64 {
@@ -1383,7 +1418,7 @@ pub(crate) struct RationalParameterImageMap2<'a> {
     /// Authored numerator and denominator shared by every call on this map.
     pub(super) coefficients: (&'a [Real], &'a [Real]),
     /// Cached normalized chart for each structurally matching source polynomial.
-    pub(super) candidates: Vec<(Vec<Real>, ConicParameterCandidate2)>,
+    pub(super) candidates: Vec<ConicParameterCandidate2>,
     /// Requested policy for parameter evaluation and permitted fallback decisions.
     pub(super) policy: CurveContext,
 }
@@ -1437,29 +1472,26 @@ impl<'a> RationalParameterImageMap2<'a> {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
         };
         let source_polynomial = source.polynomial().coefficients();
-        let candidate_index = if let Some(index) = self
-            .candidates
-            .iter()
-            .position(|(polynomial, _)| polynomial == source_polynomial)
-        {
+        let candidate_index = if let Some(index) = self.candidates.iter().position(|candidate| {
+            candidate.map.source_polynomial_coefficients() == source_polynomial
+        }) {
             index
         } else {
             let candidate = decided!(
                 conic_parameter_candidate(source_polynomial, self.coefficients, &strict_policy,)?,
                 Ok
             );
-            let key = decided!(crate::storage::copy(source_polynomial), Ok);
             decided!(
                 crate::storage::reserve_for_append(&mut self.candidates, 1),
                 Ok
             );
             decided!(decided_after_work(()), Ok);
-            self.candidates.push((key, candidate));
+            self.candidates.push(candidate);
             self.candidates.len() - 1
         };
         real_coefficient_rational_image_parameter(
             &BezierParameter2::Algebraic(source.clone()),
-            &self.candidates[candidate_index].1,
+            &self.candidates[candidate_index],
             &strict_policy,
         )
     }
@@ -1547,12 +1579,6 @@ pub(super) fn rational_parameter_image_unbounded(
             policy,
         );
     };
-    let map = AlgebraicRootRationalMap::new(
-        source.polynomial().coefficients(),
-        numerator,
-        denominator,
-        policy.predicate_policy(),
-    );
     let root = match parameter_representation(source, policy) {
         Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
             return Ok(Classification::Uncertain(reason));
@@ -1564,7 +1590,12 @@ pub(super) fn rational_parameter_image_unbounded(
         }
         result => result?,
     };
-    let evidence = map.transform(&root);
+    let evidence = hypersolve::transform_algebraic_root_rational_image(
+        &root,
+        numerator,
+        denominator,
+        policy.predicate_policy(),
+    );
     if evidence.status == AlgebraicRootRationalImageStatus::CertifiedZeroDenominator {
         return Ok(Classification::Decided(None));
     }
@@ -1582,8 +1613,8 @@ pub(super) fn rational_parameter_image_unbounded(
 
 /// Trim the map under strict policy. Divide by a common nonzero coefficient only when all
 /// normalized coefficients acquire rational payloads. Refusal while copying or
-/// normalizing the borrowed chart blocks construction. The nested solver map
-/// still takes its own infallible copies. Start with empty image caches.
+/// normalizing the borrowed chart blocks construction. The solver map owns
+/// the three admitted rows, including the key for the empty image cache.
 pub(super) fn conic_parameter_candidate(
     source_polynomial: &[Real],
     candidate: (&[Real], &[Real]),
@@ -1633,22 +1664,16 @@ pub(super) fn conic_parameter_candidate(
             denominator = normalized_denominator;
         }
     }
-    {
-        Ok(Classification::Decided(ConicParameterCandidate2 {
-            map: AlgebraicRootRationalMap::new(
-                source_polynomial,
-                &numerator,
-                &denominator,
-                strict.predicate_policy(),
-            ),
+    let equation = decided!(crate::storage::copy(source_polynomial), Ok);
+    Ok(decided_after_work(ConicParameterCandidate2 {
+        map: AlgebraicRootRationalMap::new(
+            equation,
             numerator,
             denominator,
-            image_polynomial: OnceLock::new(),
-            image_parameters: OnceLock::new(),
-            quotient_matrices: OnceLock::new(),
-            quotient_power: OnceLock::new(),
-        }))
-    }
+            strict.predicate_policy(),
+        ),
+        cache: ConicImageCache2::default(),
+    }))
 }
 
 /// Translate an unsuccessful component image after the caller has handled its

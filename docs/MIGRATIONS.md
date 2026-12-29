@@ -5,6 +5,43 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Preparing a rational map for selected roots (2026-12-28)
+
+Pass three owned `Vec<Real>` rows to `AlgebraicRootRationalMap::new`
+in ascending power order. Move the rows once and borrow them through
+`source_polynomial_coefficients()`, `numerator_coefficients()` and
+`denominator_coefficients()` when replay needs the original data.
+For a single evaluation on borrowed slices, call
+`transform_algebraic_root_rational_image` directly.
+
+The source row identifies which selections can reuse elimination
+work. A different equation gets its own proof. Inspect the report
+for each selection, including when a common factor would cancel.
+For example, the map `(t²−1)/(t−1)` still excludes one.
+
+```rust
+use hyperreal::Real;
+use hypersolve::{
+    AlgebraicRootRationalImageStatus, AlgebraicRootRationalMap,
+    AlgebraicRootRepresentation, PredicatePolicy,
+};
+
+let root = AlgebraicRootRepresentation::from_exact_value(&Real::from(1)).unwrap();
+let map = AlgebraicRootRationalMap::new(
+    vec![Real::from(-1), Real::from(1)],
+    vec![Real::from(-1), Real::from(0), Real::from(1)],
+    vec![Real::from(-1), Real::from(1)],
+    PredicatePolicy::STRICT,
+);
+assert_eq!(map.source_polynomial_coefficients(), root.polynomial_coefficients);
+assert_eq!(map.numerator_coefficients().len(), 3);
+assert_eq!(map.denominator_coefficients(), &[Real::from(-1), Real::from(1)]);
+assert_eq!(
+    map.transform(&root).status,
+    AlgebraicRootRationalImageStatus::CertifiedZeroDenominator
+);
+```
+
 ## Looking up a positive generator (2026-12-28)
 
 Match `field.retained_positive_square_root(&square)` as

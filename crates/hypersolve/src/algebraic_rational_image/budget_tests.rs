@@ -48,9 +48,9 @@ fn rational_map_budget_failure_cannot_poison_elimination_or_later_selected_roots
             AlgebraicRootRationalImageStatus::Transformed
         );
         let map = AlgebraicRootRationalMap::new(
-            &positive.polynomial_coefficients,
-            &numerator,
-            &denominator,
+            positive.polynomial_coefficients.clone(),
+            numerator.to_vec(),
+            denominator.to_vec(),
             policy,
         );
         let denied = with_budget(
@@ -399,9 +399,9 @@ fn concurrent_map_selections_preserve_each_conjugate() {
     let denominator = [Real::one()];
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let map = AlgebraicRootRationalMap::new(
-            &positive.polynomial_coefficients,
-            &numerator,
-            &denominator,
+            positive.polynomial_coefficients.clone(),
+            numerator.to_vec(),
+            denominator.to_vec(),
             policy,
         );
         let start = Barrier::new(4);

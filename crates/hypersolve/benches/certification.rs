@@ -7514,9 +7514,9 @@ fn certification(c: &mut Criterion) {
         },
     );
     let rational_map = AlgebraicRootRationalMap::new(
-        &sqrt_two.polynomial_coefficients,
-        &[r(0), r(1), r(1)],
-        &[r(1)],
+        sqrt_two.polynomial_coefficients.clone(),
+        vec![r(0), r(1), r(1)],
+        vec![r(1)],
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
     );
     rational_map.transform(&sqrt_two);

@@ -63,9 +63,9 @@ fn rational_images_preserve_the_domain_of_a_tiny_nonzero_denominator() {
                 zero
             );
             let prepared = AlgebraicRootRationalMap::new(
-                &point.polynomial_coefficients,
-                &numerator,
-                &denominator,
+                point.polynomial_coefficients.clone(),
+                numerator.to_vec(),
+                denominator.to_vec(),
                 policy,
             );
             let [batched] = transform_algebraic_root_rational_images(
@@ -721,9 +721,9 @@ fn rational_map_pruning_checks_its_closed_target() {
     let coefficients = [Real::one()];
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let map = AlgebraicRootRationalMap::new(
-            &source.polynomial_coefficients,
-            &coefficients,
-            &coefficients,
+            source.polynomial_coefficients.clone(),
+            coefficients.to_vec(),
+            coefficients.to_vec(),
             policy,
         );
         for (lower, upper) in [(2, 0), (1, 1), (2, 3)] {

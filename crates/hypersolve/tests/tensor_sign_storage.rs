@@ -4578,8 +4578,12 @@ fn selected_image_reuses_eliminant_after_refusal() {
     let square = ints(&[0, 0, 1]);
     let one = ints(&[1]);
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let map =
-            AlgebraicRootRationalMap::new(&source.polynomial_coefficients, &square, &one, policy);
+        let map = AlgebraicRootRationalMap::new(
+            source.polynomial_coefficients.clone(),
+            square.to_vec(),
+            one.to_vec(),
+            policy,
+        );
         let query = || map.transform(&source);
         let direct = || transform_algebraic_root_rational_image(&source, &square, &one, policy);
         // Four modular GCD rows share the reference layout on 64-bit targets.
@@ -4731,8 +4735,12 @@ fn selected_image_dispatch_counts() {
     let square = ints(&[0, 0, 1]);
     let one = ints(&[1]);
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let prepared =
-            AlgebraicRootRationalMap::new(&source.polynomial_coefficients, &square, &one, policy);
+        let prepared = AlgebraicRootRationalMap::new(
+            source.polynomial_coefficients.clone(),
+            square.to_vec(),
+            one.to_vec(),
+            policy,
+        );
         let check = |comparisons, scales| {
             let trace = dispatch_trace::take_trace();
             assert_eq!(
@@ -4828,9 +4836,9 @@ fn check_map_retry(
         );
         for &(len, skip) in rows {
             let map = AlgebraicRootRationalMap::new(
-                &source.polynomial_coefficients,
-                numerator,
-                denominator,
+                source.polynomial_coefficients.clone(),
+                numerator.to_vec(),
+                denominator.to_vec(),
                 policy,
             );
             let query = || map.transform(source);
@@ -4891,7 +4899,12 @@ fn map_storage_common_factor() {
         &equation,
     );
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let map = AlgebraicRootRationalMap::new(&source.polynomial_coefficients, &n, &d, policy);
+        let map = AlgebraicRootRationalMap::new(
+            source.polynomial_coefficients.clone(),
+            n.to_vec(),
+            d.to_vec(),
+            policy,
+        );
         for failed in [
             refuse_row::<&hyperreal::Rational, _>(7, || map.transform(&source)),
             refuse_row::<&hyperreal::Rational, _>(7, || {
@@ -4958,9 +4971,9 @@ fn map_storage_products_and_clearing() {
     );
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let map = hypersolve::AlgebraicRootRationalMap::new(
-            &source.polynomial_coefficients,
-            &n,
-            &d,
+            source.polynomial_coefficients.clone(),
+            n.to_vec(),
+            d.to_vec(),
             policy,
         );
         let failed = refuse_row::<&hyperreal::Rational, _>(11, || map.transform(&source));
@@ -5169,9 +5182,9 @@ fn map_storage_dispatch() {
             check(comparisons, scales);
         }
         let map = AlgebraicRootRationalMap::new(
-            &source.polynomial_coefficients,
-            &common,
-            &factor,
+            source.polynomial_coefficients.clone(),
+            common.to_vec(),
+            factor.to_vec(),
             policy,
         );
         assert!(map.transform(&source).representation.is_some());
@@ -9000,4 +9013,35 @@ fn affine_rank_does_not_materialize_column_combinations() {
     assert_eq!(report.coefficient_rank, Some(8));
     assert_eq!(report.augmented_rank, Some(8));
     assert_eq!(report.degrees_of_freedom, Some(8));
+}
+
+/// Monitor each coefficient layout independently. Preparing a map transfers
+/// all three rows before a transformation asks for elimination storage.
+#[test]
+fn prepared_map_transfers_every_row() {
+    use hypersolve::AlgebraicRootRationalMap;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut copied = [false; 3];
+        for (slot, len) in copied.iter_mut().zip([3, 2, 1]) {
+            let source = sqrt2();
+            let equation = source.polynomial_coefficients.clone();
+            let numerator = vec![Real::zero(), Real::one()];
+            let denominator = vec![Real::one()];
+            let layout = Layout::array::<Real>(len).unwrap();
+            let addresses = [equation.as_ptr(), numerator.as_ptr(), denominator.as_ptr()];
+            WATCH.set(Some(layout));
+            let map = AlgebraicRootRationalMap::new(equation, numerator, denominator, policy);
+            *slot = WATCH.take().is_none();
+            assert_eq!(
+                addresses,
+                [
+                    map.source_polynomial_coefficients().as_ptr(),
+                    map.numerator_coefficients().as_ptr(),
+                    map.denominator_coefficients().as_ptr()
+                ]
+            );
+            assert!(map.transform(&source).representation.is_some());
+        }
+        assert_eq!(copied, [false; 3]);
+    }
 }

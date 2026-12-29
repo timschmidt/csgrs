@@ -366,9 +366,9 @@ fn rational_map_reuses_elimination_across_source_roots() {
     let numerator = [Real::zero(), Real::one(), Real::one()];
     let denominator = [Real::one()];
     let map = AlgebraicRootRationalMap::new(
-        &positive.polynomial_coefficients,
-        &numerator,
-        &denominator,
+        positive.polynomial_coefficients.clone(),
+        numerator.to_vec(),
+        denominator.to_vec(),
         PredicatePolicy::APPROXIMATE_512,
     );
     assert!(map.resultant_polynomial.get().is_none());
@@ -410,9 +410,9 @@ fn rational_map_falls_back_for_a_distinct_source_polynomial() {
     let numerator = [Real::zero(), Real::one(), Real::one()];
     let denominator = [Real::one()];
     let map = AlgebraicRootRationalMap::new(
-        &sqrt_two_positive().polynomial_coefficients,
-        &numerator,
-        &denominator,
+        sqrt_two_positive().polynomial_coefficients,
+        numerator.to_vec(),
+        denominator.to_vec(),
         PredicatePolicy::APPROXIMATE_512,
     );
 
@@ -490,9 +490,9 @@ fn bounded_rational_image_retains_boundary_touching_enclosures() {
 fn rational_map_target_rejection_keeps_construction_caches_cold() {
     let root = sqrt_two_positive();
     let map = AlgebraicRootRationalMap::new(
-        &root.polynomial_coefficients,
-        &[real(2), Real::one()],
-        &[Real::one()],
+        root.polynomial_coefficients.clone(),
+        vec![real(2), Real::one()],
+        vec![Real::one()],
         PredicatePolicy::STRICT,
     );
     let report = map.transform_in_interval(
@@ -512,9 +512,9 @@ fn rational_map_target_rejection_keeps_construction_caches_cold() {
     assert!(map.resultant_polynomial.get().is_none());
 
     let pole = AlgebraicRootRationalMap::new(
-        &root.polynomial_coefficients,
-        &[Real::one()],
-        &root.polynomial_coefficients,
+        root.polynomial_coefficients.clone(),
+        vec![Real::one()],
+        root.polynomial_coefficients.clone(),
         PredicatePolicy::STRICT,
     )
     .transform_in_interval(
@@ -792,9 +792,9 @@ fn rational_map_caches_a_source_reduced_map_without_forcing_a_resultant() {
     let root = sqrt_two_positive();
     let numerator = [Real::zero(), Real::zero(), Real::one()];
     let map = AlgebraicRootRationalMap::new(
-        &root.polynomial_coefficients,
-        &numerator,
-        &[Real::one()],
+        root.polynomial_coefficients.clone(),
+        numerator.to_vec(),
+        vec![Real::one()],
         PredicatePolicy::STRICT,
     );
 
@@ -891,9 +891,9 @@ fn reduced_denominator_pole_cannot_select_another_source_roots_image() {
     let threshold = AlgebraicRootRepresentation::from_exact_value(&fraction(-1, 2)).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let map = AlgebraicRootRationalMap::new(
-            &source.polynomial_coefficients,
-            &numerator,
-            &denominator,
+            source.polynomial_coefficients.clone(),
+            numerator.to_vec(),
+            denominator.to_vec(),
             policy,
         );
         let [batched] =
@@ -1066,9 +1066,9 @@ fn rational_map_norm_preserves_scale_across_a_degree_drop() {
     let expected = [30, -320, 1073, -1218, 441].map(real);
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let map = AlgebraicRootRationalMap::new(
-            &first.polynomial_coefficients,
-            &[real(0), real(1), real(1)],
-            &[real(1), real(0), real(1)],
+            first.polynomial_coefficients.clone(),
+            vec![real(0), real(1), real(1)],
+            vec![real(1), real(0), real(1)],
             policy,
         );
         for (source, value) in [

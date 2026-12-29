@@ -5420,6 +5420,34 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Prepared rational maps (28 December 2026)
+
+Keep the [ownership and cache changes](rustdoc-audit.md#prepared-rational-maps-28-december-2026).
+A map takes three owned rows. A chart uses the source row as its
+cache key. Refused isolation leaves the root inventory available for
+retry. A different defining equation needs its own image proof.
+
+Each debug query applied `1−t` at the two roots of `9t²−9t+2` and
+again at the first root. All four dispatch traces matched `6eee49e00`.
+Each of eight repetitions under each policy saved the following
+calling-thread allocations through construction and selection.
+
+| Path | Fewer requests | Fewer bytes |
+| --- | ---: | ---: |
+| Cached unit chart | 3 | 608 |
+| Three unbounded images using borrowed rows | 9 | 864 |
+
+The median of four Criterion slope estimates for a warm nonlinear
+solver transform moved from 5.910 to 5.873 µs. Individual estimates
+overlapped. The certification benchmark gained 12 bytes across
+text, data and BSS combined. The development `successive_operations`
+binary shrank by 4,096 bytes on that measure. The six certified steps
+retained their output and allocation counters including 19,426 calls
+and 3,382,267 bytes requested. Parent and revised median totals were
+34.36 and 34.48 ms over 20 alternating pairs, 33.13 and 33.05 ms over
+40 and 33.28 and 33.27 ms over 100. Concurrent work affected timings.
+No general speed, peak memory or shipped size claim follows.
+
 ### Selector events (28 December 2026)
 
 Keep the [selector changes](rustdoc-audit.md#selector-events-28-december-2026).

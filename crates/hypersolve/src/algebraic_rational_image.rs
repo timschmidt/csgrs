@@ -369,28 +369,54 @@ pub struct AlgebraicRootRationalMap {
 }
 
 impl AlgebraicRootRationalMap {
-    /// Copy the three coefficient slices and keep certified policy stages.
-    /// Allocation of these initial owned copies is infallible at the API
-    /// boundary. Domain checks and algebraic preparation start on use.
+    /// Take ownership of three ascending power rows without allocating or
+    /// changing any coefficient, including trailing zeros and common factors.
+    /// The source row identifies the equation whose roots can share elimination
+    /// work. The numerator and denominator define the map on every input.
+    ///
+    /// Preparation keeps only the certified stages of the requested policy.
+    /// It does not validate a root, prove a nonzero denominator or guarantee
+    /// that elimination will succeed. Inspect the report from [`Self::transform`].
+    /// For one selected root, [`transform_algebraic_root_rational_image`]
+    /// accepts borrowed rows without building a cache.
     pub fn new(
-        source_polynomial_coefficients: &[Real],
-        numerator_coefficients: &[Real],
-        denominator_coefficients: &[Real],
+        source_polynomial_coefficients: Vec<Real>,
+        numerator_coefficients: Vec<Real>,
+        denominator_coefficients: Vec<Real>,
         policy: PredicatePolicy,
     ) -> Self {
-        let policy = policy.certified_only();
         Self {
-            source_polynomial_coefficients: source_polynomial_coefficients.to_vec(),
-            numerator_coefficients: numerator_coefficients.to_vec(),
-            denominator_coefficients: denominator_coefficients.to_vec(),
+            source_polynomial_coefficients,
+            numerator_coefficients,
+            denominator_coefficients,
             direct_map: OnceLock::new(),
             source_polynomial: OnceLock::new(),
             resultant_polynomial: OnceLock::new(),
-            policy,
+            policy: policy.certified_only(),
         }
     }
 
-    /// Constructs exact image evidence for one represented source root.
+    /// Borrow the original ascending equation used for cache matching.
+    /// Matching coefficients alone do not identify a selected root.
+    pub fn source_polynomial_coefficients(&self) -> &[Real] {
+        &self.source_polynomial_coefficients
+    }
+
+    /// Borrow the ascending numerator before cancellation or reduction
+    /// modulo the source equation.
+    pub fn numerator_coefficients(&self) -> &[Real] {
+        &self.numerator_coefficients
+    }
+
+    /// Borrow the ascending denominator that must be nonzero at the selected
+    /// root, including factors also present in the numerator.
+    pub fn denominator_coefficients(&self) -> &[Real] {
+        &self.denominator_coefficients
+    }
+
+    /// Construct exact image evidence for one represented source root.
+    /// A different defining row bypasses this cache and uses that root's
+    /// own equation. Each call checks the original denominator again.
     pub fn transform(
         &self,
         root: &AlgebraicRootRepresentation,

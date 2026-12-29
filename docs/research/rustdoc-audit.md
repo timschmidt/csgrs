@@ -66615,6 +66615,87 @@ Local evidence branch `rustdoc-selector-events-20261228` at
 `64059e86fbc5c134b5ce5540b4a540ed838028e3` retains `docs/evidence/2026-12-28-selector-events`
 (123 files, 625,533 bytes, digest `c5bca703d3140daf836bfe29c9cb1dd4e9394b11580f1bdcb1c0587802e312d2`).
 
+## Prepared rational maps (28 December 2026)
+
+Reviewed Hypersolve map construction and Hypercurve chart reuse at
+`6eee49e00` under P6, P8–9, P14–20 and P35–37. The inputs are
+ascending power rows and real roots selected by the source equation
+and isolator. Every image needs its original denominator guard.
+A certified empty inventory of unit images applies only to that
+equation and chart.
+
+Three parent regressions reproduced. The allocation observer in
+`crates/hypersolve/tests/tensor_sign_storage.rs` saw new allocations
+for all three rows. In Hypercurve a failed unit isolation stayed
+cached. For `t ↦ 2t` the global search also reused the empty inventory
+for `2t²−1` on the positive root of `8t²−1`, losing the positive
+root of `2u²−1`. Both tests disable the optional local certificate for the
+original equation to exercise the global route.
+
+In `crates/hypersolve/src/algebraic_rational_image.rs` the map now
+takes and retains the three vectors and exposes immutable slices.
+The allocation test also verifies all three buffer addresses.
+The source key controls elimination reuse. Each transformation
+evaluates the authored denominator at its own selection even for
+matching rows. Checked the distinct-source, shared-conjugate,
+target, pole and retry paths in `algebraic_rational_image/tests.rs`,
+`algebraic_rational_image/budget_tests.rs` and
+`tests/algebraic_value_evidence.rs`. Checked the prepared benchmark
+in `benches/certification.rs` and the storage and dispatch callers.
+Compiled and ran the [migration example](../MIGRATIONS.md#preparing-a-rational-map-for-selected-roots-2026-12-28)
+as a standalone Rust client under both solver feature configurations.
+
+Reviewed Hypercurve's `rational_bezier_general/parameter_images.rs`
+with its callers in `rational_bezier_general.rs` and `intersections.rs`.
+Endpoint and range maps compose a fractional linear correspondence
+with chart orientation. Scalar range endpoints are required for
+the range conjugation. Conic maps localize the homogeneous coordinates
+to the retained parameter interval. One-shot coordinate transforms
+and unbounded images now borrow their rows. For retained charts the
+solver owns the admitted rows, including the structural source key.
+The global image polynomial and root list each publish only a
+successful stage. A different source row gets private scratch for
+both the local norm and global search. Cancellation and allocation
+refusal leave isolation retryable. A refused refinement list can
+retain completed roots. Tests verify subsequent exact selection
+and the original chart after an intervening foreign equation.
+
+The quotient matrix builder currently admits source degrees one
+through twelve. The local enclosure shortcut stops above six.
+The global determinant can use a subset table of up to 4,096 slots
+on this route. The degree check does not bound coefficient sizes,
+map degrees or scalar storage. The polynomial arithmetic, subset
+buffers and sampled resultant fallback still need separate resource
+review. The [cost comparison](feature-tradeoffs.md#prepared-rational-maps-28-december-2026)
+covers two completed root-selection sequences under both policies.
+
+Passed 322 targeted Hypersolve and 398 Hypercurve tests under all
+features in debug and release, 302 and 393 under defaults. Verified
+the 25 feature-specific tests against the compiled lists. Passed
+26 downstream Hyperbrep tests and 60 documentation tests.
+Passed formatting and all-target Clippy with all features for both
+crates. Verified the expanded default and all-feature test inventories
+for both libraries and two solver integration binaries. Checked
+private JSON, public and private links and derived methods in both
+configurations. The benchmark required its compiler's dependency
+arguments for Rustdoc. Verified the benchmark entry points,
+library exports and Hypercurve helper documentation. Repository
+scans found 102,498 literal docs among 104,319 declarations,
+1,818 inner module docs, three README inclusions and 1,266 documented
+local declarations. Verified 115 integration digests. The three
+accessors raised the local interval inventory from 4,928 to 4,931
+lexical candidates. These counts cannot establish a full semantic
+audit of untouched code.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived source, build, serial results and separate probes at
+`e9b4e4af`. The serial counts remain 40 failed checks across 20 IDs and
+four passing controls. No new upstream run or finding.
+
+Local evidence branch `rustdoc-rational-map-20261228` at
+`b75542ea1715a54e747fca373115dc5f3b065514` retains `docs/evidence/2026-12-28-rational-map`
+(140 files, 781,668 bytes, digest `bda8cab3e04a2fc4be888763e39836d989b897fad948e0592a12d248fb9b081c`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -67358,13 +67439,14 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [selector events](#selector-events-28-december-2026), follow
-`AlgebraicRootRationalMap::new` in
-`crates/hypersolve/src/algebraic_rational_image.rs` through its
-consumers. Check admission of all three coefficient copies, the
-source equation and denominator guards on retry. Audit the
-`polynomial_subtract` square-edge difference in Hypercurve and the
-fallback conic coordinate buffers at their arithmetic owners.
+After [prepared rational maps](#prepared-rational-maps-28-december-2026),
+follow `quotient_ring_rational_map_matrices` in Hypersolve through
+the local and global norms in Hypercurve. Check coefficient rows,
+the determinant subset tables, pole guards, endpoint subtraction
+and the sampled fallback. Distinguish an inapplicable promotion
+from a refused allocation before caching, including after retry.
+Track the initial preimage accumulator, conic coordinate buffers
+and the `polynomial_subtract` square-edge difference.
 Check the temporary polynomial arithmetic before the monotone lift
 in `bezier_offset/recursive_field.rs` and nested projections.
 Preserve the actual reduction error from Hypersolve products over

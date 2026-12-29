@@ -11326,7 +11326,7 @@ mod tests {
             panic!("identity conic parameter map was not constructed");
         };
 
-        assert!(candidate.image_polynomial.get().is_none());
+        assert!(candidate.cache.image_polynomial.get().is_none());
         assert!(matches!(
             conic_parameter_from_candidates(
                 std::slice::from_ref(&candidate),
@@ -11337,7 +11337,7 @@ mod tests {
             Classification::Decided(Some(_))
         ));
         assert!(
-            candidate.image_polynomial.get().is_none(),
+            candidate.cache.image_polynomial.get().is_none(),
             "the primary exact map must not construct its unused fallback polynomial"
         );
     }
@@ -11514,6 +11514,99 @@ mod tests {
         }
     }
 
+    /// Failure to isolate the image of the positive root of 2t²−1 must
+    /// leave the complete root inventory available for a fresh attempt.
+    /// Cancellation has the same boundary. A later refusal of the refinement
+    /// list can retain the complete roots without publishing a selection.
+    #[test]
+    fn chart_storage_retries_on_the_same_candidate() {
+        use crate::test_support::{decided_ok, sqrt_half_parameter};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let root = sqrt_half_parameter();
+            let polynomial = root.polynomial().clone();
+            let candidate = decided_ok(conic_parameter_candidate(
+                polynomial.coefficients(),
+                (&[Real::zero(), Real::one()], &[Real::one()]),
+                &policy,
+            ));
+            assert!(candidate.cache.quotient_matrices.set(None).is_ok());
+            assert!(candidate.cache.image_polynomial.set(polynomial).is_ok());
+            let source = BezierParameter2::Algebraic(root);
+            let run = || real_coefficient_rational_image_parameter(&source, &candidate, &policy);
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<Real, _>(3, run).unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert!(candidate.cache.image_parameters.get().is_none());
+            let token = crate::CancellationToken::new();
+            let cancelled = hypersolve::work_budget::with_cancellable_budget(
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    assert_eq!(
+                        crate::storage::interrupt_workspace_for::<Real, _>(
+                            3,
+                            0,
+                            Some(token.clone()),
+                            run
+                        )
+                        .unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                },
+            );
+            assert_eq!(
+                cancelled.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            assert!(candidate.cache.image_parameters.get().is_none());
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<BezierParameterRefinement2<'_>, _>(1, run)
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(candidate.cache.image_parameters.get().unwrap().len(), 1);
+            for _ in 0..2 {
+                let image = decided_ok(run()).unwrap();
+                assert!(decided_ok(image.same_value(&source, &policy)));
+            }
+        }
+    }
+
+    /// The chart 2t sends both roots of 2t²−1 outside the unit interval.
+    /// The positive root of 8t²−1 maps inside it. A prepared chart must
+    /// not transfer a certified empty inventory to that different equation.
+    #[test]
+    fn chart_storage_keeps_distinct_source_equations_separate() {
+        use crate::test_support::{decided_ok, sqrt_half_parameter, strict_parameter};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let first = sqrt_half_parameter();
+            let candidate = decided_ok(conic_parameter_candidate(
+                first.polynomial().coefficients(),
+                (&[Real::zero(), r!(2)], &[Real::one()]),
+                &policy,
+            ));
+            assert!(candidate.cache.quotient_matrices.set(None).is_ok());
+            let outside = BezierParameter2::Algebraic(first);
+            let inside = BezierParameter2::Algebraic(strict_parameter(
+                vec![r!(-1), r!(0), r!(8)],
+                r!(1 / 4),
+                r!(1 / 2),
+            ));
+            let image = |source| {
+                decided_ok(real_coefficient_rational_image_parameter(
+                    source, &candidate, &policy,
+                ))
+            };
+            assert!(image(&outside).is_none());
+            assert!(candidate.cache.image_parameters.get().unwrap().is_empty());
+            let actual = image(&inside).expect("the new equation has a positive unit image");
+            assert!(decided_ok(actual.same_value(&outside, &policy)));
+            assert!(candidate.cache.image_parameters.get().unwrap().is_empty());
+            assert!(image(&outside).is_none());
+        }
+    }
+
     /// Map separate isolators for one third and two thirds through a single cached
     /// quotient representation without conflating the roots. Refuse coefficient
     /// preparation and then cache growth. Cancellation during growth must also
@@ -11566,10 +11659,10 @@ mod tests {
                 ));
                 assert!(map.candidates.is_empty());
             }
-            let refused = crate::storage::interrupt_growth::<
-                (Vec<Real>, ConicParameterCandidate2),
-                _,
-            >(0, None, || map.image(&first));
+            let refused =
+                crate::storage::interrupt_growth::<ConicParameterCandidate2, _>(0, None, || {
+                    map.image(&first)
+                });
             assert!(matches!(
                 refused,
                 Ok(Classification::Uncertain(
@@ -11583,12 +11676,11 @@ mod tests {
                 crate::WorkBudget::UNLIMITED,
                 &token,
                 || {
-                    let result = crate::storage::interrupt_growth::<
-                        (Vec<Real>, ConicParameterCandidate2),
-                        _,
-                    >(0, Some(token.clone()), || {
-                        map.image(&first)
-                    });
+                    let result = crate::storage::interrupt_growth::<ConicParameterCandidate2, _>(
+                        0,
+                        Some(token.clone()),
+                        || map.image(&first),
+                    );
                     assert!(matches!(
                         result,
                         Ok(Classification::Uncertain(
@@ -11615,14 +11707,21 @@ mod tests {
                 ));
             }
             assert_eq!(map.candidates.len(), 1);
-            let candidate = &map.candidates[0].1;
+            let candidate = &map.candidates[0];
             assert!(
                 candidate
+                    .cache
                     .quotient_matrices
                     .get()
                     .is_some_and(Option::is_some)
             );
-            assert!(candidate.quotient_power.get().is_some_and(Option::is_some));
+            assert!(
+                candidate
+                    .cache
+                    .quotient_power
+                    .get()
+                    .is_some_and(Option::is_some)
+            );
         }
     }
 
@@ -11666,7 +11765,7 @@ mod tests {
             panic!("rational conic parameter map was not constructed");
         };
 
-        assert!(candidate.image_polynomial.get().is_none());
+        assert!(candidate.cache.image_polynomial.get().is_none());
         assert!(matches!(
             conic_parameter_from_candidates(
                 std::slice::from_ref(&candidate),
@@ -11677,7 +11776,7 @@ mod tests {
             Classification::Decided(Some(_))
         ));
         assert!(
-            candidate.image_polynomial.get().is_none(),
+            candidate.cache.image_polynomial.get().is_none(),
             "source refinement must certify the primary map before constructing its fallback"
         );
     }
@@ -11829,15 +11928,16 @@ mod tests {
             .unwrap() else {
                 panic!("the identity image map must be certified");
             };
-            assert!(candidate.quotient_matrices.set(None).is_ok());
-            assert!(candidate.image_polynomial.set(Some(polynomial)).is_ok());
+            assert!(candidate.cache.quotient_matrices.set(None).is_ok());
+            assert!(candidate.cache.image_polynomial.set(polynomial).is_ok());
             assert!(
                 candidate
+                    .cache
                     .image_parameters
-                    .set(Ok(Classification::Decided(vec![
+                    .set(vec![
                         BezierParameter2::Exact(half.clone()),
                         BezierParameter2::Algebraic(other),
-                    ])))
+                    ])
                     .is_ok()
             );
             let Classification::Decided(Some(image)) =
@@ -11904,7 +12004,7 @@ mod tests {
                 .unwrap() else {
                     panic!("the exact map must be constructible");
                 };
-                assert!(candidate.quotient_matrices.set(None).is_ok());
+                assert!(candidate.cache.quotient_matrices.set(None).is_ok());
                 let result =
                     real_coefficient_rational_image_parameter(&source, &candidate, &policy)
                         .unwrap();
@@ -11989,7 +12089,7 @@ mod tests {
             panic!("the exact rational image candidate was not constructed");
         };
         assert!(
-            candidate.quotient_matrices.set(None).is_ok(),
+            candidate.cache.quotient_matrices.set(None).is_ok(),
             "the test candidate quotient cache was empty",
         );
 
@@ -12036,21 +12136,21 @@ mod tests {
             "the former 64-step schedule must not select between these roots",
         );
         candidate
+            .cache
             .image_polynomial
-            .set(Some(image_polynomial))
+            .set(image_polynomial)
             .expect("the test candidate image cache was empty");
         candidate
+            .cache
             .image_parameters
-            .set(Ok(Classification::Decided(image_parameters)))
+            .set(image_parameters)
             .expect("the test candidate root cache was empty");
 
         let selected_source = ((&one - fifth.clone().sqrt().unwrap()) / &two).unwrap();
         let expected = Real::eval_poly(&numerator, &selected_source);
         let opposite_source = ((&one + fifth.sqrt().unwrap()) / &two).unwrap();
         let opposite = BezierParameter2::Exact(Real::eval_poly(&numerator, &opposite_source));
-        let Ok(Classification::Decided(images)) = candidate.image_parameters.get().unwrap() else {
-            unreachable!()
-        };
+        let images = candidate.cache.image_parameters.get().unwrap();
         let mut warmed = 0;
         for image in images {
             match image.same_value(&opposite, &strict).unwrap() {
