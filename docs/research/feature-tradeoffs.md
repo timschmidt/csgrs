@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected circle policy and contact transport (29 December 2026)
+
+Keep the [checked pair and map owners](rustdoc-audit.md#selected-circle-policy-and-contact-transport-29-december-2026),
+frame policy checks and checked image lists. On `219af55ac`
+refusing the 608-byte pair allocation aborted the process.
+Refusal of the revised 600-byte allocation returned
+`StorageUnavailable`. Four paths that had returned an
+unqualified result now carry the inherited receipt.
+
+The direct release probe intersects a unit half with itself,
+reflects the overlap, reuses the image and checks orientation,
+the endpoint map and the point (4, 0). Both policies certified
+the exact input with matching dispatch counts and rational
+statistics. Requests stayed at 51 per cycle on the calling
+thread. Requested bytes fell from 8,235 to 8,219.
+
+| Series | Policy | Parent ns | Revised ns | Paired change |
+| --- | --- | ---: | ---: | ---: |
+| During tests | `STRICT` | 28,202 | 29,049 | +3.09% |
+| During tests | `APPROXIMATE_512` | 28,130 | 28,887 | +3.22% |
+| Repeat | `STRICT` | 17,404 | 18,102 | +4.38% |
+| Repeat | `APPROXIMATE_512` | 17,269 | 18,039 | +4.19% |
+
+Each series used 40 alternating process pairs on shared CPU 7,
+20 warmups and 200 timed cycles per policy. Times are separate
+medians. Changes are median paired ratios. The slowdown persisted
+under different loads. Profile the ownership, policy and work
+checks separately before optimizing this path.
+
+The six extruded L cuts in `successive_operations` serve as a
+downstream control. Median paired time rose by 0.38% across
+120 pairs on CPU 3 and 0.19% across 180 pairs on CPU 4
+(32.210 → 32.282 ms by separate medians in the latter).
+Per-step allocation and retained growth records matched.
+Development executables grew by 6,696 bytes for the benchmark,
+137,688 for the final Hypercurve tests and 132,592 for the
+instrumented probe. No shipped image or peak memory measured.
+
 ### Native selected-fiber ownership (29 December 2026)
 
 Keep checked allocation for the shared equation, alternate proofs,

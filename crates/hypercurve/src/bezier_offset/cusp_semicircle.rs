@@ -608,37 +608,43 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Classifies two parameter charts retained on the same selected-circle
     /// frame. `Some(false)` is the same half chart, `Some(true)` is its
     /// complementary half, and `None` leaves unrelated frames to the general
-    /// geometry authority.
+    /// geometry authority. A shared chart consumes its frame receipt.
+    /// A denied comparison cannot establish either relation.
     pub(crate) fn shared_frame_chart_relation(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> Classification<Option<bool>> {
-        if self.data.clockwise != other.data.clockwise
-            || !self.data.frame.shares_storage(&other.data.frame)
-        {
-            return Classification::Decided(None);
-        }
-        let same = compare_reals(
-            &self.data.radial_distance,
-            &other.data.radial_distance,
-            policy,
-        );
-        if same == Some(std::cmp::Ordering::Equal) {
-            return Classification::Decided(Some(false));
-        }
-        let complementary = compare_reals(
-            &self.data.radial_distance,
-            &-other.data.radial_distance.clone(),
-            policy,
-        );
-        if complementary == Some(std::cmp::Ordering::Equal) {
-            Classification::Decided(Some(true))
-        } else if same.is_some() && complementary.is_some() {
-            Classification::Decided(None)
-        } else {
-            Classification::Uncertain(UncertaintyReason::Ordering)
-        }
+        crate::policy::classify_with_work(|| {
+            if self.data.clockwise != other.data.clockwise
+                || !self.data.frame.shares_storage(&other.data.frame)
+            {
+                return Classification::Decided(None);
+            }
+            if let Some(retained) = self.data.frame.evidence_policy() {
+                decided!(policy.consume_retained_policy(retained));
+            }
+            let same = compare_reals(
+                &self.data.radial_distance,
+                &other.data.radial_distance,
+                policy,
+            );
+            if same == Some(std::cmp::Ordering::Equal) {
+                return Classification::Decided(Some(false));
+            }
+            let complementary = compare_reals(
+                &self.data.radial_distance,
+                &-other.data.radial_distance.clone(),
+                policy,
+            );
+            if complementary == Some(std::cmp::Ordering::Equal) {
+                Classification::Decided(Some(true))
+            } else if same.is_some() && complementary.is_some() {
+                Classification::Decided(None)
+            } else {
+                Classification::Uncertain(UncertaintyReason::Ordering)
+            }
+        })
     }
 
     /// Recognizes the same retained complete circle without comparing center
@@ -665,41 +671,33 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// collapse.  Crossing the center is still a regular circle whenever the
     /// resulting signed radius is nonzero; the changed sign exactly records
     /// the reversed differential of that parallel branch.
+    /// Even a zero offset or a collapsed radius replays the source frame
+    /// and checks for exhaustion or cancellation before publication.
     pub(crate) fn offset_left(
         &self,
         distance: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Self>>> {
-        let radial_sign = match real_sign(&self.data.radial_distance, policy) {
-            Some(RealSign::Positive) => Real::one(),
-            Some(RealSign::Negative) => -Real::one(),
-            Some(RealSign::Zero) => {
-                return Err(CurveError::Topology(
-                    "selected algebraic semicircle retained a zero radius".into(),
-                ));
-            }
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        };
-        let oriented_distance = if self.data.clockwise {
-            radial_sign * distance
-        } else {
-            -(radial_sign * distance)
-        };
-        let radial_distance = &self.data.radial_distance + oriented_distance;
-        match real_sign(&radial_distance, policy) {
-            Some(RealSign::Zero) => Ok(Classification::Decided(None)),
-            Some(RealSign::Positive | RealSign::Negative) => {
-                Ok(Classification::Decided(Some(Self {
-                    data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                        parallel_system_cache: Mutex::default(),
-                        frame: self.data.frame.clone(),
-                        radial_distance,
-                        clockwise: self.data.clockwise,
-                    }),
-                })))
-            }
-            None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        }
+        crate::policy::classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            let radial_sign = match real_sign(&self.data.radial_distance, policy) {
+                Some(RealSign::Positive) => Real::one(),
+                Some(RealSign::Negative) => -Real::one(),
+                Some(RealSign::Zero) => {
+                    return Err(CurveError::Topology(
+                        "selected algebraic semicircle retained a zero radius".into(),
+                    ));
+                }
+                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            };
+            let oriented_distance = if self.data.clockwise {
+                radial_sign * distance
+            } else {
+                -(radial_sign * distance)
+            };
+            let radial_distance = &self.data.radial_distance + oriented_distance;
+            self.with_radial_distance(radial_distance, policy)
+        })
     }
 
     /// Scales this carrier's signed radius without changing its exact center,
@@ -709,12 +707,27 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// but is an authored endpoint of another. Scaling both coincident radial
     /// vectors by the same exact factor preserves the shared geometric point
     /// without adjoining either selected center field to the other.
+    /// Recheck the frame policy and work scope before deciding collapse.
+    /// A negative scale exchanges the two diameter endpoints.
     pub(crate) fn scaled_radial_distance(
         &self,
         scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Self>>> {
-        let radial_distance = &self.data.radial_distance * scale;
+        crate::policy::classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            self.with_radial_distance(&self.data.radial_distance * scale, policy)
+        })
+    }
+
+    /// Publish the signed radius of an admitted offset or rescaling.
+    /// Only a zero sign removes the circle. The changed radius invalidates
+    /// the equations of previous parallel intersections.
+    fn with_radial_distance(
+        &self,
+        radial_distance: Real,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<Self>>> {
         match real_sign(&radial_distance, policy) {
             Some(RealSign::Zero) => Ok(Classification::Decided(None)),
             Some(RealSign::Positive | RealSign::Negative) => {
@@ -4326,7 +4339,7 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
         other: &Self,
         other_source_first: bool,
     ) -> bool {
-        if source_first == other_source_first && Arc::ptr_eq(&self.data, &other.data) {
+        if source_first == other_source_first && triomphe::Arc::ptr_eq(&self.data, &other.data) {
             return true;
         }
         // Each half-circle chart is injective. The same two exact carriers
@@ -7521,6 +7534,16 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
 }
 
 impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
+    /// Commit one complete image. A cancellation while growing the list
+    /// can leave spare capacity but cannot install the pending entry.
+    fn remember<T>(images: &mut Vec<T>, entry: T) -> Classification<()> {
+        decided!(crate::policy::classification_after_work(
+            crate::storage::reserve_for_append(images, 1)
+        ));
+        images.push(entry);
+        Classification::Decided(())
+    }
+
     /// A different map invalidates all images, including indirectly
     /// referenced anchors and cuts. Keep the vectors for the next map.
     fn select_transform(&mut self, transform: &'a Similarity2) {
@@ -7564,7 +7587,10 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
         );
         decided!(crate::policy::decided_after_work(()), Ok);
         if transformed.policy() == source.policy() {
-            self.chords.push((source.clone(), transformed.clone()));
+            decided!(
+                Self::remember(&mut self.chords, (source.clone(), transformed.clone())),
+                Ok
+            );
         }
         Ok(Classification::Decided(transformed))
     }
@@ -7634,7 +7660,10 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             }
         };
         let transformed = require_projection(Classification::Decided(transformed))?;
-        self.frames.push((source.clone(), transformed.clone()));
+        crate::storage::require_slots(Self::remember(
+            &mut self.frames,
+            (source.clone(), transformed.clone()),
+        ))?;
         Ok(transformed)
     }
 
@@ -7690,7 +7719,10 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             }),
         };
         let transformed = require_projection(Classification::Decided(transformed))?;
-        self.semicircles.push((source.clone(), transformed.clone()));
+        crate::storage::require_slots(Self::remember(
+            &mut self.semicircles,
+            (source.clone(), transformed.clone()),
+        ))?;
         Ok(transformed)
     }
 
@@ -7705,7 +7737,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
         if let Some(transformed) = self
             .overlaps
             .iter()
-            .find(|(cached, _)| Arc::ptr_eq(&cached.data, &overlap.data))
+            .find(|(cached, _)| triomphe::Arc::ptr_eq(&cached.data, &overlap.data))
             .map(|(_, transformed)| transformed.clone())
         {
             return Ok(transformed);
@@ -7725,7 +7757,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             }
         };
         let transformed = BezierAlgebraicCuspSemicirclePairOverlap2 {
-            data: Arc::new(BezierAlgebraicCuspSemicirclePairOverlapData2 {
+            data: crate::storage::share(BezierAlgebraicCuspSemicirclePairOverlapData2 {
                 parameter_map:
                     BezierAlgebraicCuspSemicirclePairOverlapParameterMapData2::SimilarityTransport {
                         first_semicircle,
@@ -7736,16 +7768,21 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
                 second_boundaries: overlap.data.second_boundaries,
                 orientation: overlap.data.orientation,
                 policy: overlap.data.policy,
-            }),
+            })?,
         };
         let transformed = require_projection(Classification::Decided(transformed))?;
-        self.overlaps.push((overlap.clone(), transformed.clone()));
+        crate::storage::require_slots(Self::remember(
+            &mut self.overlaps,
+            (overlap.clone(), transformed.clone()),
+        ))?;
         Ok(transformed)
     }
 
     /// Keep inline parameters. For a mapped cut, transport its defining
     /// relations or retain its point on the specified source carrier.
-    /// Both the cut and carrier participate in reuse.
+    /// Both the cut and carrier participate in reuse. Refusing a selected
+    /// fiber map or a cache slot fails the transport. The individual cut
+    /// still needs a separate owner supporting weak inverse references.
     pub(super) fn parameter(
         &mut self,
         parameter: &BezierAlgebraicCuspSemicircleParameter2,
@@ -7882,7 +7919,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             } if &map.data.semicircle == source_carrier => {
                 let transformed_map =
                     BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
-                        data: Arc::new(
+                        data: crate::storage::share(
                             BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMapData2 {
                                 semicircle: self.semicircle(&map.data.semicircle, transform)?,
                                 parallel: map.data.parallel.transform_similarity(transform)?,
@@ -7910,7 +7947,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
                                 candidate_speed_squared: map.data.candidate_speed_squared.clone(),
                                 policy: map.data.policy,
                             },
-                        ),
+                        )?,
                     };
                 Some(BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
                     BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedFiberParallel {
@@ -8157,8 +8194,10 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             }
         };
         let transformed = require_projection(Classification::Decided(transformed))?;
-        self.parameters
-            .push((data.clone(), source_carrier.clone(), transformed.clone()));
+        crate::storage::require_slots(Self::remember(
+            &mut self.parameters,
+            (data.clone(), source_carrier.clone(), transformed.clone()),
+        ))?;
         Ok(transformed)
     }
 }

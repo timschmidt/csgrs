@@ -2439,3 +2439,103 @@ upstream run or finding.
 Local evidence branch `rustdoc-native-fiber-20261229` at
 `5853b142e48abf3a5819b5fa12cc60a1cbba9584` retains `docs/evidence/2026-12-29-native-fiber`
 (205 files, 911,543 bytes, digest `9f43c224ff304f3bf6131769a960f581d56eda66b00cf13ff07659d25dc86fff`).
+
+## Selected circle policy and contact transport (29 December 2026)
+
+Reviewed P8–P9, P14–P20 and P35–P37 against
+`219af55acbf1bd3150f536819f9217873c1a3490`. The affected
+paths are in Hypercurve's `bezier_offset/cusp_semicircle.rs`,
+its pair and parallel kernels, the corresponding carriers in
+`bezier_offset.rs` and the half selectors used by
+`bezier_region/corner_edit.rs` and `curve_corner_chain.rs`.
+The [cost record](feature-tradeoffs.md#selected-circle-policy-and-contact-transport-29-december-2026)
+covers the shared pair and its reflected image.
+
+### Frame receipts and chart choice
+
+Four parent paths reported `Certified` despite a qualified
+center. Five more tests missed the intended storage refusal.
+An independent pair control passed. Recheck both frames before
+taking a shortcut for coincident halves or comparing radii.
+A strict pair query rejects a qualified frame with
+`IncompatiblePredicatePolicy`. Shared chart comparison has a
+classification channel and can return `Uncertain(Unsupported)`.
+A permitted replay inherits `Approximate512Consumed`. A refused
+chart comparison stops the edit, including before a fallback
+to independent inversion. Keep the operation and circular arc
+family on both fillet and chamfer errors.
+
+On the counterclockwise unit half about (3, −2), left distances
+0, 1 and 3/2 give signed radii 1, collapse and −1/2. Scales
+0 and −2 collapse or reverse the radial vector. All consume
+the defining evidence. Check equal and opposite charts,
+both operand orders and separate concentric supports as well.
+A new signed radius invalidates the parallel equations.
+
+### Allocation and transport
+
+A pair correspondence and a selected two-normal parameter map
+now use checked shared ownership. A parameter selected over
+the center field can require a further extension. Preserve its
+defining relation through reflection. For the transverse visit
+at 1/2 the point (−1/2, 0) goes to (1/2, 0) and the tangent
+cross sign reverses. Exercise contact list growth, owner
+refusal, transform and retry. Check diagonal and incident
+candidate storage before publishing the visit list.
+
+Each of the five similarity lists reserves space and checks
+for cancellation before installing a new image. Complete
+dependencies can remain for retry. A chord can return
+`Uncertain(StorageUnavailable)` or `Uncertain(BudgetExhausted)`.
+The other image builders report `StorageUnavailable` or a
+projection blocked by `BudgetExhausted`. With a null allocation
+for the pair owner alone the parent aborted and the revised
+probe returned the storage error.
+
+The inverse cache still needs weak references to individual
+mapped parameters. An expired cut must be reclaimable without
+a cycle. The two checked owners do not require weak references.
+Individual contacts, circle and frame storage and scalar payloads
+remain outside this allocation result.
+
+### Shared-thread regressions and checks
+
+The first serial WASI run failed at an independent retained-side
+query that passed alone. Pairing it with each of 126 predecessors
+identified two unscoped qualified cuts and one comparison fixture.
+On the partial pair, equality at 3/4 (1/4 on reversal) consumes
+the terminal only under provisional policy. The next serial run
+passed that case and failed at a warm frame. Only a reflected
+generated half triggered this among 136 predecessors. All four
+new surrounding-policy assertions failed on the parent natively.
+Scope the transforms, cuts and comparisons, verify the receipts
+and check restoration to strict evidence.
+
+- Release passed 326 native selections including the 315 distinct
+  parent cases and 11 additions. After the test edits, reran the
+  37 tests in both affected modules in release. The final serial
+  WASI selection passed 147 tests. Default and all-feature debug
+  each passed 140. Seven downstream suites passed 91 tests and
+  the documentation suites passed 21. Formatting and all-feature
+  Hypercurve library and test Clippy passed.
+- Verified public and private default and all-feature documentation,
+  including 15 rendered entries in each private build. In the hidden
+  inventories only `Eq::assert_fields_are_eq` lacked raw prose
+  (40 default, 40 dispatch, 45 all-feature). Verified the annotated
+  companions. Checked 3,473 fields in test JSON. A stale expansion
+  correctly failed on a shifted declaration. Regenerated both and
+  matched 3,575 default and 3,680 all-feature test registrations.
+- Of 104,655 parsed declarations, 102,828 have literal documentation,
+  1,824 use module prose and three include READMEs. All 1,274
+  block-local declarations have literal prose. Refreshed 53 local
+  interval candidates and verified 115 integration digests. The
+  repository-wide semantic review remains open.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived C++ and Bash reproducer, 20 serial IDs,
+40 failures, four controls and separate R7 results. No new
+upstream run or finding.
+
+Local evidence branch `rustdoc-mapped-contacts-20261229` at
+`02cf1c266661b6a6aae34130a948bd7fcc1ed061` retains `docs/evidence/2026-12-29-mapped-contacts`
+(177 files, 731,549 bytes, digest `30ac2d1a6d08e8fed3f3ad4386a3174afa50a93d95d37009c9ddd539617256db`).

@@ -853,12 +853,13 @@ struct BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2 {
 }
 
 /// Shared local-field map for a genuinely analytic parallel contact with a
-/// general selected circle. The target parameter remains in `Q(alpha)` and
+/// general selected circle. The target root is selected over the center
+/// field and need not be a member of that field. On replay,
 /// both source-speed radicals are replayed from the pair-owned expressions.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
     /// Common two-normal expressions for the selected center and parallel.
-    data: Arc<BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMapData2>,
+    data: triomphe::Arc<BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMapData2>,
 }
 
 /// Signed predicates for a circle meeting an analytic parallel in the selected
@@ -4485,7 +4486,7 @@ pub(crate) enum BezierAlgebraicCuspSemicirclePairEndpoint2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicirclePairOverlap2 {
     /// Shared correspondence and boundary labels for this overlap.
-    data: Arc<BezierAlgebraicCuspSemicirclePairOverlapData2>,
+    data: triomphe::Arc<BezierAlgebraicCuspSemicirclePairOverlapData2>,
 }
 
 /// Exact local parameter on one retained algebraic-cusp semicircle.
@@ -7057,6 +7058,9 @@ enum BezierAlgebraicCuspSemicirclePairOverlapParameterMapData2 {
 /// their mapped cuts. Arrangement partitions commonly clone one carrier and
 /// one cut across adjacent fragments; retaining that identity avoids repeating
 /// exact polynomial-frame transforms and proof-wrapper allocations.
+/// Each entry is committed only after its image and list slot are available
+/// and work is still permitted. A failed outer image may leave complete
+/// dependencies available for retry with the same immutable map.
 #[derive(Default)]
 pub(crate) struct BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
     /// Borrow the current immutable map so an address cannot be reused

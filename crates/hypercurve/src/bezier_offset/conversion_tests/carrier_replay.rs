@@ -392,9 +392,13 @@ fn tangent_policy() {
 }
 
 /// The unit left offset of this parabola at 1/2 has position
-/// (3/10,−3/5)+(−4/5,3/5)=(−1/2,0). Obtain the incidence map from
-/// the actual intersection and replay it at the certified scalar root.
-fn transverse() -> Arc<Map> {
+/// (3/10,−3/5)+(−4/5,3/5)=(−1/2,0). Restrict the parallel to the
+/// closed range ending at that transverse visit.
+fn transverse_inputs() -> (
+    BezierAlgebraicCuspSemicircle2,
+    BezierParallel2,
+    CurveParameterRange2,
+) {
     let (circle, _) = selected_fiber_rational_quarter(false, &CurveContext::STRICT);
     let target = QuadraticBezier2::new(
         Point2::new(r!(-7 / 10), r!(-13 / 5)),
@@ -404,6 +408,13 @@ fn transverse() -> Arc<Map> {
     .parallel_left(r!(1))
     .unwrap();
     let interval = CurveParameterRange2::new_validated(r!(0).into(), r!(1 / 2).into());
+    (circle, target, interval)
+}
+
+/// Obtain the incidence map from the actual intersection and replay it
+/// at the certified scalar root.
+fn transverse() -> Arc<Map> {
+    let (circle, target, interval) = transverse_inputs();
     let visit = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         PERMIT.observe_approximate_512();
         let BezierAlgebraicCuspSemicircleParallelIntersections2::SelectedFiber {
@@ -753,5 +764,71 @@ fn rational_signs() {
             ),
             expected
         );
+    }
+}
+
+/// Refuse the two-normal map before contact publication and again under
+/// reflection. The visit at (−1/2,0) maps to (1/2,0) with opposite cross
+/// sign and the same parameter on the parallel.
+#[test]
+fn transverse_storage() {
+    use BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMapData2 as Equations;
+    let (circle, target, interval) = transverse_inputs();
+    let reflection = chord_builders::reflect(0);
+    for policy in [CurveContext::STRICT, PERMIT] {
+        let query = || circle.parallel_intersections(&target, &interval, None, &policy);
+        assert!(matches!(
+            crate::storage::interrupt_owner::<Equations, _>(0, None, query),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<
+                BezierAlgebraicCuspSemicircleSelectedFiberContact2,
+                _,
+            >(1, query),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let BezierAlgebraicCuspSemicircleParallelIntersections2::SelectedFiber {
+            contacts,
+            overlaps,
+        } = decided_ok(query())
+        else {
+            panic!("expected the two-normal map")
+        };
+        assert!(overlaps.is_empty());
+        let [contact] = contacts.as_slice() else {
+            panic!("expected one transverse contact")
+        };
+        assert_eq!(contact.tangent_cross_sign(), RealSign::Positive);
+        let cut = contact.cusp_parameter();
+        let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
+        let image = || cache.parameter(&cut, &circle, &reflection);
+        assert!(matches!(
+            crate::storage::interrupt_owner::<Equations, _>(0, None, image),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert!(cache.parameters.is_empty());
+        let mapped = cache.parameter(&cut, &circle, &reflection).unwrap();
+        let Cut::Mapped(data) = mapped else {
+            panic!("the visit must keep its map")
+        };
+        let reflected = BezierAlgebraicCuspSemicircleSelectedFiberContact2 { data };
+        assert_eq!(reflected.tangent_cross_sign(), RealSign::Negative);
+        assert_eq!(
+            decided_ok(
+                reflected
+                    .other_parameter()
+                    .order_to_real(&r!(1 / 2), &policy)
+            ),
+            std::cmp::Ordering::Equal
+        );
+        for (axis, value) in [(Axis2::X, r!(1 / 2)), (Axis2::Y, r!(0))] {
+            assert_eq!(
+                decided_ok(reflected.point_coordinate_order_to_real(axis, &value, &policy)),
+                std::cmp::Ordering::Equal
+            );
+        }
     }
 }

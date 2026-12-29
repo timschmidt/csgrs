@@ -76,8 +76,9 @@ pub(super) enum RetainedCuspRunCandidateCut2 {
 /// Proves that two selected half-circle charts lie on one supporting circle.
 /// Shared storage is the allocation-free path. Independently reconstructed
 /// frames reuse the authoritative circle-pair overlap publisher. Each probe is
-/// STRICT-first; only an unresolved relation is retried as the operation's
-/// terminal APPROXIMATE_512 decision.
+/// strict first. Only an inconclusive geometric test can be retried under
+/// APPROXIMATE_512. A storage or work refusal blocks the circular arc
+/// under the original edit operation.
 pub(super) fn retained_cusp_half_relation(
     source: &crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
     target: &crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
@@ -86,34 +87,27 @@ pub(super) fn retained_cusp_half_relation(
 ) -> ExactCurveResult<Option<RetainedCuspHalfRelation2>> {
     let chart_relation =
         policy.strict_predicate_pass(|| source.shared_frame_chart_relation(target, policy));
-    let chart_relation = if matches!(chart_relation, Classification::Uncertain(_))
+    let chart_relation = if matches!(chart_relation, Classification::Uncertain(reason) if !reason.is_resource_failure())
         && policy.permits_approximate_512()
     {
         source.shared_frame_chart_relation(target, policy)
     } else {
         chart_relation
     };
-    match chart_relation {
-        Classification::Decided(Some(complementary)) => {
-            return Ok(Some(RetainedCuspHalfRelation2::Shared { complementary }));
-        }
-        Classification::Decided(None) => {}
-        Classification::Uncertain(reason) => {
-            return Err(ExactCurveError::blocked(
-                operation,
-                CurveFamily2::CircularArc,
-                reason,
-            ));
-        }
+    let family = CurveFamily2::CircularArc;
+    if let Some(complementary) = ExactCurveError::decided_for(operation, family, chart_relation)? {
+        return Ok(Some(RetainedCuspHalfRelation2::Shared { complementary }));
     }
     let relation = policy.strict_predicate_pass(|| source.pair_intersections(target, policy));
     let relation = match relation {
-        Ok(Classification::Uncertain(_)) if policy.permits_approximate_512() => {
+        Ok(Classification::Uncertain(reason))
+            if !reason.is_resource_failure() && policy.permits_approximate_512() =>
+        {
             source.pair_intersections(target, policy)
         }
         relation => relation,
     }
-    .map_err(|cause| curve_region_edit_error(operation, cause))?;
+    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?;
     Ok(match relation {
         Classification::Decided(
             crate::bezier_offset::BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(overlap),

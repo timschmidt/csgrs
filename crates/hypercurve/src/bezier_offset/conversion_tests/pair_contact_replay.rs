@@ -233,7 +233,8 @@ fn generated_half_replays_branch_policy() {
         Real::from(-1),
     )
     .unwrap();
-    let moved = circle.transform_similarity(&reflect).unwrap();
+    let moved = qualified_observation(|| circle.transform_similarity(&reflect)).unwrap();
+    assert_eq!(policy.retained_object_policy(), CurveContext::STRICT);
     for (half, transformed) in [(&circle, false), (&moved, true)] {
         assert_eq!(half.data.frame.evidence_policy(), Some(policy));
         let source = qualified_replay(|| half.selected_radial_frame_source(&policy));

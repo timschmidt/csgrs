@@ -28,7 +28,7 @@ pub(super) fn horizontal(lo: i32, hi: i32) -> BezierAlgebraicChord2 {
 }
 
 /// Reflect x across the y axis, then add a horizontal translation.
-fn reflect(dx: i32) -> Similarity2 {
+pub(super) fn reflect(dx: i32) -> Similarity2 {
     Similarity2::try_from_real_affine(
         Real::from(-1),
         Real::zero(),
@@ -464,7 +464,7 @@ fn cached_overlap_refuses_denied_work() {
             })
         ));
     });
-    assert!(Arc::ptr_eq(
+    assert!(triomphe::Arc::ptr_eq(
         &first.data,
         &cache.overlap(&pair, &transform).unwrap().data
     ));
@@ -521,4 +521,150 @@ fn parallel_replays_support() {
             assert_eq!(parallel.is_reversed(), chord.is_reversed());
         }
     }
+}
+
+/// Refuse a new image slot and then cancel at the same growth request.
+/// The caller checks that no image was installed before retrying.
+fn interrupt_image_growth<T, R>(mut image: impl FnMut() -> CurveResult<R>) {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_cancellable_budget};
+    assert!(matches!(
+        crate::storage::interrupt_growth::<T, _>(0, None, &mut image),
+        Err(CurveError::StorageUnavailable)
+    ));
+    let token = crate::CancellationToken::new();
+    let stop = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert!(matches!(
+            crate::storage::interrupt_growth::<T, _>(0, Some(token.clone()), image),
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted
+            })
+        ));
+    });
+    assert_eq!(stop.result.unwrap_err().kind(), WorkKind::Cancellation);
+}
+
+/// The image of the eastward chord from (−3,1) to (3,1) has
+/// endpoints (5,1) and (−1,1). Refusal must precede cache insertion.
+#[test]
+fn similarity_chord_growth() {
+    let source = horizontal(-3, 3);
+    let transform = reflect(2);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
+        interrupt_image_growth::<(BezierAlgebraicChord2, BezierAlgebraicChord2), _>(|| {
+            crate::storage::require_slots(cache.chord(&source, &transform, &policy)?)
+        });
+        assert!(cache.chords.is_empty());
+        let image = decided_ok(cache.chord(&source, &transform, &policy));
+        assert_eq!(image.start().coordinates(), Some(&pt!(5, 1)));
+        assert_eq!(image.end().coordinates(), Some(&pt!(-1, 1)));
+        assert_eq!(cache.chords.len(), 1);
+    }
+}
+
+/// A complete frame can survive failure to install its circle. After
+/// retry the transformed unit half starts at (4,0) and turns clockwise.
+#[test]
+fn similarity_frame_growth() {
+    let strict = CurveContext::STRICT;
+    let source = synthetic_independent_unit_cusp_semicircle(&strict);
+    let transform = reflect(5);
+    let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
+    interrupt_image_growth::<(BezierSelectedCircleFrame2, BezierSelectedCircleFrame2), _>(|| {
+        cache.semicircle(&source, &transform)
+    });
+    assert!(cache.frames.is_empty());
+    assert!(cache.semicircles.is_empty());
+    interrupt_image_growth::<
+        (
+            BezierAlgebraicCuspSemicircle2,
+            BezierAlgebraicCuspSemicircle2,
+        ),
+        _,
+    >(|| cache.semicircle(&source, &transform));
+    assert_eq!(cache.frames.len(), 1);
+    assert!(cache.semicircles.is_empty());
+    let result = cache.semicircle(&source, &transform).unwrap();
+    assert!(result.is_clockwise());
+    let point = decided_ok(result.point_at(&Real::zero(), &strict));
+    assert_eq!(
+        decided_ok(point.coordinate_order_to_real(true, &r!(4), &strict)),
+        std::cmp::Ordering::Equal
+    );
+}
+
+/// A failed overlap owner or cache must preserve both transported halves
+/// for a later attempt on the same chart correspondence.
+#[test]
+fn similarity_overlap_growth() {
+    let strict = CurveContext::STRICT;
+    let source = synthetic_independent_unit_cusp_semicircle(&strict);
+    let pair = || source.pair_intersections(&source, &strict);
+    assert!(matches!(
+        crate::storage::interrupt_owner::<BezierAlgebraicCuspSemicirclePairOverlapData2, _>(
+            0, None, pair
+        ),
+        Err(CurveError::StorageUnavailable)
+    ));
+    let BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(pair) = decided_ok(pair()) else {
+        panic!("expected the common half")
+    };
+    let transform = reflect(5);
+    let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
+    assert!(matches!(
+        crate::storage::interrupt_owner::<BezierAlgebraicCuspSemicirclePairOverlapData2, _>(
+            0,
+            None,
+            || cache.overlap(&pair, &transform)
+        ),
+        Err(CurveError::StorageUnavailable)
+    ));
+    assert!(cache.overlaps.is_empty());
+    interrupt_image_growth::<
+        (
+            BezierAlgebraicCuspSemicirclePairOverlap2,
+            BezierAlgebraicCuspSemicirclePairOverlap2,
+        ),
+        _,
+    >(|| cache.overlap(&pair, &transform));
+    assert!(cache.overlaps.is_empty());
+    let image = cache.overlap(&pair, &transform).unwrap();
+    assert!(image.has_exact_endpoint_map());
+    assert_eq!(image.data.orientation, CurveOverlapOrientation2::Same);
+    assert_eq!(image.data.first_boundaries, pair.data.first_boundaries);
+    assert_eq!(image.data.second_boundaries, pair.data.second_boundaries);
+}
+
+/// Transport the upper unit-circle crossing with abscissa 1/2. Its
+/// reflected image has abscissa −1/2 and keeps the same visit on reuse.
+#[test]
+fn similarity_mapped_growth() {
+    let policy = CurveContext::STRICT;
+    let (map, contact) = pair_contact_replay::upper_contact(&policy);
+    let source = &map.data.first_semicircle;
+    let cut = map.first_contact_parameter(&contact);
+    let transform = reflect(0);
+    let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
+    interrupt_image_growth::<
+        (
+            Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
+            BezierAlgebraicCuspSemicircle2,
+            BezierAlgebraicCuspSemicircleParameter2,
+        ),
+        _,
+    >(|| cache.parameter(&cut, source, &transform));
+    assert!(cache.parameters.is_empty());
+    let image = cache.parameter(&cut, source, &transform).unwrap();
+    assert!(image.shares_exact_evidence(&cache.parameter(&cut, source, &transform).unwrap()));
+    let carrier = cache.semicircle(source, &transform).unwrap();
+    let point = decided_ok(image.coincident_point_evidence(&carrier, &policy)).unwrap();
+    assert_eq!(
+        decided_ok(BezierAlgebraicChord2::point_axis_order_to_real(
+            &point,
+            Axis2::X,
+            &r!(-1 / 2),
+            &policy
+        )),
+        std::cmp::Ordering::Equal
+    );
 }

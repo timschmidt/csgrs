@@ -326,3 +326,109 @@ fn disjoint_circle_queries_keep_qualification() {
         if contacts.is_empty() && overlaps.is_empty())
     });
 }
+
+/// Identical oriented halves share the whole arc. Even this fast path must
+/// replay the frame policy before it publishes the overlap or any shortcut.
+#[test]
+fn shared_circle_pair_qualification() {
+    let circle = qualified_center_circle();
+    let permit = CurveContext::APPROXIMATE_512;
+    let result = qualified_replay(|| circle.pair_intersections(&circle, &permit));
+    let BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(overlap) = result else {
+        panic!("the common half must be an overlap");
+    };
+    assert_eq!(overlap.data.orientation, CurveOverlapOrientation2::Same);
+    assert_eq!(overlap.data.policy, permit);
+    assert!(matches!(
+        circle.pair_intersections(&circle, &CurveContext::STRICT),
+        Err(CurveError::IncompatiblePredicatePolicy)
+    ));
+}
+
+/// Each operand alone can qualify a coincident pair, including a negative
+/// decision about contact between concentric circles of distinct radii.
+#[test]
+fn independent_circle_pair_qualification() {
+    let circle = qualified_center_circle();
+    let permit = CurveContext::APPROXIMATE_512;
+    let strict = CurveContext::STRICT;
+    let other = scalar_circle(&strict);
+    let smaller = decided_ok(other.scaled_radial_distance(&r!(1 / 2), &strict)).unwrap();
+    for (left, right) in [(&circle, &other), (&other, &circle)] {
+        assert!(matches!(
+            left.pair_intersections(right, &strict),
+            Err(CurveError::IncompatiblePredicatePolicy)
+        ));
+        assert!(matches!(
+            qualified_replay(|| left.pair_intersections(right, &permit)),
+            BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(_)
+        ));
+    }
+    for (left, right) in [(&circle, &smaller), (&smaller, &circle)] {
+        assert!(matches!(
+            qualified_replay(|| left.pair_intersections(right, &permit)),
+            BezierAlgebraicCuspSemicirclePairIntersections2::NoContacts
+        ));
+    }
+}
+
+/// Offsetting the left side of the counterclockwise half by one collapses
+/// it. A further half unit reverses the reference radius. Both decisions
+/// still require the selected frame.
+#[test]
+fn circle_offset_qualification() {
+    let circle = qualified_center_circle();
+    let permit = CurveContext::APPROXIMATE_512;
+    for (distance, radius) in [
+        (r!(0), Some(r!(1))),
+        (r!(1), None),
+        (r!(3 / 2), Some(r!(-1 / 2))),
+    ] {
+        let result = qualified_replay(|| circle.offset_left(&distance, &permit));
+        assert_eq!(
+            result.as_ref().map(|arc| arc.radial_distance()),
+            radius.as_ref()
+        );
+        assert!(matches!(
+            circle.offset_left(&distance, &CurveContext::STRICT),
+            Err(CurveError::IncompatiblePredicatePolicy)
+        ));
+    }
+}
+
+/// A zero multiplier collapses the support and a negative one selects
+/// the opposite start radius. A qualified input keeps its receipt in both cases.
+#[test]
+fn circle_scale_qualification() {
+    let circle = qualified_center_circle();
+    let permit = CurveContext::APPROXIMATE_512;
+    for (scale, radius) in [(r!(0), None), (r!(-2), Some(r!(-2)))] {
+        let result = qualified_replay(|| circle.scaled_radial_distance(&scale, &permit));
+        assert_eq!(
+            result.as_ref().map(|arc| arc.radial_distance()),
+            radius.as_ref()
+        );
+        assert!(matches!(
+            circle.scaled_radial_distance(&scale, &CurveContext::STRICT),
+            Err(CurveError::IncompatiblePredicatePolicy)
+        ));
+    }
+}
+
+/// Equal and opposite signed radii share a frame, even when a qualified
+/// construction supplied it. Matching its storage cannot upgrade the proof.
+#[test]
+fn circle_chart_qualification() {
+    let source = qualified_center_circle();
+    let permit = CurveContext::APPROXIMATE_512;
+    for (other, complementary) in [(source.clone(), false), (source.complementary_half(), true)] {
+        assert_eq!(
+            qualified_replay(|| Ok(source.shared_frame_chart_relation(&other, &permit))),
+            Some(complementary)
+        );
+        assert_eq!(
+            source.shared_frame_chart_relation(&other, &CurveContext::STRICT),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+    }
+}

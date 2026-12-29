@@ -3070,6 +3070,7 @@ impl<'a> CurveCornerChain2<'a> {
     /// Clips the existing two half charts of a certified fillet circle. Reuse
     /// contact parameters when their source shares the chart; unrelated exact
     /// contact evidence enters through the same certified circle inverse.
+    /// A refused chart proof stops before the inverse can replace it.
     fn selected_circle_arc_fragments(
         circle: &crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
         contacts: [(&BezierSplitFragment2, &CornerTrimCut2); 2],
@@ -3084,10 +3085,13 @@ impl<'a> CurveCornerChain2<'a> {
         let parameter = |(fragment, cut): (&BezierSplitFragment2, &CornerTrimCut2)| {
             if let BezierSplitFragment2::AlgebraicCuspSemicircle(source) = fragment
                 && let Some(parameter) = cut.parameter.as_algebraic_cusp()
-                && let Classification::Decided(Some(complementary)) =
-                    policy.strict_predicate_pass(|| {
+                && let Some(complementary) = ExactCurveError::decided_for(
+                    CurveOperation2::Fillet,
+                    CurveFamily2::CircularArc,
+                    crate::policy::optional_specialization(policy.strict_predicate_pass(|| {
                         circle.shared_frame_chart_relation(source.semicircle(), policy)
-                    })
+                    })),
+                )?
             {
                 return Ok((
                     complementary ^ cut.parameter.is_algebraic_cusp_complement(),

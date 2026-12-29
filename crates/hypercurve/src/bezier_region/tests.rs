@@ -19349,3 +19349,40 @@ fn round_join_witness_storage() {
         );
     }
 }
+
+/// A denied shared-chart query cannot establish seam ownership. Reuse
+/// the same halves after retry and distinguish the opposite diameter
+/// from the original orientation under both corner operations.
+#[test]
+fn retained_half_relation_refusal() {
+    use crate::test_support::{after_denial, decided_ok};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (_, center) = selected_circle_fixture_center(&policy);
+        let circle = decided_ok(
+            crate::bezier_offset::BezierAlgebraicCuspSemicircle2::from_retained_axis_aligned_center(
+                &center,
+                (1, 0),
+                Real::one(),
+                true,
+                &policy,
+            ),
+        )
+        .unwrap();
+        for (target, opposite) in [(circle.clone(), false), (circle.complementary_half(), true)] {
+            for operation in [CurveOperation2::Fillet, CurveOperation2::Chamfer] {
+                let query = || retained_cusp_half_relation(&circle, &target, operation, &policy);
+                after_denial(|| {
+                    let Err(ExactCurveError::Blocked(blocker)) = query() else {
+                        panic!("denied seam comparison must block")
+                    };
+                    assert_eq!(blocker.operation(), operation);
+                    assert_eq!(blocker.family(), Some(CurveFamily2::CircularArc));
+                    assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+                });
+                assert!(
+                    matches!(query().unwrap(),Some(RetainedCuspHalfRelation2::Shared {complementary}) if complementary==opposite)
+                );
+            }
+        }
+    }
+}

@@ -23089,7 +23089,7 @@ fn reconstructed_circle_overlap_reuses_parameter_identity_and_inverse() {
                 } else {
                     overlap(&first, &second)
                 };
-                assert!(!Arc::ptr_eq(&authored.data, &replayed.data));
+                assert!(!triomphe::Arc::ptr_eq(&authored.data, &replayed.data));
                 let replay = replayed.map_parameter(&source, !swapped);
                 assert!(
                     cut.shares_exact_evidence(&replay),

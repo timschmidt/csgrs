@@ -109,7 +109,8 @@ fn pair_intersection_attempt(
 impl BezierAlgebraicCuspSemicircle2 {
     /// Publishes the single coincident-support topology classification from
     /// exact start-radial signs. The identical-frame fast path and general
-    /// represented frames both enter here.
+    /// represented frames both enter here. Refusing the shared correspondence
+    /// fails construction without substituting isolated endpoint contacts.
     pub(in crate::bezier_offset) fn coincident_pair_intersections_from_radial_signs(
         &self,
         other: &Self,
@@ -205,7 +206,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(Classification::Decided(
             BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(
                 BezierAlgebraicCuspSemicirclePairOverlap2 {
-                    data: Arc::new(BezierAlgebraicCuspSemicirclePairOverlapData2 {
+                    data: crate::storage::share(BezierAlgebraicCuspSemicirclePairOverlapData2 {
                         parameter_map,
                         first_boundaries,
                         second_boundaries,
@@ -217,7 +218,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                                 .into_iter()
                                 .chain(other.data.frame.evidence_policy()),
                         ),
-                    }),
+                    })?,
                 },
             ),
         ))
@@ -3054,13 +3055,18 @@ impl BezierAlgebraicCuspSemicircle2 {
 
     /// Intersects two selected algebraic cusp semicircles through the exact
     /// circle-circle discriminant. Each of the at most two support branches is
-    /// replayed against both oriented half-circle predicates.
+    /// replayed against both oriented half-circle predicates. Consume both
+    /// frame policies even when shared centers reduce the query to radii.
+    /// A strict caller rejects a qualified frame. A strict pass within a
+    /// provisional query defers it until terminal decisions are permitted.
     pub(crate) fn pair_intersections(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicirclePairIntersections2>> {
         decided!(decided_after_work(()), Ok);
+        decided!(self.consume_frame_policy(policy)?, Ok);
+        decided!(other.consume_frame_policy(policy)?, Ok);
         self.pair_intersections_in_scope(other, policy)
             .map(classification_after_work)
     }

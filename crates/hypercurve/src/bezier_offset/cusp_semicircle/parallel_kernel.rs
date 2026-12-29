@@ -1315,6 +1315,9 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// component decision. A missing center parameter is a topology error.
     /// A refused diagonal quotient blocks both reflected and ordinary
     /// incidence before a local-field fallback can replace the proof.
+    /// Refusal of a candidate list, shared two-normal map or output list
+    /// prevents publication of the entire batch. Individual mapped visits
+    /// and polynomial coefficients allocate separately.
     pub(in crate::bezier_offset) fn selected_parallel_normal_parallel_intersections(
         &self,
         other: &BezierParallel2,
@@ -1534,15 +1537,19 @@ impl BezierAlgebraicCuspSemicircle2 {
                         .contains_finite_parameter(&parameter.clone().into(), policy)?,
                     Ok
                 );
-                let contacts = inside
-                    .then(|| BezierAlgebraicCuspSemicircleParallelContact2 {
-                        parallel_parameter: parameter,
-                        tangent_cross_sign: Some(RealSign::Zero),
-                        location,
-                        correlation: BezierAlgebraicCuspSemicircleParallelCorrelation2::Map,
-                    })
-                    .into_iter()
-                    .collect();
+                let contacts = if inside {
+                    decided!(
+                        crate::storage::singleton(BezierAlgebraicCuspSemicircleParallelContact2 {
+                            parallel_parameter: parameter,
+                            tangent_cross_sign: Some(RealSign::Zero),
+                            location,
+                            correlation: BezierAlgebraicCuspSemicircleParallelCorrelation2::Map,
+                        }),
+                        Ok
+                    )
+                } else {
+                    Vec::new()
+                };
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
@@ -1642,7 +1649,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                             policy,
                         )? {
                             Classification::Decided(true) => {}
-                            Classification::Decided(false) => candidates.push(parameter),
+                            Classification::Decided(false) => {
+                                decided!(crate::storage::push(&mut candidates, parameter), Ok)
+                            }
                             Classification::Uncertain(reason) => {
                                 return Ok(Classification::Uncertain(reason));
                             }
@@ -1696,7 +1705,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                 }
             };
         }
-        let mut retained = Vec::with_capacity(candidates.len());
+        let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
+        decided!(crate::policy::poll_work(), Ok);
         for candidate in candidates {
             let circle_sign = candidate.two_normal_sum_sign(
                 &circle,
@@ -1760,7 +1770,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             retained.push((candidate, location, tangent_cross_sign));
         }
         let map = BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
-            data: Arc::new(
+            data: crate::storage::share(
                 BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMapData2 {
                     semicircle: self.clone(),
                     parallel: other.clone(),
@@ -1772,16 +1782,16 @@ impl BezierAlgebraicCuspSemicircle2 {
                     candidate_speed_squared,
                     policy: policy.retained_object_policy(),
                 },
-            ),
+            )?,
         };
-        Ok(Classification::Decided(
+        let mut contacts = decided!(crate::storage::workspace(retained.len()), Ok);
+        decided!(crate::policy::poll_work(), Ok);
+        for (parameter, location, tangent_cross_sign) in retained {
+            contacts.push(map.contact(parameter, location, tangent_cross_sign));
+        }
+        Ok(crate::policy::decided_after_work(
             BezierAlgebraicCuspSemicircleParallelIntersections2::SelectedFiber {
-                contacts: retained
-                    .into_iter()
-                    .map(|(parameter, location, tangent_cross_sign)| {
-                        map.contact(parameter, location, tangent_cross_sign)
-                    })
-                    .collect(),
+                contacts,
                 overlaps: Vec::new(),
             },
         ))

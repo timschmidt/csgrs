@@ -66243,6 +66243,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Root owners, refusals, contact replay and certainty](rustdoc-audit.part-6.md#native-selected-fiber-ownership-29-december-2026)
 
+## Selected circle policy and contact transport (29 December 2026)
+
+[Frame receipts, allocation, chart selection and shared-thread replay](rustdoc-audit.part-6.md#selected-circle-policy-and-contact-transport-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66993,10 +66997,11 @@ Preserve the cancellation and storage witnesses.
 Check the cost of the original curve and parameter clones in
 `retained_algebraic_derivative_source`, native point construction
 and `negated_retained_expression` separately.
-Follow [native fiber ownership](#native-selected-fiber-ownership-29-december-2026)
-through individual mapped contacts and their transforms in
-`crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`. Check
-boundary rotation, affine source copies and scalar storage.
+Follow [selected circle transport](#selected-circle-policy-and-contact-transport-29-december-2026)
+through weak inverse entries and individual mapped contact owners
+in `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`. Preserve
+expiry, retry and cycle avoidance. Check circle and frame storage,
+boundary rotation, affine source copies and scalar payloads.
 Measure the cost of detaching shared roots and polling work
 separately from the other construction costs.
 Trace the axis conversions in

@@ -1,7 +1,7 @@
 //! Regressions for the two parameter charts of a selected semicircle overlap.
 
 use super::*;
-use crate::test_support::decided_ok;
+use crate::test_support::{decided_ok, qualified_observation};
 use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
 use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 
@@ -100,7 +100,10 @@ fn inverse_overlap_inherits_map_policy() {
 fn mapped_scalar_inherits_policy() {
     let overlap = qualified_overlap();
     let policy = CurveContext::APPROXIMATE_512;
-    let cut = decided_ok(overlap.cusp_parameter_for_other(&r!(1 / 3).into(), &policy));
+    let cut = decided_ok(qualified_observation(|| {
+        overlap.cusp_parameter_for_other(&r!(1 / 3).into(), &policy)
+    }));
+    assert_eq!(policy.retained_object_policy(), CurveContext::STRICT);
     for _ in 0..2 {
         let observed = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
             cut.scalar_value(&policy)
@@ -301,7 +304,10 @@ fn parallel_deflation_storage_refusal_keeps_contact_kinds() {
 fn mapped_order_inherits_policy() {
     let overlap = qualified_overlap();
     let policy = CurveContext::APPROXIMATE_512;
-    let cut = decided_ok(overlap.cusp_parameter_for_other(&r!(1 / 3).into(), &policy));
+    let cut = decided_ok(qualified_observation(|| {
+        overlap.cusp_parameter_for_other(&r!(1 / 3).into(), &policy)
+    }));
+    assert_eq!(policy.retained_object_policy(), CurveContext::STRICT);
     for (compare, order) in [
         (true, std::cmp::Ordering::Equal),
         (false, std::cmp::Ordering::Greater),
@@ -697,6 +703,8 @@ pub(super) fn circle_pair_overlap(
 
 /// An interior cut of the destination chart can still be outside the
 /// overlap. Its radial dot alone can select a reflected point of the source.
+/// Observe each comparison separately. In the provisional pass only
+/// equality at 3/4 (1/4 after reversal) consumes the terminal decision.
 #[test]
 fn partial_pair_orders_the_full_target_chart() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -725,11 +733,23 @@ fn partial_pair_orders_the_full_target_chart() {
                     Real::zero(),
                     Real::one(),
                 ] {
+                    let order = evaluate_under(policy.predicate_policy(), || {
+                        image.order_to_real(&value, &policy)
+                    });
                     assert_eq!(
-                        image.order_to_real(&value, &policy).unwrap(),
+                        order.certainty(),
+                        if policy.selects_approximate_512() && value == expected {
+                            CurveCertainty::Approximate512Consumed
+                        } else {
+                            CurveCertainty::Certified
+                        }
+                    );
+                    assert_eq!(
+                        order.into_unverified().unwrap(),
                         Classification::Decided(compare_reals(&expected, &value, &policy).unwrap()),
                         "target {value:?}, reversed={reversed}, swapped={swapped}",
                     );
+                    assert_eq!(policy.retained_object_policy(), CurveContext::STRICT);
                 }
             }
         }
