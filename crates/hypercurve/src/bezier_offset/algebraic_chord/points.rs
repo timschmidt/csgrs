@@ -6763,30 +6763,27 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             // Reuse |P-C|^2=r0^2 exactly, as in the trivariate carrier below,
             // but retain both authored radicals:
             //   D^2(s^2 r0^2+|T|^2-r^2)+2sD T.(P-C).
-            let Some(center_x) = BezierSelectedRadialCircleChordNestedExpression2::from_retained(
-                system.center_x.clone(),
-            ) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let Some(center_y) = BezierSelectedRadialCircleChordNestedExpression2::from_retained(
-                system.center_y.clone(),
-            ) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let (Some(delta_x), Some(delta_y)) = (
-                system.point_x.subtract(&center_x),
-                system.point_y.subtract(&center_y),
-            ) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let Some(dot) =
-                BezierSelectedRadialCircleChordNestedExpression2::linear_combination(&[
+            let center_x = decided!(
+                Classification::from(NestedChordExpression::from_retained(
+                    system.center_x.clone()
+                )),
+                Ok
+            );
+            let center_y = decided!(
+                Classification::from(NestedChordExpression::from_retained(
+                    system.center_y.clone()
+                )),
+                Ok
+            );
+            let delta_x = decided!(Classification::from(system.point_x.subtract(&center_x)), Ok);
+            let delta_y = decided!(Classification::from(system.point_y.subtract(&center_y)), Ok);
+            let dot = decided!(
+                Classification::from(NestedChordExpression::linear_combination(&[
                     (&delta_x, &self.data.translation_x),
                     (&delta_y, &self.data.translation_y),
-                ])
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+                ])),
+                Ok
+            );
             let source_radius_squared =
                 map.data.semicircle.radial_distance() * map.data.semicircle.radial_distance();
             let target_radius_squared = semicircle.radial_distance() * semicircle.radial_distance();
@@ -6801,30 +6798,31 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
-            let Some(constant) = BezierSelectedRadialCircleChordNestedExpression2::from_rational(
-                denominator_squared.scale(&constant).ok_or_else(|| {
-                    CurveError::Topology(
-                        "a pair-radial incidence exceeded its tensor budget".into(),
-                    )
-                })?,
-            ) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let constant = decided!(
+                Classification::from(NestedChordExpression::from_rational(
+                    denominator_squared.scale(&constant).ok_or_else(|| {
+                        CurveError::Topology(
+                            "a pair-radial incidence exceeded its tensor budget".into(),
+                        )
+                    })?,
+                )),
+                Ok
+            );
             let twice_scale = Real::from(2_i8) * &self.data.radial_scale;
-            let Some(cross) = dot
-                .multiply_rational(&system.common_denominator)
-                .and_then(|cross| cross.scale(&twice_scale))
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let Some(incidence) =
-                BezierSelectedRadialCircleChordNestedExpression2::linear_combination(&[
+            let cross = decided!(
+                Classification::from(
+                    dot.multiply_rational(&system.common_denominator)
+                        .and_then(|cross| cross.scale(&twice_scale))
+                ),
+                Ok
+            );
+            let incidence = decided!(
+                Classification::from(NestedChordExpression::linear_combination(&[
                     (&constant, &Real::one()),
                     (&cross, &Real::one()),
-                ])
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+                ])),
+                Ok
+            );
             return Ok(map
                 .selected_radial_nested_sign(&incidence, contact.branch, policy)?
                 .map(Some));
@@ -6841,20 +6839,22 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             // quotient-ring substitution at the same three selected roots.
             let negative_translation_x = -self.data.translation_x.clone();
             let negative_translation_y = -self.data.translation_y.clone();
-            let Some(rational_dot) = TrivariatePolynomial::linear_combination(&[
-                (&system.point_x.rational, &self.data.translation_x),
-                (&system.center_x, &negative_translation_x),
-                (&system.point_y.rational, &self.data.translation_y),
-                (&system.center_y, &negative_translation_y),
-            ]) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let Some(radical_dot) = TrivariatePolynomial::linear_combination(&[
-                (&system.point_x.radical, &self.data.translation_x),
-                (&system.point_y.radical, &self.data.translation_y),
-            ]) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let rational_dot = decided!(
+                Classification::from(TrivariatePolynomial::linear_combination(&[
+                    (&system.point_x.rational, &self.data.translation_x),
+                    (&system.center_x, &negative_translation_x),
+                    (&system.point_y.rational, &self.data.translation_y),
+                    (&system.center_y, &negative_translation_y),
+                ])),
+                Ok
+            );
+            let radical_dot = decided!(
+                Classification::from(TrivariatePolynomial::linear_combination(&[
+                    (&system.point_x.radical, &self.data.translation_x),
+                    (&system.point_y.radical, &self.data.translation_y),
+                ])),
+                Ok
+            );
             let source_radius_squared =
                 map.data.semicircle.radial_distance() * map.data.semicircle.radial_distance();
             let target_radius_squared = semicircle.radial_distance() * semicircle.radial_distance();
@@ -6864,32 +6864,40 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             let constant =
                 scale_squared * source_radius_squared + translation_squared - target_radius_squared;
             let twice_scale = Real::from(2_i8) * &self.data.radial_scale;
-            let Some(denominator_squared) = system
-                .common_denominator
-                .multiply(&system.common_denominator)
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let Some(rational_cross) = system
-                .common_denominator
-                .multiply(&rational_dot)
-                .and_then(|cross| cross.scale(&twice_scale))
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let Some(rational) = denominator_squared
-                .scale(&constant)
-                .and_then(|constant| constant.add(&rational_cross))
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let Some(radical) = system
-                .common_denominator
-                .multiply(&radical_dot)
-                .and_then(|cross| cross.scale(&twice_scale))
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let denominator_squared = decided!(
+                Classification::from(
+                    system
+                        .common_denominator
+                        .multiply(&system.common_denominator)
+                ),
+                Ok
+            );
+            let rational_cross = decided!(
+                Classification::from(
+                    system
+                        .common_denominator
+                        .multiply(&rational_dot)
+                        .and_then(|cross| cross.scale(&twice_scale))
+                ),
+                Ok
+            );
+            let rational = decided!(
+                Classification::from(
+                    denominator_squared
+                        .scale(&constant)
+                        .and_then(|constant| constant.add(&rational_cross))
+                ),
+                Ok
+            );
+            let radical = decided!(
+                Classification::from(
+                    system
+                        .common_denominator
+                        .multiply(&radical_dot)
+                        .and_then(|cross| cross.scale(&twice_scale))
+                ),
+                Ok
+            );
             return Ok(map
                 .trivariate_radical_components_sign(&rational, &radical, contact.branch, policy)?
                 .map(Some));

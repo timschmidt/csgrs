@@ -178,6 +178,149 @@ fn compact_output_row_is_retryable() {
     );
 }
 
+/// Keep the output t free in (1+x²)t. Refusing the replacement grid
+/// must not authorize replay of the unreduced tensor. A source-free
+/// identity must still observe cancellation.
+#[test]
+fn output_relation_refusal() {
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    use hypersolve::{DenseTensorPolynomial, tensor_support::dense_reduce_selected_root_relations};
+    let sources = [sqrt2()];
+    let p = DenseTensorPolynomial::try_new(vec![3, 2], ints(&[0, 1, 0, 0, 0, 1])).unwrap();
+    let owned = p.clone();
+    assert_eq!(
+        refuse_row::<Real, _>(4, || dense_reduce_selected_root_relations(owned, &sources)),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
+    let t = on_axis(1, 0, ints(&[0, 1]));
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        assert_eq!(
+            dense_reduce_selected_root_relations(t.clone(), &[]),
+            Err(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert!(stopped.result.is_err());
+    assert_eq!(
+        dense_reduce_selected_root_relations(t.clone(), &[]).unwrap(),
+        t
+    );
+    let reduced = dense_reduce_selected_root_relations(p, &sources).unwrap();
+    assert_eq!(reduced.dimensions(), &[2, 2]);
+    assert_eq!(reduced.coefficients(), ints(&[0, 3, 0, 0]));
+}
+
+/// The 13-axis extent vector is the first buffer for both dense batches.
+/// Refuse it separately from a coefficient bit limit, then recompute
+/// 3(1 + 2t) and (1 + 2t)² on the same final axis.
+#[test]
+fn dense_radical_batch_extents() {
+    use hypersolve::radical_expression::ExactPolynomialRing;
+    use hypersolve::work_budget::{WorkKind, with_coefficient_bit_limit};
+    let p = on_axis(13, 12, ints(&[1, 2]));
+    let weight = Real::from(3);
+    let weighted = || ExactPolynomialRing::linear_combination(&[(&p, &weight)]);
+    let square = || ExactPolynomialRing::sum_products(&[(&p, &p, false)]);
+    for result in [
+        refuse_row::<usize, _>(13, weighted),
+        refuse_row::<usize, _>(13, square),
+    ] {
+        assert_eq!(result, Err(UncertaintyReason::StorageUnavailable));
+    }
+    let denied = with_coefficient_bit_limit(2, || {
+        assert_eq!(square(), Err(UncertaintyReason::BudgetExhausted));
+    });
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::CoefficientGrowth
+    );
+    assert_eq!(weighted().unwrap(), on_axis(13, 12, ints(&[3, 6])));
+    assert_eq!(square().unwrap(), on_axis(13, 12, ints(&[1, 4, 4])));
+}
+
+/// Lift the exact horizontal coordinate −2+4t¹² and verify all 25 stored
+/// coefficients of its square. A rejected coordinate, padded row or
+/// convolution must be distinguishable from an empty argument list.
+#[test]
+fn trivariate_lift_and_product_refusal() {
+    use hypersolve::{
+        TrivariatePolynomial as P,
+        work_budget::{CancellationToken, WorkBudget, with_cancellable_budget},
+    };
+    let mut x = vec![Real::zero(); 13];
+    x[0] = Real::from(-2);
+    x[12] = Real::from(4);
+    let lift = || P::from_axis_polynomial(&x, 2);
+    let denied = Err(UncertaintyReason::StorageUnavailable);
+    assert_eq!(refuse_row::<Real, _>(13, lift), denied);
+    let p = lift().unwrap();
+    assert_eq!(p.coefficients[0][0], x);
+    let row = hypersolve::BivariatePolynomial::new(vec![x.clone()]);
+    let embed = || hypersolve::trivariate_arithmetic::trivariate_from_bivariate_axes(&row, [0, 2]);
+    assert_eq!(refuse_row::<Real, _>(13, embed), denied);
+    assert_eq!(embed().unwrap(), p);
+    let unit = hypersolve::BivariatePolynomial::new(vec![vec![Real::one()]]);
+    let cancel = || P::ab_ac_determinant(&unit, &row, &unit, &row);
+    assert_eq!(refuse_row::<Real, _>(13, cancel), denied);
+    assert_eq!(
+        cancel().unwrap().coefficients,
+        vec![vec![vec![Real::zero(); 13]]]
+    );
+    let ragged = vec![vec![], vec![x.clone()]];
+    assert_eq!(
+        refuse_row::<Real, _>(13, || P::from_coefficients(ragged)),
+        denied
+    );
+    let padded = P::from_coefficients(vec![vec![], vec![x.clone()]]).unwrap();
+    assert_eq!(padded.coefficients[0][0], vec![Real::zero(); 13]);
+    assert_eq!(padded.coefficients[1][0], x);
+    let square = || P::sum_products(&[(&p, &p, false)]);
+    assert_eq!(refuse_row::<Real, _>(25, square), denied);
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        for result in [
+            lift(),
+            square(),
+            p.scale(&Real::one()),
+            p.add(&p),
+            P::linear_combination(&[(&p, &Real::one())]),
+        ] {
+            assert_eq!(result, Err(UncertaintyReason::BudgetExhausted));
+        }
+    });
+    assert!(stopped.result.is_err());
+    assert_eq!(lift().unwrap(), p);
+    let mut expected = vec![Real::zero(); 25];
+    expected[0] = Real::from(4);
+    expected[12] = Real::from(-16);
+    expected[24] = Real::from(16);
+    assert_eq!(square().unwrap().coefficients, vec![vec![expected]]);
+}
+
+/// Refuse either coefficient list in a weighted sum before the dense
+/// operations begin. The original radical components survive both attempts.
+#[test]
+fn radical_weight_rows_refusal() {
+    use hypersolve::{DenseTensorPolynomial, radical_expression::SquareRootExpression};
+    let p = SquareRootExpression {
+        rational: on_axis(1, 0, ints(&[1, 2])),
+        radical: on_axis(1, 0, ints(&[2, 3])),
+    };
+    let weight = Real::from(2);
+    let run = || SquareRootExpression::linear_combination(&[(&p, &weight)]);
+    for skip in 0..2 {
+        assert_eq!(
+            refuse_matching_row::<(&DenseTensorPolynomial, &Real), _>(1, skip, run).unwrap_err(),
+            UncertaintyReason::StorageUnavailable
+        );
+    }
+    let result = run().unwrap();
+    assert_eq!(result.rational.coefficients(), ints(&[2, 4]));
+    assert_eq!(result.radical.coefficients(), ints(&[4, 6]));
+}
+
 /// Reduce only the last component, x² + 1, modulo x² − 2. A refused
 /// replacement row must propagate through the three unchanged terms.
 #[test]
@@ -228,9 +371,15 @@ fn checked_radical_basis_storage() {
         let term = || on_axis(1, 0, ints(&[1, 2]));
         for skip in 0..3 {
             let value = term();
-            assert!(refuse_matching_row::<usize, _>(1, skip, || embed(value)).is_none());
+            assert_eq!(
+                refuse_matching_row::<usize, _>(1, skip, || embed(value)).unwrap_err(),
+                UncertaintyReason::StorageUnavailable
+            );
             let value = term();
-            assert!(refuse_matching_row::<Real, _>(1, skip, || embed(value)).is_none());
+            assert_eq!(
+                refuse_matching_row::<Real, _>(1, skip, || embed(value)).unwrap_err(),
+                UncertaintyReason::StorageUnavailable
+            );
         }
         let retry = embed(term()).unwrap();
         let parts = [retry.rational, retry.first, retry.second, retry.product];
@@ -550,8 +699,14 @@ fn checked_output_reduction_keeps_original() {
     };
     let reduce = || expression.reduced(&[]);
     for skip in 0..4 {
-        assert!(refuse_matching_row::<usize, _>(1, skip, reduce).is_none());
-        assert!(refuse_matching_row::<Real, _>(2, skip, reduce).is_none());
+        assert_eq!(
+            refuse_matching_row::<usize, _>(1, skip, reduce).unwrap_err(),
+            UncertaintyReason::StorageUnavailable
+        );
+        assert_eq!(
+            refuse_matching_row::<Real, _>(2, skip, reduce).unwrap_err(),
+            UncertaintyReason::StorageUnavailable
+        );
     }
     let result = reduce().unwrap();
     assert_eq!(result.rational, expression.rational);

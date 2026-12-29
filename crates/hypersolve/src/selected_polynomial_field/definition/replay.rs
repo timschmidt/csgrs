@@ -222,7 +222,7 @@ impl Reader<'_> {
                     let expression = TwoSquareRootExpression::from_rational(
                         square.checked_copy().ok_or(STORAGE_UNAVAILABLE)?,
                     )
-                    .ok_or(STORAGE_UNAVAILABLE)?;
+                    .map_err(SelectedPolynomialError::Uncertain)?;
                     let value = RecursiveQuadraticValue::from_base(validation.clone(), expression)
                         .map_err(SelectedPolynomialError::Uncertain)?;
                     if native_sign(&value, policy)? == RealSign::Negative {

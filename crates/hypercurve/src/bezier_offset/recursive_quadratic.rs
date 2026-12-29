@@ -71,7 +71,7 @@ pub(super) fn recursive_quadratic_pair_value(
 ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
     use UncertaintyReason::StorageUnavailable;
     use hypersolve::radical_expression::ExactPolynomialRing;
-    let zero = rational.zero_like().ok_or(StorageUnavailable)?;
+    let zero = rational.zero_like()?;
     RecursiveQuadraticValue::from_base(
         base.clone(),
         TwoSquareRootExpression {
@@ -393,14 +393,16 @@ pub(super) fn recursive_quadratic_target_embedding(
         return Classification::Decided(None);
     };
     let target_axis = target_axes[0];
-    let Some(expression) = DenseTensorPolynomial::from_axis_polynomial(
+    let Some(polynomial) = DenseTensorPolynomial::from_axis_polynomial(
         rank,
         target_axis,
         &[Real::zero(), Real::one()],
-    )
-    .and_then(TwoSquareRootExpression::from_rational) else {
+    ) else {
         return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     };
+    let expression = decided!(Classification::from(
+        TwoSquareRootExpression::from_rational(polynomial)
+    ));
     let target = decided!(
         RecursiveQuadraticValue::from_base(rebase.target_base().clone(), expression)
             .map_or_else(Classification::Uncertain, Classification::Decided)
@@ -1093,8 +1095,7 @@ pub(super) fn recursive_projective_point_source_in_field(
                     coefficients,
                 )
                 .ok_or(UncertaintyReason::StorageUnavailable)?;
-                let expression = TwoSquareRootExpression::from_rational(polynomial)
-                    .ok_or(UncertaintyReason::StorageUnavailable)?;
+                let expression = TwoSquareRootExpression::from_rational(polynomial)?;
                 RecursiveQuadraticValue::from_base(base.clone(), expression)
             };
             let embed = || -> Result<_, UncertaintyReason> {

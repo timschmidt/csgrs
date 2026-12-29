@@ -2835,7 +2835,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             let radial_x_rational = support_line.multiply(&dx)?;
             let radial_y_rational = support_line.multiply(&dy)?;
 
-            Some((
+            Ok((
                 discriminant,
                 denominator,
                 center_x_rational,
@@ -2846,7 +2846,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 radial_y_rational,
             ))
         })();
-        let Some((
+        let (
             discriminant,
             denominator,
             center_x_rational,
@@ -2855,10 +2855,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             center_y_radical,
             radial_x_rational,
             radial_y_rational,
-        )) = system
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        ) = decided!(Classification::from(system), Ok);
         use hypersolve::radical_expression::ExactPolynomialRing;
         let reduce = |polynomial| {
             trivariate_reduce_parameter_pair_relations(
@@ -2927,75 +2924,6 @@ impl BezierAlgebraicCuspNormalizedCircleFrame2 {
         }
         self.center_x = polynomial_trim_structural_zeros(center_x);
         self.center_y = polynomial_trim_structural_zeros(center_y);
-    }
-}
-
-impl BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
-    /// Embed an expression in the first radical with zero coefficient
-    /// for the signed chord root. Return `None` if construction fails.
-    pub(super) fn from_retained(
-        retained: SquareRootExpression<TrivariatePolynomial>,
-    ) -> Option<Self> {
-        Some(Self {
-            retained,
-            candidate: SquareRootExpression::from_rational(
-                TrivariatePolynomial::from_axis_polynomial(&[Real::zero()], 0)?,
-            )?,
-        })
-    }
-
-    /// Lift a polynomial independent of both radical choices.
-    pub(super) fn from_rational(rational: TrivariatePolynomial) -> Option<Self> {
-        Self::from_retained(SquareRootExpression::from_rational(rational)?)
-    }
-
-    /// Add corresponding coefficients of the same two nested radicals.
-    pub(super) fn add(&self, other: &Self) -> Option<Self> {
-        Some(Self {
-            retained: self.retained.add(&other.retained)?,
-            candidate: self.candidate.add(&other.candidate)?,
-        })
-    }
-
-    /// Subtract in the common radical basis, preserving the selected branches.
-    pub(super) fn subtract(&self, other: &Self) -> Option<Self> {
-        Some(Self {
-            retained: self.retained.subtract(&other.retained)?,
-            candidate: self.candidate.subtract(&other.candidate)?,
-        })
-    }
-
-    /// Scale both coefficients without changing the defining radicands.
-    pub(super) fn scale(&self, scale: &Real) -> Option<Self> {
-        Some(Self {
-            retained: self.retained.scale(scale)?,
-            candidate: self.candidate.scale(scale)?,
-        })
-    }
-
-    /// Multiply both coefficients by one polynomial on the existing three axes.
-    pub(super) fn multiply_rational(&self, polynomial: &TrivariatePolynomial) -> Option<Self> {
-        Some(Self {
-            retained: self.retained.multiply_rational(polynomial)?,
-            candidate: self.candidate.multiply_rational(polynomial)?,
-        })
-    }
-
-    /// Combine both parts with identical scalar weights. Failure in either
-    /// part leaves no complete expression.
-    pub(super) fn linear_combination(terms: &[(&Self, &Real)]) -> Option<Self> {
-        let retained = terms
-            .iter()
-            .map(|(expression, scale)| (&expression.retained, *scale))
-            .collect::<Vec<_>>();
-        let candidate = terms
-            .iter()
-            .map(|(expression, scale)| (&expression.candidate, *scale))
-            .collect::<Vec<_>>();
-        Some(Self {
-            retained: SquareRootExpression::linear_combination(&retained)?,
-            candidate: SquareRootExpression::linear_combination(&candidate)?,
-        })
     }
 }
 
@@ -5897,18 +5825,20 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
         // semicircle's traversal, dot(turn*J(Q-C), Q') is turn times this
         // expression, matching the contact's published tangent dot.
         let tangent_dot_scale = dot_scale * self.data.semicircle.turn_sign();
-        let Some(rational) = TrivariatePolynomial::linear_combination(&[
-            (&tangent_cross.rational, cross_scale),
-            (&angular_tangent.rational, &tangent_dot_scale),
-        ]) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(radical) = TrivariatePolynomial::linear_combination(&[
-            (&tangent_cross.radical, cross_scale),
-            (&angular_tangent.radical, &tangent_dot_scale),
-        ]) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let rational = decided!(
+            Classification::from(TrivariatePolynomial::linear_combination(&[
+                (&tangent_cross.rational, cross_scale),
+                (&angular_tangent.rational, &tangent_dot_scale),
+            ])),
+            Ok
+        );
+        let radical = decided!(
+            Classification::from(TrivariatePolynomial::linear_combination(&[
+                (&tangent_cross.radical, cross_scale),
+                (&angular_tangent.radical, &tangent_dot_scale),
+            ])),
+            Ok
+        );
         algebraic_cusp_trivariate_square_root_sum_sign(
             &SquareRootExpression { rational, radical },
             discriminant,
@@ -6209,15 +6139,17 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
                 ..
             } => {
                 let negative_radial = -radial_coefficient;
-                let Some(rational) = TrivariatePolynomial::linear_combination(&[
-                    (&diameter.rational, &denominator),
-                    (radius_squared_denominator, &negative_radial),
-                ]) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
-                let Some(radical) = diameter.radical.scale(&denominator) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
+                let rational = decided!(
+                    Classification::from(TrivariatePolynomial::linear_combination(&[
+                        (&diameter.rational, &denominator),
+                        (radius_squared_denominator, &negative_radial),
+                    ])),
+                    Ok
+                );
+                let radical = decided!(
+                    Classification::from(diameter.radical.scale(&denominator)),
+                    Ok
+                );
                 let Some([first_cusp_parameter, second_cusp_parameter]) =
                     pair_map.compact_source_parameters()
                 else {

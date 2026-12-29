@@ -92,6 +92,16 @@ pub fn coefficient_storage<T>(
     }
 }
 
+impl<T> From<Result<T, UncertaintyReason>> for Classification<T> {
+    /// Preserve the solver failure when a caller needs a classification.
+    fn from(result: Result<T, UncertaintyReason>) -> Self {
+        match result {
+            Ok(value) => Self::Decided(value),
+            Err(reason) => Self::Uncertain(reason),
+        }
+    }
+}
+
 impl<T> Classification<T> {
     /// Returns true when this classification contains a decided value.
     pub const fn is_decided(&self) -> bool {
@@ -170,7 +180,7 @@ pub enum UncertaintyReason {
     Boundary,
     /// The requested operation is not supported by this slice.
     Unsupported,
-    /// The caller's explicit operation work budget stopped a required proof.
+    /// An operation limit or cancellation stopped a required proof.
     BudgetExhausted,
     /// Checked storage dimensions or a fallible allocation were unavailable.
     /// This does not assert that a configured work limit was reached.

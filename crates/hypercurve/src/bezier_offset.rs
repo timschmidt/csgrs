@@ -1658,9 +1658,10 @@ fn rational_overlap_parameter_for_exact_cusp(
         // (1-t)^2+t^2 is strictly positive for every real t.
         let denominator = &one_minus * &one_minus + parameter * parameter;
         let radial = Real::one() - Real::from(2_i8) * parameter;
-        let Some(expression) = system.diameter_parameter_expression(&denominator, &radial) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let expression = decided!(
+            Classification::from(system.diameter_parameter_expression(&denominator, &radial)),
+            Ok
+        );
         let candidates = match chord_normal_dense_expression_parameters(
             system,
             &expression,
@@ -1779,15 +1780,17 @@ fn rational_overlap_parameter_for_exact_cusp(
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
         let radial_coefficient = Real::one() - Real::from(2_i8) * parameter;
-        let Some(rational) = TrivariatePolynomial::linear_combination(&[
-            (&diameter.rational, &denominator),
-            (radius_squared_denominator, &(-radial_coefficient)),
-        ]) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(radical) = diameter.radical.scale(&denominator) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let rational = decided!(
+            Classification::from(TrivariatePolynomial::linear_combination(&[
+                (&diameter.rational, &denominator),
+                (radius_squared_denominator, &(-radial_coefficient)),
+            ])),
+            Ok
+        );
+        let radical = decided!(
+            Classification::from(diameter.radical.scale(&denominator)),
+            Ok
+        );
         let expression = SquareRootExpression { rational, radical };
         let Some([first_cusp_parameter, second_cusp_parameter]) =
             pair_map.compact_source_parameters()
@@ -4063,7 +4066,7 @@ impl BezierChordNormalDenseMapSystem2 {
         &self,
         denominator: &Real,
         radial_coefficient: &Real,
-    ) -> Option<TwoSquareRootExpression<DenseTensorPolynomial>> {
+    ) -> Result<TwoSquareRootExpression<DenseTensorPolynomial>, UncertaintyReason> {
         self.diameter.scale(denominator).and_then(|diameter| {
             self.radius_squared_denominator
                 .scale(radial_coefficient)
@@ -4080,80 +4083,120 @@ impl BezierChordNormalDenseMapSystem2 {
         radial_coefficient: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        let Some(predicate) = self.diameter_parameter_expression(denominator, radial_coefficient)
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let predicate = decided!(
+            Classification::from(
+                self.diameter_parameter_expression(denominator, radial_coefficient)
+            ),
+            Ok
+        );
         self.expression_sign(&predicate, target, policy)
     }
 }
 
-/// One nested value `X + branch*Y*sqrt(S)` where `X`, `Y`, and the
-/// nonnegative chord discriminant `S` all live in the retained pair-radical
-/// extension.  This is the complete radical tower for a line contact; no
-/// primitive element or additional selected root is needed.
-#[derive(Clone, Debug)]
-struct BezierSelectedRadialCircleChordNestedExpression2 {
-    /// Branch-independent coefficient in the pair extension.
-    retained: SquareRootExpression<DenseTensorPolynomial>,
-    /// Coefficient multiplied by the signed square root of the chord discriminant.
-    candidate: SquareRootExpression<DenseTensorPolynomial>,
+/// For an already aligned, nonempty dense operation only, distinguish
+/// a recorded work denial from a failed dimension or buffer request.
+/// Check rank and domains before using this on a missing tensor.
+fn dense_operation_failure() -> UncertaintyReason {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        UncertaintyReason::BudgetExhausted
+    } else {
+        UncertaintyReason::StorageUnavailable
+    }
 }
 
-impl BezierSelectedRadialCircleChordNestedExpression2 {
-    /// Embed a pair-field coefficient with a zero outer radical term on four axes.
-    fn from_retained(retained: SquareRootExpression<DenseTensorPolynomial>) -> Option<Self> {
-        Some(Self {
+/// Build a coefficient tensor on validated source axes and one free
+/// output. All operands must already share this rank. Distinguish a
+/// failed buffer or work check from a failed division on a source axis.
+fn reduce_aligned_output(
+    sources: &[AlgebraicRootRepresentation],
+    build: impl FnOnce() -> Option<DenseTensorPolynomial>,
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Err(UncertaintyReason::BudgetExhausted);
+    }
+    dense_reduce_selected_root_relations(build().ok_or_else(dense_operation_failure)?, sources)
+}
+
+/// A chord contact `X + branch*Y*sqrt(S)`. Both coefficients and the
+/// nonnegative discriminant S live in the same inner radical extension.
+/// A retained offset chord uses its positive speed over three axes.
+/// A selected radial circle uses the pair radical over four axes.
+/// The outer sign chooses the line contact. Arithmetic keeps both sheets
+/// available and propagates the first failed coefficient operation.
+#[derive(Clone, Debug)]
+struct NestedChordExpression<P> {
+    /// Branch-independent coefficient in the inner extension.
+    retained: SquareRootExpression<P>,
+    /// Coefficient of the signed square root of the chord discriminant.
+    candidate: SquareRootExpression<P>,
+}
+
+impl<P: hypersolve::radical_expression::ExactPolynomialRing> NestedChordExpression<P> {
+    /// Embed an expression in the first radical with zero coefficient
+    /// for the signed chord root. Propagate any refused zero coefficient.
+    fn from_retained(retained: SquareRootExpression<P>) -> Result<Self, UncertaintyReason> {
+        let zero = retained.rational.zero_like()?;
+        Ok(Self {
             retained,
-            candidate: SquareRootExpression::from_rational(DenseTensorPolynomial::zero(vec![
-                1;
-                4
-            ])?)?,
+            candidate: SquareRootExpression::from_rational(zero)?,
         })
     }
 
-    /// Embed a tensor independent of both radical choices when storage permits.
-    fn from_rational(rational: DenseTensorPolynomial) -> Option<Self> {
+    /// Lift a polynomial independent of both radical choices.
+    fn from_rational(rational: P) -> Result<Self, UncertaintyReason> {
         Self::from_retained(SquareRootExpression::from_rational(rational)?)
     }
 
-    /// Subtract corresponding terms in one tower. Incompatible tensor operations return no value.
-    fn subtract(&self, other: &Self) -> Option<Self> {
-        Some(Self {
+    /// Add corresponding coefficients of the same two nested radicals.
+    fn add(&self, other: &Self) -> Result<Self, UncertaintyReason> {
+        Ok(Self {
+            retained: self.retained.add(&other.retained)?,
+            candidate: self.candidate.add(&other.candidate)?,
+        })
+    }
+
+    /// Subtract in the common radical basis, preserving the selected branches.
+    fn subtract(&self, other: &Self) -> Result<Self, UncertaintyReason> {
+        Ok(Self {
             retained: self.retained.subtract(&other.retained)?,
             candidate: self.candidate.subtract(&other.candidate)?,
         })
     }
 
-    /// Scale both terms without changing the selected roots. Either tensor operation may fail.
-    fn scale(&self, scale: &Real) -> Option<Self> {
-        Some(Self {
+    /// Scale both coefficients without changing the defining radicands.
+    fn scale(&self, scale: &Real) -> Result<Self, UncertaintyReason> {
+        Ok(Self {
             retained: self.retained.scale(scale)?,
             candidate: self.candidate.scale(scale)?,
         })
     }
 
-    /// Multiply each coefficient by the same polynomial over the source axes.
-    fn multiply_rational(&self, polynomial: &DenseTensorPolynomial) -> Option<Self> {
-        Some(Self {
+    /// Multiply both coefficients by one polynomial on the existing three axes.
+    fn multiply_rational(&self, polynomial: &P) -> Result<Self, UncertaintyReason> {
+        Ok(Self {
             retained: self.retained.multiply_rational(polynomial)?,
             candidate: self.candidate.multiply_rational(polynomial)?,
         })
     }
 
-    /// Combine both coefficients in input order, declining if either sum is unavailable.
-    fn linear_combination(terms: &[(&Self, &Real)]) -> Option<Self> {
-        let retained_terms = terms
-            .iter()
-            .map(|(expression, scale)| (&expression.retained, *scale))
-            .collect::<Vec<_>>();
-        let candidate_terms = terms
-            .iter()
-            .map(|(expression, scale)| (&expression.candidate, *scale))
-            .collect::<Vec<_>>();
-        Some(Self {
-            retained: SquareRootExpression::linear_combination(&retained_terms)?,
-            candidate: SquareRootExpression::linear_combination(&candidate_terms)?,
+    /// Combine both parts with identical scalar weights. Failure in either
+    /// part leaves no complete expression.
+    fn linear_combination(terms: &[(&Self, &Real)]) -> Result<Self, UncertaintyReason> {
+        let mut retained = Vec::new();
+        let mut candidate = Vec::new();
+        retained
+            .try_reserve_exact(terms.len())
+            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
+        candidate
+            .try_reserve_exact(terms.len())
+            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
+        for (expression, scale) in terms {
+            retained.push((&expression.retained, *scale));
+            candidate.push((&expression.candidate, *scale));
+        }
+        Ok(Self {
+            retained: SquareRootExpression::linear_combination(&retained)?,
+            candidate: SquareRootExpression::linear_combination(&candidate)?,
         })
     }
 }
@@ -4165,11 +4208,11 @@ struct BezierSelectedRadialCircleChordSystem2 {
     /// Support equations needed again for accepted contacts.
     retained: BezierSelectedRadialCircleChordParameterMapSystem2,
     /// Negative excludes the complementary half. Zero requires a diameter endpoint test.
-    selected_half_plane: BezierSelectedRadialCircleChordNestedExpression2,
+    selected_half_plane: NestedChordExpression<DenseTensorPolynomial>,
     /// Negative places the branch before the finite chord start.
-    point_minus_start: BezierSelectedRadialCircleChordNestedExpression2,
+    point_minus_start: NestedChordExpression<DenseTensorPolynomial>,
     /// Positive places the branch beyond the finite chord end.
-    point_minus_end: BezierSelectedRadialCircleChordNestedExpression2,
+    point_minus_end: NestedChordExpression<DenseTensorPolynomial>,
 }
 
 /// Circle centered at a selected pair contact and cut by a chord in two further fields.
@@ -4184,7 +4227,7 @@ struct BezierSelectedRadialCircleChordParameterMapSystem2 {
     /// Line incidence radicand evaluated after selecting the pair root.
     chord_discriminant: SquareRootExpression<DenseTensorPolynomial>,
     /// Projection onto the initial radial, with both branch choices retained.
-    diameter: BezierSelectedRadialCircleChordNestedExpression2,
+    diameter: NestedChordExpression<DenseTensorPolynomial>,
     /// Radius-squared term scaled for the unit-chart diameter comparison.
     radius_squared_denominator: DenseTensorPolynomial,
     /// Shared homogeneous denominator for the point and center numerators.
@@ -4194,9 +4237,9 @@ struct BezierSelectedRadialCircleChordParameterMapSystem2 {
     /// Vertical center numerator in the same field as the abscissa.
     center_y: SquareRootExpression<DenseTensorPolynomial>,
     /// Horizontal contact numerator including the selected radical term.
-    point_x: BezierSelectedRadialCircleChordNestedExpression2,
+    point_x: NestedChordExpression<DenseTensorPolynomial>,
     /// Vertical contact numerator using the same branch as the abscissa.
-    point_y: BezierSelectedRadialCircleChordNestedExpression2,
+    point_y: NestedChordExpression<DenseTensorPolynomial>,
     /// Selected parameter of the source chord start.
     first_parameter: BezierParameter2,
     /// Selected parameter of the source chord end.
@@ -4247,30 +4290,17 @@ struct BezierAlgebraicCuspSemicircleObliqueChordParameterMapSystem2 {
     cusp_parameter: BezierParameter2,
 }
 
-/// One value `X + branch*Y*sqrt(E)` where `X`, `Y`, and the nonnegative
-/// contact discriminant `E` live in the positive chord-speed extension.
-/// This is the exact tower needed by a procedural retained chord offset:
-/// endpoint fields remain independent, `sqrt(D dot D)` is never materialized,
-/// and the outer branch is the ordinary pair of circle/line contacts.
-#[derive(Clone, Debug)]
-struct BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
-    /// Branch-independent coefficient in the speed extension.
-    retained: SquareRootExpression<TrivariatePolynomial>,
-    /// Coefficient multiplied by the signed square root of the chord discriminant.
-    candidate: SquareRootExpression<TrivariatePolynomial>,
-}
-
 /// Clipping expressions for the procedural offset chord before branch selection.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleRetainedOffsetChordSystem2 {
     /// Support equations needed again for accepted contacts.
     retained: BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2,
     /// Negative excludes the complementary half. Zero requires a diameter endpoint test.
-    selected_half_plane: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    selected_half_plane: NestedChordExpression<TrivariatePolynomial>,
     /// Negative places the branch before the finite chord start.
-    point_minus_start: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    point_minus_start: NestedChordExpression<TrivariatePolynomial>,
     /// Positive places the branch beyond the finite chord end.
-    point_minus_end: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    point_minus_end: NestedChordExpression<TrivariatePolynomial>,
 }
 
 /// Offset line and selected half-circle with speed and contact radicals kept separate.
@@ -4281,7 +4311,7 @@ struct BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2 {
     /// Radicand for the chord cut over the positive speed extension.
     contact_discriminant: SquareRootExpression<TrivariatePolynomial>,
     /// Signed diameter projection distinguishing the two angular endpoints.
-    diameter_side: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    diameter_side: NestedChordExpression<TrivariatePolynomial>,
     /// Oriented tangent inner product in the speed field, common to both cuts.
     tangent_dot: SquareRootExpression<TrivariatePolynomial>,
     /// Radius-squared term scaled for the unit-chart diameter comparison.
@@ -4293,9 +4323,9 @@ struct BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2 {
     /// Vertical center numerator in the same field as the abscissa.
     center_y: TrivariatePolynomial,
     /// Horizontal contact numerator including the selected radical term.
-    point_x: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    point_x: NestedChordExpression<TrivariatePolynomial>,
     /// Vertical contact numerator using the same branch as the abscissa.
-    point_y: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    point_y: NestedChordExpression<TrivariatePolynomial>,
     /// Selected parameter of the source chord start.
     first_parameter: BezierParameter2,
     /// Selected parameter of the source chord end.
@@ -7789,9 +7819,7 @@ fn selected_pair_square_root_expression_third_axis_parameters(
     domain: SelectedThirdAxisDomain2<'_>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
-    let Some(projection) = expression.projection(radicand) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let projection = decided!(Classification::from(expression.projection(radicand)), Ok);
     let projection = decided!(
         trivariate_reduce_parameter_pair_relations(projection, first_parameter, second_parameter),
         Ok
@@ -8699,8 +8727,8 @@ impl BezierDirectPairRadialParallelFastPath2 {
     }
 
     /// Bring the cross term to the dot term’s positive speed scale before signing
-    /// their linear combination. An unrepresentable combination leaves the recursive
-    /// proof available.
+    /// their linear combination. A failed coefficient operation returns its
+    /// reason before any sign decision on the selected source.
     fn tangent_cross_dot_source_sign(
         &self,
         target_parameter: &BezierParameter2,
@@ -8708,22 +8736,23 @@ impl BezierDirectPairRadialParallelFastPath2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        let Some(expression) = (|| {
-            Some(TwoSquareRootExpression {
-                product: TrivariatePolynomial::linear_combination(&[
-                    (&self.tangent_cross_source.radical, cross_scale),
-                    (&self.tangent_dot_source.product, dot_scale),
-                ])?,
-                first: self.tangent_dot_source.first.scale(dot_scale)?,
-                second: TrivariatePolynomial::linear_combination(&[
-                    (&self.tangent_cross_source.rational, cross_scale),
-                    (&self.tangent_dot_source.second, dot_scale),
-                ])?,
-                rational: self.tangent_dot_source.rational.scale(dot_scale)?,
-            })
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let expression = decided!(
+            Classification::from((|| {
+                Ok(TwoSquareRootExpression {
+                    product: TrivariatePolynomial::linear_combination(&[
+                        (&self.tangent_cross_source.radical, cross_scale),
+                        (&self.tangent_dot_source.product, dot_scale),
+                    ])?,
+                    first: self.tangent_dot_source.first.scale(dot_scale)?,
+                    second: TrivariatePolynomial::linear_combination(&[
+                        (&self.tangent_cross_source.rational, cross_scale),
+                        (&self.tangent_dot_source.second, dot_scale),
+                    ])?,
+                    rational: self.tangent_dot_source.rational.scale(dot_scale)?,
+                })
+            })()),
+            Ok
+        );
         self.expression_sign(&expression, target_parameter, policy)
     }
 
@@ -8736,13 +8765,14 @@ impl BezierDirectPairRadialParallelFastPath2 {
         radial_coefficient: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        let Some(expression) = self.diameter.scale(denominator).and_then(|diameter| {
-            self.radius_squared_denominator
-                .scale(radial_coefficient)
-                .and_then(|radius| diameter.subtract(&radius))
-        }) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let expression = decided!(
+            Classification::from(self.diameter.scale(denominator).and_then(|diameter| {
+                self.radius_squared_denominator
+                    .scale(radial_coefficient)
+                    .and_then(|radius| diameter.subtract(&radius))
+            })),
+            Ok
+        );
         self.expression_sign(&expression, target_parameter, policy)
     }
 }
@@ -9313,13 +9343,14 @@ fn chord_normal_dense_expression_parameters(
     domain: SelectedThirdAxisDomain2<'_>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
-    let Some(projection) = expression.projection(
-        &map.first_speed_squared,
-        &map.second_speed_squared,
-        &map.source_representations,
-    ) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let projection = decided!(
+        Classification::from(expression.projection(
+            &map.first_speed_squared,
+            &map.second_speed_squared,
+            &map.source_representations,
+        )),
+        Ok
+    );
     let candidates = match selected_dense_last_axis_parameters(
         &projection,
         &map.source_representations,
@@ -9467,7 +9498,7 @@ fn selected_radial_chord_pair_expression_sign(
 /// Report an exhausted tensor product separately from unsupported arithmetic.
 fn selected_radial_chord_nested_expression_sign(
     system: &BezierSelectedRadialCircleChordParameterMapSystem2,
-    expression: &BezierSelectedRadialCircleChordNestedExpression2,
+    expression: &NestedChordExpression<DenseTensorPolynomial>,
     branch: i8,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
@@ -9500,24 +9531,26 @@ fn selected_radial_chord_nested_expression_sign(
         }
         _ => {}
     }
-    let Some(magnitude) = expression
-        .retained
-        .square(&system.pair_discriminant)
-        .and_then(|retained_squared| {
+    let magnitude = decided!(
+        Classification::from(
             expression
-                .candidate
+                .retained
                 .square(&system.pair_discriminant)
-                .and_then(|candidate_squared| {
-                    candidate_squared
-                        .multiply(&system.chord_discriminant, &system.pair_discriminant)
-                        .and_then(|candidate_term| retained_squared.subtract(&candidate_term))
+                .and_then(|retained_squared| {
+                    expression
+                        .candidate
+                        .square(&system.pair_discriminant)
+                        .and_then(|candidate_squared| {
+                            candidate_squared
+                                .multiply(&system.chord_discriminant, &system.pair_discriminant)
+                                .and_then(|candidate_term| {
+                                    retained_squared.subtract(&candidate_term)
+                                })
+                        })
                 })
-        })
-    else {
-        return Ok(crate::policy::classification_after_work(
-            Classification::Uncertain(UncertaintyReason::Unsupported),
-        ));
-    };
+        ),
+        Ok
+    );
     Ok(
         match selected_radial_chord_pair_expression_sign(system, &magnitude, policy)? {
             Classification::Decided(RealSign::Positive) => Classification::Decided(retained),
@@ -9552,7 +9585,7 @@ fn retained_offset_chord_speed_expression_sign(
 /// term. Opposing signs require a squared-magnitude comparison.
 fn retained_offset_chord_nested_expression_sign(
     system: &BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2,
-    expression: &BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    expression: &NestedChordExpression<TrivariatePolynomial>,
     branch: i8,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
@@ -9581,11 +9614,9 @@ fn retained_offset_chord_nested_expression_sign(
         }
         _ => {}
     }
-    let Some(magnitude) =
-        expression
-            .retained
-            .square(&system.speed_squared)
-            .and_then(|retained_squared| {
+    let magnitude = decided!(
+        Classification::from(expression.retained.square(&system.speed_squared).and_then(
+            |retained_squared| {
                 expression
                     .candidate
                     .square(&system.speed_squared)
@@ -9594,10 +9625,10 @@ fn retained_offset_chord_nested_expression_sign(
                             .multiply(&system.contact_discriminant, &system.speed_squared)
                             .and_then(|candidate_term| retained_squared.subtract(&candidate_term))
                     })
-            })
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+            }
+        )),
+        Ok
+    );
     Ok(
         match retained_offset_chord_speed_expression_sign(system, &magnitude, policy)? {
             Classification::Decided(RealSign::Positive) => Classification::Decided(retained),
@@ -9649,11 +9680,15 @@ fn algebraic_point_oriented_line_side_distinct_fields(
         &bivariate_outer_product(start_denominator, point_y)?,
         &bivariate_outer_product(start_y, point_denominator)?,
     );
-    let Some(determinant) =
-        TrivariatePolynomial::ab_ac_determinant(&line_x, &point_delta_y, &line_y, &point_delta_x)
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let determinant = decided!(
+        Classification::from(TrivariatePolynomial::ab_ac_determinant(
+            &line_x,
+            &point_delta_y,
+            &line_y,
+            &point_delta_x
+        )),
+        Ok
+    );
     let denominator_sign = product_sign(end.denominator_sign(), point.denominator_sign());
     Ok(trivariate_parameter_triple_sign_by_refinement(
         &determinant,
@@ -12210,35 +12245,39 @@ fn represented_chord_direction_tensor(
     });
     let trailing = coordinates.collect::<Vec<_>>();
     let reduce = |polynomial| dense_reduce_selected_root_relations(polynomial, &sources);
-    let Some((mut dx, mut dy)) = end_x
-        .subtract(&start_x)
-        .and_then(reduce)
-        .zip(end_y.subtract(&start_y).and_then(reduce))
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
-    if !Arc::ptr_eq(&support.data, &chord.data) && chord.retained_support_orientation_is_reversed()
-    {
-        let Some((reversed_x, reversed_y)) = dx
-            .scale(&Real::from(-1_i8))
-            .and_then(reduce)
-            .zip(dy.scale(&Real::from(-1_i8)).and_then(reduce))
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        dx = reversed_x;
-        dy = reversed_y;
-    }
-    let Some(speed_squared) = dx
-        .multiply(&dx)
-        .and_then(|square_x| {
-            dy.multiply(&dy)
-                .and_then(|square_y| square_x.add(&square_y))
-        })
-        .and_then(reduce)
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let direction = (|| {
+        let mut dx = reduce(
+            end_x
+                .subtract(&start_x)
+                .ok_or_else(dense_operation_failure)?,
+        )?;
+        let mut dy = reduce(
+            end_y
+                .subtract(&start_y)
+                .ok_or_else(dense_operation_failure)?,
+        )?;
+        if !Arc::ptr_eq(&support.data, &chord.data)
+            && chord.retained_support_orientation_is_reversed()
+        {
+            dx = reduce(
+                dx.scale(&Real::from(-1_i8))
+                    .ok_or_else(dense_operation_failure)?,
+            )?;
+            dy = reduce(
+                dy.scale(&Real::from(-1_i8))
+                    .ok_or_else(dense_operation_failure)?,
+            )?;
+        }
+        let squared = dx
+            .multiply(&dx)
+            .and_then(|square_x| {
+                dy.multiply(&dy)
+                    .and_then(|square_y| square_x.add(&square_y))
+            })
+            .ok_or_else(dense_operation_failure)?;
+        Ok(([dx, dy], reduce(squared)?))
+    })();
+    let ([dx, dy], speed_squared) = decided!(Classification::from(direction), Ok);
     Ok(Classification::Decided(
         BezierRepresentedChordDirectionTensor2 {
             sources,
@@ -12572,67 +12611,73 @@ fn represented_chord_normal_line_angular_system(
     let [start_x, start_y, end_x, end_y, center_x, center_y]: [DenseTensorPolynomial; 6] = trailing
         .try_into()
         .expect("a chord-normal angular tensor retains its line and center coordinates");
-    let reduce = |polynomial| dense_reduce_selected_root_relations(polynomial, &sources);
-    let Some((
+
+    let (
         mut target_direction,
         mut direction_squared,
         mut radial_retained,
         mut discriminant,
         mut one,
-    )) = (|| {
-        let dx = reduce(end_x.subtract(&start_x)?)?;
-        let dy = reduce(end_y.subtract(&start_y)?)?;
-        let vx = reduce(start_x.subtract(&center_x)?)?;
-        let vy = reduce(start_y.subtract(&center_y)?)?;
-        let direction_squared = reduce(dx.multiply(&dx)?.add(&dy.multiply(&dy)?)?)?;
-        let projection = reduce(vx.multiply(&dx)?.add(&vy.multiply(&dy)?)?)?;
-        let radius_squared = signed_radius * signed_radius;
-        let rank = sources.len() + 1;
-        let radius_squared = DenseTensorPolynomial::from_axis_polynomial(
-            rank,
-            0,
-            std::slice::from_ref(&radius_squared),
-        )?;
-        let radial_residual = reduce(
-            vx.multiply(&vx)?
-                .add(&vy.multiply(&vy)?)?
-                .subtract(&radius_squared)?,
-        )?;
-        let discriminant = reduce(
-            projection
-                .multiply(&projection)?
-                .subtract(&direction_squared.multiply(&radial_residual)?)?,
-        )?;
-        let point_retained_x = reduce(
-            start_x
-                .multiply(&direction_squared)?
-                .subtract(&dx.multiply(&projection)?)?,
-        )?;
-        let point_retained_y = reduce(
-            start_y
-                .multiply(&direction_squared)?
-                .subtract(&dy.multiply(&projection)?)?,
-        )?;
-        let radial_retained_x =
-            reduce(point_retained_x.subtract(&center_x.multiply(&direction_squared)?)?)?;
-        let radial_retained_y =
-            reduce(point_retained_y.subtract(&center_y.multiply(&direction_squared)?)?)?;
-        let one = DenseTensorPolynomial::from_axis_polynomial(
-            rank,
-            0,
-            std::slice::from_ref(&Real::one()),
-        )?;
-        Some((
-            [dx, dy],
-            direction_squared,
-            [radial_retained_x, radial_retained_y],
-            discriminant,
-            one,
-        ))
-    })()
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    ) = decided!(
+        Classification::from((|| {
+            let dx = reduce_aligned_output(&sources, || end_x.subtract(&start_x))?;
+            let dy = reduce_aligned_output(&sources, || end_y.subtract(&start_y))?;
+            let vx = reduce_aligned_output(&sources, || start_x.subtract(&center_x))?;
+            let vy = reduce_aligned_output(&sources, || start_y.subtract(&center_y))?;
+            let direction_squared =
+                reduce_aligned_output(&sources, || dx.multiply(&dx)?.add(&dy.multiply(&dy)?))?;
+            let projection =
+                reduce_aligned_output(&sources, || vx.multiply(&dx)?.add(&vy.multiply(&dy)?))?;
+            let radius_squared = signed_radius * signed_radius;
+            let rank = sources.len() + 1;
+            let radius_squared = DenseTensorPolynomial::from_axis_polynomial(
+                rank,
+                0,
+                std::slice::from_ref(&radius_squared),
+            )
+            .ok_or_else(dense_operation_failure)?;
+            let radial_residual = reduce_aligned_output(&sources, || {
+                vx.multiply(&vx)?
+                    .add(&vy.multiply(&vy)?)?
+                    .subtract(&radius_squared)
+            })?;
+            let discriminant = reduce_aligned_output(&sources, || {
+                projection
+                    .multiply(&projection)?
+                    .subtract(&direction_squared.multiply(&radial_residual)?)
+            })?;
+            let point_retained_x = reduce_aligned_output(&sources, || {
+                start_x
+                    .multiply(&direction_squared)?
+                    .subtract(&dx.multiply(&projection)?)
+            })?;
+            let point_retained_y = reduce_aligned_output(&sources, || {
+                start_y
+                    .multiply(&direction_squared)?
+                    .subtract(&dy.multiply(&projection)?)
+            })?;
+            let radial_retained_x = reduce_aligned_output(&sources, || {
+                point_retained_x.subtract(&center_x.multiply(&direction_squared)?)
+            })?;
+            let radial_retained_y = reduce_aligned_output(&sources, || {
+                point_retained_y.subtract(&center_y.multiply(&direction_squared)?)
+            })?;
+            let one = DenseTensorPolynomial::from_axis_polynomial(
+                rank,
+                0,
+                std::slice::from_ref(&Real::one()),
+            )
+            .ok_or_else(dense_operation_failure)?;
+            Ok((
+                [dx, dy],
+                direction_squared,
+                [radial_retained_x, radial_retained_y],
+                discriminant,
+                one,
+            ))
+        })()),
+        Ok
+    );
     let tensors = anchor_direction
         .iter_mut()
         .chain(&mut target_direction)
@@ -12656,35 +12701,34 @@ fn represented_chord_normal_line_angular_system(
         unreachable!("a represented chord-normal angular field begins at its dense base")
     };
     let rational = |polynomial| {
-        TwoSquareRootExpression::from_rational(polynomial).and_then(|expression| {
-            RecursiveQuadraticValue::from_base(base.clone(), expression).ok()
-        })
+        TwoSquareRootExpression::from_rational(polynomial)
+            .and_then(|expression| RecursiveQuadraticValue::from_base(base.clone(), expression))
     };
-    let Some((
+    let (
         anchor_direction,
         target_direction,
         direction_squared,
         radial_retained,
         discriminant,
         anchor_speed,
-    )) = (|| {
-        let [anchor_x, anchor_y] = anchor_direction;
-        let [target_x, target_y] = target_direction;
-        let [radial_x, radial_y] = radial_retained;
-        Some((
-            [rational(anchor_x)?, rational(anchor_y)?],
-            [rational(target_x)?, rational(target_y)?],
-            rational(direction_squared)?,
-            [rational(radial_x)?, rational(radial_y)?],
-            rational(discriminant)?,
-            TwoSquareRootExpression::from_first_radical(one).and_then(|expression| {
-                RecursiveQuadraticValue::from_base(base.clone(), expression).ok()
-            })?,
-        ))
-    })()
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    ) = decided!(
+        Classification::from((|| {
+            let [anchor_x, anchor_y] = anchor_direction;
+            let [target_x, target_y] = target_direction;
+            let [radial_x, radial_y] = radial_retained;
+            Ok((
+                [rational(anchor_x)?, rational(anchor_y)?],
+                [rational(target_x)?, rational(target_y)?],
+                rational(direction_squared)?,
+                [rational(radial_x)?, rational(radial_y)?],
+                rational(discriminant)?,
+                TwoSquareRootExpression::from_first_radical(one).and_then(|expression| {
+                    RecursiveQuadraticValue::from_base(base.clone(), expression)
+                })?,
+            ))
+        })()),
+        Ok
+    );
     Ok(Classification::Decided(
         BezierRepresentedChordNormalLineAngularSystem2 {
             field,
@@ -16126,7 +16170,10 @@ fn represented_point_evidence_oriented_side(
     })() else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
-    let cross = dense_reduce_selected_root_relations(cross.clone(), &sources).unwrap_or(cross);
+    let cross = decided!(
+        Classification::from(dense_reduce_selected_root_relations(cross, &sources)),
+        Ok
+    );
     let cross = decided!(represented_dense_value_refined(&cross, &sources), Ok);
     Ok(match represented_policy_sign(&cross, policy) {
         Classification::Decided(sign) => Classification::Decided(match sign {
@@ -16608,15 +16655,17 @@ fn algebraic_cusp_trivariate_square_root_components_sign_internal(
             if rational == radical {
                 return Ok(Classification::Decided(rational));
             }
-            let Some(radical_squared) = radical_term.multiply(radical_term) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let Some(magnitude) = TrivariatePolynomial::sum_products(&[
-                (rational_term, rational_term, false),
-                (&radical_squared, radicand, true),
-            ]) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let radical_squared = decided!(
+                Classification::from(radical_term.multiply(radical_term)),
+                Ok
+            );
+            let magnitude = decided!(
+                Classification::from(TrivariatePolynomial::sum_products(&[
+                    (rational_term, rational_term, false),
+                    (&radical_squared, radicand, true),
+                ])),
+                Ok
+            );
             if let Some(sign) = decided!(
                 trivariate_parameter_triple_bounded_box_sign(
                     &magnitude,
@@ -16799,15 +16848,17 @@ fn algebraic_cusp_trivariate_square_root_components_sign_internal(
             }
         }
     }
-    let Some(radical_squared) = radical_term.multiply(radical_term) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
-    let Some(magnitude) = TrivariatePolynomial::sum_products(&[
-        (rational_term, rational_term, false),
-        (&radical_squared, radicand, true),
-    ]) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let radical_squared = decided!(
+        Classification::from(radical_term.multiply(radical_term)),
+        Ok
+    );
+    let magnitude = decided!(
+        Classification::from(TrivariatePolynomial::sum_products(&[
+            (rational_term, rational_term, false),
+            (&radical_squared, radicand, true),
+        ])),
+        Ok
+    );
     let strict = policy.strict_counterpart();
     let strict_magnitude = trivariate_parameter_triple_sign_by_refinement(
         &magnitude,
@@ -16938,10 +16989,12 @@ fn algebraic_cusp_trivariate_two_square_root_sum_sign_internal(
         let norm = if let Some(norm) = candidate_norm {
             norm
         } else {
-            let Some(norm) = expression.second_norm(pair_discriminant, candidate_speed_squared)
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let norm = decided!(
+                Classification::from(
+                    expression.second_norm(pair_discriminant, candidate_speed_squared)
+                ),
+                Ok
+            );
             owned_norm = norm;
             &owned_norm
         };
@@ -16989,9 +17042,10 @@ fn algebraic_cusp_trivariate_two_square_root_sum_sign_internal(
         _ => {}
     }
 
-    let Some(norm) = expression.second_norm(pair_discriminant, candidate_speed_squared) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let norm = decided!(
+        Classification::from(expression.second_norm(pair_discriminant, candidate_speed_squared)),
+        Ok
+    );
     let magnitude = if let Some(projected_incidence) = projected_incidence {
         algebraic_cusp_projected_trivariate_square_root_sum_sign(
             &norm,

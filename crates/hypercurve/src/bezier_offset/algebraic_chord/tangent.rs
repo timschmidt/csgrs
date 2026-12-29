@@ -1529,34 +1529,42 @@ impl BezierAlgebraicChord2 {
         ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        let Some(tangent_x) =
-            TrivariatePolynomial::from_axis_polynomial_or_zero(&differential.tangent_x, 2)
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(tangent_y) =
-            TrivariatePolynomial::from_axis_polynomial_or_zero(&differential.tangent_y, 2)
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(cross) = TrivariatePolynomial::sum_products(&[
-            (&line_x, &tangent_y, false),
-            (&line_y, &tangent_x, true),
-        ]) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(dot) = TrivariatePolynomial::sum_products(&[
-            (&line_x, &tangent_x, false),
-            (&line_y, &tangent_y, false),
-        ]) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(relation) = cross
-            .scale(cross_scale)
-            .and_then(|cross| dot.scale(dot_scale).and_then(|dot| cross.add(&dot)))
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let tangent_x = decided!(
+            Classification::from(TrivariatePolynomial::from_axis_polynomial_or_zero(
+                &differential.tangent_x,
+                2
+            )),
+            Ok
+        );
+        let tangent_y = decided!(
+            Classification::from(TrivariatePolynomial::from_axis_polynomial_or_zero(
+                &differential.tangent_y,
+                2
+            )),
+            Ok
+        );
+        let cross = decided!(
+            Classification::from(TrivariatePolynomial::sum_products(&[
+                (&line_x, &tangent_y, false),
+                (&line_y, &tangent_x, true),
+            ])),
+            Ok
+        );
+        let dot = decided!(
+            Classification::from(TrivariatePolynomial::sum_products(&[
+                (&line_x, &tangent_x, false),
+                (&line_y, &tangent_y, false),
+            ])),
+            Ok
+        );
+        let relation = decided!(
+            Classification::from(
+                cross
+                    .scale(cross_scale)
+                    .and_then(|cross| dot.scale(dot_scale).and_then(|dot| cross.add(&dot)))
+            ),
+            Ok
+        );
         let relation = decided!(
             trivariate_reduce_parameter_pair_relations(
                 relation,

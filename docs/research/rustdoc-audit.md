@@ -66254,6 +66254,135 @@ Local evidence branch `rustdoc-trivariate-images-20261229` at
 `2795d85352f0c0205f549d460d584b63d76f4f12` retains `docs/evidence/2026-12-29-trivariate-images`
 (133 files, 762,888 bytes, digest `cccec89dc3072f72dff0ff5560a50e703f9d7e58c4240f382b0b2d61e1839c52`).
 
+## Tensor lifts and radical arithmetic (29 December 2026)
+
+At `709397ab21f46e1593f2f06f5b89cc218ba811aa`, checked the
+Hypersolve coefficient kernels and their Hypercurve consumers against
+P4, P6, P8–P11, P18–P20 and P35–P37. The domain here is finite
+three-axis power grids, dense coefficients on aligned selected axes,
+one or two formal square roots and the corresponding circle and
+chord systems. See the [caller changes](../MIGRATIONS.md#tensor-lifts-and-radical-arithmetic-2026-12-29)
+and [cost record](feature-tradeoffs.md#tensor-lifts-and-radical-arithmetic-29-december-2026).
+
+### Denial, cancellation and retry
+
+- For (−2+4t¹²,0), the parent returned `None` for a denied
+  13-entry lift or 25-entry square row and supplied both tensors
+  after cancellation. In the selected radial circle query the
+  refusals gave `Unsupported` under both policies. The new
+  `trivariate_lift_and_product_refusal` checks ragged padding,
+  bivariate embedding, a cancelling determinant with nominal
+  extents and every coefficient of 4−16t¹²+16t²⁴. Stopped work
+  must also block scale, addition and weighted summation.
+- In `radial_target_lift_and_square_retry` the circle comes from
+  two independent selected quadratic sources. Count the matching
+  allocations in the completed prefix before refusing each target
+  row. Require `StorageUnavailable` and retry against the same
+  sources. Check the chosen branch, both incidence components
+  and the projection by substituting t¹² into the degree-one case,
+  including each intervening zero. The respective rational product
+  counts stay at 3,029 and 76,784. In separate warm runs each of
+  the four complete traces and all 13 tensors per case matched.
+- The original dense weighted sum and signed product aborted
+  in separate processes on a refused 104-byte extent row.
+  `dense_radical_batch_extents` exercises both checked reservations
+  at rank 13. A coefficient limit must still give
+  `BudgetExhausted` with a growth receipt. Check the weighted
+  coefficients and square independently on retry.
+  `radical_weight_rows_refusal` denies each list of weighted
+  references. `output_relation_refusal` reduces (1+x²)t to 3t
+  modulo x²−2 after a refused row and checks cancellation with
+  no sources.
+
+Keep the first arithmetic reason at typed boundaries, including
+native speed validation, chord coordinates, tangent projections
+and free-output reductions. The shared nested expression keeps
+the speed or pair root inside the signed contact radical.
+Conjugate zeros remain candidates pending selected-sheet replay.
+The inherent dense operations still have optional results. A
+failed aligned dense operation can be classified by the work
+scope only after its shape and inputs have been checked.
+
+### Whole-file review
+
+Reviewed 2,167 lines across five files. Paths, lengths and hashes
+are in `whole-files.txt`. Other files received affected-path review.
+
+- `crates/hypersolve/src/classification.rs` preserves reasons on
+  conversion and early return. Pairing completed outcomes gives
+  precedence to work, storage and unsupported input in that order.
+  The ordering projection requires approximate terminals disabled.
+- `crates/hypersolve/src/radical_expression.rs` separates checked
+  copies from arithmetic. Followed the mixed terms in multiplication
+  and squaring, the second norm and the final source reductions.
+  Omitting an absent generator avoids a redundant square. A
+  vanishing radicand factor cannot simply be divided out.
+- `crates/hypersolve/src/tensor_support.rs` packs the output power
+  fastest. Repeated embedding indices add exponents and accumulate
+  coefficients. A missing power yields a zero grid whereas a
+  scalar has no last axis. Tuple and output reductions share strict
+  division and check work even on identity paths.
+- `crates/hypersolve/src/selected_polynomial_field/definition/replay.rs`
+  uses only the admitted prefix. Rechecked native isolators,
+  nonnegative speed squares, positive extension radicands, shared
+  field authority and the original denominators. Even unused nodes
+  precede output publication. Negative denominators still depend
+  on optional native scaling.
+- `crates/hypercurve/src/bezier_offset/conversion_tests/chord_tangents.rs`
+  checks the two secant contacts, reversal, cancellation and
+  neighboring signs, double roots, coefficient limits, refused
+  endpoint queries, radial adjacency and qualification from either
+  operand.
+
+### Qualification
+
+Hypersolve passed 1,485 all-feature debug, 1,450 default debug and
+1,485 all-feature release cases including doctests across 22 test
+targets and documentation. Hypercurve passed 233 all-feature debug,
+232 default debug and 233 all-feature release selections plus 42
+doctest runs. The extra all-feature case checks projection dispatch.
+Ran the sole ignored driver separately in release. The independently
+selected oblique chord cap retained one loop after the first bevel
+offset. The second produced eight fragments both directly and from
+the prebuilt first result. These counts check completion only.
+Matched discovery with expansions for five solver targets and
+3,585 all-feature and 3,483 default curve tests.
+
+Both crates passed all-feature all-target Clippy and default and
+all-feature public and private Rustdoc with warnings denied.
+Checked fields, links, derived members and 36 rendered pages.
+The crate-specific checks passed for solver public exports and
+curve private pages in both configurations, plus all-feature
+curve exports, test helpers and expanded registrations.
+Hidden inventories required annotations for 137 compiler
+`Eq::assert_fields_are_eq` methods each in default and dispatch
+and 145 with all features. Verified the generated pages and anchors.
+Formatting passed. Resolved 104,427 parsed declarations as 102,606
+literal docs, 1,818 inner module docs and three README inclusions.
+Checked 1,265 local declarations and 115 integration digests.
+Refreshed 89 locations among 4,931 local interval candidates.
+Other configurations and manual reviews remain open. Full CI
+was waived.
+
+A separate scratch observation on 3−2t+t² with no source axes
+(`nextprobe.sh`) found that the single-component recursive
+projection still returned a tensor after cancellation. The
+enclosing scope rejected the result. A refused three-scalar
+packing row returned `None`. Both ordinary retries preserved
+the coefficients and field. The Hypercurve crossing path in
+`recursive_projective_polynomial_parameters_with_crossing`
+maps projection absence to `Unsupported`. This remains open.
+
+The new failures belong to this stack. Checked the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) against
+the saved `e9b4e4af` evidence, including all 20 serial IDs,
+40 failed assertions, four controls and the separate R7 probes.
+No upstream rerun or new upstream finding.
+
+Local evidence branch `rustdoc-tensor-lifts-20261229` at
+`e72fa84d05718becd48fb7a8289871e2b2910842` retains `docs/evidence/2026-12-29-tensor-lifts`
+(133 files, 702,875 bytes, digest `a41afc067a4effc66869d6a55e65e9f5a7017d9d948dbca8c74d1ae32ced4043`).
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66997,16 +67126,15 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-After [trivariate reductions and binary images](#trivariate-reductions-and-binary-images-29-december-2026),
-promote the degree-12 circle target probe into denial and retry
-tests. Preserve storage and work failures through trivariate lifts,
-ragged normalization, signed products and radial construction.
-Follow the rational and parallel callers before recursive fallback.
-Audit recursive rational imports, lifts, equivalence and extension
-candidates for loss of arithmetic reasons.
-In `dense_reduce_selected_root_relations`, retain the reason when
-the final axis stays free. Follow radical expressions and recursive
-quadratic fields separately from the selected tuple.
+After [tensor lifts and radical arithmetic](#tensor-lifts-and-radical-arithmetic-29-december-2026),
+turn the 3−2t+t² projection observation into refusal, cancellation
+and retry checks. Carry the failure through recursive constants, rational imports,
+arithmetic and `recursive_quadratic_polynomial_projection`. These
+optional paths can still lose the reason, including when replay
+normalizes a negative denominator. Check lifts, equivalence and
+extension candidates. Follow dense construction before
+`reduce_aligned_output`, inherent dense arithmetic, copies of
+retained centers and scalar payload allocation separately.
 Investigate the earlier downstream slowdown in
 the six extruded L cuts. Profile the [dense enclosure slowdown](#dense-enclosure-failures-28-december-2026)
 under both policies.

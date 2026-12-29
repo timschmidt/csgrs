@@ -214,7 +214,7 @@ fn chord_magnitude_limit() {
         )
         .unwrap()
     };
-    let expression = BezierSelectedRadialCircleChordNestedExpression2 {
+    let expression = NestedChordExpression {
         retained: constant(-(1_i64 << 40)),
         candidate: constant(1),
     };

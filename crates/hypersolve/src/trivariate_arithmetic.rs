@@ -50,15 +50,42 @@ pub fn zero_trivariate_coefficients(
     Ok(coefficients)
 }
 
+/// Extend each owned plane to the largest row and column counts before
+/// normalization or division. Missing rows get independent zeros. The
+/// caller discards the entire tensor if any reservation fails.
+fn pad_trivariate_rows(
+    coefficients: &mut [Vec<Vec<Real>>],
+    second_count: usize,
+    third_count: usize,
+) -> Result<(), TryReserveError> {
+    for rows in coefficients {
+        rows.try_reserve(second_count.saturating_sub(rows.len()))?;
+        while rows.len() < second_count {
+            let mut row = reserved_row(third_count)?;
+            row.resize_with(third_count, Real::zero);
+            rows.push(row);
+        }
+        for row in rows {
+            row.try_reserve(third_count.saturating_sub(row.len()))?;
+            row.resize(third_count, Real::zero());
+        }
+    }
+
+    Ok(())
+}
+
 impl TrivariatePolynomial {
     /// Forms `positive_ab * positive_ac - negative_ab * negative_ac`, where each `ab`
     /// factor is bivariate in the first two axes and each `ac` factor in the first and third.
+    /// Retain the nominal product extents, even for a vanishing determinant.
+    /// Refused grid storage and stopped work preclude publication.
     pub fn ab_ac_determinant(
         positive_ab: &BivariatePolynomial,
         positive_ac: &BivariatePolynomial,
         negative_ab: &BivariatePolynomial,
         negative_ac: &BivariatePolynomial,
-    ) -> Option<Self> {
+    ) -> Result<Self, UncertaintyReason> {
+        check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
         let a_count = [(positive_ab, positive_ac), (negative_ab, negative_ac)]
             .into_iter()
             .map(|(ab, ac)| {
@@ -83,7 +110,8 @@ impl TrivariatePolynomial {
             .map(Vec::len)
             .max()
             .unwrap_or(0);
-        let mut coefficients = zero_trivariate_coefficients([a_count, b_count, c_count]).ok()?;
+        let mut coefficients = zero_trivariate_coefficients([a_count, b_count, c_count])
+            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
         for (ab, ac, sign) in [
             (positive_ab, positive_ac, 1_i8),
             (negative_ab, negative_ac, -1_i8),
@@ -100,7 +128,8 @@ impl TrivariatePolynomial {
                 }
             }
         }
-        Some(Self { coefficients })
+        check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+        Ok(Self { coefficients })
     }
 
     /// Returns the rectangular tensor extents `(first, second, third)`.
@@ -118,13 +147,21 @@ impl TrivariatePolynomial {
     }
 
     /// Lifts a nonempty univariate polynomial onto one axis (`0`, `1` or `2`).
-    pub fn from_axis_polynomial(coefficients: &[Real], axis: usize) -> Option<Self> {
+    /// Invalid axes and empty input give `Unsupported`. Refused tensor
+    /// buffers give `StorageUnavailable` and stopped work gives
+    /// `BudgetExhausted`. Scalar payloads may allocate separately.
+    pub fn from_axis_polynomial(
+        coefficients: &[Real],
+        axis: usize,
+    ) -> Result<Self, UncertaintyReason> {
+        check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
         if axis > 2 || coefficients.is_empty() {
-            return None;
+            return Err(UncertaintyReason::Unsupported);
         }
         let dimensions: [usize; 3] =
             std::array::from_fn(|index| if index == axis { coefficients.len() } else { 1 });
-        let mut tensor = zero_trivariate_coefficients(dimensions).ok()?;
+        let mut tensor = zero_trivariate_coefficients(dimensions)
+            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
         for (power, coefficient) in coefficients.iter().enumerate() {
             let mut index = [0; 3];
             index[axis] = power;
@@ -135,7 +172,11 @@ impl TrivariatePolynomial {
 
     /// Lifts a univariate polynomial while preserving the conventional empty
     /// coefficient vector as the exact zero polynomial.
-    pub fn from_axis_polynomial_or_zero(coefficients: &[Real], axis: usize) -> Option<Self> {
+    /// Otherwise has the same domain and failures as [the nonempty lift](Self::from_axis_polynomial).
+    pub fn from_axis_polynomial_or_zero(
+        coefficients: &[Real],
+        axis: usize,
+    ) -> Result<Self, UncertaintyReason> {
         if coefficients.is_empty() {
             Self::from_axis_polynomial(&[Real::zero()], axis)
         } else {
@@ -144,9 +185,13 @@ impl TrivariatePolynomial {
     }
 
     /// Builds a rectangular tensor, padding ragged rows with zeros and trimming
-    /// trailing structurally zero planes, rows and columns. Returns `None` for an
-    /// empty tensor or on allocation overflow.
-    pub fn from_coefficients(mut coefficients: Vec<Vec<Vec<Real>>>) -> Option<Self> {
+    /// trailing structurally zero planes, rows and columns. Missing extents
+    /// give `Unsupported`. Refused padding or unrepresentable storage gives
+    /// `StorageUnavailable`. Stopped work precludes publication.
+    pub fn from_coefficients(
+        mut coefficients: Vec<Vec<Vec<Real>>>,
+    ) -> Result<Self, UncertaintyReason> {
+        check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
         let mut second_count = coefficients.iter().map(Vec::len).max().unwrap_or(0);
         let mut third_count = coefficients
             .iter()
@@ -155,23 +200,10 @@ impl TrivariatePolynomial {
             .max()
             .unwrap_or(0);
         if coefficients.is_empty() || second_count == 0 || third_count == 0 {
-            return None;
+            return Err(UncertaintyReason::Unsupported);
         }
-        for rows in &mut coefficients {
-            rows.try_reserve(second_count.saturating_sub(rows.len()))
-                .ok()?;
-            while rows.len() < second_count {
-                let mut row = Vec::new();
-                row.try_reserve_exact(third_count).ok()?;
-                row.resize_with(third_count, Real::zero);
-                rows.push(row);
-            }
-            for row in rows.iter_mut() {
-                row.try_reserve(third_count.saturating_sub(row.len()))
-                    .ok()?;
-                row.resize(third_count, Real::zero());
-            }
-        }
+        pad_trivariate_rows(&mut coefficients, second_count, third_count)
+            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
         while coefficients.len() > 1
             && coefficients.last().is_some_and(|rows| {
                 rows.iter()
@@ -206,9 +238,11 @@ impl TrivariatePolynomial {
         }
         coefficients
             .len()
-            .checked_mul(second_count)?
-            .checked_mul(third_count)?;
-        Some(Self { coefficients })
+            .checked_mul(second_count)
+            .and_then(|count| count.checked_mul(third_count))
+            .ok_or(UncertaintyReason::StorageUnavailable)?;
+        check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+        Ok(Self { coefficients })
     }
 
     /// Returns one stored coefficient, if present.
@@ -219,18 +253,21 @@ impl TrivariatePolynomial {
             .and_then(|row| row.get(third))
     }
 
-    /// Returns the exact sum.
-    pub fn add(&self, other: &Self) -> Option<Self> {
+    /// Add in common extents with the failure semantics of [Self::combine].
+    pub fn add(&self, other: &Self) -> Result<Self, UncertaintyReason> {
         self.combine(other, false)
     }
 
-    /// Returns the exact difference.
-    pub fn subtract(&self, other: &Self) -> Option<Self> {
+    /// Subtract in common extents with the failure semantics of [Self::combine].
+    pub fn subtract(&self, other: &Self) -> Result<Self, UncertaintyReason> {
         self.combine(other, true)
     }
 
     /// Returns the exact sum, or difference when `subtract` is set.
-    pub fn combine(&self, other: &Self, subtract: bool) -> Option<Self> {
+    /// Missing output extents, refused storage and stopped work are
+    /// distinguished as in [coefficient normalization](Self::from_coefficients).
+    pub fn combine(&self, other: &Self, subtract: bool) -> Result<Self, UncertaintyReason> {
+        check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
         let first = self.dimensions();
         let second = other.dimensions();
         let dimensions = (
@@ -239,7 +276,8 @@ impl TrivariatePolynomial {
             first.2.max(second.2),
         );
         let mut coefficients =
-            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2]).ok()?;
+            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2])
+                .map_err(|_| UncertaintyReason::StorageUnavailable)?;
         for (first_index, rows) in coefficients.iter_mut().enumerate() {
             for (second_index, row) in rows.iter_mut().enumerate() {
                 for (third_index, coefficient) in row.iter_mut().enumerate() {
@@ -260,10 +298,14 @@ impl TrivariatePolynomial {
     }
 
     /// Multiplies every coefficient by `scale`.
-    pub fn scale(&self, scale: &Real) -> Option<Self> {
+    /// Normalizes the result with [Self::from_coefficients] and propagates
+    /// missing extents, refused storage and stopped work.
+    pub fn scale(&self, scale: &Real) -> Result<Self, UncertaintyReason> {
+        check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
         let dimensions = self.dimensions();
         let mut coefficients =
-            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2]).ok()?;
+            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2])
+                .map_err(|_| UncertaintyReason::StorageUnavailable)?;
         for (target_rows, source_rows) in coefficients.iter_mut().zip(&self.coefficients) {
             for (target_row, source_row) in target_rows.iter_mut().zip(source_rows) {
                 for (target, source) in target_row.iter_mut().zip(source_row) {
@@ -281,7 +323,10 @@ impl TrivariatePolynomial {
     /// combining them materializes several dense temporary tensors; direct
     /// accumulation keeps the same coefficient arithmetic while
     /// allocating only the result.
-    pub fn linear_combination(terms: &[(&Self, &Real)]) -> Option<Self> {
+    /// Empty terms or missing common extents give `Unsupported`. Refused
+    /// storage and stopped work give the same failures as [Self::combine].
+    pub fn linear_combination(terms: &[(&Self, &Real)]) -> Result<Self, UncertaintyReason> {
+        check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
         let dimensions = terms.iter().fold((0, 0, 0), |dimensions, (term, _)| {
             let term = term.dimensions();
             (
@@ -291,10 +336,11 @@ impl TrivariatePolynomial {
             )
         });
         if dimensions.0 == 0 || dimensions.1 == 0 || dimensions.2 == 0 {
-            return None;
+            return Err(UncertaintyReason::Unsupported);
         }
         let mut coefficients =
-            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2]).ok()?;
+            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2])
+                .map_err(|_| UncertaintyReason::StorageUnavailable)?;
         for (term, scale) in terms {
             if scale.zero_status() == ZeroKnowledge::Zero {
                 continue;
@@ -310,40 +356,40 @@ impl TrivariatePolynomial {
         Self::from_coefficients(coefficients)
     }
 
-    /// Returns the exact product.
-    pub fn multiply(&self, other: &Self) -> Option<Self> {
+    /// Convolve two tensors with the checks and normalization of [Self::sum_products].
+    pub fn multiply(&self, other: &Self) -> Result<Self, UncertaintyReason> {
         Self::sum_products(&[(self, other, false)])
     }
 
     /// Forms a signed sum of polynomial products in one result tensor.
     /// Exact convolution order within each product is unchanged; only the
     /// dense product and subsequent add/subtract temporaries are elided.
-    pub fn sum_products(terms: &[(&Self, &Self, bool)]) -> Option<Self> {
-        let dimensions = terms.iter().try_fold(
-            (0_usize, 0_usize, 0_usize),
-            |dimensions, (first, second, _)| {
-                let first = first.dimensions();
-                let second = second.dimensions();
-                Some((
-                    dimensions
-                        .0
-                        .max(first.0.checked_add(second.0)?.checked_sub(1)?),
-                    dimensions
-                        .1
-                        .max(first.1.checked_add(second.1)?.checked_sub(1)?),
-                    dimensions
-                        .2
-                        .max(first.2.checked_add(second.2)?.checked_sub(1)?),
-                ))
-            },
-        )?;
-        if dimensions.0 == 0 || dimensions.1 == 0 || dimensions.2 == 0 {
-            return None;
+    /// Empty terms or unusable extents give `Unsupported`. Overflow and
+    /// refused grids give `StorageUnavailable`. Check work between left
+    /// planes and before publication. This does not bound scalar memory.
+    pub fn sum_products(terms: &[(&Self, &Self, bool)]) -> Result<Self, UncertaintyReason> {
+        check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+        let mut dimensions = [0; 3];
+        for (left, right, _) in terms {
+            let (x, y, z) = left.dimensions();
+            let (u, v, w) = right.dimensions();
+            for ((extent, a), b) in dimensions.iter_mut().zip([x, y, z]).zip([u, v, w]) {
+                let count = a
+                    .checked_add(b)
+                    .ok_or(UncertaintyReason::StorageUnavailable)?
+                    .checked_sub(1)
+                    .ok_or(UncertaintyReason::Unsupported)?;
+                *extent = (*extent).max(count);
+            }
         }
-        let mut coefficients =
-            zero_trivariate_coefficients([dimensions.0, dimensions.1, dimensions.2]).ok()?;
+        if dimensions.contains(&0) {
+            return Err(UncertaintyReason::Unsupported);
+        }
+        let mut coefficients = zero_trivariate_coefficients(dimensions)
+            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
         for (first, second, subtract) in terms {
             for (first_a, first_rows) in first.coefficients.iter().enumerate() {
+                check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
                 for (second_a, first_row) in first_rows.iter().enumerate() {
                     for (third_a, first_coefficient) in first_row.iter().enumerate() {
                         for (first_b, second_rows) in second.coefficients.iter().enumerate() {
@@ -440,20 +486,8 @@ pub fn trivariate_reduce_axis_mod_defining(
                 .map_err(UncertaintyReason::from_real_division)?,
         );
     }
-    for rows in &mut polynomial.coefficients {
-        rows.try_reserve(second_count.saturating_sub(rows.len()))
-            .map_err(|_| StorageUnavailable)?;
-        while rows.len() < second_count {
-            let mut row = reserved_row(third_count).map_err(|_| StorageUnavailable)?;
-            row.resize_with(third_count, Real::zero);
-            rows.push(row);
-        }
-        for row in rows {
-            row.try_reserve(third_count.saturating_sub(row.len()))
-                .map_err(|_| StorageUnavailable)?;
-            row.resize(third_count, Real::zero());
-        }
-    }
+    pad_trivariate_rows(&mut polynomial.coefficients, second_count, third_count)
+        .map_err(|_| StorageUnavailable)?;
 
     match axis {
         0 => {
@@ -886,15 +920,19 @@ pub fn trivariate_linear_axis_coefficients(
     Ok(Some((constant, linear, remaining)))
 }
 
-/// Embeds a bivariate polynomial on two of the three axes.
+/// Embeds a bivariate polynomial on two distinct axes in 0..3. Empty
+/// input represents zero. Invalid axes give `Unsupported`. As with
+/// [axis lifts](TrivariatePolynomial::from_axis_polynomial), a refused
+/// tensor or stopped work returns its own reason.
 #[cold]
 #[inline(never)]
 pub fn trivariate_from_bivariate_axes(
     polynomial: &BivariatePolynomial,
     axes: [usize; 2],
-) -> Option<TrivariatePolynomial> {
+) -> Result<TrivariatePolynomial, UncertaintyReason> {
+    check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
     if axes[0] >= 3 || axes[1] >= 3 || axes[0] == axes[1] {
-        return None;
+        return Err(UncertaintyReason::Unsupported);
     }
     let first_count = polynomial.coefficients.len().max(1);
     let second_count = polynomial
@@ -907,7 +945,8 @@ pub fn trivariate_from_bivariate_axes(
     let mut dimensions = [1; 3];
     dimensions[axes[0]] = first_count;
     dimensions[axes[1]] = second_count;
-    let mut coefficients = zero_trivariate_coefficients(dimensions).ok()?;
+    let mut coefficients = zero_trivariate_coefficients(dimensions)
+        .map_err(|_| UncertaintyReason::StorageUnavailable)?;
     for (first, row) in polynomial.coefficients.iter().enumerate() {
         for (second, value) in row.iter().enumerate() {
             let mut exponents = [0; 3];

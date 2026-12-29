@@ -320,12 +320,30 @@ fn square_root_expressions_respect_both_conjugate_branches() {
     let rank_three = DenseTensorPolynomial::from_axis_polynomial(3, 0, &[r(1), r(1)]).unwrap();
     let left = SquareRootExpression::from_rational(rank_two.clone()).unwrap();
     let right = SquareRootExpression::from_rational(rank_three.clone()).unwrap();
-    assert!(left.add(&right).is_none());
-    assert!(left.subtract(&right).is_none());
-    assert!(left.multiply(&right, &rank_two).is_none());
-    assert!(left.multiply_rational(&rank_three).is_none());
-    assert!(left.projection(&rank_three).is_none());
-    assert!(SquareRootExpression::linear_combination(&[(&left, &two), (&right, &two)]).is_none());
+    assert_eq!(
+        left.add(&right).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
+        left.subtract(&right).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
+        left.multiply(&right, &rank_two).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
+        left.multiply_rational(&rank_three).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
+        left.projection(&rank_three).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
+        SquareRootExpression::linear_combination(&[(&left, &two), (&right, &two)]).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
 }
 
 /// Check two-generator arithmetic on four sheets and take the product over the second generator at each first-root sign.
@@ -391,11 +409,26 @@ fn two_square_root_expressions_respect_all_four_conjugate_branches() {
     let rank_three = DenseTensorPolynomial::from_axis_polynomial(3, 0, &[r(1), r(1)]).unwrap();
     let left = TwoSquareRootExpression::from_first_radical(rank_two.clone()).unwrap();
     let right = TwoSquareRootExpression::from_second_radical(rank_three.clone()).unwrap();
-    assert!(left.add(&right).is_none());
-    assert!(left.multiply(&right, &rank_two, &rank_two).is_none());
-    assert!(left.square(&rank_two, &rank_three).is_none());
-    assert!(left.second_norm(&rank_two, &rank_three).is_none());
-    assert!(left.multiply_rational(&rank_three).is_none());
+    assert_eq!(
+        left.add(&right).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
+        left.multiply(&right, &rank_two, &rank_two).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
+        left.square(&rank_two, &rank_three).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
+        left.second_norm(&rank_two, &rank_three).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
+        left.multiply_rational(&rank_three).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
 }
 
 /// Assign four dense coefficient tensors in the order 1, √A, √B, √A√B.
@@ -609,7 +642,12 @@ fn dense_two_root_reductions_preserve_values_at_selected_roots() {
             }
         }
     }
-    assert!(expression.reduced(&[half.clone(), half.clone()]).is_none());
+    assert_eq!(
+        expression
+            .reduced(&[half.clone(), half.clone()])
+            .unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
     assert_eq!(
         expression
             .clone()
@@ -722,7 +760,10 @@ fn dense_projection_is_the_product_of_every_conjugate_sheet() {
             &conjugates(&second_only, &[1], &[1, -1]),
         );
     }
-    assert!(full.projection(&a, &b, &[]).is_none());
+    assert_eq!(
+        full.projection(&a, &b, &[]),
+        Err(UncertaintyReason::Unsupported)
+    );
 }
 
 /// Check ragged padding, constant-axis lifting, coefficient slicing, differentiation and substitution against power sums.
@@ -928,9 +969,9 @@ fn selected_root_tensor_reductions_preserve_values_at_the_root() {
             &eval_dense(&polynomial, &[q(1, 2), r(-3), t]),
         );
     }
-    assert!(
-        dense_reduce_selected_root_relations(polynomial.clone(), std::slice::from_ref(&half))
-            .is_none()
+    assert_eq!(
+        dense_reduce_selected_root_relations(polynomial.clone(), std::slice::from_ref(&half)),
+        Err(UncertaintyReason::Unsupported)
     );
 
     // A quadratic source leaves an axis of degree below two unchanged.
@@ -966,7 +1007,10 @@ fn selected_root_tensor_reductions_preserve_values_at_the_root() {
         dense_reduce_selected_tuple_relations(pair.clone(), &[undecided.clone(), half.clone()]),
         Err(UncertaintyReason::RealSign)
     );
-    assert!(dense_reduce_selected_root_relations(pair, std::slice::from_ref(&undecided)).is_none());
+    assert_eq!(
+        dense_reduce_selected_root_relations(pair, std::slice::from_ref(&undecided)),
+        Err(UncertaintyReason::RealSign)
+    );
 }
 
 /// Check direct and normalized rational recovery, including a trigonometric unit and two irrational controls.

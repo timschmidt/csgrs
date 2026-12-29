@@ -9,7 +9,7 @@ fn chord_tangent_radical<P: hypersolve::radical_expression::ExactPolynomialRing>
     dx: &P,
     dy: &P,
     scale: &Real,
-) -> Option<P> {
+) -> Result<P, UncertaintyReason> {
     if scale.zero_status() == ZeroKnowledge::Zero {
         return dx.zero_like();
     }
@@ -290,62 +290,45 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 "a nonoblique cusp/chord map requested oblique derived coordinates".into(),
             )
         })?;
-        let center_x =
-            SquareRootExpression::from_rational(system.center_x.clone()).ok_or_else(|| {
-                CurveError::Topology("an oblique center exceeded its tensor budget".into())
-            })?;
-        let center_y =
-            SquareRootExpression::from_rational(system.center_y.clone()).ok_or_else(|| {
-                CurveError::Topology("an oblique center exceeded its tensor budget".into())
-            })?;
-        let translation_x = SquareRootExpression::from_rational(
-            system
-                .common_denominator
-                .scale(translation_x)
-                .ok_or_else(|| {
-                    CurveError::Topology("an oblique translation exceeded its tensor budget".into())
-                })?,
-        )
-        .ok_or_else(|| {
-            CurveError::Topology("an oblique translation exceeded its tensor budget".into())
-        })?;
-        let translation_y = SquareRootExpression::from_rational(
-            system
-                .common_denominator
-                .scale(translation_y)
-                .ok_or_else(|| {
-                    CurveError::Topology("an oblique translation exceeded its tensor budget".into())
-                })?,
-        )
-        .ok_or_else(|| {
-            CurveError::Topology("an oblique translation exceeded its tensor budget".into())
-        })?;
-        let center_scale = Real::one() - radial_scale;
-        let negative_perpendicular = -perpendicular_scale.clone();
-        let x = SquareRootExpression::linear_combination(&[
-            (&system.point_x, radial_scale),
-            (&system.point_y, &negative_perpendicular),
-            (&center_x, &center_scale),
-            (&center_y, perpendicular_scale),
-            (&translation_x, &Real::one()),
-        ])
-        .ok_or_else(|| {
-            CurveError::Topology(
-                "an oblique derived x coordinate exceeded its tensor budget".into(),
-            )
-        })?;
-        let y = SquareRootExpression::linear_combination(&[
-            (&system.point_x, perpendicular_scale),
-            (&system.point_y, radial_scale),
-            (&center_x, &negative_perpendicular),
-            (&center_y, &center_scale),
-            (&translation_y, &Real::one()),
-        ])
-        .ok_or_else(|| {
-            CurveError::Topology(
-                "an oblique derived y coordinate exceeded its tensor budget".into(),
-            )
-        })?;
+        let coordinates = (|| {
+            use hypersolve::radical_expression::ExactPolynomialRing;
+            let center_x = SquareRootExpression::from_rational(
+                system
+                    .center_x
+                    .checked_copy()
+                    .ok_or(UncertaintyReason::StorageUnavailable)?,
+            )?;
+            let center_y = SquareRootExpression::from_rational(
+                system
+                    .center_y
+                    .checked_copy()
+                    .ok_or(UncertaintyReason::StorageUnavailable)?,
+            )?;
+            let translation_x = SquareRootExpression::from_rational(
+                system.common_denominator.scale(translation_x)?,
+            )?;
+            let translation_y = SquareRootExpression::from_rational(
+                system.common_denominator.scale(translation_y)?,
+            )?;
+            let center_scale = Real::one() - radial_scale;
+            let negative_perpendicular = -perpendicular_scale.clone();
+            let x = SquareRootExpression::linear_combination(&[
+                (&system.point_x, radial_scale),
+                (&system.point_y, &negative_perpendicular),
+                (&center_x, &center_scale),
+                (&center_y, perpendicular_scale),
+                (&translation_x, &Real::one()),
+            ])?;
+            let y = SquareRootExpression::linear_combination(&[
+                (&system.point_x, perpendicular_scale),
+                (&system.point_y, radial_scale),
+                (&center_x, &negative_perpendicular),
+                (&center_y, &center_scale),
+                (&translation_y, &Real::one()),
+            ])?;
+            Ok((x, y))
+        })();
+        let (x, y) = decided!(Classification::from(coordinates), Ok);
         self.oblique_represented_expression_coordinates(contact, [&x, &y])
     }
 
@@ -790,7 +773,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             recursive_quadratic_rational_value(&base, dense(polynomial)?)
                 .ok_or(UncertaintyReason::StorageUnavailable)
         };
-        let nested = |expression: &BezierAlgebraicCuspRetainedOffsetChordNestedExpression2| {
+        let nested = |expression: &NestedChordExpression<TrivariatePolynomial>| {
             let retained = speed_value(&expression.retained)?;
             if contact.branch == 0 {
                 return Ok(retained);
@@ -941,7 +924,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             recursive_quadratic_rational_value(&base, dense(polynomial)?)
                 .ok_or(UncertaintyReason::StorageUnavailable)
         };
-        let nested = |expression: &BezierSelectedRadialCircleChordNestedExpression2| {
+        let nested = |expression: &NestedChordExpression<DenseTensorPolynomial>| {
             let retained = pair_value(&expression.retained)?;
             if contact.branch == 0 {
                 return Ok(retained);
@@ -1003,15 +986,15 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             ));
         };
         let value = |expression: &TwoSquareRootExpression<DenseTensorPolynomial>| {
-            RecursiveQuadraticValue::from_base(base.clone(), expression.clone()).ok()
+            RecursiveQuadraticValue::from_base(base.clone(), expression.clone())
         };
-        let Some(frame) = (|| {
+        let frame = (|| {
             let denominator =
                 TwoSquareRootExpression::from_rational(system.geometry.common_denominator.clone())
                     .and_then(|expression| {
-                        RecursiveQuadraticValue::from_base(base.clone(), expression).ok()
+                        RecursiveQuadraticValue::from_base(base.clone(), expression)
                     })?;
-            Some(BezierRecursiveQuadraticChordContactFrame2 {
+            Ok(BezierRecursiveQuadraticChordContactFrame2 {
                 field: field.clone(),
                 point: BezierRecursiveQuadraticProjectivePoint2 {
                     x: value(&system.geometry.point_x)?,
@@ -1024,7 +1007,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                     denominator,
                 },
             })
-        })() else {
+        })();
+        let Some(frame) = decided!(optional_recursive_image(frame), Ok) else {
             return Ok(Classification::Decided(None));
         };
         normalize_recursive_contact_frame(frame).map(|frame| frame.map(Some))
@@ -1192,21 +1176,27 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     }
 
     /// Reduce one numerator of `aP + (1-a)C + T` against the retained
-    /// source relations. Missing dense geometry or failed tensor arithmetic
-    /// leaves this expression unavailable.
+    /// source relations. Missing geometry gives `Unsupported`. Preserve
+    /// failures in the translation, coefficient sums and source divisions.
     fn chord_normal_dense_derived_coordinate_expression(
         &self,
         axis: Axis2,
         radial_scale: &Real,
         translation: &Real,
-    ) -> Option<TwoSquareRootExpression<DenseTensorPolynomial>> {
-        let system = self.chord_normal_projective_system()?;
+    ) -> Result<TwoSquareRootExpression<DenseTensorPolynomial>, UncertaintyReason> {
+        let system = self
+            .chord_normal_projective_system()
+            .ok_or(UncertaintyReason::Unsupported)?;
         let (point, center) = match axis {
             Axis2::X => (&system.geometry.point_x, &system.geometry.center_x),
             Axis2::Y => (&system.geometry.point_y, &system.geometry.center_y),
         };
         let translated = TwoSquareRootExpression::from_rational(
-            system.geometry.common_denominator.scale(translation)?,
+            system
+                .geometry
+                .common_denominator
+                .scale(translation)
+                .ok_or_else(dense_operation_failure)?,
         )?;
         point
             .scale(radial_scale)?
@@ -1306,7 +1296,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// together. A map without the pair-radial system cannot supply this sign.
     pub(in crate::bezier_offset) fn selected_radial_nested_sign(
         &self,
-        expression: &BezierSelectedRadialCircleChordNestedExpression2,
+        expression: &NestedChordExpression<DenseTensorPolynomial>,
         branch: i8,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
@@ -1320,25 +1310,29 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     }
 
     /// Form one translated radial coordinate over the common denominator,
-    /// keeping the pair root inside the chord extension. Return no numerator
-    /// if the map or required tensor operations are unavailable.
+    /// keeping the pair root inside the chord extension. A missing map
+    /// gives `Unsupported`. Propagate refused arithmetic on either sheet.
     fn selected_radial_derived_coordinate_expression(
         &self,
         axis: Axis2,
         radial_scale: &Real,
         translation: &Real,
-    ) -> Option<BezierSelectedRadialCircleChordNestedExpression2> {
-        let system = self.selected_radial_system()?;
+    ) -> Result<NestedChordExpression<DenseTensorPolynomial>, UncertaintyReason> {
+        let system = self
+            .selected_radial_system()
+            .ok_or(UncertaintyReason::Unsupported)?;
         let (point, center) = match axis {
             Axis2::X => (&system.point_x, &system.center_x),
             Axis2::Y => (&system.point_y, &system.center_y),
         };
-        let center =
-            BezierSelectedRadialCircleChordNestedExpression2::from_retained(center.clone())?;
-        let translated = BezierSelectedRadialCircleChordNestedExpression2::from_rational(
-            system.common_denominator.scale(translation)?,
+        let center = NestedChordExpression::from_retained(center.clone())?;
+        let translated = NestedChordExpression::from_rational(
+            system
+                .common_denominator
+                .scale(translation)
+                .ok_or_else(dense_operation_failure)?,
         )?;
-        BezierSelectedRadialCircleChordNestedExpression2::linear_combination(&[
+        NestedChordExpression::linear_combination(&[
             (point, radial_scale),
             (&center, &(Real::one() - radial_scale)),
             (&translated, &Real::one()),
@@ -1390,7 +1384,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// selected contact radical. A different map is a topology error.
     fn retained_offset_nested_sign(
         &self,
-        expression: &BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+        expression: &NestedChordExpression<TrivariatePolynomial>,
         branch: i8,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
@@ -1520,13 +1514,12 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                     TrivariatePolynomial::sum_products(&[(&rx, dy, false), (&ry, dx, true)])?
                         .scale(&angular_scale)?;
                 let radical = chord_tangent_radical(dx, dy, &(-turn * cross_scale))?;
-                Some(SquareRootExpression { rational, radical })
+                Ok(SquareRootExpression { rational, radical })
             })();
-            let Some(expression) = expression else {
-                return Ok(crate::policy::classification_after_work(
-                    Classification::Uncertain(UncertaintyReason::Unsupported),
-                ));
-            };
+            let expression = decided!(
+                crate::policy::classification_after_work(Classification::from(expression)),
+                Ok
+            );
             return self.trivariate_radical_sign(&expression, contact.branch, policy);
         }
         if let Some(system) = self.selected_radial_system() {
@@ -1546,27 +1539,27 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                     dy,
                     &(-turn * cross_scale),
                 )?)?;
-                Some(BezierSelectedRadialCircleChordNestedExpression2 {
+                Ok(NestedChordExpression {
                     retained,
                     candidate,
                 })
             })();
-            let Some(expression) = expression else {
-                return Ok(crate::policy::classification_after_work(
-                    Classification::Uncertain(UncertaintyReason::Unsupported),
-                ));
-            };
+            let expression = decided!(
+                crate::policy::classification_after_work(Classification::from(expression)),
+                Ok
+            );
             return self.selected_radial_nested_sign(&expression, contact.branch, policy);
         }
         if let Some(system) = self.chord_normal_projective_system() {
-            let Some(expression) = system.tangent_cross.scale(cross_scale).and_then(|cross| {
-                system
-                    .angular_tangent
-                    .scale(&angular_scale)
-                    .and_then(|dot| cross.add(&dot))
-            }) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let expression = decided!(
+                Classification::from(system.tangent_cross.scale(cross_scale).and_then(|cross| {
+                    system
+                        .angular_tangent
+                        .scale(&angular_scale)
+                        .and_then(|dot| cross.add(&dot))
+                })),
+                Ok
+            );
             return system.projective.expression_sign(
                 &expression,
                 self.chord_normal_projective_parameter(contact)?,
@@ -1583,18 +1576,20 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 "a retained circle/chord contact lost its support branch".into(),
             ));
         }
-        let Some(candidate) =
-            TrivariatePolynomial::from_axis_polynomial(&[(-turn * cross_scale)], 0)
-                .and_then(SquareRootExpression::from_rational)
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(retained) = system.tangent_dot.scale(dot_scale) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let candidate = decided!(
+            Classification::from(
+                TrivariatePolynomial::from_axis_polynomial(&[(-turn * cross_scale)], 0)
+                    .and_then(SquareRootExpression::from_rational)
+            ),
+            Ok
+        );
+        let retained = decided!(
+            Classification::from(system.tangent_dot.scale(dot_scale)),
+            Ok
+        );
         retained_offset_chord_nested_expression_sign(
             system,
-            &BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
+            &NestedChordExpression {
                 retained,
                 candidate,
             },
@@ -1639,20 +1634,20 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
         let radial_coefficient = Real::one() - Real::from(2_i8) * parameter;
-        let Some(predicate) = system
-            .diameter_side
-            .scale(&denominator)
-            .and_then(|diameter| {
-                BezierAlgebraicCuspRetainedOffsetChordNestedExpression2::from_rational(
-                    system
-                        .radius_squared_denominator
-                        .scale(&radial_coefficient)?,
-                )
-                .and_then(|radius| diameter.subtract(&radius))
-            })
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let predicate =
+            decided!(
+                Classification::from(system.diameter_side.scale(&denominator).and_then(
+                    |diameter| {
+                        NestedChordExpression::from_rational(
+                            system
+                                .radius_squared_denominator
+                                .scale(&radial_coefficient)?,
+                        )
+                        .and_then(|radius| diameter.subtract(&radius))
+                    }
+                )),
+                Ok
+            );
         Ok(
             match self.retained_offset_nested_sign(&predicate, contact.branch, policy)? {
                 Classification::Decided(RealSign::Positive) => {
@@ -1748,21 +1743,18 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             let one_minus = Real::one() - parameter;
             let denominator = &one_minus * &one_minus + parameter * parameter;
             let radial_coefficient = Real::one() - Real::from(2_i8) * parameter;
-            let Some(predicate) =
-                system
-                    .projective
-                    .diameter
-                    .scale(&denominator)
-                    .and_then(|diameter| {
+            let predicate = decided!(
+                Classification::from(system.projective.diameter.scale(&denominator).and_then(
+                    |diameter| {
                         system
                             .projective
                             .radius_squared_denominator
                             .scale(&radial_coefficient)
                             .and_then(|radius| diameter.subtract(&radius))
-                    })
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+                    }
+                )),
+                Ok
+            );
             return Ok(
                 match self.chord_normal_dense_expression_sign(contact, &predicate, policy)? {
                     Classification::Decided(RealSign::Positive) => {
@@ -1876,16 +1868,18 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
         let radial_coefficient = Real::one() - Real::from(2_i8) * parameter;
-        let Some(predicate) = system.diameter.scale(&denominator).and_then(|diameter| {
-            BezierSelectedRadialCircleChordNestedExpression2::from_rational(
-                system
-                    .radius_squared_denominator
-                    .scale(&radial_coefficient)?,
-            )
-            .and_then(|radius| diameter.subtract(&radius))
-        }) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let predicate = decided!(
+            Classification::from(system.diameter.scale(&denominator).and_then(|diameter| {
+                NestedChordExpression::from_rational(
+                    system
+                        .radius_squared_denominator
+                        .scale(&radial_coefficient)
+                        .ok_or_else(dense_operation_failure)?,
+                )
+                .and_then(|radius| diameter.subtract(&radius))
+            })),
+            Ok
+        );
         Ok(
             match self.selected_radial_nested_sign(&predicate, contact.branch, policy)? {
                 // The normalized diameter coordinate decreases strictly with u.
@@ -1938,23 +1932,21 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
         let radial_coefficient = Real::one() - Real::from(2_i8) * parameter;
-        let Some(rational) =
-            system
-                .diameter_side
-                .rational
-                .scale(&denominator)
-                .and_then(|diameter| {
+        let rational = decided!(
+            Classification::from(system.diameter_side.rational.scale(&denominator).and_then(
+                |diameter| {
                     system
                         .radius_squared_denominator
                         .scale(&radial_coefficient)
                         .and_then(|radius| diameter.subtract(&radius))
-                })
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(radical) = system.diameter_side.radical.scale(&denominator) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+                }
+            )),
+            Ok
+        );
+        let radical = decided!(
+            Classification::from(system.diameter_side.radical.scale(&denominator)),
+            Ok
+        );
         Ok(
             match self.trivariate_radical_sign(
                 &SquareRootExpression { rational, radical },
@@ -2070,14 +2062,18 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 ]
                 .into_iter()
                 .filter(|(_, factor)| factor.zero_status() != ZeroKnowledge::Zero);
-                let (expression, scale) = terms.next()?;
+                let (expression, scale) = terms.next().ok_or(UncertaintyReason::Unsupported)?;
                 let mut numerator = expression.scale(scale)?;
                 for (expression, scale) in terms {
                     numerator = numerator.add(&expression.scale(scale)?)?;
                 }
                 if offset.zero_status() != ZeroKnowledge::Zero {
                     numerator = numerator.add(&TwoSquareRootExpression::from_rational(
-                        system.geometry.common_denominator.scale(offset)?,
+                        system
+                            .geometry
+                            .common_denominator
+                            .scale(offset)
+                            .ok_or_else(dense_operation_failure)?,
                     )?)?;
                 }
                 // The dense denominator need not be positive: N/D has the
@@ -2086,27 +2082,23 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                     .multiply_rational(&system.geometry.common_denominator)?
                     .reduced(&system.projective.source_representations)
             })();
-            let Some(predicate) = predicate else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let predicate = decided!(Classification::from(predicate), Ok);
             self.chord_normal_dense_expression_sign(contact, &predicate, policy)?
         } else if let Some(system) = self.retained_offset_system() {
             let predicate = (|| {
-                let mut predicate =
-                    BezierAlgebraicCuspRetainedOffsetChordNestedExpression2::linear_combination(
-                        &[(&system.point_x, px), (&system.point_y, py)],
-                    )?;
+                let mut predicate = NestedChordExpression::linear_combination(&[
+                    (&system.point_x, px),
+                    (&system.point_y, py),
+                ])?;
                 predicate.retained.rational = TrivariatePolynomial::linear_combination(&[
                     (&predicate.retained.rational, &one),
                     (&system.center_x, cx),
                     (&system.center_y, cy),
                     (&system.common_denominator, offset),
                 ])?;
-                Some(predicate)
+                Ok(predicate)
             })();
-            let Some(predicate) = predicate else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let predicate = decided!(Classification::from(predicate), Ok);
             self.retained_offset_nested_sign(&predicate, contact.branch, policy)?
         } else if let Some(system) = self.oblique_system() {
             let rational = TrivariatePolynomial::linear_combination(&[
@@ -2120,9 +2112,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 (&system.point_x.radical, px),
                 (&system.point_y.radical, py),
             ]);
-            let (Some(rational), Some(radical)) = (rational, radical) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let rational = decided!(Classification::from(rational), Ok);
+            let radical = decided!(Classification::from(radical), Ok);
             self.trivariate_radical_components_sign(&rational, &radical, contact.branch, policy)?
         } else if let Some(system) = self.axis_system() {
             let combine = |terms: &[(&BivariatePolynomial, &Real)]| {
@@ -2184,14 +2175,17 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     }
 
     /// Build the translated radial numerator in the three original variables.
-    /// An unavailable oblique map or tensor operation yields no expression.
+    /// A missing oblique map gives `Unsupported`. The rational sum and
+    /// the scaled chord coefficient retain their own failure reasons.
     fn oblique_derived_coordinate_expression(
         &self,
         axis: Axis2,
         radial_scale: &Real,
         translation: &Real,
-    ) -> Option<SquareRootExpression<TrivariatePolynomial>> {
-        let system = self.oblique_system()?;
+    ) -> Result<SquareRootExpression<TrivariatePolynomial>, UncertaintyReason> {
+        let system = self
+            .oblique_system()
+            .ok_or(UncertaintyReason::Unsupported)?;
         let (point, center) = match axis {
             Axis2::X => (&system.point_x, &system.center_x),
             Axis2::Y => (&system.point_y, &system.center_y),
@@ -2202,32 +2196,32 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             (center, &one_minus_scale),
             (&system.common_denominator, translation),
         ])?;
-        Some(SquareRootExpression {
+        Ok(SquareRootExpression {
             rational,
             radical: point.radical.scale(radial_scale)?,
         })
     }
 
     /// Translate and scale an offset contact about its center without
-    /// eliminating either radical. Return no expression if the retained
-    /// system or the required polynomial combination is unavailable.
+    /// eliminating either radical. A missing system gives `Unsupported`.
+    /// Propagate coefficient failures before selecting a contact.
     fn retained_offset_derived_coordinate_expression(
         &self,
         axis: Axis2,
         radial_scale: &Real,
         translation: &Real,
-    ) -> Option<BezierAlgebraicCuspRetainedOffsetChordNestedExpression2> {
-        let system = self.retained_offset_system()?;
+    ) -> Result<NestedChordExpression<TrivariatePolynomial>, UncertaintyReason> {
+        let system = self
+            .retained_offset_system()
+            .ok_or(UncertaintyReason::Unsupported)?;
         let (point, center) = match axis {
             Axis2::X => (&system.point_x, &system.center_x),
             Axis2::Y => (&system.point_y, &system.center_y),
         };
-        let center =
-            BezierAlgebraicCuspRetainedOffsetChordNestedExpression2::from_rational(center.clone())?;
-        let translated = BezierAlgebraicCuspRetainedOffsetChordNestedExpression2::from_rational(
-            system.common_denominator.scale(translation)?,
-        )?;
-        BezierAlgebraicCuspRetainedOffsetChordNestedExpression2::linear_combination(&[
+        let center = NestedChordExpression::from_rational(center.clone())?;
+        let translated =
+            NestedChordExpression::from_rational(system.common_denominator.scale(translation)?)?;
+        NestedChordExpression::linear_combination(&[
             (point, radial_scale),
             (&center, &(Real::one() - radial_scale)),
             (&translated, &Real::one()),
@@ -2423,20 +2417,20 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             return point.bounds_refined(refinement_steps);
         }
         if self.chord_normal_projective_system().is_some() {
-            let (Some(point_x), Some(point_y)) = (
+            let point_x = decided!(Classification::from(
                 self.chord_normal_dense_derived_coordinate_expression(
                     Axis2::X,
                     radial_scale,
                     translation_x,
-                ),
+                )
+            ));
+            let point_y = decided!(Classification::from(
                 self.chord_normal_dense_derived_coordinate_expression(
                     Axis2::Y,
                     radial_scale,
                     translation_y,
-                ),
-            ) else {
-                return Classification::Uncertain(UncertaintyReason::Unsupported);
-            };
+                )
+            ));
             return self.chord_normal_dense_expressions_bounds_refined(
                 contact,
                 &point_x,
@@ -2445,20 +2439,20 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             );
         }
         if self.retained_offset_system().is_some() {
-            let (Some(point_x), Some(point_y)) = (
+            let point_x = decided!(Classification::from(
                 self.retained_offset_derived_coordinate_expression(
                     Axis2::X,
                     radial_scale,
                     translation_x,
-                ),
+                )
+            ));
+            let point_y = decided!(Classification::from(
                 self.retained_offset_derived_coordinate_expression(
                     Axis2::Y,
                     radial_scale,
                     translation_y,
-                ),
-            ) else {
-                return Classification::Uncertain(UncertaintyReason::Unsupported);
-            };
+                )
+            ));
             return self.retained_offset_expressions_bounds_refined(
                 contact,
                 &point_x,
@@ -2467,20 +2461,20 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             );
         }
         if self.selected_radial_system().is_some() {
-            let (Some(point_x), Some(point_y)) = (
+            let point_x = decided!(Classification::from(
                 self.selected_radial_derived_coordinate_expression(
                     Axis2::X,
                     radial_scale,
                     translation_x,
-                ),
+                )
+            ));
+            let point_y = decided!(Classification::from(
                 self.selected_radial_derived_coordinate_expression(
                     Axis2::Y,
                     radial_scale,
                     translation_y,
-                ),
-            ) else {
-                return Classification::Uncertain(UncertaintyReason::Unsupported);
-            };
+                )
+            ));
             return self.selected_radial_expressions_bounds_refined(
                 contact,
                 &point_x,
@@ -2489,12 +2483,12 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             );
         }
         if self.oblique_system().is_some() {
-            let (Some(point_x), Some(point_y)) = (
-                self.oblique_derived_coordinate_expression(Axis2::X, radial_scale, translation_x),
-                self.oblique_derived_coordinate_expression(Axis2::Y, radial_scale, translation_y),
-            ) else {
-                return Classification::Uncertain(UncertaintyReason::Unsupported);
-            };
+            let point_x = decided!(Classification::from(
+                self.oblique_derived_coordinate_expression(Axis2::X, radial_scale, translation_x)
+            ));
+            let point_y = decided!(Classification::from(
+                self.oblique_derived_coordinate_expression(Axis2::Y, radial_scale, translation_y)
+            ));
             return self.oblique_expressions_bounds_refined(
                 contact,
                 &point_x,
@@ -2516,8 +2510,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     fn retained_offset_expressions_bounds_refined(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
-        point_x: &BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
-        point_y: &BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+        point_x: &NestedChordExpression<TrivariatePolynomial>,
+        point_y: &NestedChordExpression<TrivariatePolynomial>,
         refinement_steps: usize,
     ) -> Classification<Aabb2> {
         let Some(system) = self.retained_offset_system() else {
@@ -2583,7 +2577,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let Some(common_denominator) = evaluate(&system.common_denominator) else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         };
-        let coordinate = |expression: &BezierAlgebraicCuspRetainedOffsetChordNestedExpression2| {
+        let coordinate = |expression: &NestedChordExpression<TrivariatePolynomial>| {
             let retained = speed_value(&expression.retained)?;
             let candidate = speed_value(&expression.candidate)?.multiply(&contact_discriminant)?;
             retained
@@ -2605,8 +2599,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     fn selected_radial_expressions_bounds_refined(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
-        point_x: &BezierSelectedRadialCircleChordNestedExpression2,
-        point_y: &BezierSelectedRadialCircleChordNestedExpression2,
+        point_x: &NestedChordExpression<DenseTensorPolynomial>,
+        point_y: &NestedChordExpression<DenseTensorPolynomial>,
         refinement_steps: usize,
     ) -> Classification<Aabb2> {
         let Some(system) = self.selected_radial_system() else {
@@ -2674,7 +2668,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let Some(common_denominator) = evaluate(&system.common_denominator) else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         };
-        let coordinate = |expression: &BezierSelectedRadialCircleChordNestedExpression2| {
+        let coordinate = |expression: &NestedChordExpression<DenseTensorPolynomial>| {
             let retained = pair_value(&expression.retained)?;
             let candidate = pair_value(&expression.candidate)?.multiply(&chord_discriminant)?;
             retained

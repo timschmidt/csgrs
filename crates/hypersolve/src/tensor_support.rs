@@ -96,21 +96,20 @@ pub fn dense_reduce_selected_tuple_relations(
     polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
-    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
-    let reduced = reduce_source_axes(polynomial, sources, 0)?;
-    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
-    Ok(reduced)
+    reduce_source_axes(polynomial, sources, 0)
 }
 
 /// Reduce the occupied powers of each source, leaving `outputs` trailing
 /// axes untouched. Skip a nominally smaller degree without inspecting
 /// the equation further. Callers supply validated source equations and
 /// choose zero trailing axes for a tuple or one for an output relation.
+/// Poll work before rank validation and before publishing even an identity.
 pub(crate) fn reduce_source_axes(
     mut polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
     outputs: usize,
 ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
     if polynomial.dimensions().len().checked_sub(outputs) != Some(sources.len()) {
         return Err(UncertaintyReason::Unsupported);
     }
@@ -126,6 +125,7 @@ pub(crate) fn reduce_source_axes(
             return Err(reason);
         }
     }
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
     Ok(polynomial)
 }
 
@@ -155,13 +155,15 @@ pub fn dense_last_axis_coefficient(
 /// Reduce the source axes of an output relation modulo their defining
 /// polynomials, keeping the final output variable free. Requires exactly
 /// one more axis than sources and has the same reduction preconditions as
-/// [`dense_reduce_selected_tuple_relations`]. This output-axis operation
-/// returns `None` for every failed reduction, including a refused row.
+/// [`dense_reduce_selected_tuple_relations`]. A rank mismatch or empty
+/// equation gives `Unsupported`. Return the first failed strict reduction,
+/// including unavailable storage. Even a source-free output checks work
+/// before publication.
 pub fn dense_reduce_selected_root_relations(
     polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
-) -> Option<DenseTensorPolynomial> {
-    reduce_source_axes(polynomial, sources, 1).ok()
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    reduce_source_axes(polynomial, sources, 1)
 }
 
 /// Substitute target variable `axes[i]` for source variable `i`. Repeated

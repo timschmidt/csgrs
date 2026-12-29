@@ -369,9 +369,18 @@ fn zero_tensors_report_shape_overflow_and_capacity_failure() {
 /// Verify the values and extents of padded tensors, interior gaps, canonical scalar zero and absent storage.
 #[test]
 fn construction_pads_ragged_tensors_and_trims_only_trailing_zeros() {
-    assert!(TrivariatePolynomial::from_coefficients(Vec::new()).is_none());
-    assert!(TrivariatePolynomial::from_coefficients(vec![Vec::new()]).is_none());
-    assert!(TrivariatePolynomial::from_coefficients(vec![vec![Vec::new()]]).is_none());
+    assert_eq!(
+        TrivariatePolynomial::from_coefficients(Vec::new()),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        TrivariatePolynomial::from_coefficients(vec![Vec::new()]),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        TrivariatePolynomial::from_coefficients(vec![vec![Vec::new()]]),
+        Err(UncertaintyReason::Unsupported)
+    );
 
     // 1 + 2z, stored raggedly behind zero planes, rows and columns.
     let ragged = vec![
@@ -438,9 +447,18 @@ fn axis_lifts_place_univariate_coefficients_on_the_requested_axis() {
         assert_eq!(extents(&zero), [1, 1, 1]);
         assert_polynomial3(&zero, [1, 1, 1], |_| Real::zero());
     }
-    assert!(TrivariatePolynomial::from_axis_polynomial(&coefficients, 3).is_none());
-    assert!(TrivariatePolynomial::from_axis_polynomial(&[], 0).is_none());
-    assert!(TrivariatePolynomial::from_axis_polynomial_or_zero(&[], 3).is_none());
+    assert_eq!(
+        TrivariatePolynomial::from_axis_polynomial(&coefficients, 3),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        TrivariatePolynomial::from_axis_polynomial(&[], 0),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        TrivariatePolynomial::from_axis_polynomial_or_zero(&[], 3),
+        Err(UncertaintyReason::Unsupported)
+    );
 }
 
 /// Compare exact sums, differences, scales, weighted sums and signed products on determining grids.
@@ -503,12 +521,24 @@ fn ring_operations_match_pointwise_arithmetic() {
         coefficients: Vec::new(),
     };
     assert_eq!(empty.dimensions(), (0, 0, 0));
-    assert!(TrivariatePolynomial::linear_combination(&[]).is_none());
-    assert!(TrivariatePolynomial::linear_combination(&[(&empty, &weights[0])]).is_none());
-    assert!(TrivariatePolynomial::sum_products(&[]).is_none());
-    assert!(empty.multiply(&empty).is_none());
+    assert_eq!(
+        TrivariatePolynomial::linear_combination(&[]),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        TrivariatePolynomial::linear_combination(&[(&empty, &weights[0])]),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        TrivariatePolynomial::sum_products(&[]),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(empty.multiply(&empty), Err(UncertaintyReason::Unsupported));
     let unit = tri(&[(r(1), [0, 0, 0])]);
-    assert!(TrivariatePolynomial::sum_products(&[(&empty, &unit, false)]).is_none());
+    assert_eq!(
+        TrivariatePolynomial::sum_products(&[(&empty, &unit, false)]),
+        Err(UncertaintyReason::Unsupported)
+    );
 }
 
 /// Compare the embedded determinant with independently evaluated products over (a,b) and (a,c).
@@ -1020,9 +1050,18 @@ fn linear_axis_coefficients_and_bivariate_embeddings_are_exact() {
     let empty =
         trivariate_from_bivariate_axes(&BivariatePolynomial::new(Vec::new()), [0, 2]).unwrap();
     assert_polynomial3(&empty, [1, 1, 1], |_| Real::zero());
-    assert!(trivariate_from_bivariate_axes(&surface, [1, 1]).is_none());
-    assert!(trivariate_from_bivariate_axes(&surface, [3, 1]).is_none());
-    assert!(trivariate_from_bivariate_axes(&surface, [0, 3]).is_none());
+    assert_eq!(
+        trivariate_from_bivariate_axes(&surface, [1, 1]),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        trivariate_from_bivariate_axes(&surface, [3, 1]),
+        Err(UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        trivariate_from_bivariate_axes(&surface, [0, 3]),
+        Err(UncertaintyReason::Unsupported)
+    );
 }
 
 /// Recompose each linear-axis quotient and reject remainders, invalid slopes and indivisible leading coefficients.

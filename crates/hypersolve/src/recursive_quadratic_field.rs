@@ -774,7 +774,7 @@ impl RecursiveQuadraticField {
                 Some(RecursiveQuadraticValue {
                     data: Arc::new(RecursiveQuadraticValueData::Base {
                         field: field.clone(),
-                        expression: TwoSquareRootExpression::from_rational(polynomial)?,
+                        expression: TwoSquareRootExpression::from_rational(polynomial).ok()?,
                         real_witness: std::sync::OnceLock::new(),
                     }),
                 })
@@ -1282,7 +1282,7 @@ impl RecursiveQuadraticValue {
                     ..
                 },
             ) if Arc::ptr_eq(field, other_field) => {
-                Self::from_base(field.clone(), expression.add(other)?).ok()
+                Self::from_base(field.clone(), expression.add(other).ok()?).ok()
             }
             (
                 RecursiveQuadraticValueData::Extension {
@@ -1335,7 +1335,7 @@ impl RecursiveQuadraticValue {
         match self.data.as_ref() {
             RecursiveQuadraticValueData::Base {
                 field, expression, ..
-            } => Self::from_base(field.clone(), expression.scale(scale)?).ok(),
+            } => Self::from_base(field.clone(), expression.scale(scale).ok()?).ok(),
             RecursiveQuadraticValueData::Extension {
                 field,
                 retained,
@@ -1378,11 +1378,13 @@ impl RecursiveQuadraticValue {
                 },
             ) if Arc::ptr_eq(field, other_field) => Self::from_base(
                 field.clone(),
-                expression.multiply(
-                    other,
-                    &field.first_speed_squared,
-                    &field.second_speed_squared,
-                )?,
+                expression
+                    .multiply(
+                        other,
+                        &field.first_speed_squared,
+                        &field.second_speed_squared,
+                    )
+                    .ok()?,
             )
             .ok(),
             (
@@ -1448,7 +1450,9 @@ impl RecursiveQuadraticValue {
                 field, expression, ..
             } => Self::from_base(
                 field.clone(),
-                expression.square(&field.first_speed_squared, &field.second_speed_squared)?,
+                expression
+                    .square(&field.first_speed_squared, &field.second_speed_squared)
+                    .ok()?,
             )
             .ok(),
             RecursiveQuadraticValueData::Extension {
@@ -2959,8 +2963,7 @@ impl RecursiveQuadraticForeignBaseEmbedding {
         polynomial: &DenseTensorPolynomial,
     ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         let image = mapped_coefficient(polynomial, &self.target_base.sources, &self.axes)?;
-        let expression = TwoSquareRootExpression::from_rational(image)
-            .ok_or(UncertaintyReason::StorageUnavailable)?;
+        let expression = TwoSquareRootExpression::from_rational(image)?;
         RecursiveQuadraticValue::from_base(self.target_base.clone(), expression)
     }
 
@@ -3210,7 +3213,7 @@ pub fn recursive_quadratic_rational_value(
 ) -> Option<RecursiveQuadraticValue> {
     RecursiveQuadraticValue::from_base(
         base.clone(),
-        TwoSquareRootExpression::from_rational(rational)?,
+        TwoSquareRootExpression::from_rational(rational).ok()?,
     )
     .ok()
 }
@@ -3428,9 +3431,9 @@ fn lift_base_polynomial(
     field: &RecursiveQuadraticField,
     polynomial: DenseTensorPolynomial,
 ) -> Classification<RecursiveQuadraticValue> {
-    let Some(expression) = TwoSquareRootExpression::from_rational(polynomial) else {
-        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
-    };
+    let expression = crate::decided!(Classification::from(
+        TwoSquareRootExpression::from_rational(polynomial)
+    ));
     let value = match RecursiveQuadraticValue::from_base(field.retained_base().clone(), expression)
     {
         Ok(value) => value,
@@ -3744,8 +3747,7 @@ pub fn recursive_quadratic_base_generator(
             TwoSquareRootExpression::from_first_radical(one)
         } else {
             TwoSquareRootExpression::from_second_radical(one)
-        }
-        .ok_or(UncertaintyReason::StorageUnavailable)?;
+        }?;
         RecursiveQuadraticValue::from_base(base.clone(), expression)
     })
 }
@@ -4260,7 +4262,8 @@ pub fn recursive_quadratic_polynomial_projection(
                         polynomial = dense_reduce_selected_root_relations(
                             polynomial.multiply(&factor)?,
                             &field.sources,
-                        )?;
+                        )
+                        .ok()?;
                     }
                     return Some((field.clone(), polynomial));
                 }
@@ -4274,11 +4277,9 @@ pub fn recursive_quadratic_polynomial_projection(
                     dense_tensor_with_output_axis(&field.first_speed_squared)?;
                 let second_speed_squared =
                     dense_tensor_with_output_axis(&field.second_speed_squared)?;
-                let projection = expression.projection(
-                    &first_speed_squared,
-                    &second_speed_squared,
-                    &field.sources,
-                )?;
+                let projection = expression
+                    .projection(&first_speed_squared, &second_speed_squared, &field.sources)
+                    .ok()?;
                 return Some((field.clone(), projection));
             }
         }

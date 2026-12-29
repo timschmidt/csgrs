@@ -209,7 +209,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     (&source_y_radical, &tangent_x, true),
                 ])?,
             };
-            Some((
+            Ok((
                 discriminant,
                 incidence_rational,
                 incidence_radical,
@@ -221,7 +221,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 angular_tangent,
             ))
         })();
-        let Some((
+        let (
             discriminant,
             incidence_rational,
             incidence_radical,
@@ -231,10 +231,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             radius_squared_denominator,
             tangent_cross,
             angular_tangent,
-        )) = system
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        ) = decided!(Classification::from(system), Ok);
         let reduce = |polynomial| {
             trivariate_reduce_parameter_pair_relations(
                 polynomial,
@@ -400,7 +397,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 |speed_group: SquareRootExpression<TrivariatePolynomial>,
                  retained_group: SquareRootExpression<TrivariatePolynomial>,
                  scale: &Real| {
-                    Some(TwoSquareRootExpression {
+                    Ok(TwoSquareRootExpression {
                         product: speed_group.radical.multiply(&weight)?.scale(scale)?,
                         first: retained_group.radical.multiply(&weight)?.scale(scale)?,
                         second: speed_group.rational.multiply(&weight)?.scale(scale)?,
@@ -451,7 +448,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 rational: normal_cross_tangent.multiply(&weight)?.scale(&turn)?,
             };
 
-            Some((
+            Ok((
                 pair_discriminant,
                 candidate_speed_squared,
                 incidence,
@@ -462,7 +459,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 tangent_dot_source,
             ))
         })();
-        let Some((
+        let (
             pair_discriminant,
             candidate_speed_squared,
             incidence,
@@ -471,10 +468,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             radius_squared_denominator,
             tangent_cross_source,
             tangent_dot_source,
-        )) = system
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        ) = decided!(Classification::from(system), Ok);
         let reduce = |polynomial| {
             trivariate_reduce_parameter_pair_relations(
                 polynomial,
@@ -494,13 +488,17 @@ impl BezierAlgebraicCuspSemicircle2 {
         let pair_discriminant = decided!(reduce(pair_discriminant), Ok);
         let candidate_speed_squared = decided!(reduce(candidate_speed_squared), Ok);
         let incidence = decided!(reduce_two(incidence), Ok);
-        let Some(norm) = incidence.second_norm(&pair_discriminant, &candidate_speed_squared) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let norm = decided!(
+            Classification::from(
+                incidence.second_norm(&pair_discriminant, &candidate_speed_squared)
+            ),
+            Ok
+        );
         let incidence_candidate_norm = decided!(reduce_radical_coefficients(reduce, norm), Ok);
-        let Some(projection) = incidence_candidate_norm.projection(&pair_discriminant) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let projection = decided!(
+            Classification::from(incidence_candidate_norm.projection(&pair_discriminant)),
+            Ok
+        );
         let incidence_projection = decided!(reduce(projection), Ok);
         Ok(Classification::Decided(Arc::new(
             BezierDirectPairRadialParallelFastPath2 {

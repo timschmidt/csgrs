@@ -175,15 +175,10 @@ impl DenseTensorPolynomial {
         if terms.iter().any(|(term, _)| term.dimensions.len() != rank) {
             return None;
         }
-        let dimensions = (0..rank)
-            .map(|axis| {
-                terms
-                    .iter()
-                    .map(|(term, _)| term.dimensions[axis])
-                    .max()
-                    .unwrap_or(1)
-            })
-            .collect::<Vec<_>>();
+        let mut dimensions = unit_extents(rank)?;
+        for (axis, dimension) in dimensions.iter_mut().enumerate() {
+            *dimension = terms.iter().map(|(term, _)| term.dimensions[axis]).max()?;
+        }
         let target_strides = row_major_strides(&dimensions)?;
         let mut result = Self::zero(dimensions)?;
         for (term, scale) in terms {
@@ -209,7 +204,7 @@ impl DenseTensorPolynomial {
         {
             return None;
         }
-        let mut dimensions = vec![1_usize; rank];
+        let mut dimensions = unit_extents(rank)?;
         for (left, right, _) in terms {
             for (axis, dimension) in dimensions.iter_mut().enumerate() {
                 *dimension = (*dimension).max(

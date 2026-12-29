@@ -347,7 +347,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 ])?,
                 radical: bw,
             };
-            Some(BezierAlgebraicCuspSemicircleObliqueChordSystem2 {
+            Ok(BezierAlgebraicCuspSemicircleObliqueChordSystem2 {
                 retained: BezierAlgebraicCuspSemicircleObliqueChordParameterMapSystem2 {
                     discriminant,
                     diameter_side,
@@ -366,10 +366,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 point_minus_end,
             })
         })();
-        Ok(system.map_or(
-            Classification::Uncertain(UncertaintyReason::Unsupported),
-            Classification::Decided,
-        ))
+        Ok(Classification::from(system))
     }
 
     /// Builds the exact line-circle system for a retained chord whose support
@@ -488,7 +485,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             };
             let offset_denominator = center_denominator.scale(&distance)?;
             let zero = axis(&[Real::zero()], 0)?;
-            let radial_x = BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
+            let radial_x = NestedChordExpression {
                 retained: SquareRootExpression {
                     rational: dy.multiply(&line_cross)?.scale(&Real::from(-1_i8))?,
                     radical: dy
@@ -500,7 +497,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     radical: zero.clone(),
                 },
             };
-            let radial_y = BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
+            let radial_y = NestedChordExpression {
                 retained: SquareRootExpression {
                     rational: dx.multiply(&line_cross)?,
                     radical: dx.multiply(&offset_denominator)?,
@@ -512,14 +509,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             };
             let center_x = cx.multiply(&aw)?.multiply(&speed_squared)?;
             let center_y = cy.multiply(&aw)?.multiply(&speed_squared)?;
-            let point_x = BezierAlgebraicCuspRetainedOffsetChordNestedExpression2::from_rational(
-                center_x.clone(),
-            )?
-            .add(&radial_x)?;
-            let point_y = BezierAlgebraicCuspRetainedOffsetChordNestedExpression2::from_rational(
-                center_y.clone(),
-            )?
-            .add(&radial_y)?;
+            let point_x = NestedChordExpression::from_rational(center_x.clone())?.add(&radial_x)?;
+            let point_y = NestedChordExpression::from_rational(center_y.clone())?.add(&radial_y)?;
             let common_denominator = center_denominator.multiply(&speed_squared)?;
 
             let selected_half_plane = radial_y
@@ -534,7 +525,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 .multiply(&common_denominator)?
                 .scale(&(self.radial_distance() * self.radial_distance()))?;
 
-            let point_minus_start = BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
+            let point_minus_start = NestedChordExpression {
                 retained: SquareRootExpression {
                     rational: line_dot.scale(&Real::from(-1_i8))?,
                     radical: zero.clone(),
@@ -544,7 +535,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     radical: zero.clone(),
                 },
             };
-            let point_minus_end = BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
+            let point_minus_end = NestedChordExpression {
                 retained: SquareRootExpression {
                     rational: line_dot
                         .multiply(&support_denominator)?
@@ -562,7 +553,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 rational: line_cross.scale(&(-turn.clone()))?,
                 radical: center_denominator.scale(&(-turn * distance))?,
             };
-            Some(BezierAlgebraicCuspSemicircleRetainedOffsetChordSystem2 {
+            Ok(BezierAlgebraicCuspSemicircleRetainedOffsetChordSystem2 {
                 retained: BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2 {
                     speed_squared,
                     contact_discriminant,
@@ -583,10 +574,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 point_minus_end,
             })
         })();
-        Ok(system.map_or(
-            Classification::Uncertain(UncertaintyReason::Unsupported),
-            Classification::Decided,
-        ))
+        Ok(Classification::from(system))
     }
 
     /// Builds the exact four-selected-root line system for a pair-radial
@@ -627,13 +615,18 @@ impl BezierAlgebraicCuspSemicircle2 {
         } = frame;
         let system = (|| {
             let axis = |coefficients: &[Real], axis| {
+                if coefficients.is_empty() {
+                    return Err(UncertaintyReason::Unsupported);
+                }
                 DenseTensorPolynomial::from_axis_polynomial(4, axis, coefficients)
+                    .ok_or(UncertaintyReason::StorageUnavailable)
             };
             let lift = |polynomial: &TrivariatePolynomial| {
                 DenseTensorPolynomial::from_trivariate(polynomial, 4, [0, 1, 2])
+                    .ok_or(UncertaintyReason::StorageUnavailable)
             };
             let pair = |expression: &SquareRootExpression<TrivariatePolynomial>| {
-                Some(SquareRootExpression {
+                Ok(SquareRootExpression {
                     rational: lift(&expression.rational)?,
                     radical: lift(&expression.radical)?,
                 })
@@ -652,14 +645,22 @@ impl BezierAlgebraicCuspSemicircle2 {
             let center_y = pair(&center_y)?;
             let radial_x = pair(&radial_x)?;
             let radial_y = pair(&radial_y)?;
-            let one = DenseTensorPolynomial::from_axis_polynomial(4, 0, &[Real::one()])?;
+            let one = DenseTensorPolynomial::from_axis_polynomial(4, 0, &[Real::one()])
+                .ok_or_else(dense_operation_failure)?;
 
-            let dx = DenseTensorPolynomial::sum_products(&[(&bx, &aw, false), (&ax, &bw, true)])?;
-            let dy = DenseTensorPolynomial::sum_products(&[(&by, &aw, false), (&ay, &bw, true)])?;
+            let dx = DenseTensorPolynomial::sum_products(&[(&bx, &aw, false), (&ax, &bw, true)])
+                .ok_or_else(dense_operation_failure)?;
+            let dy = DenseTensorPolynomial::sum_products(&[(&by, &aw, false), (&ay, &bw, true)])
+                .ok_or_else(dense_operation_failure)?;
             let d_squared =
-                DenseTensorPolynomial::sum_products(&[(&dx, &dx, false), (&dy, &dy, false)])?;
-            let start_x = ax.multiply(&contact_denominator)?;
-            let start_y = ay.multiply(&contact_denominator)?;
+                DenseTensorPolynomial::sum_products(&[(&dx, &dx, false), (&dy, &dy, false)])
+                    .ok_or_else(dense_operation_failure)?;
+            let start_x = ax
+                .multiply(&contact_denominator)
+                .ok_or_else(dense_operation_failure)?;
+            let start_y = ay
+                .multiply(&contact_denominator)
+                .ok_or_else(dense_operation_failure)?;
             let vx = rational_pair(start_x)?.subtract(&center_x.multiply_rational(&aw)?)?;
             let vy = rational_pair(start_y)?.subtract(&center_y.multiply_rational(&aw)?)?;
             let v_dot_d = vx
@@ -668,10 +669,14 @@ impl BezierAlgebraicCuspSemicircle2 {
             let v_squared = vx
                 .square(&pair_discriminant)?
                 .add(&vy.square(&pair_discriminant)?)?;
-            let aw_contact = aw.multiply(&contact_denominator)?;
+            let aw_contact = aw
+                .multiply(&contact_denominator)
+                .ok_or_else(dense_operation_failure)?;
             let radius_term = aw_contact
-                .multiply(&aw_contact)?
-                .scale(&(&radial_distance * &radial_distance))?;
+                .multiply(&aw_contact)
+                .ok_or_else(dense_operation_failure)?
+                .scale(&(&radial_distance * &radial_distance))
+                .ok_or_else(dense_operation_failure)?;
             let v_squared_minus_radius = v_squared.subtract(&rational_pair(radius_term)?)?;
             let chord_discriminant = v_dot_d
                 .square(&pair_discriminant)?
@@ -689,15 +694,17 @@ impl BezierAlgebraicCuspSemicircle2 {
             let center_y_numerator = center_y
                 .multiply_rational(&aw)?
                 .multiply_rational(&d_squared)?;
-            let point_x = BezierSelectedRadialCircleChordNestedExpression2 {
+            let point_x = NestedChordExpression {
                 retained: center_x_numerator.add(&radial_base_x)?,
                 candidate: rational_pair(dx.clone())?,
             };
-            let point_y = BezierSelectedRadialCircleChordNestedExpression2 {
+            let point_y = NestedChordExpression {
                 retained: center_y_numerator.add(&radial_base_y)?,
                 candidate: rational_pair(dy.clone())?,
             };
-            let common_denominator = aw_contact.multiply(&d_squared)?;
+            let common_denominator = aw_contact
+                .multiply(&d_squared)
+                .ok_or_else(dense_operation_failure)?;
 
             let pair_cross =
                 |first_x: &SquareRootExpression<DenseTensorPolynomial>,
@@ -721,37 +728,44 @@ impl BezierAlgebraicCuspSemicircle2 {
             let direction_y = rational_pair(dy.clone())?;
             let radial_scale = &radial_distance * &normal_denominator;
             let selected_scale = turn * &radial_scale;
-            let selected_half_plane = BezierSelectedRadialCircleChordNestedExpression2 {
+            let selected_half_plane = NestedChordExpression {
                 retained: pair_cross(&radial_x, &radial_y, &radial_base_x, &radial_base_y)?
                     .scale(&selected_scale)?,
                 candidate: pair_cross(&radial_x, &radial_y, &direction_x, &direction_y)?
                     .scale(&selected_scale)?,
             };
-            let diameter = BezierSelectedRadialCircleChordNestedExpression2 {
+            let diameter = NestedChordExpression {
                 retained: pair_dot(&radial_x, &radial_y, &radial_base_x, &radial_base_y)?
                     .scale(&radial_scale)?,
                 candidate: pair_dot(&radial_x, &radial_y, &direction_x, &direction_y)?
                     .scale(&radial_scale)?,
             };
-            let radius_squared_denominator =
-                common_denominator.multiply(&contact_denominator)?.scale(
+            let radius_squared_denominator = common_denominator
+                .multiply(&contact_denominator)
+                .ok_or_else(dense_operation_failure)?
+                .scale(
                     &(&radial_distance
                         * &radial_distance
                         * &normal_denominator
                         * &normal_denominator),
-                )?;
+                )
+                .ok_or_else(dense_operation_failure)?;
             let negative_v_dot = v_dot_d.scale(&Real::from(-1_i8))?;
-            let point_minus_start = BezierSelectedRadialCircleChordNestedExpression2 {
+            let point_minus_start = NestedChordExpression {
                 retained: negative_v_dot.clone(),
                 candidate: rational_pair(one)?,
             };
-            let point_minus_end = BezierSelectedRadialCircleChordNestedExpression2 {
+            let point_minus_end = NestedChordExpression {
                 retained: negative_v_dot
                     .multiply_rational(&bw)?
-                    .subtract(&rational_pair(contact_denominator.multiply(&d_squared)?)?)?,
+                    .subtract(&rational_pair(
+                        contact_denominator
+                            .multiply(&d_squared)
+                            .ok_or_else(dense_operation_failure)?,
+                    )?)?,
                 candidate: rational_pair(bw)?,
             };
-            Some(BezierSelectedRadialCircleChordSystem2 {
+            Ok(BezierSelectedRadialCircleChordSystem2 {
                 retained: BezierSelectedRadialCircleChordParameterMapSystem2 {
                     pair_map,
                     pair_branch,
@@ -772,10 +786,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 point_minus_end,
             })
         })();
-        Ok(system.map_or(
-            Classification::Uncertain(UncertaintyReason::Unsupported),
-            Classification::Decided,
-        ))
+        Ok(Classification::from(system))
     }
 
     /// Recovers the preimage of a selected-radial carrier whose center chart
@@ -3676,7 +3687,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let unit_radial_x = next_coordinate();
         let unit_radial_y = next_coordinate();
         debug_assert!(coordinates.next().is_none());
-        let Some((
+        let (
             q,
             incidence_rational,
             incidence_radical,
@@ -3693,185 +3704,205 @@ impl BezierAlgebraicCuspSemicircle2 {
             tangent_cross_radical,
             angular_tangent_rational,
             angular_tangent_radical,
-        )) = (|| {
-            let reduce = |polynomial| dense_reduce_selected_root_relations(polynomial, &sources);
-            let source_dx = reduce(source_end_x.subtract(&source_start_x)?)?;
-            let source_dy = reduce(source_end_y.subtract(&source_start_y)?)?;
-            let q = reduce(
-                source_dx
-                    .multiply(&source_dx)?
-                    .add(&source_dy.multiply(&source_dy)?)?,
-            )?;
-            let (unit_x, unit_y) = match parallel.data.direction {
-                BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
-                    (source_dy.scale(&Real::from(-1_i8))?, source_dx.clone())
-                }
-                BezierAlgebraicChordUnitDisplacement2::Tangent => {
-                    (source_dx.clone(), source_dy.clone())
-                }
-            };
-            let normal_x = reduce(unit_x.scale(&parallel.data.distance)?)?;
-            let normal_y = reduce(unit_y.scale(&parallel.data.distance)?)?;
-            let translated_origin_x =
-                reduce(origin_x.add(&constant(&parallel.data.translation_x)?)?)?;
-            let translated_origin_y =
-                reduce(origin_y.add(&constant(&parallel.data.translation_y)?)?)?;
-            let (base_start_x, base_start_y, base_end_x, base_end_y) = if displaced_at_start {
-                (translated_origin_x, translated_origin_y, other_x, other_y)
-            } else {
-                (other_x, other_y, translated_origin_x, translated_origin_y)
-            };
-            let target_dx = reduce(base_end_x.subtract(&base_start_x)?)?;
-            let target_dy = reduce(base_end_y.subtract(&base_start_y)?)?;
-            let parameter = axis(&[Real::zero(), Real::one()])?;
-            let displacement_weight = if displaced_at_start {
-                axis(&[Real::one(), Real::from(-1_i8)])?
-            } else {
-                parameter.clone()
-            };
-            let displacement_derivative = if displaced_at_start {
-                Real::from(-1_i8)
-            } else {
-                Real::one()
-            };
-            let point_base_x = reduce(base_start_x.add(&target_dx.multiply(&parameter)?)?)?;
-            let point_base_y = reduce(base_start_y.add(&target_dy.multiply(&parameter)?)?)?;
-            let radial_base_x = reduce(point_base_x.subtract(&center_x)?)?;
-            let radial_base_y = reduce(point_base_y.subtract(&center_y)?)?;
-            let displacement_x = reduce(normal_x.multiply(&displacement_weight)?)?;
-            let displacement_y = reduce(normal_y.multiply(&displacement_weight)?)?;
-            let tangent_displacement_x = reduce(normal_x.scale(&displacement_derivative)?)?;
-            let tangent_displacement_y = reduce(normal_y.scale(&displacement_derivative)?)?;
+        ) = decided!(
+            Classification::from((|| {
+                let source_dx =
+                    reduce_aligned_output(&sources, || source_end_x.subtract(&source_start_x))?;
+                let source_dy =
+                    reduce_aligned_output(&sources, || source_end_y.subtract(&source_start_y))?;
+                let q = reduce_aligned_output(&sources, || {
+                    source_dx
+                        .multiply(&source_dx)?
+                        .add(&source_dy.multiply(&source_dy)?)
+                })?;
+                let (unit_x, unit_y) = match parallel.data.direction {
+                    BezierAlgebraicChordUnitDisplacement2::LeftNormal => (
+                        source_dy
+                            .scale(&Real::from(-1_i8))
+                            .ok_or_else(dense_operation_failure)?,
+                        source_dx.clone(),
+                    ),
+                    BezierAlgebraicChordUnitDisplacement2::Tangent => {
+                        (source_dx.clone(), source_dy.clone())
+                    }
+                };
+                let normal_x =
+                    reduce_aligned_output(&sources, || unit_x.scale(&parallel.data.distance))?;
+                let normal_y =
+                    reduce_aligned_output(&sources, || unit_y.scale(&parallel.data.distance))?;
+                let translated_origin_x = reduce_aligned_output(&sources, || {
+                    origin_x.add(&constant(&parallel.data.translation_x)?)
+                })?;
+                let translated_origin_y = reduce_aligned_output(&sources, || {
+                    origin_y.add(&constant(&parallel.data.translation_y)?)
+                })?;
+                let (base_start_x, base_start_y, base_end_x, base_end_y) = if displaced_at_start {
+                    (translated_origin_x, translated_origin_y, other_x, other_y)
+                } else {
+                    (other_x, other_y, translated_origin_x, translated_origin_y)
+                };
+                let target_dx =
+                    reduce_aligned_output(&sources, || base_end_x.subtract(&base_start_x))?;
+                let target_dy =
+                    reduce_aligned_output(&sources, || base_end_y.subtract(&base_start_y))?;
+                let parameter =
+                    axis(&[Real::zero(), Real::one()]).ok_or_else(dense_operation_failure)?;
+                let displacement_weight = if displaced_at_start {
+                    axis(&[Real::one(), Real::from(-1_i8)]).ok_or_else(dense_operation_failure)?
+                } else {
+                    parameter.clone()
+                };
+                let displacement_derivative = if displaced_at_start {
+                    Real::from(-1_i8)
+                } else {
+                    Real::one()
+                };
+                let point_base_x = reduce_aligned_output(&sources, || {
+                    base_start_x.add(&target_dx.multiply(&parameter)?)
+                })?;
+                let point_base_y = reduce_aligned_output(&sources, || {
+                    base_start_y.add(&target_dy.multiply(&parameter)?)
+                })?;
+                let radial_base_x =
+                    reduce_aligned_output(&sources, || point_base_x.subtract(&center_x))?;
+                let radial_base_y =
+                    reduce_aligned_output(&sources, || point_base_y.subtract(&center_y))?;
+                let displacement_x =
+                    reduce_aligned_output(&sources, || normal_x.multiply(&displacement_weight))?;
+                let displacement_y =
+                    reduce_aligned_output(&sources, || normal_y.multiply(&displacement_weight))?;
+                let tangent_displacement_x =
+                    reduce_aligned_output(&sources, || normal_x.scale(&displacement_derivative))?;
+                let tangent_displacement_y =
+                    reduce_aligned_output(&sources, || normal_y.scale(&displacement_derivative))?;
 
-            let radius_squared = self.radial_distance() * self.radial_distance();
-            let radial_base_squared = reduce(
-                radial_base_x
-                    .multiply(&radial_base_x)?
-                    .add(&radial_base_y.multiply(&radial_base_y)?)?
-                    .subtract(&constant(&radius_squared)?)?,
-            )?;
-            let displacement_squared = reduce(
-                displacement_x
-                    .multiply(&displacement_x)?
-                    .add(&displacement_y.multiply(&displacement_y)?)?,
-            )?;
-            let incidence_rational = reduce(
-                q.multiply(&radial_base_squared)?
-                    .add(&displacement_squared)?,
-            )?;
-            let incidence_radical = reduce(
-                radial_base_x
-                    .multiply(&displacement_x)?
-                    .add(&radial_base_y.multiply(&displacement_y)?)?
-                    .scale(&Real::from(2_i8))?,
-            )?;
-            let projection = reduce(
-                incidence_rational
-                    .multiply(&incidence_rational)?
-                    .subtract(&q.multiply(&incidence_radical.multiply(&incidence_radical)?)?)?,
-            )?;
-            // Dot and selected cross against the authored semicircle start
-            // radial, all represented over the same positive source speed.
-            let signed_radius = frame.signed_radius.clone();
-            let angular_scale = &signed_radius * self.turn_sign();
-            let angular_dot_rational = reduce(
-                unit_radial_x
-                    .multiply(&displacement_x)?
-                    .add(&unit_radial_y.multiply(&displacement_y)?)?
-                    .scale(&signed_radius)?,
-            )?;
-            let angular_dot_radical = reduce(
-                unit_radial_x
-                    .multiply(&radial_base_x)?
-                    .add(&unit_radial_y.multiply(&radial_base_y)?)?
-                    .scale(&signed_radius)?,
-            )?;
-            let angular_cross_rational = reduce(
-                unit_radial_x
-                    .multiply(&displacement_y)?
-                    .subtract(&unit_radial_y.multiply(&displacement_x)?)?
-                    .scale(&angular_scale)?,
-            )?;
-            let angular_cross_radical = reduce(
-                unit_radial_x
-                    .multiply(&radial_base_y)?
-                    .subtract(&unit_radial_y.multiply(&radial_base_x)?)?
-                    .scale(&angular_scale)?,
-            )?;
+                let radius_squared = self.radial_distance() * self.radial_distance();
+                let radial_base_squared = reduce_aligned_output(&sources, || {
+                    radial_base_x
+                        .multiply(&radial_base_x)?
+                        .add(&radial_base_y.multiply(&radial_base_y)?)?
+                        .subtract(&constant(&radius_squared)?)
+                })?;
+                let displacement_squared = reduce_aligned_output(&sources, || {
+                    displacement_x
+                        .multiply(&displacement_x)?
+                        .add(&displacement_y.multiply(&displacement_y)?)
+                })?;
+                let incidence_rational = reduce_aligned_output(&sources, || {
+                    q.multiply(&radial_base_squared)?.add(&displacement_squared)
+                })?;
+                let incidence_radical = reduce_aligned_output(&sources, || {
+                    radial_base_x
+                        .multiply(&displacement_x)?
+                        .add(&radial_base_y.multiply(&displacement_y)?)?
+                        .scale(&Real::from(2_i8))
+                })?;
+                let projection = reduce_aligned_output(&sources, || {
+                    incidence_rational
+                        .multiply(&incidence_rational)?
+                        .subtract(&q.multiply(&incidence_radical.multiply(&incidence_radical)?)?)
+                })?;
+                // Dot and selected cross against the authored semicircle start
+                // radial, all represented over the same positive source speed.
+                let signed_radius = frame.signed_radius.clone();
+                let angular_scale = &signed_radius * self.turn_sign();
+                let angular_dot_rational = reduce_aligned_output(&sources, || {
+                    unit_radial_x
+                        .multiply(&displacement_x)?
+                        .add(&unit_radial_y.multiply(&displacement_y)?)?
+                        .scale(&signed_radius)
+                })?;
+                let angular_dot_radical = reduce_aligned_output(&sources, || {
+                    unit_radial_x
+                        .multiply(&radial_base_x)?
+                        .add(&unit_radial_y.multiply(&radial_base_y)?)?
+                        .scale(&signed_radius)
+                })?;
+                let angular_cross_rational = reduce_aligned_output(&sources, || {
+                    unit_radial_x
+                        .multiply(&displacement_y)?
+                        .subtract(&unit_radial_y.multiply(&displacement_x)?)?
+                        .scale(&angular_scale)
+                })?;
+                let angular_cross_radical = reduce_aligned_output(&sources, || {
+                    unit_radial_x
+                        .multiply(&radial_base_y)?
+                        .subtract(&unit_radial_y.multiply(&radial_base_x)?)?
+                        .scale(&angular_scale)
+                })?;
 
-            // The circle tangent crossed with the chord tangent has positive
-            // denominator q.  Retain only its numerator; every later branch
-            // predicate can sign that numerator directly in the selected
-            // radical field.
-            let tangent_cross_scale = -self.turn_sign();
-            let tangent_cross_rational = reduce(
-                displacement_x
-                    .multiply(&tangent_displacement_x)?
-                    .add(&displacement_y.multiply(&tangent_displacement_y)?)?
-                    .add(
-                        &q.multiply(
+                // The circle tangent crossed with the chord tangent has positive
+                // denominator q.  Retain only its numerator; every later branch
+                // predicate can sign that numerator directly in the selected
+                // radical field.
+                let tangent_cross_scale = -self.turn_sign();
+                let tangent_cross_rational = reduce_aligned_output(&sources, || {
+                    displacement_x
+                        .multiply(&tangent_displacement_x)?
+                        .add(&displacement_y.multiply(&tangent_displacement_y)?)?
+                        .add(
+                            &q.multiply(
+                                &radial_base_x
+                                    .multiply(&target_dx)?
+                                    .add(&radial_base_y.multiply(&target_dy)?)?,
+                            )?,
+                        )?
+                        .scale(&tangent_cross_scale)
+                })?;
+                let tangent_cross_radical = reduce_aligned_output(&sources, || {
+                    displacement_x
+                        .multiply(&target_dx)?
+                        .add(&displacement_y.multiply(&target_dy)?)?
+                        .add(
                             &radial_base_x
-                                .multiply(&target_dx)?
-                                .add(&radial_base_y.multiply(&target_dy)?)?,
-                        )?,
-                    )?
-                    .scale(&tangent_cross_scale)?,
-            )?;
-            let tangent_cross_radical = reduce(
-                displacement_x
-                    .multiply(&target_dx)?
-                    .add(&displacement_y.multiply(&target_dy)?)?
-                    .add(
-                        &radial_base_x
-                            .multiply(&tangent_displacement_x)?
-                            .add(&radial_base_y.multiply(&tangent_displacement_y)?)?,
-                    )?
-                    .scale(&tangent_cross_scale)?,
-            )?;
-            let angular_tangent_rational = reduce(
-                displacement_x
-                    .multiply(&tangent_displacement_y)?
-                    .subtract(&displacement_y.multiply(&tangent_displacement_x)?)?
-                    .add(
-                        &q.multiply(
+                                .multiply(&tangent_displacement_x)?
+                                .add(&radial_base_y.multiply(&tangent_displacement_y)?)?,
+                        )?
+                        .scale(&tangent_cross_scale)
+                })?;
+                let angular_tangent_rational = reduce_aligned_output(&sources, || {
+                    displacement_x
+                        .multiply(&tangent_displacement_y)?
+                        .subtract(&displacement_y.multiply(&tangent_displacement_x)?)?
+                        .add(
+                            &q.multiply(
+                                &radial_base_x
+                                    .multiply(&target_dy)?
+                                    .subtract(&radial_base_y.multiply(&target_dx)?)?,
+                            )?,
+                        )
+                })?;
+                let angular_tangent_radical = reduce_aligned_output(&sources, || {
+                    displacement_x
+                        .multiply(&target_dy)?
+                        .subtract(&displacement_y.multiply(&target_dx)?)?
+                        .add(
                             &radial_base_x
-                                .multiply(&target_dy)?
-                                .subtract(&radial_base_y.multiply(&target_dx)?)?,
-                        )?,
-                    )?,
-            )?;
-            let angular_tangent_radical = reduce(
-                displacement_x
-                    .multiply(&target_dy)?
-                    .subtract(&displacement_y.multiply(&target_dx)?)?
-                    .add(
-                        &radial_base_x
-                            .multiply(&tangent_displacement_y)?
-                            .subtract(&radial_base_y.multiply(&tangent_displacement_x)?)?,
-                    )?,
-            )?;
-            Some((
-                q,
-                incidence_rational,
-                incidence_radical,
-                projection,
-                point_base_x,
-                point_base_y,
-                displacement_x,
-                displacement_y,
-                angular_dot_rational,
-                angular_dot_radical,
-                angular_cross_rational,
-                angular_cross_radical,
-                tangent_cross_rational,
-                tangent_cross_radical,
-                angular_tangent_rational,
-                angular_tangent_radical,
-            ))
-        })()
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+                                .multiply(&tangent_displacement_y)?
+                                .subtract(&radial_base_y.multiply(&tangent_displacement_x)?)?,
+                        )
+                })?;
+                Ok((
+                    q,
+                    incidence_rational,
+                    incidence_radical,
+                    projection,
+                    point_base_x,
+                    point_base_y,
+                    displacement_x,
+                    displacement_y,
+                    angular_dot_rational,
+                    angular_dot_radical,
+                    angular_cross_rational,
+                    angular_cross_radical,
+                    tangent_cross_rational,
+                    tangent_cross_radical,
+                    angular_tangent_rational,
+                    angular_tangent_radical,
+                ))
+            })()),
+            Ok
+        );
 
         let mut q_selected = decided!(selected_dense_coefficient(&q, 0), Ok);
         if !decided!(
@@ -3911,32 +3942,31 @@ impl BezierAlgebraicCuspSemicircle2 {
             // The same positive q scale is used for the diameter and r^2,
             // so the recursive angular authority retains one common scale.
             let point_x = radical_expression(
-                dense_reduce_selected_root_relations(q.multiply(&point_base_x)?, &sources)?,
+                reduce_aligned_output(&sources, || q.multiply(&point_base_x))?,
                 displacement_x.clone(),
             )?;
             let point_y = radical_expression(
-                dense_reduce_selected_root_relations(q.multiply(&point_base_y)?, &sources)?,
+                reduce_aligned_output(&sources, || q.multiply(&point_base_y))?,
                 displacement_y.clone(),
             )?;
-            let center_x = TwoSquareRootExpression::from_rational(
-                dense_reduce_selected_root_relations(q.multiply(&center_x)?, &sources)?,
-            )?
-            .reduced(&sources)?;
-            let center_y = TwoSquareRootExpression::from_rational(
-                dense_reduce_selected_root_relations(q.multiply(&center_y)?, &sources)?,
-            )?
-            .reduced(&sources)?;
+            let center_x =
+                TwoSquareRootExpression::from_rational(reduce_aligned_output(&sources, || {
+                    q.multiply(&center_x)
+                })?)?
+                .reduced(&sources)?;
+            let center_y =
+                TwoSquareRootExpression::from_rational(reduce_aligned_output(&sources, || {
+                    q.multiply(&center_y)
+                })?)?
+                .reduced(&sources)?;
             let incidence =
                 radical_expression(incidence_rational.clone(), incidence_radical.clone())?;
             let selected_half_plane = radical_expression(
-                dense_reduce_selected_root_relations(
-                    q.multiply(&angular_cross_radical)?,
-                    &sources,
-                )?,
+                reduce_aligned_output(&sources, || q.multiply(&angular_cross_radical))?,
                 angular_cross_rational.clone(),
             )?;
             let diameter = radical_expression(
-                dense_reduce_selected_root_relations(q.multiply(&angular_dot_radical)?, &sources)?,
+                reduce_aligned_output(&sources, || q.multiply(&angular_dot_radical))?,
                 angular_dot_rational.clone(),
             )?;
             let tangent_cross = radical_expression(
@@ -3947,18 +3977,19 @@ impl BezierAlgebraicCuspSemicircle2 {
                 angular_tangent_rational.clone(),
                 angular_tangent_radical.clone(),
             )?;
-            let radius_squared_denominator = TwoSquareRootExpression::from_rational(
-                dense_reduce_selected_root_relations(q.scale(&radius_squared)?, &sources)?,
-            )?
-            .reduced(&sources)?;
+            let radius_squared_denominator =
+                TwoSquareRootExpression::from_rational(reduce_aligned_output(&sources, || {
+                    q.scale(&radius_squared)
+                })?)?
+                .reduced(&sources)?;
             let map = Arc::new(BezierChordNormalDenseMapSystem2 {
                 source_representations: sources.clone(),
                 first_speed_squared: q.clone(),
-                second_speed_squared: constant(&Real::one())?,
+                second_speed_squared: constant(&Real::one()).ok_or_else(dense_operation_failure)?,
                 diameter,
                 radius_squared_denominator,
             });
-            Some(BezierChordNormalDenseIntersectionSystem2 {
+            Ok(BezierChordNormalDenseIntersectionSystem2 {
                 map,
                 incidence,
                 selected_half_plane,
@@ -3974,9 +4005,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 }),
             })
         };
-        let Some(recursive_system) = build_system() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let recursive_system = decided!(Classification::from(build_system()), Ok);
         match self.recursive_quadratic_chord_intersections_from_dense_system(
             chord,
             &recursive_system,
@@ -4427,100 +4456,132 @@ impl BezierAlgebraicCuspSemicircle2 {
                 coefficients,
             )
         };
-        let Some((
+        let (
             candidate_q,
             support_discriminant_rational,
             support_discriminant_radical,
             candidate_rational,
             candidate_radical,
             candidate_projection,
-        )) = (|| {
-            let reduce =
-                |polynomial| dense_reduce_selected_root_relations(polynomial, &incidence_sources);
-            let dx = reduce(incidence_end_x.subtract(&incidence_start_x)?)?;
-            let dy = reduce(incidence_end_y.subtract(&incidence_start_y)?)?;
-            let q = reduce(dx.multiply(&dx)?.add(&dy.multiply(&dy)?)?)?;
-            let (unit_x, unit_y) = match direction {
-                BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
-                    (dy.scale(&Real::from(-1_i8))?, dx.clone())
-                }
-                BezierAlgebraicChordUnitDisplacement2::Tangent => (dx.clone(), dy.clone()),
-            };
-            let displacement_x = reduce(unit_x.scale(&distance)?)?;
-            let displacement_y = reduce(unit_y.scale(&distance)?)?;
-            let translated_start_x =
-                reduce(incidence_start_x.add(&incidence_constant(&translation_x)?)?)?;
-            let translated_start_y =
-                reduce(incidence_start_y.add(&incidence_constant(&translation_y)?)?)?;
-            let origin_radial_x = reduce(translated_start_x.subtract(&incidence_center_x)?)?;
-            let origin_radial_y = reduce(translated_start_y.subtract(&incidence_center_y)?)?;
-            let support_cross = reduce(
-                origin_radial_x
-                    .multiply(&dy)?
-                    .subtract(&origin_radial_y.multiply(&dx)?)?,
-            )?;
-            let support_cross_squared = reduce(support_cross.multiply(&support_cross)?)?;
-            let radius_squared = self.radial_distance() * self.radial_distance();
-            let adjusted_radius_squared = match direction {
-                BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
-                    radius_squared.clone() - distance.clone() * distance.clone()
-                }
-                BezierAlgebraicChordUnitDisplacement2::Tangent => radius_squared.clone(),
-            };
-            let support_discriminant_inner = reduce(
-                q.scale(&adjusted_radius_squared)?
-                    .subtract(&support_cross_squared)?,
-            )?;
-            let support_discriminant_rational = reduce(q.multiply(&support_discriminant_inner)?)?;
-            let support_discriminant_radical = match direction {
-                BezierAlgebraicChordUnitDisplacement2::LeftNormal => reduce(
-                    q.multiply(&support_cross)?
-                        .scale(&(Real::from(2_i8) * distance.clone()))?,
-                )?,
-                BezierAlgebraicChordUnitDisplacement2::Tangent => {
-                    incidence_constant(&Real::zero())?
-                }
-            };
-            let parameter = incidence_axis(&[Real::zero(), Real::one()])?;
-            let point_x = reduce(translated_start_x.add(&dx.multiply(&parameter)?)?)?;
-            let point_y = reduce(translated_start_y.add(&dy.multiply(&parameter)?)?)?;
-            let radial_x = reduce(point_x.subtract(&incidence_center_x)?)?;
-            let radial_y = reduce(point_y.subtract(&incidence_center_y)?)?;
-            let radial_squared = reduce(
-                radial_x
-                    .multiply(&radial_x)?
-                    .add(&radial_y.multiply(&radial_y)?)?
-                    .subtract(&incidence_constant(&radius_squared)?)?,
-            )?;
-            let displacement_squared = reduce(
-                displacement_x
-                    .multiply(&displacement_x)?
-                    .add(&displacement_y.multiply(&displacement_y)?)?,
-            )?;
-            let rational = reduce(q.multiply(&radial_squared)?.add(&displacement_squared)?)?;
-            let radical = reduce(
-                radial_x
-                    .multiply(&displacement_x)?
-                    .add(&radial_y.multiply(&displacement_y)?)?
-                    .scale(&Real::from(2_i8))?,
-            )?;
-            let projection = reduce(
-                rational
-                    .multiply(&rational)?
-                    .subtract(&q.multiply(&radical.multiply(&radical)?)?)?,
-            )?;
-            Some((
-                q,
-                support_discriminant_rational,
-                support_discriminant_radical,
-                rational,
-                radical,
-                projection,
-            ))
-        })()
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        ) = decided!(
+            Classification::from((|| {
+                let dx = reduce_aligned_output(&incidence_sources, || {
+                    incidence_end_x.subtract(&incidence_start_x)
+                })?;
+                let dy = reduce_aligned_output(&incidence_sources, || {
+                    incidence_end_y.subtract(&incidence_start_y)
+                })?;
+                let q = reduce_aligned_output(&incidence_sources, || {
+                    dx.multiply(&dx)?.add(&dy.multiply(&dy)?)
+                })?;
+                let (unit_x, unit_y) = match direction {
+                    BezierAlgebraicChordUnitDisplacement2::LeftNormal => (
+                        dy.scale(&Real::from(-1_i8))
+                            .ok_or_else(dense_operation_failure)?,
+                        dx.clone(),
+                    ),
+                    BezierAlgebraicChordUnitDisplacement2::Tangent => (dx.clone(), dy.clone()),
+                };
+                let displacement_x =
+                    reduce_aligned_output(&incidence_sources, || unit_x.scale(&distance))?;
+                let displacement_y =
+                    reduce_aligned_output(&incidence_sources, || unit_y.scale(&distance))?;
+                let translated_start_x = reduce_aligned_output(&incidence_sources, || {
+                    incidence_start_x.add(&incidence_constant(&translation_x)?)
+                })?;
+                let translated_start_y = reduce_aligned_output(&incidence_sources, || {
+                    incidence_start_y.add(&incidence_constant(&translation_y)?)
+                })?;
+                let origin_radial_x = reduce_aligned_output(&incidence_sources, || {
+                    translated_start_x.subtract(&incidence_center_x)
+                })?;
+                let origin_radial_y = reduce_aligned_output(&incidence_sources, || {
+                    translated_start_y.subtract(&incidence_center_y)
+                })?;
+                let support_cross = reduce_aligned_output(&incidence_sources, || {
+                    origin_radial_x
+                        .multiply(&dy)?
+                        .subtract(&origin_radial_y.multiply(&dx)?)
+                })?;
+                let support_cross_squared = reduce_aligned_output(&incidence_sources, || {
+                    support_cross.multiply(&support_cross)
+                })?;
+                let radius_squared = self.radial_distance() * self.radial_distance();
+                let adjusted_radius_squared = match direction {
+                    BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
+                        radius_squared.clone() - distance.clone() * distance.clone()
+                    }
+                    BezierAlgebraicChordUnitDisplacement2::Tangent => radius_squared.clone(),
+                };
+                let support_discriminant_inner = reduce_aligned_output(&incidence_sources, || {
+                    q.scale(&adjusted_radius_squared)?
+                        .subtract(&support_cross_squared)
+                })?;
+                let support_discriminant_rational =
+                    reduce_aligned_output(&incidence_sources, || {
+                        q.multiply(&support_discriminant_inner)
+                    })?;
+                let support_discriminant_radical = match direction {
+                    BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
+                        reduce_aligned_output(&incidence_sources, || {
+                            q.multiply(&support_cross)?
+                                .scale(&(Real::from(2_i8) * distance.clone()))
+                        })?
+                    }
+                    BezierAlgebraicChordUnitDisplacement2::Tangent => {
+                        incidence_constant(&Real::zero()).ok_or_else(dense_operation_failure)?
+                    }
+                };
+                let parameter = incidence_axis(&[Real::zero(), Real::one()])
+                    .ok_or_else(dense_operation_failure)?;
+                let point_x = reduce_aligned_output(&incidence_sources, || {
+                    translated_start_x.add(&dx.multiply(&parameter)?)
+                })?;
+                let point_y = reduce_aligned_output(&incidence_sources, || {
+                    translated_start_y.add(&dy.multiply(&parameter)?)
+                })?;
+                let radial_x = reduce_aligned_output(&incidence_sources, || {
+                    point_x.subtract(&incidence_center_x)
+                })?;
+                let radial_y = reduce_aligned_output(&incidence_sources, || {
+                    point_y.subtract(&incidence_center_y)
+                })?;
+                let radial_squared = reduce_aligned_output(&incidence_sources, || {
+                    radial_x
+                        .multiply(&radial_x)?
+                        .add(&radial_y.multiply(&radial_y)?)?
+                        .subtract(&incidence_constant(&radius_squared)?)
+                })?;
+                let displacement_squared = reduce_aligned_output(&incidence_sources, || {
+                    displacement_x
+                        .multiply(&displacement_x)?
+                        .add(&displacement_y.multiply(&displacement_y)?)
+                })?;
+                let rational = reduce_aligned_output(&incidence_sources, || {
+                    q.multiply(&radial_squared)?.add(&displacement_squared)
+                })?;
+                let radical = reduce_aligned_output(&incidence_sources, || {
+                    radial_x
+                        .multiply(&displacement_x)?
+                        .add(&radial_y.multiply(&displacement_y)?)?
+                        .scale(&Real::from(2_i8))
+                })?;
+                let projection = reduce_aligned_output(&incidence_sources, || {
+                    rational
+                        .multiply(&rational)?
+                        .subtract(&q.multiply(&radical.multiply(&radical)?)?)
+                })?;
+                Ok((
+                    q,
+                    support_discriminant_rational,
+                    support_discriminant_radical,
+                    rational,
+                    radical,
+                    projection,
+                ))
+            })()),
+            Ok
+        );
         let mut candidate_q_sources =
             decided!(refined_sources_for_target(&incidence_sources, 0), Ok);
         candidate_q_sources.push(AlgebraicRootRepresentation::from_exact_value(&Real::zero())?);
@@ -4667,7 +4728,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let axis = |coefficients: &[Real]| {
             DenseTensorPolynomial::from_axis_polynomial(rank, target_axis, coefficients)
         };
-        let Some((
+        let (
             q,
             point_base_x,
             point_base_y,
@@ -4683,204 +4744,223 @@ impl BezierAlgebraicCuspSemicircle2 {
             tangent_cross_radical,
             angular_tangent_rational,
             angular_tangent_radical,
-        )) = (|| {
-            let reduce = |polynomial| dense_reduce_selected_root_relations(polynomial, &sources);
-            let dx = reduce(source_end_x.subtract(&source_start_x)?)?;
-            let dy = reduce(source_end_y.subtract(&source_start_y)?)?;
-            let q = reduce(dx.multiply(&dx)?.add(&dy.multiply(&dy)?)?)?;
-            let (unit_x, unit_y) = match direction {
-                BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
-                    (dy.scale(&Real::from(-1_i8))?, dx.clone())
-                }
-                BezierAlgebraicChordUnitDisplacement2::Tangent => (dx.clone(), dy.clone()),
-            };
-            let displacement_x = reduce(unit_x.scale(&distance)?)?;
-            let displacement_y = reduce(unit_y.scale(&distance)?)?;
-            let translated_start_x = reduce(source_start_x.add(&constant(&translation_x)?)?)?;
-            let translated_start_y = reduce(source_start_y.add(&constant(&translation_y)?)?)?;
-            let parameter = axis(&[Real::zero(), Real::one()])?;
-            let point_base_x = reduce(translated_start_x.add(&dx.multiply(&parameter)?)?)?;
-            let point_base_y = reduce(translated_start_y.add(&dy.multiply(&parameter)?)?)?;
-            let radial_base_x = reduce(point_base_x.subtract(&center_x)?)?;
-            let radial_base_y = reduce(point_base_y.subtract(&center_y)?)?;
-            let radius_squared = self.radial_distance() * self.radial_distance();
-            let radial_base_squared = reduce(
-                radial_base_x
-                    .multiply(&radial_base_x)?
-                    .add(&radial_base_y.multiply(&radial_base_y)?)?
-                    .subtract(&constant(&radius_squared)?)?,
-            )?;
-            let displacement_squared = reduce(
-                displacement_x
-                    .multiply(&displacement_x)?
-                    .add(&displacement_y.multiply(&displacement_y)?)?,
-            )?;
-            let incidence_rational = reduce(
-                q.multiply(&radial_base_squared)?
-                    .add(&displacement_squared)?,
-            )?;
-            let incidence_radical = reduce(
-                radial_base_x
-                    .multiply(&displacement_x)?
-                    .add(&radial_base_y.multiply(&displacement_y)?)?
-                    .scale(&Real::from(2_i8))?,
-            )?;
+        ) = decided!(
+            Classification::from((|| {
+                let dx =
+                    reduce_aligned_output(&sources, || source_end_x.subtract(&source_start_x))?;
+                let dy =
+                    reduce_aligned_output(&sources, || source_end_y.subtract(&source_start_y))?;
+                let q =
+                    reduce_aligned_output(&sources, || dx.multiply(&dx)?.add(&dy.multiply(&dy)?))?;
+                let (unit_x, unit_y) = match direction {
+                    BezierAlgebraicChordUnitDisplacement2::LeftNormal => (
+                        dy.scale(&Real::from(-1_i8))
+                            .ok_or_else(dense_operation_failure)?,
+                        dx.clone(),
+                    ),
+                    BezierAlgebraicChordUnitDisplacement2::Tangent => (dx.clone(), dy.clone()),
+                };
+                let displacement_x = reduce_aligned_output(&sources, || unit_x.scale(&distance))?;
+                let displacement_y = reduce_aligned_output(&sources, || unit_y.scale(&distance))?;
+                let translated_start_x = reduce_aligned_output(&sources, || {
+                    source_start_x.add(&constant(&translation_x)?)
+                })?;
+                let translated_start_y = reduce_aligned_output(&sources, || {
+                    source_start_y.add(&constant(&translation_y)?)
+                })?;
+                let parameter =
+                    axis(&[Real::zero(), Real::one()]).ok_or_else(dense_operation_failure)?;
+                let point_base_x = reduce_aligned_output(&sources, || {
+                    translated_start_x.add(&dx.multiply(&parameter)?)
+                })?;
+                let point_base_y = reduce_aligned_output(&sources, || {
+                    translated_start_y.add(&dy.multiply(&parameter)?)
+                })?;
+                let radial_base_x =
+                    reduce_aligned_output(&sources, || point_base_x.subtract(&center_x))?;
+                let radial_base_y =
+                    reduce_aligned_output(&sources, || point_base_y.subtract(&center_y))?;
+                let radius_squared = self.radial_distance() * self.radial_distance();
+                let radial_base_squared = reduce_aligned_output(&sources, || {
+                    radial_base_x
+                        .multiply(&radial_base_x)?
+                        .add(&radial_base_y.multiply(&radial_base_y)?)?
+                        .subtract(&constant(&radius_squared)?)
+                })?;
+                let displacement_squared = reduce_aligned_output(&sources, || {
+                    displacement_x
+                        .multiply(&displacement_x)?
+                        .add(&displacement_y.multiply(&displacement_y)?)
+                })?;
+                let incidence_rational = reduce_aligned_output(&sources, || {
+                    q.multiply(&radial_base_squared)?.add(&displacement_squared)
+                })?;
+                let incidence_radical = reduce_aligned_output(&sources, || {
+                    radial_base_x
+                        .multiply(&displacement_x)?
+                        .add(&radial_base_y.multiply(&displacement_y)?)?
+                        .scale(&Real::from(2_i8))
+                })?;
 
-            let signed_radius = frame.signed_radius.clone();
-            let angular_scale = &signed_radius * self.turn_sign();
-            let angular_dot_rational = reduce(
-                unit_radial_x
-                    .multiply(&displacement_x)?
-                    .add(&unit_radial_y.multiply(&displacement_y)?)?
-                    .scale(&signed_radius)?,
-            )?;
-            let angular_dot_radical = reduce(
-                unit_radial_x
-                    .multiply(&radial_base_x)?
-                    .add(&unit_radial_y.multiply(&radial_base_y)?)?
-                    .scale(&signed_radius)?,
-            )?;
-            let angular_cross_rational = reduce(
-                unit_radial_x
-                    .multiply(&displacement_y)?
-                    .subtract(&unit_radial_y.multiply(&displacement_x)?)?
-                    .scale(&angular_scale)?,
-            )?;
-            let angular_cross_radical = reduce(
-                unit_radial_x
-                    .multiply(&radial_base_y)?
-                    .subtract(&unit_radial_y.multiply(&radial_base_x)?)?
-                    .scale(&angular_scale)?,
-            )?;
+                let signed_radius = frame.signed_radius.clone();
+                let angular_scale = &signed_radius * self.turn_sign();
+                let angular_dot_rational = reduce_aligned_output(&sources, || {
+                    unit_radial_x
+                        .multiply(&displacement_x)?
+                        .add(&unit_radial_y.multiply(&displacement_y)?)?
+                        .scale(&signed_radius)
+                })?;
+                let angular_dot_radical = reduce_aligned_output(&sources, || {
+                    unit_radial_x
+                        .multiply(&radial_base_x)?
+                        .add(&unit_radial_y.multiply(&radial_base_y)?)?
+                        .scale(&signed_radius)
+                })?;
+                let angular_cross_rational = reduce_aligned_output(&sources, || {
+                    unit_radial_x
+                        .multiply(&displacement_y)?
+                        .subtract(&unit_radial_y.multiply(&displacement_x)?)?
+                        .scale(&angular_scale)
+                })?;
+                let angular_cross_radical = reduce_aligned_output(&sources, || {
+                    unit_radial_x
+                        .multiply(&radial_base_y)?
+                        .subtract(&unit_radial_y.multiply(&radial_base_x)?)?
+                        .scale(&angular_scale)
+                })?;
 
-            let traversal_scale = if traversal_reversed {
-                Real::from(-1_i8)
-            } else {
-                Real::one()
-            };
-            let tangent_dx = dx.scale(&traversal_scale)?;
-            let tangent_dy = dy.scale(&traversal_scale)?;
-            let tangent_cross_scale = -self.turn_sign();
-            let tangent_cross_rational = reduce(
-                q.multiply(
-                    &radial_base_x
+                let traversal_scale = if traversal_reversed {
+                    Real::from(-1_i8)
+                } else {
+                    Real::one()
+                };
+                let tangent_dx = dx
+                    .scale(&traversal_scale)
+                    .ok_or_else(dense_operation_failure)?;
+                let tangent_dy = dy
+                    .scale(&traversal_scale)
+                    .ok_or_else(dense_operation_failure)?;
+                let tangent_cross_scale = -self.turn_sign();
+                let tangent_cross_rational = reduce_aligned_output(&sources, || {
+                    q.multiply(
+                        &radial_base_x
+                            .multiply(&tangent_dx)?
+                            .add(&radial_base_y.multiply(&tangent_dy)?)?,
+                    )?
+                    .scale(&tangent_cross_scale)
+                })?;
+                let tangent_cross_radical = reduce_aligned_output(&sources, || {
+                    displacement_x
                         .multiply(&tangent_dx)?
-                        .add(&radial_base_y.multiply(&tangent_dy)?)?,
-                )?
-                .scale(&tangent_cross_scale)?,
-            )?;
-            let tangent_cross_radical = reduce(
-                displacement_x
-                    .multiply(&tangent_dx)?
-                    .add(&displacement_y.multiply(&tangent_dy)?)?
-                    .scale(&tangent_cross_scale)?,
-            )?;
-            let angular_tangent_rational = reduce(
-                q.multiply(
-                    &radial_base_x
+                        .add(&displacement_y.multiply(&tangent_dy)?)?
+                        .scale(&tangent_cross_scale)
+                })?;
+                let angular_tangent_rational = reduce_aligned_output(&sources, || {
+                    q.multiply(
+                        &radial_base_x
+                            .multiply(&tangent_dy)?
+                            .subtract(&radial_base_y.multiply(&tangent_dx)?)?,
+                    )
+                })?;
+                let angular_tangent_radical = reduce_aligned_output(&sources, || {
+                    displacement_x
                         .multiply(&tangent_dy)?
-                        .subtract(&radial_base_y.multiply(&tangent_dx)?)?,
-                )?,
-            )?;
-            let angular_tangent_radical = reduce(
-                displacement_x
-                    .multiply(&tangent_dy)?
-                    .subtract(&displacement_y.multiply(&tangent_dx)?)?,
-            )?;
-            Some((
-                q,
-                point_base_x,
-                point_base_y,
-                displacement_x,
-                displacement_y,
-                incidence_rational,
-                incidence_radical,
-                angular_dot_rational,
-                angular_dot_radical,
-                angular_cross_rational,
-                angular_cross_radical,
-                tangent_cross_rational,
-                tangent_cross_radical,
-                angular_tangent_rational,
-                angular_tangent_radical,
-            ))
-        })()
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+                        .subtract(&displacement_y.multiply(&tangent_dx)?)
+                })?;
+                Ok((
+                    q,
+                    point_base_x,
+                    point_base_y,
+                    displacement_x,
+                    displacement_y,
+                    incidence_rational,
+                    incidence_radical,
+                    angular_dot_rational,
+                    angular_dot_radical,
+                    angular_cross_rational,
+                    angular_cross_radical,
+                    tangent_cross_rational,
+                    tangent_cross_radical,
+                    angular_tangent_rational,
+                    angular_tangent_radical,
+                ))
+            })()),
+            Ok
+        );
         let radius_squared = self.radial_distance() * self.radial_distance();
         let radical_expression = |rational: DenseTensorPolynomial, first: DenseTensorPolynomial| {
             TwoSquareRootExpression::from_rational(rational)?
                 .add(&TwoSquareRootExpression::from_first_radical(first)?)?
                 .reduced(&sources)
         };
-        let Some(system) = (|| {
-            let point_x = radical_expression(
-                dense_reduce_selected_root_relations(q.multiply(&point_base_x)?, &sources)?,
-                displacement_x.clone(),
-            )?;
-            let point_y = radical_expression(
-                dense_reduce_selected_root_relations(q.multiply(&point_base_y)?, &sources)?,
-                displacement_y.clone(),
-            )?;
-            let center_x = TwoSquareRootExpression::from_rational(
-                dense_reduce_selected_root_relations(q.multiply(&center_x)?, &sources)?,
-            )?
-            .reduced(&sources)?;
-            let center_y = TwoSquareRootExpression::from_rational(
-                dense_reduce_selected_root_relations(q.multiply(&center_y)?, &sources)?,
-            )?
-            .reduced(&sources)?;
-            let incidence =
-                radical_expression(incidence_rational.clone(), incidence_radical.clone())?;
-            let selected_half_plane = radical_expression(
-                dense_reduce_selected_root_relations(
-                    q.multiply(&angular_cross_radical)?,
+        let system = decided!(
+            Classification::from((|| {
+                let point_x = radical_expression(
+                    reduce_aligned_output(&sources, || q.multiply(&point_base_x))?,
+                    displacement_x.clone(),
+                )?;
+                let point_y = radical_expression(
+                    reduce_aligned_output(&sources, || q.multiply(&point_base_y))?,
+                    displacement_y.clone(),
+                )?;
+                let center_x = TwoSquareRootExpression::from_rational(reduce_aligned_output(
                     &sources,
-                )?,
-                angular_cross_rational.clone(),
-            )?;
-            let diameter = radical_expression(
-                dense_reduce_selected_root_relations(q.multiply(&angular_dot_radical)?, &sources)?,
-                angular_dot_rational.clone(),
-            )?;
-            let tangent_cross = radical_expression(
-                tangent_cross_rational.clone(),
-                tangent_cross_radical.clone(),
-            )?;
-            let angular_tangent = radical_expression(
-                angular_tangent_rational.clone(),
-                angular_tangent_radical.clone(),
-            )?;
-            let radius_squared_denominator = TwoSquareRootExpression::from_rational(
-                dense_reduce_selected_root_relations(q.scale(&radius_squared)?, &sources)?,
-            )?
-            .reduced(&sources)?;
-            let map = Arc::new(BezierChordNormalDenseMapSystem2 {
-                source_representations: sources.clone(),
-                first_speed_squared: q.clone(),
-                second_speed_squared: constant(&Real::one())?,
-                diameter,
-                radius_squared_denominator,
-            });
-            Some(BezierChordNormalDenseIntersectionSystem2 {
-                map,
-                incidence,
-                selected_half_plane,
-                tangent_cross,
-                angular_tangent: Some(angular_tangent),
-                geometry: Some(BezierChordNormalDenseTargetGeometry2 {
-                    chart: BezierChordTargetChart2::ParallelSupport,
-                    point_x,
-                    point_y,
-                    center_x,
-                    center_y,
-                    common_denominator: q.clone(),
-                }),
-            })
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+                    || q.multiply(&center_x),
+                )?)?
+                .reduced(&sources)?;
+                let center_y = TwoSquareRootExpression::from_rational(reduce_aligned_output(
+                    &sources,
+                    || q.multiply(&center_y),
+                )?)?
+                .reduced(&sources)?;
+                let incidence =
+                    radical_expression(incidence_rational.clone(), incidence_radical.clone())?;
+                let selected_half_plane = radical_expression(
+                    reduce_aligned_output(&sources, || q.multiply(&angular_cross_radical))?,
+                    angular_cross_rational.clone(),
+                )?;
+                let diameter = radical_expression(
+                    reduce_aligned_output(&sources, || q.multiply(&angular_dot_radical))?,
+                    angular_dot_rational.clone(),
+                )?;
+                let tangent_cross = radical_expression(
+                    tangent_cross_rational.clone(),
+                    tangent_cross_radical.clone(),
+                )?;
+                let angular_tangent = radical_expression(
+                    angular_tangent_rational.clone(),
+                    angular_tangent_radical.clone(),
+                )?;
+                let radius_squared_denominator = TwoSquareRootExpression::from_rational(
+                    reduce_aligned_output(&sources, || q.scale(&radius_squared))?,
+                )?
+                .reduced(&sources)?;
+                let map = Arc::new(BezierChordNormalDenseMapSystem2 {
+                    source_representations: sources.clone(),
+                    first_speed_squared: q.clone(),
+                    second_speed_squared: constant(&Real::one())
+                        .ok_or_else(dense_operation_failure)?,
+                    diameter,
+                    radius_squared_denominator,
+                });
+                Ok(BezierChordNormalDenseIntersectionSystem2 {
+                    map,
+                    incidence,
+                    selected_half_plane,
+                    tangent_cross,
+                    angular_tangent: Some(angular_tangent),
+                    geometry: Some(BezierChordNormalDenseTargetGeometry2 {
+                        chart: BezierChordTargetChart2::ParallelSupport,
+                        point_x,
+                        point_y,
+                        center_x,
+                        center_y,
+                        common_denominator: q.clone(),
+                    }),
+                })
+            })()),
+            Ok
+        );
         let intersections = decided!(
             self.chord_normal_projective_chord_intersections_from_candidates(
                 chord,
@@ -5196,7 +5276,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let constant = |value: &Real| {
             DenseTensorPolynomial::from_axis_polynomial(rank, 0, std::slice::from_ref(value))
         };
-        let Some((
+        let (
             dx,
             dy,
             direction_squared,
@@ -5207,43 +5287,44 @@ impl BezierAlgebraicCuspSemicircle2 {
             tangent_dot,
             zero,
             one,
-        )) = (|| {
-            let reduce = |polynomial| dense_reduce_selected_root_relations(polynomial, &sources);
-            let dx = reduce(end_x.subtract(&start_x)?)?;
-            let dy = reduce(end_y.subtract(&start_y)?)?;
-            let vx = reduce(start_x.subtract(&center_x)?)?;
-            let vy = reduce(start_y.subtract(&center_y)?)?;
-            let direction_squared = reduce(dx.multiply(&dx)?.add(&dy.multiply(&dy)?)?)?;
-            let center_projection = reduce(vx.multiply(&dx)?.add(&vy.multiply(&dy)?)?)?;
+        ) = match (|| {
+            let dx = reduce_aligned_output(&sources, || end_x.subtract(&start_x))?;
+            let dy = reduce_aligned_output(&sources, || end_y.subtract(&start_y))?;
+            let vx = reduce_aligned_output(&sources, || start_x.subtract(&center_x))?;
+            let vy = reduce_aligned_output(&sources, || start_y.subtract(&center_y))?;
+            let direction_squared =
+                reduce_aligned_output(&sources, || dx.multiply(&dx)?.add(&dy.multiply(&dy)?))?;
+            let center_projection =
+                reduce_aligned_output(&sources, || vx.multiply(&dx)?.add(&vy.multiply(&dy)?))?;
             let radius_squared = self.radial_distance() * self.radial_distance();
-            let radial_residual = reduce(
+            let radial_residual = reduce_aligned_output(&sources, || {
                 vx.multiply(&vx)?
                     .add(&vy.multiply(&vy)?)?
-                    .subtract(&constant(&radius_squared)?)?,
-            )?;
-            let discriminant = reduce(
+                    .subtract(&constant(&radius_squared)?)
+            })?;
+            let discriminant = reduce_aligned_output(&sources, || {
                 center_projection
                     .multiply(&center_projection)?
-                    .subtract(&direction_squared.multiply(&radial_residual)?)?,
-            )?;
-            let point_retained_x = reduce(
+                    .subtract(&direction_squared.multiply(&radial_residual)?)
+            })?;
+            let point_retained_x = reduce_aligned_output(&sources, || {
                 start_x
                     .multiply(&direction_squared)?
-                    .subtract(&dx.multiply(&center_projection)?)?,
-            )?;
-            let point_retained_y = reduce(
+                    .subtract(&dx.multiply(&center_projection)?)
+            })?;
+            let point_retained_y = reduce_aligned_output(&sources, || {
                 start_y
                     .multiply(&direction_squared)?
-                    .subtract(&dy.multiply(&center_projection)?)?,
-            )?;
+                    .subtract(&dy.multiply(&center_projection)?)
+            })?;
             // T_circle = turn*J(P-C), hence
             // dot(T_circle, D) = turn*cross(P-C,D) = turn*cross(V,D).
-            let tangent_dot = reduce(
+            let tangent_dot = reduce_aligned_output(&sources, || {
                 vx.multiply(&dy)?
                     .subtract(&vy.multiply(&dx)?)?
-                    .scale(&self.turn_sign())?,
-            )?;
-            Some((
+                    .scale(&self.turn_sign())
+            })?;
+            Ok((
                 dx,
                 dy,
                 direction_squared,
@@ -5252,18 +5333,20 @@ impl BezierAlgebraicCuspSemicircle2 {
                 point_retained_x,
                 point_retained_y,
                 tangent_dot,
-                constant(&Real::zero())?,
-                constant(&Real::one())?,
+                constant(&Real::zero()).ok_or_else(dense_operation_failure)?,
+                constant(&Real::one()).ok_or_else(dense_operation_failure)?,
             ))
-        })()
-        else {
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "represented-circle-chord-blocker",
-                "polynomial-budget",
-            );
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        })() {
+            Ok(values) => values,
+            Err(reason) => {
+                #[cfg(feature = "dispatch-trace")]
+                hyperreal::dispatch_trace::record(
+                    "hypercurve",
+                    "represented-circle-chord-blocker",
+                    "polynomial-budget",
+                );
+                return Ok(Classification::Uncertain(reason));
+            }
         };
         let direction_squared_value = decided!(
             represented_dense_value_refined(&direction_squared, &sources),
@@ -6105,7 +6188,6 @@ impl BezierAlgebraicCuspSemicircle2 {
             let grid =
                 bivariate_dense_tensor(polynomial).ok_or(UncertaintyReason::StorageUnavailable)?;
             dense_reduce_selected_root_relations(grid, &sources)
-                .ok_or(UncertaintyReason::Unsupported)
         };
         let zero = || {
             DenseTensorPolynomial::from_axis_polynomial(2, 0, &[Real::zero()])
@@ -6133,11 +6215,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         };
         let rational = |polynomial: &BivariatePolynomial| {
             TwoSquareRootExpression::from_rational(dense(polynomial)?)
-                .ok_or(UncertaintyReason::StorageUnavailable)
         };
         let first_radical = |polynomial: &BivariatePolynomial| {
             TwoSquareRootExpression::from_first_radical(dense(polynomial)?)
-                .ok_or(UncertaintyReason::StorageUnavailable)
         };
 
         let unit = [Real::one()];
@@ -6651,13 +6731,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             None
         };
 
-        let common_denominator =
-            TwoSquareRootExpression::from_rational(geometry.common_denominator.clone())
-                .ok_or_else(|| {
-                    CurveError::Topology(
-                        "a dense line denominator exceeded its tensor shape budget".into(),
-                    )
-                })?;
+        let common_denominator = crate::policy::require_projection(Classification::from(
+            TwoSquareRootExpression::from_rational(geometry.common_denominator.clone()),
+        ))?;
         let Some(center_degree) = [
             dense_expression_last_axis_degree(&geometry.center_x),
             dense_expression_last_axis_degree(&geometry.center_y),

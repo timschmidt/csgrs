@@ -24781,7 +24781,7 @@ fn dense_projection_does_not_square_an_absent_radical() {
                 &dense_test_polynomial(&[9]),
                 &[]
             ),
-            Some(dense_test_polynomial(&expected)),
+            Ok(dense_test_polynomial(&expected)),
         );
     }
 
@@ -24799,7 +24799,7 @@ fn dense_projection_does_not_square_an_absent_radical() {
             &dense_test_polynomial(&[1]),
             &[]
         ),
-        Some(dense_test_polynomial(&[-3, 0, 3])),
+        Ok(dense_test_polynomial(&[-3, 0, 3])),
     );
     // The first coefficient is absent only after source-root reduction.
     let source = AlgebraicRootRepresentation::from_exact_value(&Real::one()).unwrap();
@@ -24816,11 +24816,9 @@ fn dense_projection_does_not_square_an_absent_radical() {
         .unwrap();
     assert_eq!(
         expression.projection(&one, &one, &[source]),
-        Some(
-            dense_test_polynomial(&[1, -4, 4])
-                .insert_independent_axis(0)
-                .unwrap()
-        ),
+        Ok(dense_test_polynomial(&[1, -4, 4])
+            .insert_independent_axis(0)
+            .unwrap()),
     );
 }
 
@@ -24845,7 +24843,7 @@ fn dense_projection_keeps_roots_of_vanishing_radicands() {
                 &dense_test_polynomial(&second_radicand),
                 &[],
             ),
-            Some(dense_test_polynomial(&expected)),
+            Ok(dense_test_polynomial(&expected)),
         );
     }
 }
@@ -32866,6 +32864,85 @@ fn mapped_radial_frame_checks_its_normal_denominator() {
                         .into_value(),
                     Classification::Decided(side)
                 );
+            }
+        }
+    }
+}
+
+/// Reparameterizing the target (−2+4t,0) by t¹² multiplies every
+/// target exponent by twelve, including in the norm used for isolation.
+/// Refuse the coordinate and the first square independently. Neither
+/// denial may admit a recursive fallback or change the retry's sheet.
+#[test]
+fn radial_target_lift_and_square_retry() {
+    use crate::bezier_offset::{matching_rows, refuse_matching_row};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = independent_pair_radial_unit_circle(&policy);
+        let range = CurveParameterRange2::unit();
+        let line = |degree| {
+            let mut controls = vec![pt!(-2, 0); degree + 1];
+            controls[degree] = pt!(2, 0);
+            RationalBezier2::try_new(controls, vec![Real::one(); degree + 1]).unwrap()
+        };
+        let target = line(12);
+        let reference = line(1);
+        let build = |curve| {
+            circle
+                .selected_radial_rational_system(curve, &range, &policy)
+                .unwrap()
+        };
+        let direct = || build(&reference);
+        let lifted = || build(&target);
+        assert!(matches!(direct(), Classification::Decided(_)));
+        let base = crate::test_support::decided(check_rational_dispatch((0, 3029), direct));
+        assert!(matches!(lifted(), Classification::Decided(_)));
+        for n in [13, 25] {
+            // Count matching requests only in the completed frame and
+            // homogeneous data. Do not assume a fixed scalar layout.
+            let skip = matching_rows::<Real>(n, || {
+                let frame = crate::test_support::decided(
+                    circle.selected_radial_frame_system(&policy).unwrap(),
+                );
+                assert!(matches!(
+                    target.denominator_sign(&range),
+                    Classification::Decided(RealSign::Positive)
+                ));
+                let data = target.homogeneous_power_basis().unwrap();
+                let x = polynomial_scale(&data.x_numerator, &Real::one());
+                let y = polynomial_scale(&data.y_numerator, &Real::one());
+                let w = polynomial_scale(&data.weight, &Real::one());
+                assert_eq!(x.len(), 13);
+                let _dx = polynomial_quotient_derivative_numerator(&x, &w).unwrap();
+                let _dy = polynomial_quotient_derivative_numerator(&y, &w).unwrap();
+                let _parameters = frame
+                    .pair_map
+                    .compact_source_parameters()
+                    .unwrap()
+                    .map(|p| p.clone());
+            });
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(n, skip, lifted),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            let retry = crate::test_support::decided(check_rational_dispatch((0, 76784), lifted));
+            assert_eq!(retry.branch, base.branch);
+            assert_eq!(retry.discriminant, base.discriminant);
+            for (source, image) in [
+                (&base.incidence.rational, &retry.incidence.rational),
+                (&base.incidence.radical, &retry.incidence.radical),
+                (&base.incidence_projection, &retry.incidence_projection),
+            ] {
+                let (a, b, c) = source.dimensions();
+                assert_eq!(image.dimensions(), (a, b, 12 * (c - 1) + 1));
+                for i in 0..a {
+                    for j in 0..b {
+                        let mut expected = vec![Real::zero(); 12 * (c - 1) + 1];
+                        for (k, value) in source.coefficients[i][j].iter().enumerate() {
+                            expected[12 * k] = value.clone();
+                        }
+                        assert_eq!(image.coefficients[i][j], expected);
+                    }
+                }
             }
         }
     }

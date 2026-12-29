@@ -2878,13 +2878,14 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
         Some(incidence) => (incidence, [1, 2]),
         None => (&image.data.authority.data.incidence, [0, 2]),
     };
-    let Some(mut image_incidence) = trivariate_from_bivariate_axes(image_incidence, axes) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
-    let Some(mut projected_incidence) = trivariate_from_bivariate_axes(projected_incidence, [1, 2])
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let mut image_incidence = decided!(
+        Classification::from(trivariate_from_bivariate_axes(image_incidence, axes)),
+        Ok
+    );
+    let mut projected_incidence = decided!(
+        Classification::from(trivariate_from_bivariate_axes(projected_incidence, [1, 2])),
+        Ok
+    );
     let specialize_degree = |polynomial: &TrivariatePolynomial|
      -> CurveResult<Classification<Option<TrivariatePolynomial>>> {
         let Some((mut coefficients, [0, 1])) =

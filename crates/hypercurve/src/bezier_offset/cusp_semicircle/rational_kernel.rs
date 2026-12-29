@@ -1988,25 +1988,30 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Decided(None));
         };
         let rank = sources.len() + 1;
-        let reduce = |polynomial| dense_reduce_selected_root_relations(polynomial, &sources);
 
         let system = (|| {
-            let first_dx = reduce(first_end_x.subtract(&first_start_x)?)?;
-            let first_dy = reduce(first_end_y.subtract(&first_start_y)?)?;
-            let second_dx = reduce(second_end_x.subtract(&second_start_x)?)?;
-            let second_dy = reduce(second_end_y.subtract(&second_start_y)?)?;
-            let anchor_dx = reduce(anchor_end_x.subtract(&anchor_start_x)?)?;
-            let anchor_dy = reduce(anchor_end_y.subtract(&anchor_start_y)?)?;
-            let first_speed_squared = reduce(
+            let first_dx =
+                reduce_aligned_output(&sources, || first_end_x.subtract(&first_start_x))?;
+            let first_dy =
+                reduce_aligned_output(&sources, || first_end_y.subtract(&first_start_y))?;
+            let second_dx =
+                reduce_aligned_output(&sources, || second_end_x.subtract(&second_start_x))?;
+            let second_dy =
+                reduce_aligned_output(&sources, || second_end_y.subtract(&second_start_y))?;
+            let anchor_dx =
+                reduce_aligned_output(&sources, || anchor_end_x.subtract(&anchor_start_x))?;
+            let anchor_dy =
+                reduce_aligned_output(&sources, || anchor_end_y.subtract(&anchor_start_y))?;
+            let first_speed_squared = reduce_aligned_output(&sources, || {
                 first_dx
                     .multiply(&first_dx)?
-                    .add(&first_dy.multiply(&first_dy)?)?,
-            )?;
-            let second_speed_squared = reduce(
+                    .add(&first_dy.multiply(&first_dy)?)
+            })?;
+            let second_speed_squared = reduce_aligned_output(&sources, || {
                 second_dx
                     .multiply(&second_dx)?
-                    .add(&second_dy.multiply(&second_dy)?)?,
-            )?;
+                    .add(&second_dy.multiply(&second_dy)?)
+            })?;
 
             let parallel_c = |x: &DenseTensorPolynomial,
                               y: &DenseTensorPolynomial,
@@ -2014,19 +2019,20 @@ impl BezierAlgebraicCuspSemicircle2 {
                               dy: &DenseTensorPolynomial,
                               support: &BezierChordParallelSupportSource2,
                               speed_index: usize| {
-                let rational = reduce(
+                let rational = reduce_aligned_output(&sources, || {
                     dy.multiply(x)?
                         .subtract(&dx.multiply(y)?)?
                         .add(&dy.scale(&support.translation_x)?)?
-                        .subtract(&dx.scale(&support.translation_y)?)?,
-                )?;
+                        .subtract(&dx.scale(&support.translation_y)?)
+                })?;
                 let mut expression = TwoSquareRootExpression::from_rational(rational)?;
                 if support.direction == BezierAlgebraicChordUnitDisplacement2::LeftNormal {
                     let coefficient = DenseTensorPolynomial::from_axis_polynomial(
                         rank,
                         0,
                         &[-support.distance.clone()],
-                    )?;
+                    )
+                    .ok_or_else(dense_operation_failure)?;
                     let radical = if speed_index == 0 {
                         TwoSquareRootExpression::from_first_radical(coefficient)?
                     } else {
@@ -2052,29 +2058,44 @@ impl BezierAlgebraicCuspSemicircle2 {
                 &second_support,
                 1,
             )?;
-            let denominator = reduce(
+            let denominator = reduce_aligned_output(&sources, || {
                 first_dy
                     .scale(&Real::from(-1_i8))?
                     .multiply(&second_dx)?
-                    .subtract(&second_dy.scale(&Real::from(-1_i8))?.multiply(&first_dx)?)?,
-            )?;
+                    .subtract(&second_dy.scale(&Real::from(-1_i8))?.multiply(&first_dx)?)
+            })?;
             let center_x = first_c
                 .multiply_rational(&second_dx)?
                 .scale(&Real::from(-1_i8))?
                 .add(&second_c.multiply_rational(&first_dx)?)?
                 .reduced(&sources)?;
             let center_y = first_c
-                .multiply_rational(&second_dy.scale(&Real::from(-1_i8))?)?
-                .subtract(&second_c.multiply_rational(&first_dy.scale(&Real::from(-1_i8))?)?)?
+                .multiply_rational(
+                    &second_dy
+                        .scale(&Real::from(-1_i8))
+                        .ok_or_else(dense_operation_failure)?,
+                )?
+                .subtract(
+                    &second_c.multiply_rational(
+                        &first_dy
+                            .scale(&Real::from(-1_i8))
+                            .ok_or_else(dense_operation_failure)?,
+                    )?,
+                )?
                 .reduced(&sources)?;
 
-            let common_denominator = reduce(weight.multiply(&denominator)?)?;
+            let common_denominator =
+                reduce_aligned_output(&sources, || weight.multiply(&denominator))?;
             let point_x =
-                TwoSquareRootExpression::from_rational(reduce(x.multiply(&denominator)?)?)?
-                    .reduced(&sources)?;
+                TwoSquareRootExpression::from_rational(reduce_aligned_output(&sources, || {
+                    x.multiply(&denominator)
+                })?)?
+                .reduced(&sources)?;
             let point_y =
-                TwoSquareRootExpression::from_rational(reduce(y.multiply(&denominator)?)?)?
-                    .reduced(&sources)?;
+                TwoSquareRootExpression::from_rational(reduce_aligned_output(&sources, || {
+                    y.multiply(&denominator)
+                })?)?
+                .reduced(&sources)?;
             let center_x = center_x.multiply_rational(&weight)?.reduced(&sources)?;
             let center_y = center_y.multiply_rational(&weight)?.reduced(&sources)?;
             let radial_x = point_x.subtract(&center_x)?.reduced(&sources)?;
@@ -2084,11 +2105,13 @@ impl BezierAlgebraicCuspSemicircle2 {
             let incidence = radial_x
                 .square(&first_speed_squared, &second_speed_squared)?
                 .add(&radial_y.square(&first_speed_squared, &second_speed_squared)?)?
-                .subtract(&TwoSquareRootExpression::from_rational(reduce(
-                    common_denominator
-                        .multiply(&common_denominator)?
-                        .scale(&radius_squared)?,
-                )?)?)?
+                .subtract(&TwoSquareRootExpression::from_rational(
+                    reduce_aligned_output(&sources, || {
+                        common_denominator
+                            .multiply(&common_denominator)?
+                            .scale(&radius_squared)
+                    })?,
+                )?)?
                 .reduced(&sources)?;
 
             let dot_anchor = radial_x
@@ -2105,11 +2128,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                 .multiply_rational(&denominator)?
                 .scale(&radius)?
                 .reduced(&sources)?;
-            let radius_scale = reduce(
+            let radius_scale = reduce_aligned_output(&sources, || {
                 weight
                     .multiply(&denominator.multiply(&denominator)?)?
-                    .scale(&radius_squared)?,
-            )?;
+                    .scale(&radius_squared)
+            })?;
             let radius_squared_denominator = if anchor_speed == 0 {
                 TwoSquareRootExpression::from_first_radical(radius_scale)?
             } else {
@@ -2133,12 +2156,18 @@ impl BezierAlgebraicCuspSemicircle2 {
             let source_representations = sources.clone();
             let map = Arc::new(BezierChordNormalDenseMapSystem2 {
                 source_representations,
-                first_speed_squared: reduce(first_speed_squared)?,
-                second_speed_squared: reduce(second_speed_squared)?,
+                first_speed_squared: dense_reduce_selected_root_relations(
+                    first_speed_squared,
+                    &sources,
+                )?,
+                second_speed_squared: dense_reduce_selected_root_relations(
+                    second_speed_squared,
+                    &sources,
+                )?,
                 diameter,
                 radius_squared_denominator,
             });
-            Some(BezierChordNormalDenseIntersectionSystem2 {
+            Ok(BezierChordNormalDenseIntersectionSystem2 {
                 map,
                 incidence,
                 selected_half_plane,
@@ -2154,7 +2183,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 }),
             })
         })();
-        Ok(Classification::Decided(system))
+        Ok(Classification::from(system).map(Some))
     }
 
     /// Place the finite target's two actual endpoints in the selected
@@ -4082,7 +4111,6 @@ impl BezierAlgebraicCuspSemicircle2 {
                 }
             };
             let mut tangent_projection = None;
-            let mut tangent_projection_attempted = false;
             let mut tangent_constraint = None;
             let radical_sign = |expression: &SquareRootExpression<TrivariatePolynomial>,
                                 candidate: &BezierParameter2| {
@@ -4120,22 +4148,26 @@ impl BezierAlgebraicCuspSemicircle2 {
                     {
                         continue;
                     }
-                    if !tangent_projection_attempted {
-                        tangent_projection = system
-                            .tangent_cross
-                            .radical
-                            .multiply(&system.tangent_cross.radical)
-                            .and_then(|radical_squared| {
-                                TrivariatePolynomial::sum_products(&[
-                                    (
-                                        &system.tangent_cross.rational,
-                                        &system.tangent_cross.rational,
-                                        false,
-                                    ),
-                                    (&radical_squared, &system.discriminant, true),
-                                ])
-                            });
-                        tangent_projection_attempted = true;
+                    if tangent_projection.is_none() {
+                        tangent_projection = Some(decided!(
+                            Classification::from(
+                                system
+                                    .tangent_cross
+                                    .radical
+                                    .multiply(&system.tangent_cross.radical)
+                                    .and_then(|radical_squared| {
+                                        TrivariatePolynomial::sum_products(&[
+                                            (
+                                                &system.tangent_cross.rational,
+                                                &system.tangent_cross.rational,
+                                                false,
+                                            ),
+                                            (&radical_squared, &system.discriminant, true),
+                                        ])
+                                    })
+                            ),
+                            Ok
+                        ));
                     }
                     if tangent_constraint.is_none() {
                         tangent_constraint = Some(match &tangent_projection {

@@ -5420,6 +5420,33 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Tensor lifts and radical arithmetic (29 December 2026)
+
+Keep the [typed arithmetic failures](rustdoc-audit.md#tensor-lifts-and-radical-arithmetic-29-december-2026).
+On `709397ab2`, refusing a 13-entry dimension vector aborted both
+dense batch operations. A trivariate lift and its square lost the
+storage reason and could publish after cancellation. One shared
+chord expression now carries either the retained offset speed or
+the selected pair radical under the signed contact root.
+
+For the horizontal unit-circle query, all 13 coefficient tensors and
+dispatch snapshots matched in each of four cases. In degree 1 then
+degree 12 the strict runs requested 259,992 and 540,096 bytes in
+4,036 and 3,976 calls. The approximate policy requested 248,600 and
+536,824 bytes in 3,914 and 3,939 calls. Both builds used the same
+order with warm scalar state. These are allocation requests per
+construction, excluding trace collection and assertions.
+
+The six certified extruded L cuts agreed in all non-timing fields,
+including 3,382,267 bytes in 19,426 calls. Over 120 and 240 alternating
+pairs the median paired changes in summed step time were −0.48% and
+−0.31%. The two changes in sample medians were −2.01% and −0.35%.
+Concurrent tests and builds limit timing conclusions. Development
+benchmark text grew from 19,114,306 to 19,172,402 bytes and the section
+sum from 19,519,306 to 19,576,650 bytes. No shipped image was measured.
+At phase close, measure deeper recursive projections, peak storage
+during norm construction and isolated execution time.
+
 ### Trivariate reductions and binary images (29 December 2026)
 
 Keep the [checked reductions, substitutions and resultants](rustdoc-audit.md#trivariate-reductions-and-binary-images-29-december-2026).

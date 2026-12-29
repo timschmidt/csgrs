@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Tensor lifts and radical arithmetic (2026-12-29)
+
+In `hypersolve`, propagate `Result<T, UncertaintyReason>` with `?` or
+convert it directly with `Classification::from` when returning a decision.
+This applies to the following operations.
+
+- `TrivariatePolynomial` axis lifts, `from_coefficients`, `ab_ac_determinant`,
+  sums, differences, scaling, products and their weighted or signed batches,
+  plus `trivariate_arithmetic::trivariate_from_bivariate_axes`.
+- `radical_expression::ExactPolynomialRing` arithmetic and `zero_like`,
+  the fallible constructors, arithmetic and norms on `SquareRootExpression`
+  and `TwoSquareRootExpression`, and reduction with a free output axis.
+  Storage-only `checked_copy` still returns `Option`. For typed generic
+  arithmetic on dense tensors use the trait, for example
+  `ExactPolynomialRing::multiply(&left, &right)`. The inherent dense
+  operations still return `Option`.
+- `tensor_support::dense_reduce_selected_root_relations`. Supply one axis
+  per defining equation followed by the free variable. Even with no
+  sources, check the result before using the output.
+
+Use `from_axis_polynomial_or_zero` when empty coefficients denote zero.
+The nonempty lift rejects that input. Invalid axes, mismatched operand
+ranks and empty arithmetic batches give `Unsupported`. Propagate
+`StorageUnavailable` for refused buffers or overflowing grids and
+`BudgetExhausted` for stopped work. Neither authorizes another projection
+or a conclusion about the presence of roots. Replay norm candidates on
+the original selected sheets.
+
 ## Trivariate reductions and binary images (2026-12-29)
 
 In `hypersolve::trivariate_arithmetic`, propagate the error from
