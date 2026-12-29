@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Transient unit differences (29 December 2026)
+
+Keep [reuse of published signed differences](rustdoc-audit.md#transient-unit-differences-29-december-2026)
+for the storage failures reproduced on `55bfa4f76`. Refusing the
+numerator of the inverse blend aborted knot removal. All eight
+remaining requests now report the operation and allow retry.
+Replay of an oblique crossing avoids two aborts per refusal sweep.
+Four warm square root allocations can still abort.
+
+On x86-64 Linux, under both policies, 128 warm debug crossing
+round trips requested 6,701,056 bytes instead of 6,754,304.
+Peak extra live storage stayed at 12,848 bytes with none left
+after drop. In release builds, 20 spline chains including
+insertion, removal, reversal, transformation, splitting and
+derivative checks requested 742,400 bytes instead of 744,480.
+All results were certified.
+
+Paired median elapsed time rose by 1.38% under strict policy and
+0.86% under the fallback policy in 40 spline pairs. Without
+the initial insert and remove it rose by 1.43% and 1.95%.
+Two runs of 120 six-cut pairs took 0.42% and 0.44% longer.
+Development benchmark text grew by 356 bytes. Stack and shipped
+sizes were unmeasured. In 30 pairs of 50,000 subtractions,
+published hits for 3, −3 and 65 took 52–69% less time across
+both scalar types. Ordinary forward subtraction took 2–3%
+longer and transient `Real` subtraction at 66 took 10% longer.
+These probes show a cost for misses. Revisit that cost when
+fallible scalar storage can replace the reuse requirement.
+
+Rejected reuse outside transient arithmetic. It increased both
+peak and retained storage in the six-cut chain by 176 bytes
+cold and 104 warm. Also rejected transient subtraction on zero
+bounds because it repeated negation during cold replay.
+
 ### Similarity and intersection replay (29 December 2026)
 
 Keep the [checked point records](rustdoc-audit.md#similarity-and-intersection-replay-29-december-2026).

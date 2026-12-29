@@ -696,14 +696,22 @@ struct HomogeneousBSplineWorkingCurve {
 }
 
 impl HomogeneousControl2 {
-    /// Recover the other control of a homogeneous linear blend by dividing the coordinate
-    /// differences by its nonzero factor.
+    /// Recover the other homogeneous control from a blend with nonzero
+    /// factor t. Each numerator is temporary. Subtract in a transient
+    /// scope so an existing integer difference can be reused without
+    /// adding links to protected rational caches. Products and divisions
+    /// retain the caller’s cache policy. Propagate division failures.
     fn inverse_lerp(&self, blended: &Self, t: &Real) -> CurveResult<Self> {
         let one_minus_t = Real::one() - t;
+        let recover = |value: &Real, base: &Real| {
+            let weighted = base * &one_minus_t;
+            let residual = hyperreal::Rational::with_transient_arithmetic(|| value - &weighted);
+            residual / t.clone()
+        };
         Ok(Self {
-            x: ((blended.x.clone() - &self.x * &one_minus_t) / t.clone())?,
-            y: ((blended.y.clone() - &self.y * &one_minus_t) / t.clone())?,
-            weight: ((blended.weight.clone() - &self.weight * &one_minus_t) / t.clone())?,
+            x: recover(&blended.x, &self.x)?,
+            y: recover(&blended.y, &self.y)?,
+            weight: recover(&blended.weight, &self.weight)?,
         })
     }
 

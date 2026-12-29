@@ -881,3 +881,72 @@ fn midpoint_complement_after_lazy_reduction() {
         assert!(!Arc::ptr_eq(&result.0, &half.0));
     }
 }
+
+/// Temporary translations can share a published signed integer. Check
+/// both directions, both ends of the pool, wider neighbors and the zero
+/// crossing. Ordinary differences retain their original ownership.
+#[test]
+fn transient_unit_difference_preserves_direction_and_lifetime() {
+    let one = Rational::one();
+    for n in (-66_i64..=66).chain([-256, -255, 255, 256, i64::MAX]) {
+        let x = Rational::from_bigint(n.into());
+        let source = Arc::downgrade(&x.0);
+        for (left, right, value) in [(&x, &one, n - 1), (&one, &x, 1 - n)] {
+            let owner = Rational::new(value);
+            let expected = exact_reference(left) - exact_reference(right);
+            let ordinary = left - right;
+            let temporary = Rational::with_transient_arithmetic(|| left - right);
+            let later = left - right;
+            for result in [&ordinary, &temporary, &later] {
+                assert_eq!(exact_reference(result), expected);
+            }
+            if (2..=64).contains(&value.abs()) {
+                assert!(Arc::ptr_eq(&temporary.0, &owner.0), "{n} to {value}");
+                if n != -1 {
+                    assert!(!Arc::ptr_eq(&ordinary.0, &owner.0));
+                    assert!(!Arc::ptr_eq(&later.0, &owner.0));
+                }
+            }
+        }
+        drop(x);
+        if n.abs() > 1 {
+            assert!(source.upgrade().is_none());
+        }
+    }
+}
+
+/// A marked integer must be reduced before reading either translation.
+/// A published result counts as one logical temporary with no negation.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn transient_unit_difference_after_lazy_reduction() {
+    use crate::dispatch_trace::{reset, take_trace, with_recording};
+    let one = Rational::one();
+    for (sign, expected) in [(Plus, 2), (Minus, -4)] {
+        for reverse in [false, true] {
+            let input = Rational::from_parts_raw_unreduced(sign, 15_u8.into(), 5_u8.into());
+            let owner = Rational::new(if reverse { -expected } else { expected });
+            let (left, right) = if reverse {
+                (&one, &input)
+            } else {
+                (&input, &one)
+            };
+            for cold in [1, 0] {
+                reset();
+                let result =
+                    with_recording(|| Rational::with_transient_arithmetic(|| left - right));
+                let trace = take_trace();
+                assert_eq!(
+                    trace.path_count("rational", "canonicalization", "lazy-internal-coordinate"),
+                    cold
+                );
+                assert_eq!(trace.rational.temporary_rationals, 1 + cold);
+                assert_eq!(trace.rational.reductions, cold);
+                assert_eq!(trace.rational.gcds, cold);
+                assert_eq!(trace.operation_count("rational", "neg"), 0);
+                assert_eq!(trace.operation_count("rational", "sub"), 0);
+                assert!(Arc::ptr_eq(&result.0, &owner.0));
+            }
+        }
+    }
+}

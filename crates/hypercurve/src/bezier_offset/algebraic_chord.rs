@@ -2853,10 +2853,25 @@ impl BezierAlgebraicChord2 {
             else {
                 continue;
             };
-            let delta_x = real_interval_from_axis(&point, Axis2::X)
-                .subtract(&real_interval_from_axis(&origin, Axis2::X));
-            let delta_y = real_interval_from_axis(&point, Axis2::Y)
-                .subtract(&real_interval_from_axis(&origin, Axis2::Y));
+            // Only the differences live for one refinement. For nonzero
+            // rational bounds we can reuse published integer translations
+            // without filling protected caches. Keep the caller's mode for
+            // zero bounds so the second 0 − x can reuse the first negation.
+            let delta = |axis| {
+                let coordinate = real_interval_from_axis(&point, axis);
+                let start = real_interval_from_axis(&origin, axis);
+                let subtract = || coordinate.subtract(&start);
+                if [&coordinate.lower, &coordinate.upper]
+                    .into_iter()
+                    .all(|x| x.exact_rational_ref().is_some_and(|q| !q.is_zero()))
+                {
+                    hyperreal::Rational::with_transient_arithmetic(subtract)
+                } else {
+                    subtract()
+                }
+            };
+            let delta_x = delta(Axis2::X);
+            let delta_y = delta(Axis2::Y);
             let Some(cross) = tangent_x.multiply(&delta_y).and_then(|first| {
                 tangent_y
                     .multiply(&delta_x)

@@ -2825,6 +2825,7 @@ fn ring_recovery_dispatch() {
 /// Deny the actual public request, control and owner allocations. Each
 /// attempt uses a cold edit cache. Retry on that same source, and check
 /// that insertion no longer duplicates its single-scalar request.
+/// Deny every allocation of inverse blending and check exact recovery.
 #[test]
 fn nurbs_edits_recover_from_storage_refusal() {
     use hypercurve::{
@@ -2855,7 +2856,7 @@ fn nurbs_edits_recover_from_storage_refusal() {
     let owner = owner.unwrap();
     let single = Layout::new::<Real>();
     let row = Layout::array::<HomogeneousControl2>(3).unwrap();
-    for (operation, layout, count) in [
+    let targeted = [
         (CurveOperation2::KnotInsertion, single, 1),
         (CurveOperation2::KnotInsertion, owner, 1),
         (
@@ -2872,7 +2873,12 @@ fn nurbs_edits_recover_from_storage_refusal() {
         ),
         (CurveOperation2::Subdivision, row, 3),
         (CurveOperation2::Subdivision, owner, 3),
-    ] {
+    ]
+    .map(|(operation, layout, count)| (operation, Some(layout), count));
+    // Inverse blending uses the published 3 − 1 after copying the knot
+    // and control buffers. Deny all eight requests in order as well.
+    let removal = (CurveOperation2::KnotRemoval, None, 8);
+    for (operation, layout, count) in targeted.into_iter().chain([removal]) {
         for skip in 0..=count {
             let source = source();
             let refined = (operation == CurveOperation2::KnotRemoval)
@@ -2902,13 +2908,16 @@ fn nurbs_edits_recover_from_storage_refusal() {
                 },
                 _ => unreachable!(),
             };
-            let (result, denied) = test_allocation::try_refuse(Some(layout), skip, edit);
+            let (result, denied) = test_allocation::try_refuse(layout, skip, edit);
             if skip == count {
                 assert_eq!(denied, None);
                 result.unwrap();
                 break;
             }
-            assert_eq!(denied, Some(layout));
+            let denied = denied.expect("the selected request must be reached");
+            if let Some(layout) = layout {
+                assert_eq!(denied, layout);
+            }
             let error = result.unwrap_err();
             assert_eq!(error.operation(), operation);
             assert_eq!(error.family(), Some(CurveFamily2::Nurbs));
@@ -3388,4 +3397,33 @@ fn similarity_and_support_intersection_replay_storage() {
         let restored = result.unwrap().definition().unwrap().into_point().unwrap();
         assert!(restored.coincides_with(&expected).unwrap());
     }
+}
+
+/// Intersect y = x with y = 4 − x outside both chords. After warming,
+/// the two interval bounds for 1 − 3 can share the published −2.
+/// The next request after the replay memo and both frames (each with
+/// two square-root nodes, a tangent and a chord) must own the crossing.
+#[test]
+fn oblique_crossing_reuses_signed_interval_translation() {
+    use hypercurve::{CurveOperation2, CurvePointDefinition2, ExactCurveError, Point2};
+    let p = Point2::from_values;
+    let input = CurvePointDefinition2::SupportingLineIntersection {
+        first: [p(0, 0).into(), p(1, 1).into()],
+        second: [p(3, 1).into(), p(4, 0).into()],
+    };
+    let expected = p(2, 2).into();
+    let warm = input.clone().into_point().unwrap();
+    assert!(warm.coincides_with(&expected).unwrap());
+
+    let attempt = input.clone();
+    let Err(ExactCurveError::Blocked(blocker)) = refuse(None, 9, || attempt.into_point())
+    else {
+        panic!("the denied crossing record must block replay");
+    };
+    assert_eq!(blocker.operation(), CurveOperation2::Evaluation);
+    assert_eq!(blocker.reason(), UncertaintyReason::StorageUnavailable);
+    let (retry, extra) = test_allocation::try_refuse(None, 10, || input.into_point());
+    assert!(extra.is_none());
+    let restored = retry.unwrap().definition().unwrap().into_point().unwrap();
+    assert!(restored.coincides_with(&expected).unwrap());
 }

@@ -66315,19 +66315,23 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Point storage, policy scopes and replay](rustdoc-audit.part-6.md#similarity-and-intersection-replay-29-december-2026)
 
+## Transient unit differences (29 December 2026)
+
+[Scalar ownership, spline edits and tangent classification](rustdoc-audit.part-6.md#transient-unit-differences-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Follow the [midpoint complement](#rational-midpoint-complement-29-december-2026)
-into five scalar aborts in cold dyadic and integer initialization
-and inverse subtraction. Continue [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
+paired entry points. Follow [transient unit differences](#transient-unit-differences-29-december-2026)
+into the four remaining cold scalar aborts during knot insertion
+and subdivision. Continue [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
 through degree elevation, clamping,
 denied full-domain trim, weight materialization, transformations
-and derivative rows. Follow [similarity and intersection replay](#similarity-and-intersection-replay-29-december-2026)
-into Hyperreal square root nodes, cold rational initialization
-and tangent interval subtraction. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
+and derivative rows. Follow [oblique crossing replay](#transient-unit-differences-29-december-2026)
+into the four Hyperreal square root nodes and eleven cold
+rational allocations. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
 through native `from_geometry_with_lineage` allocations and lazy
 first-order Bézier image construction. Continue [signed bulge views](#signed-bulge-views-29-december-2026)
 through explicit 7/11 scalar negation in Hyperreal.

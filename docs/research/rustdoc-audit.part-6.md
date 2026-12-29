@@ -4027,3 +4027,86 @@ incidence, derivatives and their consumers. The archive lists all
 Local evidence branch `rustdoc-point-replay-20261229` at
 `9e19a6261f1ac2a17753b3eefd44ed1443bb713d` retains `docs/evidence/2026-12-29-point-replay`
 (196 files, 777,469 bytes, digest `41f628fc627eaef35fc5bf37d2fc5e5213325150fccf6f26ab9e625c237cf7e0`).
+
+## Transient unit differences (29 December 2026)
+
+On `55bfa4f76` a refused 104-byte rational aborted both inverse
+interpolation at 3 − 1 and tangent classification at 1 − 3.
+Reproduced the failures with the new root tests in separate
+Linux x86-64 release processes. The scalar ownership tests
+and allocation profile failed on the same kernels.
+
+Reviewed the changed lines and callers for P1, P3–P6, P8–P10,
+P14–P20 and P35–P37. In
+`crates/hyperreal/src/rational/arithmetic/ops.rs` canonicalize
+marked operands before checking for an existing signed integer
+result of magnitude 2 through 64. Within transient arithmetic
+either direction can share that result. A miss uses the existing
+exact path. Zero, opposite units and the fixed half retain their
+special cases. Count one logical temporary on a hit.
+`crates/hyperreal/src/rational/arithmetic/retention_tests.rs`
+checks independent fraction differences in both orders for
+−66 through 66 and wider inputs, weak source release, ordinary
+ownership and repeated marked ±15/5 normalization.
+`crates/hyperreal/examples/allocation_profile.rs` checks cold
+privacy and warm allocation counts through both scalar layers.
+
+In `crates/hypercurve/src/bspline.rs` only the inverse blend
+residual enters that scope. In
+`crates/hypercurve/src/bezier_offset/algebraic_chord.rs`
+the interval translation uses it only for two nonzero rational
+coordinate bounds. Leaving zero in the caller's mode allows
+repeated negation to share storage. See the
+[tradeoffs](feature-tradeoffs.md#transient-unit-differences-29-december-2026)
+for timing costs and two rejected changes.
+
+- Extended `tests/storage_failures.rs` to deny every request on
+  removal of the inserted knot 1 from the quadratic through
+  controls (0,0), (2,4), (4,0) with unit weights on [0,2].
+  Ten requests became eight. All eight denials returned typed
+  storage errors and retries recovered the source. The old
+  optional memo denial allowed exact success. Insertion and
+  subdivision each still abort twice at indices 5 and 6.
+- For the supporting lines through (0,0)–(1,1) and (3,1)–(4,0)
+  check the refused final owner, retry and replay at (2,2).
+  One fresh process per request found 15 aborts in 30 cold
+  requests and four in ten warm, down from 17 in 32 and six
+  in twelve. Four 72-byte computable nodes remain exposed
+  even warm. Refusing eleven 104-byte rational allocations also
+  aborted cold replay. Successful warm replay under
+  both policies preserved trace counts and eight SVG files.
+  The spline chains retained exact paths, transformed jets and
+  certainty. Each six-cut snapshot matched all 240 points,
+  480 triangles, six results and 720 dispatch rows. All 20
+  lifetime samples matched, including first peak 325,381 bytes
+  and warm peak 343,309.
+- Passed five focused scalar checks on Rust 1.95 and 1.100,
+  Hyperreal default and all-feature debug units (1,112 and
+  1,239) and doctests (40 and 47), and 1,658 release tests.
+  Four large tests stayed ignored per unit suite. Passed 356
+  targeted Hypercurve units, 39 integration tests, 22 doctests,
+  six Hyperinterval and 297 Hyperlimit units, and 81 root tests
+  in both profiles. Passed formatting and affected warning-denied
+  Clippy. Three Hypercurve units passed on WASI. GMP blocked
+  Hyperreal's WASI test build. A direct WASI library probe checked
+  266 directed differences through Rational and Real.
+- Checked default and all-feature public and private docs,
+  including 463/536 Hyperreal fields and 3,316/3,450 Hypercurve
+  fields. Link scans passed. Separate raw paired builds still
+  lack prose for compiler-generated `Eq::assert_fields_are_eq`
+  markers (21/30/30 Hyperreal default/all/tracing, 45 Hypercurve
+  all). Supplementary member checks passed separately. Verified
+  6,177 documented test registrations across six binaries.
+  All 1,275 block locals and 102,969 of 104,798 declarations
+  had literal docs. Another 1,826 used inner docs and three
+  included a README. Matched 115 integration digests, refreshed
+  six interval rows and passed 14 inventory checks. The inventory
+  does not establish complete line review.
+- Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against the archived 40 failures and four controls across
+  20 IDs, separate R7 run and leak evidence. No new upstream
+  run or full CI.
+
+Local evidence branch `rustdoc-scalar-replay-20261229` at
+`c8a5a93c3a5a97ff931f159ea1710f2863c6a9b6` retains `docs/evidence/2026-12-29-scalar-replay`
+(287 files, 1,599,246 bytes, digest `d349649354b70157ab392d7f636bd9358095b3bb2dc94ce0ab55002441c63307`).

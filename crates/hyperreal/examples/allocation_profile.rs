@@ -468,6 +468,8 @@ fn main() {
 /// exhaustion before any limb work. Retrying must preserve every digit.
 /// Form the unit complement of a half through both scalar layers
 /// without allocating an intermediate numerator or owner.
+/// A transient unit translation must leave an unpublished slot empty and
+/// use no allocation when its exact signed result has already been published.
 /// Finally compare peak live storage during exact wide cancellation without
 /// running a second allocator-sensitive test in parallel.
 #[test]
@@ -667,9 +669,20 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
         assert_eq!(trace.operation_count("rational", "add"), 0);
     }
 
+    // Leave the negative endpoint unpublished for the independent
+    // negation test below. A cold predecessor must stay private.
+    let one = Rational::one();
+    let negative = Rational::new(-63);
+    let cold = &negative - &one;
+    let second_cold = Rational::with_transient_arithmetic(|| &negative - &one);
+    assert_ne!(cold.storage_identity(), second_cold.storage_identity());
+
     let axis = Rational::new(64);
     let (first, second) = Rational::with_transient_arithmetic(|| (-&axis, -&axis));
     let opposite = Rational::new(-64);
+    assert_eq!(cold, opposite);
+    assert_eq!(second_cold, opposite);
+    assert_ne!(cold.storage_identity(), opposite.storage_identity());
     assert_ne!(first.storage_identity(), second.storage_identity());
     for result in [first, second] {
         assert_eq!(result, opposite);
@@ -704,6 +717,34 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
     for result in [&ordinary, &transient, scalar.exact_rational_ref().unwrap()] {
         assert_eq!(result, &half);
         assert_eq!(result.storage_identity(), half.storage_identity());
+    }
+
+    // Cover the translations in inverse homogeneous interpolation
+    // and interval subtraction, including the signed pool endpoints.
+    for n in [-63, -2, 3, 65] {
+        let source = Rational::new(n);
+        let scalar = Real::new(source.clone());
+        let expected = Rational::new(n - 1);
+        let opposite = Rational::new(1 - n);
+        let before = snapshot();
+        let (forward, reversed, shifted, reflected) = Rational::with_transient_arithmetic(|| {
+            (
+                black_box(&source) - black_box(&one),
+                black_box(&one) - black_box(&source),
+                black_box(&scalar) - black_box(&unit),
+                black_box(&unit) - black_box(&scalar),
+            )
+        });
+        assert_eq!(snapshot().allocations, before.allocations);
+        for (result, exact) in [
+            (&forward, &expected),
+            (&reversed, &opposite),
+            (shifted.exact_rational_ref().unwrap(), &expected),
+            (reflected.exact_rational_ref().unwrap(), &opposite),
+        ] {
+            assert_eq!(result, exact);
+            assert_eq!(result.storage_identity(), exact.storage_identity());
+        }
     }
 
     wide_product_storage();
