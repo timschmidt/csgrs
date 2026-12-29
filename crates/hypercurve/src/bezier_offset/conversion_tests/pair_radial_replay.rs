@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 /// with a²=1/2 and a positive. The tangent at Q(0) is (1,0).
 fn diagonal() -> BezierParallel2 {
     QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, -1), pt!(1, 0)).unwrap())
+        .unwrap()
         .parallel_left(Real::zero())
         .unwrap()
 }
@@ -303,6 +304,7 @@ fn qualified_endpoint() {
     let support = diagonal();
     let other =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, -1), pt!(1, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::one())
             .unwrap();
     let half = r!(1 / 2);

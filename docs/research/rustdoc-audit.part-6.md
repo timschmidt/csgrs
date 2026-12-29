@@ -3655,3 +3655,77 @@ for empty iterators.
 Local evidence branch `rustdoc-bulge-20261229` at
 `7677bcf0c219213c97d61e1efba65c5d85ff99c1` retains `docs/evidence/2026-12-29-bulge`
 (155 files, 561,818 bytes, digest `f9a1dbb8c946bf9e6755fad03542e1f8524e0c87527a117d2eefd66b0aa9d796`).
+
+## Quadratic promotion and subdivision (29 December 2026)
+
+On `d7b97a013` the line from (0,0) to (2,0) promoted to a
+quadratic with control (1,0). After warming midpoint arithmetic,
+refusing its 72-byte proof owner aborted the process on x86-64 Linux.
+With tangent zero-distance parabola offsets at both ends, refusing
+the 136-byte contact slice also exited 134. A midpoint split of the
+promoted line returned both children even when either proof owner
+was denied. The fallback rebuilt controls without the unavailable
+evidence (P4, P6, P8–P10, P12–P20, P30, P35–P37).
+
+Reviewed the affine proof, endpoint contacts and cache in
+`crates/hypercurve/src/bezier.rs`, quadratic restriction and
+subdivision in `crates/hypercurve/src/bezier_split.rs`, and the
+affected caller paths in the archived file list. The
+[migration](../MIGRATIONS.md#quadratic-line-promotion-and-subdivision-2026-12-29)
+changes both quadratic entry points to return `CurveResult`.
+Checked the example on an extrapolated split at two. The controls
+still follow de Casteljau. A split at zero or one keeps the original
+line on the noncollapsed side. A negative parameter scale changes
+the directed tangent relation. An unresolved direction requires
+a fresh chord check and cannot certify directed contacts.
+
+- The line and optional contact slice share one fallible construction
+  path. Checked actual allocation refusal and retry on a clean parent
+  with the patch applied. Both process aborts now yield
+  `StorageUnavailable`. Neither child escapes a denied split.
+  `tests/storage_failures.rs` refuses the line owner during promotion
+  and on either side of a split. Hypercurve also refuses contact
+  workspace, shared contacts, line support and proof storage.
+- Checked contextual errors, budget denial and successful reuse in
+  the affected cache, degree-one spline spans, chamfer extension,
+  miter joins and Boolean line runs. A denied second leg leaves the
+  original prefix intact. Retained-loop classification distinguishes
+  refused carrier storage from an unavailable geometric shortcut.
+  Checked reversal, offset and tangent relations on the survivors.
+- For each policy, 128 warm debug iterations promoted (0,0) to (8,4)
+  and split an earlier promotion at one half. Checked exact controls,
+  endpoints and certification. The recorded operation summaries and
+  temporary counts matched the parent. Both builds made 1,920
+  allocations for 166,912 requested bytes, 992 peak additional bytes
+  and zero live delta through drop. The unit test fixes the dispatch
+  counts for this fixture. These measurements give no general
+  throughput or memory bound.
+- Formatting and warning-denied Clippy passed for Hypercurve and
+  selected csgrs targets. Passed 78 focused tests on Linux and WASI,
+  50 further Linux units, 22 doctests and 67 downstream tests in
+  both debug and release. The overlapping release selection passed
+  119 Hypercurve unit tests and 251 integrations, including the three
+  normally ignored stroke regressions. Ran each of the two affected
+  editing benchmark workloads once.
+- Verified default and all-feature public and private Rustdoc. The
+  all-feature run checked 3,452 fields, 4,168 private pages and 601
+  public pages. The raw paired run flagged 45 compiler-generated
+  `Eq::assert_fields_are_eq` entries. Verified the generated member
+  index and annotated pages. Checked the editing benchmark inventory
+  and matched 3,885 documented tests to registrations in six binaries.
+  All 1,275 block-local declarations and 102,930 of 104,759 parsed
+  declarations had literal docs. Another 1,826 had module docs inside
+  the child and three included a README. Verified 115 integration
+  digests and refreshed 89 interval entries. This is a partial
+  semantic review.
+- Scalar arithmetic still has separate allocation limits. Review the
+  separate algebraic chord contact owners in
+  `crates/hypercurve/src/bezier_offset/algebraic_chord.rs` and the
+  transformed contact list in `crates/hypercurve/src/bezier_region.rs`.
+  Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived failures, controls and leak records. No new CORE
+  run or full CI.
+
+Local evidence branch `rustdoc-promotion-20261229` at
+`f2820736bcafce168ef615964590e51b8f6d2db1` retains `docs/evidence/2026-12-29-promotion`
+(127 files, 378,081 bytes, digest `54a263ff521545c35af53a16317984d1cbdc402291ad38b3a690ced08fe0cc54`).

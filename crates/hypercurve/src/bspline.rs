@@ -1150,7 +1150,7 @@ fn extract_refined_bezier_spans(
                 // A collapsed span remains a valid constant Bezier.
                 let curve = match crate::LineSeg2::try_new(controls[0].clone(), controls[1].clone())
                 {
-                    Ok(line) => QuadraticBezier2::from_line_segment(line),
+                    Ok(line) => QuadraticBezier2::from_line_segment(line)?,
                     Err(CurveError::ZeroLengthLine) => QuadraticBezier2::new(
                         controls[0].clone(),
                         controls[0].lerp(
@@ -1515,6 +1515,47 @@ mod tests {
             assert_eq!(a.refined_knots(), b.refined_knots());
             assert_eq!(polynomial.point_at(&Real::one()).unwrap(), point(3, -3));
             assert_eq!(rational.point_at(&Real::one()).unwrap(), point(3, -3));
+        }
+    }
+
+    /// Refusing either affine proof must leave the degree-one spline's
+    /// cache empty. A constant span alone needs no line evidence.
+    #[test]
+    fn linear_span_owner_retry() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let source = certified(
+                PolynomialSplineCurve2::try_new_with_policy(
+                    1,
+                    [0, 2, 2, 6].map(|x| point(x, -x)).to_vec(),
+                    [0, 0, 1, 2, 3, 3].map(Real::from).to_vec(),
+                    &policy,
+                )
+                .unwrap(),
+            );
+            let query = || source.bezier_decomposition(&policy);
+            for skip in 0..2 {
+                assert_eq!(
+                    crate::bezier::refuse_line_image(skip, query).unwrap_err(),
+                    ExactCurveError::blocked(
+                        CurveOperation2::BezierDecomposition,
+                        CurveFamily2::PolynomialBSpline,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+            }
+            let spans = certified(query().unwrap());
+            assert_eq!(spans.native_spans().len(), 3);
+            for (index, (a, b)) in [(0, 2), (2, 2), (2, 6)].into_iter().enumerate() {
+                let BezierSubcurve2::Quadratic(q) = &spans.native_spans()[index] else {
+                    panic!("expected degree elevation")
+                };
+                assert_eq!(q.start(), &point(a, -a));
+                assert_eq!(q.end(), &point(b, -b));
+                assert_eq!(q.control(), &point((a + b) / 2, -(a + b) / 2));
+                assert_eq!(q.retained_exact_line_image().is_some(), a != b);
+            }
+            let cached = certified(query().unwrap());
+            assert!(std::ptr::eq(spans, cached));
         }
     }
 

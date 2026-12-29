@@ -151,18 +151,24 @@ fn adjacent_straight_supports_preserve_refusal_and_retry() {
             BezierSplitFragment2::AlgebraicChord(decided_ok(
                 crate::BezierAlgebraicChord2::try_new(pt!(2, 0).into(), pt!(1, 1).into(), &policy),
             )),
-            whole(QuadraticBezier2::from_line_segment(
-                LineSeg2::try_new(pt!(2, 0), pt!(1, 1)).unwrap(),
-            )),
+            whole(
+                QuadraticBezier2::from_line_segment(
+                    LineSeg2::try_new(pt!(2, 0), pt!(1, 1)).unwrap(),
+                )
+                .unwrap(),
+            ),
         ] {
             let triangle = material_loop(
                 &policy,
                 vec![
                     BezierSplitFragment2::AlgebraicChord(base.clone()),
                     neighbor,
-                    whole(QuadraticBezier2::from_line_segment(
-                        LineSeg2::try_new(pt!(1, 1), pt!(0, 0)).unwrap(),
-                    )),
+                    whole(
+                        QuadraticBezier2::from_line_segment(
+                            LineSeg2::try_new(pt!(1, 1), pt!(0, 0)).unwrap(),
+                        )
+                        .unwrap(),
+                    ),
                 ],
             );
             let context = CurveRegionBooleanContext::try_new_unary(&triangle, &policy).unwrap();
@@ -247,9 +253,10 @@ fn finite_radius_does_not_certify_a_tangent_support() {
             &radius, false, &policy
         )));
         let line = |start, end| {
-            whole(QuadraticBezier2::from_line_segment(
-                LineSeg2::try_new(start, end).unwrap(),
-            ))
+            whole(
+                QuadraticBezier2::from_line_segment(LineSeg2::try_new(start, end).unwrap())
+                    .unwrap(),
+            )
         };
         let cap = material_loop(
             &policy,
@@ -385,9 +392,12 @@ fn circle_rational_bounds_refusal_and_replay() {
             &policy,
             vec![
                 whole(QuadraticBezier2::new(pt!(-2, -1), pt!(0, 0), pt!(-2, 1))),
-                whole(QuadraticBezier2::from_line_segment(
-                    LineSeg2::try_new(pt!(-2, 1), pt!(-2, -1)).unwrap(),
-                )),
+                whole(
+                    QuadraticBezier2::from_line_segment(
+                        LineSeg2::try_new(pt!(-2, 1), pt!(-2, -1)).unwrap(),
+                    )
+                    .unwrap(),
+                ),
             ],
         );
         for (a, b, circle_first) in [(&disk, &cap, true), (&cap, &disk, false)] {

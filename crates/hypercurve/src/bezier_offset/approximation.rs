@@ -452,19 +452,19 @@ impl PolynomialBezierNode2 {
     }
 
     /// Return the two exact de Casteljau halves in increasing parameter order. Each child uses
-    /// a new unit chart.
-    pub(super) fn split_half(&self) -> (Self, Self) {
-        let half = (Real::one() / Real::from(2_i8)).expect("division by two is exact");
-        match self {
+    /// a new unit chart. A failed line restriction yields no pair to verify.
+    pub(super) fn split_half(&self) -> CurveResult<(Self, Self)> {
+        let half = (Real::one() / Real::from(2_i8))?;
+        Ok(match self {
             Self::Quadratic(curve) => {
-                let (left, right) = curve.split_at_exact(half);
+                let (left, right) = curve.split_at_exact(half)?;
                 (Self::Quadratic(left), Self::Quadratic(right))
             }
             Self::Cubic(curve) => {
                 let (left, right) = curve.split_at_exact(half);
                 (Self::Cubic(left), Self::Cubic(right))
             }
-        }
+        })
     }
 
     /// Form the Bernstein controls of the first derivative with respect to the local parameter
@@ -653,8 +653,8 @@ pub(super) fn subdivide_parallel_verification(
     depth: usize,
     trace: &mut ParallelVerificationTrace,
 ) -> CurveResult<Classification<()>> {
-    let (source_left, source_right) = source.split_half();
-    let (candidate_left, candidate_right) = candidate.split_half();
+    let (source_left, source_right) = source.split_half()?;
+    let (candidate_left, candidate_right) = candidate.split_half()?;
     match verify_parallel_node(
         source_left,
         candidate_left,

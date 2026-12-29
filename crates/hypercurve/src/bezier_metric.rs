@@ -918,7 +918,9 @@ mod tests {
         assert_eq!(region.parameter_span(), (&r!(0), &r!(1 / 2)));
         assert_eq!(region.target_length(), &r!(1 / 2));
         assert_eq!(region.prefix_bounds_at_span_end().lower(), &r!(1));
-        let (first, second) = curve.split_at_exact(region.parameter_span().1.clone());
+        let (first, second) = curve
+            .split_at_exact(region.parameter_span().1.clone())
+            .unwrap();
         assert_eq!(
             first.length_bounds().unwrap(),
             *region.prefix_bounds_at_span_end()

@@ -1930,19 +1930,12 @@ pub(super) fn materialize_corner_cut(
                 let Some(CurveGeometry2::QuadraticBezier(source)) = curve.geometry() else {
                     return Ok(Curve2::from(extended));
                 };
-                let contacts: Vec<_> = source
-                    .retained_parallel_line_tangent_contacts()
-                    .iter()
-                    .filter(|contact| contact.line_endpoint() == retained)
-                    .cloned()
-                    .collect();
-                Ok(Curve2::from(if contacts.is_empty() {
-                    QuadraticBezier2::from_line_segment(extended)
-                } else {
-                    QuadraticBezier2::from_line_segment_with_parallel_tangent_contacts(
-                        extended, contacts,
-                    )
-                }))
+                let invalid = |cause| ExactCurveError::invalid(operation, curve.family(), cause);
+                let contacts = source.line_contacts_at(retained).map_err(invalid)?;
+                Ok(Curve2::from(
+                    QuadraticBezier2::from_line_and_contacts(extended, contacts)
+                        .map_err(invalid)?,
+                ))
             } else if let Some(CurveGeometry2::CircularArc(arc)) = curve.geometry() {
                 extended_corner_arc(arc, point, previous, operation, curve.family())
                     .map(Curve2::from)
@@ -2180,13 +2173,14 @@ mod tests {
                 .parallel_left(Real::zero())
                 .unwrap();
             Curve2::from(
-                QuadraticBezier2::from_line_segment_with_parallel_tangent_contacts(
+                QuadraticBezier2::from_line_and_contacts(
                     offset.clone(),
                     vec![
                         Contact::new(start, Real::zero(), Start, false),
                         Contact::new(end, Real::one(), End, false),
                     ],
-                ),
+                )
+                .unwrap(),
             )
         } else {
             Curve2::from(offset.clone())
@@ -2204,7 +2198,7 @@ mod tests {
                     path.clone()
                 };
                 let (incoming, outgoing) = if reversed { (6, 5) } else { (5, 6) };
-                let solutions = certified(
+                let extend = || {
                     path.chamfer_vertex_by_setbacks_with_policy(
                         1,
                         scalar(incoming),
@@ -2212,8 +2206,20 @@ mod tests {
                         CurveCornerMode2::TrimOrExtend,
                         &policy,
                     )
-                    .unwrap(),
-                );
+                };
+                if promote {
+                    for result in [
+                        crate::storage::interrupt_workspace_for::<Contact, _>(1, 0, None, extend),
+                        crate::storage::interrupt_owner::<[Contact], _>(0, None, extend),
+                        crate::bezier::refuse_line_image(0, extend),
+                    ] {
+                        crate::test_support::assert_storage_blocker(
+                            result,
+                            CurveOperation2::Chamfer,
+                        );
+                    }
+                }
+                let solutions = certified(extend().unwrap());
                 let CurveCornerSolutions2::Unique(result) = solutions else {
                     panic!("expected two extensions")
                 };

@@ -377,6 +377,7 @@ fn pair_parallel_visit_replays_selection() {
     let pair = crossing(1, false, true);
     let line =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-2, 1), pt!(2, 1)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let count = std::cell::Cell::new(0);

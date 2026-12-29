@@ -331,7 +331,8 @@ mod tests {
                     let source = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
                         QuadraticBezier2::from_line_segment(
                             LineSeg2::try_new(Point2::from_values(0, 0), end).unwrap(),
-                        ),
+                        )
+                        .unwrap(),
                     ))
                     .unwrap();
                     let Classification::Decided(point) = source

@@ -2714,8 +2714,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         let Some(chord_line) = chord.exact_line() else {
             unreachable!("the retained-support path owns non-represented chords");
         };
-        let line_curve =
-            BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(chord_line.clone()));
+        let line_curve = BezierSubcurve2::Quadratic(
+            QuadraticBezier2::from_line_segment(chord_line.clone())
+                .map_err(|cause| self.invalid(chord_index, cause))?,
+        );
         let chord_is_first = chord_index == pair.first_carrier_index;
         let parallel_is_first = parallel_index == pair.first_carrier_index;
         let chord_parameter = |point: CurvePoint2| match self.pair_classification(

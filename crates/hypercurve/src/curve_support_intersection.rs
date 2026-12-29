@@ -3357,6 +3357,7 @@ mod circle_dispatch_tests {
                     for distance in [Real::one(), Real::from(-1)] {
                         let source = image.offset_left(-distance.clone()).unwrap();
                         let parallel = QuadraticBezier2::from_line_segment(source)
+                            .unwrap()
                             .parallel_left(distance)
                             .unwrap();
                         // A constant nonzero tangent certifies this entire
@@ -3450,6 +3451,7 @@ mod circle_dispatch_tests {
                         .offset_left(-q(1, 3))
                         .unwrap(),
                 )
+                .unwrap()
                 .parallel_left(q(1, 3))
                 .unwrap();
                 let analytic = Curve2::from_retained_fragment(

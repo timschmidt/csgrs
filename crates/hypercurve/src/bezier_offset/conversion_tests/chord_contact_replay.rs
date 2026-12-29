@@ -503,6 +503,7 @@ fn finite_line_contact_keeps_its_own_recursive_parameter() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let centers =
             QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap())
+                .unwrap()
                 .parallel_left(r!(0))
                 .unwrap();
         let circle = decided_ok(

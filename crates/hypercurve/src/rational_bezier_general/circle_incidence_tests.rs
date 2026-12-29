@@ -169,6 +169,7 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
     )
     .unwrap();
     let parallel = crate::QuadraticBezier2::from_line_segment(line.clone())
+        .unwrap()
         .parallel_left(Real::zero())
         .unwrap();
     let source = circle_source(&center, -3);
@@ -308,7 +309,8 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
             center.translated(Real::from(2), Real::one()),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let parallel = crate::BezierParallel2::from_source(
         crate::BezierParallelSource2::Quadratic(source),
         Real::one(),

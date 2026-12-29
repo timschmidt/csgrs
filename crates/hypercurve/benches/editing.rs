@@ -874,7 +874,7 @@ fn source_related_algebraic_chord_region() -> Result<CurveRegion2, Box<dyn std::
         Curve2::try_line(source_curve.end(), p(0, 0).into())
     })?
     .into_value();
-    let closure = QuadraticBezier2::from_line_segment(line(0, 0, 1, 0));
+    let closure = QuadraticBezier2::from_line_segment(line(0, 0, 1, 0))?;
     let path = CurvePath2::try_new(vec![source_curve, chord, closure.into()])?;
     Ok(crate::support::under(&policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -895,8 +895,8 @@ fn independent_field_algebraic_chord_regions()
     let second_parameter = positive_reciprocal_sqrt_parameter(3, &policy)?;
     let first_split_parameter = BezierParameter2::Algebraic(first_parameter.clone());
     let second_split_parameter = BezierParameter2::Algebraic(second_parameter.clone());
-    let x_axis = QuadraticBezier2::from_line_segment(line(0, 0, 1, 0));
-    let y_axis = QuadraticBezier2::from_line_segment(line(0, 0, 0, 1));
+    let x_axis = QuadraticBezier2::from_line_segment(line(0, 0, 1, 0))?;
+    let y_axis = QuadraticBezier2::from_line_segment(line(0, 0, 0, 1))?;
     let x_curve = crate::support::under(&policy, || {
         Curve2::from(x_axis).subcurve(Real::zero().into(), first_split_parameter.into())
     })?
@@ -922,9 +922,9 @@ fn independent_field_algebraic_chord_regions()
     })?
     .into_value();
     let source_path = CurvePath2::try_new(vec![
-        QuadraticBezier2::from_line_segment(line(0, 0, 1, 1)).into(),
-        QuadraticBezier2::from_line_segment(line(1, 1, -1, 1)).into(),
-        QuadraticBezier2::from_line_segment(line(-1, 1, 0, 0)).into(),
+        QuadraticBezier2::from_line_segment(line(0, 0, 1, 1))?.into(),
+        QuadraticBezier2::from_line_segment(line(1, 1, -1, 1))?.into(),
+        QuadraticBezier2::from_line_segment(line(-1, 1, 0, 0))?.into(),
     ])?;
     let source_region = crate::support::under(&policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(

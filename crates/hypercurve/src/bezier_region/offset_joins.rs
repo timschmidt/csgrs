@@ -635,7 +635,10 @@ pub(super) fn exact_line_stroke_band(
     distance: &Real,
     policy: &CurveContext,
 ) -> ExactCurveResult<Classification<CurveRegionBoundaryLoop2>> {
-    let source = BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line));
+    let source = BezierSubcurve2::Quadratic(
+        QuadraticBezier2::from_line_segment(line)
+            .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?,
+    );
     let left = match exact_offset_spans_from_materialized_curve(&source, distance, policy)
         .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?
     {
@@ -1650,13 +1653,14 @@ pub(super) fn append_selected_chord_pair_round_join(
 }
 
 /// Append a represented miter leg as an affine quadratic, retaining its
-/// analytic parallel contacts. Equal endpoints require no piece. A denied
-/// scope or unresolved squared length leaves the output untouched.
+/// incident analytic parallel contact, if any. Equal endpoints require
+/// no piece. Refused proof storage, denied work, unresolved length or
+/// refused output growth leaves the previous fragments untouched.
 pub(super) fn append_exact_line_join_with_parallel_tangencies(
     fragments: &mut Vec<BezierSplitFragment2>,
     from: &Point2,
     to: &Point2,
-    parallel_tangent_contacts: Vec<BezierParallelLineTangentContact2>,
+    contact: Option<BezierParallelLineTangentContact2>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<()>> {
     decided!(crate::policy::decided_after_work(()), Ok);
@@ -1666,19 +1670,12 @@ pub(super) fn append_exact_line_join_with_parallel_tangencies(
         Some(true) => Ok(Classification::Decided(())),
         Some(false) => {
             let line = LineSeg2::try_new(from.clone(), to.clone())?;
-            let curve = if parallel_tangent_contacts.is_empty() {
-                QuadraticBezier2::from_line_segment(line)
-            } else {
-                QuadraticBezier2::from_line_segment_with_parallel_tangent_contacts(
-                    line,
-                    parallel_tangent_contacts,
-                )
-            };
+            let curve = QuadraticBezier2::from_line_and_contacts(line, contact)?;
             decided!(crate::policy::decided_after_work(()), Ok);
-            fragments.push(materialized_offset_fragment(BezierSubcurve2::Quadratic(
-                curve,
-            )));
-            Ok(Classification::Decided(()))
+            Ok(storage::push(
+                fragments,
+                materialized_offset_fragment(BezierSubcurve2::Quadratic(curve)),
+            ))
         }
         None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
     }
@@ -1807,7 +1804,7 @@ fn append_miter_geometry(
                 // Equal tangents make the endpoints coincide; opposite
                 // tangents connect across their normals. Neither surviving
                 // line is an analytic-parallel tangent leg.
-                Vec::new(),
+                None,
                 policy,
             ),
             None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -1834,35 +1831,31 @@ fn append_miter_geometry(
                     next_offset_start,
                     // A rejected miter becomes the transverse bevel joining
                     // the two offset endpoints, not either tangent ray.
-                    Vec::new(),
+                    None,
                     policy,
                 );
             }
             None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
         }
     }
-    let previous_contacts =
-        exact_offset_parallel_line_tangent_contact(previous, false, BezierEndpoint::Start)
-            .into_iter()
-            .collect::<Vec<_>>();
+    let previous_contact =
+        exact_offset_parallel_line_tangent_contact(previous, false, BezierEndpoint::Start);
     match append_exact_line_join_with_parallel_tangencies(
         fragments,
         previous_offset_end,
         &miter,
-        previous_contacts,
+        previous_contact,
         policy,
     )? {
         Classification::Decided(()) => {}
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     }
-    let next_contacts = exact_offset_parallel_line_tangent_contact(next, true, BezierEndpoint::End)
-        .into_iter()
-        .collect::<Vec<_>>();
+    let next_contact = exact_offset_parallel_line_tangent_contact(next, true, BezierEndpoint::End);
     append_exact_line_join_with_parallel_tangencies(
         fragments,
         &miter,
         next_offset_start,
-        next_contacts,
+        next_contact,
         policy,
     )
 }

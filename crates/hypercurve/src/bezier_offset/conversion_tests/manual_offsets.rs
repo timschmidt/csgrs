@@ -658,7 +658,8 @@ pub(super) fn nested_chord_mapped_cap() {
                         Point2::new(Real::from(end_x), Real::from(4_i8) * &fifth),
                     )
                     .ok()?,
-                ),
+                )
+                .unwrap(),
             ))
             .ok()?;
             Some(CurvePoint2::from(fixture_value(
@@ -810,7 +811,8 @@ pub(super) fn independent_oblique_chord_cap() {
                             Point2::new(x1.clone(), y(&x1)?),
                         )
                         .ok()?,
-                    ),
+                    )
+                    .unwrap(),
                 ))
                 .ok()?;
                 Some(CurvePoint2::from(fixture_value(

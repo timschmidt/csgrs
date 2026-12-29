@@ -336,7 +336,7 @@ impl BezierParallelSource2 {
     }
 
     /// Split the source at the parameter admitted by the parallel caller. Each child has a
-    /// fresh unit parameter. Polynomial de Casteljau subdivision is direct. Rational
+    /// fresh unit parameter. A quadratic may need line and contact storage. Rational
     /// subdivision propagates its classified result or construction error.
     fn split_at_exact(
         &self,
@@ -345,7 +345,7 @@ impl BezierParallelSource2 {
     ) -> CurveResult<Classification<(Self, Self)>> {
         match self {
             Self::Quadratic(source) => {
-                let (left, right) = source.split_at_exact(parameter.clone());
+                let (left, right) = source.split_at_exact(parameter.clone())?;
                 Ok(Classification::Decided((
                     Self::Quadratic(left),
                     Self::Quadratic(right),

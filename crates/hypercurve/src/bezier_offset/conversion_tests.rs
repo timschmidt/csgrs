@@ -4849,7 +4849,8 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
 #[test]
 fn selected_zero_distance_source_axis_order_stays_in_its_correlated_field() {
     let source =
-        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap());
+        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+            .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let selected = degree_nine_selected_fiber_parameter_for_test(r!(1 / 2), 1, &policy);
         let ordinary =
@@ -8278,6 +8279,7 @@ fn split_chord_linear_tangents_reuse_the_oriented_support() {
     let three_quarters = r!(3 / 4);
     let line = LineSeg2::try_new(pt!(0, 0), pt!(2, 3)).unwrap();
     let parallel = QuadraticBezier2::from_line_segment(line)
+        .unwrap()
         .parallel_left(Real::zero())
         .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -9033,7 +9035,7 @@ fn single_field_chord_speed_preserves_resource_stops() {
     };
     let line = LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap();
     let curve = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-        QuadraticBezier2::from_line_segment(line),
+        QuadraticBezier2::from_line_segment(line).unwrap(),
     ))
     .unwrap();
     let start = crate::tests::decided(
@@ -9079,11 +9081,13 @@ fn algebraic_chord_retains_independent_endpoint_fields_under_both_policies() {
             unreachable!("sqrt(1/3) must remain algebraic");
         };
         let first_curve = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let second_curve = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(0, 1)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(0, 1)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let start = CurvePoint2::from(crate::tests::decided(
@@ -9176,7 +9180,8 @@ fn algebraic_chord_retains_independent_endpoint_fields_under_both_policies() {
 fn represented_circle_incidence_replays_retained_similarity_points() {
     let half = r!(1 / 2);
     let diagonal = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 1)).unwrap()),
+        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 1)).unwrap())
+            .unwrap(),
     ))
     .unwrap();
     let center = pt!(3, -2);
@@ -9318,7 +9323,8 @@ fn correlated_algebraic_point_oblique_projection_is_exact() {
         unreachable!("sqrt(1/2) must remain algebraic");
     };
     let diagonal = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 1)).unwrap()),
+        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 1)).unwrap())
+            .unwrap(),
     ))
     .unwrap();
 
@@ -9447,7 +9453,8 @@ fn independent_field_algebraic_chord_intersects_rational_curve_under_both_polici
             unreachable!("sqrt(1/3) must remain algebraic");
         };
         let horizontal = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let start = CurvePoint2::from(crate::tests::decided(
@@ -9472,7 +9479,8 @@ fn independent_field_algebraic_chord_intersects_rational_curve_under_both_polici
                     Point2::new(two_thirds.clone(), Real::one()),
                 )
                 .unwrap(),
-            ),
+            )
+            .unwrap(),
         ))
         .unwrap();
 
@@ -9513,7 +9521,8 @@ fn independent_field_algebraic_chord_intersects_rational_curve_under_both_polici
         ));
 
         let disjoint = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 2), pt!(1, 2)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 2), pt!(1, 2)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         assert!(matches!(
@@ -9610,7 +9619,8 @@ fn independent_field_algebraic_chord_intersects_rational_curve_under_both_polici
                     Point2::new(two_thirds.clone(), Real::zero()),
                 )
                 .unwrap(),
-            ),
+            )
+            .unwrap(),
         ))
         .unwrap();
         let Classification::Decided(BezierAlgebraicChordRationalIntersections2::Overlaps(
@@ -9645,7 +9655,8 @@ fn independent_field_algebraic_chord_intersects_rational_curve_under_both_polici
         let collinear_disjoint = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
             QuadraticBezier2::from_line_segment(
                 LineSeg2::try_new(pt!(0, 0), Point2::new(half.clone(), Real::zero())).unwrap(),
-            ),
+            )
+            .unwrap(),
         ))
         .unwrap();
         assert!(matches!(
@@ -9661,7 +9672,8 @@ fn independent_field_algebraic_chord_intersects_rational_curve_under_both_polici
         let collinear_touch = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
             QuadraticBezier2::from_line_segment(
                 LineSeg2::try_new(pt!(0, 0), Point2::new(radical_third, Real::zero())).unwrap(),
-            ),
+            )
+            .unwrap(),
         ))
         .unwrap();
         let touch_result = chord
@@ -10127,7 +10139,8 @@ fn independent_field_chord_retains_both_noninjective_endpoint_preimages() {
             unreachable!("sqrt(1/3) must remain algebraic");
         };
         let horizontal = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let selected_endpoint = CurvePoint2::from(crate::tests::decided(
@@ -10250,11 +10263,13 @@ fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
         |numerator: i8, denominator: i8| (Real::from(numerator) / Real::from(denominator)).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let horizontal = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let upper = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 1), pt!(1, 1)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 1), pt!(1, 1)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let parameter = |square: Real| {
@@ -11047,7 +11062,8 @@ fn noninjective_collinear_chord_overlap_partitions_every_monotone_branch() {
             unreachable!("sqrt(1/3) must remain algebraic");
         };
         let horizontal = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let first = CurvePoint2::from(crate::tests::decided(
@@ -11245,11 +11261,13 @@ fn independent_field_chord_retains_a_third_contact_in_its_recursive_field() {
             unreachable!("sqrt(1/3) must remain algebraic");
         };
         let x_axis = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let y_axis = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(0, 1)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(0, 1)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let start = CurvePoint2::from(crate::tests::decided(
@@ -11272,7 +11290,8 @@ fn independent_field_chord_retains_a_third_contact_in_its_recursive_field() {
         // replay must discard that foreign candidate without materializing
         // an unrelated primitive-element scalar for the retained root.
         let diagonal = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, -1), pt!(1, 1)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, -1), pt!(1, 1)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
 
@@ -12817,7 +12836,8 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
         )
         .unwrap();
         let crossing = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, -1), pt!(0, 2)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, -1), pt!(0, 2)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         for (carrier, tangent_cross_sign) in [
@@ -12863,7 +12883,8 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
         }
 
         let spanning = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-5, 1), pt!(5, 1)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-5, 1), pt!(5, 1)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         for (carrier, orientation) in [
@@ -13088,7 +13109,8 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
             )));
         }
         let touching = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 0), pt!(0, 0)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 0), pt!(0, 0)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         for (carrier, at_start) in [
@@ -13402,7 +13424,8 @@ fn algebraic_cusp_semicircle_intersects_independent_field_oblique_chords_exactly
         };
         let endpoint_curve = |start: Point2, end: Point2| {
             RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-                QuadraticBezier2::from_line_segment(LineSeg2::try_new(start, end).unwrap()),
+                QuadraticBezier2::from_line_segment(LineSeg2::try_new(start, end).unwrap())
+                    .unwrap(),
             ))
             .unwrap()
         };
@@ -14666,9 +14689,10 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         let line_fragment = |start: Point2, end: Point2| BezierSplitFragment2::Materialized {
             start: BezierParameter2::Exact(Real::zero()),
             end: BezierParameter2::Exact(Real::one()),
-            curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
-                LineSeg2::try_new(start, end).unwrap(),
-            )),
+            curve: BezierSubcurve2::Quadratic(
+                QuadraticBezier2::from_line_segment(LineSeg2::try_new(start, end).unwrap())
+                    .unwrap(),
+            ),
         };
         let cusp_boundary = CurveRegionBoundaryLoop2::new(
             vec![
@@ -17379,7 +17403,8 @@ fn constant_component_replay_preserves_storage_refusal() {
     use crate::test_support::{assert_same_point, decided_ok};
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let source =
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 0), pt!(1, 0)).unwrap());
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 0), pt!(1, 0)).unwrap())
+                .unwrap();
         let parallel = source.parallel_left(Real::zero()).unwrap();
         let point = RationalBezier2::try_new(
             vec![pt!(0, 0); 4],
@@ -17415,7 +17440,8 @@ fn mapped_point_inversion_maps_zero_image_parameter_components_directly() {
     let point = pt!(0, 0);
     let constant_source = QuadraticBezier2::new(point.clone(), point.clone(), point.clone());
     let line_source =
-        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 0), pt!(1, 0)).unwrap());
+        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 0), pt!(1, 0)).unwrap())
+            .unwrap();
     let constant_parallel = BezierParallel2::from_source(
         BezierParallelSource2::Quadratic(constant_source),
         Real::zero(),
@@ -17590,6 +17616,7 @@ fn transverse_mapped_cut_inverts_by_point_on_all_overlap_carriers() {
         )
         .unwrap(),
     )
+    .unwrap()
     .parallel_left(Real::zero())
     .unwrap();
     let rational_quarter = RationalBezier2::try_from(
@@ -20153,7 +20180,7 @@ fn algebraic_cusp_semicircle_reoffsets_nested_chord_mapped_cap() {
                                 Point2::new(Real::from(start_x), two_thirds.clone()),
                                 Point2::new(Real::from(end_x), two_thirds.clone()),
                             )?,
-                        )),
+                        ).unwrap()),
                     )?;
                     Ok(CurvePoint2::from(
                         crate::tests::decided(curve.point_at_algebraic_parameter(parameter, &policy)?),
@@ -20595,7 +20622,7 @@ fn algebraic_cusp_semicircle_reoffsets_independent_field_oblique_chord_cap() {
                                 QuadraticBezier2::from_line_segment(LineSeg2::try_new(
                                     Point2::new(x0.clone(), y(&x0)?),
                                     Point2::new(x1.clone(), y(&x1)?),
-                                )?),
+                                )?).unwrap(),
                             ),
                         )?;
                         Ok(CurvePoint2::from(
@@ -20762,7 +20789,7 @@ fn algebraic_cusp_semicircle_reoffsets_independent_field_oblique_chord_cap() {
                                 QuadraticBezier2::from_line_segment(LineSeg2::try_new(
                                     Point2::new(x0.clone(), y.clone()),
                                     Point2::new(&x0 + Real::one(), y),
-                                )?),
+                                )?).unwrap(),
                             ),
                         )?;
                         Ok(CurvePoint2::from(
@@ -23330,7 +23357,8 @@ fn synthetic_selected_cusp_semicircle(
             Point2::new(Real::one(), Real::zero()),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     BezierAlgebraicCuspSemicircle2 {
         data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
             parallel_system_cache: Mutex::default(),
@@ -23595,7 +23623,8 @@ fn synthetic_reducible_cusp_semicircle(
             Point2::new(Real::zero(), Real::zero()),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let parallel = source.parallel_left(Real::zero()).unwrap();
     BezierAlgebraicCuspSemicircle2 {
         data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
@@ -23657,9 +23686,12 @@ fn curve_region_retains_and_classifies_an_algebraic_cusp_semicircle() {
         let diameter = crate::BezierSplitFragment2::Materialized {
             start: BezierParameter2::Exact(Real::zero()),
             end: BezierParameter2::Exact(Real::one()),
-            curve: crate::BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
-                LineSeg2::try_new(end.clone(), start.clone()).unwrap(),
-            )),
+            curve: crate::BezierSubcurve2::Quadratic(
+                QuadraticBezier2::from_line_segment(
+                    LineSeg2::try_new(end.clone(), start.clone()).unwrap(),
+                )
+                .unwrap(),
+            ),
         };
         let boundary = crate::CurveRegionBoundaryLoop2::new(vec![cusp, diameter], &policy)
             .expect("rational cusp endpoints must connect to the exact diameter");
@@ -23852,9 +23884,10 @@ fn curve_region_boolean_clips_correlated_partial_cusp_overlaps() {
                 let chord = crate::BezierSplitFragment2::Materialized {
                     start: BezierParameter2::Exact(Real::zero()),
                     end: BezierParameter2::Exact(Real::one()),
-                    curve: crate::BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
-                        LineSeg2::try_new(end, start).unwrap(),
-                    )),
+                    curve: crate::BezierSubcurve2::Quadratic(
+                        QuadraticBezier2::from_line_segment(LineSeg2::try_new(end, start).unwrap())
+                            .unwrap(),
+                    ),
                 };
                 crate::CurveRegion2::try_new_with_loop_topology(
                     vec![crate::CurveRegionBoundaryLoop2::new(vec![arc, chord], &policy).unwrap()],
@@ -24179,7 +24212,8 @@ fn algebraic_cusp_disk_classifies_an_independent_selected_root_directly() {
             RationalBezier2::try_from_subcurve(&crate::BezierSubcurve2::Quadratic(
                 QuadraticBezier2::from_line_segment(
                     LineSeg2::try_new(pt!(start, 0), pt!(end, 0)).unwrap(),
-                ),
+                )
+                .unwrap(),
             ))
             .unwrap()
         };
@@ -24368,7 +24402,8 @@ fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
             RationalBezier2::try_from_subcurve(&crate::BezierSubcurve2::Quadratic(
                 QuadraticBezier2::from_line_segment(
                     LineSeg2::try_new(pt!(start, 0), pt!(end, 0)).unwrap(),
-                ),
+                )
+                .unwrap(),
             ))
             .unwrap()
         };
@@ -27628,6 +27663,7 @@ fn monotone_contact_retries_interrupted_interval_preparation() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
     let parallel =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -28676,7 +28712,8 @@ fn recursive_projective_kernel_imports_similarity_of_algebraic_endpoints() {
             Point2::new(quarter, Real::one()),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let target = QuadraticBezier2::new(
         transform.transform_point(target.start()),
         transform.transform_point(target.control()),
@@ -28837,7 +28874,8 @@ fn rational_quadratic_cap_region(
 ) -> CurveRegion2 {
     let closing = QuadraticBezier2::from_line_segment(
         LineSeg2::try_new(quarter.end().clone(), quarter.start().clone()).unwrap(),
-    );
+    )
+    .unwrap();
     let boundary = CurveRegionBoundaryLoop2::new(
         vec![
             BezierSplitFragment2::Materialized {
@@ -28867,7 +28905,8 @@ fn rational_quadratic_cap_region(
 fn rational_bezier_cap_region(arc: RationalBezier2, policy: &CurveContext) -> CurveRegion2 {
     let closing = QuadraticBezier2::from_line_segment(
         LineSeg2::try_new(arc.end().clone(), arc.start().clone()).unwrap(),
-    );
+    )
+    .unwrap();
     let boundary = CurveRegionBoundaryLoop2::new(
         vec![
             BezierSplitFragment2::Materialized {
@@ -29604,6 +29643,7 @@ fn displaced_algebraic_point_incidence_reuses_its_retained_field() {
         let point = CurvePoint2::from(point);
         let query =
             QuadraticBezier2::from_line_segment(LineSeg2::new_unchecked(pt!(-3, 0), pt!(0, 0)))
+                .unwrap()
                 .parallel_left(Real::one())
                 .unwrap();
         for distance in [1, -1] {
@@ -30370,6 +30410,7 @@ fn analytic_parallel_classifies_correlated_chord_pair_points() {
 
         let parallel_line = |y: i8| {
             QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-2, y), pt!(2, y)).unwrap())
+                .unwrap()
                 .parallel_left(Real::zero())
                 .unwrap()
         };
@@ -34563,7 +34604,8 @@ fn recursive_projective_chord_partitions_collinear_rational_images() {
         let injective = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
             QuadraticBezier2::from_line_segment(
                 LineSeg2::try_new(pt!(-2, -1), pt!(2, -1)).unwrap(),
-            ),
+            )
+            .unwrap(),
         ))
         .expect("the injective line has an exact rational carrier");
         let retracing = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
@@ -34634,7 +34676,8 @@ fn recursive_chord_side_accepts_rational_images_as_endpoints_and_queries() {
     use hypersolve::BivariatePolynomial;
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let axis = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let selected = |denominator: i8| {
@@ -34945,27 +34988,36 @@ fn recursive_projective_chord_handles_finite_contact_multiplicities() {
             Point2::new(midpoint_x.clone(), Real::from(-2_i8)),
             Point2::new(midpoint_x.clone() + Real::one(), Real::zero()),
         ));
-        let transverse = rational(QuadraticBezier2::from_line_segment(
-            LineSeg2::try_new(
-                Point2::new(midpoint_x.clone(), Real::from(-2_i8)),
-                Point2::new(midpoint_x.clone(), Real::zero()),
+        let transverse = rational(
+            QuadraticBezier2::from_line_segment(
+                LineSeg2::try_new(
+                    Point2::new(midpoint_x.clone(), Real::from(-2_i8)),
+                    Point2::new(midpoint_x.clone(), Real::zero()),
+                )
+                .unwrap(),
             )
             .unwrap(),
-        ));
-        let endpoint = rational(QuadraticBezier2::from_line_segment(
-            LineSeg2::try_new(
-                Point2::new(midpoint_x.clone(), Real::from(-1_i8)),
-                Point2::new(midpoint_x.clone(), Real::zero()),
+        );
+        let endpoint = rational(
+            QuadraticBezier2::from_line_segment(
+                LineSeg2::try_new(
+                    Point2::new(midpoint_x.clone(), Real::from(-1_i8)),
+                    Point2::new(midpoint_x.clone(), Real::zero()),
+                )
+                .unwrap(),
             )
             .unwrap(),
-        ));
-        let disjoint = rational(QuadraticBezier2::from_line_segment(
-            LineSeg2::try_new(
-                Point2::new(midpoint_x.clone(), Real::zero()),
-                Point2::new(midpoint_x, Real::one()),
+        );
+        let disjoint = rational(
+            QuadraticBezier2::from_line_segment(
+                LineSeg2::try_new(
+                    Point2::new(midpoint_x.clone(), Real::zero()),
+                    Point2::new(midpoint_x, Real::one()),
+                )
+                .unwrap(),
             )
             .unwrap(),
-        ));
+        );
 
         for (name, source, expected_cross, expected_parameter) in [
             ("tangent", &tangent, Some(RealSign::Zero), Some(r!(1 / 2))),
@@ -35126,7 +35178,8 @@ fn recursive_projective_oblique_chord_handles_even_contact_multiplicity() {
 
         let collinear = QuadraticBezier2::from_line_segment(
             LineSeg2::try_new(pt!(-2, -1), pt!(2, -1)).unwrap(),
-        );
+        )
+        .unwrap();
         let collinear = QuadraticBezier2::new(
             transform.transform_point(collinear.start()),
             transform.transform_point(collinear.control()),
@@ -39735,7 +39788,7 @@ fn exact_parallel_distances_reuse_the_certified_source_speed() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let line = LineSeg2::try_new(pt!(0, 0), pt!(2, 1)).unwrap();
         let sources = [
-            BezierParallelSource2::Quadratic(QuadraticBezier2::from_line_segment(line)),
+            BezierParallelSource2::Quadratic(QuadraticBezier2::from_line_segment(line).unwrap()),
             BezierParallelSource2::Quadratic(QuadraticBezier2::new(
                 pt!(0, 0),
                 pt!(1, 0),
@@ -39821,7 +39874,8 @@ fn certified_circle_tangent_remains_nontransverse_after_residual_deflation() {
     for distance in [0_i8, 1] {
         let source = QuadraticBezier2::from_line_segment(
             LineSeg2::try_new(pt!(0, 1 - distance), pt!(1, 1 - distance)).unwrap(),
-        );
+        )
+        .unwrap();
         let parallel = source.parallel_left(Real::from(distance)).unwrap();
         let zero = Real::zero();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -39855,7 +39909,8 @@ fn circle_incidence_retains_oriented_transverse_signs() {
     for distance in [-1_i8, 0, 1] {
         let source = QuadraticBezier2::from_line_segment(
             LineSeg2::try_new(pt!(-2, -distance), pt!(2, -distance)).unwrap(),
-        );
+        )
+        .unwrap();
         let parallel = source.parallel_left(Real::from(distance)).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let incidence = parallel
@@ -40061,6 +40116,7 @@ fn recursive_projective_chord_rejects_constant_conjugate_norm_component() {
     // is a nonzero constant: the parallel line y=x+1 has no contact.
     let parallel =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 1), pt!(1, 2)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -40113,6 +40169,7 @@ fn recursive_projective_chord_retains_positive_degree_selected_conjugate_fiber()
             )
             .unwrap(),
         )
+        .unwrap()
         .parallel_left(distance)
         .unwrap()
     };
@@ -40473,6 +40530,7 @@ fn recursive_projective_chord_replays_identically_zero_norm_sheet() {
     };
     let parallel =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 0), pt!(1, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::one())
             .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -41440,7 +41498,8 @@ fn chord_parallel_extension_keeps_target_and_chord_domains_independent() {
             unreachable!("sqrt(1/3) must remain algebraic");
         };
         let horizontal = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()),
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+                .unwrap(),
         ))
         .unwrap();
         let start = CurvePoint2::from(crate::tests::decided(
@@ -43207,6 +43266,7 @@ fn selected_structural_parallel_overlap_replays_off_diagonal_contacts() {
 fn parallel_contact_domains_keep_independent_extensions_and_components() {
     let line_parallel = |start, end, distance| {
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(start, end).unwrap())
+            .unwrap()
             .parallel_left(distance)
             .unwrap()
     };
@@ -45882,6 +45942,7 @@ fn retained_circle_crossing_proofs_keep_circle_and_parallel_orientation() {
     let parameter = algebraic_parameter(vec![-q(1, 2), Real::zero(), Real::one()]);
     let axis =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let target = QuadraticBezier2::new(pt!(0, 0), Point2::new(q(1, 2), Real::zero()), pt!(1, 1))
@@ -45966,6 +46027,7 @@ fn unseeded_circle_tangency_reuses_multiplicity_only_on_regular_branches() {
             let source = QuadraticBezier2::from_line_segment(
                 LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap(),
             )
+            .unwrap()
             .parallel_left(Real::from(distance))
             .unwrap();
             let Classification::Decided(contacts) = source
@@ -50365,6 +50427,7 @@ fn resource_blocked_selected_analytic_point_materializes_at_cold_boundary() {
     let half = r!(1 / 2);
     let parallel =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
 
@@ -50898,9 +50961,9 @@ fn check_selected_fiber_offset_coalescence() {
     let line_fragment = |start: Point2, end: Point2| BezierSplitFragment2::Materialized {
         start: BezierParameter2::Exact(Real::zero()),
         end: BezierParameter2::Exact(Real::one()),
-        curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
-            LineSeg2::try_new(start, end).unwrap(),
-        )),
+        curve: BezierSubcurve2::Quadratic(
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(start, end).unwrap()).unwrap(),
+        ),
     };
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -51056,6 +51119,7 @@ fn selected_parallel_normal_circle_retains_strict_replay_after_exact_approximate
 fn selected_parallel_normal_circle_uses_direct_exact_winding() {
     let support =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let half = r!(1 / 2);
@@ -51120,10 +51184,12 @@ fn selected_parallel_normal_circle_uses_direct_exact_winding() {
 fn selected_parallel_contact_map_orders_the_exact_angular_parameter() {
     let anchor =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let contact =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, -1), pt!(0, 1)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let half = r!(1 / 2);
@@ -51815,6 +51881,7 @@ fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries(
     .unwrap();
     let anchor =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()]).unwrap();
@@ -52141,6 +52208,7 @@ fn selected_parallel_normal_circle_keeps_contacts_when_center_refines_to_exact()
     let root_three_half = (Real::from(3_i8).sqrt().unwrap() / Real::from(2_i8)).unwrap();
     let support =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let cutter =
@@ -52297,6 +52365,7 @@ fn selected_parallel_normal_circle_keeps_contacts_when_center_refines_to_exact()
 fn selected_parallel_normal_circle_retains_general_rational_contacts_in_one_fiber() {
     let support =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let cutter = RationalBezier2::try_new(
@@ -52306,6 +52375,7 @@ fn selected_parallel_normal_circle_retains_general_rational_contacts_in_one_fibe
     .unwrap();
     let independent_parallel =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let half = r!(1 / 2);
@@ -52450,6 +52520,7 @@ fn selected_center_line_contact_stays_in_recursive_quadratic_solver() {
     let half = r!(1 / 2);
     let support =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let line = LineSeg2::try_new(
@@ -52785,9 +52856,12 @@ fn selected_center_line_contact_stays_in_recursive_quadratic_solver() {
         let vertical = BezierSplitFragment2::Materialized {
             start: BezierParameter2::Exact(Real::zero()),
             end: BezierParameter2::Exact(Real::one()),
-            curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
-                LineSeg2::try_new(pt!(2, 0), pt!(2, 1)).unwrap(),
-            )),
+            curve: BezierSubcurve2::Quadratic(
+                QuadraticBezier2::from_line_segment(
+                    LineSeg2::try_new(pt!(2, 0), pt!(2, 1)).unwrap(),
+                )
+                .unwrap(),
+            ),
         };
         let Classification::Decided(closing) =
             BezierAlgebraicChord2::try_new(apex, start_point, &policy).unwrap()
@@ -54716,6 +54790,7 @@ fn selected_fiber_positive_dimensional_projection_reports_authored_continuum() {
     let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
     let target =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     let system = BezierParallelFixedDistanceSystem2 {
@@ -55566,6 +55641,7 @@ fn selected_parallel_normal_circle_intersects_genuinely_analytic_parallel_in_one
     let half = r!(1 / 2);
     let exact_support =
         QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+            .unwrap()
             .parallel_left(Real::zero())
             .unwrap();
     // x(u)=u+u^2 and alpha^2+alpha=1/2 retain a genuinely
@@ -56144,9 +56220,10 @@ fn selected_fiber_genuinely_analytic_contacts_complete_region_booleans() {
         let line_fragment = |start, end| BezierSplitFragment2::Materialized {
             start: BezierParameter2::Exact(Real::zero()),
             end: BezierParameter2::Exact(Real::one()),
-            curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
-                LineSeg2::try_new(start, end).unwrap(),
-            )),
+            curve: BezierSubcurve2::Quadratic(
+                QuadraticBezier2::from_line_segment(LineSeg2::try_new(start, end).unwrap())
+                    .unwrap(),
+            ),
         };
         let upper_right = pt!(4, 3);
         let lower_right = pt!(4, -3);
@@ -56620,7 +56697,8 @@ fn exact_parallel_similarity_transports_points_derivatives_and_structure() {
 #[test]
 fn exact_parallel_reflection_negates_scaled_left_distance() {
     let source =
-        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap());
+        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap())
+            .unwrap();
     let parallel = source.parallel_left(Real::from(2_i8)).unwrap();
     let reflection = Similarity2::try_from_real_affine(
         Real::from(-3_i8),
@@ -58433,6 +58511,7 @@ fn complete_component_queries_keep_split_cells_and_residual_contacts() {
             )
             .unwrap(),
         )
+        .unwrap()
         .parallel_left(Real::one())
         .unwrap();
         // The domain kernel removes the known source diagonal before
@@ -58610,6 +58689,7 @@ fn incident_pair_projection_accepts_a_non_source_radical_component() {
             )
             .unwrap(),
         )
+        .unwrap()
         .parallel_left(Real::one())
         .unwrap()
     };
@@ -58794,6 +58874,7 @@ fn incident_non_source_parallel_overlap_reaches_the_common_projection() {
             )
             .unwrap(),
         )
+        .unwrap()
         .parallel_left(Real::from(distance))
         .unwrap()
     };
@@ -59567,6 +59648,7 @@ fn non_source_parallel_overlap_replays_the_radical_component() {
             )
             .unwrap(),
         )
+        .unwrap()
     };
     let first = line(0).parallel_left(Real::one()).unwrap();
     let second = line(2).parallel_left(Real::from(-1_i8)).unwrap();
@@ -64072,6 +64154,7 @@ fn affine_parallel_frame_refusal_precedes_cached_signs() {
     let parameter = CurveParameter2::from(Real::zero());
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let parallel = QuadraticBezier2::from_line_segment(line.clone())
+            .unwrap()
             .parallel_left(Real::one())
             .unwrap();
         let frame = || parallel.source_tangent_at(&Real::zero(), &policy).unwrap();

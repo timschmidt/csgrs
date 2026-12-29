@@ -3189,3 +3189,36 @@ fn retained_bulge_orientation_storage() {
     assert_eq!(reversed, expected);
     assert_eq!(reversed.reversed().unwrap(), a);
 }
+
+/// Reject the actual owner allocation in a promoted line and in each
+/// split half. No caller may accept an unproved pair after a refusal.
+#[test]
+fn quadratic_line_owner_storage() {
+    use hypercurve::{LineSeg2, Point2, QuadraticBezier2, Real};
+    let p = Point2::from_values;
+    let line = LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap();
+    let promote = || QuadraticBezier2::from_line_segment(line.clone());
+    let warm = promote().unwrap();
+    assert_eq!(warm.control(), &p(1, 0));
+    // One strong count, the line and the optional wide contact pointer.
+    let layout = Some(std::alloc::Layout::new::<(usize, LineSeg2, Option<&[u8]>)>());
+    assert_eq!(
+        refuse(layout, 0, promote),
+        Err(CurveError::StorageUnavailable)
+    );
+    let q = promote().unwrap();
+    assert_eq!(q, warm);
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let split = || q.split_at_exact(half.clone());
+    for skip in 0..2 {
+        assert_eq!(
+            refuse(layout, skip, split),
+            Err(CurveError::StorageUnavailable)
+        );
+        let (left, right) = split().unwrap();
+        assert_eq!(left.start(), line.start());
+        assert_eq!(left.end(), &p(1, 0));
+        assert_eq!(right.start(), left.end());
+        assert_eq!(right.end(), line.end());
+    }
+}

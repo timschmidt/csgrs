@@ -378,7 +378,9 @@ fn native_contour_rechecks_a_qualified_loop_junction() {
             BezierSplitFragment2::Materialized {
                 start: BezierParameter2::Exact(Real::zero()),
                 end: BezierParameter2::Exact(Real::one()),
-                curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line)),
+                curve: BezierSubcurve2::Quadratic(
+                    QuadraticBezier2::from_line_segment(line).unwrap(),
+                ),
             }
         })
         .collect();

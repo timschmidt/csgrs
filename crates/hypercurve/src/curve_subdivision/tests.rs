@@ -2571,10 +2571,12 @@ fn source_domain_chamfers_retain_selected_centers_across_different_charts() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let center =
             QuadraticBezier2::from_line_segment(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap())
+                .unwrap()
                 .parallel_left(Real::zero())
                 .unwrap();
         let candidate =
             QuadraticBezier2::from_line_segment(LineSeg2::try_new(p(0, 1), p(4, 1)).unwrap())
+                .unwrap()
                 .parallel_left(Real::zero())
                 .unwrap();
         let parameter = selected_parameters(&policy)[0].clone();

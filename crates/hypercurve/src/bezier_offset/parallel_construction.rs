@@ -1413,7 +1413,7 @@ pub(super) fn construct_quadratic_parallel_spans(
     }
     let half = (Real::one() / Real::from(2_i8))?;
     let midpoint = (&source_start + &source_end) * &half;
-    let (left, right) = source.split_at_exact(half);
+    let (left, right) = source.split_at_exact(half)?;
     match construct_quadratic_parallel_spans(
         left,
         source_start,

@@ -2193,12 +2193,14 @@ fn exact_native_arc_fillet_uses_only_the_shared_approximate_terminal() {
 #[test]
 fn radical_line_image_fillets_preserve_retained_families() {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::from_line_segment(
-            LineSeg2::try_new(p(-1, -1), p(0, 0)).unwrap(),
-        )),
-        Curve2::from(QuadraticBezier2::from_line_segment(
-            LineSeg2::try_new(p(0, 0), p(-1, 1)).unwrap(),
-        )),
+        Curve2::from(
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(p(-1, -1), p(0, 0)).unwrap())
+                .unwrap(),
+        ),
+        Curve2::from(
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(p(0, 0), p(-1, 1)).unwrap())
+                .unwrap(),
+        ),
     ])
     .unwrap();
     let fillet = {

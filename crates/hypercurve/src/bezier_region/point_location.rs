@@ -828,7 +828,7 @@ pub(super) fn retained_fragment_algebraic_ray_curve(
         Classification::Decided(line) => {
             return Ok(Classification::Decided(AlgebraicRayRationalFragment2 {
                 curve: RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-                    QuadraticBezier2::from_line_segment(line),
+                    QuadraticBezier2::from_line_segment(line)?,
                 ))?,
                 retained_range: None,
                 reversed: false,

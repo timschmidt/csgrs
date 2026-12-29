@@ -408,7 +408,7 @@ fn unresolved_collapsed_circle_keeps_policy_qualification() {
 fn primitive_image_fits_respect_work_refusal() {
     use crate::{CurveFamily2, CurveOperation2, ExactCurveError};
     let line = LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap();
-    let quadratic = QuadraticBezier2::from_line_segment(line.clone());
+    let quadratic = QuadraticBezier2::from_line_segment(line.clone()).unwrap();
     let cubic = CubicBezier2::new(pt!(0, 0), pt!(0, 0), pt!(2, 0), pt!(2, 0));
     let conic =
         RationalQuadraticBezier2::try_new(pt!(0, 0), pt!(1, 0), pt!(2, 0), r!(1), r!(2), r!(1))

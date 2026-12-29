@@ -19,9 +19,10 @@ fn piece(a: impl Into<Real>, b: impl Into<Real>, retained: bool) -> BezierSplitF
         BezierSplitFragment2::Materialized {
             start: BezierParameter2::Exact(Real::zero()),
             end: BezierParameter2::Exact(Real::one()),
-            curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
-                crate::LineSeg2::try_new(start, end).unwrap(),
-            )),
+            curve: BezierSubcurve2::Quadratic(
+                QuadraticBezier2::from_line_segment(crate::LineSeg2::try_new(start, end).unwrap())
+                    .unwrap(),
+            ),
         }
     }
 }
@@ -45,6 +46,12 @@ fn check_join(retained: bool) {
         let second = piece(1, 3, retained);
         let query = || context.merge_certified_boolean_line_fragments(&first, &second);
         expect_refusal(query);
+        if !retained {
+            crate::test_support::assert_storage_blocker(
+                crate::bezier::refuse_line_image(0, query),
+                CurveOperation2::Boolean,
+            );
+        }
         let merged = query().unwrap().unwrap();
         let line = decided_ok(crate::bezier_region::retained_line_fragment_segment(
             &merged, &policy,
@@ -533,5 +540,64 @@ fn unavailable_line_image_keeps_the_curved_boundary() {
             retained.boundary_loops()
         ));
         assert_eq!(retained.boundary_loops()[0].len(), 2);
+    }
+}
+
+/// Optional support recognition can decline geometrically. A refused
+/// support or fresh line-image owner must interrupt either consumer.
+#[test]
+fn retained_line_carrier_storage_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let square = square_region(0, 0, 3, 3);
+        let context = || CurveRegionBooleanContext::try_new_retained_loop(&square, 0, &policy);
+        crate::test_support::assert_storage_blocker(
+            crate::storage::refuse_workspace_for::<RegionCarrier, _>(4, context),
+            CurveOperation2::Classification,
+        );
+        assert_eq!(context().unwrap().data.carriers.len(), 4);
+        for operation in [CurveOperation2::Boolean, CurveOperation2::Classification] {
+            let BezierSplitFragment2::Materialized { curve, .. } = piece(0, 8, false) else {
+                unreachable!()
+            };
+            let fragment = BezierSplitFragment2::RetainedBezier {
+                reversed: true,
+                start: BezierParameter2::Exact(r!(1 / 4)),
+                end: BezierParameter2::Exact(r!(3 / 4)),
+                source_curve: curve,
+                start_image: None,
+                end_image: None,
+            };
+            let build = || {
+                build_region_carrier(
+                    operation,
+                    &fragment,
+                    CurveRegionBooleanOperand2::First,
+                    0,
+                    0,
+                    true,
+                    &policy,
+                )
+            };
+            for result in [
+                crate::storage::interrupt_owner::<crate::segment::LineSupport2, _>(0, None, build),
+                crate::bezier::refuse_line_image(0, build),
+            ] {
+                crate::test_support::assert_storage_blocker(result, operation);
+            }
+            let carrier = build().unwrap();
+            assert!(!carrier.reversed);
+            let CurveSupport2::Bezier(BezierSubcurve2::Quadratic(q)) = carrier.geometry else {
+                panic!("missing affine span")
+            };
+            assert_eq!(q.start(), &pt!(6, 0));
+            assert_eq!(q.control(), &pt!(4, 0));
+            assert_eq!(q.end(), &pt!(2, 0));
+            assert_eq!(
+                q.retained_exact_line_image()
+                    .unwrap()
+                    .directed_support_delta(),
+                (r!(-8), Real::zero())
+            );
+        }
     }
 }

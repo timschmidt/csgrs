@@ -837,7 +837,10 @@ pub(super) fn retained_corner_fragment_extension(
         return single(BezierSplitFragment2::Materialized {
             start: BezierParameter2::Exact(Real::zero()),
             end: BezierParameter2::Exact(Real::one()),
-            curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line)),
+            curve: BezierSubcurve2::Quadratic(
+                QuadraticBezier2::from_line_segment(line)
+                    .map_err(|cause| curve_region_edit_error(operation, cause))?,
+            ),
         });
     }
     retained_chord_on_certified_line(

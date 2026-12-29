@@ -561,6 +561,10 @@ Hypercurve separates exact values from decisions about them:
 - Checked constructors such as `LineSeg2::try_new` return `CurveResult<T>`
   and diagnose input errors such as coincident line endpoints. Infallible
   constructors such as `QuadraticBezier2::new` store the supplied controls.
+  Use `QuadraticBezier2::from_line_segment(line)?` to keep the affine
+  support and offset history. Use `let (left, right) = curve.split_at_exact(t)?;`
+  to split that quadratic. Either step can report
+  `CurveError::StorageUnavailable` while retaining construction evidence.
 - Principal topology queries run under strict predicates by default and
   return `ExactCurveResult<T>`. Inspect `ExactCurveError::Invalid` for a
   violated invariant and `ExactCurveError::Blocked` for the reason an

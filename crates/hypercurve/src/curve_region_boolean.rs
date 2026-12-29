@@ -2123,7 +2123,8 @@ use winding::{
 
 impl<'a> CurveRegionBooleanContext<'a> {
     /// Prepare one nonempty loop as the boundary for a parity probe. An absent
-    /// or empty loop is invalid. No cross-operand pairs are scheduled here.
+    /// or empty loop is invalid. A refused carrier row or line promotion
+    /// blocks classification. No cross-operand pairs are scheduled here.
     fn try_new_retained_loop(
         region: &'a CurveRegion2,
         loop_index: usize,
@@ -2143,9 +2144,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 CurveError::Topology("retained loop classification requires a boundary".into()),
             ));
         }
-        let mut carriers = Vec::with_capacity(boundary_loop.len());
+        let mut carriers = ExactCurveError::decided(
+            CurveOperation2::Classification,
+            crate::storage::workspace(boundary_loop.len()),
+        )?;
         for (fragment_index, fragment) in boundary_loop.fragments().iter().enumerate() {
             carriers.push(build_region_carrier(
+                CurveOperation2::Classification,
                 fragment,
                 CurveRegionBooleanOperand2::First,
                 loop_index,
@@ -4228,12 +4233,21 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     .map_err(|cause| self.invalid(0, cause))?,
                 )?
                 .flatten();
-                Ok(merged.map(|line| BezierSplitFragment2::Materialized {
+                let Some(line) = merged else {
+                    return Ok(None);
+                };
+                Ok(Some(BezierSplitFragment2::Materialized {
                     start: BezierParameter2::Exact(Real::zero()),
                     end: BezierParameter2::Exact(Real::one()),
-                    curve: BezierSubcurve2::Quadratic(crate::QuadraticBezier2::from_line_segment(
-                        line,
-                    )),
+                    curve: BezierSubcurve2::Quadratic(
+                        QuadraticBezier2::from_line_segment(line).map_err(|cause| {
+                            ExactCurveError::invalid(
+                                CurveOperation2::Boolean,
+                                CurveFamily2::Line,
+                                cause,
+                            )
+                        })?,
+                    ),
                 }))
             }
             (
@@ -4344,7 +4358,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 *fragment = BezierSplitFragment2::Materialized {
                     start: BezierParameter2::Exact(Real::zero()),
                     end: BezierParameter2::Exact(Real::one()),
-                    curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line)),
+                    curve: BezierSubcurve2::Quadratic(
+                        QuadraticBezier2::from_line_segment(line).map_err(|cause| {
+                            ExactCurveError::invalid(
+                                CurveOperation2::Boolean,
+                                CurveFamily2::Line,
+                                cause,
+                            )
+                        })?,
+                    ),
                 };
                 changed = true;
                 boundary_changed = true;
@@ -5391,6 +5413,7 @@ fn build_region_carriers(
         for (loop_index, boundary_loop) in region.boundary_loops().iter().enumerate() {
             for (fragment_index, fragment) in boundary_loop.fragments().iter().enumerate() {
                 carriers.push(build_region_carrier(
+                    CurveOperation2::Boolean,
                     fragment,
                     operand,
                     loop_index,
@@ -5457,8 +5480,11 @@ fn build_parameterized_carrier(
 
 /// Choose the boundary chart after retaining loop identity. A witnessed axis segment may
 /// use chord parameters and a certified retained line may become a forward unit segment.
-/// Recompute the family for the chosen support.
+/// Recompute the family for the chosen support. An ordinary decline
+/// leaves the authored chart intact. A refused proof interrupts the
+/// requested classification or Boolean before the carrier is published.
 fn build_region_carrier(
+    operation: CurveOperation2,
     fragment: &BezierSplitFragment2,
     operand: CurveRegionBooleanOperand2,
     loop_index: usize,
@@ -5482,16 +5508,23 @@ fn build_region_carrier(
         carrier.end = CurveParameter2::from_algebraic_chord(chord.end_parameter());
         carrier.geometry = CurveSupport2::Line(chord);
     }
-    if matches!(fragment, BezierSplitFragment2::RetainedBezier { .. })
-        && let Ok(Classification::Decided(line)) =
-            crate::bezier_region::retained_line_fragment_segment(fragment, policy)
-    {
-        carrier.geometry = CurveSupport2::Bezier(BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(line),
-        ));
-        carrier.start = Real::zero().into();
-        carrier.end = Real::one().into();
-        carrier.reversed = false;
+    if matches!(fragment, BezierSplitFragment2::RetainedBezier { .. }) {
+        let invalid = |cause| ExactCurveError::invalid(operation, carrier.family, cause);
+        let line = ExactCurveError::decided_for(
+            operation,
+            carrier.family,
+            crate::policy::optional_coordinate_proof(
+                crate::bezier_region::retained_line_fragment_segment(fragment, policy),
+            ),
+        )?;
+        if let Some(line) = line {
+            carrier.geometry = CurveSupport2::Bezier(BezierSubcurve2::Quadratic(
+                QuadraticBezier2::from_line_segment(line).map_err(invalid)?,
+            ));
+            carrier.start = Real::zero().into();
+            carrier.end = Real::one().into();
+            carrier.reversed = false;
+        }
     }
     carrier.family = carrier.geometry.family();
     Ok(carrier)
@@ -6484,7 +6517,7 @@ fn compact_retained_line_fragment(
     Ok(Some(BezierSplitFragment2::Materialized {
         start: start.clone(),
         end: end.clone(),
-        curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line)),
+        curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line)?),
     }))
 }
 

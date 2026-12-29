@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Quadratic line promotion and subdivision (2026-12-29)
+
+`QuadraticBezier2::from_line_segment` and
+`QuadraticBezier2::split_at_exact` now return `CurveResult`.
+Propagate both failures before publishing the result.
+
+```rust
+use hypercurve::{CurveResult, LineSeg2, QuadraticBezier2, Real};
+
+fn split_line(
+    line: LineSeg2,
+    parameter: Real,
+) -> CurveResult<(QuadraticBezier2, QuadraticBezier2)> {
+    let elevated = QuadraticBezier2::from_line_segment(line)?;
+    elevated.split_at_exact(parameter)
+}
+```
+
+Promotion stores the affine parameterization and any offset history.
+Subdivision can need a shared support, a line record for each
+noncollapsed child and storage for the incident tangent witnesses.
+If storage is refused, handle `CurveError::StorageUnavailable` and
+retry on the original input. Rebuilding from controls alone loses
+construction evidence. A split at zero or one still gives a point
+child and the original line image. Exterior parameters still
+extrapolate. For an ordered restriction inside the unit interval,
+use `subcurve_between_exact`.
+
 ## Directed arc bulges (2026-12-29)
 
 `CircularArc2::bulge()` returns `Option<SignedRealRef<'_>>`.

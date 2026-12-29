@@ -5129,10 +5129,10 @@ mod native_dispatch_tests {
                     RealSign::Zero,
                 ),
                 (
-                    Curve2::from(QuadraticBezier2::from_line_segment(line(
-                        point(0, 0),
-                        point(2, 0),
-                    ))),
+                    Curve2::from(
+                        QuadraticBezier2::from_line_segment(line(point(0, 0), point(2, 0)))
+                            .unwrap(),
+                    ),
                     Curve2::from(arc.clone()),
                     RealSign::Positive,
                 ),
@@ -5212,12 +5212,18 @@ mod native_dispatch_tests {
     /// parameters of the crossing.
     #[test]
     fn degree_elevated_affine_lines_keep_native_pair_dispatch() {
-        let horizontal = Curve2::from(QuadraticBezier2::from_line_segment(
-            LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap(),
-        ));
-        let vertical = Curve2::from(QuadraticBezier2::from_line_segment(
-            LineSeg2::try_new(point(2, -2), point(2, 2)).unwrap(),
-        ));
+        let horizontal = Curve2::from(
+            QuadraticBezier2::from_line_segment(
+                LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap(),
+            )
+            .unwrap(),
+        );
+        let vertical = Curve2::from(
+            QuadraticBezier2::from_line_segment(
+                LineSeg2::try_new(point(2, -2), point(2, 2)).unwrap(),
+            )
+            .unwrap(),
+        );
         let context =
             CurveIntersectionContext::try_new(&horizontal, &vertical, &CurveContext::STRICT)
                 .unwrap();

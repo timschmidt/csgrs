@@ -66295,6 +66295,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Directed arc comparison, transport and replay](rustdoc-audit.part-6.md#signed-bulge-views-29-december-2026)
 
+## Quadratic promotion and subdivision (29 December 2026)
+
+[Line promotion, child proofs and refusal recovery](rustdoc-audit.part-6.md#quadratic-promotion-and-subdivision-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66305,10 +66309,10 @@ into five scalar aborts in cold dyadic and integer initialization
 and inverse subtraction. Continue [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
 through degree elevation, clamping,
 denied full-domain trim, weight materialization, transformations
-and derivative rows. Follow [signed bulge views](#signed-bulge-views-29-december-2026)
-into explicit 7/11 scalar negation in Hyperreal and the 72-byte
-line and 136-byte tangent contact owners during initial quadratic
-promotion in Hypercurve. Check corner extensions and miter joins.
+and derivative rows. Follow [quadratic promotion and subdivision](#quadratic-promotion-and-subdivision-29-december-2026)
+into algebraic chord contacts, similarity transforms and retained
+endpoint errors. Continue [signed bulge views](#signed-bulge-views-29-december-2026)
+through explicit 7/11 scalar negation in Hyperreal.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.

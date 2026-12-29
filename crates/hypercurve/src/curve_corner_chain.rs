@@ -442,11 +442,14 @@ impl<'a> CurveCornerChain2<'a> {
             BezierSplitFragment2::Materialized {
                 start: BezierParameter2::Exact(Real::zero()),
                 end: BezierParameter2::Exact(Real::one()),
-                curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
-                    LineSeg2::try_new(previous_point.clone(), next_point.clone()).map_err(
-                        |cause| curve_region_edit_error(CurveOperation2::Chamfer, cause),
-                    )?,
-                )),
+                curve: BezierSubcurve2::Quadratic(
+                    QuadraticBezier2::from_line_segment(
+                        LineSeg2::try_new(previous_point.clone(), next_point.clone()).map_err(
+                            |cause| curve_region_edit_error(CurveOperation2::Chamfer, cause),
+                        )?,
+                    )
+                    .map_err(|cause| curve_region_edit_error(CurveOperation2::Chamfer, cause))?,
+                ),
             }
         } else {
             // The solver already certified these original cut witnesses
@@ -4234,6 +4237,7 @@ mod tests {
     ) -> ExactCurveResult<crate::BezierAlgebraicCuspSemicircleFragment2> {
         let anchor =
             QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 0), pt!(1, 0)).unwrap())
+                .unwrap()
                 .parallel_left(Real::zero())
                 .unwrap();
         let parameter = CurveParameter2::from(r!(1 / 2));
@@ -4280,6 +4284,7 @@ mod tests {
             )
             .unwrap(),
         )
+        .unwrap()
         .parallel_left(Real::zero())
         .unwrap();
         let cut = |point: Point2| CornerTrimCut2 {
@@ -4453,9 +4458,7 @@ mod tests {
 
     /// Represent a nondegenerate line segment as a quadratic test fragment.
     fn line(start: Point2, end: Point2) -> BezierSplitFragment2 {
-        native(QuadraticBezier2::from_line_segment(
-            LineSeg2::try_new(start, end).unwrap(),
-        ))
+        native(QuadraticBezier2::from_line_segment(LineSeg2::try_new(start, end).unwrap()).unwrap())
     }
 
     /// Require certified equality at both unedited ends of an open chain.

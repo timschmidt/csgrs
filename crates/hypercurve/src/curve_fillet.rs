@@ -234,7 +234,9 @@ impl FilletConstraintBinding2<'_> {
         };
         let rational = match source.geometry() {
             Some(CurveGeometry2::Line(line)) => Some(rationalize(BezierSubcurve2::Quadratic(
-                QuadraticBezier2::from_line_segment(line.clone()),
+                QuadraticBezier2::from_line_segment(line.clone()).map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Fillet, source.family(), cause)
+                })?,
             ))?),
             Some(CurveGeometry2::QuadraticBezier(curve)) => {
                 Some(rationalize(BezierSubcurve2::Quadratic(curve.clone()))?)
@@ -814,10 +816,12 @@ pub(super) fn replay_coincident_linear_parallel_fillet(
             source,
             parameterization,
             ..
-        } => parameterization.map_or_else(
-            || Curve2::from(QuadraticBezier2::from_line_segment((*source).clone())),
-            |curve| Curve2::from(curve.clone()),
-        ),
+        } => match parameterization {
+            Some(curve) => Curve2::from((*curve).clone()),
+            None => Curve2::from(
+                QuadraticBezier2::from_line_segment((*source).clone()).map_err(invalid)?,
+            ),
+        },
         FilletLinearSource2::AlgebraicChord(chord) => {
             let support = chord_support.expect("a represented chord support is prepared once");
             let parameter =
@@ -848,7 +852,7 @@ pub(super) fn replay_coincident_linear_parallel_fillet(
                 [chord.start(), chord.end()]
             };
             let curve = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
-                QuadraticBezier2::from_line_segment(support.clone()),
+                QuadraticBezier2::from_line_segment(support.clone()).map_err(invalid)?,
             ))
             .map_err(invalid)?;
             let chart = crate::bezier_split::BezierSelectedFiberFragment2::new(

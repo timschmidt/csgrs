@@ -389,7 +389,7 @@ mod tests {
     fn denied_ph_recognition_preserves_caches_and_retries_both_outcomes() {
         let line = LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap();
         for (source, is_line) in [
-            (QuadraticBezier2::from_line_segment(line), true),
+            (QuadraticBezier2::from_line_segment(line).unwrap(), true),
             (
                 QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1)),
                 false,

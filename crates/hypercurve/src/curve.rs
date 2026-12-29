@@ -4366,7 +4366,9 @@ fn promote_native_bezier_fragments(
             crate::UncertaintyReason::Unsupported,
         )),
         Some(CurveGeometry2::Line(line)) => single(BezierSubcurve2::Quadratic(
-            QuadraticBezier2::from_line_segment(line.clone()),
+            QuadraticBezier2::from_line_segment(line.clone()).map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::NativeTopology, curve.family(), cause)
+            })?,
         )),
         Some(CurveGeometry2::CircularArc(value)) => {
             let decomposition = decided!(value.rational_bezier_decomposition_raw(policy)?, Ok);
@@ -8315,6 +8317,7 @@ mod tests {
                 )
                 .unwrap(),
             )
+            .unwrap()
         };
         let half = r!(1 / 2);
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

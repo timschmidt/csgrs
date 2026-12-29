@@ -14,6 +14,7 @@ fn independent_source_chord_replays_cubic_contact() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let unit =
             QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+                .unwrap()
                 .parallel_left(r!(0))
                 .unwrap();
         let alpha = algebraic_parameter(vec![-r!(1 / 2), r!(0), r!(0), r!(1)]);

@@ -529,7 +529,7 @@ fn polynomial_constraints_replay_at_exact_parameters() {
                 QuadraticBezier2::interpolate_midpoint(p(0, 0), midpoint.clone(), p(6, 0)).unwrap();
             assert_eq!(fitted.point_at(r!(1 / 2)), midpoint);
             assert_eq!(fitted, q);
-            let (left, right) = q.split_at_exact(r!(1 / 3));
+            let (left, right) = q.split_at_exact(r!(1 / 3)).unwrap();
             assert_eq!(left.end(), &p(2, 4));
             assert_eq!(right.start(), left.end());
             assert_eq!(right.point_at(r!(1 / 4)), midpoint);

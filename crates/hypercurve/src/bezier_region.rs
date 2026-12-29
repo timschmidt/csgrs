@@ -2715,7 +2715,7 @@ impl CurveRegion2 {
                         end: BezierParameter2::Exact(Real::one()),
                         curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
                             line.clone(),
-                        )),
+                        )?),
                     })
                 },
             ))?)?;

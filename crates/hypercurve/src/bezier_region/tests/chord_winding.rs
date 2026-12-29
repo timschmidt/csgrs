@@ -30,9 +30,9 @@ fn square(qualified: bool) -> CurveRegion2 {
         ))
     };
     let line = |a, b| BezierSplitFragment2::Materialized {
-        curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
-            LineSeg2::try_new(a, b).unwrap(),
-        )),
+        curve: BezierSubcurve2::Quadratic(
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(a, b).unwrap()).unwrap(),
+        ),
         start: BezierParameter2::Exact(Real::zero()),
         end: BezierParameter2::Exact(Real::one()),
     };

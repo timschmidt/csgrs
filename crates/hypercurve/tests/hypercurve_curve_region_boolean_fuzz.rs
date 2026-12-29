@@ -1096,10 +1096,13 @@ fn retired_transformed_degree_elevated_line_case() -> RetiredFailureCase {
     let corners = [point(0, 0), point(8, 0), point(8, 6), point(0, 6)];
     let curves = (0..4)
         .map(|index| {
-            Curve2::from(QuadraticBezier2::from_line_segment(
-                LineSeg2::try_new(corners[index].clone(), corners[(index + 1) % 4].clone())
-                    .unwrap(),
-            ))
+            Curve2::from(
+                QuadraticBezier2::from_line_segment(
+                    LineSeg2::try_new(corners[index].clone(), corners[(index + 1) % 4].clone())
+                        .unwrap(),
+                )
+                .unwrap(),
+            )
         })
         .collect();
     let source = CurveRegion2::try_from_boundary_paths(

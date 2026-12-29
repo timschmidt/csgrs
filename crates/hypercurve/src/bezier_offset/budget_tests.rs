@@ -225,6 +225,7 @@ fn incremental_endpoint_bounds_preserve_refusal_and_retry() {
     let origin = Point2::new(Real::zero(), Real::zero());
     let unit = Point2::new(Real::one(), Real::zero());
     let parallel = QuadraticBezier2::from_line_segment(LineSeg2::try_new(origin, unit).unwrap())
+        .unwrap()
         .parallel_left(Real::zero())
         .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

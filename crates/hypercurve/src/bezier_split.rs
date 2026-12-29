@@ -2200,11 +2200,11 @@ impl QuadraticBezier2 {
             return Ok(self.clone());
         }
         if compare_reals(start, &Real::zero(), policy) == Some(Ordering::Equal) {
-            let (left, _) = self.split_at_exact(end.clone());
+            let (left, _) = self.split_at_exact(end.clone())?;
             return Ok(left);
         }
         if compare_reals(end, &Real::one(), policy) == Some(Ordering::Equal) {
-            let (_, right) = self.split_at_exact(start.clone());
+            let (_, right) = self.split_at_exact(start.clone())?;
             return Ok(right);
         }
         if compare_reals(end, &Real::zero(), policy) == Some(Ordering::Equal) {
@@ -2212,20 +2212,31 @@ impl QuadraticBezier2 {
             // An exterior interval `[start, 0]` is perfectly finite, so use
             // the equivalent split-at-start chart and avoid manufacturing a
             // projective pole at the represented endpoint.
-            let (_, right) = self.split_at_exact(start.clone());
+            let (_, right) = self.split_at_exact(start.clone())?;
             let local_end = ((end - start) / (Real::one() - start))?;
-            let (middle, _) = right.split_at_exact(local_end);
+            let (middle, _) = right.split_at_exact(local_end)?;
             return Ok(middle);
         }
 
-        let (left, _) = self.split_at_exact(end.clone());
+        let (left, _) = self.split_at_exact(end.clone())?;
         let local_start = (start.clone() / end.clone())?;
-        let (_, middle) = left.split_at_exact(local_start);
+        let (_, middle) = left.split_at_exact(local_start)?;
         Ok(middle)
     }
 
-    /// Splits this quadratic at one represented parameter.
-    pub fn split_at_exact(&self, t: Real) -> (QuadraticBezier2, QuadraticBezier2) {
+    /// Split the quadratic at a represented parameter by de Casteljau
+    /// interpolation. The two unit charts cover `[0,t]` and `[t,1]` in
+    /// that order, including reversed and extrapolated intervals.
+    ///
+    /// A promoted line retains directed support and incident contacts on
+    /// each noncollapsed child when its orientation is known. A point child
+    /// needs no line proof. An unresolved orientation cannot carry directed
+    /// contacts. A refused support, contact list or proof owner returns
+    /// [`CurveError::StorageUnavailable`] without publishing either child.
+    /// An interrupted work scope also fails. Scalar allocations have
+    /// separate limits.
+    pub fn split_at_exact(&self, t: Real) -> CurveResult<(Self, Self)> {
+        crate::storage::require_slots(crate::policy::poll_work())?;
         let one_minus_t = Real::one() - &t;
         let p01 = self
             .start()
@@ -2234,65 +2245,46 @@ impl QuadraticBezier2 {
             .control()
             .lerp_with_weights(self.end(), &one_minus_t, &t);
         let p012 = p01.lerp_with_weights(&p12, &one_minus_t, &t);
-        if self.retained_exact_line_image().is_some() {
-            if t == Real::zero() {
-                return (
-                    QuadraticBezier2::new(
-                        self.start().clone(),
-                        self.start().clone(),
-                        self.start().clone(),
-                    ),
-                    self.clone(),
-                );
-            }
-            if t == Real::one() {
-                return (
-                    self.clone(),
-                    QuadraticBezier2::new(
-                        self.end().clone(),
-                        self.end().clone(),
-                        self.end().clone(),
-                    ),
-                );
-            }
-            let left_contacts = self
-                .retained_parallel_line_tangent_contacts()
-                .iter()
-                .filter(|contact| contact.line_endpoint() == BezierEndpoint::Start)
-                .cloned()
-                .collect::<Vec<_>>();
-            let right_contacts = self
-                .retained_parallel_line_tangent_contacts()
-                .iter()
-                .filter(|contact| contact.line_endpoint() == BezierEndpoint::End)
-                .cloned()
-                .collect::<Vec<_>>();
-            // Each noncollapsed affine interval keeps the source support and
-            // signed offset relation. At t=0 or t=1 only one side collapses;
-            // that point curve must not erase the other side's line evidence.
-            return (
+        let children = if self.retained_exact_line_image().is_none() {
+            (
+                Self::new(self.start().clone(), p01, p012.clone()),
+                Self::new(p012, p12, self.end().clone()),
+            )
+        } else if t == Real::zero() {
+            (
+                Self::new(
+                    self.start().clone(),
+                    self.start().clone(),
+                    self.start().clone(),
+                ),
+                self.clone(),
+            )
+        } else if t == Real::one() {
+            (
+                self.clone(),
+                Self::new(self.end().clone(), self.end().clone(), self.end().clone()),
+            )
+        } else {
+            let left_contacts = self.line_contacts_at(BezierEndpoint::Start)?;
+            let right_contacts = self.line_contacts_at(BezierEndpoint::End)?;
+            (
                 self.with_retained_line_fragment(
                     self.start().clone(),
-                    p01.clone(),
+                    p01,
                     p012.clone(),
                     &t,
                     left_contacts,
-                )
-                .unwrap_or_else(|_| QuadraticBezier2::new(self.start().clone(), p01, p012.clone())),
+                )?,
                 self.with_retained_line_fragment(
-                    p012.clone(),
-                    p12.clone(),
+                    p012,
+                    p12,
                     self.end().clone(),
                     &one_minus_t,
                     right_contacts,
-                )
-                .unwrap_or_else(|_| QuadraticBezier2::new(p012, p12, self.end().clone())),
-            );
-        }
-        (
-            QuadraticBezier2::new(self.start().clone(), p01, p012.clone()),
-            QuadraticBezier2::new(p012, p12, self.end().clone()),
-        )
+                )?,
+            )
+        };
+        crate::storage::require_slots(crate::policy::decided_after_work(children))
     }
 }
 
@@ -2982,24 +2974,44 @@ mod line_split_provenance_tests {
         )
         .parallel_left(Real::zero())
         .unwrap();
-        let curve = QuadraticBezier2::from_line_segment_with_parallel_tangent_contacts(
-            crate::LineSeg2::try_new(start, end).unwrap(),
-            vec![
-                BezierParallelLineTangentContact2::new(
-                    first,
-                    Real::zero(),
-                    BezierEndpoint::Start,
-                    false,
+        let line = crate::LineSeg2::try_new(start, end).unwrap();
+        let contacts = [
+            BezierParallelLineTangentContact2::new(
+                first,
+                Real::zero(),
+                BezierEndpoint::Start,
+                false,
+            ),
+            BezierParallelLineTangentContact2::new(last, Real::one(), BezierEndpoint::End, false),
+        ];
+        let promote = || QuadraticBezier2::from_line_and_contacts(line.clone(), contacts.clone());
+        for result in [
+            crate::storage::interrupt_owner::<[BezierParallelLineTangentContact2], _>(
+                0, None, promote,
+            ),
+            crate::bezier::refuse_line_image(0, promote),
+        ] {
+            assert_eq!(result, Err(CurveError::StorageUnavailable));
+        }
+        let curve = promote().unwrap();
+        assert_eq!(curve.retained_parallel_line_tangent_contacts(), &contacts);
+        let split = || curve.split_at_exact(r!(1 / 2));
+        for skip in 0..2 {
+            for result in [
+                crate::storage::interrupt_workspace_for::<BezierParallelLineTangentContact2, _>(
+                    1, skip, None, split,
                 ),
-                BezierParallelLineTangentContact2::new(
-                    last,
-                    Real::one(),
-                    BezierEndpoint::End,
-                    false,
+                crate::storage::interrupt_owner::<[BezierParallelLineTangentContact2], _>(
+                    skip, None, split,
                 ),
-            ],
-        );
+                crate::bezier::refuse_line_image(skip, split),
+            ] {
+                assert_eq!(result, Err(CurveError::StorageUnavailable));
+            }
+        }
+        assert_eq!(curve.retained_parallel_line_tangent_contacts(), &contacts);
         for (cut, counts) in [
+            (r!(1 / 2), [1, 1]),
             (Real::zero(), [0, 2]),
             (Real::one(), [2, 0]),
             (
@@ -3009,7 +3021,7 @@ mod line_split_provenance_tests {
             (-Real::from(2).sqrt().unwrap(), [1, 1]),
             (Real::from(2).sqrt().unwrap(), [1, 1]),
         ] {
-            let (left, right) = curve.split_at_exact(cut);
+            let (left, right) = curve.split_at_exact(cut).unwrap();
             for (part, count) in [(left, counts[0]), (right, counts[1])] {
                 for image in [
                     part.clone(),
@@ -3073,7 +3085,7 @@ mod line_split_provenance_tests {
         .unwrap();
         let offset = source.offset_left(half.clone()).unwrap();
         let other = source.offset_left(-half.clone()).unwrap();
-        let curve = QuadraticBezier2::from_line_segment(offset.clone());
+        let curve = QuadraticBezier2::from_line_segment(offset.clone()).unwrap();
         for (cut_index, t) in [
             Real::zero(),
             Real::one(),
@@ -3092,7 +3104,7 @@ mod line_split_provenance_tests {
                 },
                 || curve.split_at_exact(t.clone()),
             );
-            let (left, right) = attempt.result.unwrap().certified().unwrap();
+            let (left, right) = attempt.result.unwrap().certified().unwrap().unwrap();
             let cut = offset.point_at(t.clone());
             for (part_index, (part, scale, start, end)) in [
                 (left, t.clone(), offset.start().clone(), cut.clone()),

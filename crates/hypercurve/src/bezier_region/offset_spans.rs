@@ -434,10 +434,11 @@ pub(super) fn append_exact_algebraic_line_join(
                 );
                 let line = LineSeg2::try_new(from.clone(), to.clone())?;
                 decided!(crate::policy::decided_after_work(()), Ok);
-                fragments.push(materialized_offset_fragment(BezierSubcurve2::Quadratic(
-                    QuadraticBezier2::from_line_segment(line),
-                )));
-                return Ok(Classification::Decided(()));
+                let curve = QuadraticBezier2::from_line_segment(line)?;
+                return Ok(storage::push(
+                    fragments,
+                    materialized_offset_fragment(BezierSubcurve2::Quadratic(curve)),
+                ));
             }
             let chord = if let Some(direction) = certified_direction {
                 crate::BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
@@ -469,8 +470,7 @@ pub(super) fn append_exact_algebraic_line_join(
             let chord = chord
                 .with_certified_circle_transverse_endpoints(certified_circle_transverse_endpoints);
             decided!(crate::policy::decided_after_work(()), Ok);
-            fragments.push(retained_chord_fragment(chord));
-            Ok(Classification::Decided(()))
+            Ok(storage::push(fragments, retained_chord_fragment(chord)))
         }
         Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
     }
@@ -1162,7 +1162,7 @@ pub(super) fn exact_offset_span_from_algebraic_chord(
         // no selected coordinate or root is materialized by this branch.
         let line = LineSeg2::try_new(start.clone(), end.clone())?;
         let offset = Segment2::Line(line.offset_left(distance.clone())?);
-        let source = BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line));
+        let source = BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line)?);
         let span = exact_offset_span_from_native_segment(&source, &offset, policy)?;
         return Ok(crate::policy::classification_after_work(span));
     }
@@ -2563,7 +2563,7 @@ pub(super) fn exact_offset_span_from_native_segment(
         Segment2::Line(line) => {
             let tangent = line.delta();
             let curve =
-                BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line.clone()));
+                BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line.clone())?);
             let fragments = decided!(
                 crate::storage::singleton(materialized_offset_fragment(curve)),
                 Ok

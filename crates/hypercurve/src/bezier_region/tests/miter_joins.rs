@@ -73,7 +73,7 @@ fn represented_leg_replays_work() {
                     out,
                     &p(0, 1),
                     &p(x, 1),
-                    Vec::new(),
+                    None,
                     &policy,
                 )
             };
@@ -93,6 +93,47 @@ fn represented_leg_replays_work() {
                 assert_chain(&fragments, &[p(0, 1), p(1, 1)]);
             }
         }
+    }
+}
+
+/// Even after one successful leg, refusing the next line owner must
+/// restore the existing prefix. A growth failure cannot emit a partial join.
+#[test]
+fn promoted_miter_storage_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (previous, next) = outer(false);
+        let append = |out: &mut Vec<_>| {
+            append_exact_miter_join(
+                out,
+                &previous,
+                &next,
+                &Real::one(),
+                None,
+                RealSign::Negative,
+                RealSign::Positive,
+                &policy,
+            )
+        };
+        let mut fragments = previous.fragments.clone();
+        let prefix = fragments.clone();
+        for skip in 0..2 {
+            let result = crate::bezier::refuse_line_image(skip, || append(&mut fragments));
+            assert_eq!(result, Err(CurveError::StorageUnavailable));
+            assert_eq!(fragments, prefix);
+        }
+        let mut empty = Vec::new();
+        assert_eq!(
+            crate::storage::interrupt_growth::<BezierSplitFragment2, _>(0, None, || append(
+                &mut empty
+            )),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        assert!(empty.is_empty());
+        decided_ok(append(&mut fragments));
+        assert_eq!(&fragments[..prefix.len()], prefix);
+        assert_chain(&fragments[prefix.len()..], &[p(0, 1), p(1, 1), p(1, 0)]);
     }
 }
 

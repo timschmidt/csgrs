@@ -249,9 +249,12 @@ fn ray_storage_candidates() {
         fragments: [p(1, 0), p(3, 0), p(3, 2), p(1, 2), p(1, 0)]
             .windows(2)
             .map(|pair| {
-                BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
-                    LineSeg2::try_new(pair[0].clone(), pair[1].clone()).unwrap(),
-                ))
+                BezierSubcurve2::Quadratic(
+                    QuadraticBezier2::from_line_segment(
+                        LineSeg2::try_new(pair[0].clone(), pair[1].clone()).unwrap(),
+                    )
+                    .unwrap(),
+                )
             })
             .collect(),
     };
