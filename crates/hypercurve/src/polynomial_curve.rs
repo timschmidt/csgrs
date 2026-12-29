@@ -1291,11 +1291,10 @@ impl PolynomialCurveBranch2 {
         self.pulled_source_line_sections(
             source_line,
             |point| {
-                Ok(CurvePoint2::from(BezierSimilarityPoint2::new(
-                    point.clone(),
-                    inverse.clone(),
-                    policy,
-                )))
+                Ok(CurvePoint2::from(
+                    BezierSimilarityPoint2::new(point.clone(), inverse.clone(), policy)
+                        .map_err(invalid)?,
+                ))
             },
             transform.reverses_orientation(),
             policy,
@@ -2272,11 +2271,14 @@ impl PolynomialCurveBranch2 {
                         source.clone()
                     } else {
                         match &self.transform {
-                            Some(transform) => CurvePoint2::from(BezierSimilarityPoint2::new(
-                                candidate,
-                                transform.inverse().map_err(invalid)?,
-                                policy,
-                            )),
+                            Some(transform) => CurvePoint2::from(
+                                BezierSimilarityPoint2::new(
+                                    candidate,
+                                    transform.inverse().map_err(invalid)?,
+                                    policy,
+                                )
+                                .map_err(invalid)?,
+                            ),
                             None => candidate,
                         }
                     }))
@@ -2348,11 +2350,9 @@ impl PolynomialCurveBranch2 {
             point = point.rational_image(map)?;
         }
         Ok(match &self.transform {
-            Some(transform) => CurvePoint2::from(BezierSimilarityPoint2::new(
-                point,
-                transform.clone(),
-                policy,
-            )),
+            Some(transform) => CurvePoint2::from(
+                BezierSimilarityPoint2::new(point, transform.clone(), policy).map_err(invalid)?,
+            ),
             None => point,
         })
     }
@@ -2365,21 +2365,24 @@ impl PolynomialCurveBranch2 {
     }
 
     /// Compose the branch map in world order and transport both selected endpoints with their inherited construction evidence.
-    pub(super) fn transformed(&self, transform: &Similarity2, policy: &CurveContext) -> Self {
+    /// If either image owner is refused, the original branch remains intact.
+    pub(super) fn transformed(
+        &self,
+        transform: &Similarity2,
+        policy: &CurveContext,
+    ) -> crate::CurveResult<Self> {
         let mut result = self.clone();
         result.transform = Some(
             self.transform
                 .as_ref()
                 .map_or_else(|| transform.clone(), |source| source.then(transform)),
         );
-        result.endpoints = self.endpoints.clone().map(|point| {
-            CurvePoint2::from(BezierSimilarityPoint2::new(
-                point,
-                transform.clone(),
-                policy,
-            ))
-        });
-        result
+        let image = |point| {
+            BezierSimilarityPoint2::new(point, transform.clone(), policy).map(CurvePoint2::from)
+        };
+        let [start, end] = self.endpoints.clone();
+        result.endpoints = [image(start)?, image(end)?];
+        Ok(result)
     }
 
     /// Restricts a source whose range order, containment and endpoint incidence
@@ -2567,7 +2570,7 @@ mod policy_tests {
                     // Seed an actual consumed-policy receipt, independently
                     // of the following locally exact image construction.
                     policy.observe_approximate_512();
-                    Ok::<_, CurveError>(branch.transformed(&translation, policy))
+                    branch.transformed(&translation, policy)
                 },
             )
             .unwrap();
@@ -2577,7 +2580,7 @@ mod policy_tests {
             );
             let child = crate::policy::resolve_certified_operation(
                 &CurveContext::APPROXIMATE_512,
-                |policy| Ok::<_, CurveError>(parent.value.transformed(&translation, policy)),
+                |policy| parent.value.transformed(&translation, policy),
             )
             .unwrap();
             assert_eq!(child.certainty, crate::CurveCertainty::Certified);

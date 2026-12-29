@@ -7146,16 +7146,14 @@ fn transform_retained_region_fragment<'a>(
             } else {
                 (fragment.start_point(), fragment.end_point())
             };
-            let transformed_start = CurvePoint2::from(crate::BezierSimilarityPoint2::new(
-                source_start.clone(),
-                transform.clone(),
-                policy,
-            ));
-            let transformed_end = CurvePoint2::from(crate::BezierSimilarityPoint2::new(
-                source_end.clone(),
-                transform.clone(),
-                policy,
-            ));
+            let transformed_start = CurvePoint2::from(
+                crate::BezierSimilarityPoint2::new(source_start.clone(), transform.clone(), policy)
+                    .map_err(affine_region_error)?,
+            );
+            let transformed_end = CurvePoint2::from(
+                crate::BezierSimilarityPoint2::new(source_end.clone(), transform.clone(), policy)
+                    .map_err(affine_region_error)?,
+            );
             let transformed = BezierSplitFragment2::SelectedFiber(
                 crate::bezier_split::BezierSelectedFiberFragment2::new(
                     source,
@@ -8013,6 +8011,7 @@ mod retained_point_classification_tests {
                     translation,
                     policy,
                 )
+                .unwrap()
                 .into()
             }
             3 => CurvePoint2::from_endpoint(

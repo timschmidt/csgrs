@@ -287,11 +287,14 @@ pub(super) fn intersect(
         let Some(second_parameter) = b.point_parameter(&point, policy)? else {
             continue;
         };
-        let source = CurvePoint2::from(crate::bezier_offset::BezierSimilarityPoint2::new(
-            point.clone(),
-            inverse_world.clone(),
-            policy,
-        ));
+        let source = CurvePoint2::from(
+            crate::bezier_offset::BezierSimilarityPoint2::new(
+                point.clone(),
+                inverse_world.clone(),
+                policy,
+            )
+            .map_err(invalid)?,
+        );
         let forms = forms.get_or_init(|| {
             let mut forms = TangentForms::new(&supports[0], &supports[1], both_shared);
             let (_, bb, _, bd, _, _) = inverse_relative.affine_components();

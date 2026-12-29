@@ -2158,7 +2158,7 @@ impl BezierAlgebraicChord2 {
                 second_sides,
                 tangent_cross_sign,
                 policy,
-            );
+            )?;
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -3364,7 +3364,7 @@ impl BezierAlgebraicChord2 {
                     delta_y.clone(),
                 )?;
                 Ok(Classification::Decided(CurvePoint2::from(
-                    BezierSimilarityPoint2::new(endpoint.clone(), transform, policy),
+                    BezierSimilarityPoint2::new(endpoint.clone(), transform, policy)?,
                 )))
             }
             CurvePoint2(CurvePointData2::Exact(point)) => Ok(Classification::Decided(
@@ -3472,7 +3472,7 @@ impl BezierAlgebraicChord2 {
                     origin.y() * complement,
                 )?;
                 Ok(Classification::Decided(CurvePoint2::from(
-                    BezierSimilarityPoint2::new(endpoint.clone(), transform, policy),
+                    BezierSimilarityPoint2::new(endpoint.clone(), transform, policy)?,
                 )))
             }
         }
@@ -3580,7 +3580,7 @@ impl BezierAlgebraicChord2 {
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                 };
                 Ok(Classification::Decided(CurvePoint2::from(
-                    BezierSimilarityPoint2::new(endpoint.clone(), similarity.clone(), policy),
+                    BezierSimilarityPoint2::new(endpoint.clone(), similarity.clone(), policy)?,
                 )))
             }
         }

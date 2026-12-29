@@ -66311,6 +66311,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Displacement storage, strict point export and replay](rustdoc-audit.part-6.md#chord-displacement-replay-29-december-2026)
 
+## Similarity and intersection replay (29 December 2026)
+
+[Point storage, policy scopes and replay](rustdoc-audit.part-6.md#similarity-and-intersection-replay-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66321,9 +66325,9 @@ into five scalar aborts in cold dyadic and integer initialization
 and inverse subtraction. Continue [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
 through degree elevation, clamping,
 denied full-domain trim, weight materialization, transformations
-and derivative rows. Follow [chord displacement replay](#chord-displacement-replay-29-december-2026)
-into the similarity and chord pair owners, including transformed
-explicit origins. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
+and derivative rows. Follow [similarity and intersection replay](#similarity-and-intersection-replay-29-december-2026)
+into Hyperreal square root nodes, cold rational initialization
+and tangent interval subtraction. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
 through native `from_geometry_with_lineage` allocations and lazy
 first-order Bézier image construction. Continue [signed bulge views](#signed-bulge-views-29-december-2026)
 through explicit 7/11 scalar negation in Hyperreal.

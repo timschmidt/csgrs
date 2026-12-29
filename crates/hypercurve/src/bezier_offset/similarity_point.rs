@@ -13,7 +13,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierSimilarityPoint2 {
     /// Shared immutable source, transform and construction policy.
-    pub(super) data: Arc<BezierSimilarityPointData2>,
+    pub(super) data: triomphe::Arc<BezierSimilarityPointData2>,
 }
 
 /// Definition shared by clones of one similarity image.
@@ -48,22 +48,28 @@ impl BezierSimilarityPoint2 {
 
     /// Identify this shared definition while the replay caller holds a clone alive.
     pub(crate) fn replay_storage_key(&self) -> *const () {
-        Arc::as_ptr(&self.data).cast()
+        triomphe::Arc::as_ptr(&self.data).cast()
     }
 
     /// Capture the policy actually consumed by the current construction.
     /// An exact local transform may retain a qualified ancestor as its source.
-    pub(crate) fn new(source: CurvePoint2, transform: Similarity2, policy: &CurveContext) -> Self {
+    /// A refused image owner blocks construction before publication.
+    pub(crate) fn new(
+        source: CurvePoint2,
+        transform: Similarity2,
+        policy: &CurveContext,
+    ) -> CurveResult<Self> {
         Self::from_retained_policy(source, transform, &policy.retained_object_policy())
     }
 
     /// Transport a policy already established by the caller. Compose compatible
     /// matrices in application order and keep an incompatible ancestor intact.
+    /// Reserve the composite image after resolving these policy boundaries.
     pub(crate) fn from_retained_policy(
         mut source: CurvePoint2,
         mut transform: Similarity2,
         policy: &CurveContext,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         while let CurvePoint2(CurvePointData2::Similarity(image)) = &source {
             // Keep incompatible construction evidence visible to predicates;
             // composing its matrix must not erase a retained policy barrier.
@@ -73,24 +79,25 @@ impl BezierSimilarityPoint2 {
             transform = image.data.transform.then(&transform);
             source = image.data.source.clone();
         }
-        Self {
-            data: Arc::new(BezierSimilarityPointData2 {
+        Ok(Self {
+            data: crate::storage::share(BezierSimilarityPointData2 {
                 source,
                 transform,
                 policy: *policy,
-            }),
-        }
+            })?,
+        })
     }
 
     /// Recognize shared definitions or identical maps of a shared source under the same policy.
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
             || (self.data.policy == other.data.policy
                 && self.data.transform == other.data.transform
                 && self.data.source.shares_storage(&other.data.source))
     }
 
     /// Add a world translation and carry both the local policy and the original image requirement.
+    /// An incompatible policy or a refused image owner leaves the source unchanged.
     pub(super) fn translated(
         &self,
         delta_x: &Real,
@@ -98,11 +105,11 @@ impl BezierSimilarityPoint2 {
         policy: &CurveContext,
     ) -> CurveResult<Self> {
         policy.validate_retained_policy(self.data.policy)?;
-        Ok(Self::from_retained_policy(
+        Self::from_retained_policy(
             self.data.source.clone(),
             self.data.transform.translated(delta_x, delta_y),
             &policy.retained_object_policy_with_dependencies([self.data.policy]),
-        ))
+        )
     }
 
     /// Materializes only the one-field point forms understood by existing
@@ -279,11 +286,9 @@ mod tests {
         .unwrap();
         let point = crate::provisional(|| {
             policy.observe_approximate_512();
-            CurvePoint2::from(BezierSimilarityPoint2::new(
-                pt!(2, 3).into(),
-                transform,
-                &policy,
-            ))
+            CurvePoint2::from(
+                BezierSimilarityPoint2::new(pt!(2, 3).into(), transform, &policy).unwrap(),
+            )
         })
         .into_unverified();
         let represented =
@@ -319,5 +324,43 @@ mod tests {
             weight.into_unverified(),
             Classification::Decided(RealSign::Positive)
         );
+    }
+
+    /// Reflect the selected graph y=x across the y axis. A refused
+    /// second endpoint must discard the first image without disturbing
+    /// either source endpoint or the traversal used on retry.
+    #[test]
+    fn polynomial_endpoint_image_retry() {
+        use crate::test_support::{assert_same_point, assert_storage_blocker, polynomial_diagonal};
+        let curve = polynomial_diagonal();
+        let reflect = Similarity2::try_from_real_affine(
+            (-1).into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            0.into(),
+            0.into(),
+        )
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let transform = || curve.transform_similarity_with_policy(&reflect, &policy);
+            for skip in 0..2 {
+                assert_storage_blocker(
+                    crate::storage::interrupt_owner::<BezierSimilarityPointData2, _>(
+                        skip, None, transform,
+                    ),
+                    crate::CurveOperation2::Transformation,
+                );
+                let image = transform().unwrap().into_value();
+                assert_same_point(&image.start(), &pt!(1, -1).into(), &policy);
+                assert_same_point(&image.end(), &pt!(-1, 1).into(), &policy);
+                let original = image
+                    .transform_similarity_with_policy(&reflect, &policy)
+                    .unwrap()
+                    .into_value();
+                assert_same_point(&original.start(), &curve.start(), &policy);
+                assert_same_point(&original.end(), &curve.end(), &policy);
+            }
+        }
     }
 }

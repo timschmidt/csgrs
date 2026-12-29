@@ -236,7 +236,9 @@ fn reflected() -> Arc<Map> {
     Arc::new(Map::SimilarityTransport {
         semicircle: circle.transform_similarity(&transform).unwrap(),
         source,
-        point: BezierSimilarityPoint2::from_retained_policy(point, transform, &PERMIT).into(),
+        point: BezierSimilarityPoint2::from_retained_policy(point, transform, &PERMIT)
+            .unwrap()
+            .into(),
         policy: PERMIT,
     })
 }

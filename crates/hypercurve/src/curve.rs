@@ -1495,7 +1495,8 @@ impl Curve2 {
     /// retained circle and tangent contacts. A standalone implicit equation
     /// is discarded. Failure to map a retained contact fails the transform.
     /// A selected graph shares its existing rational maps and requires
-    /// fresh storage for its transformed branch and curve owner.
+    /// fresh storage for both endpoint images, the transformed branch
+    /// and its curve owner. A refusal blocks the entire transform.
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1524,7 +1525,9 @@ impl Curve2 {
     ) -> ExactCurveResult<Self> {
         if let Some(branch) = self.polynomial_branch() {
             return Self::from_polynomial_branch(
-                branch.transformed(transform, policy),
+                branch.transformed(transform, policy).map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Transformation, self.family(), cause)
+                })?,
                 CurveOperation2::Transformation,
             );
         }

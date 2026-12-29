@@ -17,14 +17,17 @@ fn chord_point_queries_consume_retained_construction() {
     let vertical = chord(Point2::from_values(1, -1), Point2::from_values(1, 1));
     let points = |policy: &CurveContext| {
         [
-            CurvePoint2::from(BezierAlgebraicChordPairPoint2::new(
-                horizontal.clone(),
-                vertical.clone(),
-                [Left, Right],
-                [Right, Left],
-                RealSign::Positive,
-                policy,
-            )),
+            CurvePoint2::from(
+                BezierAlgebraicChordPairPoint2::new(
+                    horizontal.clone(),
+                    vertical.clone(),
+                    [Left, Right],
+                    [Right, Left],
+                    RealSign::Positive,
+                    policy,
+                )
+                .unwrap(),
+            ),
             CurvePoint2::from(
                 BezierAlgebraicChordParallelPoint2::new_pair(
                     horizontal.clone(),
@@ -265,4 +268,29 @@ fn chord_displacement_replay_preserves_policy_barriers() {
             .coincides_with(&point)
             .unwrap()
     );
+}
+
+/// Two oblique supports meet at (2,2) outside both witness segments.
+/// Deny the intersection record by type, since the scalar proofs can
+/// request the same layout. Repeat the refusal after a successful export.
+#[test]
+fn exterior_support_intersection_owner_retry() {
+    use crate::test_support::{assert_same_point, assert_storage_blocker};
+    let exterior = crate::CurvePointDefinition2::SupportingLineIntersection {
+        first: [pt!(0, 0).into(), pt!(1, 1).into()],
+        second: [pt!(3, 1).into(), pt!(4, 0).into()],
+    };
+    let mut input = exterior;
+    for _ in 0..2 {
+        let attempt = input.clone();
+        let denied = crate::storage::interrupt_owner::<BezierAlgebraicChordPairPointData2, _>(
+            0,
+            None,
+            || attempt.into_point(),
+        );
+        assert_storage_blocker(denied, crate::CurveOperation2::Evaluation);
+        let point = input.into_point().unwrap();
+        assert_same_point(&point, &pt!(2, 2).into(), &CurveContext::STRICT);
+        input = point.definition().unwrap();
+    }
 }

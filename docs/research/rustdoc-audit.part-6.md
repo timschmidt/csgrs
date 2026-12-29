@@ -3961,3 +3961,69 @@ validates both images before taking the shared-storage shortcut
 Local evidence branch `rustdoc-displacements-20261229` at
 `011c8a51733461b1700dc7709a2ab9eb8761c6d7` retains `docs/evidence/2026-12-29-displacements`
 (97 files, 433,435 bytes, digest `e2efabf5706a1029601bc28539a4a8cb99d4b296063b5546a5ecbb006e4c5f10`).
+
+## Similarity and intersection replay (29 December 2026)
+
+On `e2884bcda`, strict definition replay aborted on the 384-byte
+image of (7,11) reflected across the y axis and the 112-byte
+intersection of (0,0)–(2,0) with (1,−1)–(1,1). Denials of the
+memo and the two supporting chords already returned typed errors.
+Reproduced both aborts in separate x86-64 Linux processes.
+
+Reviewed `crates/hypercurve/src/bezier_offset/similarity_point.rs`,
+`crates/hypercurve/src/bezier_offset/algebraic_chord/selected_points.rs`
+and `crates/hypercurve/src/bezier_offset/cusp_semicircle/differentials.rs`.
+Revisited the changed sections of point replay, chord construction,
+projection caches, miter joins, selected polynomial graphs, angular
+incidence, derivatives and their consumers. The archive lists all
+33 affected Rust paths (P4, P6, P8–P10, P12–P20, P30, P35–P37).
+
+- Similarities retain the consumed policy and compose through
+  compatible ancestors. Both image and support intersection
+  records now check storage before publication. A denied pair of
+  projective lines leaves the cache empty. Retrying proves that
+  the origin lies right of the oriented line y = 1. A failed
+  translation preserves this proof on the original pair.
+- The public probe returned six storage errors and passed six
+  controls in each build. Replayed (−7,11), (1,0) and the oblique
+  crossing (2,2) beyond both finite segments. Denied each selected
+  graph endpoint and each of two circle derivative images. Verified
+  the reflected traversal and derivative vectors (6,8)/5 and (28,4)/5
+  after retry. The [allocation measurements](feature-tradeoffs.md#similarity-and-intersection-replay-29-december-2026)
+  include strict replay, export, another replay and drop under both
+  policies.
+- On the parent and the intermediate build, two tests sharing a
+  WASI thread exposed a missing observation boundary. After replay
+  of a qualified similarity, a transverse algebraic crossing returned
+  Unsupported under the provisional policy. Each test now scopes
+  its own receipt. The crossing starts with an explicitly qualified
+  parent and requires certified inner results under both policies.
+- Formatting, warning-denied Hypercurve all-target and selected
+  csgrs Clippy, five all-feature library checks and 22 doctests
+  passed. Passed 277 distinct all-feature Linux units, including
+  109 also passed together on WASI. The default selection passed
+  107. The 24 release suites passed 427 tests with 12 existing
+  ignores. Debug and optimized csgrs each passed eight mixed
+  modeling cases and 63 storage cases.
+- Default and all-feature public and private Hypercurve Rustdoc
+  passed. Verified 22 rendered method descriptions across the
+  builds. The all-feature run checked 3,450 fields, 4,169 private
+  pages and 601 public pages. Raw hidden-item docs flagged 45
+  generated `Eq::assert_fields_are_eq` methods. Annotated pages
+  and the generated index passed separately. Verified 3,816 documented
+  registrations in three binaries. Literal docs covered all 1,275
+  block locals and 102,965 of 104,794 declarations. Another 1,826
+  used inner docs and three included a README. Matched 115 integration
+  digests and refreshed 80 interval rows. Manual review continues.
+- The oblique crossing still exposes Hyperreal aborts. Three
+  72-byte denials reached computable nodes during square root
+  construction. Two warmed 104-byte denials reached rational
+  subtraction during tangent classification. Cold probes aborted
+  on seven of the first eight matching requests. Layout alone
+  cannot isolate the intersection owner. Kept the allocator traces
+  and a type-specific retry test. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived probes. No new upstream run or full CI.
+
+Local evidence branch `rustdoc-point-replay-20261229` at
+`9e19a6261f1ac2a17753b3eefd44ed1443bb713d` retains `docs/evidence/2026-12-29-point-replay`
+(196 files, 777,469 bytes, digest `41f628fc627eaef35fc5bf37d2fc5e5213325150fccf6f26ab9e625c237cf7e0`).

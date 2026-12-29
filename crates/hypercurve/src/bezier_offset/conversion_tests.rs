@@ -679,7 +679,8 @@ fn repeated_point_similarities_keep_one_original_selected_field() {
                 .into_iter()
                 .enumerate()
             {
-                let image = BezierSimilarityPoint2::new(current, transform.clone(), &policy);
+                let image =
+                    BezierSimilarityPoint2::new(current, transform.clone(), &policy).unwrap();
                 assert!(
                     image.data.source.shares_storage(&source),
                     "compatible transforms must retain one shared selected field"
@@ -708,62 +709,73 @@ fn repeated_point_similarities_keep_one_original_selected_field() {
 /// must still refuse the qualified chain.
 #[test]
 fn point_similarity_composition_preserves_retained_policy_barriers() {
-    let translation = Similarity2::try_from_real_affine(
-        Real::one(),
-        Real::zero(),
-        Real::zero(),
-        Real::one(),
-        Real::one(),
-        Real::zero(),
-    )
-    .unwrap();
-    let source = dense_chord_normal_point(
-        2,
-        vec![Real::zero(), Real::one()],
-        vec![Real::one()],
-        &CurveContext::STRICT,
-        "similarity policy witness",
-    );
-    let approximate = CurvePoint2::from(BezierSimilarityPoint2::from_retained_policy(
-        source.clone(),
-        translation.clone(),
-        &CurveContext::APPROXIMATE_512,
-    ));
-    let strict = BezierSimilarityPoint2::from_retained_policy(
-        approximate.clone(),
-        translation.clone(),
-        &CurveContext::STRICT,
-    );
-    assert!(strict.data.source.shares_storage(&approximate));
-    assert!(
-        strict
-            .predicate_point_evidence(&CurveContext::STRICT)
-            .is_err()
-    );
-    assert!(matches!(
-        strict.conservative_bounds_refined(0, &CurveContext::STRICT),
-        Classification::Uncertain(_)
-    ));
+    let receipt = crate::provisional(|| {
+        let translation = Similarity2::try_from_real_affine(
+            Real::one(),
+            Real::zero(),
+            Real::zero(),
+            Real::one(),
+            Real::one(),
+            Real::zero(),
+        )
+        .unwrap();
+        let source = dense_chord_normal_point(
+            2,
+            vec![Real::zero(), Real::one()],
+            vec![Real::one()],
+            &CurveContext::STRICT,
+            "similarity policy witness",
+        );
+        let approximate = CurvePoint2::from(
+            BezierSimilarityPoint2::from_retained_policy(
+                source.clone(),
+                translation.clone(),
+                &CurveContext::APPROXIMATE_512,
+            )
+            .unwrap(),
+        );
+        let strict = BezierSimilarityPoint2::from_retained_policy(
+            approximate.clone(),
+            translation.clone(),
+            &CurveContext::STRICT,
+        )
+        .unwrap();
+        assert!(strict.data.source.shares_storage(&approximate));
+        assert!(
+            strict
+                .predicate_point_evidence(&CurveContext::STRICT)
+                .is_err()
+        );
+        assert!(matches!(
+            strict.conservative_bounds_refined(0, &CurveContext::STRICT),
+            Classification::Uncertain(_)
+        ));
 
-    let permitted = BezierSimilarityPoint2::from_retained_policy(
-        CurvePoint2::from(strict),
-        translation,
-        &CurveContext::APPROXIMATE_512,
+        let permitted = BezierSimilarityPoint2::from_retained_policy(
+            CurvePoint2::from(strict),
+            translation,
+            &CurveContext::APPROXIMATE_512,
+        )
+        .unwrap();
+        assert!(permitted.data.source.shares_storage(&source));
+        assert!(matches!(
+            permitted.predicate_point_evidence(&CurveContext::APPROXIMATE_512),
+            Ok(Classification::Decided(Some(_)))
+        ));
+        assert!(
+            permitted
+                .predicate_point_evidence(&CurveContext::STRICT)
+                .is_err()
+        );
+        assert!(matches!(
+            permitted.conservative_bounds_refined(0, &CurveContext::STRICT),
+            Classification::Uncertain(_)
+        ));
+    });
+    assert_eq!(
+        receipt.certainty(),
+        crate::CurveCertainty::Approximate512Consumed
     );
-    assert!(permitted.data.source.shares_storage(&source));
-    assert!(matches!(
-        permitted.predicate_point_evidence(&CurveContext::APPROXIMATE_512),
-        Ok(Classification::Decided(Some(_)))
-    ));
-    assert!(
-        permitted
-            .predicate_point_evidence(&CurveContext::STRICT)
-            .is_err()
-    );
-    assert!(matches!(
-        permitted.conservative_bounds_refined(0, &CurveContext::STRICT),
-        Classification::Uncertain(_)
-    ));
 }
 
 /// Multiply sparse zero shapes on either side through ordinary and fallible bivariate
@@ -1493,7 +1505,8 @@ fn chord_pair_bounds_refine_native_fibers_before_global_projection() {
             [Left, Right],
             RealSign::Negative,
             &policy,
-        );
+        )
+        .unwrap();
         let point = CurvePoint2::from(intersection.clone());
         assert!(matches!(
             algebraic_chord_endpoint_local_bounds_refined(&point, 0, &policy),
@@ -8776,7 +8789,8 @@ fn chord_pair_orders_support_intersections_beyond_a_finite_witness() {
             [Left, Left],
             RealSign::Positive,
             &policy,
-        );
+        )
+        .unwrap();
         let before = Point2::new(r!(3 / 2), Real::zero());
         let after = pt!(3, 0);
         for (carrier, before_order, after_order) in [
@@ -8829,14 +8843,17 @@ fn provenance_support_represents_a_chord_between_correlated_cuts() {
                 &policy,
             )
             .unwrap();
-            CurvePoint2::from(BezierAlgebraicChordPairPoint2::new(
-                owner.clone(),
-                transverse,
-                [Left, Right],
-                [Right, Left],
-                RealSign::Positive,
-                &policy,
-            ))
+            CurvePoint2::from(
+                BezierAlgebraicChordPairPoint2::new(
+                    owner.clone(),
+                    transverse,
+                    [Left, Right],
+                    [Right, Left],
+                    RealSign::Positive,
+                    &policy,
+                )
+                .unwrap(),
+            )
         };
         let start = cut(1);
         let end = cut(3);
@@ -9217,7 +9234,8 @@ fn represented_circle_incidence_replays_retained_similarity_points() {
                 center.y().clone(),
             )
             .unwrap();
-            let point = CurvePoint2::from(BezierSimilarityPoint2::new(source, transform, &policy));
+            let point =
+                CurvePoint2::from(BezierSimilarityPoint2::new(source, transform, &policy).unwrap());
             // P=(t,t), 2*t^2=1. Its image Q satisfies Q-center
             // =(0,2*direction*t), with squared length exactly 2.
             // Query the retained image before requesting any endpoint
@@ -9281,11 +9299,9 @@ fn represented_circle_retained_point_incidence_observes_requested_policy() {
         center.y().clone(),
     )
     .unwrap();
-    let point = CurvePoint2::from(BezierSimilarityPoint2::new(
-        pt!(1, 0).into(),
-        transform,
-        &CurveContext::STRICT,
-    ));
+    let point = CurvePoint2::from(
+        BezierSimilarityPoint2::new(pt!(1, 0).into(), transform, &CurveContext::STRICT).unwrap(),
+    );
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
     let opaque_zero = &sine * &sine + &cosine * &cosine - Real::one();
@@ -10612,7 +10628,8 @@ fn chord_pair_axis_order_reuses_analytic_support_coordinates() {
                     std::cmp::Ordering::Greater,
                     cross,
                     &policy,
-                );
+                )
+                .unwrap();
                 let point = CurvePoint2::from(pair.clone());
                 for (shift, expected) in [
                     (0_i8, std::cmp::Ordering::Equal),
@@ -10702,7 +10719,8 @@ fn mixed_chord_pair_axis_order_keeps_oblique_supports_in_the_retained_field() {
                 std::cmp::Ordering::Greater,
                 RealSign::Negative,
                 &policy,
-            );
+            )
+            .unwrap();
             let point = CurvePoint2::from(pair.clone());
             for axis in [Axis2::X, Axis2::Y] {
                 for (shift, expected) in [
@@ -28771,49 +28789,62 @@ fn recursive_projective_kernel_imports_similarity_of_algebraic_endpoints() {
     );
     let target = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(target))
         .expect("the similarity image has an exact rational carrier");
-    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let source = dense_chord_normal_chord(
-            2,
-            vec![Real::zero(), Real::one()],
-            vec![Real::zero()],
-            3,
-            vec![Real::zero()],
-            vec![Real::zero(), Real::one()],
-            &policy,
-            "similarity-authored algebraic chord",
-        );
-        let transformed = |point: &CurvePoint2| {
-            CurvePoint2::from(BezierSimilarityPoint2::new(
-                point.clone(),
-                transform.clone(),
-                &policy,
-            ))
-        };
-        let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
-            transformed(source.start()),
-            transformed(source.end()),
-            &policy,
-        )
-        .unwrap() else {
-            panic!("the similarity-authored algebraic chord must construct");
-        };
-        let result = chord
-            .recursive_projective_rational_intersections(
-                &target,
-                &CurveParameterRange2::unit(),
-                None,
-                &policy,
-            )
-            .unwrap();
-        let Classification::Decided(Some(BezierAlgebraicChordRationalIntersections2::Contacts(
-            contacts,
-        ))) = result
-        else {
-            panic!("the similarity-authored algebraic chord crossing must decide: {result:?}");
-        };
-        assert_eq!(contacts.len(), 1);
-        assert_ne!(contacts[0].tangent_cross_sign, RealSign::Zero);
-    }
+    // Model an unrelated earlier decision on this thread. The crossing
+    // needs its own receipt even when the caller is already qualified.
+    let outer = crate::provisional(|| {
+        CurveContext::APPROXIMATE_512.observe_approximate_512();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let crossing = crate::evaluate_under(policy.predicate_policy(), || {
+                let source = dense_chord_normal_chord(
+                    2,
+                    vec![Real::zero(), Real::one()],
+                    vec![Real::zero()],
+                    3,
+                    vec![Real::zero()],
+                    vec![Real::zero(), Real::one()],
+                    &policy,
+                    "similarity-authored algebraic chord",
+                );
+                let transformed = |point: &CurvePoint2| {
+                    CurvePoint2::from(
+                        BezierSimilarityPoint2::new(point.clone(), transform.clone(), &policy)
+                            .unwrap(),
+                    )
+                };
+                let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
+                    transformed(source.start()),
+                    transformed(source.end()),
+                    &policy,
+                )
+                .unwrap() else {
+                    panic!("the similarity-authored algebraic chord must construct");
+                };
+                let result = chord
+                    .recursive_projective_rational_intersections(
+                        &target,
+                        &CurveParameterRange2::unit(),
+                        None,
+                        &policy,
+                    )
+                    .unwrap();
+                let Classification::Decided(Some(
+                    BezierAlgebraicChordRationalIntersections2::Contacts(contacts),
+                )) = result
+                else {
+                    panic!(
+                        "the similarity-authored algebraic chord crossing must decide: {result:?}"
+                    );
+                };
+                assert_eq!(contacts.len(), 1);
+                assert_ne!(contacts[0].tangent_cross_sign, RealSign::Zero);
+            });
+            assert_eq!(crossing.certainty(), crate::CurveCertainty::Certified);
+        }
+    });
+    assert_eq!(
+        outer.certainty(),
+        crate::CurveCertainty::Approximate512Consumed
+    );
 }
 
 /// Intersect the unit left shifts of y = −1 and x = 1 for a selected origin.
@@ -28844,14 +28875,17 @@ fn dense_chord_normal_unit_semicircle_with_anchor(
         policy,
         "dense vertical support",
     );
-    let center = CurvePoint2::from(BezierAlgebraicChordPairPoint2::new(
-        first.parallel_left_retained(Real::one(), policy).unwrap(),
-        second.parallel_left_retained(Real::one(), policy).unwrap(),
-        [Left, Right],
-        [Right, Left],
-        RealSign::Positive,
-        policy,
-    ));
+    let center = CurvePoint2::from(
+        BezierAlgebraicChordPairPoint2::new(
+            first.parallel_left_retained(Real::one(), policy).unwrap(),
+            second.parallel_left_retained(Real::one(), policy).unwrap(),
+            [Left, Right],
+            [Right, Left],
+            RealSign::Positive,
+            policy,
+        )
+        .unwrap(),
+    );
     let anchor = anchor.unwrap_or(first);
     match BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
         center,
@@ -35169,11 +35203,9 @@ fn recursive_projective_oblique_chord_handles_even_contact_multiplicity() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let source_chord = recursive_exact_line_contact_chord(&policy);
         let transformed = |point: &CurvePoint2| {
-            CurvePoint2::from(BezierSimilarityPoint2::new(
-                point.clone(),
-                transform.clone(),
-                &policy,
-            ))
+            CurvePoint2::from(
+                BezierSimilarityPoint2::new(point.clone(), transform.clone(), &policy).unwrap(),
+            )
         };
         let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
             transformed(source_chord.start()),
@@ -63815,7 +63847,8 @@ fn exact_point_translation_retains_consumed_and_inherited_policies() {
                 source.clone(),
                 translation.clone(),
                 &retained,
-            );
+            )
+            .unwrap();
             let translated = image
                 .translated(&Real::one(), &Real::one(), &CurveContext::APPROXIMATE_512)
                 .unwrap();

@@ -465,14 +465,17 @@ fn axis_clip_replays_pair_policy() {
     .unwrap();
     let endpoint = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();
-        CurvePoint2::from(BezierAlgebraicChordPairPoint2::new(
-            horizontal,
-            vertical.clone(),
-            [Left, Right],
-            [Right, Left],
-            RealSign::Positive,
-            &policy,
-        ))
+        CurvePoint2::from(
+            BezierAlgebraicChordPairPoint2::new(
+                horizontal,
+                vertical.clone(),
+                [Left, Right],
+                [Right, Left],
+                RealSign::Positive,
+                &policy,
+            )
+            .unwrap(),
+        )
     })
     .into_unverified();
     let system = decided_ok(circle.axis_chord_system_for_support_point(

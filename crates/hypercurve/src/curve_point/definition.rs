@@ -322,6 +322,7 @@ impl CurvePointDefinition2 {
     /// intersection. Stored root counts cannot supply those proofs.
     /// Refusing a source table, isolated parameter equation, selected
     /// coefficient row, polynomial point owner, joint recipe owner,
+    /// similarity image, supporting-line intersection record,
     /// chord displacement record, explicit displacement origin
     /// or query fiber output list blocks reconstruction
     /// with [`UncertaintyReason::StorageUnavailable`]. Interrupted parameter
@@ -521,7 +522,16 @@ impl CurvePointDefinition2 {
                 if !sources_checked {
                     replay_source(&source, replayed)?;
                 }
-                Ok(crate::BezierSimilarityPoint2::new(source, transform, policy).into())
+                Ok(
+                    crate::BezierSimilarityPoint2::new(source, transform, policy)
+                        .map_err(|cause| {
+                            ExactCurveError::invalid_unattributed(
+                                CurveOperation2::Construction,
+                                cause,
+                            )
+                        })?
+                        .into(),
+                )
             }
             Self::SupportingLineIntersection { first, second } => {
                 let invalid = |cause| {

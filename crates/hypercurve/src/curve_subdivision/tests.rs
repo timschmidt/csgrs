@@ -544,11 +544,10 @@ fn selected_subdivision_keeps_all_authored_families_and_flat_source_charts() {
                     restricted.parameter_domain()
                 );
                 assert_eq!(transformed.family(), source.family());
-                let expected = CurvePoint2::from(crate::BezierSimilarityPoint2::new(
-                    expected.clone(),
-                    transform,
-                    &policy,
-                ));
+                let expected = CurvePoint2::from(
+                    crate::BezierSimilarityPoint2::new(expected.clone(), transform, &policy)
+                        .unwrap(),
+                );
                 assert_same(
                     &transformed
                         .point_at_with_policy(&probe, &policy)

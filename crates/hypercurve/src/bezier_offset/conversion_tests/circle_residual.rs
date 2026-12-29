@@ -51,6 +51,7 @@ fn transported(point: Point2, policy: &CurveContext) -> CurvePoint2 {
         Similarity2::try_from_real_affine(r!(1), r!(0), r!(0), r!(1), r!(0), r!(0)).unwrap(),
         policy,
     )
+    .unwrap()
     .into()
 }
 

@@ -917,7 +917,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                             point,
                             similarity.clone(),
                             &relation.pair_map.data.policy,
-                        ))
+                        )?)
                     }
                     None => point,
                 })
@@ -2962,7 +2962,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                         .into_iter()
                         .chain(other.data.frame.evidence_policy()),
                 ),
-            ));
+            )?);
             let mut parameters = Vec::with_capacity(2);
             let mut locations = Vec::with_capacity(2);
             for circle in [self, other] {

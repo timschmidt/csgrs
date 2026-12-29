@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Similarity and intersection replay (29 December 2026)
+
+Keep the [checked point records](rustdoc-audit.md#similarity-and-intersection-replay-29-december-2026).
+On `e2884bcda` refusing either allocation aborted strict replay.
+On x86-64 Linux the similarity record request fell from 384 to
+376 bytes and the two-support intersection from 112 to 104.
+The shared pair of projective lines is also fallible. A refused
+cache entry leaves the next query free to retry.
+
+Each row covers 128 warm debug runs under each policy. Each run
+reconstructs the point, exports and replays its definition, compares
+both points with independent exact coordinates and drops them.
+
+| Input | Expected | Requested bytes | Peak additional live bytes |
+| --- | --- | ---: | ---: |
+| Reflect (7,11) across the y axis | (−7,11) | 2,543,616 → 2,541,568 | 4,776 → 4,760 |
+| Cross y = 0 and x = 1 inside both segments | (1,0) | 4,831,232 → 4,829,184 | 10,944 → 10,928 |
+| Cross y = x and y = 4 − x beyond both segments | (2,2) | 6,756,352 → 6,754,304 | 12,864 → 12,848 |
+
+Both policies retained certified results, matching dispatch summaries
+and identical allocation counts. Net live bytes were zero. Recheck
+after changes to point storage or replay. These measurements cover
+successful runs only. Refusing scalar storage during the oblique
+crossing can still abort. Timing, stack and binary size remain unmeasured.
+
 ### Chord displacement replay (29 December 2026)
 
 Keep the [checked displacement and explicit origin](rustdoc-audit.md#chord-displacement-replay-29-december-2026).

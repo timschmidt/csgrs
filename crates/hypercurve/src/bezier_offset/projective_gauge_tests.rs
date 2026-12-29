@@ -195,7 +195,8 @@ fn reversed_support_intersections_keep_positive_recursive_weights() {
                         second_sides,
                         cross,
                         &policy,
-                    );
+                    )
+                    .unwrap();
                     for _ in 0..2 {
                         let point =
                             decided_ok(intersection.recursive_projective_point(&policy)).unwrap();

@@ -226,11 +226,14 @@ impl PolynomialCurveBranch2 {
         chord.validate_policy(policy).map_err(invalid)?;
         let local = |point: &CurvePoint2| -> ExactCurveResult<CurvePoint2> {
             Ok(match &view {
-                Some(transform) => CurvePoint2::from(BezierSimilarityPoint2::new(
-                    point.clone(),
-                    transform.inverse().map_err(invalid)?,
-                    policy,
-                )),
+                Some(transform) => CurvePoint2::from(
+                    BezierSimilarityPoint2::new(
+                        point.clone(),
+                        transform.inverse().map_err(invalid)?,
+                        policy,
+                    )
+                    .map_err(invalid)?,
+                ),
                 None => point.clone(),
             })
         };

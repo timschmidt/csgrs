@@ -566,19 +566,22 @@ mod tests {
         let qualified =
             crate::policy::resolve_certified_operation(&CurveContext::APPROXIMATE_512, |policy| {
                 policy.observe_approximate_512();
-                Ok::<_, CurveError>(CurvePoint2::from(BezierSimilarityPoint2::new(
-                    point.clone(),
-                    Similarity2::try_from_real_affine(
-                        1.into(),
-                        0.into(),
-                        0.into(),
-                        1.into(),
-                        0.into(),
-                        0.into(),
+                Ok::<_, CurveError>(CurvePoint2::from(
+                    BezierSimilarityPoint2::new(
+                        point.clone(),
+                        Similarity2::try_from_real_affine(
+                            1.into(),
+                            0.into(),
+                            0.into(),
+                            1.into(),
+                            0.into(),
+                            0.into(),
+                        )
+                        .unwrap(),
+                        policy,
                     )
                     .unwrap(),
-                    policy,
-                )))
+                ))
             })
             .unwrap()
             .into_value();
@@ -647,6 +650,32 @@ mod tests {
                 }),
                 crate::CurveOperation2::Evaluation,
             );
+            // The clockwise chart starts on n=(-4,3)/5 with tangent
+            // t=(3,4)/5. Its first two derivatives are 2t and 4(t−n).
+            // Each vector needs its own image carrying the frame policy.
+            let query = || strict.derivatives_at_with_policy(&at, 2, &policy);
+            for skip in 0..2 {
+                crate::test_support::assert_storage_blocker(
+                    crate::storage::interrupt_owner::<
+                        crate::bezier_offset::similarity_point::BezierSimilarityPointData2,
+                        _,
+                    >(skip, None, query),
+                    crate::CurveOperation2::Evaluation,
+                );
+            }
+            let vectors = query().unwrap();
+            assert_eq!(vectors.certainty, crate::CurveCertainty::Certified);
+            let vectors = vectors.into_value();
+            assert_eq!(vectors.len(), 2);
+            for (vector, (x, y)) in vectors.iter().zip([(6, 8), (28, 4)]) {
+                let point = vector.coordinate_image().unwrap();
+                let replay = point.definition().unwrap().into_point().unwrap();
+                crate::test_support::assert_same_point(
+                    &replay,
+                    &Point2::new(q(x, 5), q(y, 5)).into(),
+                    &policy,
+                );
+            }
         }
         let fresh = strict
             .derivative_at_with_policy(&at, &CurveContext::APPROXIMATE_512)

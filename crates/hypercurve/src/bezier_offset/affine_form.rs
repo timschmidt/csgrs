@@ -414,7 +414,7 @@ pub(crate) fn point_affine_form_image(
                 Real::zero(),
             )?;
             Ok(Classification::Decided(
-                BezierSimilarityPoint2::new(source.clone(), transform, &strict).into(),
+                BezierSimilarityPoint2::new(source.clone(), transform, &strict)?.into(),
             ))
         }
         _ => Ok(Classification::Uncertain(UncertaintyReason::Ordering)),

@@ -895,6 +895,13 @@ fn chord_displacement_owner_retry() {
             let mut mirror =
                 || shifted.transform_similarity_cached(&reflection, &policy, &mut cache);
             assert_eq!(
+                interrupt_owner::<
+                    crate::bezier_offset::similarity_point::BezierSimilarityPointData2,
+                    _,
+                >(0, None, &mut mirror),
+                Err(CurveError::StorageUnavailable)
+            );
+            assert_eq!(
                 interrupt_owner::<CurvePoint2, _>(0, None, &mut mirror),
                 Err(CurveError::StorageUnavailable)
             );

@@ -20,7 +20,7 @@ impl BezierAlgebraicChordPairPoint2 {
     /// Identify a shared immutable intersection record during graph traversal.
     /// Independently constructed intersections can describe the same point.
     pub(crate) fn replay_storage_key(&self) -> *const () {
-        Arc::as_ptr(&self.data).cast()
+        triomphe::Arc::as_ptr(&self.data).cast()
     }
 }
 

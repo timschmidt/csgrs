@@ -367,7 +367,7 @@ impl BezierAlgebraicChord2 {
                 second_sides,
                 tangent_cross_sign,
                 policy,
-            );
+            )?;
             let point = CurvePoint2::from(point);
             return Ok(Classification::Decided(
                 BezierAlgebraicChordPairIntersection2::Contact(BezierAlgebraicChordPairContact2 {
@@ -485,7 +485,7 @@ impl BezierAlgebraicChord2 {
                 second_order,
                 tangent_cross_sign,
                 policy,
-            ),
+            )?,
         ))))
     }
 
@@ -537,7 +537,7 @@ impl BezierAlgebraicChord2 {
                 second_sides,
                 tangent_cross_sign,
                 policy,
-            ),
+            )?,
         ))))
     }
 

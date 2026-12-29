@@ -20,6 +20,7 @@ pub(super) fn selected_start() -> CurvePoint2 {
         transform,
         &CurveContext::APPROXIMATE_512,
     )
+    .unwrap()
     .into()
 }
 

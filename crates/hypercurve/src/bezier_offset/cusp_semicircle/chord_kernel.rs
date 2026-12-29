@@ -6080,7 +6080,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                             .into_iter()
                             .chain([chord.data.policy]),
                     ),
-                ))
+                )?)
             } else {
                 CurvePoint2::from(point)
             };

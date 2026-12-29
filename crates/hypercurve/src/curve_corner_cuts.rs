@@ -1084,6 +1084,7 @@ pub(super) fn arc_chamfer_cuts(
                     transform,
                     policy,
                 )
+                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
                 .into())
             };
         [

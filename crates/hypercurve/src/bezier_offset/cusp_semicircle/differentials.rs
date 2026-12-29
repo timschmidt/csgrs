@@ -134,6 +134,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                         identity.clone(),
                         &retained_policy,
                     )
+                    .map_err(invalid)?
                     .into(),
                 )))
             },

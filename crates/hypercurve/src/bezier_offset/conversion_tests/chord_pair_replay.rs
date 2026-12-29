@@ -48,6 +48,7 @@ pub(super) fn crossing(h: i32, reversed: bool, qualified: bool) -> BezierAlgebra
             },
             &policy,
         )
+        .unwrap()
     })
     .into_unverified()
 }
@@ -326,7 +327,8 @@ fn pair_retains_support_policy() {
         [Right, Left],
         RealSign::Positive,
         &policy,
-    );
+    )
+    .unwrap();
     assert_eq!(pair.data.policy, policy);
     assert_eq!(
         qualified_replay(|| pair.exact_represented_point(&policy)),
@@ -614,7 +616,8 @@ fn pair_refinement_preserves_exhaustion() {
                 [Left, Right],
                 RealSign::Negative,
                 &policy,
-            );
+            )
+            .unwrap();
             let vertical = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
                 pt!(1, 0).into(),
                 pt!(1, 2).into(),
@@ -629,7 +632,8 @@ fn pair_refinement_preserves_exhaustion() {
                 [Right, Left],
                 RealSign::Positive,
                 &policy,
-            );
+            )
+            .unwrap();
             let query = || {
                 if order {
                     pair.cmp_on_common_chord(&second, &left, &policy)
@@ -795,4 +799,38 @@ fn constant_operand_keeps_crossing() {
     assert_eq!(left.source, first);
     assert_eq!(right.source, first);
     assert_eq!(right.numerator, bivariate(&[&[3]]));
+}
+
+/// Compare the origin with y=1 and force an interrupted first cache
+/// fill. The retry must prove Right and retain both homogeneous lines.
+/// A denied translation must preserve that proof on the original pair.
+#[test]
+fn pair_line_cache_and_owner_retry() {
+    use crate::storage::interrupt_owner;
+    use crate::test_support::assert_same_point;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let pair = crossing(0, false, false);
+        let query = crossing(1, false, false);
+        let side = || pair.flat_recursive_oriented_side_to_chord(&query.data.first, &policy);
+        assert_eq!(
+            interrupt_owner::<[BezierRecursiveQuadraticProjectivePoint2; 2], _>(0, None, side),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert!(pair.data.recursive_support_lines.get().is_none());
+        assert_eq!(side(), Ok(Some(Right)));
+        let lines = pair.data.recursive_support_lines.get().unwrap();
+        let translate = || pair.translated(&Real::one(), &(-2).into(), &policy);
+        assert_eq!(
+            interrupt_owner::<BezierAlgebraicChordPairPointData2, _>(0, None, translate),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(side(), Ok(Some(Right)));
+        assert!(triomphe::Arc::ptr_eq(
+            lines,
+            pair.data.recursive_support_lines.get().unwrap()
+        ));
+        let translated = decided_ok(translate());
+        assert!(translated.data.recursive_support_lines.get().is_none());
+        assert_same_point(&translated.into(), &pt!(1, -2).into(), &policy);
+    }
 }

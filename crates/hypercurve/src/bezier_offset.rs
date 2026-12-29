@@ -6375,7 +6375,7 @@ pub(crate) struct BezierAlgebraicChordPairContact2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordPairPoint2 {
     /// Share the defining supports, location evidence and lazily populated coordinates.
-    data: Arc<BezierAlgebraicChordPairPointData2>,
+    data: triomphe::Arc<BezierAlgebraicChordPairPointData2>,
 }
 
 /// Immutable construction evidence for one intersection of two nonparallel supports.
@@ -6393,7 +6393,7 @@ struct BezierAlgebraicChordPairPointData2 {
     /// supports. The `Arc` keeps the always-present pair allocation to one
     /// additional word; the six recursive values are allocated only if a
     /// cold three-support predicate actually needs them.
-    recursive_support_lines: OnceLock<Arc<[BezierRecursiveQuadraticProjectivePoint2; 2]>>,
+    recursive_support_lines: OnceLock<triomphe::Arc<[BezierRecursiveQuadraticProjectivePoint2; 2]>>,
     /// Homogeneous coordinates retained after successful recursive-field construction.
     recursive_point: OnceLock<BezierRecursiveQuadraticProjectivePoint2>,
     /// Whether any defining endpoint already carries a joint selected field.
@@ -6437,7 +6437,7 @@ impl PartialEq for BezierAlgebraicChordPairPoint2 {
     /// bypass structural comparison. This does not compare independently derived
     /// Cartesian images.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
             || (self.data.policy == other.data.policy
                 && ((self.data.first == other.data.first && self.data.second == other.data.second)
                     || (self.data.first == other.data.second

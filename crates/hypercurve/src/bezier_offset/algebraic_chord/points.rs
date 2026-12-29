@@ -163,6 +163,7 @@ impl BezierAlgebraicChordPairPoint2 {
     /// Record an intersection from the two endpoint-side pairs and the
     /// ordered tangent cross. The caller certifies nonparallel supports.
     /// The point may lie beyond one or both finite segments.
+    /// Refusing storage leaves both supports available for retry.
     pub(in crate::bezier_offset) fn new(
         first: BezierAlgebraicChord2,
         second: BezierAlgebraicChord2,
@@ -170,7 +171,7 @@ impl BezierAlgebraicChordPairPoint2 {
         second_sides: [crate::classify::LineSide; 2],
         tangent_cross_sign: RealSign,
         policy: &CurveContext,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         Self::new_with_location(
             first,
             second,
@@ -186,6 +187,7 @@ impl BezierAlgebraicChordPairPoint2 {
     /// Record a miter intersection from signed traversal orders at the
     /// two anchors. The caller supplies the nonzero cross sign and the
     /// order of the crossing relative to each named endpoint.
+    /// Refusing the shared record prevents publication of the miter.
     pub(in crate::bezier_offset) fn new_with_anchor_orders(
         first: BezierAlgebraicChord2,
         second: BezierAlgebraicChord2,
@@ -195,7 +197,7 @@ impl BezierAlgebraicChordPairPoint2 {
         second_order: std::cmp::Ordering,
         tangent_cross_sign: RealSign,
         policy: &CurveContext,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         Self::new_with_location(
             first,
             second,
@@ -212,17 +214,18 @@ impl BezierAlgebraicChordPairPoint2 {
 
     /// Share a caller-proved support intersection and start with empty
     /// projection caches. Retain the policy of both supporting chords
-    /// alongside any decisions consumed during construction.
+    /// alongside any decisions consumed during construction. A refused
+    /// record cannot publish partial location evidence.
     pub(in crate::bezier_offset) fn new_with_location(
         first: BezierAlgebraicChord2,
         second: BezierAlgebraicChord2,
         location: BezierAlgebraicChordPairPointLocation2,
         policy: &CurveContext,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         let policy =
             policy.retained_object_policy_with_dependencies([first.policy(), second.policy()]);
-        Self {
-            data: Arc::new(BezierAlgebraicChordPairPointData2 {
+        Ok(Self {
+            data: storage::share(BezierAlgebraicChordPairPointData2 {
                 first,
                 second,
                 location,
@@ -231,8 +234,8 @@ impl BezierAlgebraicChordPairPoint2 {
                 recursive_point: OnceLock::new(),
                 selected_field_hint: OnceLock::new(),
                 selected_point: OnceLock::new(),
-            }),
-        }
+            })?,
+        })
     }
 
     /// Classifies this exact supporting-line intersection against one finite
@@ -456,7 +459,7 @@ impl BezierAlgebraicChordPairPoint2 {
             second,
             self.data.location,
             policy,
-        )))
+        )?))
     }
 
     /// Transforms both defining supports. A retained similarity, when the
@@ -560,7 +563,7 @@ impl BezierAlgebraicChordPairPoint2 {
             second,
             transform_location(self.data.location),
             policy,
-        )))
+        )?))
     }
 
     /// Find a cardinal support fixing this coordinate. Prefer an
@@ -709,7 +712,7 @@ impl BezierAlgebraicChordPairPoint2 {
             matches!(
                 endpoint,
                 CurvePoint2(CurvePointData2::AlgebraicChordPair(point))
-                    if Arc::ptr_eq(&point.data, &self.data)
+                    if triomphe::Arc::ptr_eq(&point.data, &self.data)
             )
         }) {
             return Ok(Classification::Decided(None));
@@ -949,7 +952,7 @@ impl BezierAlgebraicChordPairPoint2 {
             if matches!(
                 point,
                 CurvePoint2(CurvePointData2::AlgebraicChordPair(pair))
-                    if Arc::ptr_eq(&pair.data, &self.data)
+                    if triomphe::Arc::ptr_eq(&pair.data, &self.data)
             ) {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             }
@@ -1055,7 +1058,8 @@ impl BezierAlgebraicChordPairPoint2 {
     /// determinants twice. Each support first publishes one local line from
     /// its compact anchor/direction frame; only those three lines enter the
     /// shared field, and the dual determinant never materializes Cartesian
-    /// coordinates.
+    /// coordinates. Denying the pair of local lines leaves the cache empty
+    /// for a subsequent attempt and propagates the storage error.
     pub(in crate::bezier_offset) fn flat_recursive_oriented_side_to_chord(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -1087,7 +1091,7 @@ impl BezierAlgebraicChordPairPoint2 {
             ) else {
                 return Ok(None);
             };
-            let lines = Arc::new([first, second]);
+            let lines = storage::share([first, second])?;
             let _ = self.data.recursive_support_lines.set(lines.clone());
             self.data
                 .recursive_support_lines
@@ -4576,7 +4580,7 @@ impl BezierAlgebraicChordParallelPoint2 {
                     point.clone(),
                     transform.clone(),
                     policy,
-                )))
+                )?))
             })
             .transpose()?;
         Ok(Classification::Decided(Self {

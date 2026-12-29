@@ -3335,3 +3335,57 @@ fn chord_displacement_replay_storage() {
         assert!(restored.coincides_with(&expected.into()).unwrap());
     }
 }
+
+/// Deny each allocation while replaying the reflection and axial
+/// crossing. Each failed attempt must leave the same definition usable
+/// for strict reconstruction, export and another replay.
+#[test]
+fn similarity_and_support_intersection_replay_storage() {
+    use hypercurve::{
+        CurveOperation2::{Construction, Evaluation},
+        CurvePointDefinition2 as Definition, ExactCurveError, Point2, Similarity2,
+    };
+    let p = Point2::from_values;
+    let reflection = Definition::Similarity {
+        source: p(7, 11).into(),
+        transform: Similarity2::try_from_real_affine(
+            (-1).into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            0.into(),
+            0.into(),
+        )
+        .unwrap(),
+    };
+    let intersection = Definition::SupportingLineIntersection {
+        first: [p(0, 0).into(), p(2, 0).into()],
+        second: [p(1, -1).into(), p(1, 1).into()],
+    };
+    let reflect_steps = [Construction, Construction];
+    let crossing_steps = [Construction, Evaluation, Evaluation, Evaluation];
+    for (input, expected, steps) in [
+        (reflection, p(-7, 11), reflect_steps.as_slice()),
+        (intersection, p(1, 0), crossing_steps.as_slice()),
+    ] {
+        let expected = expected.into();
+        let warm = input.clone().into_point().unwrap();
+        assert!(warm.coincides_with(&expected).unwrap());
+        for (skip, &operation) in steps.iter().enumerate() {
+            let attempt = input.clone();
+            let result = refuse(None, skip, || attempt.into_point());
+            let Err(ExactCurveError::Blocked(blocker)) = result else {
+                panic!("missing storage blocker at request {skip}")
+            };
+            assert_eq!(blocker.reason(), UncertaintyReason::StorageUnavailable);
+            assert_eq!(blocker.operation(), operation);
+            let retry = input.clone().into_point().unwrap();
+            assert!(retry.coincides_with(&expected).unwrap());
+        }
+        let (result, layout) =
+            test_allocation::try_refuse(None, steps.len(), || input.into_point());
+        assert!(layout.is_none());
+        let restored = result.unwrap().definition().unwrap().into_point().unwrap();
+        assert!(restored.coincides_with(&expected).unwrap());
+    }
+}

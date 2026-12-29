@@ -314,7 +314,8 @@ fn selected_chord_intersection_owner() {
             [Left, Right],
             RealSign::Negative,
             &policy,
-        );
+        )
+        .unwrap();
         let run = || pair.selected_field_values(&policy);
         for attempt in [
             crate::storage::refuse_workspace_for::<Vec<Real>, _>(2, run),

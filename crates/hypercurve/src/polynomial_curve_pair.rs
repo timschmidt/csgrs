@@ -694,16 +694,17 @@ pub(super) fn intersect(
                 .point_at_with_policy(&local_parameter(source, &value, policy)?, policy)?
                 .into_value(),
             (Some(map), None) => point.rational_image(map)?,
-            (None, None) => inverse.as_ref().map_or_else(
-                || point.clone(),
-                |inverse| {
-                    CurvePoint2::from(crate::bezier_offset::BezierSimilarityPoint2::new(
+            (None, None) => match &inverse {
+                Some(inverse) => CurvePoint2::from(
+                    crate::bezier_offset::BezierSimilarityPoint2::new(
                         point.clone(),
                         inverse.clone(),
                         policy,
-                    ))
-                },
-            ),
+                    )
+                    .map_err(invalid)?,
+                ),
+                None => point.clone(),
+            },
         };
         let tangent_cross_sign = forms.cross(&source_point, policy)?.map(|sign| {
             if reflected

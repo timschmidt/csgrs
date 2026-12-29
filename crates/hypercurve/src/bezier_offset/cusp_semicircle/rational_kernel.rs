@@ -3705,7 +3705,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     contact.point.clone(),
                     transform.clone(),
                     policy,
-                ));
+                )?);
                 let cusp_parameter = match &contact.cusp_parameter {
                         BezierAlgebraicCuspSemicircleParameter2::Exact(parameter) => {
                             BezierAlgebraicCuspSemicircleParameter2::Exact(parameter.clone())
