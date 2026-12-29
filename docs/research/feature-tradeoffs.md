@@ -5420,6 +5420,32 @@ to 19,076,594 bytes. Shipped size and a timing bound for deep
 coefficient towers remain unmeasured. Revisit the extra work checks
 when measuring those towers.
 
+### Prepared semicircle rays (29 December 2026)
+
+Keep the [range receipt and fixed endpoint pair](rustdoc-audit.part-6.md#prepared-semicircle-rays-29-december-2026).
+For the mapped quadrant after a concentric offset, refusing the
+former endpoint vector aborted the process. Preparing that same ray
+on x86-64 now requests 336 bytes in two allocations, down from 368
+in three at `b353adbfd`. Both directions and policies retained all
+31 dispatch counts and the rational statistics on a successful
+crossing. Prepared queries now check work and range qualification.
+A failed projection reservation prevents a chord retry.
+
+In three sets of 120, 240 and 480 alternating pairs, median times
+for the six-step extruded L profile in `successive_operations`
+changed by −0.60%, −1.48% and −0.78%. All certified output checks
+and the 3,377,227 bytes in 19,300 allocation calls per chain agreed.
+The separate Bézier region benchmark completed both ways around.
+Its algebraic ray row went from 242.424 to 150.330 µs with concurrent
+builds and from 147.483 to 149.007 µs in the reverse run. Neither
+benchmark isolates the selected semicircle. No speedup is inferred.
+
+GNU text for the two development clients changed by +36 and +60
+bytes respectively. Initialized data decreased by 48 in each.
+The Bézier region executable grew by 776 bytes. Shipped size and
+peak memory remain unmeasured. Revisit when comparing repeated
+prepared rays across mixed boundary families.
+
 ### Winding splits and interrupted scans (29 December 2026)
 
 Keep the [winding fixes](rustdoc-audit.part-6.md#winding-cancellation-and-major-arcs-29-december-2026)

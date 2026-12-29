@@ -326,7 +326,7 @@ fn qualified_tangent_clip() {
     assert_eq!(parameter_map.data.policy, policy);
     let (_, point) = parameter_map.contact_evidence(&contacts[0]);
     assert_eq!(
-        point.same_point(&pt!(0, 1).into(), &policy),
+        qualified_observation(|| point.same_point(&pt!(0, 1).into(), &policy)),
         Classification::Decided(true)
     );
 }

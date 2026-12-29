@@ -1,6 +1,11 @@
-//! Exact minor-arc winding keeps selected point fields and native predicate paths.
+//! Signed crossings on a selected arc of at most a half-turn.
+//!
+//! Callers supply a nonzero direction. Its left normal defines the
+//! transverse coordinate. A prepared range carries its own qualification
+//! across observations, including when its points simplify to constants.
 
 use super::*;
+use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
 
 impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
     /// Signs the projections of both endpoint displacements from a selected Bézier point onto the supplied side vector.
@@ -69,6 +74,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
         side_y: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<[RealSign; 2]>> {
+        decided!(policy.admit_retained_policy(self.policy)?, Ok);
         let mut signs = [RealSign::Zero; 2];
         for (index, endpoint) in [&self.start, &self.end].into_iter().enumerate() {
             signs[index] = decided!(
@@ -76,7 +82,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
                 Ok
             );
         }
-        Ok(Classification::Decided(signs))
+        Ok(decided_after_work(signs))
     }
 
     /// Requires a zero circle residual and membership in the closed half-plane selected by the oriented chord of the minor arc.
@@ -85,29 +91,35 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
+        decided!(policy.admit_retained_policy(self.policy)?, Ok);
         let start = &self.start;
         let end = &self.end;
         let center = &self.center;
         match point_circle_residual(center, point, &self.radius_squared, policy)? {
             Classification::Decided(RealSign::Positive | RealSign::Negative) => {
-                return Ok(Classification::Decided(false));
+                return Ok(decided_after_work(false));
             }
             Classification::Decided(RealSign::Zero) => {}
             Classification::Uncertain(reason) => {
                 return Ok(Classification::Uncertain(reason));
             }
         }
-        Ok(point_oriented_side(start, end, point, policy)?.map(|side| {
-            if self.clockwise {
-                side != crate::classify::LineSide::Right
-            } else {
-                side != crate::classify::LineSide::Left
-            }
-        }))
+        Ok(
+            classification_after_work(point_oriented_side(start, end, point, policy)?).map(
+                |side| {
+                    if self.clockwise {
+                        side != crate::classify::LineSide::Right
+                    } else {
+                        side != crate::classify::LineSide::Left
+                    }
+                },
+            ),
+        )
     }
 
     /// Omits this finite arc's transverse contact at an algebraic side-ray
     /// origin while preserving any second forward circle contact.
+    /// Return `None` off the finite arc and boundary uncertainty for a tangent.
     pub(crate) fn forward_ray_winding_delta_skipping_incident_origin_for_point(
         &self,
         point: &CurvePoint2,
@@ -148,7 +160,9 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
     }
 
     /// Projects endpoints into the directed ray frame and uses the half-open minor-arc crossing rule.
-    /// A certified origin on the supporting circle takes the exterior-limit branch.
+    /// Set `point_on_supporting_circle` only with certified incidence.
+    /// This skips the residual and takes the exterior limit. An unknown
+    /// projection or a resource refusal blocks the crossing count.
     pub(crate) fn forward_ray_winding_delta_for_point(
         &self,
         point: &CurvePoint2,
@@ -157,6 +171,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
         point_on_supporting_circle: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<i32>> {
+        decided!(policy.admit_retained_policy(self.policy)?, Ok);
         let start = &self.start;
         let end = &self.end;
         let side_x = -direction_y.clone();
@@ -194,7 +209,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
         );
         let (lower, upper, delta) = match decision {
             crate::contour::MinorArcWindingDecision::Delta(delta) => {
-                return Ok(Classification::Decided(delta));
+                return Ok(decided_after_work(delta));
             }
             crate::contour::MinorArcWindingDecision::PointBetweenStartAndEnd(delta) => {
                 (start, end, delta)
@@ -205,10 +220,10 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
         };
         let lower_x = decided!(order(lower, point, direction_x, direction_y)?, Ok);
         if lower_x != std::cmp::Ordering::Less {
-            return Ok(Classification::Decided(0));
+            return Ok(decided_after_work(0));
         }
         let upper_x = decided!(order(upper, point, direction_x, direction_y)?, Ok);
-        Ok(Classification::Decided(
+        Ok(decided_after_work(
             if upper_x == std::cmp::Ordering::Greater {
                 delta
             } else {
@@ -218,7 +233,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
     }
 }
 
-/// Orders the two projections onto (a,b). Native Bézier pairs use their parameter fields. Other pairs try a common field before the retained chord fallback.
+/// Orders the two projections onto (a,b). Native Bézier pairs use their parameter fields. Other pairs try a common field first. Only a geometric decline permits the retained chord fallback.
 fn point_linear_order(
     first: &CurvePoint2,
     second: &CurvePoint2,
@@ -233,14 +248,12 @@ fn point_linear_order(
         let second = decided!(second.predicate_evaluator(policy)?, Ok);
         return algebraic_point_linear_order(&first, &second, a, b, policy);
     }
-    match common_point_linear_order(first, second, a, b, policy)? {
-        decided @ Classification::Decided(_) => Ok(decided),
-        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => Ok(
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted),
-        ),
-        Classification::Uncertain(_) => {
-            algebraic_chord_points_linear_order(first, second, a, b, policy)
-        }
+    match decided!(
+        optional_predicate(common_point_linear_order(first, second, a, b, policy)?),
+        Ok
+    ) {
+        Some(order) => Ok(Classification::Decided(order)),
+        None => algebraic_chord_points_linear_order(first, second, a, b, policy),
     }
 }
 /// Converts projection order to the sign of the first projection minus the second.
@@ -294,40 +307,4 @@ fn point_circle_residual(
         return algebraic_point_circle_residual_sign(&center, &point, radius_squared, policy);
     }
     common_point_circle_residual_sign(point, center, radius_squared, policy)
-}
-
-impl BezierAlgebraicCuspSemicircleFragment2 {
-    /// Prepares the current fragment’s center, transported endpoints, squared radius and traversal for point and ray tests. Missing endpoint evidence blocks the construction.
-    pub(super) fn point_evidence_ray_evaluator(
-        &self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleAlgebraicRay2>> {
-        self.validate_policy(policy)?;
-        let center = decided!(self.semicircle().center_point_evidence(policy)?, Ok);
-        let mut endpoints = Vec::with_capacity(2);
-        // The fragment owns concentric transport of mapped cuts as well as
-        // traversal. A source-circle parameter alone does not describe the
-        // endpoint of a later normal offset.
-        for start_endpoint in [true, false] {
-            match self.endpoint_point_evidence(start_endpoint, policy)? {
-                Classification::Decided(Some(point)) => endpoints.push(point),
-                Classification::Decided(None) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                }
-                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-            }
-        }
-        let end = endpoints.pop().expect("two endpoints");
-        let start = endpoints.pop().expect("two endpoints");
-        Ok(Classification::Decided(
-            BezierAlgebraicCuspSemicircleAlgebraicRay2 {
-                start,
-                end,
-                center,
-                radius_squared: self.semicircle().radial_distance()
-                    * self.semicircle().radial_distance(),
-                clockwise: self.semicircle().is_clockwise() ^ self.is_reversed(),
-            },
-        ))
-    }
 }

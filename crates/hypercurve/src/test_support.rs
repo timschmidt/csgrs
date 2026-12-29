@@ -191,6 +191,18 @@ pub(crate) fn after_denial(check: impl FnOnce()) {
     assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
 }
 
+/// Observe one use of qualified geometry, including a blocked decision.
+/// End the observation before constructing independent test inputs on
+/// the same thread. The caller checks the returned value or error.
+#[track_caller]
+pub(crate) fn qualified_observation<T>(query: impl FnOnce() -> T) -> T {
+    use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
+
+    let outcome = evaluate_under(PredicatePolicy::APPROXIMATE_512, query);
+    assert_eq!(outcome.certainty(), CurveCertainty::Approximate512Consumed);
+    outcome.into_unverified()
+}
+
 /// Require a qualified decision before and after denied work and a
 /// forced strict pass. The strict pass must decline the dependency.
 /// Return the retry value for comparison with the geometric oracle.
@@ -199,13 +211,8 @@ pub(crate) fn qualified_replay<T>(
     query: impl Fn() -> crate::CurveResult<crate::Classification<T>>,
 ) -> T {
     use crate::{Classification, CurveContext, UncertaintyReason};
-    use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
 
-    let run = || {
-        let outcome = evaluate_under(PredicatePolicy::APPROXIMATE_512, &query);
-        assert_eq!(outcome.certainty(), CurveCertainty::Approximate512Consumed);
-        decided_ok(outcome.into_unverified())
-    };
+    let run = || decided_ok(qualified_observation(&query));
     run();
     after_denial(|| {
         assert!(matches!(

@@ -99,7 +99,9 @@ fn qualified_half() -> (
     BezierRepresentedSelectedRadialCircleFrame2,
 ) {
     let circle = cusp_center::qualified_center_circle();
-    let frame = decided_ok(circle.represented_circle_frame(&CurveContext::APPROXIMATE_512));
+    let frame = qualified_observation(|| {
+        decided_ok(circle.represented_circle_frame(&CurveContext::APPROXIMATE_512))
+    });
     (circle, frame)
 }
 
@@ -422,7 +424,9 @@ fn selected_visit() {
     .unwrap();
     assert_eq!(cuts.len(), 1);
     let beta = r!(1 / 2).sqrt().unwrap().sqrt().unwrap();
-    assert!(decided_ok(cuts[0].same_value(&beta.into(), &policy)));
+    assert!(qualified_observation(|| decided_ok(
+        cuts[0].same_value(&beta.into(), &policy)
+    )));
 }
 
 /// The diagonal u=v projects the positive fourth root to itself. The

@@ -66219,6 +66219,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Antipodal splits, storage refusals and cancelled scans](rustdoc-audit.part-6.md#winding-cancellation-and-major-arcs-29-december-2026)
 
+## Prepared semicircle rays (29 December 2026)
+
+[Selected range replay, storage and WASI test isolation](rustdoc-audit.part-6.md#prepared-semicircle-rays-29-december-2026)
+
 ## Next work
 
 The pre-release API rule applies throughout the stack. The
@@ -66959,11 +66963,11 @@ runtime draw and export errors and deferred paint resource lifetimes.
 
 Follow [analytic parallel crossings](#analytic-parallel-crossings-28-december-2026)
 into the temporary real polynomials used before signed branch selection.
-Follow [winding and arc results](#winding-cancellation-and-major-arcs-29-december-2026)
-into long arc splits in retained, generated and transformed paths.
-Check whether other consumers feed a representative point into a
-half-turn predicate. Revisit short unscoped batches against both
-measured versions. Preserve the cancellation and storage witnesses.
+Follow [prepared semicircle rays](#prepared-semicircle-rays-29-december-2026)
+into the common projection polynomial grids and the selected
+ray consumers of transformed and reconstructed boundaries.
+Revisit short unscoped batches against both [measured versions](#winding-cancellation-and-major-arcs-29-december-2026).
+Preserve the cancellation and storage witnesses.
 Check the cost of the original curve and parameter clones in
 `retained_algebraic_derivative_source`, native point construction
 and `negated_retained_expression` separately.

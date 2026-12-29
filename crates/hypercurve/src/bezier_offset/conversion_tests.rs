@@ -63511,8 +63511,14 @@ fn qualified_chord_displacement_retains_direction_dependency() {
 /// traversal and the signed displacement together and retain the endpoint evidence.
 #[test]
 fn mapped_circle_cut_ray_retains_concentric_offsets_and_reversal() {
+    check_mapped_circle_cut_ray(CurveContext::STRICT);
+    qualified_observation(|| check_mapped_circle_cut_ray(CurveContext::APPROXIMATE_512));
+}
+
+/// The incident point stores the supplied policy. Check the endpoint
+/// transport, allocation count and signed crossing in that observation.
+fn check_mapped_circle_cut_ray(policy: CurveContext) {
     use crate::tests::decided;
-    let policy = CurveContext::STRICT;
     let origin = CurvePoint2::from(pt!(0, 0));
     let anchor =
         decided(BezierAlgebraicChord2::try_new(origin.clone(), pt!(1, 0).into(), &policy).unwrap());
@@ -63566,6 +63572,29 @@ fn mapped_circle_cut_ray_retains_concentric_offsets_and_reversal() {
             BezierAlgebraicCuspSemicircleParameter2::Mapped(_)
         ));
         let ray = decided(grown.algebraic_ray_evaluator(&policy).unwrap());
+        // Replaying the mapped cut needs exactly two endpoint slots.
+        // The evaluator owns them directly, including after reversal.
+        let prepare = || decided(grown.algebraic_ray_evaluator(&policy).unwrap());
+        assert_eq!(
+            matching_rows::<CurvePoint2>(2, || {
+                let _ = prepare();
+            }),
+            0
+        );
+        let origin = pt!(-3, 1).into();
+        let crossing = crate::test_support::check_rational_dispatch((0, 62), || {
+            prepare().forward_ray_winding_delta_for_point(
+                &origin,
+                &Real::one(),
+                &Real::zero(),
+                false,
+                &policy,
+            )
+        });
+        assert_eq!(
+            crossing.unwrap(),
+            Classification::Decided(if reverse { 1 } else { -1 })
+        );
         let endpoints = if reverse {
             [(2, 0), (0, 2)]
         } else {
@@ -63727,7 +63756,7 @@ mod parallel_point;
 /// Direct replay of isolated circle pairs under new proof and work scopes.
 mod pair_contact_replay;
 
-use crate::test_support::qualified_replay;
+use crate::test_support::{qualified_observation, qualified_replay};
 
 /// Direct circle–chord map replay across observations and work scopes.
 mod chord_contact_replay;
@@ -63764,6 +63793,9 @@ mod procedural_replay;
 
 /// Finite chord winding, traversal receipts and omitted origin contacts.
 mod winding_replay;
+
+/// Prepared semicircle crossings and the policy of the selected range.
+mod arc_ray_replay;
 
 /// Replay of the supporting-circle predicate across retained point families.
 mod circle_residual;

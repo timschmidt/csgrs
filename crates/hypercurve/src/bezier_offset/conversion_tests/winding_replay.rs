@@ -202,14 +202,14 @@ fn incident_origin() {
         Some(0)
     );
     assert_eq!(
-        chord
+        qualified_observation(|| chord
             .algebraic_forward_ray_winding_delta_skipping_incident_origin(
                 &query,
                 &Real::one(),
                 &Real::zero(),
                 &policy
-            )
-            .unwrap(),
+            ))
+        .unwrap(),
         Classification::Uncertain(UncertaintyReason::Boundary)
     );
 }

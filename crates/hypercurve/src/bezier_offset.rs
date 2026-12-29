@@ -6975,6 +6975,9 @@ fn cloned_once_lock<T: Clone>(source: &OnceLock<T>) -> OnceLock<T> {
 /// Endpoints and center carry the point evidence needed by the native or common-field predicates.
 #[derive(Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleAlgebraicRay2 {
+    /// The selected range and its preparation can require approximate
+    /// permission even when every stored coordinate is exact.
+    policy: CurveContext,
     /// First endpoint in fragment traversal order.
     start: CurvePoint2,
     /// Last endpoint in fragment traversal order.
@@ -15246,20 +15249,13 @@ fn validate_winding_direction(
 }
 
 impl BezierAlgebraicChordAlgebraicRay2 {
-    /// Admit the retained traversal before borrowing even a constant image.
-    fn admit(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
-        policy.validate_retained_policy(self.policy)?;
-        decided!(crate::policy::decided_after_work(()), Ok);
-        Ok(policy.consume_retained_policy(self.policy))
-    }
-
     /// Embed represented coordinates as constants over the selected start parameter.
     fn exact_point_image(
         &self,
         point: &Point2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierAlgebraicPointImage2>> {
-        decided!(self.admit(policy)?, Ok);
+        decided!(policy.admit_retained_policy(self.policy)?, Ok);
         let parameter = decided!(algebraic_chord_image_parameter(&self.start, policy)?, Ok);
         Ok(Classification::Decided(algebraic_constant_point_image(
             point, &parameter, policy,
@@ -15271,7 +15267,7 @@ impl BezierAlgebraicChordAlgebraicRay2 {
         &'a self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<[RationalBezierAlgebraicPointPredicate2<'a>; 2]>> {
-        decided!(self.admit(policy)?, Ok);
+        decided!(policy.admit_retained_policy(self.policy)?, Ok);
         let start = decided!(self.start.predicate_evaluator(policy)?, Ok);
         let end = decided!(self.end.predicate_evaluator(policy)?, Ok);
         Ok(Classification::Decided([start, end]))

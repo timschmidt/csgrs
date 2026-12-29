@@ -790,6 +790,18 @@ impl CurveContext {
         Classification::Decided(())
     }
 
+    /// Reject an incompatible caller before checking the shared work scope.
+    /// If work remains, replay the stored qualification in this observation.
+    /// A forced strict pass can still decline an otherwise compatible request.
+    pub(crate) fn admit_retained_policy(
+        &self,
+        retained: Self,
+    ) -> crate::CurveResult<Classification<()>> {
+        self.validate_retained_policy(retained)?;
+        decided!(decided_after_work(()), Ok);
+        Ok(self.consume_retained_policy(retained))
+    }
+
     /// Validates replay admissibility without treating a policy mismatch as
     /// malformed geometry. The consumer still owns certainty observation for
     /// the retained decisions it actually uses.

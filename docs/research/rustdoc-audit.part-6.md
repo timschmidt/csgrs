@@ -1844,3 +1844,95 @@ failures and five passes) agree. No new upstream finding or C++ run.
 Local evidence branch `rustdoc-winding-index-20261229` at
 `c0e2b0b6b132e39d6f9bdbcd9016abad24504710` retains `docs/evidence/2026-12-29-winding-index`
 (186 files, 1,112,344 bytes, digest `f6e73eb4c976028b86e62cfaecf9ac5504f66255a1f7792949df4d8ba4acf4f5`).
+
+## Prepared semicircle rays (29 December 2026)
+
+Reproduced on `b353adbfd5b4fbb65f8bd1c020f0bf1580b25fa6`.
+Hypercurve owns the selected arc, proof replay and winding
+dispatch under P4, P6, P8–P11, P14, P18–P20 and P37. These
+evaluators serve retained region point location and side queries.
+The changes are internal. There is no caller migration.
+
+### Range qualification and endpoint storage
+
+The selected range can depend on a qualified decision even with
+exact endpoints and center. Previously an evaluator prepared from
+such a range admitted a strict query and could report certified
+endpoint signs or winding in another observation. The prepared
+ray now carries the qualification. Both preparation and use check
+compatibility, work and terminal permission. Chords use the same
+admission helper. A strict caller receives the incompatible-policy
+error. A forced strict pass inside an approximate request declines
+the qualified dependency.
+
+The rational chart starts at (1,0) on the upper unit semicircle.
+An upward ray from the center has winding +1. From (0,1) in
+direction (3,−1), omitting the origin leaves the second crossing
+at (3/5,4/5). A clockwise right semicircle based on a chord normal
+has winding −1 for an eastward ray from the center. Reversal
+negates these crossings. The constructors restrict both families
+to a subrange of one half-turn. Neither of these consumers splits
+a major arc at a representative point.
+
+Refusing the first one-element real projection row on the upper
+semicircle used to return both signs by falling through to the
+chord comparison. It now returns `StorageUnavailable`. Both
+policies retry to the exact pair (+,−). Separately, refusal of the
+32-byte vector used for two transported endpoints aborted a
+child process with status 134. Preparation now returns the two
+points directly. Center and endpoint predicate order is unchanged
+on each path. The [measurements](feature-tradeoffs.md#prepared-semicircle-rays-29-december-2026)
+include traces under both policies and both traversal directions.
+
+### Review and checks
+
+Read all of
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/point_ray.rs`
+and
+`crates/hypercurve/src/bezier_offset/conversion_tests/arc_ray_replay.rs`.
+Reviewed the affected ranges of the parent type, fragment
+construction and winding, policy, test helpers, adjacent replay
+fixtures and region consumers. Other files remain partial.
+Checked the private field and eight evaluator methods in both HTML
+builds, the field and function descriptions in the inventories,
+and the six regression cases in both expanded test lists.
+
+The six final tests fail on the parent. Native runs passed 139
+default and 140 all-feature cases. WASI originally exposed
+unscoped terminal consumption in ten sequences. An independent
+normal witness disappeared and exact rectangle queries inherited
+a qualification. Raw kernels retain decisions for dependent
+construction on the same thread. The tests now observe and check
+each qualified call in its own operation. All ten pairs passed
+separately, and the full set of 140 passed in a single WASI
+process. No production observation was reset to clear a test.
+
+Both native configurations also passed seven circle composition
+and nine chord tests. The optimized all-feature run passed all
+22 including the six regressions. Seven release integration targets
+passed 89 default and 112 all-feature cases. Five downstream
+modeling cases covered SVG replay and storage propagation.
+Formatting, all-target all-feature Hypercurve Clippy with warnings
+denied and 21 doctests in each configuration passed. Full CI was
+waived.
+
+All 1,274 block-local declarations had literal prose. Among
+104,605 parsed declarations, 102,780 had literal prose, 1,822
+used module documentation and three included READMEs.
+Expanded membership matched 3,544 default and 3,649 all-feature
+tests. Private and public links and generated method pages passed
+in both modes. With hidden items included, raw Rustdoc still
+omits prose for 40 default, 40 dispatch-only and 45 all-feature
+compiler-generated equality checks. Verified each annotated
+companion entry. These inventories do not establish a full
+semantic review. Refreshed interval locations and retained all
+3,526 historical and external rows.
+
+Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived C++ results at `e9b4e4af`. All 20 serial IDs,
+40 failures, four controls and the separate R7 results (three
+failures and five passes) agree. No new CORE finding or C++ run.
+
+Local evidence branch `rustdoc-arc-rays-20261229` at
+`f84be7207f738827771fc28bac0cf90fbc0de86f` retains `docs/evidence/2026-12-29-arc-rays`
+(157 files, 676,906 bytes, digest `7c302b525dabac8d74e400d4bceea23bb71a7fe90cbf6f9501f7280d340c6195`).

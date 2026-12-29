@@ -2993,21 +2993,59 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         self.data.semicircle.point_at(&parameter, &self.data.policy)
     }
 
-    /// Prepares one exact minor-arc evaluator for an algebraic query ray.
-    ///
+    /// Prepare a directed subarc of the unit chart for exact ray queries.
+    /// Retain the range qualification through field changes and reversal.
+    /// Missing point evidence blocks preparation, including on a mapped cut.
+    pub(crate) fn algebraic_ray_evaluator(
+        &self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleAlgebraicRay2>> {
+        decided!(policy.admit_retained_policy(self.data.policy)?, Ok);
+        let circle = self.semicircle();
+        let ([start, end], center) = if circle.data.frame.rational().is_some() {
+            let endpoints = decided!(self.rational_ray_endpoints(policy)?, Ok);
+            (endpoints, circle.center_point_image(policy)?.into())
+        } else {
+            let center = decided!(circle.center_point_evidence(policy)?, Ok);
+            (decided!(self.ray_endpoints(policy)?, Ok), center)
+        };
+        Ok(decided_after_work(
+            BezierAlgebraicCuspSemicircleAlgebraicRay2 {
+                start,
+                end,
+                center,
+                radius_squared: circle.radial_distance() * circle.radial_distance(),
+                clockwise: circle.is_clockwise() ^ self.is_reversed(),
+                policy: policy.retained_object_policy_with_dependencies([self.data.policy]),
+            },
+        ))
+    }
+
+    /// Recover both ends in traversal order. The fragment transports a
+    /// mapped cut onto the current concentric offset before exposing it.
+    fn ray_endpoints(
+        &self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<[CurvePoint2; 2]>> {
+        let Some(start) = decided!(self.endpoint_point_evidence(true, policy)?, Ok) else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        };
+        let Some(end) = decided!(self.endpoint_point_evidence(false, policy)?, Ok) else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        };
+        Ok(decided_after_work([start, end]))
+    }
+
+    /// Prepare the two endpoint images of a rational frame in traversal order.
     /// Exact `Real` subrange cuts preserve a single cusp field. A mapped cut
     /// enters the same fast path when its correspondence proves a rational
     /// value, or when its geometric point has one selected carrier field and
     /// the companion endpoint is exactly rational. Genuinely distinct endpoint
     /// fields retain separate images for the cold multi-field chord predicate.
-    pub(crate) fn algebraic_ray_evaluator(
+    fn rational_ray_endpoints(
         &self,
         policy: &CurveContext,
-    ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleAlgebraicRay2>> {
-        self.validate_policy(policy)?;
-        let Some(_) = self.data.semicircle.data.frame.rational() else {
-            return self.point_evidence_ray_evaluator(policy);
-        };
+    ) -> CurveResult<Classification<[CurvePoint2; 2]>> {
         let mut start = match self
             .data
             .start
@@ -3064,16 +3102,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         } else {
             (start, end)
         };
-        Ok(Classification::Decided(
-            BezierAlgebraicCuspSemicircleAlgebraicRay2 {
-                start: start.into(),
-                end: end.into(),
-                center: self.data.semicircle.center_point_image(policy)?.into(),
-                radius_squared: self.data.semicircle.radial_distance()
-                    * self.data.semicircle.radial_distance(),
-                clockwise: self.data.semicircle.is_clockwise() ^ self.data.reversed,
-            },
-        ))
+        Ok(decided_after_work([start.into(), end.into()]))
     }
 
     /// Enclose the entire supporting semicircle under the retained policy. The box
@@ -4963,24 +4992,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             }
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
-        let start = match self.endpoint_point_evidence(true, policy)? {
-            Classification::Decided(Some(point)) => point,
-            Classification::Decided(None) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
-        let end = match self.endpoint_point_evidence(false, policy)? {
-            Classification::Decided(Some(point)) => point,
-            Classification::Decided(None) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
+        let [start, end] = decided!(self.ray_endpoints(policy)?, Ok);
         let center = decided!(self.data.semicircle.center_point_evidence(policy)?, Ok);
         let residual = decided!(
             self.data
