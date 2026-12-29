@@ -4869,7 +4869,7 @@ mod point_locations {
             .unwrap();
             let mut checked = 0;
             for boundary in offset.value.boundary_loops() {
-                for curve in boundary.curves() {
+                for curve in boundary.curves().unwrap() {
                     let start = curve.start();
                     if start.coordinates().is_none() {
                         continue;

@@ -29,6 +29,43 @@ fn materialized_cap(
     CurveRegionBoundaryLoop2::try_new_from_certified_connected_chain(fragments, None, ctx).unwrap()
 }
 
+/// A refused row or shared slice must leave the boundary cold. Retry the
+/// same loop and check that a warm cache still observes the work budget.
+#[test]
+fn boundary_curve_view_owner_retry() {
+    use crate::storage::{interrupt_owner, refuse_workspace_for};
+    use crate::test_support::assert_storage_blocker;
+    for ctx in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let boundary = materialized_cap(&ctx, crate::test_support::weighted_cubic(), pt!(2, 0));
+        let view = || boundary.curves();
+        let denied = || {
+            after_denial(|| {
+                assert!(
+                    matches!(view(),Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::BudgetExhausted)
+                )
+            })
+        };
+        denied();
+        assert_storage_blocker(
+            refuse_workspace_for::<Curve2, _>(2, view),
+            CurveOperation2::Evaluation,
+        );
+        assert_storage_blocker(
+            interrupt_owner::<[Curve2], _>(0, None, view),
+            CurveOperation2::Evaluation,
+        );
+        assert!(boundary.curves.get().is_none());
+        let curves = view().unwrap();
+        assert_eq!(curves.len(), 2);
+        assert_eq!(curves[0].family(), crate::CurveFamily2::RationalBezier);
+        assert_eq!(curves[1].family(), crate::CurveFamily2::QuadraticBezier);
+        assert_eq!(curves[0].start(), curves[1].end());
+        assert_eq!(curves[0].end(), curves[1].start());
+        denied();
+        assert!(std::ptr::eq(curves, view().unwrap()));
+    }
+}
+
 /// A refused power basis on the first retained fragment must not select
 /// the straight return edge. Check the full arc at t = 1/2 and the
 /// admitted half arc at t = 1/4. At t = 1/4 the weighted Bernstein coefficients
@@ -313,5 +350,34 @@ fn ownership_bound_refusal() {
             );
         });
         assert!(decided_ok(outside()));
+    }
+}
+
+/// Project (2t², 4t²) at the positive root of 2t² − 1. A refused
+/// coefficient copy must leave the image retryable and distinguish storage
+/// failure from a missing boundary witness.
+#[test]
+fn retained_endpoint_image_storage_retry() {
+    let source = BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+        pt!(0, 0),
+        pt!(0, 0),
+        pt!(2, 4),
+    ));
+    for ctx in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = crate::test_support::sqrt_half_parameter();
+        let image = crate::BezierAlgebraicEndpointImage2::from_source_curve_first_order(
+            &source, &root, &ctx,
+        );
+        let parameter = BezierParameter2::Algebraic(root);
+        let query = || retained_bezier_endpoint_point(&parameter, Some(&image), &source, &ctx);
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Real, _>(3, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(query(), Classification::Decided(pt!(1, 2)));
+        assert_eq!(
+            retained_bezier_endpoint_point(&parameter, None, &source, &ctx),
+            Classification::Uncertain(UncertaintyReason::Boundary)
+        );
     }
 }

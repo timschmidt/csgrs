@@ -1215,7 +1215,7 @@ mod tests {
                                 .all(|image| image.is_lazy_first_order())
                         );
                     }
-                    let curve = Curve2::from_retained_fragment(fragment);
+                    let curve = Curve2::from_retained_fragment(fragment).unwrap();
                     assert_eq!(curve.parameter_domain(), &range);
                     let midpoint = if range
                         .start()

@@ -412,7 +412,7 @@ pub fn parallel_extrusion_point_queries() {
 /// Exercise the three path extrusion constructors and the planar face constructor in both traversals.
 pub fn authored_parallel_paths_share_admission() {
     let region = original_parallel_cap();
-    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().to_vec()).unwrap();
+    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().unwrap().to_vec()).unwrap();
     for path in [path.clone(), path.reversed().unwrap()] {
         for bodies in [
             builder::extrude_path(&path, 0.into(), 3.into()).unwrap(),
@@ -631,6 +631,7 @@ pub fn parallel_caps_keep_holes_and_components() {
     let outer = CurvePath2::try_new(
         original_parallel_cap().boundary_loops()[0]
             .curves()
+            .unwrap()
             .to_vec(),
     )
     .unwrap();

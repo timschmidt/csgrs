@@ -505,7 +505,7 @@ fn retained_fragment_escape(
     search: &mut EscapeSearch<'_>,
 ) -> crate::CurveResult<Option<CurveBoxEscape2>> {
     if test_endpoints {
-        let curve = Curve2::from_retained_fragment(fragment.clone());
+        let curve = Curve2::from_borrowed_fragment(fragment)?;
         for endpoint in [curve.start(), curve.end()] {
             if let Some(escape) = search.test_endpoint(endpoint, open)? {
                 return Ok(Some(escape));

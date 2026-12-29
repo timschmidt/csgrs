@@ -1166,7 +1166,7 @@ pub fn polynomial_pair_sections_and_region_admission() {
         hypercurve::CurveRegion2::try_from_boundary_paths(&[path], hypercurve::FillRule::NonZero)
             .unwrap();
     assert_eq!(region.boundary_loops().len(), 1);
-    assert_eq!(region.boundary_loops()[0].curves().len(), 3);
+    assert_eq!(region.boundary_loops()[0].curves().unwrap().len(), 3);
     assert_eq!(
         region
             .classify_point(&Point2::new(q(1, 8), Real::zero()).into())

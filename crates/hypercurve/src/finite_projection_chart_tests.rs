@@ -137,8 +137,10 @@ fn retained_fragment_refusal() {
         assert!(curves[0].end().coincides_with(&join).unwrap());
         assert!(curves[1].start().coincides_with(&join).unwrap());
         assert!(curves[1].end().coincides_with(&curves[0].start()).unwrap());
-        let public =
-            CurvePath2::try_new(vec![Curve2::from_retained_fragment(fragment.clone())]).unwrap();
+        let public = CurvePath2::try_new(vec![
+            Curve2::from_retained_fragment(fragment.clone()).unwrap(),
+        ])
+        .unwrap();
         crate::evaluate_under(ctx.predicate_policy(), || {
             let query = || public.project_to_finite_polyline(&opts);
             assert_eq!(

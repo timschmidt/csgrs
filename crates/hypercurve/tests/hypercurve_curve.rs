@@ -1966,7 +1966,7 @@ fn retained_circular_conic_pairs_extend_on_native_supports() {
                 })
                 .unwrap()
                 .into_value();
-                let fragments = region.boundary_loops()[0].curves();
+                let fragments = region.boundary_loops()[0].curves().unwrap();
                 let corner = (0..fragments.len())
                     .find(|index| {
                         let is_rational_arc = |curve: &Curve2| {

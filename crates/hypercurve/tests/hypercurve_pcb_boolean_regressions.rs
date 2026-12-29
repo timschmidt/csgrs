@@ -244,6 +244,7 @@ fn pcb_process_image_hole_ownership_culls_sparse_materials() {
     let bounds = |boundary: &hypercurve::CurveRegionBoundaryLoop2| {
         let vertices = boundary
             .curves()
+            .unwrap()
             .iter()
             .map(|edge| {
                 edge.start()

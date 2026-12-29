@@ -319,7 +319,7 @@ pub(super) fn intersect(
             policy,
         ))?;
         let candidates = decided(polynomial.isolate_interval_roots(lower, upper, policy))?;
-        let fragment = span.curve();
+        let fragment = span.curve(CurveOperation2::Intersection)?;
         for candidate in candidates {
             let parameter = CurveParameter2::from(candidate.clone());
             if !decided(

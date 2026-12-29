@@ -45,16 +45,21 @@ pub(crate) struct CurveSourceSpan2 {
 
 impl CurveSourceSpan2 {
     /// Rebuild the curve with native lineage or its retained fragment evidence.
-    pub(crate) fn curve(&self) -> Curve2 {
+    /// Attribute a refused curve owner to the consuming operation and span.
+    pub(crate) fn curve(&self, operation: CurveOperation2) -> ExactCurveResult<Curve2> {
         match (&self.fragment, &self.native_lineage) {
             (BezierSplitFragment2::Materialized { curve, .. }, Some(lineage)) => {
-                Curve2::from_geometry_with_lineage(
-                    CurveGeometry2::from_bezier(curve.clone()),
-                    lineage.clone(),
-                )
+                let data = CurveData2::new(
+                    CurveCarrier2::Native(CurveGeometry2::from_bezier(curve.clone())),
+                    Some(lineage.clone()),
+                );
+                crate::storage::share(data).map(|data| Curve2 { data })
             }
-            _ => Curve2::from_retained_fragment(self.fragment.clone()),
+            _ => Curve2::from_borrowed_fragment(&self.fragment),
         }
+        .map_err(|cause| {
+            ExactCurveError::invalid(operation, Curve2::retained_family(&self.fragment), cause)
+        })
     }
 
     /// Certifies a collapsed support once for the caller's prepared traversal.
@@ -85,7 +90,7 @@ impl CurveSourceSpan2 {
                     // A continuous image whose two endpoints are certified
                     // distinct is not one point; coincident or undecided
                     // endpoints never establish a point image.
-                    let curve = self.curve();
+                    let curve = self.curve(CurveOperation2::Subdivision)?;
                     match policy
                         .strict_predicate_pass(|| curve.start().same_point(&curve.end(), policy))
                     {
@@ -113,7 +118,7 @@ impl CurveSourceSpan2 {
                 }
             }
             CurveSupport2::Parallel(parallel) => {
-                let curve = self.curve();
+                let curve = self.curve(CurveOperation2::Subdivision)?;
                 // Endpoint separation is only a nonconstancy certificate;
                 // coincidence never establishes a point image.
                 if policy.strict_predicate_pass(|| curve.start().same_point(&curve.end(), policy))
@@ -348,7 +353,7 @@ impl Curve2 {
             };
             support
                 .restrict_certified(range, endpoints, reversed, attempt)
-                .map(Self::from_retained_fragment)
+                .and_then(Self::from_retained_fragment)
                 .map_err(invalid)
         })
     }
@@ -591,7 +596,7 @@ impl Curve2 {
                 fragment.source_is_reversed(),
                 policy,
             )
-            .map(Self::from_retained_fragment)
+            .and_then(Self::from_retained_fragment)
             .map_err(|cause| subdivision_error(family, cause))
     }
 

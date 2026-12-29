@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained curve owners (29 December 2026)
+
+Keep the [shared fragment and endpoint slots](rustdoc-audit.md#retained-curve-owners-29-december-2026).
+On `d6a2c6447` refusing any of three allocations aborted both
+line construction and reversal. A checked shared carrier now holds
+both strict projection slots. The endpoint tag fits in one word.
+The original point type remains 16 bytes on x86-64. A detached
+endpoint keeps the fragment and both slots alive.
+
+The table gives allocation requests, bytes requested and peak live
+byte increase for 128 debug iterations through drop. Both predicate
+policies gave the same counts. The first two cases construct a
+curve without reading either endpoint. The chains reverse it twice
+and check the endpoint images.
+
+| Case | Requests | Bytes | Peak bytes |
+| --- | ---: | ---: | ---: |
+| Line | 512 → 384 | 130,048 → 128,000 | 1,016 → 1,000 |
+| Zero parallel of (2t, t²) | 384 → 256 | 119,808 → 117,760 | 936 → 920 |
+| Line chain | 1,536 → 1,152 | 390,144 → 384,000 | 3,048 → 3,000 |
+| Parallel chain | 88,832 → 87,680 | 10,823,680 → 10,774,528 | 11,688 → 11,304 |
+
+Separate endpoint owners increased the unused parallel by two
+requests and 72 bytes per curve. An inline Boolean widened
+point storage and raised the line peak to 1,032 bytes. Both
+experiments were discarded. Recheck retention when one endpoint
+outlives the other, particularly for long-lived selected contacts.
+The allocation windows cover the indicated inputs through drop.
+They establish no timing, stack or shipped binary size bound.
+
 ### Rational midpoint complement (29 December 2026)
 
 Keep [exact half reuse](rustdoc-audit.md#rational-midpoint-complement-29-december-2026).

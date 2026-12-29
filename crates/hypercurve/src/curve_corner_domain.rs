@@ -611,14 +611,18 @@ impl Curve2 {
                     operation,
                     self.family(),
                 )?;
-                charts.extend(spans.iter().map(|span| FilletSourceChart2 {
-                    curve: Cow::Owned(Curve2::from_retained_fragment(span.fragment.clone())),
-                    source_map: Some({
-                        let (scale, offset) = span.source_affine();
-                        (scale, offset.clone())
-                    }),
-                    circular_domain: once_cell::sync::OnceCell::new(),
-                }));
+                for span in spans.iter() {
+                    charts.push(FilletSourceChart2 {
+                        curve: Cow::Owned(Curve2::from_borrowed_fragment(&span.fragment).map_err(
+                            |cause| ExactCurveError::invalid(operation, self.family(), cause),
+                        )?),
+                        source_map: Some({
+                            let (scale, offset) = span.source_affine();
+                            (scale, offset.clone())
+                        }),
+                        circular_domain: once_cell::sync::OnceCell::new(),
+                    });
+                }
                 return Ok(charts);
             }
         } else if matches!(

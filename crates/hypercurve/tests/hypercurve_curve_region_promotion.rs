@@ -878,7 +878,7 @@ fn correlated_chord_pair_endpoints_survive_transform_and_offset() {
             region
                 .boundary_loops()
                 .iter()
-                .flat_map(|boundary| boundary.curves())
+                .flat_map(|boundary| boundary.curves().unwrap())
                 .filter_map(|curve| {
                     (curve.family() == CurveFamily2::Line).then_some(
                         usize::from(curve.start().coordinates().is_none())
@@ -1226,6 +1226,7 @@ fn repeated_region_offsets_compose_retained_exact_parallels_under_both_policies(
     assert!(
         strict_first.boundary_loops()[0]
             .curves()
+            .unwrap()
             .iter()
             .all(|fragment| fragment.family() == CurveFamily2::AnalyticParallel)
     );
@@ -1266,7 +1267,10 @@ fn repeated_region_offsets_compose_retained_exact_parallels_under_both_policies(
     .unwrap();
     assert_eq!(approximate_repeated.certainty, CurveCertainty::Certified);
     assert_eq!(approximate_repeated.value, strict_direct.value);
-    for curve in approximate_repeated.value.boundary_loops()[0].curves() {
+    for curve in approximate_repeated.value.boundary_loops()[0]
+        .curves()
+        .unwrap()
+    {
         assert!(
             is_analytic_parallel(curve),
             "the composed non-PH quadratic parallel must stay analytic"
@@ -2310,6 +2314,7 @@ fn unified_region_chamfer_reenters_general_algebraic_chords() {
             assert_eq!(
                 second.boundary_loops()[0]
                     .curves()
+                    .unwrap()
                     .iter()
                     .filter(|fragment| fragment.family() == CurveFamily2::Line
                         && (fragment.start().coordinates().is_none()
@@ -2321,7 +2326,7 @@ fn unified_region_chamfer_reenters_general_algebraic_chords() {
             // The inserted chord and retained source chord now meet directly.
             // Both have independently selected endpoints and neither requires a
             // represented unit tangent.
-            let fragments = second.boundary_loops()[loop_index].curves();
+            let fragments = second.boundary_loops()[loop_index].curves().unwrap();
             let general_chord = |fragment: &Curve2| {
                 fragment.family() == CurveFamily2::Line
                     && (fragment.start().coordinates().is_none()
@@ -2353,6 +2358,7 @@ fn unified_region_chamfer_reenters_general_algebraic_chords() {
             assert_eq!(
                 third.boundary_loops()[0]
                     .curves()
+                    .unwrap()
                     .iter()
                     .filter(|fragment| fragment.family() == CurveFamily2::Line
                         && (fragment.start().coordinates().is_none()
@@ -2522,6 +2528,7 @@ fn algebraic_chamfer_participates_in_a_disjoint_boolean_batch() {
         assert!(
             batch.difference().boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .any(|fragment| fragment.family() == CurveFamily2::Line)
         );
@@ -2569,6 +2576,7 @@ fn regularized_algebraic_chamfer_retains_a_single_loop_and_interior_point() {
         assert!(
             regularized.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .any(|fragment| fragment.family() == CurveFamily2::Line)
         );
@@ -2811,6 +2819,7 @@ fn axis_aligned_algebraic_chords_reenter_exact_region_offsets() {
         assert!(
             expanded.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .any(|fragment| fragment.family() == CurveFamily2::Line)
         );
@@ -2946,6 +2955,7 @@ fn axis_aligned_algebraic_chords_reenter_exact_region_offsets() {
         assert!(
             rounded.value.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .any(|fragment| fragment.family() == CurveFamily2::CircularArc)
         );
@@ -2997,6 +3007,7 @@ fn selected_algebraic_round_joins_reenter_exact_region_offsets() {
         assert!(
             expanded.value.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .any(|fragment| fragment.family() == CurveFamily2::CircularArc)
         );
@@ -3152,6 +3163,7 @@ fn selected_algebraic_round_joins_reenter_exact_region_offsets() {
         assert!(
             collapsed_round.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .all(|fragment| fragment.family() != CurveFamily2::CircularArc)
         );
@@ -3316,6 +3328,7 @@ fn selected_algebraic_round_join_retains_a_general_minor_cut() {
         assert!(
             rounded.value.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .any(|fragment| fragment.family() == CurveFamily2::CircularArc)
         );
@@ -3448,6 +3461,7 @@ fn algebraic_chords_and_round_centers_survive_exact_similarities() {
             assert_eq!(
                 transformed.value.boundary_loops()[0]
                     .curves()
+                    .unwrap()
                     .iter()
                     .filter(|fragment| fragment.family() == CurveFamily2::Line)
                     .count(),
@@ -3478,6 +3492,7 @@ fn algebraic_chords_and_round_centers_survive_exact_similarities() {
             assert!(
                 transformed_round.value.boundary_loops()[0]
                     .curves()
+                    .unwrap()
                     .iter()
                     .any(|fragment| fragment.family() == CurveFamily2::CircularArc)
             );
@@ -3504,6 +3519,7 @@ fn algebraic_chords_and_round_centers_survive_exact_similarities() {
             assert!(
                 rotated_round.value.boundary_loops()[0]
                     .curves()
+                    .unwrap()
                     .iter()
                     .any(|fragment| fragment.family() == CurveFamily2::CircularArc)
             );
@@ -3827,7 +3843,7 @@ fn cusp_chord_boolean_boundary_reoffsets_with_exact_bevels() {
             .intersection()
             .clone();
         assert!(intersection.boundary_loops().iter().any(|boundary| {
-            boundary.curves().windows(2).any(|pair| {
+            boundary.curves().unwrap().windows(2).any(|pair| {
                 matches!(
                     (pair[0].family(), pair[1].family()),
                     (CurveFamily2::CircularArc, CurveFamily2::Line)
@@ -3972,7 +3988,7 @@ fn one_chord_orders_contacts_from_two_selected_round_corners() {
             .intersection()
             .boundary_loops()
             .iter()
-            .flat_map(|boundary| boundary.curves())
+            .flat_map(|boundary| boundary.curves().unwrap())
             .filter_map(|curve| {
                 (curve.family() == CurveFamily2::Line).then_some(
                     usize::from(curve.start().coordinates().is_none())
@@ -4111,7 +4127,7 @@ fn selected_algebraic_cusp_chamfers_use_the_unified_retained_kernel() {
         };
         for cusp_is_next in [true, false] {
             let source = rounded();
-            let fragments = source.boundary_loops()[0].curves();
+            let fragments = source.boundary_loops()[0].curves().unwrap();
             let cusp_index = fragments
                 .iter()
                 .enumerate()
@@ -4145,6 +4161,7 @@ fn selected_algebraic_cusp_chamfers_use_the_unified_retained_kernel() {
             assert!(
                 first.boundary_loops()[0]
                     .curves()
+                    .unwrap()
                     .iter()
                     .any(|fragment| { fragment.family() == CurveFamily2::CircularArc })
             );
@@ -4449,7 +4466,7 @@ fn canonical_exact_chord_regions_fillet_without_line_demotion() {
             assert_eq!(candidates.len(), 1, "expected one isolated fillet");
             candidates.pop().unwrap()
         };
-        let fragments = first.boundary_loops()[0].curves();
+        let fragments = first.boundary_loops()[0].curves().unwrap();
         assert_eq!(fragments.len(), 5);
         assert_eq!(
             fragments
@@ -4597,7 +4614,7 @@ fn selected_endpoint_chord_pairs_share_the_linear_fillet_kernel() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for reverse in [false, true] {
             let region = source(&policy, reverse);
-            let fragments = region.boundary_loops()[0].curves();
+            let fragments = region.boundary_loops()[0].curves().unwrap();
             let corner = (0..fragments.len())
                 .find(|index| {
                     let previous = &fragments[(index + fragments.len() - 1) % fragments.len()];
@@ -4624,7 +4641,7 @@ fn selected_endpoint_chord_pairs_share_the_linear_fillet_kernel() {
                 assert_eq!(candidates.len(), 1, "expected one isolated fillet");
                 candidates.pop().unwrap()
             };
-            let fragments = filleted.boundary_loops()[0].curves();
+            let fragments = filleted.boundary_loops()[0].curves().unwrap();
             assert_eq!(fragments.len(), 4);
             assert_eq!(
                 fragments
@@ -4742,7 +4759,7 @@ fn selected_endpoint_chords_share_linear_arc_fillet_incidence() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for reverse in [false, true] {
             let region = source(&policy, reverse);
-            let fragments = region.boundary_loops()[0].curves();
+            let fragments = region.boundary_loops()[0].curves().unwrap();
             let corner = (0..fragments.len())
                 .find(|index| {
                     let previous = &fragments[(index + fragments.len() - 1) % fragments.len()];
@@ -4819,7 +4836,7 @@ fn line_parabola_fillet_extends_the_regular_incident_cell_exactly() {
     /// Find the directly stored junction at (1,1) after promotion or reversal.
     /// Fail if normalization removed that vertex.
     fn corner_index(region: &CurveRegion2) -> usize {
-        let fragments = region.boundary_loops()[0].curves();
+        let fragments = region.boundary_loops()[0].curves().unwrap();
         (0..fragments.len())
             .find(|index| {
                 let previous = &fragments[(index + fragments.len() - 1) % fragments.len()];
@@ -4994,7 +5011,7 @@ fn arc_parabola_fillet_recovers_exact_complement_contacts() {
     /// Locate the native polynomial and rational quadratic junction at (1,1)
     /// in either order or fail if it no longer exists.
     fn corner_index(region: &CurveRegion2) -> usize {
-        let fragments = region.boundary_loops()[0].curves();
+        let fragments = region.boundary_loops()[0].curves().unwrap();
         (0..fragments.len())
             .find(|index| {
                 let previous = &fragments[(index + fragments.len() - 1) % fragments.len()];
@@ -5186,7 +5203,7 @@ fn selected_endpoint_chords_share_linear_bezier_fillet_incidence() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for reverse in [false, true] {
             let region = source(&policy, reverse);
-            let fragments = region.boundary_loops()[0].curves();
+            let fragments = region.boundary_loops()[0].curves().unwrap();
             let corner = (0..fragments.len())
                 .find(|index| {
                     let previous = &fragments[(index + fragments.len() - 1) % fragments.len()];
@@ -5225,6 +5242,7 @@ fn selected_endpoint_chords_share_linear_bezier_fillet_incidence() {
                 .find(|candidate| {
                     candidate.boundary_loops()[0]
                         .curves()
+                        .unwrap()
                         .iter()
                         .any(|fragment| is_native(fragment, CurveFamily2::RationalQuadraticBezier))
                 })
@@ -5288,7 +5306,7 @@ fn selected_circle_support_chord_corners_retain_algebraic_fillet_centers() {
         .expect("the native line must clip the selected circle exactly");
         assert_eq!(clipped.certainty, CurveCertainty::Certified);
         let clipped = clipped.value.intersection().clone();
-        let fragments = clipped.boundary_loops()[0].curves();
+        let fragments = clipped.boundary_loops()[0].curves().unwrap();
         let fragment_count = fragments.len();
         let fragment_kinds = fragments
             .iter()
@@ -5349,6 +5367,7 @@ fn selected_circle_support_chord_corners_retain_algebraic_fillet_centers() {
             assert_eq!(
                 filleted.boundary_loops()[0]
                     .curves()
+                    .unwrap()
                     .iter()
                     .filter(|fragment| { fragment.family() == CurveFamily2::CircularArc })
                     .count(),
@@ -5417,7 +5436,7 @@ fn assert_analytic_parallel_support_corners_retain_algebraic_fillet_centers_and_
     };
 
     let region = source(&policy);
-    let fragments = region.boundary_loops()[0].curves();
+    let fragments = region.boundary_loops()[0].curves().unwrap();
     let fragment_count = fragments.len();
     let fragment_kinds = fragments
         .iter()
@@ -5486,7 +5505,7 @@ fn assert_analytic_parallel_support_corners_retain_algebraic_fillet_centers_and_
         let fillet_circle_count = filleted
             .boundary_loops()
             .iter()
-            .flat_map(|boundary| boundary.curves())
+            .flat_map(|boundary| boundary.curves().unwrap())
             .filter(|fragment| fragment.family() == CurveFamily2::CircularArc)
             .count();
         assert!(
@@ -5518,6 +5537,7 @@ fn assert_analytic_parallel_support_corners_retain_algebraic_fillet_centers_and_
 
         let filleted_kinds = filleted.boundary_loops()[0]
             .curves()
+            .unwrap()
             .iter()
             .map(|fragment| fragment.family())
             .collect::<Vec<_>>();
@@ -5643,6 +5663,7 @@ fn non_ph_bezier_pair_fillet_retains_general_selected_circle() {
         assert_eq!(
             filleted.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .filter(|fragment| fragment.family() == CurveFamily2::CircularArc)
                 .count(),
@@ -5745,10 +5766,13 @@ fn non_ph_bezier_pair_fillet_retains_general_selected_circle() {
         ]
         .into_iter()
         .find(|region| {
-            region
-                .boundary_loops()
-                .iter()
-                .any(|boundary| boundary.curves().iter().any(has_retained_rational_domain))
+            region.boundary_loops().iter().any(|boundary| {
+                boundary
+                    .curves()
+                    .unwrap()
+                    .iter()
+                    .any(has_retained_rational_domain)
+            })
         })
         .expect("the general retained-parameter Boolean must publish a selected-fiber fragment");
         let transform = Similarity2::try_from_real_affine(
@@ -5764,12 +5788,13 @@ fn non_ph_bezier_pair_fillet_retains_general_selected_circle() {
             crate::support::under(&policy, || selected.transform_similarity(&transform))
                 .expect("selected-fiber contacts must survive one retained similarity")
                 .into_value();
-        assert!(
-            transformed
-                .boundary_loops()
+        assert!(transformed.boundary_loops().iter().any(|boundary| {
+            boundary
+                .curves()
+                .unwrap()
                 .iter()
-                .any(|boundary| { boundary.curves().iter().any(has_retained_rational_domain) })
-        );
+                .any(has_retained_rational_domain)
+        }));
         let projected = crate::support::under(&policy, || {
             selected.project_to_finite_profiles(&FiniteProjectionOptions::try_new(1.0e-1).unwrap())
         })
@@ -5811,6 +5836,7 @@ fn exact_high_degree_elevations_reenter_the_quadratic_corner_kernel() {
         assert_eq!(
             region.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .filter(|fragment| is_native(fragment, CurveFamily2::RationalQuadraticBezier))
                 .count(),
@@ -5894,7 +5920,7 @@ fn non_ph_bezier_pair_projective_fillet_retains_algebraic_extensions() {
                 let curves = candidate
                     .boundary_loops()
                     .iter()
-                    .flat_map(|boundary| boundary.curves())
+                    .flat_map(|boundary| boundary.curves().unwrap())
                     .collect::<Vec<_>>();
                 curves
                     .iter()
@@ -5991,7 +6017,7 @@ fn analytic_parallel_miter_tangent_legs_have_no_nondegenerate_fillet() {
         .expect("the exact analytic miter must retain its tangent construction")
         .into_value();
         let assert_tangent_corners = |region: &CurveRegion2| {
-            let fragments = region.boundary_loops()[0].curves();
+            let fragments = region.boundary_loops()[0].curves().unwrap();
             let corners = (0..fragments.len())
                 .filter(|index| {
                     let previous = &fragments[(index + fragments.len() - 1) % fragments.len()];
@@ -6046,7 +6072,7 @@ fn analytic_parallel_rejected_miters_remain_transverse_fillet_candidates() {
         })
         .expect("the rejected analytic miter must become an exact bevel")
         .into_value();
-        let fragments = region.boundary_loops()[0].curves();
+        let fragments = region.boundary_loops()[0].curves().unwrap();
         let corners = (0..fragments.len())
             .filter(|index| {
                 let previous = &fragments[(index + fragments.len() - 1) % fragments.len()];
@@ -6110,7 +6136,7 @@ fn exact_support_cutter_reenters_correlated_chord_collinearly() {
         let first = crate::support::under(&policy, || rounded.boolean_regions(&cutter)).unwrap();
         assert_eq!(first.certainty, CurveCertainty::Certified);
         let first = first.into_value().intersection().clone();
-        let fragments = first.boundary_loops()[0].curves();
+        let fragments = first.boundary_loops()[0].curves().unwrap();
         let retained_index = fragments
             .iter()
             .enumerate()
@@ -6137,6 +6163,7 @@ fn exact_support_cutter_reenters_correlated_chord_collinearly() {
         assert!(
             mapped_chamfer.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .any(|fragment| fragment.family() == CurveFamily2::CircularArc)
         );
@@ -6902,6 +6929,7 @@ fn sheared_algebraic_chord_erosion_splits_a_collapsed_neck_exactly() {
         assert!(
             sheared.value.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .all(|fragment| fragment.family() == CurveFamily2::Line)
         );
@@ -7009,6 +7037,7 @@ fn algebraic_chord_expansion_merges_coupled_material_loops_exactly() {
         assert!(
             merged.value.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .all(|fragment| fragment.family() == CurveFamily2::Line)
         );
@@ -7080,7 +7109,7 @@ fn algebraic_chord_material_hole_contact_and_hole_collapse_are_exact() {
                 .value
                 .boundary_loops()
                 .iter()
-                .flat_map(|boundary| boundary.curves())
+                .flat_map(|boundary| boundary.curves().unwrap())
                 .all(|fragment| fragment.family() == CurveFamily2::Line)
         );
         for (point, expected) in [
@@ -7125,6 +7154,7 @@ fn algebraic_chord_material_hole_contact_and_hole_collapse_are_exact() {
         assert!(
             hole_collapsed.value.boundary_loops()[0]
                 .curves()
+                .unwrap()
                 .iter()
                 .all(|fragment| fragment.family() == CurveFamily2::Line)
         );
@@ -7399,10 +7429,10 @@ fn unified_region_contraction_preserves_non_miter_corner_styles() {
         assert_eq!(bevel.value.boundary_loops().len(), 1);
         assert_eq!(limited_miter.value.boundary_loops().len(), 1);
         assert_eq!(miter.value.boundary_loops().len(), 1);
-        let round_fragments = round.value.boundary_loops()[0].curves();
-        let bevel_fragments = bevel.value.boundary_loops()[0].curves();
-        let limited_miter_fragments = limited_miter.value.boundary_loops()[0].curves();
-        let miter_fragments = miter.value.boundary_loops()[0].curves();
+        let round_fragments = round.value.boundary_loops()[0].curves().unwrap();
+        let bevel_fragments = bevel.value.boundary_loops()[0].curves().unwrap();
+        let limited_miter_fragments = limited_miter.value.boundary_loops()[0].curves().unwrap();
+        let miter_fragments = miter.value.boundary_loops()[0].curves().unwrap();
         assert!(round_fragments.iter().any(is_round_join));
         assert!(!bevel_fragments.iter().any(is_round_join));
         assert_eq!(limited_miter_fragments.len(), bevel_fragments.len());

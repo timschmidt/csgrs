@@ -1211,7 +1211,9 @@ fn project_curve_region_loop(
         // Keep polynomial boundaries in the same selected-curve projection
         // path, including its shared per-path budget and whole-arc certificates.
         let path = CurvePath2::try_new_raw(
-            require_projection(crate::storage::copy(boundary.curves()))?,
+            require_projection(crate::storage::copy(
+                boundary.curves().map_err(projection_error)?,
+            ))?,
             policy,
         )
         .map_err(projection_error)?;

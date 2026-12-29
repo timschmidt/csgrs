@@ -176,7 +176,7 @@ impl GraphWriter {
                     if !active.insert(key) {
                         return Err(malformed("exact point definitions contain a cycle"));
                     }
-                    let endpoint = point.endpoint_source();
+                    let endpoint = point.endpoint_source().map_err(SvgError::Exact)?;
                     // Queue children in wire order, then reverse just this
                     // run so the first child is visited before its siblings
                     // and the parent is emitted last. No second child list.
@@ -646,16 +646,16 @@ pub(super) fn read_definition(
                 _ => return Err(malformed("unit tangent must reference a retained chord")),
             };
             let tangent = [reader.read_real()?, reader.read_real()?];
-            return certified(chord.replay_unit_tangent(tangent, &CurveContext::STRICT)).map(
+            return certified(chord.replay_unit_tangent(tangent, &CurveContext::STRICT)).and_then(
                 |chord| {
-                    (
+                    Ok((
                         if support {
                             Definition::Chord(chord)
                         } else {
-                            Definition::Curve(chord.into())
+                            Definition::Curve(retained_curve(chord)?)
                         },
                         point_depths[source],
-                    )
+                    ))
                 },
             );
         }
@@ -903,7 +903,7 @@ pub(super) fn read_definition(
                 increases,
                 &CurveContext::STRICT,
             ))
-            .map(|chord| (Definition::Curve(chord.into()), depth));
+            .and_then(|chord| Ok((Definition::Curve(retained_curve(chord)?), depth)));
         }
         _ => unreachable!("caller selected a point or chord definition tag"),
     };

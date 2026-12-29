@@ -129,7 +129,8 @@ pub fn selected_profile_paths_share_native_image_admission() {
                         .boundary_loops()
                         .iter()
                         .map(|boundary| {
-                            let path = CurvePath2::try_new(boundary.curves().to_vec()).unwrap();
+                            let path =
+                                CurvePath2::try_new(boundary.curves().unwrap().to_vec()).unwrap();
                             if reverse {
                                 path.reversed().unwrap()
                             } else {

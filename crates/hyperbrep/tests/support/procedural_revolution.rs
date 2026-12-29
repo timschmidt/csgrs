@@ -28,6 +28,7 @@ fn radial_path(region: &CurveRegion2) -> CurvePath2 {
     CurvePath2::try_new(
         region.boundary_loops()[0]
             .curves()
+            .unwrap()
             .iter()
             .map(|curve| curve.transform_similarity(&shift).unwrap())
             .collect(),
@@ -350,7 +351,7 @@ pub fn procedural_revolution_retains_native_and_selected_cavities() {
 /// inside the exterior, retaining the conflicting shell identities.
 pub fn procedural_revolution_rejects_invalid_profiles_and_cavities() {
     let profile = selected::clipped_parallel_cap();
-    let path = CurvePath2::try_new(profile.boundary_loops()[0].curves().to_vec()).unwrap();
+    let path = CurvePath2::try_new(profile.boundary_loops()[0].curves().unwrap().to_vec()).unwrap();
     assert!(matches!(
         builder::revolve_path(&path),
         Err(ConstructionError::ProfileCrossesRevolutionAxis)

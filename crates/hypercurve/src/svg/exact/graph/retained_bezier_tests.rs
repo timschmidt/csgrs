@@ -59,7 +59,7 @@ fn retained_piece() -> Curve2 {
         fragment,
         crate::BezierSplitFragment2::RetainedBezier { .. }
     ));
-    Curve2::from_retained_fragment(fragment.clone())
+    Curve2::from_retained_fragment(fragment.clone()).unwrap()
 }
 
 /// Reads the entire table and resolves the requested curve reference.
@@ -306,7 +306,8 @@ fn replay_preserves_selected_rational_endpoint_authority() {
         point(0, 0).into(),
         contact.clone(),
     )
-    .into();
+    .try_into()
+    .unwrap();
     for piece in [piece.clone(), piece.reversed().unwrap()] {
         let restored = replay(&piece).unwrap();
         let Some(crate::BezierSplitFragment2::SelectedFiber(fragment)) =
@@ -359,7 +360,8 @@ fn replay_preserves_selected_rational_endpoint_authority() {
             strict,
         ))
         .unwrap();
-        let boundary = CurvePath2::try_new(vec![path.curves()[0].clone(), chord.into()]).unwrap();
+        let boundary =
+            CurvePath2::try_new(vec![path.curves()[0].clone(), chord.try_into().unwrap()]).unwrap();
         let outcome = crate::CurveRegion2::try_from_boundary_paths_with_policy(
             &[boundary],
             crate::FillRule::NonZero,

@@ -190,10 +190,11 @@ fn replay_parallel_normal_frame_preserves_selected_center_and_oriented_image() {
                 assert_eq!(graph_bytes(writer), bytes);
 
                 for reversed in [false, true] {
-                    let curve = Curve2::from(BezierAlgebraicCuspSemicircleFragment2::full(
+                    let curve = Curve2::try_from(BezierAlgebraicCuspSemicircleFragment2::full(
                         restored.clone(),
                         &policy,
-                    ));
+                    ))
+                    .unwrap();
                     let curve = if reversed {
                         curve.reversed().unwrap()
                     } else {

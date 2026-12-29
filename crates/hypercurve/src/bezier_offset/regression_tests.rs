@@ -1496,6 +1496,7 @@ mod regular_parallel_contact_tests {
                                     .unwrap(),
                             )),
                         )
+                        .unwrap()
                     };
                     let a = retained(first.clone(), Real::zero(), first_end.clone());
                     let b = retained(second.clone(), second_start.clone(), Real::one());

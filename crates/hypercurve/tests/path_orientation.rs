@@ -92,7 +92,7 @@ fn orientation_keeps_selected_boolean_boundaries() {
     .unwrap();
     let result = region.boolean_region(&clip, BooleanOp::Difference).unwrap();
     assert!(result.has_algebraic_fragments());
-    let path = CurvePath2::try_new(result.boundary_loops()[0].curves().to_vec()).unwrap();
+    let path = CurvePath2::try_new(result.boundary_loops()[0].curves().unwrap().to_vec()).unwrap();
     assert!(path.start().coordinates().is_none());
     assert_eq!(
         path.simple_loop_orientation().unwrap(),

@@ -885,7 +885,7 @@ fn benchmark_algebraic_round_offset(runner: &mut Runner) {
         let selected_endpoint_count = exact_intersection
             .boundary_loops()
             .iter()
-            .flat_map(|boundary| boundary.curves())
+            .flat_map(|boundary| boundary.curves().expect("exact boundary curves"))
             .filter_map(|curve| {
                 (curve.family() == CurveFamily2::Line).then_some(
                     usize::from(curve.start().coordinates().is_none())

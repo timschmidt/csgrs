@@ -547,7 +547,13 @@ impl CurvePath2 {
         if previous_index < next_index {
             curves.extend(self.data.curves[..previous_index].iter().cloned());
         }
-        curves.extend(rebuilt.into_iter().map(Curve2::from_retained_fragment));
+        for fragment in rebuilt {
+            let family = Curve2::retained_family(&fragment);
+            curves.push(
+                Curve2::from_retained_fragment(fragment)
+                    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?,
+            );
+        }
         if previous_index < next_index {
             curves.extend(self.data.curves[next_index + 1..].iter().cloned());
         } else if !same_curve {

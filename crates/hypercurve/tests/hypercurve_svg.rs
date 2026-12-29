@@ -191,7 +191,7 @@ fn document_import_preserves_cubic_fills_and_strokes() {
             .region()
             .boundary_loops()
             .iter()
-            .flat_map(|boundary| boundary.curves())
+            .flat_map(|boundary| boundary.curves().unwrap())
             .any(|curve| {
                 curve.geometry().is_some() && curve.family() == CurveFamily2::CubicBezier
             })

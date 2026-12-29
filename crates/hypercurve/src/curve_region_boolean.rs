@@ -2465,7 +2465,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 .map_err(|error| error.with_operation(CurveOperation2::Boolean))?;
             let published = CurveRegionCarrier2 {
                 data: crate::storage::share(CurveRegionCarrierData2 {
-                    curve: Curve2::from_retained_fragment(fragment),
+                    curve: Curve2::from_retained_fragment(fragment)
+                        .map_err(|cause| self.invalid(index, cause))?,
                     carrier_index: index,
                     operand: carrier.operand,
                     loop_index: carrier.loop_index,
@@ -4741,7 +4742,10 @@ fn prepare_carrier_curve(
                     ExactCurveError::invalid(CurveOperation2::Boolean, family, cause)
                 })
             } else {
-                Ok(Curve2::from_retained_fragment(fragment))
+                let family = Curve2::retained_family(&fragment);
+                Curve2::from_retained_fragment(fragment).map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Boolean, family, cause)
+                })
             }
         })
 }

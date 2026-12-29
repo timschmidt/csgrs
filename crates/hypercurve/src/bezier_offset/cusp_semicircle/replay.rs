@@ -677,7 +677,9 @@ mod tests {
                     let geometry = crate::SvgGeometry2::new(
                         crate::CurveRegion2::empty(),
                         Vec::new(),
-                        vec![crate::CurvePath2::try_new(vec![fragment.into()]).unwrap()],
+                        vec![
+                            crate::CurvePath2::try_new(vec![fragment.try_into().unwrap()]).unwrap(),
+                        ],
                     );
                     let text = crate::export_svg_document(&geometry).unwrap();
                     let restored = crate::import_svg_document(&text).unwrap();
@@ -899,7 +901,7 @@ mod tests {
             let geometry = crate::SvgGeometry2::new(
                 crate::CurveRegion2::empty(),
                 Vec::new(),
-                vec![crate::CurvePath2::try_new(vec![fragment.into()]).unwrap()],
+                vec![crate::CurvePath2::try_new(vec![fragment.try_into().unwrap()]).unwrap()],
             );
             let text = crate::export_svg_document(&geometry).unwrap();
             let replayed = crate::import_svg_document(&text).unwrap();
@@ -944,19 +946,21 @@ mod tests {
             ));
             let origin: CurvePoint2 = pt!(0, 0).into();
             let boundary = crate::CurvePath2::try_new(vec![
-                arc.into(),
+                arc.try_into().unwrap(),
                 decided_ok(BezierAlgebraicChord2::try_new(
                     pt!(-1, 0).into(),
                     origin.clone(),
                     &policy,
                 ))
-                .into(),
+                .try_into()
+                .unwrap(),
                 decided_ok(BezierAlgebraicChord2::try_new(
                     origin,
                     pt!(0, 1).into(),
                     &policy,
                 ))
-                .into(),
+                .try_into()
+                .unwrap(),
             ])
             .unwrap();
             let reflection = crate::Similarity2::try_from_real_affine(

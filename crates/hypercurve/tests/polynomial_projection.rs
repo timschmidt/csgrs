@@ -409,6 +409,7 @@ fn polynomial_filled_svg_replay_reenters_the_shared_arrangement() {
     assert_eq!(
         replay.region().boundary_loops()[0]
             .curves()
+            .unwrap()
             .iter()
             .filter(|curve| curve.polynomial_branch().is_some())
             .count(),
@@ -482,6 +483,7 @@ fn polynomial_filled_svg_replay_reenters_the_shared_arrangement() {
     let translated_path = CurvePath2::try_new(
         region.boundary_loops()[0]
             .curves()
+            .unwrap()
             .iter()
             .map(|curve| curve.transform_similarity(&translation).unwrap())
             .collect(),

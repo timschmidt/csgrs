@@ -74,7 +74,7 @@ pub fn selected_extrusion_patch_builds_and_replays() {
 pub fn selected_planar_face_builds_and_replays() {
     let region = procedural::clipped_parallel_cap();
     assert_eq!(region.boundary_loops().len(), 1);
-    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().to_vec()).unwrap();
+    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().unwrap().to_vec()).unwrap();
     let sheet = builder::planar_face(&path, &[], Point3::origin(), Vector3::x(), Vector3::y())
         .expect("the complete selected profile must also construct a standalone planar face");
     let json = sheet.model().to_json().unwrap();
@@ -306,7 +306,7 @@ fn face_region(model: &Model) -> hypercurve::CurveRegion2 {
 /// Check exact area, winding and support-plane incidence of a holed parabolic face in skew frames.
 pub fn selected_planar_faces_keep_holes_frames_and_orientation() {
     let (region, _) = parabola::profile(false, false, false);
-    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().to_vec()).unwrap();
+    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().unwrap().to_vec()).unwrap();
     let hole = rectangle(-q(1, 4), q(1, 4), q(1, 4), q(1, 2));
     for reversed in [false, true] {
         let path = if reversed {
@@ -425,7 +425,7 @@ pub fn selected_planar_faces_keep_holes_frames_and_orientation() {
 /// Cut the cap boundary at a selected plane contact and reclassify material beside the boundary and in its hole.
 pub fn selected_planar_patches_keep_holes_and_contact_edits() {
     let region = procedural::clipped_parallel_cap();
-    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().to_vec()).unwrap();
+    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().unwrap().to_vec()).unwrap();
     let hole = rectangle(q(1, 4), -q(1, 2), q(3, 4), -q(1, 4));
     let gap: Real = "1e-12".parse().unwrap();
     for reversed in [false, true] {

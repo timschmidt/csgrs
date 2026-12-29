@@ -2030,7 +2030,7 @@ fn chamfered_ellipse_offset_closing_returns_the_input() {
         .into_certified()
             == std::cmp::Ordering::Equal
     };
-    let curves = cut.boundary_loops()[0].curves();
+    let curves = cut.boundary_loops()[0].curves().unwrap();
     let cut_lines: Vec<usize> = curves
         .iter()
         .enumerate()

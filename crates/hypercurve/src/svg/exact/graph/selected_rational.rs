@@ -143,5 +143,5 @@ pub(super) fn read_range(
     } else {
         fragment
     };
-    Ok((fragment.into(), depth))
+    Ok((retained_curve(fragment)?, depth))
 }

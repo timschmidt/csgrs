@@ -25,21 +25,25 @@ impl BezierAlgebraicChordPairPoint2 {
 impl BezierAlgebraicChordParallelPoint2 {
     /// Export the directed source, origin and signed metric displacement for strict replay.
     /// The selected coordinates and their caches are rebuilt from this definition.
-    pub(crate) fn strict_definition(&self) -> Option<crate::CurvePointDefinition2> {
-        self.consume_policy(&CurveContext::STRICT)
-            .is_decided()
-            .then(|| crate::CurvePointDefinition2::ChordDisplacement {
-                source: self.data.source.clone().into(),
-                origin: self.data.source_point.as_deref().cloned(),
-                at_end: self.at_end,
-                distance: self.data.distance.clone(),
-                translation: [
-                    self.data.translation_x.clone(),
-                    self.data.translation_y.clone(),
-                ],
-                left_normal: self.data.direction
-                    == BezierAlgebraicChordUnitDisplacement2::LeftNormal,
-            })
+    /// Incompatible evidence has no strict definition. A refused source
+    /// owner propagates separately so a caller can retry.
+    pub(crate) fn strict_definition(
+        &self,
+    ) -> crate::CurveResult<Option<crate::CurvePointDefinition2>> {
+        if !self.consume_policy(&CurveContext::STRICT).is_decided() {
+            return Ok(None);
+        }
+        Ok(Some(crate::CurvePointDefinition2::ChordDisplacement {
+            source: crate::Curve2::try_from(self.data.source.clone())?,
+            origin: self.data.source_point.as_deref().cloned(),
+            at_end: self.at_end,
+            distance: self.data.distance.clone(),
+            translation: [
+                self.data.translation_x.clone(),
+                self.data.translation_y.clone(),
+            ],
+            left_normal: self.data.direction == BezierAlgebraicChordUnitDisplacement2::LeftNormal,
+        }))
     }
 
     /// Accept a directed chord or construct one from a native line. An explicit

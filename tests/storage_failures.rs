@@ -3223,7 +3223,7 @@ fn quadratic_line_owner_storage() {
     }
 }
 
-/// Deny the first chord owner after warming the exact point comparisons.
+/// Deny each chord, shared fragment and curve owner after warming comparisons.
 /// Reversal must report the same refused layout and keep both endpoints.
 #[test]
 fn retained_chord_owner_storage() {
@@ -3235,19 +3235,61 @@ fn retained_chord_owner_storage() {
     let warm = line().unwrap();
     let reversed = warm.reversed().unwrap();
     assert_eq!(reversed.start().coordinates(), Some(&b));
-    let (result, layout) = test_allocation::try_refuse(None, 0, line);
-    assert!(
-        matches!(result,Err(ExactCurveError::Blocked(blocker)) if blocker.operation()==CurveOperation2::Construction && blocker.reason()==UncertaintyReason::StorageUnavailable)
-    );
-    let source = line().unwrap();
-    assert_eq!(source.start().coordinates(), Some(&a));
-    assert_eq!(source.end().coordinates(), Some(&b));
-    let result = refuse(Some(layout.unwrap()), 0, || source.reversed());
-    assert!(
-        matches!(result,Err(ExactCurveError::Blocked(blocker)) if blocker.operation()==CurveOperation2::Reversal && blocker.reason()==UncertaintyReason::StorageUnavailable)
-    );
-    let retry = source.reversed().unwrap();
-    assert_eq!(retry.start().coordinates(), Some(&b));
-    assert_eq!(retry.end().coordinates(), Some(&a));
-    assert_eq!(retry.reversed().unwrap(), source);
+    for skip in 0..3 {
+        let (result, layout) = test_allocation::try_refuse(None, skip, line);
+        assert!(
+            matches!(result,Err(ExactCurveError::Blocked(blocker)) if blocker.operation()==CurveOperation2::Construction && blocker.reason()==UncertaintyReason::StorageUnavailable)
+        );
+        let source = line().unwrap();
+        assert_eq!(source.start().coordinates(), Some(&a));
+        assert_eq!(source.end().coordinates(), Some(&b));
+        let (result, reversed_layout) =
+            test_allocation::try_refuse(None, skip, || source.reversed());
+        assert_eq!(reversed_layout, Some(layout.unwrap()));
+        assert!(
+            matches!(result,Err(ExactCurveError::Blocked(blocker)) if blocker.operation()==CurveOperation2::Reversal && blocker.reason()==UncertaintyReason::StorageUnavailable)
+        );
+        let retry = source.reversed().unwrap();
+        assert_eq!(retry.start().coordinates(), Some(&b));
+        assert_eq!(retry.end().coordinates(), Some(&a));
+        assert_eq!(retry.reversed().unwrap(), source);
+    }
+    for reverse in [false, true] {
+        let (result, unexpected) = test_allocation::try_refuse(None, 3, || {
+            if reverse { warm.reversed() } else { line() }
+        });
+        assert_eq!(unexpected, None);
+        assert_eq!(
+            result.as_ref().unwrap(),
+            if reverse { &reversed } else { &warm }
+        );
+    }
+}
+
+/// Reserve the parallel before refusing all further allocation attempts.
+/// Selecting the two endpoints only clones references to the same support.
+#[test]
+fn parallel_endpoint_selection_needs_no_storage() {
+    use hypercurve::{
+        BezierParameter2, BezierParameterRange2, Curve2, Point2, QuadraticBezier2, Real,
+    };
+    let p = Point2::from_values;
+    let support = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let curve = Curve2::try_analytic_parallel(
+        support,
+        BezierParameterRange2::try_new(
+            BezierParameter2::Exact(Real::zero()),
+            BezierParameter2::Exact(Real::one()),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let ([start, end], layout) =
+        test_allocation::try_refuse(None, 0, || [curve.start(), curve.end()]);
+    assert_eq!(layout, None);
+    drop(curve);
+    assert!(start.coincides_with(&p(0, 0).into()).unwrap());
+    assert!(end.coincides_with(&p(2, 1).into()).unwrap());
 }

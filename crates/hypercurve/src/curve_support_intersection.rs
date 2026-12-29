@@ -675,6 +675,13 @@ impl Pair<'_> {
             None => Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicCuspSemicircle(
                 circle.clone(),
             ))
+            .map_err(|cause| {
+                ExactCurveError::invalid(
+                    CurveOperation2::Intersection,
+                    CurveFamily2::CircularArc,
+                    cause,
+                )
+            })?
             .point_at_with_policy(&circle_parameter, self.policy)?
             .into_value(),
         };
@@ -2860,6 +2867,7 @@ mod circle_dispatch_tests {
         Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicCuspSemicircle(
             BezierAlgebraicCuspSemicircleFragment2::full(circle, policy),
         ))
+        .unwrap()
     }
 
     /// Clone the authored curve or require a certified reversal before testing traversal
@@ -3098,7 +3106,8 @@ mod circle_dispatch_tests {
                         fragment.semicircle().complementary_half(),
                         &policy,
                     ),
-                ));
+                ))
+                .unwrap();
             for a in [false, true] {
                 for b in [false, true] {
                     for swapped in [false, true] {
@@ -3226,7 +3235,8 @@ mod circle_dispatch_tests {
                             end,
                             start_image: None,
                             end_image: None,
-                        });
+                        })
+                        .unwrap();
                     for reverse_circle in [false, true] {
                         for reverse_line in [false, true] {
                             let circle = oriented(&circle, reverse_circle, &policy);
@@ -3318,7 +3328,8 @@ mod circle_dispatch_tests {
                             end,
                             start_image: None,
                             end_image: None,
-                        });
+                        })
+                        .unwrap();
                     for reverse_line in [false, true] {
                         let line = oriented(&line, reverse_line, &policy);
                         for (first, second) in [(&circle, &line), (&line, &circle)] {
@@ -3374,7 +3385,8 @@ mod circle_dispatch_tests {
                                     &policy,
                                 )
                                 .unwrap(),
-                        );
+                        )
+                        .unwrap();
                         for reverse_line in [false, true] {
                             let line = oriented(&line, reverse_line, &policy);
                             for (swapped, (first, second)) in
@@ -3444,7 +3456,8 @@ mod circle_dispatch_tests {
                     end: BezierParameter2::Exact(Real::from(2)),
                     start_image: None,
                     end_image: None,
-                });
+                })
+                .unwrap();
                 let parallel = QuadraticBezier2::from_line_segment(
                     LineSeg2::try_new(p(-3, 0), p(-1, 0))
                         .unwrap()
@@ -3466,7 +3479,8 @@ mod circle_dispatch_tests {
                             &policy,
                         )
                         .unwrap(),
-                );
+                )
+                .unwrap();
                 for line in [line, analytic] {
                     for reverse_line in [false, true] {
                         let line = oriented(&line, reverse_line, &policy);
@@ -3556,7 +3570,8 @@ mod circle_dispatch_tests {
                     false,
                 ),
                 (
-                    Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord)),
+                    Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord))
+                        .unwrap(),
                     p(-1, 0),
                     false,
                 ),
@@ -3643,6 +3658,7 @@ mod circle_dispatch_tests {
                             start_image: None,
                             end_image: None,
                         })
+                        .unwrap()
                     };
                     // Each discovery starts with the same complete circle
                     // chart. Its retained intervals own a component, one
@@ -3764,7 +3780,8 @@ mod circle_dispatch_tests {
                 .unwrap(),
             );
             let other =
-                Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment));
+                Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment))
+                    .unwrap();
             for a in [false, true] {
                 for b in [false, true] {
                     for swapped in [false, true] {
@@ -3807,7 +3824,8 @@ mod circle_dispatch_tests {
                 .unwrap(),
             );
             let other =
-                Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment));
+                Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment))
+                    .unwrap();
             for swapped in [false, true] {
                 let (first, second) = if swapped {
                     (&other, &source)
@@ -3897,7 +3915,8 @@ mod circle_dispatch_tests {
             let circle =
                 Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicCuspSemicircle(
                     BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy),
-                ));
+                ))
+                .unwrap();
             let overlap = query(&circle, &rational_semicircle(&policy), &policy);
             assert_eq!(overlap.overlaps().len(), 1);
             assert!(overlap.contacts().is_empty());
@@ -3917,7 +3936,8 @@ mod circle_dispatch_tests {
                         &policy,
                     )
                     .unwrap(),
-                )));
+                )))
+                .unwrap();
             for first_reversed in [false, true] {
                 for second_reversed in [false, true] {
                     let first = oriented(&circle, first_reversed, &policy);
@@ -3996,7 +4016,7 @@ mod analytic_dispatch_tests {
             )
             .unwrap(),
         );
-        Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment))
+        Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment)).unwrap()
     }
 
     /// Offset `(2t,t²)` one unit to the left and keep its original unit parameter domain.
@@ -4034,6 +4054,7 @@ mod analytic_dispatch_tests {
             )
             .unwrap(),
         )))
+        .unwrap()
     }
 
     /// Compare a pole-bearing line restricted to its first quarter with its unit
@@ -4067,7 +4088,8 @@ mod analytic_dispatch_tests {
                             )
                             .unwrap(),
                         )),
-                    );
+                    )
+                    .unwrap();
                     let expected = if displaced {
                         Point2::new(q(1, 12), q(-5, 12))
                     } else {
@@ -4287,7 +4309,8 @@ mod analytic_dispatch_tests {
                         &policy,
                     )
                     .unwrap(),
-                )));
+                )))
+                .unwrap();
             for constant in [constant, rational] {
                 for swapped in [false, true] {
                     let (first, second) = if swapped {
@@ -4376,7 +4399,8 @@ mod analytic_dispatch_tests {
                 Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(exact(
                     crate::BezierAlgebraicChord2::try_new(first.end(), first.start(), &policy)
                         .unwrap(),
-                )));
+                )))
+                .unwrap();
             for (other, count) in [(&line, 1), (&chord, 2), (&second, 1)] {
                 for reversed in [false, true] {
                     let a = oriented(&first, reversed, &policy);
@@ -4501,7 +4525,8 @@ mod analytic_dispatch_tests {
                 Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(exact(
                     crate::BezierAlgebraicChord2::try_new(p(2, 1).into(), p(0, 1).into(), &policy)
                         .unwrap(),
-                )));
+                )))
+                .unwrap();
             let parallel = trim(&parallel, q(1, 4), q(3, 4), &policy);
             for other in [&rational, &chord] {
                 for swapped in [false, true] {
@@ -4671,6 +4696,7 @@ mod analytic_dispatch_tests {
                 )
                 .unwrap(),
         )
+        .unwrap()
     }
 
     /// Retain the line through two distinct points as an algebraic chord with its own
@@ -4679,6 +4705,7 @@ mod analytic_dispatch_tests {
         Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(exact(
             crate::BezierAlgebraicChord2::try_new(start.into(), end.into(), policy).unwrap(),
         )))
+        .unwrap()
     }
 
     /// Use the quartic in `t²` and its branch bounds to isolate the transverse
@@ -4715,7 +4742,8 @@ mod analytic_dispatch_tests {
                             &policy,
                         )
                         .unwrap(),
-                );
+                )
+                .unwrap();
                 let result = self_intersections(&curve, &policy, None).unwrap();
                 assert!(result.is_complete(), "{result:?}");
                 assert!(result.overlaps().is_empty());
@@ -5506,7 +5534,8 @@ mod analytic_dispatch_tests {
                     BezierParameterRange2::from_exact(1.into(), 2.into()),
                     false,
                 ),
-            ));
+            ))
+            .unwrap();
             let chord = retained_chord(p(1, 0), p(1, 7), &policy);
             for reversed in [false, true] {
                 let source = oriented(&source, reversed, &policy);
@@ -5699,6 +5728,7 @@ mod analytic_dispatch_tests {
                             false,
                         ),
                     ))
+                    .unwrap()
                 };
                 let a = retained(Real::zero(), q(1, 2));
                 let b = retained(q(1, 2), Real::one());
@@ -5709,7 +5739,8 @@ mod analytic_dispatch_tests {
                             BezierParameterRange2::from_exact(Real::zero(), q(1, 2)),
                             false,
                         ),
-                    ));
+                    ))
+                    .unwrap();
                 for (first, second) in [
                     (&a, &b),
                     (&b, &a),
@@ -5741,7 +5772,8 @@ mod analytic_dispatch_tests {
                 Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(exact(
                     crate::BezierAlgebraicChord2::try_new(p(0, 1).into(), p(2, 1).into(), &policy)
                         .unwrap(),
-                )));
+                )))
+                .unwrap();
             let constant = QuadraticBezier2::new(p(1, 1), p(1, 1), p(1, 1));
             for point in [
                 Curve2::from(constant.clone()),

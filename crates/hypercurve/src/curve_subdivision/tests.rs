@@ -105,7 +105,8 @@ fn native_span_publication_preserves_geometry_and_parameter_lineage() {
                 assert_eq!(prepared.len(), spans.value.len());
                 let mut published = Vec::new();
                 for (span, prepared) in spans.value.iter().cloned().zip(prepared.iter()) {
-                    let prepared_curve = prepared.curve();
+                    let prepared_curve =
+                        prepared.curve(crate::CurveOperation2::Evaluation).unwrap();
                     assert!(Shared::ptr_eq(
                         &prepared_curve.data.lineage.as_ref().unwrap().root,
                         &source_lineage.root,
@@ -484,7 +485,7 @@ fn selected_subdivision_keeps_all_authored_families_and_flat_source_charts() {
                     assert_eq!(spans.len(), 2, "both authored spline spans survive");
                 }
                 for span in spans {
-                    let curve = Curve2::from_retained_fragment(span.fragment.clone());
+                    let curve = Curve2::from_retained_fragment(span.fragment.clone()).unwrap();
                     let local = decided(
                         curve
                             .parameter_domain()
@@ -614,7 +615,8 @@ fn selected_analytic_subdivision_reuses_the_original_parallel() {
                 } else {
                     original.clone()
                 },
-            ));
+            ))
+            .unwrap();
             let restricted = source
                 .subcurve_with_policy(start.clone(), end.clone(), &policy)
                 .unwrap()
@@ -733,7 +735,8 @@ fn selected_spline_subdivision_preserves_jumps_and_one_sided_cuts() {
                 .unwrap();
                 let path = CurvePath2::try_new(vec![
                     restricted,
-                    Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(closing)),
+                    Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(closing))
+                        .unwrap(),
                 ])
                 .unwrap();
                 assert!(matches!(
@@ -1554,6 +1557,7 @@ fn circular_parallel_chart(weights: [Real; 3], source_scale: i32, distance: i32)
             false,
         ),
     ))
+    .unwrap()
 }
 
 /// Check the same unit-circle fillet contacts on zero-distance, shrinking and normal-
@@ -1620,6 +1624,7 @@ fn finite_parallel_pair_fillets_keep_exterior_source_domains() {
                         p(upper, upper * upper).into(),
                     ),
                 ))
+                .unwrap()
             };
             let path = CurvePath2::try_new(vec![fragment(-1, 0), fragment(0, 1)]).unwrap();
             for reversed in [false, true] {
@@ -1722,7 +1727,8 @@ fn exterior_circular_intervals_retain_complete_corner_contacts() {
                                 p(1, 0).into(),
                                 if span == 1 { p(0, 1) } else { p(-1, 0) }.into(),
                             ),
-                        ));
+                        ))
+                        .unwrap();
                     assert_selected_circular_chart_fillets(circle, false, span as usize, &policy);
                 }
             }
@@ -1875,7 +1881,8 @@ fn selected_circular_corner_chamfers_retain_the_incident_point_field() {
             )
             .unwrap();
             let path = CurvePath2::try_new(vec![
-                Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord)),
+                Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord))
+                    .unwrap(),
                 source,
             ])
             .unwrap();
@@ -2672,7 +2679,7 @@ fn source_domain_chamfers_reenter_paths_with_a_selected_spline_corner() {
         )
         .unwrap();
         let path = CurvePath2::try_new(vec![
-            Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord)),
+            Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord)).unwrap(),
             source,
         ])
         .unwrap();
@@ -2780,7 +2787,8 @@ fn selected_circle_subdivision_preserves_frame_and_outer_tangency() {
             };
             let source = Curve2::from_retained_fragment(
                 BezierSplitFragment2::AlgebraicCuspSemicircle(original.clone()),
-            );
+            )
+            .unwrap();
             let (first, second) = source
                 .split_at_with_policy(q(1, 2).into(), &policy)
                 .unwrap()
@@ -2853,7 +2861,8 @@ fn selected_chord_subdivision_reuses_incidence_and_traversal() {
                 chord.clone()
             };
             let source =
-                Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord.clone()));
+                Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord.clone()))
+                    .unwrap();
             let [start, probe, end] = selected_parameters(&policy).map(|parameter| {
                 let point = line
                     .point_at_with_policy(&parameter, &policy)
@@ -2863,6 +2872,22 @@ fn selected_chord_subdivision_reuses_incidence_and_traversal() {
                     chord.parameter_at_certified_interior_point(point).unwrap(),
                 )
             });
+            let view = || probe.point_ordered_line_definition();
+            crate::test_support::assert_storage_blocker(
+                crate::storage::interrupt_owner::<crate::curve::CurveRestrictedCarrier2, _>(
+                    0, None, view,
+                ),
+                CurveOperation2::Evaluation,
+            );
+            let (chart, point) = view().unwrap().unwrap();
+            assert_eq!(chart, source);
+            assert_eq!(&point, probe.as_algebraic_chord().unwrap().point());
+            assert!(
+                CurveParameter2::from(Real::zero())
+                    .point_ordered_line_definition()
+                    .unwrap()
+                    .is_none()
+            );
             let (start, end) = if reversed { (end, start) } else { (start, end) };
             let restricted = source
                 .subcurve_with_policy(start.clone(), end.clone(), &policy)
@@ -2949,7 +2974,7 @@ fn selected_source_range_regions_close_through_boolean_offset_and_boolean() {
         .unwrap();
         let path = CurvePath2::try_new(vec![
             source,
-            Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(closing)),
+            Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(closing)).unwrap(),
         ])
         .unwrap();
         let region = CurveRegion2::try_from_boundary_paths_with_policy(

@@ -295,7 +295,7 @@ fn path_regions(region: &CurveRegion2, reverse: bool) -> Vec<(CurvePath2, Vec<Cu
                 .boundary_loops()
                 .iter()
                 .map(|boundary| {
-                    let path = CurvePath2::try_new(boundary.curves().to_vec()).unwrap();
+                    let path = CurvePath2::try_new(boundary.curves().unwrap().to_vec()).unwrap();
                     if reverse {
                         path.reversed().unwrap()
                     } else {

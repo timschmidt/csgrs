@@ -1951,12 +1951,9 @@ pub(crate) fn extrude_curve_region(
                     .map(contour_curves),
             )?
         } else {
-            collect_geometry(
-                component
-                    .boundary_loops()
-                    .iter()
-                    .map(|boundary| persistent_extrusion_curves(boundary.curves())),
-            )?
+            collect_geometry(component.boundary_loops().iter().map(|boundary| {
+                persistent_extrusion_curves(boundary.curves().map_err(GeometryError::from)?)
+            }))?
         };
         let area =
             match crate::error::classified(component.signed_area()).map_err(GeometryError::from)? {

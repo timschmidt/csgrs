@@ -118,7 +118,7 @@ pub struct CurveRegionBoundaryLoop2 {
     /// Policy of the established endpoint connections, when available.
     connectivity_policy: Option<CurveContext>,
     /// Source-preserving public curve views in fragment order.
-    curves: OnceLock<Arc<[Curve2]>>,
+    curves: OnceCell<Shared<[Curve2]>>,
     /// Completed rational views in fragment order. A failed conversion leaves
     /// the cell open for retry. Other fragment families occupy empty slots.
     rational_evaluators: OnceCell<Vec<Option<RationalBezier2>>>,
@@ -927,7 +927,7 @@ impl From<BezierBoundaryLoop2> for CurveRegionBoundaryLoop2 {
                 .collect(),
             arrangement_sources: None,
             connectivity_policy: None,
-            curves: OnceLock::new(),
+            curves: OnceCell::new(),
             rational_evaluators: OnceCell::new(),
             query_bounds: Default::default(),
         }
@@ -1272,7 +1272,7 @@ impl CurveRegionBoundaryLoop2 {
                 fragments,
                 arrangement_sources: None,
                 connectivity_policy: Some(policy.retained_object_policy()),
-                curves: OnceLock::new(),
+                curves: OnceCell::new(),
                 rational_evaluators: OnceCell::new(),
                 query_bounds: Default::default(),
             })
@@ -1319,7 +1319,7 @@ impl CurveRegionBoundaryLoop2 {
             fragments,
             arrangement_sources: Some(arrangement_sources),
             connectivity_policy: Some(policy.retained_object_policy()),
-            curves: OnceLock::new(),
+            curves: OnceCell::new(),
             rational_evaluators: OnceCell::new(),
             query_bounds: Default::default(),
         }
@@ -1363,7 +1363,7 @@ impl CurveRegionBoundaryLoop2 {
                 fragments,
                 arrangement_sources,
                 connectivity_policy: Some(policy.retained_object_policy()),
-                curves: OnceLock::new(),
+                curves: OnceCell::new(),
                 rational_evaluators: OnceCell::new(),
                 query_bounds: Default::default(),
             })
@@ -1378,15 +1378,33 @@ impl CurveRegionBoundaryLoop2 {
     /// blockers for capabilities not yet implemented for a carrier.
     /// [`Curve2::geometry`] remains the optional native definition.
     ///
-    /// Repeated access borrows the same curves and their cached calculations.
-    pub fn curves(&self) -> &[Curve2] {
-        self.curves.get_or_init(|| {
-            self.fragments
-                .iter()
-                .cloned()
-                .map(Curve2::from_retained_fragment)
-                .collect()
-        })
+    /// The first access reserves every curve and the shared slice. A storage
+    /// or work refusal returns a blocker and leaves an unfinished view available
+    /// for retry. Later calls borrow the same complete slice and still check work.
+    pub fn curves(&self) -> ExactCurveResult<&[Curve2]> {
+        self.curves_for_operation(CurveOperation2::Evaluation)
+    }
+
+    /// Charge the complete view to its consumer. Attribute individual carrier
+    /// refusals to the original family and publish only after the final work check.
+    fn curves_for_operation(&self, operation: CurveOperation2) -> ExactCurveResult<&[Curve2]> {
+        ExactCurveError::decided(operation, crate::policy::poll_work())?;
+        let curves = self.curves.get_or_try_init(|| {
+            let rows = storage::collect_exact(self.fragments.iter().map(|fragment| {
+                Curve2::from_borrowed_fragment(fragment).map_err(|cause| {
+                    ExactCurveError::invalid(operation, Curve2::retained_family(fragment), cause)
+                })
+            }))?;
+            let values = ExactCurveError::decided(operation, rows)?;
+            ExactCurveError::decided(
+                operation,
+                crate::policy::classification_after_work(storage::share_slice(values)),
+            )
+        })?;
+        ExactCurveError::decided(
+            operation,
+            crate::policy::decided_after_work(curves.as_ref()),
+        )
     }
 
     /// Borrow retained fragments in traversal order without constructing top-level curve
@@ -2723,7 +2741,7 @@ impl CurveRegion2 {
                 fragments,
                 arrangement_sources: None,
                 connectivity_policy: Some(policy.retained_object_policy()),
-                curves: OnceLock::new(),
+                curves: OnceCell::new(),
                 rational_evaluators: OnceCell::new(),
                 query_bounds: Default::default(),
             });
@@ -4778,8 +4796,10 @@ impl CurveRegion2 {
             storage::workspace(self.data.boundary_loops.len()),
         )?;
         for boundary_loop in &self.data.boundary_loops {
-            let curves =
-                ExactCurveError::decided(operation, storage::copy(boundary_loop.curves()))?;
+            let curves = ExactCurveError::decided(
+                operation,
+                storage::copy(boundary_loop.curves_for_operation(operation)?),
+            )?;
             let retained_policy = boundary_loop
                 .connectivity_policy
                 .or(self.data.normalized_policy())
@@ -7643,7 +7663,7 @@ fn retained_bezier_endpoint_point(
             let Some(image) = image else {
                 return Classification::Uncertain(UncertaintyReason::Boundary);
             };
-            let point = match image.point() {
+            let point = match crate::policy::classify_resource_errors(image.point()) {
                 Ok(Classification::Decided(point)) => point,
                 Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
                 Err(_) => return Classification::Uncertain(UncertaintyReason::Boundary),
@@ -7996,7 +8016,7 @@ mod retained_point_classification_tests {
                 .into()
             }
             3 => CurvePoint2::from_endpoint(
-                std::sync::Arc::new(BezierSplitFragment2::Materialized {
+                crate::curve::CurveRestrictedCarrier2::share(BezierSplitFragment2::Materialized {
                     start: BezierParameter2::Exact(Real::zero()),
                     end: BezierParameter2::Exact(Real::one()),
                     curve: BezierSubcurve2::Quadratic(QuadraticBezier2::new(
@@ -8004,7 +8024,8 @@ mod retained_point_classification_tests {
                         Point2::new(point.x() + Real::one(), point.y().clone()),
                         Point2::new(point.x() + Real::from(2), point.y().clone()),
                     )),
-                }),
+                })
+                .unwrap(),
                 true,
             ),
             _ => unreachable!(),

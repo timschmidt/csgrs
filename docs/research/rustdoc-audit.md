@@ -66303,6 +66303,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Chart changes, similarity caches and storage failures](rustdoc-audit.part-6.md#algebraic-chord-storage-and-contacts-29-december-2026)
 
+## Retained curve owners (29 December 2026)
+
+[Fallible views, endpoint projections and displacement replay](rustdoc-audit.part-6.md#retained-curve-owners-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66313,9 +66317,10 @@ into five scalar aborts in cold dyadic and integer initialization
 and inverse subtraction. Continue [NURBS knot edits](#nurbs-knot-edits-29-december-2026)
 through degree elevation, clamping,
 denied full-domain trim, weight materialization, transformations
-and derivative rows. Follow [algebraic chord storage and contacts](#algebraic-chord-storage-and-contacts-29-december-2026)
-through the three retained curve owners, endpoint reconstruction
-and the error paths for retained Bézier endpoint images. Continue [signed bulge views](#signed-bulge-views-29-december-2026)
+and derivative rows. Follow [retained curve owners](#retained-curve-owners-29-december-2026)
+into chord displacement replay, strict definition export after
+work denial, native `from_geometry_with_lineage` allocations
+and lazy first-order Bézier image construction. Continue [signed bulge views](#signed-bulge-views-29-december-2026)
 through explicit 7/11 scalar negation in Hyperreal.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization
@@ -66355,7 +66360,7 @@ into fragment payloads, remaining segment and path buffers, signed
 integrals and nesting caches. Follow [rational similarities](#rational-similarities-and-circle-contacts-27-december-2026)
 into line and parallel support owners in `crates/hypercurve/src/bezier.rs`
 and `crates/hypercurve/src/bezier_offset/algebraic_chord.rs`, and replacement
-owners in `crates/hypercurve/src/curve_corner_chain.rs`. Check endpoint owners in
+owners in `crates/hypercurve/src/curve_corner_chain.rs`. Check replacement owners in
 `crates/hypercurve/src/bezier_region/corner_edit.rs` and certified
 ranges in `crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`.
 Trace cap publication into the round band and filled-side lists in

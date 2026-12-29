@@ -564,6 +564,20 @@ fn scalar_parameter_reference(
     }
 }
 
+/// Publish a retained graph node only after its curve owners are reserved.
+/// Both the encoder and decoder propagate storage failure through the exact error.
+fn retained_curve<T>(fragment: T) -> SvgResult<Curve2>
+where
+    Curve2: TryFrom<T, Error = crate::CurveError>,
+{
+    Curve2::try_from(fragment).map_err(|cause| {
+        SvgError::Exact(ExactCurveError::invalid_unattributed(
+            CurveOperation2::Construction,
+            cause,
+        ))
+    })
+}
+
 /// Preserves construction errors and requires a decided classification before publishing the value.
 fn certified<T>(value: CurveResult<Classification<T>>) -> SvgResult<T> {
     let value = value.map_err(|cause| {

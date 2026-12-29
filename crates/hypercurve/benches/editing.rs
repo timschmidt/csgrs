@@ -1203,7 +1203,10 @@ fn bench_represented_bezier_region_corner_lanes(
                 crate::support::under(&policy, || black_box(&chamfered).regularized_region())
                     .expect("one-field algebraic chamfer regularization must remain exact")
                     .into_value();
-            fragments += black_box(&regularized).boundary_loops()[0].curves().len();
+            fragments += black_box(&regularized).boundary_loops()[0]
+                .curves()
+                .unwrap()
+                .len();
         }
         assert_ne!(fragments, 0);
         let elapsed = started.elapsed();

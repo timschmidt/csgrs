@@ -5500,10 +5500,11 @@ fn noninjective_preimages_survive_curve_queries_and_cancel_from_regions() {
         // authored boundary curves to retain the original point contacts.
         let retraced_curve = Curve2::from_retained_fragment(
             source_region.boundary_loops()[0].fragments()[0].clone(),
-        );
+        )
+        .unwrap();
         let (mut overlap_count, mut contact_count) = (0, 0);
         for fragment in chord_region.boundary_loops()[0].fragments() {
-            let boundary_curve = Curve2::from_retained_fragment(fragment.clone());
+            let boundary_curve = Curve2::from_retained_fragment(fragment.clone()).unwrap();
             let curve_intersections = boundary_curve
                 .intersect_curve_with_policy(&retraced_curve, &policy)
                 .unwrap();
@@ -5615,7 +5616,8 @@ fn finite_parallel_self_contacts_retain_active_domain() {
                             BezierParameterRange2::from_exact(Real::zero(), Real::one()),
                             false,
                         ),
-                    ));
+                    ))
+                    .unwrap();
                 let native =
                     CurveIntersectionContext::new_self(&native, &policy, &mut cache).unwrap();
                 assert!(
@@ -5632,7 +5634,8 @@ fn finite_parallel_self_contacts_retain_active_domain() {
                 false,
             );
             let curve =
-                Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment));
+                Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment))
+                    .unwrap();
             let context = CurveIntersectionContext::new_self(&curve, &policy, &mut cache).unwrap();
             let result = context.result().unwrap();
             assert!(result.is_complete(), "finite={finite}: {result:?}");
@@ -5702,7 +5705,8 @@ fn finite_self_crossing_regions_retain_boundary_ownership_on_reentry() {
                     reversed: false,
                     start_image: None,
                     end_image: None,
-                });
+                })
+                .unwrap();
                 for reversed in [false, true] {
                     let mut curves = vec![
                         source.clone(),
@@ -9932,7 +9936,8 @@ fn exterior_seed_disjoint_probe_refusal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let lens = crate::region_pipeline_tests::quadratic_lens_path(6, 10, 4);
         let rect = square_region(0, 0, 2, 2);
-        let square = CurvePath2::try_new(rect.boundary_loops()[0].curves().to_vec()).unwrap();
+        let square =
+            CurvePath2::try_new(rect.boundary_loops()[0].curves().unwrap().to_vec()).unwrap();
         let raw = CurveRegion2::try_from_boundary_paths_raw(&[square, lens], &policy).unwrap();
         let context = CurveRegionBooleanContext::try_new_unary(&raw, &policy).unwrap();
         let topology = context.build_split_topology().unwrap();
@@ -10901,7 +10906,7 @@ fn orientation_preserves_witness_refusals() {
 #[test]
 fn orientation_line_storage_retry() {
     let region = square_region(0, 0, 4, 2);
-    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().to_vec()).unwrap();
+    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().unwrap().to_vec()).unwrap();
     for policy in [
         crate::PredicatePolicy::STRICT,
         crate::PredicatePolicy::APPROXIMATE_512,

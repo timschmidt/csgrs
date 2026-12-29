@@ -516,7 +516,7 @@ fn top_level_arc_reuses_promotion_and_builds_mixed_boundary() {
         (p(0, -1), p(1, 0)),
         (p(1, 0), p(-1, 0)),
     ];
-    for (piece, (start, end)) in boundary.curves().iter().zip(expected) {
+    for (piece, (start, end)) in boundary.curves().unwrap().iter().zip(expected) {
         assert_eq!(piece.start().coordinates(), Some(&start));
         assert_eq!(piece.end().coordinates(), Some(&end));
     }

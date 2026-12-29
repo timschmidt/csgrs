@@ -74,9 +74,9 @@ pub(crate) fn point_retains_joint_field(point: &CurvePoint2) -> bool {
     match &point.0 {
         CurvePointData2::Polynomial(_) | CurvePointData2::RationalImage(_) => true,
         CurvePointData2::Similarity(image) => point_retains_joint_field(&image.data.source),
-        CurvePointData2::Endpoint(endpoint) => match endpoint.fragment.as_ref() {
+        CurvePointData2::Endpoint(endpoint) => match endpoint.fragment() {
             crate::BezierSplitFragment2::AlgebraicChord(chord) => {
-                point_retains_joint_field(if endpoint.start {
+                point_retains_joint_field(if endpoint.is_start() {
                     chord.start()
                 } else {
                     chord.end()

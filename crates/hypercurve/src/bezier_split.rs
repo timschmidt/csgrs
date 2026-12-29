@@ -367,14 +367,22 @@ impl CurveParameter2 {
     /// Returns the selected point and oriented finite line defining a
     /// point-ordered parameter. Replay must re-establish incidence and domain
     /// membership; the returned definition is not a scalar coordinate.
-    pub fn point_ordered_line_definition(&self) -> Option<(Curve2, CurvePoint2)> {
-        let parameter = self.as_algebraic_chord()?;
-        Some((
-            Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(
-                parameter.chord().clone(),
-            )),
-            parameter.point().clone(),
-        ))
+    /// Other parameters return `Ok(None)`. A refused line owner blocks
+    /// evaluation and leaves the parameter available for retry.
+    pub fn point_ordered_line_definition(
+        &self,
+    ) -> crate::ExactCurveResult<Option<(Curve2, CurvePoint2)>> {
+        let Some(parameter) = self.as_algebraic_chord() else {
+            return Ok(None);
+        };
+        let curve = Curve2::try_from(parameter.chord().clone()).map_err(|cause| {
+            crate::ExactCurveError::invalid(
+                crate::CurveOperation2::Evaluation,
+                crate::CurveFamily2::Line,
+                cause,
+            )
+        })?;
+        Ok(Some((curve, parameter.point().clone())))
     }
 
     /// Borrow a point-ordered cut only for an algebraic chord chart.

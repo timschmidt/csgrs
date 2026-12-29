@@ -5,6 +5,40 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retained boundary and point views (2026-12-29)
+
+`CurveRegionBoundaryLoop2::curves()` now returns
+`ExactCurveResult<&[Curve2]>`. Propagate the result before iterating.
+The first successful call caches the complete ordered slice. Access to
+an existing `CurvePath2` still borrows its stored curves directly.
+
+`CurveParameter2::point_ordered_line_definition()` now returns
+`ExactCurveResult<Option<(Curve2, CurvePoint2)>>`. Use
+`is_algebraic_chord()` when only the parameter kind matters. When
+replaying the chart, handle the error before inspecting the option.
+
+```rust
+use hypercurve::{CurveParameter2, CurveRegionBoundaryLoop2, ExactCurveResult};
+
+fn inspect(
+    boundary: &CurveRegionBoundaryLoop2,
+    parameter: &CurveParameter2,
+) -> ExactCurveResult<usize> {
+    let curves = boundary.curves()?;
+    let Some((line, _point)) = parameter.point_ordered_line_definition()? else {
+        return Ok(0);
+    };
+    Ok(curves.iter().filter(|curve| *curve == &line).count())
+}
+```
+
+The example counts structurally equal directed curves. A missing
+point-ordered definition contributes zero. A storage refusal blocks the
+query and can be retried on the original input. Line construction,
+analytic parallel construction and reversal also report a blocker if
+they cannot reserve the retained carrier or its endpoint references.
+Coordinates of lazy endpoints remain unevaluated during construction.
+
 ## Quadratic line promotion and subdivision (2026-12-29)
 
 `QuadraticBezier2::from_line_segment` and

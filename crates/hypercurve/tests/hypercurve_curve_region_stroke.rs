@@ -443,6 +443,7 @@ fn nonlinear_path_stroke_retains_exact_parallels_under_both_policies() {
     assert!(strict.value.boundary_loops().iter().any(|loop_| {
         loop_
             .curves()
+            .unwrap()
             .iter()
             .any(|fragment| fragment.family() == CurveFamily2::AnalyticParallel)
     }));
@@ -653,6 +654,7 @@ fn rational_nurbs_path_stroke_retains_exact_parallels_under_both_policies() {
     assert!(strict.value.boundary_loops().iter().any(|loop_| {
         loop_
             .curves()
+            .unwrap()
             .iter()
             .any(|fragment| fragment.family() == CurveFamily2::AnalyticParallel)
     }));

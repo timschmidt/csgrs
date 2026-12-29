@@ -142,7 +142,7 @@ fn analytic_rectangle(min_x: i64, max_x: i64, policy: &PredicatePolicy) -> Curve
 fn boundary_curves_reenter_boolean_without_native_conversion() {
     let policy = PredicatePolicy::STRICT;
     let region = analytic_rectangle(0, 4, &policy);
-    let curves = region.boundary_loops()[0].curves();
+    let curves = region.boundary_loops()[0].curves().unwrap();
     assert!(curves.iter().any(|curve| {
         curve.family() == CurveFamily2::AnalyticParallel && curve.geometry().is_none()
     }));
@@ -324,6 +324,7 @@ fn retained_rational_arc_and_analytic_parallel_fillet_exactly() {
                     assert!(
                         candidate.boundary_loops()[0]
                             .curves()
+                            .unwrap()
                             .iter()
                             .any(|fragment| fragment.family() == CurveFamily2::CircularArc)
                     );
@@ -418,6 +419,7 @@ fn retained_arc_fillet_preserves_past_center_tangent_orientation() {
                 assert!(candidates.iter().all(|candidate| {
                     candidate.boundary_loops()[0]
                         .curves()
+                        .unwrap()
                         .iter()
                         .any(|fragment| fragment.family() == CurveFamily2::CircularArc)
                 }));
@@ -508,7 +510,7 @@ fn check_policy(policy: PredicatePolicy) {
             .value,
         &[true][..],
     );
-    assert_eq!(boundary.curves().len(), 4);
+    assert_eq!(boundary.curves().unwrap().len(), 4);
     let envelope = crate::support::under(&policy, || region.bounds())
         .unwrap()
         .value
@@ -779,7 +781,7 @@ fn analytic_parallel_chamfers_retain_normalized_cut_points() {
                     panic!("the analytic-parallel corner must have one finite chamfer: {other:?}")
                 }
             };
-            let fragments = region.boundary_loops()[0].curves();
+            let fragments = region.boundary_loops()[0].curves().unwrap();
             assert_eq!(fragments.len(), 5);
             assert_eq!(
                 fragments
@@ -968,7 +970,7 @@ fn algebraic_endpoint_analytic_parallel_chamfers_replay_selected_distance() {
             let CurveCornerSolutions2::Unique(second) = second.value else {
                 panic!("the algebraic-endpoint analytic chamfer must be unique");
             };
-            let fragments = second.boundary_loops()[0].curves();
+            let fragments = second.boundary_loops()[0].curves().unwrap();
             assert_eq!(fragments.len(), 6);
             assert_eq!(
                 fragments
@@ -1069,6 +1071,7 @@ fn radical_parallel_cusp_offsets_exactly_under_both_policies() {
             .map(|boundary| {
                 boundary
                     .curves()
+                    .unwrap()
                     .iter()
                     .map(Curve2::family)
                     .collect::<Vec<_>>()

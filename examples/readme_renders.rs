@@ -689,7 +689,7 @@ fn render_curve(name: &str, region: &CurveRegion2) {
 
 /// Collects source segment starts from a native contour view, retaining duplicates.
 /// An absent or failed fast view falls back to represented boundary start coordinates;
-/// selected endpoints without coordinates are omitted, not approximated from isolators.
+/// selected endpoints without coordinates are omitted. A refused boundary view panics.
 fn exact_region_vertices(region: &CurveRegion2) -> Vec<Point2> {
     if let Ok(Some(native)) = region.native_contours_fast_path() {
         return native
@@ -708,7 +708,7 @@ fn exact_region_vertices(region: &CurveRegion2) -> Vec<Point2> {
     region
         .boundary_loops()
         .iter()
-        .flat_map(|boundary| boundary.curves())
+        .flat_map(|boundary| boundary.curves().expect("exact boundary curves"))
         .filter_map(|curve| curve.start().coordinates().cloned())
         .collect()
 }

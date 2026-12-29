@@ -120,14 +120,14 @@ fn verdict(findings: Vec<Violation>, expect_finding: bool) -> Findings {
 }
 
 /// Count native boundary curves after measurement. Depth encodes empty, material-only, or hole-
-/// bearing output as 0, 1, or 2. An unavailable native handoff or role count omits the shape.
+/// bearing output as 0, 1, or 2. An unavailable native handoff, boundary view or role count omits the shape.
 fn region_shape(value: &Result<PcbRegion, String>) -> Option<Shape> {
     let native = value.as_ref().ok()?.clone().try_into_native().ok()?;
     let curves: usize = native
         .boundary_loops()
         .iter()
-        .map(|boundary| boundary.curves().len())
-        .sum();
+        .map(|boundary| boundary.curves().ok().map(<[_]>::len))
+        .sum::<Option<usize>>()?;
     let holes = native.loop_role_counts().map(|(_, holes)| holes).ok()?;
     Some(Shape {
         nodes: curves as u64,

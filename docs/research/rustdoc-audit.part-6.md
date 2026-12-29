@@ -3812,3 +3812,80 @@ cannot publish a different cut.
 Local evidence branch `rustdoc-chords-20261229` at
 `b2e3807d918cd66d6ac37270895297e8a2f2f2b4` retains `docs/evidence/2026-12-29-chords`
 (113 files, 387,357 bytes, digest `5a35b29d63ee752fde15f331eb4cbf32426957939e98799611a8f5d2ea8b71f6`).
+
+## Retained curve owners (29 December 2026)
+
+On `d6a2c6447`, warmed public construction of the line from (0,0)
+to (2,0) and reversal each survived refusal of the chord record.
+Denying any one of the next three allocations aborted the process.
+On x86-64 Linux these were the 328-byte shared fragment, 56-byte
+boxed carrier and 552-byte public owner. In a separate probe, refusing
+three coefficient slots for the image of (2t²,4t²) at the positive
+root of 2t² = 1 returned Boundary. The witness was present.
+
+Reviewed all of `crates/hypercurve/src/curve_point/endpoint.rs`,
+`crates/hypercurve/src/svg/exact/graph/points/tests.rs` and
+`crates/hypercurve/src/bezier_offset/algebraic_chord/point_replay.rs`.
+Reviewed the affected sections and callers in the archived path list,
+including curve construction, selected subdivision, boundary views,
+corner trimming, native point references, spatial conversion and
+contour checks (P4, P6, P8–P10, P12–P20, P30, P35–P37).
+
+- The retained carrier owns the fragment and both strict projection
+  slots together. The endpoint tag selects a slot without allocating.
+  The graph distinguishes start and end even when both share storage.
+  Independent owners still compare by the selector and definition.
+  Tested detached points after dropping the curve, strict projection,
+  separate graph references and replay. The image test now distinguishes
+  storage refusal from an absent witness and retries to (1,2).
+- The [two fallible views](../MIGRATIONS.md#retained-boundary-and-point-views-2026-12-29)
+  propagate failure to their callers. A boundary loop publishes only
+  a complete curve slice and checks work on cache hits. A missing
+  point-ordered line definition remains a successful absence.
+  Hyperbrep tests the chord kind directly when it needs no line.
+- Reapplied the patch to a fresh parent. Each 80, 368 and 552-byte
+  allocation could be refused separately in both operations. All
+  six returned StorageUnavailable with the expected operation. Four
+  later controls succeeded. The allocator regressions in
+  `tests/storage_failures.rs` check retry, reversal, endpoint
+  identity and allocation-free parallel endpoint selection.
+  In both policies, 128 debug repetitions through drop retained
+  certified results, equal dispatch summaries and zero net live
+  bytes. Construction without projection fell from four requests
+  to three per line and from three to two per parallel. See the
+  [measurements and rejected layouts](feature-tradeoffs.md#retained-curve-owners-29-december-2026).
+  A single detached point keeps both projection slots alive.
+- Formatting, targeted warning-denied Clippy, the migration example,
+  eight all-feature all-target package checks and the README example
+  check passed. Passed 46 focused Linux cases with all features,
+  45 each with defaults and on WASI, 27 additional point and graph
+  tests, 22 doctests and 69 downstream tests in each of debug and
+  release. Also passed 26 contour cases and the selected UI test.
+  Overlapping release runs passed 164 selected Hypercurve unit
+  tests, 457 integrations across 19 binaries (15 existing ignores),
+  33 more polynomial cases and 78 Hyperbrep and Hyperbrep-io tests.
+- Default and all-feature public and private Hypercurve Rustdoc
+  passed. The latter checked 3,450 fields, 4,169 private pages
+  and 601 public pages. The raw hidden-item check flagged 45
+  compiler `Eq::assert_fields_are_eq` methods. Verified generated
+  members and annotated pages separately. Checked private docs
+  for Hyperbrep, Hyperdrc and its perf_atlas example. All 4,254
+  registrations in 18 binaries matched documented tests. The
+  repository scan found literal docs on 1,275 of 1,275 block
+  locals and 102,958 of 104,787 declarations. Another 1,826 used
+  inner module docs and three included a README. Verified 115
+  integration digests and refreshed 153 interval rows. Manual
+  review remains partial.
+- A separate public probe on the revised build used the left normal
+  of (0,0) to (3,4), distance 5 and translation (2,−1). Replaying
+  `CurvePointDefinition2::ChordDisplacement` reported refusal of
+  the 192-byte memo but aborted at the 320-byte record. Supplying
+  (7,11) as origin also exposed a 32-byte abort. With zero work
+  and a denied refinement, the inner definition export reported
+  Unsupported while the enclosing budget reported BudgetExceeded.
+  These remain open. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived evidence. No new upstream run or full CI.
+
+Local evidence branch `rustdoc-curve-owners-20261229` at
+`c7f832fb5b0d92cd52acae54bb560ac7c72354f8` retains `docs/evidence/2026-12-29-curve-owners`
+(219 files, 854,547 bytes, digest `24c046bcaef2c91707b1a1b7fdc89e1421cdf9ccf58e1921295c08754e0fd106`).

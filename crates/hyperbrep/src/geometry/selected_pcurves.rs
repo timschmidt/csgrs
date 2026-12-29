@@ -632,7 +632,7 @@ fn point_ordered_parameters_survive_spatial_conversion() {
     ));
     let cut = CurveParameter2::from(start);
     drop(chord);
-    let (source, point) = cut.point_ordered_line_definition().unwrap();
+    let (source, point) = cut.point_ordered_line_definition().unwrap().unwrap();
     assert!(point.coincides_with(&at(0.into())).unwrap());
     let reloaded = Pcurve::new(source);
     let start = Parameter::from(cut);

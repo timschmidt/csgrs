@@ -214,7 +214,7 @@ pub(super) fn intersect(
         }
         let point = input
             .span
-            .curve()
+            .curve(CurveOperation2::Intersection)?
             .point_at_with_policy(input.range.start(), policy)?
             .into_value();
         if let Some(x) = branch_parameter(branch, &point, input.source_x, policy)?
@@ -280,7 +280,7 @@ pub(super) fn intersect(
         }
     }
     breaks.push(input.range.end().clone());
-    let fragment = input.span.curve();
+    let fragment = input.span.curve(CurveOperation2::Intersection)?;
     let mut contacts = Vec::new();
     let mut overlaps = Vec::new();
     for endpoints in breaks.windows(2) {

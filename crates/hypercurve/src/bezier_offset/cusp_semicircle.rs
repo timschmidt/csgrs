@@ -2110,13 +2110,17 @@ impl BezierAlgebraicCuspSemicircle2 {
         };
         if let CurvePoint2(CurvePointData2::Endpoint(endpoint)) = point
             && let crate::BezierSplitFragment2::AlgebraicCuspSemicircle(source) =
-                endpoint.fragment.as_ref()
+                endpoint.fragment()
         {
             for (index, half) in halves.iter().enumerate() {
                 let fragment = BezierAlgebraicCuspSemicircleFragment2::full(half.clone(), policy);
                 if let Some(parameter) = decided!(
                     crate::policy::optional_specialization(policy.strict_predicate_pass(|| {
-                        fragment.parameter_of_shared_circle_endpoint(source, endpoint.start, policy)
+                        fragment.parameter_of_shared_circle_endpoint(
+                            source,
+                            endpoint.is_start(),
+                            policy,
+                        )
                     })?),
                     Ok
                 ) {

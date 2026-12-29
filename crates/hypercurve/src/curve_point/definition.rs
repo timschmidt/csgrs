@@ -129,15 +129,21 @@ pub enum CurvePointDefinition2 {
 impl CurvePoint2 {
     /// Retains the endpoint's existing carrier, including its selected domain
     /// and traversal. Native interchange can record this incidence directly.
+    /// A refused owner blocks evaluation before the source can enter the graph.
     #[cfg(feature = "svg")]
-    pub(crate) fn endpoint_source(&self) -> Option<(crate::Curve2, bool)> {
+    pub(crate) fn endpoint_source(&self) -> ExactCurveResult<Option<(crate::Curve2, bool)>> {
         let CurvePointData2::Endpoint(endpoint) = &self.0 else {
-            return None;
+            return Ok(None);
         };
-        Some((
-            crate::Curve2::from_shared_retained_fragment(std::sync::Arc::clone(&endpoint.fragment)),
-            endpoint.start,
-        ))
+        let source = crate::Curve2::from_shared_retained_fragment(endpoint.carrier().clone_arc())
+            .map_err(|cause| {
+            ExactCurveError::invalid(
+                CurveOperation2::Evaluation,
+                crate::Curve2::retained_family(endpoint.fragment()),
+                cause,
+            )
+        })?;
+        Ok(Some((source, endpoint.is_start())))
     }
 
     /// Encoder- and replay-local memoization of owned immutable definitions.
@@ -148,7 +154,9 @@ impl CurvePoint2 {
             CurvePointData2::Exact(point) => Some((0, std::ptr::from_ref(point.x()).cast())),
             CurvePointData2::Algebraic(point) => Some((1, point.replay_storage_key())),
             CurvePointData2::AnalyticParallel(point) => Some((2, point.replay_storage_key())),
-            CurvePointData2::Endpoint(point) => Some((3, std::sync::Arc::as_ptr(point).cast())),
+            CurvePointData2::Endpoint(point) => {
+                Some((3, std::ptr::from_ref(point.projection()).cast()))
+            }
             CurvePointData2::Polynomial(point) => Some(point.replay_storage_key()),
             CurvePointData2::RationalImage(point) => {
                 Some((10, std::sync::Arc::as_ptr(point).cast()))
@@ -170,7 +178,7 @@ impl CurvePoint2 {
     /// expression, map, polynomial fiber, query pair or selected polynomial
     /// root reports [`UncertaintyReason::StorageUnavailable`]. The original
     /// point remains available for retry. The same blocker covers the
-    /// source view of a mapped polynomial point. Scalar internals and
+    /// source view of a mapped polynomial point or chord displacement. Scalar internals and
     /// other shared owners can allocate separately.
     /// [`CurvePointDefinition2::into_point`] checks
     /// the guards and selectors when reconstructing the point.
@@ -182,7 +190,7 @@ impl CurvePoint2 {
                 CurvePointData2::AlgebraicChordPair(_)
                 | CurvePointData2::AlgebraicChordParallel(_) => CurveFamily2::Line,
                 CurvePointData2::Endpoint(endpoint) => {
-                    crate::Curve2::from_shared_retained_fragment(endpoint.fragment.clone()).family()
+                    crate::Curve2::retained_family(endpoint.fragment())
                 }
                 _ => {
                     return ExactCurveError::blocked_unattributed(
@@ -275,9 +283,12 @@ impl CurvePoint2 {
                 let [first, second] = point.strict_support_endpoints().ok_or_else(blocked)?;
                 Ok(CurvePointDefinition2::SupportingLineIntersection { first, second })
             }
-            CurvePointData2::AlgebraicChordParallel(point) => {
-                point.strict_definition().ok_or_else(blocked)
-            }
+            CurvePointData2::AlgebraicChordParallel(point) => point
+                .strict_definition()
+                .map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Evaluation, CurveFamily2::Line, cause)
+                })?
+                .ok_or_else(blocked),
             CurvePointData2::Endpoint(endpoint) => {
                 let point = ExactCurveError::decided(
                     CurveOperation2::Evaluation,

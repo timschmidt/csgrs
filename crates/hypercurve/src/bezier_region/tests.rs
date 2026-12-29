@@ -1088,7 +1088,7 @@ fn retained_line_reconstruction_checks_the_consumed_range() {
                             .map(|segment| { (segment.start().clone(), segment.end().clone()) }),
                         expected,
                     );
-                    let curve = Curve2::from_retained_fragment(fragment);
+                    let curve = Curve2::from_retained_fragment(fragment).unwrap();
                     match expected {
                         Classification::Decided((start, end)) => {
                             let native = curve.native_segment().unwrap();
@@ -2422,7 +2422,7 @@ fn materialized_line_image_offset_preserves_both_normal_reversals() {
                 };
                 let midpoint = [q(1, 6), q(1, 2), q(5, 6)];
                 let mid_x = [q(8, 9), Real::one(), q(10, 9)];
-                let curve = Curve2::from_retained_fragment(fragment.clone());
+                let curve = Curve2::from_retained_fragment(fragment.clone()).unwrap();
                 let middle = curve
                     .point_at_with_policy(&midpoint[i].clone().into(), &policy)
                     .unwrap();
@@ -2588,8 +2588,8 @@ fn stationary_merge_requires_all_fragments() {
         };
         assert_eq!(span.fragments.len(), 4);
         for pair in span.fragments.windows(2) {
-            let left = Curve2::from_retained_fragment(pair[0].clone());
-            let right = Curve2::from_retained_fragment(pair[1].clone());
+            let left = Curve2::from_retained_fragment(pair[0].clone()).unwrap();
+            let right = Curve2::from_retained_fragment(pair[1].clone()).unwrap();
             assert_eq!(
                 left.end().same_point(&right.start(), &policy),
                 Classification::Decided(true)
@@ -2775,7 +2775,7 @@ fn analytic_corner_restrictions_keep_common_scalar_cuts_and_one_source() {
             } else {
                 original.clone()
             });
-            let source_curve = Curve2::from_retained_fragment(original.clone());
+            let source_curve = Curve2::from_retained_fragment(original.clone()).unwrap();
             let mut fragment = original;
             let mut retained_outer = None;
             for root in &parameters {
@@ -2818,6 +2818,7 @@ fn analytic_corner_restrictions_keep_common_scalar_cuts_and_one_source() {
                     retained_outer = Some(outer.clone());
                 }
                 let replay = Curve2::from_retained_fragment(fragment.clone())
+                    .unwrap()
                     .point_at_with_policy(&parameter, &policy)
                     .unwrap();
                 let equality = replay
@@ -2888,7 +2889,7 @@ fn native_corner_intervals_retain_general_cuts_and_replay_after_trimming() {
                 } else {
                     original
                 };
-                let source_curve = Curve2::from_retained_fragment(original.clone());
+                let source_curve = Curve2::from_retained_fragment(original.clone()).unwrap();
                 let BezierSplitFragment2::Materialized { curve, .. } = &original else {
                     unreachable!();
                 };
@@ -2945,6 +2946,7 @@ fn native_corner_intervals_retain_general_cuts_and_replay_after_trimming() {
                     assert!(selected.end_point().shares_storage(&previous.point));
                     let expected = source_curve.point_at_with_policy(&probe, &policy).unwrap();
                     let actual = Curve2::from_retained_fragment(retained.clone())
+                        .unwrap()
                         .point_at_with_policy(&probe, &policy)
                         .unwrap();
                     let equality = actual
@@ -2970,7 +2972,8 @@ fn native_corner_intervals_retain_general_cuts_and_replay_after_trimming() {
                     assert_eq!(trimmed_source.source(), selected.source());
                     assert_eq!(trimmed_source.range().end(), &probe);
                     assert!(trimmed_source.start_point().shares_storage(&next.point));
-                    let reversed_trim = Curve2::from_retained_fragment(trimmed.reversed().unwrap());
+                    let reversed_trim =
+                        Curve2::from_retained_fragment(trimmed.reversed().unwrap()).unwrap();
                     assert!(reversed_trim.start().shares_storage(&expected.value));
                     assert!(reversed_trim.end().shares_storage(&next.point));
                 }
@@ -3014,7 +3017,7 @@ fn corner_trims_drop_consumed_ranges_without_dropping_closed_traces() {
                 } else {
                     fragment
                 };
-                let source = Curve2::from_retained_fragment(fragment.clone());
+                let source = Curve2::from_retained_fragment(fragment.clone()).unwrap();
                 for keep_before in [false, true] {
                     let boundary =
                         CurveParameter2::from(if keep_before != fragment.source_is_reversed() {
@@ -3049,7 +3052,7 @@ fn corner_trims_drop_consumed_ranges_without_dropping_closed_traces() {
                 )
                 .unwrap()
                 .expect("a nonempty closed trace survives trimming");
-                let closed = Curve2::from_retained_fragment(closed);
+                let closed = Curve2::from_retained_fragment(closed).unwrap();
                 for endpoint in [closed.start(), closed.end()] {
                     let equality = endpoint.coincides_with_with_policy(&p(0, 0).into(), &policy);
                     assert_eq!(equality.certainty, CurveCertainty::Certified);
@@ -3085,7 +3088,7 @@ fn repeated_circle_corner_restrictions_preserve_only_outer_tangency() {
                 } else {
                     source.clone()
                 });
-                let original = Curve2::from_retained_fragment(fragment.clone());
+                let original = Curve2::from_retained_fragment(fragment.clone()).unwrap();
                 let second = if keep_before != reversed {
                     q(1, 4)
                 } else {
@@ -3113,7 +3116,7 @@ fn repeated_circle_corner_restrictions_preserve_only_outer_tangency() {
                     };
                     assert_eq!(retained.certified_tangent_endpoint(true), keep_before);
                     assert_eq!(retained.certified_tangent_endpoint(false), !keep_before);
-                    let curve = Curve2::from_retained_fragment(fragment.clone());
+                    let curve = Curve2::from_retained_fragment(fragment.clone()).unwrap();
                     let (outer, expected) = if keep_before {
                         (curve.start(), original.start())
                     } else {
@@ -7433,6 +7436,7 @@ fn nonlinear_retained_rational_circle_corner_edits_keep_algebraic_source_cuts() 
                 .iter()
                 .position(|fragment| {
                     Curve2::from_retained_fragment(fragment.clone())
+                        .unwrap()
                         .start()
                         .same_point(&CurvePoint2::from(p(0, 1)), &policy)
                         == Classification::Decided(true)
@@ -14984,11 +14988,11 @@ fn boundary_curve_views_share_retained_domains_and_endpoint_evidence() {
         };
         assert_eq!(paths.len(), region.boundary_loops().len());
         for (boundary, path) in region.boundary_loops().iter().zip(&paths) {
-            let curves = boundary.curves();
+            let curves = boundary.curves().unwrap();
             assert!(curves.iter().any(|curve| curve.geometry().is_none()));
-            assert!(std::ptr::eq(curves, boundary.curves()));
+            assert!(std::ptr::eq(curves, boundary.curves().unwrap()));
             let cloned_boundary = boundary.clone();
-            assert!(std::ptr::eq(curves, cloned_boundary.curves()));
+            assert!(std::ptr::eq(curves, cloned_boundary.curves().unwrap()));
             assert_eq!(curves.len(), path.curves().len());
             for (curve, replay) in curves.iter().zip(path.curves()) {
                 assert!(std::ptr::eq(
@@ -15458,7 +15462,8 @@ fn selected_circle_extension_reconstructs_every_half_chart_path() {
                 .unwrap();
                 assert_eq!(fragments.len(), 2);
                 let arc =
-                    Curve2::from_retained_fragment(fragments[usize::from(keep_before_cut)].clone());
+                    Curve2::from_retained_fragment(fragments[usize::from(keep_before_cut)].clone())
+                        .unwrap();
                 let (a, b) = arc.parameter_endpoints();
                 let (tip, join) = if keep_before_cut { (b, a) } else { (a, b) };
                 assert_eq!(tip, &local);
@@ -19219,7 +19224,7 @@ fn round_cap_splice() {
         let verify = || {
             let cap = run().unwrap();
             assert!(cap.arrangement_sources().is_none());
-            let curves = cap.curves();
+            let curves = cap.curves().unwrap();
             assert!(!curves.is_empty());
             for (index, curve) in curves.iter().enumerate() {
                 crate::test_support::assert_same_point(

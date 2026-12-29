@@ -186,3 +186,39 @@ fn point_coefficient_reference_slots() {
         &CurveContext::STRICT,
     );
 }
+
+/// Two lazy endpoints share a directed support. Each must keep its own
+/// graph index and projection when the original curve has already dropped.
+#[test]
+fn endpoint_slots_replay_independently() {
+    let source = crate::QuadraticBezier2::new(point(0, 0), point(1, 0), point(2, 1))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let curve = Curve2::try_analytic_parallel(
+        source,
+        crate::BezierParameterRange2::try_new(
+            crate::BezierParameter2::Exact(Real::zero()),
+            crate::BezierParameter2::Exact(Real::one()),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let endpoints = [curve.start(), curve.end()];
+    drop(curve);
+    let mut graph = prepared();
+    graph.writer.write_len(0).unwrap();
+    let indices = endpoints.each_ref().map(|p| graph.point(p).unwrap());
+    assert_ne!(indices[0], indices[1]);
+    assert_eq!(
+        indices,
+        endpoints.each_ref().map(|p| graph.point(p).unwrap())
+    );
+    graph.writer.bytes[..4].copy_from_slice(&graph.count.to_be_bytes());
+    let mut reader = ExactReader::new(&graph.writer.bytes, 16384);
+    let definitions = read_definitions(&mut reader, 8, 8).unwrap();
+    assert!(reader.is_empty());
+    for (index, expected) in indices.into_iter().zip([point(0, 0), point(2, 1)]) {
+        let actual = point_reference(&definitions, index as usize).unwrap();
+        assert_same_point(actual, &expected.into(), &CurveContext::STRICT);
+    }
+}

@@ -124,6 +124,7 @@ fn region_from_traversal(
                         crate::Curve2::from_retained_fragment(
                             graph.fragments()[index].fragment().clone(),
                         )
+                        .unwrap()
                     })
                     .collect(),
             )

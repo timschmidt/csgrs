@@ -161,7 +161,7 @@ impl Screen<'_> {
         boundary: &CurveRegionBoundaryLoop2,
     ) -> Measurement<()> {
         match self {
-            Self::Contacts => markers.curve_contacts(boundary.curves()),
+            Self::Contacts => markers.curve_contacts(boundary.curves().map_err(query_error)?),
             Self::Corners => markers.curve_corners(
                 boundary,
                 Join::Reflex(orientation(boundary.signed_area().map_err(query_error)?)?),
@@ -444,7 +444,7 @@ impl Markers<'_> {
         boundary: &CurveRegionBoundaryLoop2,
         rule: Join<'_>,
     ) -> Measurement<()> {
-        let curves = boundary.curves();
+        let curves = boundary.curves().map_err(query_error)?;
         self.joins(rule, curves, |markers, i, curve| {
             let previous = &curves[(i + curves.len() - 1) % curves.len()];
             if markers.corner(&direction(previous, false)?, &direction(curve, true)?, rule)? {

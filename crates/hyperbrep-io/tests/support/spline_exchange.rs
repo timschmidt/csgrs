@@ -78,6 +78,7 @@ fn profile(reverse: bool, components: bool, affine: bool) -> CurveRegion2 {
     assert!(region.boundary_loops().iter().any(|boundary| {
         boundary
             .curves()
+            .unwrap()
             .iter()
             .any(|curve| curve.family() == CurveFamily2::Line && curve.geometry().is_none())
     }));

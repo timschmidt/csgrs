@@ -60,7 +60,9 @@ impl CurvePoint2 {
                     point = image.source();
                 }
                 CurvePointData2::Endpoint(endpoint) => {
-                    return endpoint.fragment.validate_endpoint(endpoint.start, policy);
+                    return endpoint
+                        .fragment()
+                        .validate_endpoint(endpoint.is_start(), policy);
                 }
                 CurvePointData2::AlgebraicCuspChord(contact) => {
                     return Ok(contact.consume_policy(policy));
@@ -261,7 +263,7 @@ pub(crate) enum CurvePointData2 {
     /// A curve endpoint whose selected chart remains the point authority.
     Endpoint(
         /// Shared fragment, traversal selector and cached strict projection.
-        std::sync::Arc<CurveEndpoint2>,
+        CurveEndpoint2,
     ),
 }
 
@@ -294,9 +296,7 @@ impl CurvePoint2 {
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
         match (self, other) {
             (Self(CurvePointData2::Endpoint(first)), Self(CurvePointData2::Endpoint(second))) => {
-                std::sync::Arc::ptr_eq(first, second)
-                    || (first.start == second.start
-                        && std::sync::Arc::ptr_eq(&first.fragment, &second.fragment))
+                first.shares_storage(second)
             }
             (Self(CurvePointData2::Exact(first)), Self(CurvePointData2::Exact(second))) => {
                 first.shares_storage(second)
@@ -455,10 +455,10 @@ impl CurvePoint2 {
         match (&self.0, &other.0) {
             (CurvePointData2::Endpoint(first), CurvePointData2::Endpoint(second)) => {
                 return crate::bezier_region::curve_fragment_endpoints_equal(
-                    &first.fragment,
-                    first.start,
-                    &second.fragment,
-                    second.start,
+                    first.fragment(),
+                    first.is_start(),
+                    second.fragment(),
+                    second.is_start(),
                     policy,
                 );
             }

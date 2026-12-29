@@ -51,7 +51,7 @@ impl GraphWriter {
             return Ok(index);
         };
         let center = self.point(&definition.center)?;
-        let anchor = self.curve(&definition.anchor.into())?;
+        let anchor = self.curve(&retained_curve(definition.anchor)?)?;
         let depth = points::next_depth(
             self.point_depths[center as usize].max(self.point_depths[anchor as usize]),
             self.max_point_depth,
@@ -108,7 +108,7 @@ impl GraphWriter {
                 point,
                 radial_distance,
             } => {
-                let chord = self.curve(&chord.into())?;
+                let chord = self.curve(&retained_curve(chord)?)?;
                 let point = self.point(&point)?;
                 depth = depth
                     .max(self.point_depths[chord as usize])
@@ -368,7 +368,7 @@ pub(super) fn read_definition(
                 reversed,
                 &CurveContext::STRICT,
             ))
-            .map(|fragment| (Definition::Curve(fragment.into()), depth))
+            .and_then(|fragment| Ok((Definition::Curve(retained_curve(fragment)?), depth)))
         }
         _ => unreachable!("caller selected a circle definition tag"),
     }

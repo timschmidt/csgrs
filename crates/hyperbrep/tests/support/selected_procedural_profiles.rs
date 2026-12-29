@@ -452,7 +452,7 @@ pub fn full_clipped_parallel_cap_constructs_and_replays() {
         region
             .boundary_loops()
             .iter()
-            .flat_map(|b| b.curves())
+            .flat_map(|b| b.curves().unwrap())
             .any(|curve| curve.parameter_endpoints().0.scalar().is_none())
     );
     let bodies = builder::extrude_curve_region(&region, Real::zero(), Real::from(3)).unwrap();
@@ -651,7 +651,11 @@ pub fn selected_profile_solids_continue_slab_booleans() {
 pub fn selected_chord_charts_keep_original_boundary() {
     let region = clipped_parallel_cap();
     let mut changed = 0;
-    for curve in region.boundary_loops().iter().flat_map(|b| b.curves()) {
+    for curve in region
+        .boundary_loops()
+        .iter()
+        .flat_map(|b| b.curves().unwrap())
+    {
         for source in [curve.clone(), curve.reversed().unwrap()] {
             let chart = source.scalar_chart().unwrap();
             assert_eq!(chart.source(), &source);
@@ -880,7 +884,8 @@ pub fn selected_profile_archives_reject_forged_proofs_and_recover() {
 /// Extrude a perforated cap and a distant component in both loop orientations and classify points around the hole.
 pub fn selected_profiles_keep_holes_components_and_reversal() {
     let original = clipped_parallel_cap();
-    let outer = CurvePath2::try_new(original.boundary_loops()[0].curves().to_vec()).unwrap();
+    let outer =
+        CurvePath2::try_new(original.boundary_loops()[0].curves().unwrap().to_vec()).unwrap();
     let p = [
         Uv::new(q(1, 4), q(-1, 2)),
         Uv::new(q(3, 4), q(-1, 2)),

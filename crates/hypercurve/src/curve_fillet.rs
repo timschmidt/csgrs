@@ -864,6 +864,7 @@ pub(super) fn replay_coincident_linear_parallel_fillet(
             Curve2::from_retained_fragment(crate::BezierSplitFragment2::SelectedFiber(
                 if reversed { chart.reversed() } else { chart },
             ))
+            .map_err(invalid)?
         }
     };
     // Chord locations name points on an injective affine source. Transport a
@@ -3205,7 +3206,8 @@ mod tests {
                 end,
             )
             .reversed()
-            .into()
+            .try_into()
+            .unwrap()
         });
         crate::test_support::certified(
             CurvePath2::try_new_with_policy(curves.into(), policy).unwrap(),
@@ -3221,9 +3223,10 @@ mod tests {
         else {
             panic!("exact closing chord")
         };
-        curves.push(Curve2::from_retained_fragment(
-            crate::BezierSplitFragment2::AlgebraicChord(closing),
-        ));
+        curves.push(
+            Curve2::from_retained_fragment(crate::BezierSplitFragment2::AlgebraicChord(closing))
+                .unwrap(),
+        );
         crate::test_support::certified(
             crate::CurveRegion2::try_from_boundary_paths_with_policy(
                 &[CurvePath2::try_new(curves).unwrap()],
@@ -3868,8 +3871,8 @@ mod tests {
                 assert!(retained.end().coordinates().is_none());
                 for (representation, first) in [
                     Curve2::from(line),
-                    Curve2::from(chord),
-                    Curve2::from(retained),
+                    Curve2::try_from(chord).unwrap(),
+                    Curve2::try_from(retained).unwrap(),
                 ]
                 .into_iter()
                 .enumerate()
@@ -4036,6 +4039,7 @@ mod tests {
                                 Curve2::from_retained_fragment(
                                     crate::BezierSplitFragment2::AlgebraicChord(chord),
                                 )
+                                .unwrap()
                             })
                         } else {
                             lines.clone().map(Curve2::from)
@@ -4197,6 +4201,7 @@ mod tests {
                     Curve2::from_retained_fragment(crate::BezierSplitFragment2::AlgebraicChord(
                         chord,
                     ))
+                    .unwrap()
                 });
                 let mut request = CurveFillet2::new(Real::one());
                 let solve = |request: &CurveFillet2| {
@@ -4286,7 +4291,10 @@ mod tests {
                 true,
             )
             .unwrap();
-            let curves = [Curve2::from(arc.clone()), Curve2::from(fragment.clone())];
+            let curves = [
+                Curve2::from(arc.clone()),
+                Curve2::try_from(fragment.clone()).unwrap(),
+            ];
             let mut request = CurveFillet2::new(q(3, 4));
             request.center = Some(Point2::from_values(0, 0).into());
             let binding = FilletConstraintBinding2 {
@@ -4361,7 +4369,7 @@ mod tests {
                             else {
                                 panic!("regular negative-scale parallel");
                             };
-                            Curve2::from(fragment)
+                            Curve2::try_from(fragment).unwrap()
                         } else {
                             crate::bezier_split::BezierSelectedFiberFragment2::new(
                                 crate::bezier_split::BezierSelectedFiberSource2::AnalyticParallel(
@@ -4371,7 +4379,8 @@ mod tests {
                                 Point2::new(q(9, 40), q(19, 320)).into(),
                                 Point2::new(q(-9, 40), q(19, 320)).into(),
                             )
-                            .into()
+                            .try_into()
+                            .unwrap()
                         };
                         let radius = q(1109, 2432);
                         (
@@ -4602,9 +4611,12 @@ mod tests {
                     panic!("a nonzero exact closing chord")
                 };
                 let mut curves = path.curves().to_vec();
-                curves.push(Curve2::from_retained_fragment(
-                    crate::BezierSplitFragment2::AlgebraicChord(closing),
-                ));
+                curves.push(
+                    Curve2::from_retained_fragment(crate::BezierSplitFragment2::AlgebraicChord(
+                        closing,
+                    ))
+                    .unwrap(),
+                );
                 let result = crate::CurveRegion2::try_from_boundary_paths_with_policy(
                     &[CurvePath2::try_new(curves).unwrap()],
                     crate::FillRule::EvenOdd,
@@ -4736,6 +4748,7 @@ mod tests {
                         crate::BezierAlgebraicCuspSemicircleFragment2::full(half, &policy),
                     ),
                 )
+                .unwrap()
             });
             let source = CurvePath2::try_new(halves.to_vec()).unwrap();
             let Classification::Decided(center) = circle.center_point_evidence(&policy).unwrap()
@@ -5007,9 +5020,12 @@ mod tests {
                                     else {
                                         panic!("exact closing chord")
                                     };
-                                    curves.push(Curve2::from_retained_fragment(
-                                        crate::BezierSplitFragment2::AlgebraicChord(closing),
-                                    ));
+                                    curves.push(
+                                        Curve2::from_retained_fragment(
+                                            crate::BezierSplitFragment2::AlgebraicChord(closing),
+                                        )
+                                        .unwrap(),
+                                    );
                                 }
                                 Classification::Uncertain(reason) => panic!("closure: {reason:?}"),
                             }
@@ -5480,7 +5496,8 @@ mod tests {
                     )),
                     start_image: None,
                     end_image: None,
-                });
+                })
+                .unwrap();
             let path = CurvePath2::try_new_with_policy(
                 vec![
                     source,
@@ -5734,7 +5751,7 @@ mod tests {
             else {
                 panic!("the exact closing chord must be certified");
             };
-            curves.push(closing.into());
+            curves.push(closing.try_into().unwrap());
             let closed = CurvePath2::try_new_with_policy(curves, &policy)
                 .unwrap()
                 .value;
@@ -5754,7 +5771,7 @@ mod tests {
             let mut edited = Vec::new();
             let mut corners = 0;
             for (loop_index, boundary) in source.boundary_loops().iter().enumerate() {
-                for (vertex, curve) in boundary.curves().iter().enumerate() {
+                for (vertex, curve) in boundary.curves().unwrap().iter().enumerate() {
                     if curve
                         .start()
                         .coincides_with_with_policy(&join, &policy)
@@ -5811,6 +5828,7 @@ mod tests {
                             .find_map(|(loop_index, boundary)| {
                                 boundary
                                     .curves()
+                                    .unwrap()
                                     .iter()
                                     .position(|curve| {
                                         curve
@@ -5930,7 +5948,7 @@ mod stationary_continuous_family_regression {
                 let start = CurvePoint2::from(Point2::new(Real::zero(), d.clone()));
                 let end =
                     CurvePoint2::from(Point2::new(q(3, 8) - q(3, 5) * &d, q(9, 64) + q(4, 5) * &d));
-                Curve2::from(
+                Curve2::try_from(
                     crate::bezier_split::BezierSelectedFiberFragment2::new(
                         crate::bezier_split::BezierSelectedFiberSource2::AnalyticParallel(
                             base.with_distance(d),
@@ -5941,6 +5959,7 @@ mod stationary_continuous_family_regression {
                     )
                     .reversed(),
                 )
+                .unwrap()
             });
             let path = CurvePath2::try_new_with_policy(curves.into(), &policy)
                 .unwrap()
@@ -6136,7 +6155,8 @@ mod algebraic_bridge_fillet_regression {
                 Point2::from_values(0, 0).into(),
                 join.clone().into(),
             )
-            .into();
+            .try_into()
+            .unwrap();
             let next = LineSeg2::try_new(join, Point2::new(-Real::one(), q(1, 2)))
                 .unwrap()
                 .into();
@@ -6263,7 +6283,7 @@ mod stationary_family_composition_regression {
                 end,
             )
             .reversed()
-            .into()
+            .try_into().unwrap()
         });
         crate::test_support::certified(
             CurvePath2::try_new_with_policy(curves.into(), policy).unwrap(),
@@ -6284,7 +6304,7 @@ mod stationary_family_composition_regression {
             else {
                 panic!("the exact closing chord must be certified");
             };
-            curves.push(closing.into());
+            curves.push(closing.try_into().unwrap());
             let closed = CurvePath2::try_new_with_policy(curves, &policy)
                 .unwrap()
                 .value;
@@ -6304,7 +6324,7 @@ mod stationary_family_composition_regression {
             let mut edited = Vec::new();
             let mut corners = 0;
             for (loop_index, boundary) in source.boundary_loops().iter().enumerate() {
-                for (vertex, curve) in boundary.curves().iter().enumerate() {
+                for (vertex, curve) in boundary.curves().unwrap().iter().enumerate() {
                     if curve
                         .start()
                         .coincides_with_with_policy(&join, &policy)
@@ -6361,6 +6381,7 @@ mod stationary_family_composition_regression {
                             .find_map(|(loop_index, boundary)| {
                                 boundary
                                     .curves()
+                                    .unwrap()
                                     .iter()
                                     .position(|curve| {
                                         curve
@@ -6516,7 +6537,7 @@ mod stationary_retained_point_constraint_regression {
                     q(3, 8) - q(3, 5) * &distance,
                     q(9, 64) + q(4, 5) * &distance,
                 ));
-                Curve2::from(
+                Curve2::try_from(
                     crate::bezier_split::BezierSelectedFiberFragment2::new(
                         crate::bezier_split::BezierSelectedFiberSource2::AnalyticParallel(
                             base.with_distance(distance),
@@ -6527,6 +6548,7 @@ mod stationary_retained_point_constraint_regression {
                     )
                     .reversed(),
                 )
+                .unwrap()
             });
             let path = CurvePath2::try_new_with_policy(curves.into(), &policy)
                 .unwrap()
@@ -6646,7 +6668,7 @@ mod stationary_recursive_point_constraint_regression {
                     q(3, 8) - q(3, 5) * &distance,
                     q(9, 64) + q(4, 5) * &distance,
                 ));
-                Curve2::from(
+                Curve2::try_from(
                     crate::bezier_split::BezierSelectedFiberFragment2::new(
                         crate::bezier_split::BezierSelectedFiberSource2::AnalyticParallel(
                             base.with_distance(distance),
@@ -6657,6 +6679,7 @@ mod stationary_recursive_point_constraint_regression {
                     )
                     .reversed(),
                 )
+                .unwrap()
             });
             let path = CurvePath2::try_new_with_policy(curves.into(), &policy)
                 .unwrap()
@@ -6801,7 +6824,8 @@ mod incident_parallel_cusp_fillet_regression {
                 Point2::from_values(0, 2).into(),
                 join.clone().into(),
             )
-            .into();
+            .try_into()
+            .unwrap();
             let next: Curve2 = if polynomial_line {
                 QuadraticBezier2::new(join.clone(), line_contact.clone(), line_end.clone()).into()
             } else {
@@ -6966,7 +6990,8 @@ mod incident_parallel_cusp_nonlinear_regression {
                 Point2::from_values(0, 2).into(),
                 join.clone().into(),
             )
-            .into();
+            .try_into()
+            .unwrap();
             let dx = line_contact.x() - join.x();
             let dy = line_contact.y() - join.y();
             let nx = -dy.clone();

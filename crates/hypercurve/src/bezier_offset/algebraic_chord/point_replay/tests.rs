@@ -138,7 +138,7 @@ fn displacement_replay_respects_explicit_origin() {
     ));
     let replay = |origin: Option<CurvePoint2>, at_end| {
         crate::CurvePointDefinition2::ChordDisplacement {
-            source: source.clone().into(),
+            source: source.clone().try_into().unwrap(),
             origin,
             at_end,
             distance: 5.into(),
@@ -150,6 +150,23 @@ fn displacement_replay_respects_explicit_origin() {
     };
     for origin in [None, Some(Point2::from_values(7, 11).into())] {
         let first = replay(origin.clone(), false);
+        crate::test_support::assert_storage_blocker(
+            crate::storage::interrupt_owner::<crate::curve::CurveRestrictedCarrier2, _>(
+                0,
+                None,
+                || first.definition(),
+            ),
+            crate::CurveOperation2::Evaluation,
+        );
+        assert!(
+            first
+                .definition()
+                .unwrap()
+                .into_point()
+                .unwrap()
+                .coincides_with(&first)
+                .unwrap()
+        );
         let second = replay(origin.clone(), true);
         let CurvePointData2::AlgebraicChordParallel(displaced) = &first.0 else {
             panic!("replay retains the displacement");
@@ -211,7 +228,7 @@ fn chord_displacement_replay_preserves_policy_barriers() {
         crate::CurveCertainty::Approximate512Consumed
     );
     let (qualified_source, qualified_point) = outcome.into_value();
-    assert!(qualified_point.strict_definition().is_none());
+    assert!(qualified_point.strict_definition().unwrap().is_none());
     let replay = |source| {
         crate::CurvePointDefinition2::ChordDisplacement {
             source,
@@ -223,8 +240,8 @@ fn chord_displacement_replay_preserves_policy_barriers() {
         }
         .into_point()
     };
-    assert!(replay(qualified_source.into()).is_err());
-    let point = replay(strict.into()).unwrap();
+    assert!(replay(qualified_source.try_into().unwrap()).is_err());
+    let point = replay(strict.try_into().unwrap()).unwrap();
     assert!(
         point
             .coincides_with(&Point2::new(r!(-4 / 5), r!(3 / 5),).into())

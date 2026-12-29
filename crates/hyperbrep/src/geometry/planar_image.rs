@@ -320,12 +320,7 @@ impl PlanarCurve3 {
             origin.y,
         )?;
         let projected = other.source.transform_similarity(&transform)?;
-        if other
-            .source
-            .parameter_domain()
-            .start()
-            .point_ordered_line_definition()
-            .is_some()
+        if other.source.parameter_domain().start().is_algebraic_chord()
             && (!other
                 .source
                 .has_same_point_ordered_line_support_chart(&projected)?

@@ -815,7 +815,8 @@ mod tests {
                     regular,
                     end_point,
                 ),
-            ));
+            ))
+            .unwrap();
             for curve in [
                 curve.clone(),
                 curve.reversed_with_policy(&policy).unwrap().value,
@@ -983,7 +984,8 @@ mod tests {
                 false,
             );
             let curve =
-                Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment));
+                Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment))
+                    .unwrap();
             let expected = Point2::new(Real::zero(), quarter.clone());
             let point = curve
                 .point_at_with_policy(curve.parameter_domain().start(), &policy)
@@ -1016,7 +1018,8 @@ mod tests {
             .unwrap()
         };
         let foreign = chord(1);
-        let curve = Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord(0)));
+        let curve =
+            Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord(0))).unwrap();
         let parameter = CurveParameter2::from_algebraic_chord(foreign.start_parameter());
         assert!(curve.point_at_with_policy(&parameter, &policy).is_err());
         for order in [0, 1, 3] {
@@ -1039,7 +1042,7 @@ mod tests {
             Point2::from_values(4, 6).into(),
             &CurveContext::STRICT,
         ));
-        let curve = Curve2::from(chord);
+        let curve = Curve2::try_from(chord).unwrap();
         for parameter in [
             curve.parameter_domain().end().clone(),
             Real::one().into(),

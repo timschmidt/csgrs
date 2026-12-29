@@ -16,7 +16,7 @@ fn lazy_circle_endpoint_retains_range_qualification() {
             }
             BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), policy)
         });
-        let curve: Curve2 = built.value.into();
+        let curve: Curve2 = built.value.try_into().unwrap();
         let point = curve.start();
         let exact = CurvePoint2::from(pt!(1, 0));
         for policy in [strict, approximate, strict, approximate] {
@@ -90,7 +90,8 @@ fn lazy_circle_endpoint_refuses_exhausted_projection_and_recovers() {
         synthetic_independent_unit_cusp_semicircle(&strict),
         &strict,
     )
-    .into();
+    .try_into()
+    .unwrap();
     let point = curve.start();
     for _ in 0..2 {
         let denied = with_budget(WorkBudget::ZERO, || {

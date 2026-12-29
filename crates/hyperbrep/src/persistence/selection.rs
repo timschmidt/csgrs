@@ -213,7 +213,10 @@ impl GraphEncoder {
         &mut self,
         parameter: &hypercurve::CurveParameter2,
     ) -> Result<RawParameter, PersistenceError> {
-        if let Some((curve, point)) = parameter.point_ordered_line_definition() {
+        if let Some((curve, point)) = parameter
+            .point_ordered_line_definition()
+            .map_err(GeometryError::from)?
+        {
             let RawPcurve::ChordReference(chord) = self.pcurve(&curve)? else {
                 return Err(GeometryError::UnsupportedPcurveContour.into());
             };

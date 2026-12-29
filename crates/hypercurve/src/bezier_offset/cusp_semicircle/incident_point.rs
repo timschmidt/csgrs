@@ -612,7 +612,8 @@ mod tests {
             .into_value();
         let curve = crate::Curve2::from_retained_fragment(
             crate::BezierSplitFragment2::AlgebraicCuspSemicircle(qualified),
-        );
+        )
+        .unwrap();
         let at = CurveParameter2::from(Real::zero());
         assert!(
             curve
@@ -635,7 +636,8 @@ mod tests {
                     &CurveContext::STRICT,
                 ),
             ),
-        );
+        )
+        .unwrap();
         // Refusing the three chart controls must reach the public
         // evaluation blocker before a vector or its image is returned.
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

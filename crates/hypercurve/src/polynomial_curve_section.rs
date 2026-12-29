@@ -677,7 +677,10 @@ mod tests {
             );
             let spans = query().unwrap();
             assert_eq!(spans.len(), 1);
-            assert_eq!(spans[0].curve(), branch);
+            assert_eq!(
+                spans[0].curve(crate::CurveOperation2::Evaluation).unwrap(),
+                branch
+            );
         }
     }
 

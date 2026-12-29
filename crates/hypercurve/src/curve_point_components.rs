@@ -332,7 +332,7 @@ impl Curve2 {
                 }
             }
             Ok(span
-                .curve()
+                .curve(CurveOperation2::Evaluation)?
                 .point_at_with_policy(&component.local_at(parameter, policy)?, policy)?
                 .into_value())
         })
@@ -359,7 +359,7 @@ impl Curve2 {
                 )
             })?;
             Ok(span
-                .curve()
+                .curve(CurveOperation2::Intersection)?
                 .point_at_with_policy(&c.local_at(p, policy)?, policy)?
                 .into_value())
         };

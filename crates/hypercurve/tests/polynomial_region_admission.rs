@@ -109,7 +109,7 @@ fn original_parabola_path_is_admitted_to_the_shared_region() {
         let region =
             CurveRegion2::try_from_boundary_paths(std::slice::from_ref(&path), fill).unwrap();
         assert_eq!(region.boundary_loops().len(), 1);
-        assert_eq!(region.boundary_loops()[0].curves().len(), 3);
+        assert_eq!(region.boundary_loops()[0].curves().unwrap().len(), 3);
     }
 }
 

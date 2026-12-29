@@ -586,7 +586,7 @@ impl<'a> PreparedTrimSource<'a> {
                     ),
                 ));
             };
-            let source_curve = span.curve();
+            let source_curve = span.curve(CurveOperation2::Subdivision)?;
             boundary_overlaps.push(PendingBoundaryOverlap {
                 span_index,
                 start: ordered_start,
@@ -657,7 +657,7 @@ impl<'a> PreparedTrimSource<'a> {
         let mut retained = Vec::new();
         for (carrier_index, &(span_index, span)) in active.iter().enumerate() {
             let parameters = std::mem::take(&mut by_span[span_index]);
-            let source = span.curve();
+            let source = span.curve(CurveOperation2::Subdivision)?;
             for (range, curve) in source.split_at_parameters(parameters, policy)? {
                 let covered = fragment_is_covered_by_boundary_overlap(
                     &boundary_overlaps,
@@ -1004,7 +1004,7 @@ fn trim_fragment_reaches_span_boundary(
     start: bool,
     policy: &CurveContext,
 ) -> ExactCurveResult<bool> {
-    let span = source.spans[fragment.span_index].curve();
+    let span = source.spans[fragment.span_index].curve(CurveOperation2::Subdivision)?;
     let domain = span.parameter_domain();
     let boundary = if start != span.source_traversal_is_reversed() {
         domain.start()
@@ -1999,7 +1999,8 @@ mod tests {
                 crate::BezierAlgebraicChord2::try_new(endpoint(-4), endpoint(4), &policy).unwrap(),
             );
             let source =
-                Curve2::from_retained_fragment(crate::BezierSplitFragment2::AlgebraicChord(chord));
+                Curve2::from_retained_fragment(crate::BezierSplitFragment2::AlgebraicChord(chord))
+                    .unwrap();
             let region =
                 native_region(vec![rectangle(-2, -2, 2, 2)], vec![rectangle(-1, -1, 1, 1)]);
             for reversed in [false, true] {
@@ -2069,7 +2070,8 @@ mod tests {
                 crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
                     BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy),
                 ),
-            );
+            )
+            .unwrap();
             let region = native_region(vec![rectangle(-2, 0, 1, 2)], Vec::new());
             for reversed in [false, true] {
                 let source = if reversed {
@@ -2142,7 +2144,8 @@ mod tests {
             );
             let source = Curve2::from_retained_fragment(
                 crate::BezierSplitFragment2::AnalyticParallel(fragment),
-            );
+            )
+            .unwrap();
             let region = native_region(vec![rectangle(-1, -1, 1, 3)], Vec::new());
             for reversed in [false, true] {
                 let source = if reversed {
@@ -2682,6 +2685,7 @@ mod tests {
                             Curve2::from_retained_fragment(
                                 crate::BezierSplitFragment2::AnalyticParallel(fragment),
                             )
+                            .unwrap()
                         }
                     };
                 for region in [

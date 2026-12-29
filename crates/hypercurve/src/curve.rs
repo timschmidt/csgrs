@@ -548,7 +548,7 @@ enum CurveCarrier2 {
     /// A boundary fragment with its construction and trim evidence.
     Restricted(
         /// Shared fragment and its endpoint witnesses.
-        Box<CurveRestrictedCarrier2>,
+        Shared<CurveRestrictedCarrier2>,
     ),
     /// A finite interval in the original authored chart.
     SourceRange(
@@ -562,19 +562,33 @@ enum CurveCarrier2 {
     ),
 }
 
-/// Retain a generated fragment alongside lazily constructed endpoint references.
+/// A retained piece and its two independent strict projection slots.
+/// Points hold this same owner and select one slot by traversal direction.
+/// The fragment has no reference back to its enclosing curve.
 #[derive(Debug)]
-struct CurveRestrictedCarrier2 {
+pub(crate) struct CurveRestrictedCarrier2 {
     /// Shared definition used for equality and subsequent operations.
-    fragment: Arc<crate::BezierSplitFragment2>,
-    /// Start and end references for families without their own selected endpoint pair.
-    endpoints: [OnceLock<CurvePoint2>; 2],
+    pub(crate) fragment: crate::BezierSplitFragment2,
+    /// Strict start and end projections. Chords and selected fibers already
+    /// store their own point pair and bypass these slots.
+    pub(crate) resolved: [OnceLock<CurvePoint2>; 2],
+}
+
+impl CurveRestrictedCarrier2 {
+    /// Reserve the fragment and both slots together before exposing a curve
+    /// or a detached endpoint. No coordinate projection runs here.
+    pub(crate) fn share(fragment: crate::BezierSplitFragment2) -> crate::CurveResult<Shared<Self>> {
+        crate::storage::share(Self {
+            fragment,
+            resolved: [OnceLock::new(), OnceLock::new()],
+        })
+    }
 }
 
 impl PartialEq for CurveRestrictedCarrier2 {
-    /// Compare the defining fragment by value when the two references do not share it.
+    /// Compare the defining fragment independently of any cached projections.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.fragment, &other.fragment) || self.fragment == other.fragment
+        std::ptr::eq(self, other) || self.fragment == other.fragment
     }
 }
 
@@ -884,7 +898,10 @@ impl Curve2 {
     ///
     /// The active predicate context must establish a strictly ordered coordinate
     /// for the two endpoints. Coincident endpoints are invalid. An unresolved
-    /// construction returns a typed blocker. The default context is strict.
+    /// construction returns a typed blocker. Refused storage for the chord,
+    /// its retained fragment or the curve returns a construction blocker
+    /// with [`crate::UncertaintyReason::StorageUnavailable`]. Scalar arithmetic has
+    /// separate allocation requirements. The default context is strict.
     /// An enclosing [`crate::evaluate_under`] records any provisional decision.
     pub fn try_line(start: CurvePoint2, end: CurvePoint2) -> crate::ExactCurveResult<Self> {
         Self::try_line_with_policy(start, end, &crate::policy::principal_context())
@@ -905,7 +922,11 @@ impl Curve2 {
         end: CurvePoint2,
         policy: &CurveContext,
     ) -> crate::CurveResult<Classification<Self>> {
-        Ok(crate::BezierAlgebraicChord2::try_new(start, end, policy)?.map(Self::from))
+        let fragment = decided!(
+            crate::BezierAlgebraicChord2::try_new(start, end, policy)?,
+            Ok
+        );
+        Self::try_from(fragment).map(Classification::Decided)
     }
 
     /// Constructs an exact analytic Bezier parallel on a finite oriented
@@ -917,7 +938,8 @@ impl Curve2 {
     /// on a nonzero-distance range. Parallel cusps may be range endpoints, where
     /// later arrangement splitting owns the vertex, but may not remain in the
     /// open interior. The curve retains the procedural parallel; no fitted
-    /// Bezier or sampled endpoint is introduced.
+    /// Bezier or sampled endpoint is introduced. A refused carrier or endpoint
+    /// projection slot blocks construction before any lazy projection is attempted.
     pub fn try_analytic_parallel(
         parallel: crate::BezierParallel2,
         range: crate::BezierParameterRange2,
@@ -944,7 +966,11 @@ impl Curve2 {
         range: crate::BezierParameterRange2,
         policy: &CurveContext,
     ) -> crate::CurveResult<Classification<Self>> {
-        Ok(crate::BezierParallelFragment2::try_new(parallel, range, policy)?.map(Self::from))
+        let fragment = decided!(
+            crate::BezierParallelFragment2::try_new(parallel, range, policy)?,
+            Ok
+        );
+        Self::try_from(fragment).map(Classification::Decided)
     }
 
     /// Constructs an exact polynomial B-spline carrier under `policy`.
@@ -1095,17 +1121,18 @@ impl Curve2 {
         if let Some(geometry) = self.geometry() {
             return geometry.family();
         }
-        match self.retained_fragment().expect("every curve has a carrier") {
+        Self::retained_family(self.retained_fragment().expect("every curve has a carrier"))
+    }
+
+    /// Determine a retained fragment's family without allocating a curve.
+    /// A selected fiber uses its underlying rational or analytic support.
+    pub(crate) fn retained_family(fragment: &crate::BezierSplitFragment2) -> CurveFamily2 {
+        match fragment {
             crate::BezierSplitFragment2::Materialized { curve, .. }
             | crate::BezierSplitFragment2::RetainedBezier {
                 source_curve: curve,
                 ..
-            } => match curve {
-                BezierSubcurve2::Quadratic(_) => CurveFamily2::QuadraticBezier,
-                BezierSubcurve2::Cubic(_) => CurveFamily2::CubicBezier,
-                BezierSubcurve2::RationalQuadratic(_) => CurveFamily2::RationalQuadraticBezier,
-                BezierSubcurve2::Rational(_) => CurveFamily2::RationalBezier,
-            },
+            } => crate::curve_support::subcurve_family(curve),
             crate::BezierSplitFragment2::AnalyticParallel(_) => CurveFamily2::AnalyticParallel,
             crate::BezierSplitFragment2::Polynomial(_) => CurveFamily2::ImplicitPolynomial,
             crate::BezierSplitFragment2::AlgebraicChord(_) => CurveFamily2::Line,
@@ -1162,11 +1189,7 @@ impl Curve2 {
                 let CurveCarrier2::Restricted(carrier) = &self.data.carrier else {
                     unreachable!("native endpoints handled above")
                 };
-                carrier.endpoints[usize::from(!start)]
-                    .get_or_init(|| {
-                        CurvePoint2::from_endpoint(Arc::clone(&carrier.fragment), start)
-                    })
-                    .clone()
+                CurvePoint2::from_endpoint(carrier.clone(), start)
             }
         }
     }
@@ -1184,34 +1207,53 @@ impl Curve2 {
     /// Keep a polynomial branch or materialized subcurve in its native representation.
     /// A midpoint quadratic with a proved line image may reuse that line when
     /// the endpoint representations transfer and no parallel tangency evidence is lost.
-    /// A polynomial fragment transfers its existing box. This infallible
-    /// conversion still allocates the enclosing curve owner. Other
-    /// fragments retain their selected support and range.
-    pub(crate) fn from_retained_fragment(fragment: crate::BezierSplitFragment2) -> Self {
-        if let crate::BezierSplitFragment2::Polynomial(branch) = fragment {
-            return Self {
-                data: Shared::new(CurveData2::new(CurveCarrier2::Polynomial(branch), None)),
-            };
+    /// Transfer an existing polynomial box. Other fragments retain their
+    /// selected support and range. Failure to reserve any carrier, lineage
+    /// or projection slot returns a storage error before publication.
+    pub(crate) fn from_retained_fragment(
+        fragment: crate::BezierSplitFragment2,
+    ) -> crate::CurveResult<Self> {
+        match fragment {
+            crate::BezierSplitFragment2::Polynomial(branch) => {
+                let data = CurveData2::new(CurveCarrier2::Polynomial(branch), None);
+                Ok(Self {
+                    data: crate::storage::share(data)?,
+                })
+            }
+            crate::BezierSplitFragment2::Materialized { curve, .. } => {
+                Self::promote_native(CurveGeometry2::from_materialized(curve))
+            }
+            fragment => {
+                Self::from_shared_retained_fragment(CurveRestrictedCarrier2::share(fragment)?)
+            }
         }
-        if let crate::BezierSplitFragment2::Materialized { curve, .. } = fragment {
-            return Self::new(CurveGeometry2::from_materialized(curve));
-        }
-        Self::from_shared_retained_fragment(Arc::new(fragment))
     }
 
-    /// Wrap a shared fragment with fresh endpoint and operation caches.
+    /// Borrow a fragment for a new curve. A polynomial branch needs its own
+    /// box, so reserve that storage explicitly before sharing the curve.
+    pub(crate) fn from_borrowed_fragment(
+        fragment: &crate::BezierSplitFragment2,
+    ) -> crate::CurveResult<Self> {
+        let owned = match fragment {
+            crate::BezierSplitFragment2::Polynomial(branch) => {
+                crate::BezierSplitFragment2::Polynomial(crate::storage::require_slots(
+                    crate::storage::boxed((**branch).clone()),
+                )?)
+            }
+            other => other.clone(),
+        };
+        Self::from_retained_fragment(owned)
+    }
+
+    /// Share the existing strict endpoint projections. A refused curve
+    /// owner leaves the caller's fragment and its evidence unchanged.
     pub(crate) fn from_shared_retained_fragment(
-        fragment: Arc<crate::BezierSplitFragment2>,
-    ) -> Self {
-        Self {
-            data: Shared::new(CurveData2::new(
-                CurveCarrier2::Restricted(Box::new(CurveRestrictedCarrier2 {
-                    fragment,
-                    endpoints: [OnceLock::new(), OnceLock::new()],
-                })),
-                None,
-            )),
-        }
+        carrier: Shared<CurveRestrictedCarrier2>,
+    ) -> crate::CurveResult<Self> {
+        let data = CurveData2::new(CurveCarrier2::Restricted(carrier), None);
+        Ok(Self {
+            data: crate::storage::share(data)?,
+        })
     }
 
     /// Returns the shared exact domain in the retained carrier's parameter chart.
@@ -1334,6 +1376,9 @@ impl Curve2 {
     /// Returns the same exact curve image with traversal direction reversed.
     /// A polynomial branch shares its chart and map history. If the new
     /// branch box or curve owner cannot be allocated, reversal is blocked.
+    /// Retained curves reserve their fragment and lazy projection slots
+    /// before publication. Refusing this storage blocks reversal and leaves
+    /// the original curve usable.
     ///
     /// Authored native curves reflect their public parameter mapping as
     /// `u -> start + end - u`. Retained source restrictions keep their source
@@ -1372,7 +1417,7 @@ impl Curve2 {
         if let Some(fragment) = self.retained_fragment() {
             return fragment
                 .reversed()
-                .map(Self::from_retained_fragment)
+                .and_then(Self::from_retained_fragment)
                 .map_err(|cause| {
                     ExactCurveError::invalid(CurveOperation2::Reversal, self.family(), cause)
                 });
@@ -1493,7 +1538,11 @@ impl Curve2 {
             return crate::bezier_region::transform_curve_fragment_similarity(
                 fragment, transform, policy,
             )
-            .map(Self::from_retained_fragment);
+            .and_then(|image| {
+                Self::from_retained_fragment(image).map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Transformation, self.family(), cause)
+                })
+            });
         }
         let geometry = match self.geometry() {
             Some(CurveGeometry2::Line(curve)) => CurveGeometry2::Line(
@@ -4027,31 +4076,41 @@ impl From<NurbsCurve2> for Curve2 {
     }
 }
 
-impl From<crate::BezierAlgebraicChord2> for Curve2 {
+impl TryFrom<crate::BezierAlgebraicChord2> for Curve2 {
+    /// A required fragment, endpoint or curve owner could not be reserved.
+    type Error = CurveError;
     /// Retain the exact selected endpoints of a generated straight chord.
-    fn from(value: crate::BezierAlgebraicChord2) -> Self {
+    fn try_from(value: crate::BezierAlgebraicChord2) -> crate::CurveResult<Self> {
         Self::from_retained_fragment(crate::BezierSplitFragment2::AlgebraicChord(value))
     }
 }
 
-impl From<crate::BezierParallelFragment2> for Curve2 {
+impl TryFrom<crate::BezierParallelFragment2> for Curve2 {
+    /// A required fragment, endpoint or curve owner could not be reserved.
+    type Error = CurveError;
     /// Retain the signed normal construction and its selected source interval.
-    fn from(value: crate::BezierParallelFragment2) -> Self {
+    fn try_from(value: crate::BezierParallelFragment2) -> crate::CurveResult<Self> {
         Self::from_retained_fragment(crate::BezierSplitFragment2::AnalyticParallel(value))
     }
 }
 
-impl From<crate::BezierAlgebraicCuspSemicircleFragment2> for Curve2 {
+impl TryFrom<crate::BezierAlgebraicCuspSemicircleFragment2> for Curve2 {
+    /// A required fragment, endpoint or curve owner could not be reserved.
+    type Error = CurveError;
     /// Keep the cusp semicircle's algebraic frame and restricted traversal.
-    fn from(value: crate::BezierAlgebraicCuspSemicircleFragment2) -> Self {
+    fn try_from(value: crate::BezierAlgebraicCuspSemicircleFragment2) -> crate::CurveResult<Self> {
         Self::from_retained_fragment(crate::BezierSplitFragment2::AlgebraicCuspSemicircle(value))
     }
 }
 
-impl From<crate::bezier_split::BezierSelectedFiberFragment2> for Curve2 {
+impl TryFrom<crate::bezier_split::BezierSelectedFiberFragment2> for Curve2 {
+    /// A required fragment, endpoint or curve owner could not be reserved.
+    type Error = CurveError;
     /// Keep the shared selected fiber and its endpoint dependencies available to
     /// subsequent operations.
-    fn from(value: crate::bezier_split::BezierSelectedFiberFragment2) -> Self {
+    fn try_from(
+        value: crate::bezier_split::BezierSelectedFiberFragment2,
+    ) -> crate::CurveResult<Self> {
         Self::from_retained_fragment(crate::BezierSplitFragment2::SelectedFiber(value))
     }
 }
@@ -6550,6 +6609,76 @@ mod tests {
         .unwrap()
     }
 
+    /// A traversal tag must fit in the shared reference and keep every point
+    /// within two machine words on the supported 64-bit host.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn compact_endpoint_selector() {
+        assert_eq!(std::mem::size_of::<crate::curve_point::CurveEndpoint2>(), 8);
+        assert_eq!(std::mem::size_of::<CurvePoint2>(), 16);
+    }
+
+    /// Refuse the shared fragment with its projection slots and the final owner.
+    /// The zero parallel of (2t,t²) retains its exact endpoints and orientation
+    /// through a double reversal, including after a failed construction.
+    #[test]
+    fn retained_parallel_owner_retry() {
+        use crate::storage::interrupt_owner;
+        use crate::test_support::{assert_storage_blocker, check_rational_dispatch, point as p};
+        let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1))
+            .parallel_left(Real::zero())
+            .unwrap();
+        let make = || {
+            Curve2::try_analytic_parallel(
+                parallel.clone(),
+                BezierParameterRange2::try_new(
+                    BezierParameter2::Exact(Real::zero()),
+                    BezierParameter2::Exact(Real::one()),
+                )
+                .unwrap(),
+            )
+        };
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            crate::evaluate_under(policy, || {
+                let chain = || {
+                    let source = make().unwrap();
+                    let reversed = source.reversed().unwrap();
+                    let restored = reversed.reversed().unwrap();
+                    assert_eq!(source, restored);
+                    assert!(source.start().coincides_with(&reversed.end()).unwrap());
+                    assert!(source.end().coincides_with(&reversed.start()).unwrap());
+                    assert!(restored.start().coincides_with(&p(0, 0).into()).unwrap());
+                    assert!(restored.end().coincides_with(&p(2, 1).into()).unwrap());
+                };
+                chain();
+                let a = make().unwrap();
+                let b = make().unwrap();
+                assert!(a.start().shares_storage(&a.start()));
+                assert!(!a.start().shares_storage(&a.end()));
+                assert!(!a.start().shares_storage(&b.start()));
+                assert_eq!(a.start(), b.start());
+                assert_ne!(a.start(), b.end());
+                #[cfg(feature = "svg")]
+                assert_storage_blocker(
+                    interrupt_owner::<CurveData2, _>(0, None, || a.start().endpoint_source()),
+                    CurveOperation2::Evaluation,
+                );
+                for failure in [
+                    interrupt_owner::<CurveRestrictedCarrier2, _>(0, None, make),
+                    interrupt_owner::<CurveData2, _>(0, None, make),
+                ] {
+                    assert_storage_blocker(failure, CurveOperation2::Construction);
+                    check_rational_dispatch((4, 262), chain);
+                }
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+
     /// A path and its transformed copies have distinct shared owners.
     /// Reserve the output before traversal and keep the original path
     /// usable after either refusal.
@@ -7787,7 +7916,8 @@ mod tests {
             panic!("regular analytic parallel")
         };
         let curve =
-            Curve2::from_retained_fragment(crate::BezierSplitFragment2::AnalyticParallel(fragment));
+            Curve2::from_retained_fragment(crate::BezierSplitFragment2::AnalyticParallel(fragment))
+                .unwrap();
         let owner = Shared::clone(&curve.data);
         let start = curve.start();
         let end = curve.end();
@@ -9189,15 +9319,18 @@ mod tests {
 
         let coordinates = Point2::from_values(1, 1);
         let endpoint = CurvePoint2::from_endpoint(
-            std::sync::Arc::new(crate::BezierSplitFragment2::Materialized {
-                start: crate::BezierParameter2::Exact(Real::zero()),
-                end: crate::BezierParameter2::Exact(Real::one()),
-                curve: crate::BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
-                    coordinates.clone(),
-                    Point2::from_values(2, 1),
-                    Point2::from_values(3, 1),
-                )),
-            }),
+            crate::curve::CurveRestrictedCarrier2::share(
+                crate::BezierSplitFragment2::Materialized {
+                    start: crate::BezierParameter2::Exact(Real::zero()),
+                    end: crate::BezierParameter2::Exact(Real::one()),
+                    curve: crate::BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+                        coordinates.clone(),
+                        Point2::from_values(2, 1),
+                        Point2::from_values(3, 1),
+                    )),
+                },
+            )
+            .unwrap(),
             true,
         );
         assert!(endpoint.coordinates().is_none());

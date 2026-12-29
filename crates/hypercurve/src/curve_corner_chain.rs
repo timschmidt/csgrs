@@ -1143,10 +1143,15 @@ impl<'a> CurveCornerChain2<'a> {
                 next_source.promoted_parallel(),
             ],
         };
-        let sources = request.has_constraints().then(|| {
-            [previous_index, next_index]
-                .map(|index| Curve2::from_retained_fragment(self.fragments()[index].clone()))
-        });
+        let sources = if request.has_constraints() {
+            let build = |index: usize| {
+                Curve2::from_borrowed_fragment(&self.fragments()[index])
+                    .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))
+            };
+            Some([build(previous_index)?, build(next_index)?])
+        } else {
+            None
+        };
         let binding = sources
             .as_ref()
             .map(|sources| crate::curve::FilletConstraintBinding2 {
@@ -4468,8 +4473,8 @@ mod tests {
         end: &Point2,
         policy: &CurveContext,
     ) {
-        let first = Curve2::from_retained_fragment(fragments[0].clone());
-        let last = Curve2::from_retained_fragment(fragments.last().unwrap().clone());
+        let first = Curve2::from_retained_fragment(fragments[0].clone()).unwrap();
+        let last = Curve2::from_retained_fragment(fragments.last().unwrap().clone()).unwrap();
         for (actual, expected) in [(first.start(), start), (last.end(), end)] {
             let equality =
                 actual.coincides_with_with_policy(&CurvePoint2::from(expected.clone()), policy);
@@ -4596,7 +4601,7 @@ mod tests {
                         &policy,
                     );
                     if x == 3 && y == 3 {
-                        let curve = Curve2::from_retained_fragment(kept);
+                        let curve = Curve2::from_retained_fragment(kept).unwrap();
                         crate::test_support::assert_same_point(
                             &curve.point_at(&r!(1 / 2).into()).unwrap(),
                             &pt!(4, 0).into(),
@@ -4701,6 +4706,7 @@ mod tests {
             assert_eq!(chamfered.len(), 3);
             assert!(chamfered.iter().any(|fragment| {
                 Curve2::from_retained_fragment(fragment.clone())
+                    .unwrap()
                     .geometry()
                     .is_none()
             }));

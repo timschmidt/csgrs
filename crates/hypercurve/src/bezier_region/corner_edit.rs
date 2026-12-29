@@ -1070,36 +1070,36 @@ pub(super) fn retained_corner_fragment_trim(
         )? {
             return Ok(None);
         }
-        let source_points = match fragment {
-            BezierSplitFragment2::Polynomial(branch) => {
-                Some([branch.endpoint(!reversed), branch.endpoint(reversed)])
-            }
-            BezierSplitFragment2::SelectedFiber(selected) => Some(if reversed {
-                [selected.end_point().clone(), selected.start_point().clone()]
-            } else {
-                [selected.start_point().clone(), selected.end_point().clone()]
-            }),
+        let at_start = keep_lower != reversed;
+        let untouched = match fragment {
+            BezierSplitFragment2::Polynomial(branch) => Some(branch.endpoint(at_start)),
+            BezierSplitFragment2::SelectedFiber(selected) => Some(
+                if at_start {
+                    selected.start_point()
+                } else {
+                    selected.end_point()
+                }
+                .clone(),
+            ),
             BezierSplitFragment2::AnalyticParallel(_) if parameter.is_retained_scalar() => {
                 // The first common-scalar cut keeps the untouched endpoint as
                 // a lazy source image. Later cuts reuse it from SelectedFiber,
                 // so repeated restrictions do not build an endpoint chain.
-                let source = Arc::new(fragment.clone());
-                Some([
-                    CurvePoint2::from_endpoint(Arc::clone(&source), !reversed),
-                    CurvePoint2::from_endpoint(source, reversed),
-                ])
+                let source = crate::curve::CurveRestrictedCarrier2::share(fragment.clone())
+                    .map_err(|cause| curve_region_edit_error(operation, cause))?;
+                Some(CurvePoint2::from_endpoint(source, at_start))
             }
             _ => None,
         };
         let (range, points) = if keep_lower {
             (
                 CurveParameterRange2::new_validated(domain.start().clone(), parameter),
-                source_points.map(|[start, _]| [start, cut_point.clone()]),
+                untouched.map(|start| [start, cut_point.clone()]),
             )
         } else {
             (
                 CurveParameterRange2::new_validated(parameter, domain.end().clone()),
-                source_points.map(|[_, end]| [cut_point.clone(), end]),
+                untouched.map(|end| [cut_point.clone(), end]),
             )
         };
         // The corner solver proved order and finite-domain placement; the

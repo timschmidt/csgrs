@@ -1104,6 +1104,7 @@ fn replayed_chamfered_ellipse_keeps_its_retained_arc_range() {
     };
     let vertex = cut.boundary_loops()[0]
         .curves()
+        .unwrap()
         .iter()
         .position(on_cut)
         .unwrap();

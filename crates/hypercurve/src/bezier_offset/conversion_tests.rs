@@ -167,7 +167,7 @@ fn independent_oblique_chords_support_constrained_fillet_families() {
             else {
                 panic!("the independent oblique fillet path must close exactly");
             };
-            curves.push(closing.into());
+            curves.push(closing.try_into().unwrap());
             CurveRegion2::try_from_boundary_paths_with_policy(
                 &[CurvePath2::try_new(curves).unwrap()],
                 crate::FillRule::EvenOdd,
@@ -211,7 +211,7 @@ fn independent_oblique_chords_support_constrained_fillet_families() {
                 false,
                 Curve2::from(LineSeg2::try_new(p(-3, 0), p(0, 0)).unwrap()),
             ),
-            (true, Curve2::from(chord)),
+            (true, Curve2::try_from(chord).unwrap()),
         ] {
             let source = CurvePath2::try_new(vec![first, spline.clone()]).unwrap();
             for reversed in [false, true] {
@@ -9231,7 +9231,10 @@ fn represented_circle_incidence_replays_retained_similarity_points() {
                         panic!("the endpoint carrier must be a nonzero chord");
                     };
                     CurvePoint2::from_endpoint(
-                        Arc::new(BezierSplitFragment2::AlgebraicChord(chord)),
+                        crate::curve::CurveRestrictedCarrier2::share(
+                            BezierSplitFragment2::AlgebraicChord(chord),
+                        )
+                        .unwrap(),
                         true,
                     )
                 } else {
@@ -22703,7 +22706,8 @@ fn assert_mixed_circle_intersections(
     };
     let circle = crate::Curve2::from_retained_fragment(
         crate::BezierSplitFragment2::AlgebraicCuspSemicircle(fragment),
-    );
+    )
+    .unwrap();
     let target = crate::Curve2::from(target.clone());
     for swapped in [false, true] {
         let (first, second) = if swapped {

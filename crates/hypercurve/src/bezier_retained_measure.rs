@@ -91,7 +91,16 @@ impl CurveRegion2 {
     fn boundary_curve_bounds_ordered_by(&self, policy: &CurveContext) -> Classification<Aabb2> {
         let mut corners: Option<[Real; 4]> = None;
         for boundary_loop in self.boundary_loops() {
-            for curve in boundary_loop.curves() {
+            let curves = match boundary_loop.curves() {
+                Ok(curves) => curves,
+                Err(crate::ExactCurveError::Blocked(blocker)) => {
+                    return Classification::Uncertain(blocker.reason());
+                }
+                Err(crate::ExactCurveError::Invalid { .. }) => {
+                    return Classification::Uncertain(UncertaintyReason::Unsupported);
+                }
+            };
+            for curve in curves {
                 decided!(crate::policy::decided_after_work(()));
                 let bounds = match curve.bounds() {
                     Ok(bounds) => bounds,

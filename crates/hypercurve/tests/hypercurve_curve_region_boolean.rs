@@ -1713,7 +1713,7 @@ fn regularized_topology_does_not_upgrade_terminal_connectivity() {
     .unwrap();
     assert_eq!(normalized.certainty, CurveCertainty::Approximate512Consumed);
     let has_certified_gap = normalized.value.boundary_loops().iter().any(|boundary| {
-        let fragments = boundary.curves();
+        let fragments = boundary.curves().unwrap();
         fragments
             .iter()
             .zip(fragments.iter().cycle().skip(1))

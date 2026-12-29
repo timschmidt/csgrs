@@ -33,7 +33,10 @@ pub(crate) fn revolve_curve_region(
                     .boundary_loops()
                     .iter()
                     .map(|boundary| {
-                        CurvePath2::try_new(boundary.curves().to_vec()).map_err(GeometryError::from)
+                        CurvePath2::try_new(
+                            boundary.curves().map_err(GeometryError::from)?.to_vec(),
+                        )
+                        .map_err(GeometryError::from)
                     })
                     .collect::<Result<Vec<_>, _>>()?
             };

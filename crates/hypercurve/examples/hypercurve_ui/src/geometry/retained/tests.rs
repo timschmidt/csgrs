@@ -537,7 +537,7 @@ fn exact_offset_uses_source_orientation_when_preview_collapses() {
     assert_eq!(wire.signed_area_estimate().unwrap(), 0.0);
     let outward = wire.left_offset_region(0.25).unwrap();
     assert_eq!(outward.boundary_loops().len(), 1);
-    let curves = outward.boundary_loops()[0].curves();
+    let curves = outward.boundary_loops()[0].curves().unwrap();
     assert_eq!(curves.len(), 8);
     let quarter = fraction(1, 4);
     for (x, y) in [

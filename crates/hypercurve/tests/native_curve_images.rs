@@ -72,7 +72,7 @@ fn mixed_region_chord_retains_its_source_and_exact_orientation() {
     ])
     .unwrap();
     let region = CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd).unwrap();
-    let curves = region.boundary_loops()[0].curves();
+    let curves = region.boundary_loops()[0].curves().unwrap();
     let chord = curves
         .iter()
         .find(|curve| curve.family() == CurveFamily2::Line && curve.geometry().is_none())
