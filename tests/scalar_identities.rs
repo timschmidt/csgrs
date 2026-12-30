@@ -60,3 +60,53 @@ fn first_inline_pool_publication_needs_no_heap() {
         }
     }
 }
+
+/// Negate exact CAD coefficients before constructing the other sign.
+/// Include both edges of the inline fraction table. A published larger
+/// fraction must also be usable without another owner, even transiently.
+#[test]
+fn signed_fraction_negation_reuses_the_opposite() {
+    for (n, d) in [
+        (7_i32, 11_i32),
+        (-13, 17),
+        (3, 8),
+        (-19, 20),
+        (20, 19),
+        (31, 29),
+        (-21, 32),
+    ] {
+        let ratio = |n| (Real::from(n) / Real::from(d)).unwrap();
+        let source = ratio(n);
+        let published = (d > 20).then(|| ratio(-n));
+        let (opposite, refused) = test_allocation::try_refuse(None, 0, || -source.clone());
+        assert!(refused.is_none());
+        let expected = published.unwrap_or_else(|| ratio(-n));
+        assert_eq!(opposite, expected);
+        let value = opposite.exact_rational_ref().unwrap();
+        assert_eq!(value, &Rational::fraction(i64::from(-n), d as u64).unwrap());
+        assert_eq!(
+            value.storage_identity(),
+            expected.exact_rational_ref().unwrap().storage_identity()
+        );
+        let original = source.exact_rational_ref().unwrap();
+        let (results, refused) = test_allocation::try_refuse(None, 0, || {
+            Rational::with_transient_arithmetic(|| (-original, -value))
+        });
+        assert!(refused.is_none());
+        assert_eq!(results.0.storage_identity(), value.storage_identity());
+        assert_eq!(results.1.storage_identity(), original.storage_identity());
+    }
+}
+
+/// Refusal of an optional boxed pool entry permits a private exact result.
+/// A retry can still publish the same value and later calls borrow it.
+#[test]
+fn refused_fraction_publication_leaves_the_slot_empty() {
+    let ratio = || Rational::try_from(23.0 / 32.0).unwrap();
+    let private = test_allocation::refuse(None, 0, ratio);
+    let published = ratio();
+    assert_eq!(private, Rational::fraction(23, 32).unwrap());
+    assert_eq!(private, published);
+    assert_ne!(private.storage_identity(), published.storage_identity());
+    assert_eq!(ratio().storage_identity(), published.storage_identity());
+}

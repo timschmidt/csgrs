@@ -574,6 +574,20 @@ static SMALL_POSITIVE_RATIONALS: [OnceLock<RationalData>; 63] =
 /// Index is absolute magnitude minus two; there is no eviction or reset.
 static SMALL_NEGATIVE_RATIONALS: [OnceLock<RationalData>; 63] =
     [const { OnceLock::new() }; 63];
+/// Inclusive component limit for inline reduced fractions. Reserving the
+/// rectangle through 20 fits the static table budget on native and WASM
+/// targets. Denominator one has its own pool.
+const INLINE_FRACTION_LIMIT: usize = 20;
+/// Row d − 2 holds numerators 1 through the component bound. Slots for
+/// noncoprime pairs and reciprocals of powers of two stay unused.
+const INLINE_FRACTION_COUNT: usize = INLINE_FRACTION_LIMIT * (INLINE_FRACTION_LIMIT - 1);
+/// Positive inline fractions, published at most once per reduced pair.
+static POSITIVE_FRACTIONS: [OnceLock<RationalData>; INLINE_FRACTION_COUNT] =
+    [const { OnceLock::new() }; INLINE_FRACTION_COUNT];
+/// Negative fractions have separate evidence from their positive counterparts.
+static NEGATIVE_FRACTIONS: [OnceLock<RationalData>; INLINE_FRACTION_COUNT] =
+    [const { OnceLock::new() }; INLINE_FRACTION_COUNT];
+
 /// Largest denominator exponent in the small dyadic pool, inclusive.
 const SMALL_DYADIC_MAX_SHIFT: usize = 63;
 /// Positive 1/2^s for s in 1..=63. The payload lives in slot s − 1.
@@ -585,20 +599,21 @@ static NEGATIVE_UNIT_DYADICS: [OnceLock<RationalData>; SMALL_DYADIC_MAX_SHIFT] =
 /// Odd magnitudes 3, 5, ..., 63 in each row after separating unit numerators.
 const SMALL_DYADIC_ODD_MAGNITUDES: usize = 31;
 /// Each exponent has one row of lazily boxed nonunit numerators.
+/// Entries covered by the inline fraction table remain empty.
 const SMALL_DYADIC_CACHE_LEN: usize =
     SMALL_DYADIC_ODD_MAGNITUDES * SMALL_DYADIC_MAX_SHIFT;
 /// Positive m/2^s for odd m in 3..=63 and s in 1..=63.
 /// Each published slot owns its rational and caches for the process lifetime.
-static SMALL_POSITIVE_DYADICS: [OnceLock<Box<RationalData>>; SMALL_DYADIC_CACHE_LEN] =
-    [const { OnceLock::new() }; SMALL_DYADIC_CACHE_LEN];
+static SMALL_POSITIVE_DYADICS: [CompactOnceBox<RationalData>; SMALL_DYADIC_CACHE_LEN] =
+    [const { CompactOnceBox::new() }; SMALL_DYADIC_CACHE_LEN];
 /// Negative counterparts of the positive dyadic pool, with the same indexing
 /// and process-lifetime retention; signs occupy separate pools.
-static SMALL_NEGATIVE_DYADICS: [OnceLock<Box<RationalData>>; SMALL_DYADIC_CACHE_LEN] =
-    [const { OnceLock::new() }; SMALL_DYADIC_CACHE_LEN];
+static SMALL_NEGATIVE_DYADICS: [CompactOnceBox<RationalData>; SMALL_DYADIC_CACHE_LEN] =
+    [const { CompactOnceBox::new() }; SMALL_DYADIC_CACHE_LEN];
 // Geometry repeatedly produces reduced word-sized fractions with small
 // non-dyadic parts. Keep the same inclusive 63 boundary as the scalar and
 // dyadic caches; lazy slots retain only values that a process actually uses.
-/// Inclusive numerator bound for the reduced non-dyadic fraction pool.
+/// Inclusive numerator bound shared by the dyadic and general fraction pools.
 const SMALL_GENERAL_MAX_MAGNITUDE: usize = 63;
 /// Inclusive denominator bound for the reduced non-dyadic fraction pool.
 const SMALL_GENERAL_MAX_DENOMINATOR: usize = 63;
@@ -610,13 +625,57 @@ const GENERAL_PAIR_WIDTH: usize = SMALL_GENERAL_MAX_MAGNITUDE + ODD_NUMERATOR_CO
 const SMALL_GENERAL_CACHE_LEN: usize =
     (SMALL_GENERAL_MAX_DENOMINATOR - 1) / 2 * GENERAL_PAIR_WIDTH;
 /// Positive reduced non-dyadic fractions with each component at most 63.
-/// Unused or ineligible slots remain empty. Published values never evict.
-static SMALL_POSITIVE_GENERAL_RATIONALS: [OnceLock<Box<RationalData>>; SMALL_GENERAL_CACHE_LEN] =
-    [const { OnceLock::new() }; SMALL_GENERAL_CACHE_LEN];
+/// Ineligible and inline pairs leave empty slots. Published values never evict.
+static SMALL_POSITIVE_GENERAL_RATIONALS: [CompactOnceBox<RationalData>; SMALL_GENERAL_CACHE_LEN] =
+    [const { CompactOnceBox::new() }; SMALL_GENERAL_CACHE_LEN];
 /// Negative counterparts of the general fraction pool, using the same index.
 /// The fixed slot count does not cap reachable arithmetic-cache memory.
-static SMALL_NEGATIVE_GENERAL_RATIONALS: [OnceLock<Box<RationalData>>; SMALL_GENERAL_CACHE_LEN] =
-    [const { OnceLock::new() }; SMALL_GENERAL_CACHE_LEN];
+static SMALL_NEGATIVE_GENERAL_RATIONALS: [CompactOnceBox<RationalData>; SMALL_GENERAL_CACHE_LEN] =
+    [const { CompactOnceBox::new() }; SMALL_GENERAL_CACHE_LEN];
+
+/// Process-lifetime storage for one reduced signed value. Both variants
+/// support concurrent readers and never clear a published entry.
+#[derive(Clone, Copy)]
+enum SmallSlot {
+    /// Payload space is reserved even before the first publication.
+    Inline(
+        /// A signed integer, unit dyadic or small rectangular fraction slot.
+        &'static OnceLock<RationalData>,
+    ),
+    /// Larger pooled fractions reserve only a pointer before publication.
+    Boxed(
+        /// A write-once heap owner. A refused installation can be retried.
+        &'static CompactOnceBox<RationalData>,
+    ),
+}
+
+impl SmallSlot {
+    /// Read existing evidence without allocating or changing the slot.
+    #[inline]
+    fn get(self) -> Option<&'static RationalData> {
+        match self {
+            Self::Inline(slot) => slot.get(),
+            Self::Boxed(slot) => slot.get(),
+        }
+    }
+
+    /// Initialize after a miss unless transient arithmetic bars publication.
+    /// A racing boxed writer drops its own candidate and reads the winner.
+    /// If no owner was installed, the caller must construct the value privately.
+    #[inline]
+    fn publish(self, make: impl FnOnce() -> RationalData) -> Option<&'static RationalData> {
+        if TRANSIENT_ARITHMETIC.get() {
+            return None;
+        }
+        match self {
+            Self::Inline(slot) => Some(slot.get_or_init(make)),
+            Self::Boxed(slot) => {
+                slot.set(make());
+                slot.get()
+            }
+        }
+    }
+}
 
 std::thread_local! {
     /// Suppress new persistent arithmetic links on this thread while a
@@ -628,9 +687,9 @@ impl Rational {
     /// Run `operation` without filling shared small integer and fraction slots or
     /// adding arithmetic results to protected rational owners on this thread.
     ///
-    /// Existing entries remain readable. Zero and the two units can still
-    /// initialize, scalar fact bits can be learned, and ordinary operands
-    /// retain their local arithmetic caches. Returned values remain exact.
+    /// Existing entries, zero and the two units remain readable. Scalar
+    /// fact bits can be learned, and ordinary operands retain their local
+    /// arithmetic caches. Returned values remain exact.
     /// This does not bound allocation or undo the callback's side effects.
     ///
     /// Nested calls and unwinding restore the previous setting. A spawned

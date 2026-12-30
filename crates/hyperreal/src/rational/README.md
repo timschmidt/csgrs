@@ -39,11 +39,18 @@ or allocation identity is not the definition of rational equality.
 payloads with independent caches. Even the first `-Real::one()` needs no
 heap storage for the signed unit. Arithmetic that uses the small-value pools
 stores signed integers of magnitude 2 through 64 and signed reciprocals of
-2^k for k from 1 through 63 directly in write-once slots. Other pooled
-fractions use boxed payloads. Integer limbs and optional caches can still
-allocate. Some constructors bypass the pools, and transient arithmetic skips
-uninitialized slots. A weak cache key can outlive an operand without keeping
-its dynamic value alive.
+2^k for k from 1 through 63 directly in write-once slots. Reduced fractions
+with both magnitudes at most 20 also have inline slots. After a retained
+negative misses, negation can borrow a published opposite or initialize its
+inline slot. For example, negating a shared 7/11 needs no heap storage even
+when −7/11 has never been used.
+
+Other pooled fractions use boxed payloads. If a constructor cannot publish
+a box it can still try private storage. Negating a shared 31/29 with a cold
+opposite also needs private storage. Transient arithmetic reads published
+slots but leaves cold ones empty. Some constructors bypass the pools.
+Required owners and multiword limbs can still abort on allocation failure.
+A weak cache key can outlive an operand without keeping its dynamic value alive.
 
 ## Build and use
 

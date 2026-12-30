@@ -5318,3 +5318,111 @@ replay in a fresh process and cancellation followed by retry.
 Local evidence branch `rustdoc-fidelity-owners-20261229` at
 `3c0312c75df688f8ce1b51d4f4a51c0abc50f1fd` retains `docs/evidence/2026-12-29-fidelity-owners`
 (147 files, 732,178 bytes, digest `6ab50313905a637d5daa553927e6f6c5aed7c590af1a1d8273499b80020b31b5`).
+
+## Signed small fractions and cold negation (29 December 2026)
+
+**Reproduction.** On `1bc9ded87`, construct a unit left parallel of
+(0,0) to (4,0), then split at one half. In a fresh process, denying
+the fifth request aborted on the 104-byte negative two needed in
+line validation. Negating a shared 7/11 or 13/17 also aborted,
+even after explicitly computing its opposite. Refusing the
+88-byte box for 23/32 during exact float conversion aborted.
+
+**Review.** Hyperreal owns the exact signed ratio and persistent
+arithmetic evidence (P1–P6, P8–P10, P14–P20, P35–P37). Reviewed
+these changes through both Real and Hypercurve consumers.
+
+- The integer and fraction constructors and the negation lookup
+  now share the signed slot index. A fraction key requires nonzero
+  sign and magnitude, denominator above one and caller-proved
+  reduction. Unit dyadics keep their exponent rows. Other reduced
+  pairs with each component through 20 get inline storage. Larger
+  pooled ratios keep their packed rows with compact boxed owners.
+  The [rational guide](../../crates/hyperreal/src/rational/README.md)
+  distinguishes publication, optional storage and private allocation.
+- A published payload keeps the same protected-owner rules. A lost
+  race drops the candidate and reads the winner. If a box cannot
+  be installed and there is no winner, construction can still use
+  private storage. That storage can itself fail. The static size
+  bound excludes dynamic payloads, limbs and retained graphs.
+- Zero, lazy values, units, existing negative links and exclusive
+  mutation retain their respective paths. After a miss, negation
+  can borrow the other sign or initialize its inline slot. It never
+  publishes a cold slot during transient arithmetic. The shared
+  opposite has no backlink to the private source. Unpooled line
+  distances and bulges still exercise reversal without a new
+  coefficient, even when the small ratios have already been seen.
+
+Changed Rust sources reviewed in this pass
+
+- `crates/hyperreal/examples/allocation_profile.rs`
+- `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`
+- `crates/hyperreal/src/rational/arithmetic/construction.rs`
+- `crates/hyperreal/src/rational/arithmetic/ops.rs`
+- `crates/hyperreal/src/rational/arithmetic/representation.rs`
+- `crates/hyperreal/src/rational/arithmetic/retention_tests.rs`
+- `tests/scalar_identities.rs`
+- `tests/storage_failures.rs`
+
+**Evidence.** The selections overlap. A typed refusal, an optional
+cache miss and a successful run without a refusal are counted
+separately.
+
+- Replayed the three failing tests on the parent. The new tests
+  verify exact signs, owner reuse, typed subdivision refusal and
+  retry, child incidence, source fidelity and retry after a refused
+  box. In 36 fresh line processes the 31 refusals produced 28
+  typed storage errors and three successful optional misses. The
+  five terminal runs succeeded. The parent had 38 runs and one
+  abort. In 33 fresh scalar processes, aborts fell from 27 to one.
+  All eleven warmed and eleven transient calls with published
+  opposites passed. Negating a shared 31/29 before its opposite
+  exists still aborts if the required private owner is refused.
+- Checked all 470 signed reduced fractions in the inline rectangle
+  with independently constructed sources under allocation refusal
+  in native release and WASI. The key test also checks warm opposite
+  reuse for every admitted integer and fraction. Three retention
+  tests passed under each of Miri's default and tree borrow models.
+  The table size assertion passed with default and all features
+  on x86-64 and wasm32-wasip1. WASI used 91,808 of 96,768 bytes.
+- Native Hyperreal default and all-feature library, all-feature
+  integration, example and documentation runs recorded 2,851
+  passes and 8 ignored instances across configurations. Root library
+  and selected integration tests passed 74 and 105 tests. The two
+  optimized allocator binaries passed 80 tests. Hypercurve passed
+  54 unit and 18 integration tests. WASI passed four scalar and
+  19 curve tests. Direct WASI Cargo tests for Hyperreal and the
+  root hit GMP cross-compilation and wait-timeout respectively.
+  Linked the scalar tests against the WASI library with rustc.
+- Formatting, targeted warning-denied Clippy, and the workspace
+  all-feature all-target check passed. Cargo repeated the two
+  unused documentation dependency warnings. Full CI was waived.
+  Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived results. No new upstream run or CORE finding.
+- Default and all-feature public and private Hyperreal docs
+  passed field, derived-method and link checks. Checked 467 and
+  540 fields and inspected the rendered pool and negation contracts.
+  Test JSON, macro expansion and registration covered 1,249
+  Hyperreal tests, the allocation example, 74 root library tests
+  and 80 allocator tests. Of 104,902 parsed items across 3,564
+  Rust files, 103,071 had literal docs. The remainder used 1,828
+  inner module docs and three included READMEs. All 1,280 block
+  locals had literal docs. Checked 115 integration digests and
+  14 interval inventory tests. The inventory was unchanged.
+  These scans do not establish repository-wide manual completion.
+
+**Costs and limits.** Exact positions, triangle indices, volumes,
+evidence and certified outcomes matched across six successive cuts
+under both policies. The scalar dispatch changes are intentional.
+In the warm line chain, four integer and two fraction lookups
+replace six retained negatives. Across the cuts, temporary rationals
+fell from 16,324 to 16,282 and 20 cold inline negatives were
+published. All changed dispatch counts belonged to Hyperreal's
+rational layer. See the [timings and allocation measurements](feature-tradeoffs.md#signed-small-fractions-and-cold-negation-29-december-2026).
+The warmed spline sweep matched the parent across 95 runs, including
+ten aborts on private rational owners. Those edits and the cold boxed
+case remain open.
+
+Local evidence branch `rustdoc-signed-rationals-20261229` at
+`6bf5bc92641ecd48c4159730814da8e06cb252d8` retains `docs/evidence/2026-12-29-signed-rationals`
+(188 files, 861,017 bytes, digest `7ce41123ffb27ac4462c941194615dccc82736d14e566ba1c706bc4570d08dee`).

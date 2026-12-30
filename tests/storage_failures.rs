@@ -3107,7 +3107,7 @@ fn curve_string_contact_dispatch() {
 
 /// A first offset needs a supporting chord and a signed displacement.
 /// Refuse each independently. A subsequent reversal must share both
-/// owners, even for a nonunit distance whose negation can allocate.
+/// owners for both inline and unpooled distances.
 #[test]
 fn line_offset_owners_and_reversal() {
     use hypercurve::{LineSeg2, Point2, Real};
@@ -3120,16 +3120,18 @@ fn line_offset_owners_and_reversal() {
             Err(CurveError::StorageUnavailable)
         ));
         assert_eq!(line.offset_left(Real::zero()).unwrap(), line);
-        let offset = line.offset_left(Real::from(3)).unwrap();
-        let (rev, request) = test_allocation::try_refuse(None, 0, || offset.reversed());
-        assert_eq!(request, None);
-        assert_eq!(rev.start(), &p(6, 3));
-        assert_eq!(rev.end(), &p(0, 3));
-        assert_eq!(rev.reversed(), offset);
-        let moved = rev.offset_left(Real::from(2)).unwrap();
-        assert_eq!(moved.start(), &p(6, 1));
-        assert_eq!(moved.end(), &p(0, 1));
-        assert_eq!(moved.reversed().offset_left(Real::from(-1)).unwrap(), line);
+        for distance in [3, 67] {
+            let offset = line.offset_left(Real::from(distance)).unwrap();
+            let (rev, request) = test_allocation::try_refuse(None, 0, || offset.reversed());
+            assert_eq!(request, None);
+            assert_eq!(rev.start(), &p(6, distance));
+            assert_eq!(rev.end(), &p(0, distance));
+            assert_eq!(rev.reversed(), offset);
+            let moved = rev.offset_left(Real::from(distance - 1)).unwrap();
+            assert_eq!(moved.start(), &p(6, 1));
+            assert_eq!(moved.end(), &p(0, 1));
+            assert_eq!(moved.reversed().offset_left(Real::from(-1)).unwrap(), line);
+        }
     }
 }
 
@@ -3167,9 +3169,9 @@ fn arc_reversal_storage_is_retryable() {
     assert_eq!(retry.end(), curve.start());
 }
 
-/// A nonunit CAD coefficient can require a new scalar allocation on
-/// negation. Comparing opposite boundaries and reversing traversal must
-/// leave the coefficient alone, including on the first cold call.
+/// Compare opposite boundaries and reverse traversal without materializing
+/// a negated coefficient. Include values outside every pool so a cached
+/// opposite cannot mask a new scalar allocation on the first cold call.
 #[test]
 fn retained_bulge_orientation_storage() {
     use hypercurve::{CircularArc2, Contour2, LineSeg2, Point2, Real, Segment2};
@@ -3183,29 +3185,34 @@ fn retained_bulge_orientation_storage() {
         let chord = LineSeg2::try_new(a.end().clone(), a.start().clone()).unwrap();
         Contour2::try_new(vec![Segment2::Arc(a), Segment2::Line(chord)]).unwrap()
     };
-    let first = contour(arc(7, 11));
-    let other = contour(arc(-7, 11));
-    let compare = || first.has_same_exact_boundary(&other);
-    assert_eq!(test_allocation::try_refuse(None, 0, compare), (true, None));
+    for (n, d) in [(7, 11), (67, 71)] {
+        let first = contour(arc(n, d));
+        let other = contour(arc(-n, d));
+        let compare = || first.has_same_exact_boundary(&other);
+        assert_eq!(test_allocation::try_refuse(None, 0, compare), (true, None));
+    }
 
-    let a = arc(13, 17);
-    let expected = arc(-13, 17);
-    let run = || a.reversed();
-    assert!(matches!(
-        refuse(None, 0, run),
-        Err(CurveError::StorageUnavailable)
-    ));
-    let (reversed, extra) = test_allocation::try_refuse(None, 1, run);
-    assert!(extra.is_none());
-    let reversed = reversed.unwrap();
-    let compare_sign =
-        || reversed.bulge() == expected.bulge() && reversed.bulge() == a.bulge().map(|v| -v);
-    assert_eq!(
-        test_allocation::try_refuse(None, 0, compare_sign),
-        (true, None)
-    );
-    assert_eq!(reversed, expected);
-    assert_eq!(reversed.reversed().unwrap(), a);
+    for (n, d) in [(13, 17), (71, 73)] {
+        let a = arc(n, d);
+        let expected = arc(-n, d);
+        let run = || a.reversed();
+        assert!(matches!(
+            refuse(None, 0, run),
+            Err(CurveError::StorageUnavailable)
+        ));
+        let (reversed, extra) = test_allocation::try_refuse(None, 1, run);
+        assert!(extra.is_none());
+        let reversed = reversed.unwrap();
+        let compare_sign = || {
+            reversed.bulge() == expected.bulge() && reversed.bulge() == a.bulge().map(|v| -v)
+        };
+        assert_eq!(
+            test_allocation::try_refuse(None, 0, compare_sign),
+            (true, None)
+        );
+        assert_eq!(reversed, expected);
+        assert_eq!(reversed.reversed().unwrap(), a);
+    }
 }
 
 /// Reject the actual owner allocation in a promoted line and in each
@@ -4028,5 +4035,58 @@ fn parallel_fidelity_composition_dispatch() {
             assert_eq!(counts.path_count("real", operation, path), expected, "{path}");
         }
         assert_eq!(counts.correlation_summary().approximation_events, 0);
+    }
+}
+
+/// Split a translated line before any other test can publish −2. The fifth
+/// allocation used to abort in scalar negation during line validation.
+/// Run in a fresh process so the signed pools cannot hide a cold miss.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn cold_parallel_split_recovers_after_refusal() {
+    use hypercurve::{
+        BezierParallelVerificationOptions, Curve2, CurveFamily2, CurveOperation2, CurvePath2,
+        ExactCurveError, LineSeg2, Point2, Real,
+    };
+    if std::env::var_os("CSGRS_COLD_PARALLEL_SPLIT").is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "cold_parallel_split_recovers_after_refusal",
+                "--nocapture",
+            ])
+            .env("CSGRS_COLD_PARALLEL_SPLIT", "1")
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
+        assert!(
+            String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{child:?}"
+        );
+        return;
+    }
+    let p = Point2::from_values;
+    let line = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()).unwrap();
+    let path = CurvePath2::try_new(vec![line.clone()]).unwrap();
+    let options =
+        BezierParallelVerificationOptions::try_new((Real::one() / Real::from(20)).unwrap(), 8)
+            .unwrap();
+    let built = path
+        .approximate_parallel_blend2d_certified(Real::one(), &options)
+        .unwrap();
+    let curve = &built.path().curves()[0];
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let split = || curve.split_at(half.clone().into());
+    let ExactCurveError::Blocked(error) = refuse(None, 4, split).unwrap_err() else {
+        panic!("expected storage refusal")
+    };
+    assert_eq!(error.operation(), CurveOperation2::Subdivision);
+    assert_eq!(error.family(), Some(CurveFamily2::Line));
+    assert_eq!(error.reason(), UncertaintyReason::StorageUnavailable);
+    let (left, right) = split().unwrap();
+    assert_eq!(left.end().coordinates(), Some(&p(2, 1)));
+    assert_eq!(left.end(), right.start());
+    for piece in [left, right] {
+        assert_eq!(piece.parallel_fidelity().unwrap().source_curve(), &line);
     }
 }

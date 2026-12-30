@@ -2536,14 +2536,14 @@ impl Rational {
                 crate::trace_dispatch!("rational", "word-result", path);
             }
         } else if denominator.is_power_of_two() {
-            if let Some(value) = Self::small_reduced_dyadic(sign, magnitude, denominator) {
+            if let Some(value) = Self::small_reduced_fraction(sign, magnitude, denominator) {
                 crate::trace_dispatch!("rational", "word-result", "cached-small-dyadic");
                 return value;
             }
             crate::trace_dispatch!("rational", "word-result", "dyadic-fraction");
         } else {
             if let Some(value) =
-                Self::small_reduced_general_fraction(sign, magnitude, denominator)
+                Self::small_reduced_fraction(sign, magnitude, denominator)
             {
                 crate::trace_dispatch!("rational", "word-result", "cached-small-general-fraction");
                 return value;

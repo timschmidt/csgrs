@@ -679,7 +679,11 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
 
     let axis = Rational::new(64);
     let (first, second) = Rational::with_transient_arithmetic(|| (-&axis, -&axis));
+    let before = snapshot();
+    let ordinary = -black_box(&axis);
+    assert_eq!(snapshot().allocations, before.allocations);
     let opposite = Rational::new(-64);
+    assert_eq!(ordinary.storage_identity(), opposite.storage_identity());
     assert_eq!(cold, opposite);
     assert_eq!(second_cold, opposite);
     assert_ne!(cold.storage_identity(), opposite.storage_identity());
@@ -687,6 +691,25 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
     for result in [first, second] {
         assert_eq!(result, opposite);
         assert_ne!(result.storage_identity(), opposite.storage_identity());
+    }
+
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+        let ratio = Rational::new(13) / Rational::new(17);
+        reset();
+        let opposite = with_recording(|| -&ratio);
+        let trace = take_trace();
+        assert_eq!(trace.path_count("rational", "neg", "inline-miss"), 1);
+        assert_eq!(trace.operation_count("rational", "neg"), 1);
+        assert_eq!(trace.rational.temporary_rationals, 1);
+        let repeated = with_recording(|| Rational::with_transient_arithmetic(|| -&ratio));
+        let trace = take_trace();
+        assert_eq!(trace.path_count("rational", "neg", "pooled-fraction"), 1);
+        assert_eq!(trace.operation_count("rational", "neg"), 1);
+        assert_eq!(trace.rational.temporary_rationals, 0);
+        assert_eq!(opposite, Rational::fraction(-13, 17).unwrap());
+        assert_eq!(opposite.storage_identity(), repeated.storage_identity());
     }
 
     for magnitude in 2..=64 {

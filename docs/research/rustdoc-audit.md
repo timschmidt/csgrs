@@ -66347,6 +66347,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Parallel fidelity and mapped line owners](rustdoc-audit.part-6.md#parallel-fidelity-and-mapped-line-owners-29-december-2026)
 
+## Signed small fractions and cold negation (29 December 2026)
+
+[Signed small fractions and cold negation](rustdoc-audit.part-6.md#signed-small-fractions-and-cold-negation-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66354,16 +66358,14 @@ throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
 paired entry points. Follow [spline assembly and weight iteration](#spline-assembly-and-weight-iteration-29-december-2026)
 into the ten rational payload failures during warm edits and
-evaluation. Follow [parallel fidelity and mapped line owners](#parallel-fidelity-and-mapped-line-owners-29-december-2026)
-into the cold rational negation during midpoint subdivision of
-a translated horizontal line. Check first use separately from
-warmed and transient negation. Revisit edit retention costs and
+evaluation. Follow [signed small fractions and cold negation](#signed-small-fractions-and-cold-negation-29-december-2026)
+into private storage for a cold 31/29, transient misses and the
+measured cost of successive cuts. Revisit edit retention costs and
 the remaining unchecked point images on arcs and cubic controls.
 Follow [oblique crossing replay](#transient-unit-differences-29-december-2026)
 into the four Hyperreal square root nodes and eleven cold
 rational allocations. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
-through lazy first-order Bézier image construction. Continue [signed bulge views](#signed-bulge-views-29-december-2026)
-through explicit 7/11 scalar negation in Hyperreal.
+through lazy first-order Bézier image construction.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization
 path in `src/curve/native.rs` and `crates/hypercurve/src/finite_projection.rs`.

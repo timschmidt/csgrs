@@ -615,7 +615,7 @@ fn transient_arithmetic_keeps_cold_slots_empty() {
     /// Isolated process-lifetime entry, independent of ordinary pool use.
     static SLOT: OnceLock<RationalData> = OnceLock::new();
     let read = || {
-        Rational::small_pool_entry(&SLOT, || {
+        Rational::small_pool_entry(SmallSlot::Inline(&SLOT), || {
             RationalData::protected(Plus, 5_u8.into(), 7_u8.into())
         })
     };
@@ -1044,6 +1044,10 @@ fn small_pool_keys_are_injective() {
         assert_eq!(value.numerator, BigUint::from(numerator));
         assert_eq!(value.denominator, BigUint::from(denominator));
         assert!(keys.insert(value.storage_identity()));
+        let source = Rational::from_parts_raw(-sign, numerator.into(), denominator.into());
+        let opposite = Rational::with_transient_arithmetic(|| -&source);
+        assert!(Payload::ptr_eq(&opposite.0, &value.0));
+        assert!(source.linear_cache.get().is_none());
         let weak = value.0.downgrade();
         let key = value.storage_identity();
         drop(value);
@@ -1060,7 +1064,7 @@ fn small_pool_keys_are_injective() {
                     sign,
                     n,
                     d,
-                    Rational::small_reduced_dyadic(sign, n, d).unwrap(),
+                    Rational::small_reduced_fraction(sign, n, d).unwrap(),
                 );
             }
         }
@@ -1070,18 +1074,18 @@ fn small_pool_keys_are_injective() {
             }
             for n in 1_u128..=63 {
                 if n.gcd(&d) == 1 {
-                    let value = Rational::small_reduced_general_fraction(sign, n, d).unwrap();
-                    let warm = Rational::small_reduced_general_fraction(sign, n, d).unwrap();
+                    let value = Rational::small_reduced_fraction(sign, n, d).unwrap();
+                    let warm = Rational::small_reduced_fraction(sign, n, d).unwrap();
                     assert_eq!(value.storage_identity(), warm.storage_identity());
                     check(sign, n, d, value);
                 }
             }
         }
         assert!(Rational::small_integer(sign, 65).is_none());
-        assert!(Rational::small_reduced_dyadic(sign, 1, 1_u128 << 64).is_none());
-        assert!(Rational::small_reduced_dyadic(sign, 65, 2).is_none());
-        assert!(Rational::small_reduced_general_fraction(sign, 64, 3).is_none());
-        assert!(Rational::small_reduced_general_fraction(sign, 1, 65).is_none());
+        assert!(Rational::small_reduced_fraction(sign, 1, 1_u128 << 64).is_none());
+        assert!(Rational::small_reduced_fraction(sign, 65, 2).is_none());
+        assert!(Rational::small_reduced_fraction(sign, 64, 3).is_none());
+        assert!(Rational::small_reduced_fraction(sign, 1, 65).is_none());
     }
 }
 
@@ -1095,9 +1099,45 @@ fn small_pool_tables_fit_previous_storage() {
         + size_of_val(&SMALL_NEGATIVE_RATIONALS)
         + size_of_val(&POSITIVE_UNIT_DYADICS)
         + size_of_val(&NEGATIVE_UNIT_DYADICS)
+        + size_of_val(&POSITIVE_FRACTIONS)
+        + size_of_val(&NEGATIVE_FRACTIONS)
         + size_of_val(&SMALL_POSITIVE_DYADICS)
         + size_of_val(&SMALL_NEGATIVE_DYADICS)
         + size_of_val(&SMALL_POSITIVE_GENERAL_RATIONALS)
         + size_of_val(&SMALL_NEGATIVE_GENERAL_RATIONALS);
     assert!(current <= previous, "{current} > {previous}");
+}
+
+/// Race first publication for each storage class using isolated slots.
+/// A transient miss must skip construction. Even if multiple writers build
+/// a box, every reader must observe the same fully initialized owner.
+#[test]
+fn signed_pool_publication_preserves_one_winner() {
+    /// Independent inline slot so other tests cannot prewarm it.
+    static INLINE: OnceLock<RationalData> = OnceLock::new();
+    /// Independent boxed slot retained for all racing readers.
+    static BOXED: CompactOnceBox<RationalData> = CompactOnceBox::new();
+    for slot in [SmallSlot::Inline(&INLINE), SmallSlot::Boxed(&BOXED)] {
+        Rational::with_transient_arithmetic(|| {
+            assert!(slot.publish(|| panic!("transient publication")).is_none());
+        });
+        assert!(slot.get().is_none());
+        let ready = Barrier::new(4);
+        std::thread::scope(|scope| {
+            let writers = std::array::from_fn::<_, 4, _>(|_| {
+                scope.spawn(|| {
+                    ready.wait();
+                    slot.publish(|| RationalData::protected(Minus, 7_u8.into(), 11_u8.into()))
+                        .unwrap()
+                })
+            });
+            for writer in writers {
+                let value = writer.join().unwrap();
+                assert!(std::ptr::eq(value, slot.get().unwrap()));
+                assert_eq!(value.sign, Minus);
+                assert_eq!(value.numerator, BigUint::from(7_u8));
+                assert_eq!(value.denominator, BigUint::from(11_u8));
+            }
+        });
+    }
 }

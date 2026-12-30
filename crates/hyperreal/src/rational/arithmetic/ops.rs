@@ -1371,20 +1371,39 @@ impl Rational {
         let _ = self.retain_negation_entry(CachedRationalUnary::Strong(negation.clone()));
     }
 
-    /// Resolve a nonzero canonical nonunit after a retained-negation miss.
-    ///
-    /// Read a published opposite integer directly, including in transient
-    /// arithmetic. Only a newly allocated result can receive a weak backlink.
-    /// Keep this fallback out of the inlined zero, unit and retention paths.
+    /// Resolve a canonical nonunit after the retained-negative search.
+    /// Prefer a published exact opposite even in transient mode. Ordinary
+    /// negation may fill inline storage, without creating a cache link from
+    /// a permanent owner back to a private operand. A cold boxed value or
+    /// transient miss still needs an independent negative and weak backlink.
     #[inline(never)]
     fn negation_after_miss(&self) -> Self {
-        if self.denominator.is_one()
-            && let Some(magnitude) = self.numerator.to_u8()
-            && let Some(slot) = Self::small_integer_slot(-self.sign, u128::from(magnitude))
-            && let Some(opposite) = slot.get()
-        {
-            crate::trace_dispatch!("rational", "neg", "pooled-integer");
-            return Self(Payload::borrow(opposite));
+        let opposite = self.numerator.to_u8().and_then(|n| {
+            if self.denominator.is_one() {
+                Self::small_integer_slot(-self.sign, u128::from(n))
+            } else {
+                let d = self.denominator.to_u64()?;
+                Self::small_fraction_slot(-self.sign, u128::from(n), u128::from(d))
+            }
+        });
+        if let Some(slot) = opposite {
+            if let Some(value) = slot.get() {
+                if self.denominator.is_one() {
+                    crate::trace_dispatch!("rational", "neg", "pooled-integer");
+                } else {
+                    crate::trace_dispatch!("rational", "neg", "pooled-fraction");
+                }
+                return Self(Payload::borrow(value));
+            }
+            if matches!(slot, SmallSlot::Inline(_))
+                && let Some(value) = slot.publish(|| RationalData::protected(
+                    -self.sign, self.numerator.clone(), self.denominator.clone(),
+                ))
+            {
+                crate::trace_dispatch!("rational", "neg", "inline-miss");
+                trace_rational_temporary!();
+                return Self(Payload::borrow(value));
+            }
         }
         trace_rational_temporary!();
         let result = Self::from_parts_raw(
@@ -1405,11 +1424,11 @@ impl Neg for &Rational {
     /// Preserve zero identity; clone lazy magnitudes with the sign reversed.
     ///
     /// Canonical units use shared opposite units. Other canonical values reuse
-    /// a retained negative first. For integers of magnitude 2 through 64, a
-    /// published opposite then suffices without copying limbs or linking caches.
-    /// A miss allocates a fresh negative and attempts a weak-back/strong-forward
-    /// pair. Lazy input keeps its original factors and skips both forms of reuse.
-    /// Required limb and owner allocations can still abort on refusal.
+    /// a retained negative first, then the signed small-value pools.
+    /// A cold inline opposite needs no heap if the limbs fit a native word
+    /// and publication is enabled. A private fallback attempts a weak-back
+    /// and strong-forward pair. Lazy input keeps its original factors and
+    /// bypasses reuse. Required limb and owner allocations can still abort.
     #[inline]
     fn neg(self) -> Self::Output {
         if self.sign == NoSign {
@@ -1443,7 +1462,7 @@ impl Neg for Rational {
 
     /// Negate the value, preferring zero/unit and retained-negative shortcuts.
     ///
-    /// Unit checks can canonicalize lazy input. If Arc::get_mut succeeds, flip
+    /// Unit checks can canonicalize lazy input. With exclusive ownership, flip
     /// the sign in place, discard product/linear caches and clear reuse bits;
     /// sign-independent facts and the lazy marker remain. Outstanding strong or
     /// weak aliases prevent that mutation and route through borrowed negation.

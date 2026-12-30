@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Signed small fractions and cold negation (29 December 2026)
+
+Keep [the signed pool lookup](rustdoc-audit.md#signed-small-fractions-and-cold-negation-29-december-2026).
+On `1bc9ded87` the first negation of 7/11 and midpoint subdivision
+of a translated line aborted when their negative owners were refused.
+The inline fraction bound of 20 fits the existing static storage
+budget. Revisit lookup cost and the remaining private allocations
+before expanding that bound. Cold 31/29 still requires storage.
+
+On x86-64 Linux, compact boxed slots cut total static table space
+from 180,928 to 175,520 bytes. At 64 iterations the exponential
+profile saved two requests and 280 bytes requested, peak and retained.
+The other 19 profiles matched. Development text grew 152 bytes for
+the profile, 140 for the scalar bench and 132 for successive cuts.
+Shipped sizes were not measured.
+
+Cold strict line composition saved five requests and 648 bytes
+requested, peak and retained. Warm cost stayed at 47 requests
+and 9,160 bytes. Two series of 40 pairs per policy showed median
+paired times down 1.55% and 1.30% under `STRICT`, and 1.00% and
+1.05% under `APPROXIMATE_512`. Six successive cuts saved 249 requests
+and 30,088 requested bytes but took 0.94% and 0.88% longer in two
+120-pair series. Two repeats with reversed starting order showed
+0.88% and 0.80% increases. Five scalar Criterion estimates varied
+from −20.40% to +7.57% under concurrent load. Two further runs in
+opposite orders ranged from −0.97% to +0.84%.
+
 ### Parallel fidelity and mapped line owners (29 December 2026)
 
 **Keep for explicit failure.** Against `363fec4dd`, the shared

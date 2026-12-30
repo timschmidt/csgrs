@@ -219,33 +219,28 @@ impl Rational {
 
     /// Reuse an initialized slot in either mode. A cold transient lookup
     /// leaves publication to an ordinary caller and uses the constructor's
-    /// exact fallback. Only an ordinary miss constructs a protected owner.
+    /// exact fallback. A refused box with no racing winner also returns
+    /// `None`. Only an ordinary miss constructs a protected owner.
     #[inline]
-    fn small_pool_entry<T: std::borrow::Borrow<RationalData>>(
-        slot: &'static OnceLock<T>,
-        initialize: impl FnOnce() -> T,
-    ) -> Option<Self> {
-        let value = match slot.get() {
-            Some(value) => value,
-            None if TRANSIENT_ARITHMETIC.get() => return None,
-            None => slot.get_or_init(initialize),
-        };
+    fn small_pool_entry(slot: SmallSlot, make: impl FnOnce() -> RationalData) -> Option<Self> {
+        let value = slot.get().or_else(|| slot.publish(make))?;
         trace_rational_temporary!();
-        Some(Self(Payload::borrow(value.borrow())))
+        Some(Self(Payload::borrow(value)))
     }
 
     /// Locate a signed integer slot without reading or initializing its payload.
     ///
-    /// Only Plus and Minus with magnitude 2 through 64 have slots. Negation
-    /// can inspect a published opposite without making a cold slot permanent.
+    /// Only Plus and Minus with magnitude 2 through 64 have slots.
+    /// Transient arithmetic may inspect the opposite without publishing it.
     #[inline]
-    fn small_integer_slot(sign: Sign, magnitude: u128) -> Option<&'static OnceLock<RationalData>> {
+    fn small_integer_slot(sign: Sign, magnitude: u128) -> Option<SmallSlot> {
         let values = match sign {
             Plus => &SMALL_POSITIVE_RATIONALS,
             Minus => &SMALL_NEGATIVE_RATIONALS,
             NoSign => return None,
         };
-        values.get(usize::try_from(magnitude).ok()?.checked_sub(2)?)
+        let index = usize::try_from(magnitude).ok()?.checked_sub(2)?;
+        values.get(index).map(SmallSlot::Inline)
     }
 
     /// Look up signed magnitudes 2 through 64 in lazy process-lifetime intern slots.
@@ -265,82 +260,54 @@ impl Rational {
         })
     }
 
-    /// Intern eligible reduced fractions with odd numerator <=63 and denominator 2^s.
-    ///
-    /// Requires a nonzero numerator and a power-of-two denominator greater than one
-    /// (debug assertions). Even or oversized numerators and s>63 return None. The
-    /// unit numerator uses an inline slot for each sign and exponent. Larger
-    /// odd numerators use boxed rows. Eligible NoSign maps to zero. A hit
-    /// emits a temporary event. These assumptions are essential to cache-key
-    /// correctness; arbitrary invalid denominators must not reach this helper.
-    /// A cold slot in transient arithmetic returns `None` for exact fallback.
-    fn small_reduced_dyadic(sign: Sign, magnitude: u128, denominator: u128) -> Option<Self> {
-        debug_assert_ne!(magnitude, 0);
-        debug_assert!(denominator > 1 && denominator.is_power_of_two());
-        if magnitude > 63 || magnitude & 1 == 0 {
-            return None;
-        }
-        let shift = denominator.trailing_zeros() as usize;
-        if shift > SMALL_DYADIC_MAX_SHIFT {
-            return None;
-        }
-        let make = || RationalData::protected(sign, magnitude.into(), denominator.into());
-        if magnitude == 1 {
-            let values = match sign {
-                Plus => &POSITIVE_UNIT_DYADICS,
-                Minus => &NEGATIVE_UNIT_DYADICS,
-                NoSign => return Some(Self::zero()),
-            };
-            return Self::small_pool_entry(&values[shift - 1], make);
-        }
-        let index = (shift - 1) * SMALL_DYADIC_ODD_MAGNITUDES + (magnitude as usize - 3) / 2;
-        let values = match sign {
-            Plus => &SMALL_POSITIVE_DYADICS,
-            Minus => &SMALL_NEGATIVE_DYADICS,
-            NoSign => return Some(Self::zero()),
-        };
-        Self::small_pool_entry(&values[index], || Box::new(make()))
-    }
-
-    /// Intern an already reduced, nonzero non-dyadic fraction within the 63 by 63 grid.
-    ///
-    /// Requires denominator>1, not a power of two, and gcd(magnitude,denominator)=1.
-    /// Only the nonzero/denominator-shape conditions are debug-asserted; reduction
-    /// is trusted. Either component exceeding 63 returns None. Each pair of
-    /// rows holds every numerator for its odd denominator and only odd
-    /// numerators for its even denominator. Signs select separate pools, and
-    /// eligible NoSign returns zero. Successful lookup emits a temporary event.
-    /// There is no eviction, and invalid zero components can underflow indexing.
-    /// A cold slot in transient arithmetic returns `None` for exact fallback.
-    fn small_reduced_general_fraction(
-        sign: Sign,
-        magnitude: u128,
-        denominator: u128,
-    ) -> Option<Self> {
-        debug_assert_ne!(magnitude, 0);
-        debug_assert!(denominator > 1 && !denominator.is_power_of_two());
+    /// Locate one signed pool entry for a caller-proved reduced fraction.
+    /// The numerator must be nonzero and the denominator greater than one.
+    /// No GCD is repeated here. Unit dyadics retain their own exponent
+    /// slots even where the rectangular table also covers their components.
+    /// Even denominators admit only odd numerators in the packed rows.
+    #[inline]
+    fn small_fraction_slot(sign: Sign, magnitude: u128, denominator: u128) -> Option<SmallSlot> {
+        debug_assert!(magnitude != 0 && denominator > 1 && sign != NoSign);
         if magnitude > SMALL_GENERAL_MAX_MAGNITUDE as u128
-            || denominator > SMALL_GENERAL_MAX_DENOMINATOR as u128
+            || (denominator & 1 == 0 && magnitude & 1 == 0)
         {
             return None;
         }
-        let pair = (denominator as usize - 3) / 2;
-        let offset = if denominator & 1 == 1 {
-            magnitude as usize - 1
-        } else if magnitude & 1 == 1 {
-            SMALL_GENERAL_MAX_MAGNITUDE + magnitude as usize / 2
-        } else {
-            // Never alias an odd numerator if an unreduced pair reaches this lookup.
+        let n = magnitude as usize;
+        let positive = sign == Plus;
+        if n == 1 && denominator.is_power_of_two() {
+            let slots = if positive { &POSITIVE_UNIT_DYADICS } else { &NEGATIVE_UNIT_DYADICS };
+            return slots.get(denominator.trailing_zeros() as usize - 1).map(SmallSlot::Inline);
+        }
+        if n <= INLINE_FRACTION_LIMIT && denominator <= INLINE_FRACTION_LIMIT as u128 {
+            let slots = if positive { &POSITIVE_FRACTIONS } else { &NEGATIVE_FRACTIONS };
+            let index = (denominator as usize - 2) * INLINE_FRACTION_LIMIT + n - 1;
+            return Some(SmallSlot::Inline(&slots[index]));
+        }
+        if denominator.is_power_of_two() {
+            let slots = if positive { &SMALL_POSITIVE_DYADICS } else { &SMALL_NEGATIVE_DYADICS };
+            let shift = denominator.trailing_zeros() as usize;
+            let index = (shift - 1) * SMALL_DYADIC_ODD_MAGNITUDES + (n - 3) / 2;
+            return slots.get(index).map(SmallSlot::Boxed);
+        }
+        if denominator > SMALL_GENERAL_MAX_DENOMINATOR as u128 {
             return None;
-        };
-        let index = pair * GENERAL_PAIR_WIDTH + offset;
-        let values = match sign {
-            Plus => &SMALL_POSITIVE_GENERAL_RATIONALS,
-            Minus => &SMALL_NEGATIVE_GENERAL_RATIONALS,
-            NoSign => return Some(Self::zero()),
-        };
-        Self::small_pool_entry(&values[index], || {
-            Box::new(RationalData::protected(sign, magnitude.into(), denominator.into()))
+        }
+        let slots = if positive { &SMALL_POSITIVE_GENERAL_RATIONALS } else { &SMALL_NEGATIVE_GENERAL_RATIONALS };
+        let d = denominator as usize;
+        let pair = (d - 3) / 2;
+        let offset = if d & 1 == 1 { n - 1 } else { SMALL_GENERAL_MAX_MAGNITUDE + n / 2 };
+        Some(SmallSlot::Boxed(&slots[pair * GENERAL_PAIR_WIDTH + offset]))
+    }
+
+    /// Intern an already reduced nonzero fraction. Dyadics admit odd
+    /// numerators through 63 and exponents 1 through 63. Other fractions
+    /// admit components through 63. An ineligible value, a cold transient
+    /// slot or refused boxed storage requires the ordinary exact fallback.
+    fn small_reduced_fraction(sign: Sign, magnitude: u128, denominator: u128) -> Option<Self> {
+        let slot = Self::small_fraction_slot(sign, magnitude, denominator)?;
+        Self::small_pool_entry(slot, || {
+            RationalData::protected(sign, magnitude.into(), denominator.into())
         })
     }
 
@@ -506,7 +473,7 @@ impl Rational {
             && denominator_shift
                 <= u32::try_from(SMALL_DYADIC_MAX_SHIFT).expect("small dyadic shift fits u32")
         {
-            Self::small_reduced_dyadic(
+            Self::small_reduced_fraction(
                 sign,
                 u128::from(numerator),
                 1_u128 << denominator_shift,
