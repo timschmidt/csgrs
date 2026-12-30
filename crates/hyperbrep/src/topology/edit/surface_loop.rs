@@ -407,9 +407,7 @@ impl ArenaModel {
                 face_id,
                 start_vertex,
                 end_vertex,
-                Some(pieces),
-                junctions,
-                None,
+                super::face::OpenCut::Chain { pieces, junctions },
             )?;
             Ok((
                 staged,

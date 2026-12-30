@@ -4,6 +4,7 @@
 
 mod attachment;
 mod boundary;
+mod cut;
 mod edge;
 mod face;
 mod partition;

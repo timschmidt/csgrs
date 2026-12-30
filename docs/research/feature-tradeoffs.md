@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected boundary attachments (30 December 2026)
+
+[Open cuts](rustdoc-audit.part-6.md#selected-boundary-attachments-30-december-2026)
+share closed-cut record staging and no longer copy a full arena and
+its caches before validation. On x86-64 Linux the 20 previously
+completed cuts, including native replay and areas, requested
+6,664,484 bytes in 22,659 calls, down 159,344 bytes and 1,100 calls.
+The four selected-trim runs now complete and requested 1,428,556
+bytes in 5,112 calls. Exclude the previous refusals from cost
+comparisons. The instrumented test grew from 76,876,680 to
+77,351,880 bytes including new tests. Recheck large wire and shell
+tables, which coexist with validation storage. No peak memory,
+timing or shipped size claim.
+
 ### Checked closed cuts (30 December 2026)
 
 [Stage the subdivision](rustdoc-audit.part-6.md#checked-closed-cuts-30-december-2026)

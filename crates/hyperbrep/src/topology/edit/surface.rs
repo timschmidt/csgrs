@@ -2,10 +2,8 @@
 //! intersection. Open cuts attach to the outer wire. Closed cuts use a seam
 //! and a midpoint, with separate periodic rules for whole spheres and caps.
 
-use super::edge::copy_for_extension;
-use crate::reservation::{
-    collect_geometry, copy_slice, geometry_vec, push_geometry, reserved_geometry_buffer,
-};
+use super::cut::FaceCut;
+use crate::reservation::{copy_slice, geometry_vec, push_geometry, reserved_geometry_buffer};
 use crate::topology::*;
 
 /// The two opposed occurrences of one half of a closed cut. Each
@@ -254,16 +252,19 @@ impl ArenaModel {
                 intersection,
                 operand,
             )?;
-            let (staged, face) = staged.split_face_with_geometry(
+            let (staged, face, _) = staged.split_face_with_chain(
                 face_id,
                 start_vertex,
                 end_vertex,
-                Some((
-                    curve.clone(),
-                    Pcurve::new(materialized.curve().clone()),
-                    correspondence,
-                    image_certificate,
-                )),
+                super::face::OpenCut::Chain {
+                    pieces: geometry_vec([(
+                        curve.clone(),
+                        Pcurve::new(materialized.curve().clone()),
+                        correspondence,
+                        image_certificate,
+                    )])?,
+                    junctions: Vec::new(),
+                },
             )?;
             Ok((
                 staged,
@@ -575,63 +576,33 @@ impl ArenaModel {
     ) -> Result<(Self, ArenaClosedSurfaceCurveFaceSplit), TopologyEditError> {
         let data = &self.data;
         let face = &data.faces[face_id.index()];
-        let mut vertices = copy_for_extension(&data.vertices, 2)?;
-        let mut curves = copy_for_extension(&data.curves, 2)?;
-        let mut pcurves = copy_for_extension(&data.pcurves, 4)?;
-        let mut spatial_edges = copy_for_extension(&data.edges, 2)?;
-        let mut uses = copy_for_extension(&data.edge_uses, 4)?;
-        let seam_vertex = VertexId::from_index(vertices.len())
-            .ok_or(BuildError::CapacityExceeded(EntityKind::Vertex))?;
-        vertices.push(Vertex {
-            point: start.into(),
-        });
-        let midpoint_vertex = VertexId::from_index(vertices.len())
-            .ok_or(BuildError::CapacityExceeded(EntityKind::Vertex))?;
-        vertices.push(Vertex {
-            point: midpoint_point.into(),
-        });
+        let mut cut = FaceCut::new(self, 2, 2)?;
+        let seam_vertex = cut.vertex(start.into())?;
+        let midpoint_vertex = cut.vertex(midpoint_point.into())?;
 
         let mut edges = reserved_geometry_buffer(2)?;
         let mut forward_uses = reserved_geometry_buffer(2)?;
         let mut reverse_uses = reserved_geometry_buffer(2)?;
         for (index, half) in halves.into_iter().enumerate() {
-            let curve = Curve3Id::from_index(curves.len())
-                .ok_or(BuildError::CapacityExceeded(EntityKind::Curve3))?;
-            let domain = half.spatial.domain().clone();
-            curves.push(half.spatial);
-            let edge = EdgeId::from_index(spatial_edges.len())
-                .ok_or(BuildError::CapacityExceeded(EntityKind::Edge))?;
             let (start, end) = if index == 0 {
                 (seam_vertex, midpoint_vertex)
             } else {
                 (midpoint_vertex, seam_vertex)
             };
-            spatial_edges.push(Edge {
-                start,
-                end,
-                curve,
-                domain,
-                endpoint_certificate: false,
-            });
+            let edge = cut.edge(start, end, half.spatial, false)?;
             edges.push(edge);
-            let mut add_use =
-                |direction, (chart, parameter_correspondence)| -> Result<_, BuildError> {
-                    let pcurve = PcurveId::from_index(pcurves.len())
-                        .ok_or(BuildError::CapacityExceeded(EntityKind::Pcurve))?;
-                    pcurves.push(chart);
-                    let id = EdgeUseId::from_index(uses.len())
-                        .ok_or(BuildError::CapacityExceeded(EntityKind::EdgeUse))?;
-                    uses.push(EdgeUse {
-                        edge,
-                        direction,
-                        pcurve,
-                        parameter_correspondence,
-                        image_certificate,
-                    });
-                    Ok(id)
-                };
-            forward_uses.push(add_use(Direction::Forward, half.forward)?);
-            reverse_uses.push(add_use(Direction::Reversed, half.reverse)?);
+            forward_uses.push(cut.edge_use(
+                edge,
+                Direction::Forward,
+                half.forward,
+                image_certificate,
+            )?);
+            reverse_uses.push(cut.edge_use(
+                edge,
+                Direction::Reversed,
+                half.reverse,
+                image_certificate,
+            )?);
         }
         reverse_uses.reverse();
 
@@ -640,19 +611,7 @@ impl ArenaModel {
         } else {
             None
         };
-        let mut wires = reserved_geometry_buffer(
-            data.wires
-                .len()
-                .checked_add(2)
-                .ok_or(BuildError::CapacityExceeded(EntityKind::Wire))?,
-        )?;
-        for (index, wire) in data.wires.iter().enumerate() {
-            wires.push(Wire {
-                edge_uses: copy_slice(&wire.edge_uses)?,
-                simplicity_certificate: wire.simplicity_certificate
-                    && validate_outer.map(WireId::index) != Some(index),
-            });
-        }
+        let mut wires = cut.wires(2, None)?;
         // On an ordinary sheet the new hole always takes the first
         // slot. Latitude wires keep forward then reverse slot order.
         let mut paired = [forward_uses, reverse_uses];
@@ -691,72 +650,14 @@ impl ArenaModel {
             (second_wire, second_edge_uses),
         ] = ordered;
         let (retained, appended) = division.boundaries(face, first_wire, second_wire)?;
-        let mut retained = Some(retained);
-        let mut faces = reserved_geometry_buffer(
-            data.faces
-                .len()
-                .checked_add(1)
-                .ok_or(BuildError::CapacityExceeded(EntityKind::Face))?,
+        let changed = validate_outer.map(|outer| [outer, first_wire, second_wire]);
+        let (validated, second_face) = cut.finish(
+            face_id,
+            wires,
+            retained,
+            appended,
+            changed.as_ref().map_or(&[], |ids| ids.as_slice()),
         )?;
-        for (index, source) in data.faces.iter().enumerate() {
-            let boundary = if index == face_id.index() {
-                retained.take().expect("one original face at the cut ID")
-            } else if let Some(outer) = source.outer() {
-                FaceBoundary::Trimmed {
-                    outer,
-                    inner: copy_slice(source.inner())?,
-                }
-            } else {
-                FaceBoundary::WholeSurface
-            };
-            faces.push(Face {
-                surface: source.surface,
-                orientation: source.orientation,
-                boundary,
-            });
-        }
-        let second_face = FaceId::from_index(faces.len())
-            .ok_or(BuildError::CapacityExceeded(EntityKind::Face))?;
-        faces.push(Face {
-            surface: face.surface,
-            orientation: face.orientation,
-            boundary: appended,
-        });
-        let owner = data.face_shell[face_id.index()];
-        let shells = collect_geometry::<_, GeometryError>(data.shells.iter().enumerate().map(
-            |(index, shell)| {
-                let insert = index == owner.index();
-                let mut faces = copy_for_extension(&shell.faces, usize::from(insert))?;
-                if insert {
-                    let position = faces
-                        .iter()
-                        .position(|id| *id == face_id)
-                        .expect("validated face-shell adjacency");
-                    faces.insert(position + 1, second_face);
-                }
-                Ok(Shell { faces })
-            },
-        ))?;
-        let mut validated = self
-            .replay_subdivision(transfer::Subdivision {
-                vertices: &vertices,
-                curves: &curves,
-                pcurves: &pcurves,
-                edges: &spatial_edges,
-                edge_uses: &uses,
-                wires: &wires,
-                faces: &faces,
-                shells: &shells,
-                replacements: &[],
-            })
-            .map_err(TopologyEditError::Validation)?;
-        if let Some(outer) = validate_outer {
-            let records =
-                Arc::get_mut(&mut validated.data).expect("new subdivision owns its arena");
-            for id in [outer, first_wire, second_wire] {
-                records.wires[id.index()].simplicity_certificate = true;
-            }
-        }
         Ok((
             validated,
             ArenaClosedSurfaceCurveFaceSplit {

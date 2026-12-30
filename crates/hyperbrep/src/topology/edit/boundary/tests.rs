@@ -964,7 +964,7 @@ fn partition_candidate_storage_retry() {
     };
     check(with_refused_reservation::<EdgeId, _>(0, run).unwrap_err());
     check(with_refused_reservation::<VertexId, _>(1, run).unwrap_err());
-    check(with_refused_reservation::<(EdgeId, Real), _>(0, run).unwrap_err());
+    check(with_refused_reservation::<(EdgeId, Parameter), _>(0, run).unwrap_err());
     check(with_refused_reservation::<(usize, FaceId), _>(0, run).unwrap_err());
 }
 
@@ -1585,11 +1585,14 @@ fn crossing_trace_storage_retry() {
     ];
     let run =
         || model.split_face_by_surface_curves(face, &pieces, SurfaceIntersectionOperand::First);
-    // Two single-face replays and one connected pair precede list growth.
-    check_replay_refusals::<FaceId, _>(&model, 1..9, run);
+    // Two single-face replays precede the staged shell list. The
+    // connected pair is then replayed before descendant list growth.
+    check_replay_refusals::<FaceId, _>(&model, 1..5, run);
+    check_replay_refusals::<FaceId, _>(&model, 6..10, run);
     for failure in [
         with_refused_reservation::<Parameter, _>(2, run),
-        with_refused_reservation::<FaceId, _>(9, run),
+        with_refused_reservation::<FaceId, _>(5, run),
+        with_refused_reservation::<FaceId, _>(10, run),
         with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(1, run),
     ] {
         assert_eq!(
@@ -1721,14 +1724,18 @@ fn planar_crossing_storage_retry() {
     };
     check(with_refused_reservation::<OrderedFaceSplitTrace, _>(0, run).unwrap_err());
     check(with_refused_reservation::<FaceId, _>(0, run).unwrap_err());
-    check_replay_refusals::<FaceId, _>(&model, 1..9, run);
-    check(with_refused_reservation::<FaceId, _>(9, run).unwrap_err());
+    check_replay_refusals::<FaceId, _>(&model, 1..5, run);
+    check(with_refused_reservation::<FaceId, _>(5, run).unwrap_err());
+    check_replay_refusals::<FaceId, _>(&model, 6..10, run);
+    check(with_refused_reservation::<FaceId, _>(10, run).unwrap_err());
     check(with_refused_reservation::<(usize, LineSeg2), _>(0, run).unwrap_err());
     check(with_refused_reservation::<ArenaFaceTracePartition, _>(0, run).unwrap_err());
     // Three subdivisions between the first and second segment lists.
     check(with_refused_reservation::<Curve3, _>(0, run).unwrap_err());
-    check_replay_refusals::<Curve3, _>(&model, 1..8, run);
-    check(with_refused_reservation::<Curve3, _>(8, run).unwrap_err());
+    check_replay_refusals::<Curve3, _>(&model, 1..5, run);
+    check(with_refused_reservation::<Curve3, _>(5, run).unwrap_err());
+    check_replay_refusals::<Curve3, _>(&model, 6..9, run);
+    check(with_refused_reservation::<Curve3, _>(9, run).unwrap_err());
     check(with_refused_reservation::<Real, _>(0, run).unwrap_err());
     check(with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(1, run).unwrap_err());
     check(with_refused_reservation::<(ArenaModel, ArenaModel), _>(1, run).unwrap_err());
@@ -1779,10 +1786,9 @@ fn planar_network_rejects_lifted_and_overlapping_inputs() {
     assert_eq!(model.to_json().unwrap(), original);
 }
 
-/// The chord joins existing vertices, so the first two-slot contour
-/// table belongs to the split itself, before the validation replay.
-#[test]
-fn split_cache_growth_retry() {
+/// A square with opposite corners available for a chord. No boundary
+/// subdivision should allocate records before the chord itself.
+fn square_diagonal() -> (ArenaModel, FaceId, Curve3) {
     let (model, face) = crate::construction::planar_face(
         &path(&[(0, 0), (8, 0), (8, 8), (0, 8)]),
         &[],
@@ -1791,14 +1797,26 @@ fn split_cache_growth_retry() {
         Vector3::y(),
     )
     .unwrap();
+    (model, face, Curve3::line(p(0, 0, 0), p(8, 8, 0)).unwrap())
+}
+
+/// Only validation builds the new contour cache. A refused cache must
+/// give one exhaustion finding and leave the original sheet unchanged.
+#[test]
+fn split_cache_growth_retry() {
+    let (model, face, chord) = square_diagonal();
     let before = model.to_json().unwrap();
-    let chord = Curve3::line(p(0, 0, 0), p(8, 8, 0)).unwrap();
     let run = || model.split_face_by_curve(face, &chord);
     let failure =
         crate::reservation::with_refused_layout::<OnceLock<Vec<Contour2>>, _>(Some(2), 0, run);
+    let TopologyEditError::Validation(report) = failure.unwrap_err() else {
+        panic!("expected cache storage failure during replay")
+    };
     assert_eq!(
-        failure.unwrap_err(),
-        TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        report.errors(),
+        &[BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        ))]
     );
     assert_eq!(model.to_json().unwrap(), before);
     let (cut, split) = run().unwrap();
@@ -1882,4 +1900,43 @@ fn closed_cut_separates_existing_holes() {
             .unwrap()
         );
     }
+}
+
+/// Refuse each new path and record table before replay. An unsuccessful
+/// open cut must leave the same corners available for an exact retry.
+#[test]
+fn open_cut_storage_retry() {
+    use crate::reservation::with_refused_layout;
+    let (model, face, chord) = square_diagonal();
+    let before = model.to_json().unwrap();
+    let run = || model.split_face_by_curve(face, &chord);
+    for failed in [
+        with_refused_layout::<EdgeUseId, _>(Some(3), 0, run),
+        with_refused_layout::<EdgeUseId, _>(Some(3), 1, run),
+        with_refused_layout::<Vertex, _>(Some(4), 0, run),
+        with_refused_layout::<Curve3, _>(Some(5), 0, run),
+        with_refused_layout::<Pcurve, _>(Some(6), 0, run),
+        with_refused_layout::<Edge, _>(Some(5), 0, run),
+        with_refused_layout::<EdgeUse, _>(Some(6), 0, run),
+        with_refused_layout::<EdgeId, _>(Some(1), 0, run),
+        with_refused_layout::<Wire, _>(Some(2), 0, run),
+        with_refused_layout::<Face, _>(Some(2), 0, run),
+        with_refused_layout::<Shell, _>(Some(1), 0, run),
+        with_refused_layout::<FaceId, _>(Some(2), 0, run),
+    ] {
+        assert_eq!(
+            failed.unwrap_err(),
+            TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(model.to_json().unwrap(), before);
+    }
+    let (cut, details) = run().unwrap();
+    let first = cut.wire(details.face.first_wire).unwrap();
+    let second = cut.wire(details.face.second_wire).unwrap();
+    assert_eq!(first.edge_uses().last(), Some(&details.face.edge_uses[0]));
+    assert_eq!(second.edge_uses().last(), Some(&details.face.edge_uses[1]));
+    assert_eq!(
+        cut.revalidated().unwrap().to_json().unwrap(),
+        cut.to_json().unwrap()
+    );
 }

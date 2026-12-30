@@ -7242,6 +7242,43 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#checked-closed-cuts-30-december-2026",
       "limits": "Covers whole spheres, supported latitudes and single interior loops. Carrier clones, scalar storage and arena publication remain separate allocation sites."
+    },
+    {
+      "id": "selected-boundary-attachments",
+      "source_base_revision": "47f065799",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Locate spatial endpoints within selected outer and hole trims. Stage open face cuts using checked record tables shared with closed cuts.",
+      "source": "../src/topology/edit/face.rs",
+      "regressions": [
+        "selected_trim_accepts_crosscuts",
+        "selected_hole_accepts_bridges",
+        "selected_crosscut_retry",
+        "open_cut_storage_retry",
+        "split_cache_growth_retry",
+        "crossing_trace_storage_retry",
+        "planar_crossing_storage_retry",
+        "open_cut_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#selected-boundary-attachments-30-december-2026",
+      "limits": "Requires a unique attachable visit and a supported inverse, chart and trim comparison. Selected angular evaluation and arbitrary parameter components remain separate limitations. Staging checks cover topology tables and paths, excluding nested carrier allocations and final shared ownership."
     }
   ],
   "work_packages": [

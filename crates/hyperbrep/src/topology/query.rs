@@ -1498,50 +1498,7 @@ impl ArenaModel {
             .and_then(|face| self.face(face))
             .and_then(|face| self.surface(face.surface));
         let wire = self.wire(wire).expect("validated wire ID");
-        crate::reservation::collect_geometry(wire.edge_uses.iter().map(|edge_use| {
-            let edge_use = self.edge_use(*edge_use).expect("validated edge-use ID");
-            let pcurve = self
-                .pcurve(edge_use.pcurve)
-                .expect("validated pcurve ID")
-                .curve()
-                .clone();
-            if pcurve.family() != CurveFamily2::Line
-                && let Some(surface) = surface
-                && let Some(origin) = surface.plane_origin()
-            {
-                let edge = self.edge(edge_use.edge).expect("validated edge");
-                if self.curve(edge.curve).expect("validated curve").kind() == Curve3Kind::Line {
-                    let (u, v) = surface.plane_directions().expect("plane frame");
-                    let (start, end) = match edge_use.direction {
-                        Direction::Forward => (edge.start, edge.end),
-                        Direction::Reversed => (edge.end, edge.start),
-                    };
-                    if let (Some(start), Some(end)) = (
-                        self.vertex(start)
-                            .expect("validated endpoint")
-                            .point
-                            .try_coordinates(),
-                        self.vertex(end)
-                            .expect("validated endpoint")
-                            .point
-                            .try_coordinates(),
-                    ) {
-                        // A validated plane use of a canonical spatial line
-                        // proves the complete affine projected image. Keep
-                        // its nonlinear source chart on the model; queries
-                        // need not invert it to rediscover this line.
-                        let start =
-                            crate::geometry::project_point_to_plane_frame(origin, u, v, start)?;
-                        let end = crate::geometry::project_point_to_plane_frame(origin, u, v, end)?;
-                        return Ok(Curve2::try_from(LineSeg2::try_new(
-                            CurvePoint2::new(start.x, start.y),
-                            CurvePoint2::new(end.x, end.y),
-                        )?)?);
-                    }
-                }
-            }
-            Ok(pcurve)
-        }))
+        self.subdivision().wire_images(wire, surface)
     }
 
     /// Assume a point in the support chart. Whole surfaces have no trim

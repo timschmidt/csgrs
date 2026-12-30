@@ -12696,3 +12696,144 @@ Local evidence branch `rustdoc-subdivision-20261230` at
 `a72d7a1cc3da5b7d6b1f9393e198f7a21a8e7218` retains
 `docs/evidence/2026-12-30-subdivision` (113 files, 675,589 bytes,
 digest `e512ad2f7fb1919d7a012dc661962c804b6ef123347bc7cdd54ca67e463fff2a`).
+
+## Selected boundary attachments (30 December 2026)
+
+Hyperbrep's topology edit layer locates a spatial endpoint on a
+trimmed edge and owns the resulting wire paths. The builder checks
+the proposed incidences and constructs the new contour cache.
+Reviewed P4–P6, P8–P10, P15, P17–P20, P26–P27, P30 and P35–P37.
+
+### Reproduction and repair
+
+On `47f065799410cb035325359c9f2b8f09a35f58b9`, subdivide the
+bottom edge of a two-unit square at the unique unit root of
+32t⁵ − 2t − 1. Reload and cut vertically at x = 1. Locating the
+endpoint failed with `Geometry(UnrepresentableParameter)`. A bridge
+to a similarly trimmed hole failed the same way. The carrier inverse
+found a usable parameter, but testing it against a selected bound
+required an unnecessary conversion to a scalar. See `red.patch`
+and `selected.patch`.
+
+Keep the candidate as a `Parameter` through ordering and attachment
+on both the outer wire and hole paths. Compare in the original
+chart. An independent bound can still exclude a candidate when
+the outer search lacks the other comparison. Propagate required
+decision failures and resource errors. This leaves component-valued
+inverses and unsupported angular splits explicit.
+
+- `selected_trim_accepts_crosscuts` tests x = 1 and 3/2 in both
+  directions. Check the containing edge, endpoint, two new uses,
+  retained selected vertex and chart correspondences through
+  replay. The two area pairs must be (2, 2) and (1, 3).
+- `selected_hole_accepts_bridges` divides an eight-unit square
+  through a 4 × 2 hole at y = 4. Check both orders, selected vertex
+  incidence and two hole-free faces of area 28 each.
+- `selected_crosscut_retry` checks the zero work limit, unchanged
+  source bytes and successful retry. `open_cut_dispatch` pins 273
+  and 463 rational comparisons under both ambient policies on the
+  parent and candidate.
+
+### Checked storage
+
+On the parent, refusal of the one-element edge ID reservation
+found no such check. `OpenCut` now distinguishes an inferred chord,
+a supplied line and a chain with junctions. The callers supply
+one of these directly. Both open and closed paths use `FaceCut`
+to stage changed tables, keeping the original model immutable.
+Reverse only the returning cut pieces. Use the subdivision's
+wire images for hole assignment, preserving the existing plane
+projection and the charts on new pieces. Validate changed nesting
+before retaining proofs. Preserve shell order and transferable
+solid evidence. This avoids cloning the full model and its caches.
+
+`open_cut_storage_retry` forces twelve staging failures, verifies
+the original archive each time and checks both directed uses on
+retry. The crossing tests also exercise the newly encountered
+face ID and curve reservations before later failures. The builder
+now owns contour cache allocation. `split_cache_growth_retry`
+requires a validation report with exactly one numeric exhaustion
+finding where the old edit returned a direct geometry error.
+Staging exhaustion remains a direct geometry error.
+
+### Review scope
+
+Read or reconciled 25 whole files (10,530 lines) with the previous
+versions. Checked selected trim ordering, ownership and edit
+details, pcurve inverses, analytic edge images, wrong radii and
+phases, the benchmark's reuse controls, seam and axial cuts,
+symbolic full turns and disconnected shells. Followed the fresh
+process receipt from archive transfer through verification.
+The closed-cylinder fixture now propagates both fallible chart
+conversions. Exercised its callers without forcing an internal
+conversion failure. Only the affected wire query was reviewed in
+`query.rs`. That file has no new whole-file credit.
+
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/face.rs` `2cd98dbe97f43a27d0747ee9b5cedb4c1ec65aa34698aee6b793abb720974fd9`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/attachment.rs` `0d118edd2ca2696d1a5db983d4ee586044d771f29c1583eeed989fd35d5e6b83`
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/changes.rs` `60728708f5c83b123dccadb0e44f59748324386cafbbdfc85f319113895e308c`
+- Whole-file SHA-256 `crates/hyperbrep/tests/selected_topology.rs` `136a367b0b4cb6ad26c209d47295e23d976214af2541a087d09044e53bd04ed4`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/boundary/tests.rs` `6b654b4a824b13f0e83fe9e8aaa7c079841b625398104c66a391742b4c2eaf4e`
+- Whole-file SHA-256 `crates/hyperbrep/src/parameter.rs` `6c8808af1e8cb99230d324f7a807e2a6ae6c1616e016db8bf3cb167e81002dde`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/mod.rs` `e13c6f94568c1bbd2c90ad0747a21fe0b8e575a107f5b35e2764fd710fcb4cde`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/surface.rs` `b412d9aae6dce392266b0e07c5bc8c3a7c5c00260614e11582a94eb824dbf5dd`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/wire_geometry.rs` `8357bc6f86d261f2b721381fac5362b7ee7cd15fc8d1e8847d40b2cd536d3db7`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/cut.rs` `5575f28839c1935b02cbef174a69896f7e9ba040b449884fd6733f70c0fa800b`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/surface_loop.rs` `4f5248100f51f6f33d2805e4c18c0e1a552477011874eb02c482c6084b79629d`
+- Whole-file SHA-256 `crates/hyperbrep/tests/edge_images.rs` `a8407b7aa4e822cb92bbd905ad4fbfa67676707b10498a25b5a10d2225d2ea44`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/edge_image_queries.rs` `c2bf831e6c4b78663bb0828135cf366658020b0a45775166b83fe31bc2e1b68f`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/edge_images.rs` `d4a3656556709af1473fefac885013c40782c9a4f4a76998e058d3b4a5a569f1`
+- Whole-file SHA-256 `crates/hyperbrep/benches/edge_images.rs` `3530e2d76c147880a4d6b915c00c6641411c8cf7b03955ffe9e568310456ccdd`
+- Whole-file SHA-256 `crates/hyperbrep/tests/seam_cuts.rs` `63646df06855162e7097db97b9694e3868a86ea25d9941c588b8987a50561d2e`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/seam_cuts.rs` `b450bbb49df8269b003aaf376d3dbf5d0a51b729295b3878c1c52b48e54e65fb`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/closed_cylinder.rs` `02dfa02a6869f81bd6b158804fe0c723cb6f9ee3b3ee4aec0c8f3557f9f491e0`
+- Whole-file SHA-256 `crates/hyperbrep/tests/axial_shells.rs` `0e3c02fe65f750c61161a2c77bed722a7fcea69dd0fa71abef06bbebfbc6db8c`
+- Whole-file SHA-256 `crates/hyperbrep/tests/axial_cuts.rs` `71942421aab03b8b9a01eb3ca41107f035e1e6a8a6c656fe68d2b78ed83658c3`
+- Whole-file SHA-256 `crates/hyperbrep/tests/closed_edges.rs` `d26ab25f5724ba02ae04b50ce0cb644a77b8ac2cdfbf94e0438ba5d88da1141c`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/axial_shells.rs` `0922480fe2092a004a084fd56c589990e4b9c666a70f8cba4fe27abaf2652886`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/axial_cuts.rs` `e78e6e50b695c358908b1cb038ef53b370cca62edcc57a82717adbcc7faf080a`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/closed_edge_sets.rs` `cb7fa73ed6351f0317b0e0587d20c4810c5782088cc4ad50d5a63d9660bfbc11`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/model_replay.rs` `838c4a807b4fcfcbcb7ef4a4789b53458997b1aebcf99e04774b670506a37796`
+
+### Checks and limits
+
+On x86-64 Linux, run each of six cuts twice under each ambient
+policy using strict operations. The 20 previously completed cases
+matched in native bytes, areas, dispatch and recorded work. They
+requested 159,344 fewer bytes in 1,100 fewer calls. The selected
+case went from four refusals to four completions with identical
+native bytes. Each used four refinements and no promotions. The
+first used 511 rational comparisons and the next three used 509
+each on the shared source. See the [tradeoff record](feature-tradeoffs.md#selected-boundary-attachments-30-december-2026).
+Carrier clones and final shared allocations have separate costs.
+No global allocation bound, peak memory, timing or shipped size claim.
+
+Stable default and all features passed 104 and 107 selected library
+tests, nine doctests each and 110 and 126 integration checks.
+Hyperbrep IO passed 23 downstream tests. Nightly passed 107 library
+and 126 integration checks. All-feature counts include one nested
+Linux address-limit process. The additional closed-edge, axial
+and seam runs passed 31 checks on stable and the first three suites
+passed 25 on nightly. WASI Preview 1 passed 26 checks under Node.
+Counts overlap. Ran the three edge image benchmark controls in
+the test profile. Formatting and all-target all-feature Hyperbrep
+Clippy passed. Full CI was waived.
+
+Public and private Rustdoc passed with warnings denied for default
+and all features. Checked links, fields, derived methods and twelve
+rendered pages. Nightly expansion matched 825 library and 150
+integration tests. Of 105,657 parsed declarations, 103,767 had
+literal docs, 1,887 used inner module docs and three included READMEs.
+All 1,303 block-local declarations and 115 integration review digests
+matched. Verified the capability increment and reapplied the sixteen
+candidate files against the parent.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-attachment-20261230` at
+`5f427ec19288aa15ac1d73def3b7f6d0a02b7cc7` retains
+`docs/evidence/2026-12-30-attachment` (118 files, 312,753 bytes,
+digest `69d1c43d2494b62732f1197d47e9de5194a5ac83fe98cf907e868e0c5fccfe94`).

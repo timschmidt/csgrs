@@ -1658,6 +1658,14 @@ when polar axes reverse. This covers whole spheres, a strip between
 disks, a coaxial bore or two outward cylinder walls, and a polar region
 closed by a disk or one finite coaxial wall and disk.
 
+[Open cuts](../../../docs/research/rustdoc-audit.part-6.md#selected-boundary-attachments-30-december-2026) can attach a spatial line endpoint
+to either side of a selected trim on a planar outer wire or hole.
+The carrier inverse and parameter ordering must resolve a unique
+attachment. A selected trim alone no longer requires scalar conversion.
+The two resulting paths and their hole assignments must pass
+validation. Refused staging buffers abort the cut. Only replay builds
+the new contour cache, so its storage failure is a validation finding.
+
 [Closed cuts](../../../docs/research/rustdoc-audit.part-6.md#checked-closed-cuts-30-december-2026) split a whole sphere, a supported
 spherical cap or band, or a trimmed face with a single interior loop.
 The two new edges have opposite uses on the descendant faces.

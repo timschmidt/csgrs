@@ -2,6 +2,53 @@
 
 use crate::topology::*;
 
+impl transfer::Subdivision<'_> {
+    /// Return one exact image per directed use in the supplied cycle.
+    /// The caller supplies valid slots. A spatial line with represented
+    /// ends on a plane permits a projected image for queries. Retain each
+    /// original chart for validation and report projection or storage errors.
+    pub(super) fn wire_images(
+        &self,
+        wire: &Wire,
+        surface: Option<&Surface>,
+    ) -> Result<Vec<Curve2>, GeometryError> {
+        crate::reservation::collect_geometry(wire.edge_uses.iter().map(|edge_use| {
+            let edge_use = &self.edge_uses[edge_use.index()];
+            let pcurve = self.pcurves[edge_use.pcurve.index()].curve().clone();
+            if pcurve.family() != CurveFamily2::Line
+                && let Some(surface) = surface
+                && let Some(origin) = surface.plane_origin()
+            {
+                let edge = &self.edges[edge_use.edge.index()];
+                if self.curves[edge.curve.index()].kind() == Curve3Kind::Line {
+                    let (u, v) = surface.plane_directions().expect("plane frame");
+                    let (start, end) = match edge_use.direction {
+                        Direction::Forward => (edge.start, edge.end),
+                        Direction::Reversed => (edge.end, edge.start),
+                    };
+                    if let (Some(start), Some(end)) = (
+                        self.vertices[start.index()].point.try_coordinates(),
+                        self.vertices[end.index()].point.try_coordinates(),
+                    ) {
+                        // A validated plane use of a canonical spatial line
+                        // proves the complete affine projected image. Keep
+                        // its nonlinear source chart on the model; queries
+                        // need not invert it to rediscover this line.
+                        let start =
+                            crate::geometry::project_point_to_plane_frame(origin, u, v, start)?;
+                        let end = crate::geometry::project_point_to_plane_frame(origin, u, v, end)?;
+                        return Ok(Curve2::try_from(LineSeg2::try_new(
+                            CurvePoint2::new(start.x, start.y),
+                            CurvePoint2::new(end.x, end.y),
+                        )?)?);
+                    }
+                }
+            }
+            Ok(pcurve)
+        }))
+    }
+}
+
 /// Sum origin-based scalar triple products over an oriented triangle fan.
 /// A represented fan with fewer than three vertices contributes zero. Reaching
 /// a selected point without stored coordinates asks the caller to integrate

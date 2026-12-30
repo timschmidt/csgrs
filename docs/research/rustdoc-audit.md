@@ -66669,20 +66669,24 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Checked closed cuts](rustdoc-audit.part-6.md#checked-closed-cuts-30-december-2026)
 
+## Selected boundary attachments (30 December 2026)
+
+[Selected boundary attachments](rustdoc-audit.part-6.md#selected-boundary-attachments-30-december-2026)
+
 ## Next work
 
-At this checkpoint 472 Rust files match explicit versions and 3,136
+At this checkpoint 482 Rust files match explicit versions and 3,127
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Review Bareiss and coefficient adapters. Check staged path and
-open-cut arrays, validation reports and single-solid publication in
-Hyperbrep. Follow the selected parameters into the attachment code.
-Review the rest of `geometry.rs` and `boolean_kernel.rs`. Check
-retained carrier lifetimes for large tensor nets and high fragment
-counts. Review the solid builder, the remaining wire and contour
-proofs and the test support modules for body sets and analytic
+Review Bareiss and coefficient adapters. Check staged bridge and
+multi-piece loop edits, validation reports and single-solid
+publication in Hyperbrep. Review the rest of `query.rs`,
+`geometry.rs` and `boolean_kernel.rs`. Check retained carrier
+lifetimes for large tensor nets and high fragment counts.
+Review the solid builder, the remaining wire and contour proofs
+and the test support modules for body sets and analytic
 similarities. Check boxed results and retained capacity when many
 endpoint contacts coalesce.
 Check the other parameter-pair selectors and cache paths in

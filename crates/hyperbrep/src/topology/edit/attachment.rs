@@ -107,7 +107,9 @@ impl ArenaModel {
 
     /// Locate an outer-boundary attachment. Try a supplied contact first.
     /// Without one, try the spatial inverse for represented coordinates.
-    /// An unavailable scalar parameter can still have an exact pcurve preimage.
+    /// The inverse can compare selected trim bounds directly. A missing
+    /// contact match or an unrepresentable inverse can still have an exact
+    /// pcurve preimage. Ambiguity and resource failures stop the search.
     pub(in crate::topology) fn locate_surface_curve_split_endpoint(
         &self,
         face_id: FaceId,
@@ -152,7 +154,8 @@ impl ArenaModel {
     /// Locates a retained contact on material or hole boundaries, preserving
     /// the owning wire and the original canonical curve parameter.
     /// Try contact records first. Without contacts, a represented point
-    /// uses spatial lookup before the chart fallback. Reserve the wire
+    /// uses spatial lookup, including edges with selected trim bounds.
+    /// A missing scalar view can require chart lookup. Reserve the wire
     /// list only for contact or chart lookup and propagate refusal.
     pub(in crate::topology) fn locate_surface_curve_boundary_endpoint(
         &self,

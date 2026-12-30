@@ -559,33 +559,227 @@ fn selected_trim_range_orders_exactly_and_builder_checks_endpoint_incidence() {
     }
 }
 
-#[test]
-/// Replay a planar split, compare geometry and serialized bytes separately,
-/// then subdivide again and replay an independently supplied point source.
-fn selected_planar_archive_reconstructs_evidence_and_splits_again() {
+/// Close a polygonal ring in the specified order without changing its winding.
+fn ring<const N: usize>(points: [(i32, i32); N]) -> hypercurve::CurvePath2 {
     use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2};
-    let uv = |x, y| Point2::new(Real::from(x), Real::from(y));
-    let points = [uv(0, 0), uv(2, 0), uv(2, 2), uv(0, 2)];
-    let boundary = CurvePath2::try_new(
-        (0..4)
+    let points = points.map(|(x, y)| Point2::new(x.into(), y.into()));
+    CurvePath2::try_new(
+        (0..N)
             .map(|i| {
                 Curve2::try_from(
-                    LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone()).unwrap(),
+                    LineSeg2::try_new(points[i].clone(), points[(i + 1) % N].clone()).unwrap(),
                 )
                 .unwrap()
             })
             .collect(),
     )
+    .unwrap()
+}
+
+/// A two-unit square whose first edge runs along the positive x axis.
+fn square_sheet() -> Model {
+    let boundary = ring([(0, 0), (2, 0), (2, 2), (0, 2)]);
+    builder::planar_face(&boundary, &[], Point3::origin(), Vector3::x(), Vector3::y())
+        .unwrap()
+        .into_model()
+}
+
+/// A bridge can meet a hole edge previously trimmed at a selected root.
+/// The two remaining strips have area 32 − 4 each, in either traversal.
+#[test]
+fn selected_hole_accepts_bridges() {
+    let boundary = ring([(0, 0), (8, 0), (8, 8), (0, 8)]);
+    let hole = ring([(2, 3), (2, 5), (6, 5), (6, 3)]);
+    let sheet = builder::planar_face(
+        &boundary,
+        &[hole],
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+    )
     .unwrap();
-    let source =
-        builder::planar_face(&boundary, &[], Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
-    let split = source
+    let inner = sheet
         .model()
-        .edges()
+        .faces()
         .next()
         .unwrap()
+        .inner()
+        .next()
+        .unwrap();
+    let split = inner
+        .edge_uses()
+        .next()
+        .unwrap()
+        .edge()
         .split(root())
         .unwrap();
+    let source = reload(split.model());
+    let left = Curve3::line(point(0, 4, 0), point(2, 4, 0)).unwrap();
+    let right = Curve3::line(point(6, 4, 0), point(8, 4, 0)).unwrap();
+    for lines in [
+        [left.clone(), right.clone()],
+        [right.reversed().unwrap(), left.reversed().unwrap()],
+    ] {
+        let cut = source
+            .faces()
+            .next()
+            .unwrap()
+            .split_by_curves(&lines)
+            .unwrap();
+        let cold = reload(cut.model());
+        check_correspondences(&cold);
+        assert_eq!(cold.counts().faces, 2);
+        for face in cold.faces() {
+            assert_eq!(face.inner().len(), 0);
+            assert_eq!(face.area().unwrap(), Real::from(28));
+        }
+        let selected = cold
+            .vertices()
+            .find(|v| v.point().try_coordinates().is_none())
+            .unwrap();
+        assert!(
+            selected
+                .point()
+                .coincides_with(split.details().vertex().point())
+                .unwrap()
+        );
+    }
+}
+
+/// Exhaustion during attachment cannot publish a partial chord. Use
+/// the original sheet for a complete retry with the same root evidence.
+#[test]
+fn selected_crosscut_retry() {
+    use hyperbrep::{OperationContext, WorkBudget};
+    let sheet = square_sheet();
+    let split = sheet.edges().next().unwrap().split(root()).unwrap();
+    let source = reload(split.model());
+    let text = source.to_json().unwrap();
+    let chord = Curve3::line(point(1, 0, 0), point(1, 2, 0)).unwrap();
+    let run = || source.faces().next().unwrap().split_by_curve(&chord);
+    let denied = OperationContext::strict(WorkBudget::ZERO).evaluate(run);
+    assert_eq!(denied.result.unwrap_err().limit(), 0);
+    assert_eq!(source.to_json().unwrap(), text);
+    let completed = OperationContext::strict(WorkBudget::UNLIMITED)
+        .evaluate(run)
+        .result
+        .unwrap()
+        .unwrap();
+    let cold = reload(completed.model());
+    assert_eq!(cold.counts().faces, 2);
+    check_correspondences(&cold);
+}
+
+/// Count exact comparisons through the open cut, native replay and
+/// both face areas. Selecting a provisional policy cannot relax the edit.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn open_cut_dispatch() {
+    use hyperreal::dispatch_trace;
+    let sheet = square_sheet();
+    let diagonal = Curve3::line(point(0, 0, 0), point(2, 2, 0)).unwrap();
+    let middle = Curve3::line(point(0, 1, 0), point(2, 1, 0)).unwrap();
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        for (chord, expected) in [(&diagonal, 273), (&middle, 463)] {
+            hypercurve::evaluate_under(policy, || {
+                dispatch_trace::reset();
+                dispatch_trace::with_recording(|| {
+                    let edit = sheet.faces().next().unwrap().split_by_curve(chord).unwrap();
+                    let cold = reload(edit.model());
+                    assert_eq!(cold.counts().faces, 2);
+                    for f in cold.faces() {
+                        assert_eq!(f.area().unwrap(), Real::from(2));
+                    }
+                });
+                assert_eq!(
+                    dispatch_trace::take_trace().path_count(
+                        "hyperlimit",
+                        "compare_reals",
+                        "exact-rational"
+                    ),
+                    expected
+                );
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+}
+
+/// After native replay the bottom edge still has a selected trim. A
+/// rational cut on either side must attach only to the containing half.
+#[test]
+fn selected_trim_accepts_crosscuts() {
+    let sheet = square_sheet();
+    let split = sheet.edges().next().unwrap().split(root()).unwrap();
+    let source = reload(split.model());
+    check_correspondences(&source);
+    let face = source.faces().next().unwrap();
+    for (x, original, areas) in [
+        (Real::one(), split.details().first(), [2, 2]),
+        (rational(3, 2), split.details().second(), [1, 3]),
+    ] {
+        let start = Point3::new(x.clone(), Real::zero(), Real::zero());
+        let end = Point3::new(x, 2.into(), Real::zero());
+        for reverse in [false, true] {
+            let chord = if reverse {
+                Curve3::line(end.clone(), start.clone())
+            } else {
+                Curve3::line(start.clone(), end.clone())
+            }
+            .unwrap();
+            let edit = face.split_by_curve(&chord).unwrap();
+            let details = edit.details();
+            let bottom = if reverse {
+                details.end_edge()
+            } else {
+                details.start_edge()
+            }
+            .unwrap();
+            assert_eq!(bottom.first().index(), original.index());
+            assert!(
+                bottom
+                    .vertex()
+                    .point()
+                    .coincides_with(&start.clone().into())
+                    .unwrap()
+            );
+            assert_eq!(details.face().edge().uses().len(), 2);
+            let loaded = reload(edit.model());
+            check_correspondences(&loaded);
+            let mut actual = loaded
+                .faces()
+                .map(|f| f.area().unwrap())
+                .collect::<Vec<_>>();
+            for expected in areas {
+                let index = actual
+                    .iter()
+                    .position(|a| *a == Real::from(expected))
+                    .unwrap();
+                actual.remove(index);
+            }
+            assert!(actual.is_empty());
+            assert_eq!(
+                loaded
+                    .vertices()
+                    .filter(|v| v.point().try_coordinates().is_none())
+                    .count(),
+                1
+            );
+        }
+    }
+    assert_eq!(source.to_json().unwrap(), split.model().to_json().unwrap());
+}
+
+#[test]
+/// Replay a planar split, compare geometry and serialized bytes separately,
+/// then subdivide again and replay an independently supplied point source.
+fn selected_planar_archive_reconstructs_evidence_and_splits_again() {
+    let source = square_sheet();
+    let split = source.edges().next().unwrap().split(root()).unwrap();
     let json = split.model().to_json().unwrap();
     let loaded = hyperbrep::RawModel::from_json(&json, &hyperbrep::ArchiveLimits::default())
         .unwrap()
@@ -667,30 +861,9 @@ fn reload(model: &Model) -> Model {
 /// Require native replay to reject inconsistent selectors, chart maps and
 /// incidence assertions. Also require complete consumption of the JSON input.
 fn selected_archive_rejects_forged_roots_sources_charts_and_incidence() {
-    use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2};
     use serde_json::{Value, json};
-    let uv = |x, y| Point2::new(Real::from(x), Real::from(y));
-    let points = [uv(0, 0), uv(2, 0), uv(2, 2), uv(0, 2)];
-    let boundary = CurvePath2::try_new(
-        (0..4)
-            .map(|i| {
-                Curve2::try_from(
-                    LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone()).unwrap(),
-                )
-                .unwrap()
-            })
-            .collect(),
-    )
-    .unwrap();
-    let source =
-        builder::planar_face(&boundary, &[], Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
-    let split = source
-        .model()
-        .edges()
-        .next()
-        .unwrap()
-        .split(root())
-        .unwrap();
+    let source = square_sheet();
+    let split = source.edges().next().unwrap().split(root()).unwrap();
     let raw: Value = serde_json::from_str(&split.model().to_json().unwrap()).unwrap();
     let selected_vertex = raw["vertices"]
         .as_array()

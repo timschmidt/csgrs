@@ -1093,9 +1093,15 @@ impl FaceRef<'_> {
     }
     /// Cut a trimmed plane face with a spatial line segment. Each endpoint
     /// must attach to a unique outer-boundary vertex or edge interior.
-    /// A spatial incidence or trim order that cannot be decided returns its
-    /// geometry error. The cut and the assigned holes must bound valid faces. Other spatial
-    /// curve families produce an unsupported-curve error.
+    /// The search compares trim bounds in the original edge chart, including
+    /// selected algebraic parameters without a stored scalar. A required
+    /// incidence or order that cannot be decided returns its geometry error.
+    /// Other spatial curve families produce an unsupported-curve error.
+    ///
+    /// Both descendants and their assigned holes must bound valid faces.
+    /// Refused path or record storage aborts staging. Failure while rebuilding
+    /// the model, including its contour cache, returns the validation report.
+    /// The input remains available for retry.
     pub fn split_by_curve(self, curve: &Curve3) -> Result<CurveFaceSplit, TopologyEditError> {
         let (model, data) = self.model.inner.split_face_by_curve(self.id, curve)?;
         Ok(CurveFaceSplit::from_parts(self.model, model, data))
@@ -1106,7 +1112,8 @@ impl FaceRef<'_> {
     /// loop or branch. When a segment cannot attach on its own, the
     /// edit can restart on the original plane using the junction rules
     /// of [`Self::split_by_surface_curves`]. Lines connecting different
-    /// boundary wires can form a bridge cycle through holes.
+    /// boundary wires can form a bridge cycle through holes. Endpoints on
+    /// a previously subdivided hole are located within the retained trims.
     ///
     /// Duplicate, overlapping or ambiguously attached cuts fail. Trace
     /// indices in records and diagnostics refer to the caller's slice.
